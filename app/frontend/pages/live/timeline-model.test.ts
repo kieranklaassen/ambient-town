@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
+  MAX_STROKE_ROWS,
   PLACEHOLDER_DURATION_SEC,
+  SNAP_SEC,
   advancePlayhead,
+  clampRows,
   createSampleRegion,
+  snapSec,
   timeToX,
   xToTime,
 } from './timeline-model'
@@ -41,6 +46,85 @@ describe('createSampleRegion', () => {
 
   it('never starts before the timeline origin', () => {
     expect(createSampleRegion({ sampleId: 1, name: 'p', url: '/u', startSec: -3 }).startSec).toBe(0)
+  })
+
+  it('starts as a plain stroke: top row, default brush, sounding, no automation', () => {
+    const region = createSampleRegion({ sampleId: 1, name: 'pad', url: '/u', startSec: 4 })
+    expect(region.row).toBe(0)
+    expect(region.rows).toBe(DEFAULT_STROKE_ROWS)
+    expect(region.rows).toBe(2)
+    expect(region.muted).toBe(false)
+    expect(region.automation).toEqual([])
+    expect(region.fixedLength).toBe(false)
+    expect(region.fadeInSec).toBe(0)
+    expect(region.fadeOutSec).toBe(0)
+  })
+
+  it('takes the row, brush size and painted length it is given', () => {
+    const region = createSampleRegion({
+      sampleId: 1,
+      name: 'pad',
+      url: '/u',
+      startSec: 4,
+      durationSec: 1.5,
+      sourceDurationSec: 7.5,
+      row: 3,
+      rows: 4,
+      fixedLength: true,
+    })
+    expect(region.row).toBe(3)
+    expect(region.rows).toBe(4)
+    expect(region.fixedLength).toBe(true)
+    // A painted length wins over the source length; the source is still recorded.
+    expect(region.durationSec).toBe(1.5)
+    expect(region.sourceDurationSec).toBe(7.5)
+  })
+
+  it('keeps the row and the brush size whole and in range', () => {
+    const at = (row: number, rows: number) =>
+      createSampleRegion({ sampleId: 1, name: 'p', url: '/u', startSec: 0, row, rows })
+    expect(at(-2, 2).row).toBe(0)
+    expect(at(3.6, 2).row).toBe(4)
+    expect(at(0, 9).rows).toBe(MAX_STROKE_ROWS)
+    expect(at(0, 0).rows).toBe(1)
+  })
+})
+
+describe('clampRows', () => {
+  it('keeps a brush between one row and the tallest stroke', () => {
+    expect(MAX_STROKE_ROWS).toBe(4)
+    expect(clampRows(0)).toBe(1)
+    expect(clampRows(-3)).toBe(1)
+    expect(clampRows(1)).toBe(1)
+    expect(clampRows(4)).toBe(4)
+    expect(clampRows(9)).toBe(4)
+  })
+
+  it('rounds to whole rows', () => {
+    expect(clampRows(2.4)).toBe(2)
+    expect(clampRows(2.5)).toBe(3)
+    expect(clampRows(3.7)).toBe(4)
+  })
+})
+
+describe('snapSec', () => {
+  it('rounds to the half-second grid by default', () => {
+    expect(SNAP_SEC).toBe(0.5)
+    expect(snapSec(1.2)).toBe(1)
+    expect(snapSec(1.25)).toBe(1.5)
+    expect(snapSec(1.74)).toBe(1.5)
+    expect(snapSec(1.76)).toBe(2)
+    expect(snapSec(7.5)).toBe(7.5)
+  })
+
+  it('takes another step', () => {
+    expect(snapSec(1.2, 0.25)).toBe(1.25)
+    expect(snapSec(1.2, 1)).toBe(1)
+  })
+
+  it('leaves the time free with a step of 0', () => {
+    expect(snapSec(1.2345, 0)).toBe(1.2345)
+    expect(snapSec(1.2345, -1)).toBe(1.2345)
   })
 })
 

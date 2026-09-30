@@ -264,6 +264,74 @@ describe('LiveInputControls (kit Knob + DeviceFrame)', () => {
   })
 })
 
+describe('LiveInputControls monitor, measure and latency readout', () => {
+  const on: LiveInputState = {
+    enabled: true,
+    busy: false,
+    error: null,
+    monitor: true,
+    level: 1,
+    pan: 0,
+    deviceLabel: 'USB Interface',
+    trackLatencySec: 0.004,
+  }
+
+  function renderPanel(props: Partial<Parameters<typeof LiveInputControls>[0]> = {}) {
+    const onMonitorChange = vi.fn()
+    const onMeasure = vi.fn()
+    render(
+      <LiveInputControls
+        enabled
+        input={on}
+        latency={null}
+        measurement={null}
+        measuring={false}
+        measureError={null}
+        onInputEnabledChange={vi.fn()}
+        onMonitorChange={onMonitorChange}
+        onLevelChange={vi.fn()}
+        onPanChange={vi.fn()}
+        onMeasure={onMeasure}
+        {...props}
+      />,
+    )
+    return { onMonitorChange, onMeasure }
+  }
+
+  it('toggles monitoring and starts a measurement once the input is on', () => {
+    const { onMonitorChange, onMeasure } = renderPanel()
+    const monitor = screen.getByTestId('live-input-monitor') as HTMLButtonElement
+    expect(monitor.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(monitor)
+    expect(onMonitorChange).toHaveBeenCalledWith(false)
+    fireEvent.click(screen.getByTestId('live-input-measure'))
+    expect(onMeasure).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('live-input-device').textContent).toBe('USB Interface')
+  })
+
+  it('locks monitor and measure while the input is off or a measurement runs', () => {
+    renderPanel({ input: { ...on, enabled: false, deviceLabel: null } })
+    expect((screen.getByTestId('live-input-monitor') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByTestId('live-input-measure') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('live-input-device').textContent).toBe('Off')
+    cleanup()
+
+    renderPanel({ measuring: true })
+    expect((screen.getByTestId('live-input-monitor') as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByTestId('live-input-measure') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('latency-round-trip').textContent).toBe('measuring…')
+  })
+
+  it('reads dashes until the figures are known and shows an error when there is one', () => {
+    renderPanel({ input: { ...on, trackLatencySec: null }, measureError: 'No loopback' })
+    expect(screen.getByTestId('latency-base').textContent).toBe('—')
+    expect(screen.getByTestId('latency-output').textContent).toBe('—')
+    expect(screen.getByTestId('latency-input').textContent).toBe('—')
+    expect(screen.getByTestId('latency-round-trip').textContent).toBe('not measured')
+    expect(screen.getByTestId('live-input-error').textContent).toBe('No loopback')
+  })
+})
+
 describe('reverbSettingsFrom', () => {
   it('projects the control values the page keeps onto the panel settings', () => {
     const values = { ...defaultLiveControls(), 'reverb.mix': 0.5, 'master.gain': 1.2 }

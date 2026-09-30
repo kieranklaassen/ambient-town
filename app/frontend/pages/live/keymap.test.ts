@@ -8,6 +8,7 @@ import {
   KEYBOARD_OCTAVE_MAX,
   KEYBOARD_OCTAVE_MIN,
   resolveShortcutAction,
+  SHORTCUT_HELP,
   shouldPreventDefault,
   shiftKeyboardOctave,
   type KeyEventDescriptor,
@@ -93,6 +94,71 @@ describe('resolveShortcutAction', () => {
   it('ignores key repeat', () => {
     expect(resolveShortcutAction(event({ key: ' ', code: 'Space', repeat: true }))).toBeNull()
   })
+
+  it('maps the digits 1-4 to the paint tools', () => {
+    expect(resolveShortcutAction(event({ key: '1', code: 'Digit1' }))).toBe('tool.select')
+    expect(resolveShortcutAction(event({ key: '2', code: 'Digit2' }))).toBe('tool.paint')
+    expect(resolveShortcutAction(event({ key: '3', code: 'Digit3' }))).toBe('tool.erase')
+    expect(resolveShortcutAction(event({ key: '4', code: 'Digit4' }))).toBe('tool.automate')
+    expect(resolveShortcutAction(event({ key: '5', code: 'Digit5' }))).toBeNull()
+  })
+
+  it('reads the digit row by position, whatever the layout prints on it', () => {
+    // AZERTY: the unshifted second digit key types "é".
+    expect(resolveShortcutAction(event({ key: 'é', code: 'Digit2' }))).toBe('tool.paint')
+  })
+
+  it('maps 0 to stroke.mute and Delete / Backspace to stroke.delete', () => {
+    expect(resolveShortcutAction(event({ key: '0', code: 'Digit0' }))).toBe('stroke.mute')
+    expect(resolveShortcutAction(event({ key: 'Delete', code: 'Delete' }))).toBe('stroke.delete')
+    expect(resolveShortcutAction(event({ key: 'Backspace', code: 'Backspace' }))).toBe(
+      'stroke.delete',
+    )
+  })
+
+  it('leaves modified digits and delete keys to the browser', () => {
+    expect(resolveShortcutAction(event({ key: '!', code: 'Digit1', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '1', code: 'Digit1', metaKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '2', code: 'Digit2', ctrlKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '3', code: 'Digit3', altKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '0', code: 'Digit0', metaKey: true }))).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: 'Backspace', code: 'Backspace', metaKey: true })),
+    ).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: 'Delete', code: 'Delete', shiftKey: true })),
+    ).toBeNull()
+  })
+
+  it('maps Mod+D to stroke.duplicate and leaves bare D to the synth', () => {
+    expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD', metaKey: true }))).toBe(
+      'stroke.duplicate',
+    )
+    expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD', ctrlKey: true }))).toBe(
+      'stroke.duplicate',
+    )
+    expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD' }))).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: 'D', code: 'KeyD', metaKey: true, shiftKey: true })),
+    ).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: 'd', code: 'KeyD', ctrlKey: true, altKey: true })),
+    ).toBeNull()
+  })
+
+  it('keeps the tool and stroke keys out of text fields and from under the overlay', () => {
+    for (const blocked of [{ typing: true }, { overlayOpen: true }, { repeat: true }]) {
+      expect(resolveShortcutAction(event({ key: '2', code: 'Digit2', ...blocked }))).toBeNull()
+      expect(resolveShortcutAction(event({ key: '0', code: 'Digit0', ...blocked }))).toBeNull()
+      expect(
+        resolveShortcutAction(event({ key: 'Backspace', code: 'Backspace', ...blocked })),
+      ).toBeNull()
+      expect(resolveShortcutAction(event({ key: 'Delete', code: 'Delete', ...blocked }))).toBeNull()
+      expect(
+        resolveShortcutAction(event({ key: 'd', code: 'KeyD', metaKey: true, ...blocked })),
+      ).toBeNull()
+    }
+  })
 })
 
 describe('shouldPreventDefault', () => {
@@ -104,6 +170,51 @@ describe('shouldPreventDefault', () => {
   it('prevents default for octave actions', () => {
     expect(shouldPreventDefault('keyboard.octaveDown')).toBe(true)
     expect(shouldPreventDefault('keyboard.octaveUp')).toBe(true)
+  })
+
+  it('prevents default for Mod+D, which the browser would take as a bookmark', () => {
+    expect(shouldPreventDefault('stroke.duplicate')).toBe(true)
+  })
+
+  it('leaves the tool and stroke keys their default', () => {
+    for (const action of [
+      'tool.select',
+      'tool.paint',
+      'tool.erase',
+      'tool.automate',
+      'stroke.delete',
+      'stroke.mute',
+    ] as const) {
+      expect(shouldPreventDefault(action), action).toBe(false)
+    }
+  })
+})
+
+describe('SHORTCUT_HELP', () => {
+  const entry = (keys: string) => SHORTCUT_HELP.find((help) => help.keys === keys)
+
+  it('lists the tool keys', () => {
+    expect(entry('1 / 2 / 3 / 4')?.description).toBe('Select, paint, erase or automate')
+  })
+
+  it('lists the stroke keys as active bindings', () => {
+    expect(entry('Delete')?.description).toBe('Remove the selected stroke')
+    expect(entry('0')?.description).toBe('Mute or unmute the selected stroke')
+    expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke')
+    expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke off the half-second grid')
+    for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Mod+D', 'Alt+drag']) {
+      expect(entry(keys)?.deferred, keys).toBeUndefined()
+    }
+  })
+
+  it('shows Mod+D with the platform modifier', () => {
+    expect(formatShortcutKeys(entry('Mod+D')!.keys, true)).toBe('⌘+D')
+    expect(formatShortcutKeys(entry('Mod+D')!.keys, false)).toBe('Ctrl+D')
+  })
+
+  it('lists each binding once', () => {
+    const keys = SHORTCUT_HELP.map((help) => help.keys)
+    expect(new Set(keys).size).toBe(keys.length)
   })
 })
 

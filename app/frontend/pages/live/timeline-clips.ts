@@ -169,7 +169,8 @@ export function applySourceDuration(
 /**
  * Fades after overlap crossfades are folded in. Where two strokes that share
  * a row overlap in time, both gain a fade covering the overlap; a longer
- * explicit fade wins. Strokes on separate rows layer without one. Nothing is
+ * explicit fade wins. Strokes on separate rows layer without one, and so does
+ * a stroke that sits wholly inside a longer one. Nothing is
  * stored, so moving or trimming a clip recomputes its crossfades for free.
  */
 export function effectiveFades(clips: readonly SampleRegion[]): Map<string, ClipFades> {
@@ -181,7 +182,13 @@ export function effectiveFades(clips: readonly SampleRegion[]): Map<string, Clip
   const ordered = [...clips].sort((a, b) => a.startSec - b.startSec)
   for (let i = 0; i < ordered.length - 1; i++) {
     const earlier = ordered[i]
-    const later = ordered.slice(i + 1).find((candidate) => rowsOverlap(earlier, candidate))
+    // The neighbour that runs on past this stroke's end, not one inside it.
+    const later = ordered
+      .slice(i + 1)
+      .find(
+        (candidate) =>
+          rowsOverlap(earlier, candidate) && clipEndSec(candidate) > clipEndSec(earlier),
+      )
     if (!later) continue
     const overlap = Math.min(
       clipEndSec(earlier) - later.startSec,
@@ -334,6 +341,6 @@ export function duplicateClip(
   loopLengthSec: number = LOOP_LENGTH_SEC,
 ): SampleRegion {
   const after = clipEndSec(clip)
-  const startSec = after + clip.durationSec <= loopLengthSec ? after : clip.startSec
+  const startSec = after + clip.durationSec <= loopLengthSec ? after : 0
   return { ...clip, id: createRegionId(), startSec }
 }
