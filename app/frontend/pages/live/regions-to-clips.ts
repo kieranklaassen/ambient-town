@@ -8,6 +8,7 @@ import type { Breakpoint, Clip } from '@kieranklaassen/live-mix'
 
 import { sampleSourceId } from '@/audio/arrangement-score'
 import {
+  automationValueAt,
   clipEndSec,
   isClipLooping,
   passLengthSec,
@@ -58,34 +59,55 @@ export function automationDb(value: number): number {
   return (Math.min(1, value) - 1) * AUTOMATION_RANGE_DB
 }
 
+/** The level an automated stroke asks for at a timeline second, or null when it is not sounding then. */
+function strokeLevelDb(region: SampleRegion, timeSec: number): number | null {
+  if (timeSec < region.startSec || timeSec > clipEndSec(region)) return null
+  const along = region.durationSec > 0 ? (timeSec - region.startSec) / region.durationSec : 0
+  return automationDb(automationValueAt(region.automation, along))
+}
+
 /**
  * The level lane of one sample's track: each automated stroke's line placed at
  * its seconds, returning to unity when the stroke ends. Strokes without
  * automation add nothing, so an empty result leaves the track at unity.
+ *
+ * The sample has one lane for all of its strokes, so where two automated ones
+ * overlap the louder line wins: neither stroke is pulled under its own line,
+ * and no stroke's release can silence one that is still sounding.
  */
 export function automationBreakpoints(regions: readonly SampleRegion[]): Breakpoint[] {
-  const breakpoints: Breakpoint[] = []
   const automated = regions
     .filter((region) => !region.muted && region.automation.length > 0)
     .sort((a, b) => a.startSec - b.startSec)
+  if (automated.length === 0) return []
+
+  // Every second the merged lane can bend at: each stroke's edges, the seconds
+  // of its own breakpoints, and its release.
+  const bends: { timeSec: number; curve: Breakpoint['curve'] }[] = []
   // A lane reads its first breakpoint's value before it, so without this the
   // strokes ahead of the first automated one would play at that stroke's level.
-  if (automated.length > 0 && automated[0].startSec > 0) {
-    breakpoints.push({ timeSec: 0, value: 0, curve: 'step' })
-  }
+  if (automated[0].startSec > 0) bends.push({ timeSec: 0, curve: 'step' })
   for (const region of automated) {
     const at = ([t]: AutomationPoint): number => region.startSec + t * region.durationSec
-    const points = region.automation
-    const first = points[0]
-    const last = points[points.length - 1]
-    // Hold unity up to the stroke, then enter at the line's first level.
-    breakpoints.push({ timeSec: region.startSec, value: automationDb(first[1]), curve: 'linear' })
-    for (const point of points) {
-      breakpoints.push({ timeSec: at(point), value: automationDb(point[1]), curve: 'linear' })
-    }
     const end = clipEndSec(region)
-    breakpoints.push({ timeSec: end, value: automationDb(last[1]), curve: 'linear' })
-    breakpoints.push({ timeSec: end + AUTOMATION_RELEASE_SEC, value: 0, curve: 'step' })
+    // Hold unity up to the stroke, then enter at the line's first level.
+    bends.push({ timeSec: region.startSec, curve: 'linear' })
+    for (const point of region.automation) bends.push({ timeSec: at(point), curve: 'linear' })
+    bends.push({ timeSec: end, curve: 'linear' })
+    bends.push({ timeSec: end + AUTOMATION_RELEASE_SEC, curve: 'step' })
   }
-  return breakpoints
+  bends.sort((a, b) => a.timeSec - b.timeSec)
+
+  return bends.map(({ timeSec, curve }) => {
+    const levels = automated
+      .map((region) => strokeLevelDb(region, timeSec))
+      .filter((level): level is number => level != null)
+    // Only a return to unity holds flat; while another stroke plays on, the
+    // lane keeps following its line.
+    return {
+      timeSec,
+      value: levels.length > 0 ? Math.max(...levels) : 0,
+      curve: curve === 'step' && levels.length > 0 ? 'linear' : curve,
+    }
+  })
 }

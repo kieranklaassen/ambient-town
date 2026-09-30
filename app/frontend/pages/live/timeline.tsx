@@ -641,8 +641,8 @@ export default function Timeline({
                 style={{
                   left: Math.min(eraseSpan.fromSec, eraseSpan.toSec) * pxPerSec,
                   width: Math.abs(eraseSpan.toSec - eraseSpan.fromSec) * pxPerSec,
-                  top: 0,
-                  bottom: 0,
+                  top: eraseSpan.row * ROW_PX,
+                  height: ROW_PX,
                 }}
                 data-testid="erase-span"
               />
