@@ -501,7 +501,7 @@ export default function Live({ samples }: LiveProps) {
         >
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className={`size-1.5 shrink-0 rounded-full ${started ? 'bg-al-accent shadow-[0_0_6px_var(--color-al-accent)]' : 'bg-al-dim'}`}
+              className={`size-1.5 shrink-0 rounded-[1px] ${started ? 'bg-al-accent shadow-[0_0_6px_var(--color-al-accent)]' : 'bg-al-dim'}`}
               data-testid={started ? 'audio-started' : undefined}
               title={started ? 'Audio live' : 'Audio off'}
             />
