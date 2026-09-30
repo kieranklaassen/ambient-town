@@ -1,0 +1,4 @@
+@import '../app/frontend/entrypoints/application.css';
+
+/* Tailwind scans from the Vite root, which here is standalone/, not the app. */
+@source '../app/frontend';

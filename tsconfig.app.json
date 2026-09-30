@@ -29,6 +29,6 @@
       "~/*": ["./app/frontend/*"]
     }
   },
-  "include": ["app/frontend"],
-  "exclude": ["app/frontend/**/*.test.ts", "app/frontend/**/*.test.tsx"]
+  "include": ["app/frontend", "standalone"],
+  "exclude": ["standalone/dist", "app/frontend/**/*.test.ts", "app/frontend/**/*.test.tsx"]
 }
