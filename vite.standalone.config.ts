@@ -1,8 +1,9 @@
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
-const path = (relative: string) => decodeURIComponent(new URL(relative, import.meta.url).pathname)
+const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url))
 
 // The instrument with no Rails server behind it: `npm run standalone` writes a
 // static site to standalone/dist that any file host can serve.

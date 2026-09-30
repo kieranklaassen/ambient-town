@@ -27,8 +27,8 @@ export function useForm<T extends Record<string, unknown>>(initial: T) {
       setAll((previous) => ({ ...previous, [key]: value }))
     },
     post(_url: string, _options?: unknown) {
-      const first = Object.keys(initial)[0] as keyof T
-      setErrors({ [first]: SERVER_ONLY } as Partial<Record<keyof T, string>>)
+      // Every field carries the message, since the caller may render only one of them.
+      setErrors(Object.fromEntries(Object.keys(initial).map((key) => [key, SERVER_ONLY])) as Partial<Record<keyof T, string>>)
     },
     reset() {
       setAll(initial)
