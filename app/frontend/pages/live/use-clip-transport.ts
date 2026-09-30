@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
-import { regionsToClips } from './regions-to-clips'
+import { arrangeBySample } from './regions-to-clips'
 import type { TransportState } from './transport'
 import type { ClipFades } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
@@ -67,12 +67,13 @@ export function useClipTransport({
     return target.onChange(onChange)
   }, [activeTransport, started])
 
-  // Hand the engine the timeline: regions (with overlap-derived fades) become
-  // clips on the clip track; the library re-derives its queue in the same turn.
+  // Hand the engine the field: strokes (with overlap-derived fades) become
+  // clips and level automation on their sample's track; the library re-derives
+  // its queue in the same turn.
   useEffect(() => {
     const engine = engineRef.current
     if (!engine) return
-    engine.clips.clips.set(regionsToClips(clips, clipFades))
+    engine.setArrangement(arrangeBySample(clips, clipFades))
   }, [engineRef, started, clips, clipFades])
 
   useEffect(() => {
@@ -115,7 +116,7 @@ export function useClipTransport({
       const target = engine.engine.transport
       target.setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
       target.seek(position.positionSec)
-      engine.clips.clips.set(regionsToClips(clips, clipFades))
+      engine.setArrangement(arrangeBySample(clips, clipFades))
       if (wasPlaying) target.start()
       else if (transportRef.current === 'paused') target.pause()
     },

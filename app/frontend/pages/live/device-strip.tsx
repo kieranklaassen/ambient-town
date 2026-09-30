@@ -54,23 +54,23 @@ export default function DeviceStrip({
 }: DeviceStripProps) {
   return (
     <section
-      className={`workstation-region border-t border-al-border bg-al-panel ${className}`}
+      className={`workstation-region border-t border-al-rule bg-al-panel ${className}`}
       style={style}
       data-testid="device-strip"
       data-fill-block-end=""
       aria-label="Devices"
     >
       {children}
-      <div className="grid h-full min-h-0 gap-px overflow-auto bg-al-border lg:grid-cols-[minmax(17rem,20rem)_minmax(14rem,1fr)_minmax(12rem,16rem)_minmax(15rem,18rem)_minmax(10rem,13rem)]">
-        <div className="min-w-0 bg-al-raised p-1.5 [&>*]:h-full">
+      <div className="grid h-full min-h-0 overflow-auto lg:grid-cols-[160px_minmax(280px,1fr)_240px_320px_160px]">
+        <div className="min-w-0 [&>*]:h-full">
           <ReverbControls enabled={enabled} settings={settings} onChange={onChange} />
         </div>
-        <div className="min-w-0 overflow-x-auto bg-al-raised p-1.5 [&>*]:h-full">
+        <div className="min-w-0 overflow-x-auto [&>*]:h-full">
           <DeviceFrame title="Keyboard" data-testid="device-keyboard">
             <Keyboard enabled={enabled} onNoteOn={onNoteOn} onNoteOff={onNoteOff} compact />
           </DeviceFrame>
         </div>
-        <div className="min-w-0 bg-al-raised p-1.5 [&>*]:h-full">
+        <div className="min-w-0 [&>*]:h-full">
           <DeviceFrame title="MIDI" data-testid="device-midi">
             <MidiControls
               enabled={enabled}
@@ -82,10 +82,10 @@ export default function DeviceStrip({
             </MidiControls>
           </DeviceFrame>
         </div>
-        <div className="min-w-0 bg-al-raised p-1.5 [&>*]:h-full">
+        <div className="min-w-0 [&>*]:h-full">
           <LiveInputControls enabled={enabled} {...liveInput} />
         </div>
-        <div className="min-w-0 bg-al-raised p-1.5 [&>*]:h-full">
+        <div className="min-w-0 [&>*]:h-full">
           <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
         </div>
       </div>

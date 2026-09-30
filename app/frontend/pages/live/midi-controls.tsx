@@ -243,14 +243,14 @@ export default function MidiControls({
 
   if (status.kind === 'unsupported') {
     return (
-      <p className="text-[10px] text-al-dim" data-testid="midi-status">
+      <p className="p-1.5 text-[10px] text-al-dim" data-testid="midi-status">
         No MIDI in this browser.
       </p>
     )
   }
 
   return (
-    <div className="space-y-1.5" data-testid="midi-controls">
+    <div className="space-y-1 p-1.5" data-testid="midi-controls">
       {status.kind !== 'ready' && (
         <button
           type="button"
@@ -269,13 +269,13 @@ export default function MidiControls({
       )}
 
       {status.kind === 'ready' && (
-        <label className="flex flex-col gap-1 text-[9px] uppercase tracking-[0.12em] text-al-dim">
+        <label className="flex flex-col gap-1 text-[10px] text-al-dim">
           MIDI input
           <select
             value={selectedId}
             disabled={!enabled}
             onChange={(event) => selectInput(event.target.value)}
-            className="al-field py-0 normal-case tracking-normal disabled:opacity-40"
+            className="al-field al-field--boxed disabled:opacity-40"
             data-testid="midi-input-select"
           >
             <option value="">Select a device…</option>
@@ -286,7 +286,7 @@ export default function MidiControls({
             ))}
           </select>
           {inputs.length === 0 && (
-            <span className="normal-case tracking-normal">None found.</span>
+            <span>None found.</span>
           )}
         </label>
       )}

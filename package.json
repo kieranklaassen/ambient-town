@@ -18,9 +18,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/jost": "^5.3.0",
     "@inertiajs/react": "^3.6.1",
     "@inertiajs/vite": "^3.6.1",
-    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#7f0586b063798a277f3c286f9a77ed1d12f816a9",
+    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#f6491e4ff13d8d082fa1301eb4a5b06ad0cbc15d",
     "@kieranklaassen/swiss-grid": "github:kieranklaassen/swiss-grid",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",

@@ -95,7 +95,7 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
       onPowerChange={handlePowerChange}
       data-testid="device-reverb"
     >
-      <div className="grid grid-cols-4 justify-items-center gap-x-1 gap-y-sg-1">
+      <div className="flex pt-1.5">
         {REVERB_KNOBS.map(({ field, label, min, max, step, unit }) => (
           <Knob
             key={field}
@@ -106,7 +106,7 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
             step={step}
             defaultValue={DEFAULT_REVERB_SETTINGS[field]}
             unit={unit}
-            size={40}
+            size={28}
             disabled={!enabled || !powered}
             onChange={(value) => onChange(field, value)}
             data-testid={`reverb-${field}`}
@@ -120,6 +120,7 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
 export function MasterControls({ enabled, settings, onChange }: DeviceControlsProps) {
   return (
     <DeviceFrame title="Master" data-testid="device-master">
+      <div className="p-1.5">
       <Fader
         label={MASTER_GAIN.label}
         orientation="horizontal"
@@ -132,6 +133,7 @@ export function MasterControls({ enabled, settings, onChange }: DeviceControlsPr
         onChange={(value) => onChange('masterGain', value)}
         data-testid="master-gain"
       />
+      </div>
     </DeviceFrame>
   )
 }

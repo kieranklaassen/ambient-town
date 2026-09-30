@@ -23,7 +23,7 @@ export default function MidiMapPanel({ enabled, surface }: MidiMapPanelProps) {
   const { mappings, learning, clear } = useControlSurface(surface)
   return (
     <details className="group text-xs text-al-muted" data-testid="midi-map">
-      <summary className="cursor-pointer select-none text-[10px] uppercase tracking-[0.12em] text-al-dim hover:text-al-text">
+      <summary className="cursor-pointer select-none text-[10px] text-al-dim hover:text-al-text">
         Map
         {mappings.length > 0 && <span className="ml-1 text-al-accent">· {mappings.length}</span>}
         {learning !== null && <span className="ml-1 text-al-accent">· learning…</span>}
@@ -31,7 +31,7 @@ export default function MidiMapPanel({ enabled, surface }: MidiMapPanelProps) {
       <div className="mt-1 max-h-40 overflow-y-auto">
         {GROUPS.map(([group, specs]) => (
           <section key={group} aria-label={`${group} mappings`}>
-            <h4 className="mt-1 px-1 text-[9px] uppercase tracking-[0.12em] text-al-dim">{group}</h4>
+            <h4 className="mt-1 px-1 text-[10px] text-al-dim">{group}</h4>
             <ul className="space-y-px">
               {specs.map((spec) => (
                 <MapRow key={spec.id} enabled={enabled} surface={surface} spec={spec} />
@@ -45,7 +45,7 @@ export default function MidiMapPanel({ enabled, surface }: MidiMapPanelProps) {
           type="button"
           disabled={!enabled}
           onClick={clear}
-          className="mt-1 text-[10px] uppercase tracking-wide text-al-dim hover:text-al-danger disabled:opacity-40"
+          className="mt-1 text-[10px] text-al-dim hover:text-al-danger disabled:opacity-40"
           data-testid="midi-map-clear"
         >
           Clear all

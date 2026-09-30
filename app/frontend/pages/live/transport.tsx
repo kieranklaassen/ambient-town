@@ -20,11 +20,11 @@ export default function Transport({
 }: TransportProps) {
   const playing = transport === 'playing'
   return (
-    <div className="flex items-center gap-px" role="group" aria-label="Transport">
+    <div className="flex items-stretch" role="group" aria-label="Transport">
       <button
         type="button"
         onClick={() => onTransportChange(playing ? 'paused' : 'playing')}
-        className={`lm-button lm-button--accent w-7 ${playing ? 'lm-button--on' : ''}`}
+        className={`al-cell w-10 ${playing ? 'al-cell--on' : ''}`}
         data-testid="transport-play-pause"
         aria-label={playing ? 'Pause' : 'Play'}
         title={playing ? 'Pause (Shift+Space)' : 'Play (Space)'}
@@ -43,7 +43,7 @@ export default function Transport({
       <button
         type="button"
         onClick={() => onTransportChange('stopped')}
-        className="lm-button lm-button--neutral w-7"
+        className="al-cell w-10"
         data-testid="transport-stop"
         aria-label="Stop"
         title="Stop (Space)"
@@ -55,7 +55,7 @@ export default function Transport({
       <button
         type="button"
         onClick={() => onLoopEnabledChange(!loopEnabled)}
-        className={`lm-button lm-button--accent w-7 ${loopEnabled ? 'lm-button--on' : ''}`}
+        className={`al-cell w-10 ${loopEnabled ? 'al-cell--on' : ''}`}
         aria-pressed={loopEnabled}
         aria-label="Loop"
         data-testid="transport-loop"
@@ -67,7 +67,7 @@ export default function Transport({
         </svg>
       </button>
       <span
-        className="ml-1.5 flex h-5 items-center border border-al-border bg-al-sunken px-1.5 font-mono text-[10px] tabular-nums text-al-muted"
+        className="flex items-center border-r border-al-border bg-al-sunken px-1.5 font-mono text-[10px] tabular-nums text-al-muted"
         data-testid="playhead-readout"
       >
         <span className="text-al-control-value">{playheadSec.toFixed(2).padStart(5, '0')}</span>

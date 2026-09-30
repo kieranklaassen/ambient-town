@@ -65,7 +65,7 @@ export default function LiveInputControls({
       onPowerChange={onInputEnabledChange}
       data-testid="device-live-input"
     >
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1 p-1.5">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -93,7 +93,7 @@ export default function LiveInputControls({
         </div>
 
         <div className="flex items-start gap-2">
-          <div className="grid shrink-0 grid-cols-2 justify-items-center gap-x-1">
+          <div className="flex shrink-0">
             <Knob
               label={LEVEL.label}
               value={input.level}
@@ -102,7 +102,7 @@ export default function LiveInputControls({
               step={0.01}
               defaultValue={LEVEL.default}
               unit="ratio"
-              size={40}
+              size={28}
               disabled={!active}
               onChange={onLevelChange}
               data-testid="live-input-level"
@@ -116,7 +116,7 @@ export default function LiveInputControls({
               defaultValue={PAN.default}
               unit="raw"
               bipolar
-              size={40}
+              size={28}
               disabled={!active}
               onChange={onPanChange}
               data-testid="live-input-pan"

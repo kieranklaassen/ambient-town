@@ -2,7 +2,10 @@ import { router, useForm } from '@inertiajs/react'
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls } from './local-folder'
 import { setSampleDragData } from './sample-drag'
+import { SOUND_KIND_LABELS, SoundIcon } from '@kieranklaassen/live-mix/react'
+
 import type { SampleItem } from './sample-library'
+import type { SampleInfo } from './timeline'
 
 type BrowserTab = 'library' | 'local'
 interface SampleBrowserProps {
@@ -14,12 +17,25 @@ interface SampleBrowserProps {
   onPlay: (sample: SampleItem) => void
   onStop: () => void
   onLocalSamplesChange: (samples: SampleItem[], folderName: string | null) => void
+  /** The sample the paint tool lays down; clicking a row picks it. */
+  brushSampleId: number | null
+  onPickBrush: (sample: SampleItem) => void
+  /** Brush colour per sample id, for the samples that have one. */
+  brushColours: ReadonlyMap<number, number>
+  /** Kind, tempo and length of the samples decoded so far. */
+  sampleInfo: ReadonlyMap<number, SampleInfo>
   className?: string
   style?: CSSProperties
   children?: ReactNode
 }
 
-export default function SampleBrowser({ samples, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, className = '', style, children }: SampleBrowserProps) {
+/** Seconds as m:ss, the way a sample's length reads in the list. */
+export function formatLength(sec: number): string {
+  const whole = Math.max(0, Math.round(sec))
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
+export default function SampleBrowser({ samples, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, brushSampleId, onPickBrush, brushColours, sampleInfo, className = '', style, children }: SampleBrowserProps) {
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
   const [tab, setTab] = useState<BrowserTab>('library')
@@ -73,40 +89,42 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
     if (localFileInput.current) localFileInput.current.value = ''
   }
 
+  const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
+
   return (
     <aside className={`workstation-region flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" aria-label="Sample browser">
-      <div className="grid grid-cols-2 gap-px border-b border-al-border bg-al-border" role="tablist" aria-label="Browser source">
-        <button type="button" role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')} className={`h-6 text-[10px] uppercase tracking-[0.12em] ${tab === 'library' ? 'bg-al-panel text-al-text shadow-[inset_0_-1px_0_var(--color-al-accent)]' : 'bg-al-sunken text-al-dim hover:text-al-muted'}`} data-testid="browser-tab-library">Library</button>
-        <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`h-6 text-[10px] uppercase tracking-[0.12em] ${tab === 'local' ? 'bg-al-panel text-al-text shadow-[inset_0_-1px_0_var(--color-al-accent)]' : 'bg-al-sunken text-al-dim hover:text-al-muted'}`} data-testid="browser-tab-local">Local</button>
+      <div className="al-bar flex h-5 shrink-0 border-b border-al-border" role="tablist" aria-label="Browser source">
+        <button type="button" role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')} className={tabClass(tab === 'library')} data-testid="browser-tab-library">Library</button>
+        <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`${tabClass(tab === 'local')} border-r-0`} data-testid="browser-tab-local">Local</button>
       </div>
       {tab === 'library' ? (
-        <form onSubmit={upload} className="space-y-1 border-b border-al-border p-1.5" data-testid="sample-upload-form">
-          <div className="flex gap-1">
-            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field flex-1" aria-label="Sample name" />
-            <label className="lm-button lm-button--neutral max-w-24 min-w-0" title={data.audio_file?.name ?? 'Choose an audio file'}>
+        <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form">
+          <div className="al-bar flex h-5">
+            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" />
+            <label className="al-cell w-10 cursor-pointer" title={data.audio_file?.name ?? 'Choose an audio file'}>
               <span className="truncate">{data.audio_file ? data.audio_file.name : 'File'}</span>
               <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => setData('audio_file', e.target.files?.[0] ?? null)} className="sr-only" />
             </label>
-            <button type="submit" disabled={processing || !data.audio_file} className={`lm-button lm-button--accent ${data.audio_file ? 'lm-button--on' : ''}`}>Upload</button>
+            <button type="submit" disabled={processing || !data.audio_file} className={`al-cell w-[60px] border-r-0 ${data.audio_file ? 'al-cell--on' : ''}`}>Upload</button>
           </div>
-          {errors.audio_file && <p className="text-[10px] text-al-danger">{errors.audio_file}</p>}
+          {errors.audio_file && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{errors.audio_file}</p>}
         </form>
       ) : (
-        <div className="space-y-1 border-b border-al-border p-1.5" data-testid="local-folder-controls">
-          <button type="button" onClick={() => void openLocalFolder()} disabled={loadingLocal} className="lm-button lm-button--neutral w-full" data-testid="open-local-folder">
-            {loadingLocal ? 'Loading…' : folderMode === 'directory-picker' ? 'Open folder' : 'Open files'}
-          </button>
+        <div className="shrink-0 border-b border-al-border" data-testid="local-folder-controls">
+          <div className="al-bar flex h-5">
+            <button type="button" onClick={() => void openLocalFolder()} disabled={loadingLocal} className="al-cell w-20" data-testid="open-local-folder">
+              {loadingLocal ? 'Loading…' : folderMode === 'directory-picker' ? 'Open folder' : 'Open files'}
+            </button>
+            <span className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted">{localFolderName ?? ''}</span>
+            {localFolderName && (
+              <button type="button" onClick={clearLocal} className="al-cell w-10 border-l border-r-0" data-testid="clear-local-folder">Clear</button>
+            )}
+          </div>
           <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { onLocalFilesSelected(e.target.files); e.target.value = '' }} />
-          {localFolderName && (
-            <div className="flex items-center justify-between gap-2 text-[10px] text-al-muted">
-              <span className="truncate">{localFolderName}</span>
-              <button type="button" onClick={clearLocal} className="uppercase tracking-wide text-al-dim hover:text-al-accent" data-testid="clear-local-folder">Clear</button>
-            </div>
-          )}
-          {localError && <p className="text-[10px] text-al-danger">{localError}</p>}
+          {localError && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{localError}</p>}
         </div>
       )}
-      <div className="border-b border-al-border p-1.5">
+      <div className="h-5 shrink-0 border-b border-al-border">
         <input
           type="search"
           value={filter}
@@ -119,16 +137,42 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto bg-al-sunken">
         {visible.length === 0 ? (
-          <p className="px-2 py-3 text-[10px] leading-relaxed text-al-dim">{activeList.length === 0 ? (tab === 'library' ? 'No samples yet. Upload one above, or open a folder under Local.' : 'Open a folder of audio files to browse them here.') : 'No match.'}</p>
+          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">{activeList.length === 0 ? (tab === 'library' ? 'No samples yet. Upload one above, or open a folder under Local.' : 'Open a folder of audio files to browse them here.') : 'No match.'}</p>
         ) : (
-          <ul className="divide-y divide-al-border" role="list" data-testid="sample-list">
+          <ul role="list" data-testid="sample-list">
             {visible.map((sample) => {
               const playing = playingSampleId === sample.id
+              const isBrush = brushSampleId === sample.id
+              const colour = brushColours.get(sample.id)
+              const info = sampleInfo.get(sample.id)
+              const kind = info?.analysis?.kind
+              const bpm = info?.analysis?.tempo?.bpm
               return (
-                <li key={`${tab}-${sample.id}`} draggable onDragStart={(event) => onDragStart(event, sample)} className={`group flex h-6 cursor-grab items-center gap-1 pl-2 pr-1 ${playing ? 'bg-al-accent-soft' : 'hover:bg-al-raised'}`}>
-                  <span className="min-w-0 flex-1 truncate text-[11px] text-al-text">{sample.name}</span>
-                  <button type="button" disabled={!enabled} onClick={() => (playing ? onStop() : onPlay(sample))} aria-label={playing ? 'Stop' : 'Play'} aria-pressed={playing} className={`lm-button lm-button--accent h-4 ${playing ? 'lm-button--on' : ''}`}>{playing ? 'Stop' : 'Play'}</button>
-                  {tab === 'library' && <button type="button" onClick={() => router.delete(`/samples/${sample.id}`)} aria-label={`Delete ${sample.name}`} className="h-4 px-1 text-al-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger">×</button>}
+                <li
+                  key={`${tab}-${sample.id}`}
+                  draggable
+                  onDragStart={(event) => onDragStart(event, sample)}
+                  onClick={() => onPickBrush(sample)}
+                  aria-current={isBrush ? 'true' : undefined}
+                  title="Click to paint with this sample, or drag it onto the field"
+                  className={`group flex h-5 cursor-pointer items-center gap-1.5 border-b border-al-line pl-1.5 text-[11px] ${isBrush ? 'bg-al-accent-soft text-al-text' : 'text-al-text hover:bg-al-raised'}`}
+                  data-testid="sample-row"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-2 shrink-0 rounded-full border border-al-hairline"
+                    style={colour ? { background: `var(--lm-brush-${colour})`, borderColor: 'transparent' } : undefined}
+                  />
+                  {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
+                  <span className="min-w-0 flex-1 truncate">{sample.name}</span>
+                  {bpm != null && <span className="shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
+                  {info && <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatLength(info.durationSec)}</span>}
+                  <span className="al-bar flex h-full shrink-0">
+                    {tab === 'library' && (
+                      <button type="button" onClick={(event) => { event.stopPropagation(); router.delete(`/samples/${sample.id}`) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger">×</button>
+                    )}
+                    <button type="button" disabled={!enabled} onClick={(event) => { event.stopPropagation(); if (playing) onStop(); else onPlay(sample) }} aria-label={playing ? 'Stop' : 'Play'} aria-pressed={playing} className={`al-cell w-10 border-l border-r-0 ${playing ? 'al-cell--on' : ''}`}>{playing ? 'Stop' : 'Play'}</button>
+                  </span>
                 </li>
               )
             })}

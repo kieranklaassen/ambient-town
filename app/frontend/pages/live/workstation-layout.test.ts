@@ -1,30 +1,21 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  COMPACT_QUARTER_CELL,
+  DEFAULT_BROWSER_COLS,
+  DEFAULT_DEVICE_ROWS,
   FALLBACK_LAYOUT,
-  defaultBrowserCols,
-  defaultDeviceRows,
-  headerRowsForCell,
+  HEADER_ROWS,
+  WORKSTATION_CELL,
   layoutWorkstation,
   snapCount,
 } from './workstation-layout'
 
-describe('headerRowsForCell', () => {
-  it('uses two rows at compact quarter, one otherwise', () => {
-    expect(headerRowsForCell(COMPACT_QUARTER_CELL)).toBe(2)
-    expect(headerRowsForCell(48)).toBe(1)
-    expect(headerRowsForCell(72)).toBe(1)
-  })
-})
-
 describe('defaults', () => {
-  it('matches the previous breakpoint spans', () => {
-    expect(defaultBrowserCols(24)).toBe(10)
-    expect(defaultBrowserCols(48)).toBe(3)
-    expect(defaultDeviceRows(24)).toBe(6)
-    expect(defaultDeviceRows(48)).toBe(3)
-    expect(defaultDeviceRows(72)).toBe(2)
+  it('sits on the 20px row of the module with a one-row header', () => {
+    expect(WORKSTATION_CELL).toBe(20)
+    expect(HEADER_ROWS).toBe(1)
+    expect(DEFAULT_BROWSER_COLS * WORKSTATION_CELL).toBe(240)
+    expect(DEFAULT_DEVICE_ROWS * WORKSTATION_CELL).toBe(120)
   })
 })
 
@@ -39,36 +30,36 @@ describe('snapCount', () => {
 describe('layoutWorkstation', () => {
   it('consumes every complete viewport row', () => {
     const layout = layoutWorkstation(
-      { widthPx: 1440, heightPx: 1080, cellPx: 72 },
-      { browserCols: 3, deviceRows: 2 },
+      { widthPx: 1440, heightPx: 900, cellPx: 20 },
+      { browserCols: 12, deviceRows: 6 },
     )
-    expect(layout.rowCount).toBe(15)
-    expect(layout.headerRows + layout.contentRows + layout.deviceRows).toBe(15)
-    expect(layout.deviceStart + layout.deviceRows - 1).toBe(15)
-    expect(layout.timelineCol).toBe(4)
+    expect(layout.rowCount).toBe(45)
+    expect(layout.headerRows + layout.contentRows + layout.deviceRows).toBe(45)
+    expect(layout.deviceStart + layout.deviceRows - 1).toBe(45)
+    expect(layout.timelineCol).toBe(13)
   })
 
   it('clamps the browser so the timeline keeps a minimum span', () => {
     const layout = layoutWorkstation(
-      { widthPx: 576, heightPx: 864, cellPx: 48 },
-      { browserCols: 20, deviceRows: 3 },
+      { widthPx: 600, heightPx: 800, cellPx: 20 },
+      { browserCols: 40, deviceRows: 6 },
     )
-    expect(layout.colCount).toBe(12)
-    expect(layout.browserCols).toBe(8)
-    expect(layout.timelineCol).toBe(9)
+    expect(layout.colCount).toBe(30)
+    expect(layout.browserCols).toBe(18)
+    expect(layout.timelineCol).toBe(19)
   })
 
   it('clamps the device strip so the timeline keeps a minimum height', () => {
     const layout = layoutWorkstation(
-      { widthPx: 1440, heightPx: 1080, cellPx: 72 },
-      { browserCols: 3, deviceRows: 40 },
+      { widthPx: 1440, heightPx: 900, cellPx: 20 },
+      { browserCols: 12, deviceRows: 60 },
     )
-    expect(layout.deviceRows).toBe(10)
-    expect(layout.contentRows).toBe(4)
+    expect(layout.deviceRows).toBe(38)
+    expect(layout.contentRows).toBe(6)
   })
 
   it('falls back when the shell has not been measured', () => {
-    expect(layoutWorkstation({ widthPx: 0, heightPx: 0, cellPx: 72 }, { browserCols: 3, deviceRows: 2 })).toEqual(
+    expect(layoutWorkstation({ widthPx: 0, heightPx: 0, cellPx: 20 }, { browserCols: 12, deviceRows: 6 })).toEqual(
       FALLBACK_LAYOUT,
     )
   })

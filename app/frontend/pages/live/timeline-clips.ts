@@ -2,7 +2,14 @@
 // can never disagree: the timeline renders from these helpers and the clip
 // scheduler plays from them.
 
-import { LOOP_LENGTH_SEC, type SampleRegion } from './timeline-model'
+import {
+  DEFAULT_STROKE_ROWS,
+  LOOP_LENGTH_SEC,
+  clampRows,
+  createRegionId,
+  type AutomationPoint,
+  type SampleRegion,
+} from './timeline-model'
 
 /** A clip can never be trimmed shorter than this — below it there is nothing to grab. */
 export const MIN_CLIP_SEC = 0.05
@@ -14,6 +21,36 @@ export interface ClipFades {
 
 export function clipEndSec(clip: SampleRegion): number {
   return clip.startSec + clip.durationSec
+}
+
+/** Length of one pass of the source from where the stroke enters it; null until decoded. */
+export function passLengthSec(clip: SampleRegion): number | null {
+  if (clip.sourceDurationSec == null) return null
+  return Math.max(MIN_CLIP_SEC, clip.sourceDurationSec - clip.offsetSec)
+}
+
+/** How many passes of the source the stroke plays: 1 until it outlives the source, then it repeats. */
+export function clipRepeats(clip: SampleRegion): number {
+  const pass = passLengthSec(clip)
+  if (pass == null) return 1
+  return Math.max(1, clip.durationSec / pass)
+}
+
+export function isClipLooping(clip: SampleRegion): boolean {
+  return clipRepeats(clip) > 1 + 1e-6
+}
+
+/**
+ * The brush size as loudness: the default two rows is the sample's own level,
+ * and each doubling of the height is 6 dB.
+ */
+export function strokeGainDb(rows: number): number {
+  return 6 * Math.log2(clampRows(rows) / DEFAULT_STROKE_ROWS)
+}
+
+/** True when two strokes share at least one row of the field. */
+export function rowsOverlap(a: SampleRegion, b: SampleRegion): boolean {
+  return a.row < b.row + b.rows && b.row < a.row + a.rows
 }
 
 /** True once the sample has decoded and the source bounds are known. */
@@ -69,16 +106,27 @@ export function trimClipStart(clip: SampleRegion, deltaSec: number): SampleRegio
   })
 }
 
-/** Drags the right edge: only the audible length changes. */
+/**
+ * Moves the stroke to other rows, keeping it whole inside the field.
+ * `fieldRows` is how many rows the field shows.
+ */
+export function moveClipRows(clip: SampleRegion, deltaRows: number, fieldRows: number): SampleRegion {
+  const row = clamp(clip.row + Math.round(deltaRows), 0, Math.max(0, fieldRows - clip.rows))
+  if (row === clip.row) return clip
+  return { ...clip, row }
+}
+
+/**
+ * Drags the right edge: only the audible length changes. Past the end of the
+ * source the stroke repeats it, so the only limit outward is the loop.
+ */
 export function trimClipEnd(
   clip: SampleRegion,
   deltaSec: number,
   loopLengthSec: number = LOOP_LENGTH_SEC,
 ): SampleRegion {
   if (clip.sourceDurationSec == null) return clip
-  const sourceRemaining = clip.sourceDurationSec - clip.offsetSec
-  const loopRemaining = loopLengthSec - clip.startSec
-  const maxDuration = Math.max(MIN_CLIP_SEC, Math.min(sourceRemaining, loopRemaining))
+  const maxDuration = Math.max(MIN_CLIP_SEC, loopLengthSec - clip.startSec)
   const durationSec = clamp(clip.durationSec + deltaSec, MIN_CLIP_SEC, maxDuration)
   if (durationSec === clip.durationSec) return clip
   return withClampedFades({ ...clip, durationSec })
@@ -105,7 +153,7 @@ export function applySourceDuration(
   sourceDurationSec: number,
   loopLengthSec: number = LOOP_LENGTH_SEC,
 ): SampleRegion {
-  if (clip.sourceDurationSec != null) {
+  if (clip.sourceDurationSec != null || clip.fixedLength) {
     return withClampedFades({ ...clip, sourceDurationSec })
   }
   // A source longer than the room left in the loop lands trimmed to fit.
@@ -119,8 +167,9 @@ export function applySourceDuration(
 }
 
 /**
- * Fades after overlap crossfades are folded in. Where two clips overlap, both
- * gain a fade covering the overlap; a longer explicit fade wins. Nothing is
+ * Fades after overlap crossfades are folded in. Where two strokes that share
+ * a row overlap in time, both gain a fade covering the overlap; a longer
+ * explicit fade wins. Strokes on separate rows layer without one. Nothing is
  * stored, so moving or trimming a clip recomputes its crossfades for free.
  */
 export function effectiveFades(clips: readonly SampleRegion[]): Map<string, ClipFades> {
@@ -132,7 +181,8 @@ export function effectiveFades(clips: readonly SampleRegion[]): Map<string, Clip
   const ordered = [...clips].sort((a, b) => a.startSec - b.startSec)
   for (let i = 0; i < ordered.length - 1; i++) {
     const earlier = ordered[i]
-    const later = ordered[i + 1]
+    const later = ordered.slice(i + 1).find((candidate) => rowsOverlap(earlier, candidate))
+    if (!later) continue
     const overlap = Math.min(
       clipEndSec(earlier) - later.startSec,
       earlier.durationSec,
@@ -148,4 +198,142 @@ export function effectiveFades(clips: readonly SampleRegion[]): Map<string, Clip
   }
 
   return fades
+}
+
+/** Ids of the strokes whose drawn fades come from a crossfade with a neighbour. */
+export function crossfadedEdges(
+  clips: readonly SampleRegion[],
+  fades: ReadonlyMap<string, ClipFades>,
+): { fadeIn: Set<string>; fadeOut: Set<string> } {
+  const fadeIn = new Set<string>()
+  const fadeOut = new Set<string>()
+  for (const clip of clips) {
+    const effective = fades.get(clip.id)
+    if (!effective) continue
+    if (effective.fadeInSec > clip.fadeInSec) fadeIn.add(clip.id)
+    if (effective.fadeOutSec > clip.fadeOutSec) fadeOut.add(clip.id)
+  }
+  return { fadeIn, fadeOut }
+}
+
+// Automation -----------------------------------------------------------------
+
+/** The level an automation line gives at `t` (0..1 along the stroke); flat at 1 without points. */
+export function automationValueAt(points: readonly AutomationPoint[], t: number): number {
+  if (points.length === 0) return 1
+  if (t <= points[0][0]) return points[0][1]
+  for (let i = 1; i < points.length; i++) {
+    const [t0, v0] = points[i - 1]
+    const [t1, v1] = points[i]
+    if (t <= t1) return t1 === t0 ? v1 : v0 + ((v1 - v0) * (t - t0)) / (t1 - t0)
+  }
+  return points[points.length - 1][1]
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value))
+}
+
+/** Adds a breakpoint and says where it landed in the ordered list. */
+export function addAutomationPoint(
+  clip: SampleRegion,
+  t: number,
+  value: number,
+): { clip: SampleRegion; index: number } {
+  const point: AutomationPoint = [clamp01(t), clamp01(value)]
+  const index = clip.automation.findIndex(([at]) => at > point[0])
+  const at = index < 0 ? clip.automation.length : index
+  const automation = [...clip.automation.slice(0, at), point, ...clip.automation.slice(at)]
+  return { clip: { ...clip, automation }, index: at }
+}
+
+/** Moves a breakpoint; it cannot pass its neighbours, so the line never folds back. */
+export function moveAutomationPoint(
+  clip: SampleRegion,
+  index: number,
+  t: number,
+  value: number,
+): SampleRegion {
+  if (index < 0 || index >= clip.automation.length) return clip
+  const min = index > 0 ? clip.automation[index - 1][0] : 0
+  const max = index < clip.automation.length - 1 ? clip.automation[index + 1][0] : 1
+  const automation = clip.automation.map(
+    (point, at): AutomationPoint => (at === index ? [clamp(t, min, max), clamp01(value)] : point),
+  )
+  return { ...clip, automation }
+}
+
+export function removeAutomationPoint(clip: SampleRegion, index: number): SampleRegion {
+  if (index < 0 || index >= clip.automation.length) return clip
+  return { ...clip, automation: clip.automation.filter((_, at) => at !== index) }
+}
+
+/** The part of an automation line between two positions, stretched back onto 0..1. */
+function sliceAutomation(
+  points: readonly AutomationPoint[],
+  from: number,
+  to: number,
+): AutomationPoint[] {
+  if (points.length === 0 || to <= from) return []
+  const span = to - from
+  const inside = points.filter(([t]) => t > from && t < to)
+  return [
+    [0, automationValueAt(points, from)],
+    ...inside.map(([t, value]): AutomationPoint => [(t - from) / span, value]),
+    [1, automationValueAt(points, to)],
+  ]
+}
+
+// Erase ----------------------------------------------------------------------
+
+/**
+ * Takes the paint between two timeline seconds off a stroke. What is left is
+ * nothing, the stroke shortened from one end, or two strokes either side of
+ * the gap; each keeps playing the part of the sound it played before. A piece
+ * of a repeating stroke restarts its repeats from its own first second.
+ */
+export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): SampleRegion[] {
+  const start = clip.startSec
+  const end = clipEndSec(clip)
+  const from = Math.max(start, Math.min(fromSec, toSec))
+  const to = Math.min(end, Math.max(fromSec, toSec))
+  if (to <= from) return [clip]
+
+  const pass = passLengthSec(clip)
+  const pieces: SampleRegion[] = []
+  const keep = (pieceStart: number, pieceEnd: number, first: boolean) => {
+    const durationSec = pieceEnd - pieceStart
+    if (durationSec < MIN_CLIP_SEC) return
+    const into = pieceStart - start
+    pieces.push(
+      withClampedFades({
+        ...clip,
+        id: first ? clip.id : createRegionId(),
+        startSec: pieceStart,
+        durationSec,
+        offsetSec: clip.offsetSec + (pass == null ? 0 : into % pass),
+        fadeInSec: pieceStart === start ? clip.fadeInSec : 0,
+        fadeOutSec: pieceEnd === end ? clip.fadeOutSec : 0,
+        automation: sliceAutomation(
+          clip.automation,
+          into / clip.durationSec,
+          (pieceEnd - start) / clip.durationSec,
+        ),
+        fixedLength: true,
+      }),
+    )
+  }
+  keep(start, from, true)
+  keep(to, end, pieces.length === 0)
+  return pieces
+}
+
+/** A copy placed right after the original, or back at the start of its rows when there is no room. */
+export function duplicateClip(
+  clip: SampleRegion,
+  loopLengthSec: number = LOOP_LENGTH_SEC,
+): SampleRegion {
+  const after = clipEndSec(clip)
+  const startSec = after + clip.durationSec <= loopLengthSec ? after : clip.startSec
+  return { ...clip, id: createRegionId(), startSec }
 }
