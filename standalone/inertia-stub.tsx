@@ -1,0 +1,38 @@
+// Stands in for @inertiajs/react in the standalone build, where there is no
+// server to visit. Only the surface the live page touches is covered.
+import { useEffect, useState, type ReactNode } from 'react'
+
+const SERVER_ONLY = 'This needs the Rails app. Use the Local tab to load your own files.'
+
+export function Head({ title }: { title?: string; children?: ReactNode }) {
+  useEffect(() => {
+    if (title) document.title = title
+  }, [title])
+  return null
+}
+
+export const router = {
+  delete(_url: string) {},
+}
+
+export function useForm<T extends Record<string, unknown>>(initial: T) {
+  const [data, setAll] = useState<T>(initial)
+  const [errors, setErrors] = useState<Partial<Record<keyof T, string>>>({})
+
+  return {
+    data,
+    errors,
+    processing: false,
+    setData<K extends keyof T>(key: K, value: T[K]) {
+      setAll((previous) => ({ ...previous, [key]: value }))
+    },
+    post(_url: string, _options?: unknown) {
+      const first = Object.keys(initial)[0] as keyof T
+      setErrors({ [first]: SERVER_ONLY } as Partial<Record<keyof T, string>>)
+    },
+    reset() {
+      setAll(initial)
+      setErrors({})
+    },
+  }
+}

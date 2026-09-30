@@ -15,7 +15,9 @@
   },
   "scripts": {
     "check": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "standalone": "vite build -c vite.standalone.config.ts",
+    "standalone:preview": "vite preview -c vite.standalone.config.ts"
   },
   "dependencies": {
     "@inertiajs/react": "^3.6.1",

@@ -31,3 +31,4 @@ node_modules/
 
 # macOS
 .DS_Store
+/standalone/dist
