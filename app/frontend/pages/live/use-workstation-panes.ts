@@ -1,8 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 
 import {
-  defaultBrowserCols,
-  defaultDeviceRows,
+  DEFAULT_BROWSER_COLS,
+  DEFAULT_DEVICE_ROWS,
+  WORKSTATION_CELL,
   layoutWorkstation,
   snapCount,
   type WorkstationLayout,
@@ -27,18 +28,17 @@ export interface WorkstationPanes {
 function readCellPx(el: HTMLElement): number {
   const raw = getComputedStyle(el).getPropertyValue('--sg-cell')
   const cellPx = Number.parseFloat(raw)
-  return Number.isFinite(cellPx) && cellPx > 0 ? cellPx : 24
+  return Number.isFinite(cellPx) && cellPx > 0 ? cellPx : WORKSTATION_CELL
 }
 
 export function useWorkstationPanes(): WorkstationPanes {
   const shellRef = useRef<HTMLElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
-  const [cellPx, setCellPx] = useState(24)
+  const [cellPx, setCellPx] = useState(WORKSTATION_CELL)
   const [shellSize, setShellSize] = useState({ widthPx: 0, heightPx: 0 })
-  const [browserCols, setBrowserCols] = useState(() => defaultBrowserCols(24))
-  const [deviceRows, setDeviceRows] = useState(() => defaultDeviceRows(24))
+  const [browserCols, setBrowserCols] = useState(DEFAULT_BROWSER_COLS)
+  const [deviceRows, setDeviceRows] = useState(DEFAULT_DEVICE_ROWS)
   const [dragging, setDragging] = useState(false)
-  const defaultsReadyRef = useRef(false)
 
   const measure = useCallback(() => {
     const el = shellRef.current
@@ -46,11 +46,6 @@ export function useWorkstationPanes(): WorkstationPanes {
     const nextCell = readCellPx(el)
     setCellPx(nextCell)
     setShellSize({ widthPx: el.clientWidth, heightPx: el.clientHeight })
-    if (!defaultsReadyRef.current) {
-      defaultsReadyRef.current = true
-      setBrowserCols(defaultBrowserCols(nextCell))
-      setDeviceRows(defaultDeviceRows(nextCell))
-    }
   }, [])
 
   useLayoutEffect(() => {

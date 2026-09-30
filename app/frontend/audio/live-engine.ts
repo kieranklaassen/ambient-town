@@ -4,18 +4,28 @@
 // and imports nothing from Inertia, pages, or server-derived state. The UI
 // calls methods; nothing here reads props.
 //
-// Signal flow (same sound as the former in-app engine, restructured):
-//   synth (InstrumentTrack) ─┐
-//   timeline clips (AudioTrack) ─┼→ master fader (0.8) → Dattorro plate → meter → destination
-//   live input (LiveInputTrack) ─┘  (getUserMedia, monitoring through the same mix)
+// Signal flow:
+//   synth (InstrumentTrack) ──────────────────────┐
+//   brush tracks (one AudioTrack per sample,      │
+//     each with a level-automation insert)        │
+//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → meter → destination
+//   live input (LiveInputTrack) ──────────────────┘  (getUserMedia, monitoring through the same mix)
 
 import {
+  ParamLane,
   createEngine,
+  createUtility,
+  nodeDeviceParam,
   type AudioTrack,
+  type Breakpoint,
+  type Clip,
   type Engine,
+  type GroupTrack,
   type InstrumentTrack,
+  type LaneWriter,
   type LiveInputTrack,
   type LoadedSample,
+  type Utility,
 } from '@kieranklaassen/live-mix'
 import {
   createDattorroReverb,
@@ -57,6 +67,33 @@ export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
   video: false,
 }
 
+/**
+ * What one sample's strokes play through: its own track, so it can be muted,
+ * soloed and levelled on its own, with a gain insert the strokes' level
+ * automation writes to (the track fader stays the mixer's).
+ */
+export interface BrushTrack {
+  sampleId: number
+  track: AudioTrack
+  automation: ParamLane
+}
+
+interface BrushChannel extends BrushTrack {
+  trim: Utility
+  writer: LaneWriter
+}
+
+/** One sample's part of the arrangement: its clips and its level lane in dB. */
+export interface BrushArrangement {
+  sampleId: number
+  clips: readonly Clip[]
+  automation: readonly Breakpoint[]
+}
+
+export function brushTrackName(sampleId: number): string {
+  return `brush-${sampleId}`
+}
+
 export type ReverbParam = 'mix' | 'decay' | 'damping' | 'predelayMs'
 
 /** Device-loading overrides (tests pass compiled modules and a mock node factory). */
@@ -69,7 +106,8 @@ export class LiveEngine {
   readonly context: AudioContext
   readonly engine: Engine
   readonly synth: InstrumentTrack
-  readonly clips: AudioTrack
+  /** The bus every brush track feeds: one level and pan for all painted sound. */
+  readonly clips: GroupTrack
   /** Live input (mic/instrument); node-free until a stream is attached. */
   readonly input: LiveInputTrack
   readonly plate: DattorroReverb
@@ -77,12 +115,13 @@ export class LiveEngine {
   // Which sample currently occupies the core's single audition voice.
   private voiceSampleId: number | null = null
   private inputStream: MediaStream | null = null
+  private readonly brushes = new Map<number, BrushChannel>()
 
   private constructor(
     context: AudioContext,
     engine: Engine,
     synth: InstrumentTrack,
-    clips: AudioTrack,
+    clips: GroupTrack,
     input: LiveInputTrack,
     plate: DattorroReverb,
     instrument: InstrumentDevice,
@@ -111,7 +150,7 @@ export class LiveEngine {
     const engine = createEngine({
       context,
       master: { gain: DEFAULT_MASTER_GAIN, meter: true },
-      samples: { peaks: true },
+      samples: { peaks: true, analysis: true },
       loop: { enabled: true, lengthSec: LOOP_LENGTH_SEC },
       tickMs: SCHEDULE_TICK_MS,
     })
@@ -121,7 +160,7 @@ export class LiveEngine {
     ])
     const synth = engine.addInstrumentTrack('synth', { device: instrument })
     engine.master.addInsert(plate)
-    const clips = engine.addAudioTrack('clips', { lookaheadSec: SCHEDULE_LOOKAHEAD_SEC })
+    const clips = engine.addGroup('clips')
     const input = engine.addLiveInputTrack('input')
 
     return new LiveEngine(context, engine, synth, clips, input, plate, instrument)
@@ -141,6 +180,60 @@ export class LiveEngine {
 
   setMasterGain(value: number): void {
     this.engine.master.setLevel(value)
+  }
+
+  // Brush tracks -------------------------------------------------------------
+
+  /** The track a sample's strokes play through, made the first time it is asked for. */
+  brushTrack(sampleId: number): BrushTrack {
+    const existing = this.brushes.get(sampleId)
+    if (existing) return existing
+    const track = this.engine.addAudioTrack(brushTrackName(sampleId), {
+      lookaheadSec: SCHEDULE_LOOKAHEAD_SEC,
+    })
+    this.clips.add(track)
+    const trim = createUtility(this.context)
+    track.strip.addInsert(trim)
+    const automation = new ParamLane({ min: -60, max: 12, defaultValue: 0 })
+    const writer = this.engine.automation.add(automation, nodeDeviceParam(trim, 'gainDb'))
+    const channel: BrushChannel = { sampleId, track, automation, trim, writer }
+    this.brushes.set(sampleId, channel)
+    return channel
+  }
+
+  /** Every brush track, in the order the samples were first painted. */
+  brushTracks(): BrushTrack[] {
+    return [...this.brushes.values()]
+  }
+
+  removeBrushTrack(sampleId: number): void {
+    const channel = this.brushes.get(sampleId)
+    if (!channel) return
+    this.brushes.delete(sampleId)
+    this.engine.automation.remove(channel.writer)
+    this.clips.remove(channel.track)
+    this.engine.removeTrack(channel.track.name)
+    channel.trim.dispose()
+  }
+
+  /**
+   * Hand the engine the whole arrangement. Samples in it get a track if they
+   * have none; tracks of samples no longer in it play nothing but stay, so a
+   * mixer setting survives taking the last stroke off and painting again.
+   */
+  setArrangement(arrangement: readonly BrushArrangement[]): void {
+    const present = new Set<number>()
+    for (const part of arrangement) {
+      present.add(part.sampleId)
+      const channel = this.brushTrack(part.sampleId)
+      channel.track.clips.set([...part.clips])
+      channel.automation.replace(part.automation)
+    }
+    for (const channel of this.brushes.values()) {
+      if (present.has(channel.sampleId)) continue
+      channel.track.clips.set([])
+      channel.automation.clear()
+    }
   }
 
   // Live input ---------------------------------------------------------------
@@ -208,6 +301,7 @@ export class LiveEngine {
   }
 
   forgetSample(sampleId: number): void {
+    this.removeBrushTrack(sampleId)
     this.engine.samples.forget(String(sampleId))
     if (this.voiceSampleId === sampleId) this.voiceSampleId = null
   }

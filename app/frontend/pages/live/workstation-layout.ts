@@ -1,12 +1,15 @@
 import type { CSSProperties } from 'react'
 
-/** Compact swiss-grid quarter cell (24px). Header uses 2 rows at this scale. */
-export const COMPACT_QUARTER_CELL = 24
+/**
+ * The shell's cell: one row of the design's 40 × 20 px module. Columns are
+ * counted in the same cell, so a pane edge lands on every half column.
+ */
+export const WORKSTATION_CELL = 20
 
-export const MIN_BROWSER_COLS = 2
-export const MIN_TIMELINE_COLS = 4
+export const MIN_BROWSER_COLS = 6
+export const MIN_TIMELINE_COLS = 12
 export const MIN_DEVICE_ROWS = 2
-export const MIN_TIMELINE_ROWS = 4
+export const MIN_TIMELINE_ROWS = 6
 
 export interface WorkstationSize {
   widthPx: number
@@ -34,29 +37,22 @@ export interface WorkstationLayout {
 /** Fallback used before the shell is measured (SSR / first layout). */
 export const FALLBACK_LAYOUT: WorkstationLayout = {
   headerRows: 1,
-  browserCols: 3,
-  timelineCol: 4,
+  browserCols: 12,
+  timelineCol: 13,
   contentStart: 2,
-  contentRows: 9,
-  deviceStart: 11,
-  deviceRows: 2,
-  colCount: 12,
-  rowCount: 12,
+  contentRows: 23,
+  deviceStart: 25,
+  deviceRows: 6,
+  colCount: 48,
+  rowCount: 30,
 }
 
-export function headerRowsForCell(cellPx: number): number {
-  return cellPx <= COMPACT_QUARTER_CELL ? 2 : 1
-}
-
-export function defaultBrowserCols(cellPx: number): number {
-  return cellPx <= COMPACT_QUARTER_CELL ? 4 : 3
-}
-
-export function defaultDeviceRows(cellPx: number): number {
-  if (cellPx <= COMPACT_QUARTER_CELL) return 5
-  if (cellPx <= 48) return 3
-  return 2
-}
+/** The header is one row of the module. */
+export const HEADER_ROWS = 1
+/** Six columns of the module: room for a sample's swatch, icon, name and length. */
+export const DEFAULT_BROWSER_COLS = 12
+/** A one-row title bar over five rows of controls. */
+export const DEFAULT_DEVICE_ROWS = 6
 
 export function snapCount(px: number, cellPx: number): number {
   if (cellPx <= 0) return 1
@@ -80,7 +76,7 @@ export function layoutWorkstation(
 
   const colCount = Math.max(MIN_BROWSER_COLS + MIN_TIMELINE_COLS, Math.floor(size.widthPx / cellPx))
   const rowCount = Math.floor(size.heightPx / cellPx)
-  const headerRows = headerRowsForCell(cellPx)
+  const headerRows = HEADER_ROWS
   const minBodyRows = MIN_TIMELINE_ROWS + MIN_DEVICE_ROWS
   if (rowCount < headerRows + minBodyRows) return FALLBACK_LAYOUT
 

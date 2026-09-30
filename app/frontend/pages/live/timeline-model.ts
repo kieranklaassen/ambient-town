@@ -1,6 +1,17 @@
 export const LOOP_LENGTH_SEC = 32
 export const PLACEHOLDER_DURATION_SEC = 2
 
+/** Height of one row of the paint field; a stroke is a whole number of rows tall. */
+export const ROW_PX = 20
+/** The brush size a new stroke gets: two rows plays the sample at its own level. */
+export const DEFAULT_STROKE_ROWS = 2
+export const MAX_STROKE_ROWS = 4
+/** Strokes land on half seconds unless the snap is held off. */
+export const SNAP_SEC = 0.5
+
+/** One level-automation breakpoint: how far along the stroke (0..1) and how loud (0..1). */
+export type AutomationPoint = readonly [t: number, value: number]
+
 /**
  * A slice of a decoded sample placed on the timeline — an Ableton-style clip.
  *
@@ -8,6 +19,10 @@ export const PLACEHOLDER_DURATION_SEC = 2
  * enters the source, and `durationSec` is the audible length (not the source
  * length). `sourceDurationSec` stays null until the sample has been decoded,
  * which is what tells the edit helpers whether the source bounds are known.
+ * A stroke longer than what is left of its source repeats it.
+ *
+ * `row` and `rows` place it on the paint field: the top row and the brush
+ * size, which is also how loud it plays (`strokeGainDb`).
  */
 export interface SampleRegion {
   id: string
@@ -20,6 +35,14 @@ export interface SampleRegion {
   sourceDurationSec: number | null
   fadeInSec: number
   fadeOutSec: number
+  row: number
+  rows: number
+  /** A muted stroke stays on the field and is left out of playback. */
+  muted: boolean
+  /** Level automation across the stroke, ordered by position; empty plays it flat. */
+  automation: readonly AutomationPoint[]
+  /** Painted to a length: decoding the sample later keeps it instead of taking the whole source. */
+  fixedLength: boolean
 }
 
 export function clampTime(sec: number, loopLengthSec: number): number {
@@ -54,6 +77,9 @@ export function createSampleRegion(input: {
   durationSec?: number
   sourceDurationSec?: number
   id?: string
+  row?: number
+  rows?: number
+  fixedLength?: boolean
 }): SampleRegion {
   const sourceDurationSec = input.sourceDurationSec ?? null
   return {
@@ -67,7 +93,22 @@ export function createSampleRegion(input: {
     sourceDurationSec,
     fadeInSec: 0,
     fadeOutSec: 0,
+    row: Math.max(0, Math.round(input.row ?? 0)),
+    rows: clampRows(input.rows ?? DEFAULT_STROKE_ROWS),
+    muted: false,
+    automation: [],
+    fixedLength: input.fixedLength ?? false,
   }
+}
+
+export function clampRows(rows: number): number {
+  return Math.min(MAX_STROKE_ROWS, Math.max(1, Math.round(rows)))
+}
+
+/** Rounds to the snap grid; `stepSec` of 0 leaves the time free. */
+export function snapSec(sec: number, stepSec: number = SNAP_SEC): number {
+  if (stepSec <= 0) return sec
+  return Math.round(sec / stepSec) * stepSec
 }
 
 export function advancePlayhead(

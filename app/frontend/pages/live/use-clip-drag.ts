@@ -1,15 +1,17 @@
 import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 
 import {
+  clipEndSec,
   isClipTrimmable,
   moveClip,
+  moveClipRows,
   setFadeIn,
   setFadeOut,
   trimClipEnd,
   trimClipStart,
   type ClipFades,
 } from './timeline-clips'
-import { LOOP_LENGTH_SEC, type SampleRegion } from './timeline-model'
+import { LOOP_LENGTH_SEC, ROW_PX, SNAP_SEC, snapSec, type SampleRegion } from './timeline-model'
 
 export type ClipDragTarget = 'move' | 'trim-start' | 'trim-end' | 'fade-in' | 'fade-out'
 
@@ -25,19 +27,25 @@ export interface ClipHit {
   fadeInPx: number
   fadeOutPx: number
   trimmable: boolean
+  /** Radius of the stroke's rounded ends; nothing can be pressed in the corners outside them. */
+  capPx?: number
 }
 
 /**
  * Which part of a clip a press landed on. Fade handles sit in the top band and
- * win over the trim strip they overlap, so a fade that has been dragged to zero
- * is still grabbable at the corner.
+ * win over the trim strip they overlap. A fade shorter than the rounded end is
+ * grabbed where the end meets the top edge, so one dragged to zero can still
+ * be picked up.
  */
 export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
   if (!hit.trimmable) return 'move'
 
   if (hit.offsetYPx <= FADE_HANDLE_PX) {
-    if (Math.abs(hit.offsetXPx - hit.fadeInPx) <= FADE_HANDLE_PX) return 'fade-in'
-    if (Math.abs(hit.offsetXPx - (hit.widthPx - hit.fadeOutPx)) <= FADE_HANDLE_PX) return 'fade-out'
+    const cap = Math.min(hit.capPx ?? 0, hit.widthPx / 2)
+    const fadeInX = Math.max(hit.fadeInPx, cap)
+    const fadeOutX = hit.widthPx - Math.max(hit.fadeOutPx, cap)
+    if (Math.abs(hit.offsetXPx - fadeInX) <= FADE_HANDLE_PX) return 'fade-in'
+    if (Math.abs(hit.offsetXPx - fadeOutX) <= FADE_HANDLE_PX) return 'fade-out'
   }
 
   // A narrow clip shrinks its trim strips so there is always an interior to grab.
@@ -52,20 +60,39 @@ export function secondsPerPixel(widthPx: number, loopLengthSec: number = LOOP_LE
   return loopLengthSec / widthPx
 }
 
-/** Applies a drag of `deltaSec` from where the clip stood when the press landed. */
+export interface ClipDragOptions {
+  /** Rows the pointer moved; only a move follows it. */
+  deltaRows?: number
+  /** Rows the field shows, so a move stays inside it. */
+  fieldRows?: number
+  /** Grid the dragged edge lands on, in seconds; 0 leaves it free. */
+  snapStepSec?: number
+}
+
+/**
+ * Applies a drag of `deltaSec` from where the clip stood when the press
+ * landed. A move and the trims land the edge they carry on the snap grid;
+ * fades stay free.
+ */
 export function applyClipDrag(
   origin: SampleRegion,
   target: ClipDragTarget,
   deltaSec: number,
   loopLengthSec: number = LOOP_LENGTH_SEC,
+  { deltaRows = 0, fieldRows = Infinity, snapStepSec = 0 }: ClipDragOptions = {},
 ): SampleRegion {
+  const snappedDelta = (edgeSec: number) => snapSec(edgeSec + deltaSec, snapStepSec) - edgeSec
   switch (target) {
     case 'move':
-      return moveClip(origin, deltaSec, loopLengthSec)
+      return moveClipRows(
+        moveClip(origin, snappedDelta(origin.startSec), loopLengthSec),
+        deltaRows,
+        fieldRows,
+      )
     case 'trim-start':
-      return trimClipStart(origin, deltaSec)
+      return trimClipStart(origin, snappedDelta(origin.startSec))
     case 'trim-end':
-      return trimClipEnd(origin, deltaSec, loopLengthSec)
+      return trimClipEnd(origin, snappedDelta(clipEndSec(origin)), loopLengthSec)
     case 'fade-in':
       return setFadeIn(origin, origin.fadeInSec + deltaSec)
     case 'fade-out':
@@ -82,7 +109,9 @@ interface ClipDragSession {
   target: ClipDragTarget
   origin: SampleRegion
   originClientX: number
+  originClientY: number
   secondsPerPixel: number
+  fieldRows: number
 }
 
 interface UseClipDragOptions {
@@ -92,8 +121,9 @@ interface UseClipDragOptions {
 }
 
 /**
- * Pointer-captured clip editing. Every move re-applies the total drag to the
- * clip as it stood at press time, so a clamped edge does not drift.
+ * Pointer-captured stroke editing. Every move re-applies the total drag to the
+ * stroke as it stood at press time, so a clamped edge does not drift. `laneRef`
+ * is the paint field: its width is the loop and its height the rows.
  */
 export function useClipDrag({
   laneRef,
@@ -106,7 +136,8 @@ export function useClipDrag({
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades) => {
-      const laneWidth = laneRef.current?.getBoundingClientRect().width ?? 0
+      const lane = laneRef.current?.getBoundingClientRect()
+      const laneWidth = lane?.width ?? 0
       const bounds = event.currentTarget.getBoundingClientRect()
       if (laneWidth <= 0 || bounds.width <= 0) return
 
@@ -120,6 +151,7 @@ export function useClipDrag({
         fadeInPx: fades.fadeInSec / perPixel,
         fadeOutPx: fades.fadeOutSec / perPixel,
         trimmable: isClipTrimmable(clip),
+        capPx: bounds.height / 2,
       })
 
       try {
@@ -134,7 +166,9 @@ export function useClipDrag({
         target,
         origin: clip,
         originClientX: event.clientX,
+        originClientY: event.clientY,
         secondsPerPixel: perPixel,
+        fieldRows: Math.max(1, Math.floor((lane?.height ?? 0) / ROW_PX)),
       }
       draggedRef.current = false
       setDragTarget(target)
@@ -147,8 +181,16 @@ export function useClipDrag({
       const session = sessionRef.current
       if (!session || session.pointerId !== event.pointerId) return
       const deltaSec = (event.clientX - session.originClientX) * session.secondsPerPixel
-      if (deltaSec !== 0) draggedRef.current = true
-      onClipChange(applyClipDrag(session.origin, session.target, deltaSec, loopLengthSec))
+      const deltaRows = Math.round((event.clientY - session.originClientY) / ROW_PX)
+      if (deltaSec !== 0 || deltaRows !== 0) draggedRef.current = true
+      onClipChange(
+        applyClipDrag(session.origin, session.target, deltaSec, loopLengthSec, {
+          deltaRows,
+          fieldRows: session.fieldRows,
+          // Alt lets go of the grid for the length of the press.
+          snapStepSec: event.altKey ? 0 : SNAP_SEC,
+        }),
+      )
     },
     [loopLengthSec, onClipChange],
   )

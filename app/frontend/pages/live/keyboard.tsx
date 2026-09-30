@@ -118,7 +118,7 @@ export default function Keyboard({ enabled, onNoteOn, onNoteOff, compact = false
   }, [enabled, press, release])
 
   return (
-    <div className="flex items-end gap-px" role="group" aria-label="Playing surface">
+    <div className="flex items-end gap-px p-1.5" role="group" aria-label="Playing surface">
       {KEYS.map(({ note, key, black }) => {
         const sounding = applyKeyboardOctave(note, octaveOffset)
         const sourceId = `pointer:${key}`
@@ -134,7 +134,7 @@ export default function Keyboard({ enabled, onNoteOn, onNoteOff, compact = false
             onPointerUp={() => release(sourceId)}
             onPointerCancel={() => release(sourceId)}
             onPointerLeave={() => release(sourceId)}
-            className={`flex flex-col items-center justify-end rounded-[1px] border border-al-border pb-1.5 text-[10px] uppercase tracking-wide transition-colors select-none disabled:opacity-40 ${keySizeClass(black, compact)}`}
+            className={`flex flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${keySizeClass(black, compact)}`}
           >
             <span>{key}</span>
             {!compact && <span className="text-[10px] opacity-60">{keyboardNoteLabel(sounding)}</span>}

@@ -1,0 +1,283 @@
+import { describe, expect, it } from 'vitest'
+
+import { automationPositions } from '@kieranklaassen/live-mix/react'
+
+import { resolveShortcutAction } from './keymap'
+import {
+  AUTOMATION_GRAB_PX,
+  PAINT_TOOLS,
+  automationAt,
+  automationNodeAt,
+  paintRow,
+  paintedSpan,
+  strokesUnderErase,
+} from './paint-tools'
+import {
+  LOOP_LENGTH_SEC,
+  ROW_PX,
+  createSampleRegion,
+  type AutomationPoint,
+  type SampleRegion,
+} from './timeline-model'
+
+function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
+  return {
+    ...createSampleRegion({ sampleId: 1, name: 'pad', url: '/u', startSec: 4 }),
+    durationSec: 6,
+    sourceDurationSec: 6,
+    ...overrides,
+  }
+}
+
+describe('PAINT_TOOLS', () => {
+  it('lists select, paint, erase and automate on the keys the keymap gives them', () => {
+    expect(PAINT_TOOLS.map((entry) => entry.tool)).toEqual(['select', 'paint', 'erase', 'automate'])
+    for (const { tool, key } of PAINT_TOOLS) {
+      const pressed = {
+        key,
+        code: `Digit${key}`,
+        metaKey: false,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        repeat: false,
+        typing: false,
+        overlayOpen: false,
+      }
+      expect(resolveShortcutAction(pressed), tool).toBe(`tool.${tool}`)
+    }
+  })
+})
+
+describe('paintRow', () => {
+  const y = (row: number) => row * ROW_PX + ROW_PX / 2
+
+  it('puts the default two-row brush with its top row under the pointer', () => {
+    expect(paintRow(y(0), 2, 8)).toBe(0)
+    expect(paintRow(y(3), 2, 8)).toBe(3)
+    expect(paintRow(3 * ROW_PX, 2, 8)).toBe(3)
+    expect(paintRow(3 * ROW_PX - 1, 2, 8)).toBe(2)
+  })
+
+  it('centres taller brushes on the pointer', () => {
+    expect(paintRow(y(3), 1, 8)).toBe(3)
+    expect(paintRow(y(3), 3, 8)).toBe(2)
+    expect(paintRow(y(3), 4, 8)).toBe(2)
+  })
+
+  it('keeps the whole stroke inside the field', () => {
+    expect(paintRow(y(0), 4, 8)).toBe(0)
+    expect(paintRow(-30, 2, 8)).toBe(0)
+    expect(paintRow(y(7), 2, 8)).toBe(6)
+    expect(paintRow(y(7), 4, 8)).toBe(4)
+    expect(paintRow(y(20), 1, 8)).toBe(7)
+    // A field shorter than the brush pins it to the top.
+    expect(paintRow(y(2), 4, 3)).toBe(0)
+  })
+
+  it('treats the brush size the way the stroke will be clamped', () => {
+    expect(paintRow(y(7), 9, 8)).toBe(paintRow(y(7), 4, 8))
+    expect(paintRow(y(7), 0, 8)).toBe(paintRow(y(7), 1, 8))
+  })
+})
+
+describe('paintedSpan', () => {
+  it('starts as the one grid cell the press landed in', () => {
+    expect(paintedSpan(3.2, 3.2)).toEqual({ startSec: 3, durationSec: 0.5 })
+    expect(paintedSpan(3.5, 3.5)).toEqual({ startSec: 3.5, durationSec: 0.5 })
+    expect(paintedSpan(3.99, 3.99)).toEqual({ startSec: 3.5, durationSec: 0.5 })
+  })
+
+  it('grows forward to the end of the cell under the pointer', () => {
+    expect(paintedSpan(3.2, 5.1)).toEqual({ startSec: 3, durationSec: 2.5 })
+    expect(paintedSpan(3.2, 5.5)).toEqual({ startSec: 3, durationSec: 2.5 })
+    expect(paintedSpan(3.2, 5.51)).toEqual({ startSec: 3, durationSec: 3 })
+  })
+
+  it('grows backward from the pointer’s cell, keeping the cell of the press', () => {
+    expect(paintedSpan(3.2, 1.3)).toEqual({ startSec: 1, durationSec: 2.5 })
+    expect(paintedSpan(3.2, 2.9)).toEqual({ startSec: 2.5, durationSec: 1 })
+    // Still inside the pressed cell, left of the press: nothing more than the cell.
+    expect(paintedSpan(3.4, 3.1)).toEqual({ startSec: 3, durationSec: 0.5 })
+  })
+
+  it('stays inside the loop', () => {
+    expect(paintedSpan(30.2, 40)).toEqual({ startSec: 30, durationSec: 2 })
+    expect(paintedSpan(3.2, -5)).toEqual({ startSec: 0, durationSec: 3.5 })
+    // A press on the very end still paints the last cell.
+    expect(paintedSpan(LOOP_LENGTH_SEC, LOOP_LENGTH_SEC)).toEqual({
+      startSec: LOOP_LENGTH_SEC - 0.5,
+      durationSec: 0.5,
+    })
+    expect(paintedSpan(-2, -2)).toEqual({ startSec: 0, durationSec: 0.5 })
+  })
+
+  it('follows another grid step and loop length', () => {
+    expect(paintedSpan(3.2, 5.1, 1)).toEqual({ startSec: 3, durationSec: 3 })
+    expect(paintedSpan(7.2, 20, 0.5, 8)).toEqual({ startSec: 7, durationSec: 1 })
+  })
+
+  it('paints freely with a step of 0, never shorter than a grabbable stroke', () => {
+    const free = paintedSpan(3.2, 5.13, 0)
+    expect(free.startSec).toBe(3.2)
+    expect(free.durationSec).toBeCloseTo(1.93, 10)
+    const back = paintedSpan(3.2, 1.3, 0)
+    expect(back.startSec).toBe(1.3)
+    expect(back.startSec + back.durationSec).toBeCloseTo(3.25, 10)
+    const tap = paintedSpan(3.2, 3.2, 0)
+    expect(tap.startSec).toBe(3.2)
+    expect(tap.durationSec).toBeCloseTo(0.05, 10)
+  })
+})
+
+describe('automationAt', () => {
+  // A 200 × 40 px stroke: the line is drawn 6 px in from each end and 5 px
+  // in from the top and bottom.
+  it('reads position across the stroke and level up it', () => {
+    expect(automationAt(100, 20, 200, 40)).toEqual([0.5, 0.5])
+    expect(automationAt(6, 5, 200, 40)).toEqual([0, 1])
+    expect(automationAt(194, 35, 200, 40)).toEqual([1, 0])
+    const [t, value] = automationAt(53, 12.5, 200, 40)
+    expect(t).toBeCloseTo(0.25, 10)
+    expect(value).toBeCloseTo(0.75, 10)
+  })
+
+  it('clamps a point outside the drawn area', () => {
+    expect(automationAt(-20, -20, 200, 40)).toEqual([0, 1])
+    expect(automationAt(500, 500, 200, 40)).toEqual([1, 0])
+    expect(automationAt(0, 40, 200, 40)).toEqual([0, 0])
+  })
+
+  it('stays finite on a stroke too small to draw a line in', () => {
+    for (const value of automationAt(1, 1, 2, 8)) expect(Number.isFinite(value)).toBe(true)
+    for (const value of automationAt(0, 0, 0, 0)) expect(Number.isFinite(value)).toBe(true)
+  })
+
+  // The kit rounds a node to whole pixels, and pulls the ones under the round
+  // caps of a stroke in from the corners; clear of the caps a press on a node
+  // reads back the value it was drawn from, to within that pixel.
+  it('is the inverse of where the kit draws a node', () => {
+    const points: AutomationPoint[] = [
+      [0.25, 0.2],
+      [0.5, 0.5],
+      [0.8, 0.9],
+    ]
+    for (const [width, height] of [
+      [200, 40],
+      [480, 80],
+      [90, 20],
+    ]) {
+      const drawn = automationPositions(points, width, height)
+      points.forEach(([t, value], index) => {
+        const [x, y] = drawn[index]
+        const [readT, readValue] = automationAt(x, y, width, height)
+        expect(Math.abs(readT - t) * width, `t of node ${index} at ${width} px`).toBeLessThan(1)
+        expect(Math.abs(readValue - value) * height, `value of node ${index} at ${height} px`).toBeLessThan(1)
+      })
+    }
+  })
+
+  it('reads a point that draws back at the pixel that was pressed', () => {
+    for (const [x, y] of [
+      [53, 29],
+      [100, 20],
+      [156, 8],
+      [31, 12],
+      [170, 33],
+    ]) {
+      expect(automationPositions([automationAt(x, y, 200, 40)], 200, 40)).toEqual([[x, y]])
+    }
+  })
+})
+
+describe('automationNodeAt', () => {
+  // Drawn on a 200 × 40 px stroke at (6, 11), (100, 20) and (194, 29).
+  const automated = stroke({
+    automation: [
+      [0, 1],
+      [0.5, 0.5],
+      [1, 0],
+    ],
+  })
+
+  it('finds the node under the press', () => {
+    expect(automationPositions(automated.automation, 200, 40)).toEqual([
+      [6, 11],
+      [100, 20],
+      [194, 29],
+    ])
+    expect(automationNodeAt(automated, 6, 11, 200, 40)).toBe(0)
+    expect(automationNodeAt(automated, 102, 22, 200, 40)).toBe(1)
+    expect(automationNodeAt(automated, 190, 32, 200, 40)).toBe(2)
+  })
+
+  it('grabs within the grab radius and no further', () => {
+    expect(AUTOMATION_GRAB_PX).toBe(7)
+    expect(automationNodeAt(automated, 107, 20, 200, 40)).toBe(1)
+    expect(automationNodeAt(automated, 108, 20, 200, 40)).toBe(-1)
+    expect(automationNodeAt(automated, 100, 28, 200, 40)).toBe(-1)
+    // On the line between two nodes, away from both.
+    expect(automationNodeAt(automated, 50, 15, 200, 40)).toBe(-1)
+  })
+
+  it('picks the nearer of two nodes within reach', () => {
+    // Drawn at x = 100 and x = 104, both at y = 20.
+    const close = stroke({
+      automation: [
+        [0.5, 0.5],
+        [0.52, 0.5],
+      ],
+    })
+    expect(automationNodeAt(close, 101, 20, 200, 40)).toBe(0)
+    expect(automationNodeAt(close, 103, 20, 200, 40)).toBe(1)
+    expect(automationNodeAt(close, 96, 20, 200, 40)).toBe(0)
+    expect(automationNodeAt(close, 109, 20, 200, 40)).toBe(1)
+  })
+
+  it('finds nothing on a stroke without automation', () => {
+    expect(automationNodeAt(stroke(), 100, 20, 200, 40)).toBe(-1)
+  })
+})
+
+describe('strokesUnderErase', () => {
+  // a: rows 0-1, 4..10 s. b: rows 2-3, 4..10 s. c: rows 0-1, 12..18 s.
+  const a = stroke({ id: 'a' })
+  const b = stroke({ id: 'b', row: 2 })
+  const c = stroke({ id: 'c', startSec: 12 })
+  const field = [a, b, c]
+  const ids = (found: SampleRegion[]) => found.map((region) => region.id)
+
+  it('takes the strokes on the dragged row that the span crosses', () => {
+    expect(ids(strokesUnderErase(field, 0, 5, 7))).toEqual(['a'])
+    expect(ids(strokesUnderErase(field, 1, 5, 7))).toEqual(['a'])
+    expect(ids(strokesUnderErase(field, 2, 5, 7))).toEqual(['b'])
+    expect(ids(strokesUnderErase(field, 3, 5, 7))).toEqual(['b'])
+    expect(ids(strokesUnderErase(field, 0, 8, 14))).toEqual(['a', 'c'])
+  })
+
+  it('leaves rows without a stroke alone', () => {
+    expect(strokesUnderErase(field, 4, 0, LOOP_LENGTH_SEC)).toEqual([])
+  })
+
+  it('takes the span in either direction', () => {
+    expect(ids(strokesUnderErase(field, 0, 14, 8))).toEqual(['a', 'c'])
+  })
+
+  it('does not take a stroke the span only touches', () => {
+    expect(strokesUnderErase(field, 0, 10, 12)).toEqual([])
+    expect(strokesUnderErase(field, 0, 0, 4)).toEqual([])
+    expect(ids(strokesUnderErase(field, 0, 9.99, 12.01))).toEqual(['a', 'c'])
+  })
+
+  it('takes a tall stroke from any of its rows', () => {
+    const tall = stroke({ id: 'tall', row: 1, rows: 4 })
+    for (const row of [1, 2, 3, 4]) expect(ids(strokesUnderErase([tall], row, 5, 6))).toEqual(['tall'])
+    expect(strokesUnderErase([tall], 0, 5, 6)).toEqual([])
+    expect(strokesUnderErase([tall], 5, 5, 6)).toEqual([])
+  })
+
+  it('returns the strokes themselves, muted ones included', () => {
+    const muted = stroke({ id: 'm', muted: true })
+    expect(strokesUnderErase([muted], 0, 5, 6)[0]).toBe(muted)
+  })
+})

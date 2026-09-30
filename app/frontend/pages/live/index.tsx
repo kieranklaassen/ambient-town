@@ -1,7 +1,7 @@
 import { Head, router } from '@inertiajs/react'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
-import type { StorageLike, WaveformPeaks } from '@kieranklaassen/live-mix'
+import type { StorageLike } from '@kieranklaassen/live-mix'
 import { LiveMixProvider, Meter, type MeterSnapshot } from '@kieranklaassen/live-mix/react'
 
 import type { ContextLatency } from '@/audio/latency'
@@ -22,15 +22,25 @@ import DeviceStrip from './device-strip'
 import type { ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
+import Mixer, { type MixChannel } from './mixer'
+import type { PaintTool } from './paint-tools'
+import PaintToolbar from './paint-toolbar'
 import PaneSplitter from './pane-splitter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import SampleBrowser from './sample-browser'
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
-import Timeline from './timeline'
-import { applySourceDuration, effectiveFades } from './timeline-clips'
-import { createSampleRegion, type SampleRegion } from './timeline-model'
+import SchemeSwitch, { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
+import Timeline, { type Brush, type SampleInfo } from './timeline'
+import { applySourceDuration, duplicateClip, effectiveFades, eraseSpan } from './timeline-clips'
+import {
+  DEFAULT_STROKE_ROWS,
+  clampRows,
+  createSampleRegion,
+  type SampleRegion,
+} from './timeline-model'
+import Transport from './transport'
 import { useClipTransport } from './use-clip-transport'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useWorkstationPanes } from './use-workstation-panes'
@@ -85,6 +95,9 @@ const SILENT_READING: MeterSnapshot = {
   hasLufs: false,
 }
 
+/** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
+const BRUSH_COLOURS = 6
+
 /** Master peak off the provided engine; an empty bar until audio has started. */
 function OutputMeter({ live }: { live: boolean }) {
   const shared = {
@@ -95,7 +108,7 @@ function OutputMeter({ live }: { live: boolean }) {
     'data-testid': 'output-meter',
   } as const
   return (
-    <div className="w-24 sm:w-32">
+    <div className="w-20 px-1.5">
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
@@ -128,9 +141,15 @@ export default function Live({ samples }: LiveProps) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
-  const [peaksBySampleId, setPeaksBySampleId] = useState<ReadonlyMap<number, WaveformPeaks>>(
-    new Map(),
-  )
+  const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
+  const [tool, setTool] = useState<PaintTool>('select')
+  const [brushSample, setBrushSample] = useState<SampleItem | null>(null)
+  const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
+  const [brushColours, setBrushColours] = useState<ReadonlyMap<number, number>>(new Map())
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [mixerOpen, setMixerOpen] = useState(true)
+  const [mixChannels, setMixChannels] = useState<MixChannel[]>([])
+  const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
 
   const {
     shellRef,
@@ -144,6 +163,17 @@ export default function Live({ samples }: LiveProps) {
   } = useWorkstationPanes()
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
+  const selected = useMemo(
+    () => regions.find((region) => region.id === selectedId) ?? null,
+    [regions, selectedId],
+  )
+  const brush: Brush | null = useMemo(
+    () =>
+      brushSample
+        ? { sampleId: brushSample.id, name: brushSample.name, url: brushSample.url, rows: brushRows }
+        : null,
+    [brushSample, brushRows],
+  )
 
   const sampleLoadMutexRef = useRef(Promise.resolve())
   const regionsRef = useRef(regions)
@@ -157,6 +187,55 @@ export default function Live({ samples }: LiveProps) {
   useEffect(() => () => {
     revokeLocalSampleUrls(localSamplesRef.current)
   }, [])
+
+  // The mixer lists the tracks the arrangement made. They are created by the
+  // transport hook's effect above, so this one reads them after it.
+  useEffect(() => {
+    const live = engineRef.current
+    if (!live) return
+    const strokes = new Map<number, { name: string; count: number }>()
+    for (const region of regions) {
+      const entry = strokes.get(region.sampleId)
+      if (entry) entry.count += 1
+      else strokes.set(region.sampleId, { name: region.name, count: 1 })
+    }
+    const next: MixChannel[] = live
+      .brushTracks()
+      .filter((channel) => strokes.has(channel.sampleId))
+      .map((channel) => ({
+        sampleId: channel.sampleId,
+        name: strokes.get(channel.sampleId)?.name ?? `Sample ${channel.sampleId}`,
+        colour: brushColours.get(channel.sampleId) ?? 1,
+        kind: sampleInfo.get(channel.sampleId)?.analysis?.kind ?? null,
+        strokes: strokes.get(channel.sampleId)?.count ?? 0,
+        track: channel.track,
+      }))
+    setMixChannels((previous) =>
+      previous.length === next.length &&
+      previous.every(
+        (channel, index) =>
+          channel.track === next[index].track &&
+          channel.name === next[index].name &&
+          channel.colour === next[index].colour &&
+          channel.kind === next[index].kind,
+      )
+        ? previous
+        : next,
+    )
+  }, [started, regions, brushColours, sampleInfo])
+
+  /** Gives a sample its colour the first time it is used; the colour then stays. */
+  const colourSample = useCallback((sampleId: number) => {
+    setBrushColours((previous) => {
+      if (previous.has(sampleId)) return previous
+      return new Map(previous).set(sampleId, (previous.size % BRUSH_COLOURS) + 1)
+    })
+  }, [])
+
+  function changeScheme(next: Scheme) {
+    setScheme(next)
+    storeScheme(browserStorage(), next)
+  }
 
   async function startAudio() {
     if (engineRef.current || starting) return
@@ -380,10 +459,13 @@ export default function Live({ samples }: LiveProps) {
         throw new Error(`Sample fetch failed (${response.status})`)
       }
       const loaded = await engine.loadSample(sampleId, await response.arrayBuffer())
-      if (loaded.peaks) {
-        const peaks = loaded.peaks
-        setPeaksBySampleId((previous) => new Map(previous).set(sampleId, peaks))
-      }
+      setSampleInfo((previous) =>
+        new Map(previous).set(sampleId, {
+          peaks: loaded.peaks,
+          analysis: loaded.analysis,
+          durationSec: loaded.durationSec,
+        }),
+      )
       return loaded
     } finally {
       releaseMutex()
@@ -421,6 +503,49 @@ export default function Live({ samples }: LiveProps) {
     }
   }
 
+  /** Makes a sample the brush and switches to painting; decoding it tells the field its length and kind. */
+  function pickBrush(sample: SampleItem) {
+    setBrushSample(sample)
+    colourSample(sample.id)
+    setSelectedId(null)
+    setTool('paint')
+    void ensureSampleLoaded(sample.id, sample.url).catch(() => {
+      // Unreachable sample: it can still be painted, at a placeholder length.
+    })
+  }
+
+  // Painting is playing: the brush sounds while it is held, unless the loop is
+  // already running and will play the stroke itself.
+  function startPaintAudition(sampleId: number) {
+    const engine = engineRef.current
+    if (!engine || transportRef.current === 'playing' || !engine.sample(sampleId)) return
+    engine.playSample(sampleId)
+    setPlayingSampleId(sampleId)
+  }
+
+  function addClip(clip: SampleRegion) {
+    setRegions((previous) => [...previous, clip])
+    if (clip.sourceDurationSec == null) void loadRegionSource(clip)
+  }
+
+  const removeClip = useCallback((clipId: string) => {
+    setRegions((previous) => previous.filter((item) => item.id !== clipId))
+    setSelectedId((previous) => (previous === clipId ? null : previous))
+  }, [])
+
+  const eraseClip = useCallback((clipId: string, fromSec: number, toSec: number) => {
+    setRegions((previous) =>
+      previous.flatMap((item) => (item.id === clipId ? eraseSpan(item, fromSec, toSec) : [item])),
+    )
+  }, [])
+
+  function duplicateSelected() {
+    if (!selected) return
+    const copy = duplicateClip(selected)
+    setRegions((previous) => [...previous, copy])
+    setSelectedId(copy.id)
+  }
+
   function handleShortcut(action: ShortcutAction) {
     switch (action) {
       case 'transport.spaceStop':
@@ -453,6 +578,27 @@ export default function Live({ samples }: LiveProps) {
       case 'overlay.shortcuts':
         setShortcutsOpen(true)
         return
+      case 'tool.select':
+        setTool('select')
+        return
+      case 'tool.paint':
+        setTool('paint')
+        return
+      case 'tool.erase':
+        setTool('erase')
+        return
+      case 'tool.automate':
+        setTool('automate')
+        return
+      case 'stroke.delete':
+        if (selected) removeClip(selected.id)
+        return
+      case 'stroke.mute':
+        if (selected) changeClip({ ...selected, muted: !selected.muted })
+        return
+      case 'stroke.duplicate':
+        duplicateSelected()
+        return
       case 'overlay.dismiss':
         if (shortcutsOpen) {
           setShortcutsOpen(false)
@@ -471,15 +617,24 @@ export default function Live({ samples }: LiveProps) {
 
   useLiveShortcuts({ onAction: handleShortcut, overlayOpen: shortcutsOpen })
 
-  function handleDropSample(sample: SampleDragPayload, startSec: number) {
+  function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
+    const info = sampleInfo.get(sample.sampleId)
     const region = createSampleRegion({
       sampleId: sample.sampleId,
       name: sample.name,
       url: sample.url,
       startSec,
+      row,
+      rows: brushRows,
     })
-    setRegions((previous) => [...previous, region])
-    void loadRegionSource(region)
+    colourSample(sample.sampleId)
+    // A sample decoded earlier lands at its real length straight away.
+    setRegions((previous) => [
+      ...previous,
+      info ? applySourceDuration(region, info.durationSec) : region,
+    ])
+    setSelectedId(region.id)
+    if (!info) void loadRegionSource(region)
   }
 
   // The ref does not re-render; `started` flips once the engine exists.
@@ -489,49 +644,59 @@ export default function Live({ samples }: LiveProps) {
     <LiveMixProvider engine={engine}>
       <main
         ref={shellRef}
-        className={`workstation-shell sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
+        className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
         style={{ '--al-row-count': layout.rowCount } as CSSProperties}
+        data-lm-theme={scheme}
       >
         <Head title="Ambient Live" />
         <ShortcutOverlay open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         <header
-          className="workstation-region sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-center justify-between gap-3 border-b border-al-border bg-al-panel px-sg-2"
+          className="workstation-region al-bar sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-stretch border-b border-al-rule bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
         >
-          <h1 className="text-[11px] font-medium uppercase tracking-[0.16em] text-al-text sg-leading-2">
-            Ambient Live
-          </h1>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {!started ? (
-              <div className="flex flex-col items-end gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => void startAudio()}
-                  disabled={starting}
-                  className="rounded-[1px] border border-al-accent bg-al-accent px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-al-chrome disabled:opacity-50"
-                >
-                  {starting ? 'Starting…' : 'Start audio'}
-                </button>
-                {startError && (
-                  <p className="max-w-xs text-right text-[11px] text-al-danger">{startError}</p>
-                )}
-              </div>
-            ) : (
-              <span
-                className="size-1.5 rounded-[1px] bg-al-accent"
-                data-testid="audio-started"
-                title="Audio live"
-              />
+          <div className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5">
+            <span
+              className={`size-1.5 shrink-0 ${started ? 'bg-al-accent' : 'bg-al-dim'}`}
+              data-testid={started ? 'audio-started' : undefined}
+              title={started ? 'Audio live' : 'Audio off'}
+            />
+            <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Live</h1>
+          </div>
+          <Transport
+            transport={transport}
+            playheadSec={playheadSec}
+            loopEnabled={loopEnabled}
+            onTransportChange={changeTransport}
+            onLoopEnabledChange={setLoopEnabled}
+          />
+          <div className="flex min-w-0 flex-1 items-center justify-end">
+            {startError && (
+              <p className="truncate px-1.5 text-[10px] text-al-danger" title={startError}>
+                {startError}
+              </p>
             )}
-            <OutputMeter live={started} />
+          </div>
+          {!started && (
             <button
               type="button"
-              onClick={() => router.delete('/session')}
-              className="rounded-[1px] px-2 py-1 text-[11px] uppercase tracking-wide text-al-dim hover:text-al-text"
+              onClick={() => void startAudio()}
+              disabled={starting}
+              className="al-cell al-cell--on w-20 border-l"
             >
-              Sign out
+              {starting ? 'Starting…' : 'Start audio'}
             </button>
+          )}
+          <div className="flex items-center border-l border-al-border">
+            <OutputMeter live={started} />
           </div>
+          <SchemeSwitch scheme={scheme} onSchemeChange={changeScheme} />
+          <button
+            type="button"
+            onClick={() => router.delete('/session')}
+            className="al-cell w-[60px] border-r-0 text-al-dim"
+          >
+            Sign out
+          </button>
         </header>
 
         <SampleBrowser
@@ -549,6 +714,10 @@ export default function Live({ samples }: LiveProps) {
           playingSampleId={playingSampleId}
           onPlay={(sample) => void playSample(sample)}
           onStop={stopSample}
+          brushSampleId={brushSample?.id ?? null}
+          onPickBrush={pickBrush}
+          brushColours={brushColours}
+          sampleInfo={sampleInfo}
           onLocalSamplesChange={(next, folderName) => {
             const nextIds = new Set(next.map((sample) => sample.id))
             const removedIds = new Set(
@@ -569,11 +738,12 @@ export default function Live({ samples }: LiveProps) {
               for (const id of removedIds) {
                 engineRef.current?.forgetSample(id)
               }
-              setPeaksBySampleId((previous) => {
+              setSampleInfo((previous) => {
                 const next = new Map(previous)
                 for (const id of removedIds) next.delete(id)
                 return next
               })
+              if (brushSample && removedIds.has(brushSample.id)) setBrushSample(null)
             }
             setLocalSamples(next)
             setLocalFolderName(folderName)
@@ -597,15 +767,58 @@ export default function Live({ samples }: LiveProps) {
           })}
           regions={regions}
           clipFades={clipFades}
-          peaksBySampleId={peaksBySampleId}
+          sampleInfo={sampleInfo}
+          brushColours={brushColours}
+          tool={tool}
+          brush={brush}
+          selectedId={selectedId}
           playheadSec={playheadSec}
-          transport={transport}
-          loopEnabled={loopEnabled}
-          onLoopEnabledChange={setLoopEnabled}
-          onTransportChange={changeTransport}
           onSeek={seek}
           onDropSample={handleDropSample}
+          onClipAdd={addClip}
           onClipChange={changeClip}
+          onClipRemove={removeClip}
+          onErase={eraseClip}
+          onSelect={setSelectedId}
+          onPaintStart={startPaintAudition}
+          onPaintEnd={stopSample}
+          toolbar={
+            <PaintToolbar
+              tool={tool}
+              onToolChange={setTool}
+              brushName={brushSample?.name ?? null}
+              brushColour={brushSample ? (brushColours.get(brushSample.id) ?? null) : null}
+              brushKind={
+                brushSample ? (sampleInfo.get(brushSample.id)?.analysis?.kind ?? null) : null
+              }
+              brushRows={brushRows}
+              onBrushRowsChange={(rows) => {
+                setBrushRows(clampRows(rows))
+                // In select mode the size buttons resize the selected stroke; while
+                // painting they only set the next stroke's size.
+                if (selected && tool === 'select') changeClip({ ...selected, rows: clampRows(rows) })
+              }}
+              selected={selected}
+              onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}
+              onDuplicateSelected={duplicateSelected}
+              onDeleteSelected={() => selected && removeClip(selected.id)}
+              onClearAutomation={() => selected && changeClip({ ...selected, automation: [] })}
+              mixerOpen={mixerOpen}
+              onMixerOpenChange={setMixerOpen}
+            />
+          }
+          aside={
+            mixerOpen ? (
+              <Mixer
+                channels={mixChannels}
+                activeSampleId={selected?.sampleId ?? brushSample?.id ?? null}
+                onSelect={(sampleId) => {
+                  const sample = [...samples, ...localSamples].find((item) => item.id === sampleId)
+                  if (sample) pickBrush(sample)
+                }}
+              />
+            ) : null
+          }
         />
         <DeviceStrip
           className="relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1"

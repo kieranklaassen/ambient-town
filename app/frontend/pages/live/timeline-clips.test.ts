@@ -2,15 +2,35 @@ import { describe, expect, it } from 'vitest'
 
 import {
   MIN_CLIP_SEC,
+  addAutomationPoint,
   applySourceDuration,
+  automationValueAt,
+  clipEndSec,
+  clipRepeats,
+  crossfadedEdges,
+  duplicateClip,
   effectiveFades,
+  eraseSpan,
+  isClipLooping,
+  moveAutomationPoint,
   moveClip,
+  moveClipRows,
+  passLengthSec,
+  removeAutomationPoint,
+  rowsOverlap,
   setFadeIn,
   setFadeOut,
+  strokeGainDb,
   trimClipEnd,
   trimClipStart,
 } from './timeline-clips'
-import { LOOP_LENGTH_SEC, createSampleRegion, type SampleRegion } from './timeline-model'
+import {
+  LOOP_LENGTH_SEC,
+  MAX_STROKE_ROWS,
+  createSampleRegion,
+  type AutomationPoint,
+  type SampleRegion,
+} from './timeline-model'
 
 function clip(overrides: Partial<SampleRegion> = {}): SampleRegion {
   return {
@@ -20,6 +40,67 @@ function clip(overrides: Partial<SampleRegion> = {}): SampleRegion {
     ...overrides,
   }
 }
+
+describe('passLengthSec / clipRepeats / isClipLooping', () => {
+  it('measures one pass from where the stroke enters the source', () => {
+    expect(passLengthSec(clip())).toBe(6)
+    expect(passLengthSec(clip({ offsetSec: 1 }))).toBe(5)
+    expect(passLengthSec(clip({ sourceDurationSec: null }))).toBeNull()
+  })
+
+  it('never reports a pass shorter than the minimum clip', () => {
+    expect(passLengthSec(clip({ offsetSec: 6 }))).toBe(MIN_CLIP_SEC)
+  })
+
+  it('plays one pass until the stroke outlives the source, then counts the repeats', () => {
+    expect(clipRepeats(clip({ durationSec: 3 }))).toBe(1)
+    expect(clipRepeats(clip({ durationSec: 6 }))).toBe(1)
+    expect(clipRepeats(clip({ durationSec: 12 }))).toBe(2)
+    expect(clipRepeats(clip({ durationSec: 7.5, offsetSec: 1 }))).toBeCloseTo(1.5, 5)
+    // Nothing repeats while the source length is still unknown.
+    expect(clipRepeats(clip({ durationSec: 30, sourceDurationSec: null }))).toBe(1)
+  })
+
+  it('loops only once the stroke is longer than what is left of the source', () => {
+    expect(isClipLooping(clip({ durationSec: 6 }))).toBe(false)
+    expect(isClipLooping(clip({ durationSec: 6 + 1e-9 }))).toBe(false)
+    expect(isClipLooping(clip({ durationSec: 6.1 }))).toBe(true)
+    expect(isClipLooping(clip({ durationSec: 5.5, offsetSec: 1 }))).toBe(true)
+    expect(isClipLooping(clip({ durationSec: 30, sourceDurationSec: null }))).toBe(false)
+  })
+})
+
+describe('strokeGainDb', () => {
+  it('plays the default two rows at the sample\u2019s own level and 6 dB per doubling', () => {
+    expect(strokeGainDb(2)).toBe(0)
+    expect(strokeGainDb(4)).toBe(6)
+    expect(strokeGainDb(1)).toBe(-6)
+    expect(strokeGainDb(3)).toBeCloseTo(6 * Math.log2(1.5), 10)
+  })
+
+  it('clamps to the brush sizes the field has', () => {
+    expect(strokeGainDb(0)).toBe(-6)
+    expect(strokeGainDb(16)).toBe(strokeGainDb(MAX_STROKE_ROWS))
+    expect(strokeGainDb(2.4)).toBe(0)
+  })
+})
+
+describe('rowsOverlap', () => {
+  const at = (row: number, rows: number) => clip({ row, rows })
+
+  it('is true when the strokes share a row, from either side', () => {
+    expect(rowsOverlap(at(0, 2), at(1, 2))).toBe(true)
+    expect(rowsOverlap(at(1, 2), at(0, 2))).toBe(true)
+    expect(rowsOverlap(at(0, 4), at(2, 1))).toBe(true)
+    expect(rowsOverlap(at(3, 1), at(3, 1))).toBe(true)
+  })
+
+  it('is false for strokes that only touch', () => {
+    expect(rowsOverlap(at(0, 2), at(2, 2))).toBe(false)
+    expect(rowsOverlap(at(2, 2), at(0, 2))).toBe(false)
+    expect(rowsOverlap(at(0, 1), at(5, 4))).toBe(false)
+  })
+})
 
 describe('moveClip', () => {
   it('shifts startSec and leaves the source slice untouched', () => {
@@ -36,6 +117,29 @@ describe('moveClip', () => {
 
   it('clamps at the timeline origin', () => {
     expect(moveClip(clip(), -10).startSec).toBe(0)
+  })
+})
+
+describe('moveClipRows', () => {
+  it('moves the stroke by whole rows and nothing else', () => {
+    const moved = moveClipRows(clip(), 3, 8)
+    expect(moved.row).toBe(3)
+    expect(moved).toEqual({ ...clip({ id: moved.id }), row: 3 })
+    expect(moveClipRows(clip(), 1.4, 8).row).toBe(1)
+  })
+
+  it('keeps the whole stroke inside the field', () => {
+    expect(moveClipRows(clip({ rows: 2 }), 10, 8).row).toBe(6)
+    expect(moveClipRows(clip({ rows: 4 }), 10, 8).row).toBe(4)
+    expect(moveClipRows(clip({ row: 3 }), -10, 8).row).toBe(0)
+    // A field smaller than the brush pins it to the top.
+    expect(moveClipRows(clip({ row: 0, rows: 4 }), 2, 3).row).toBe(0)
+  })
+
+  it('returns the same stroke when the row does not change', () => {
+    const resting = clip()
+    expect(moveClipRows(resting, 0, 8)).toBe(resting)
+    expect(moveClipRows(resting, -2, 8)).toBe(resting)
   })
 })
 
@@ -66,9 +170,24 @@ describe('trimClipStart', () => {
 })
 
 describe('trimClipEnd', () => {
-  it('extends only as far as the source allows', () => {
+  it('repeats the source when dragged past its end', () => {
+    const origin = clip({ durationSec: 4, offsetSec: 1, sourceDurationSec: 6 })
+    const trimmed = trimClipEnd(origin, 3)
+    expect(trimmed.durationSec).toBeCloseTo(7, 5)
+    expect(trimmed.offsetSec).toBe(1)
+    expect(isClipLooping(trimmed)).toBe(true)
+    expect(clipRepeats(trimmed)).toBeCloseTo(7 / 5, 5)
+  })
+
+  it('extends as far as the loop end, however short the source', () => {
     const trimmed = trimClipEnd(clip({ durationSec: 4, offsetSec: 1, sourceDurationSec: 6 }), 100)
-    expect(trimmed.durationSec).toBeCloseTo(5, 5)
+    expect(trimmed.durationSec).toBeCloseTo(LOOP_LENGTH_SEC - 4, 5)
+    expect(clipEndSec(trimmed)).toBeCloseTo(LOOP_LENGTH_SEC, 5)
+  })
+
+  it('does nothing while the source duration is unknown', () => {
+    const pending = clip({ sourceDurationSec: null })
+    expect(trimClipEnd(pending, 2)).toBe(pending)
   })
 
   it('stops at the minimum clip length', () => {
@@ -130,6 +249,86 @@ describe('effectiveFades', () => {
     expect(fades.get('a')?.fadeOutSec).toBeCloseTo(1, 5)
     expect(fades.get('b')?.fadeInSec).toBeCloseTo(1, 5)
   })
+
+  it('layers strokes on separate rows without a crossfade', () => {
+    const below = clip({ id: 'b', startSec: 9, durationSec: 6, row: 2 })
+    const fades = effectiveFades([first, below])
+    expect(fades.get('a')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+    expect(fades.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+  })
+
+  it('crossfades strokes that share only one of their rows', () => {
+    const lower = clip({ id: 'b', startSec: 9, durationSec: 6, row: 1 })
+    const fades = effectiveFades([first, lower])
+    expect(fades.get('a')?.fadeOutSec).toBeCloseTo(1, 5)
+    expect(fades.get('b')?.fadeInSec).toBeCloseTo(1, 5)
+  })
+
+  it('does not crossfade strokes that share a row but only touch in time', () => {
+    const next = clip({ id: 'b', startSec: 10, durationSec: 6 })
+    const fades = effectiveFades([first, next])
+    expect(fades.get('a')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+    expect(fades.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+  })
+
+  it('layers a stroke that sits wholly inside a longer one on the same rows', () => {
+    const inside = clip({ id: 'b', startSec: 6, durationSec: 2 })
+    const fades = effectiveFades([first, inside])
+    expect(fades.get('a')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+    expect(fades.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+  })
+
+  it('looks past a stroke inside this one to the neighbour that overlaps its end', () => {
+    const inside = clip({ id: 'b', startSec: 6, durationSec: 2 })
+    const tail = clip({ id: 'c', startSec: 9, durationSec: 6 })
+    const fades = effectiveFades([first, inside, tail])
+    expect(fades.get('a')?.fadeOutSec).toBeCloseTo(1, 5)
+    expect(fades.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+    expect(fades.get('c')?.fadeInSec).toBeCloseTo(1, 5)
+  })
+
+  it('looks past a stroke on other rows to the next one that shares a row', () => {
+    // a: rows 0-1, 4..10 s. b: rows 2-3, 8..14 s. c: rows 1-2, 9..15 s.
+    const b = clip({ id: 'b', startSec: 8, durationSec: 6, row: 2 })
+    const c = clip({ id: 'c', startSec: 9, durationSec: 6, row: 1 })
+    const fades = effectiveFades([first, b, c])
+    expect(fades.get('a')).toEqual({ fadeInSec: 0, fadeOutSec: 1 })
+    expect(fades.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 5 })
+    // Both neighbours fade into c; the longer overlap is the one it draws.
+    expect(fades.get('c')).toEqual({ fadeInSec: 5, fadeOutSec: 0 })
+  })
+})
+
+describe('crossfadedEdges', () => {
+  const first = clip({ id: 'a', startSec: 4, durationSec: 6 })
+  const overlapping = clip({ id: 'b', startSec: 9, durationSec: 6 })
+
+  it('names the edges whose fade comes from an overlap', () => {
+    const clips = [first, overlapping]
+    const edges = crossfadedEdges(clips, effectiveFades(clips))
+    expect([...edges.fadeOut]).toEqual(['a'])
+    expect([...edges.fadeIn]).toEqual(['b'])
+  })
+
+  it('leaves out an edge whose own fade already covers the overlap', () => {
+    const clips = [setFadeOut(first, 2), overlapping]
+    const edges = crossfadedEdges(clips, effectiveFades(clips))
+    expect(edges.fadeOut.size).toBe(0)
+    expect([...edges.fadeIn]).toEqual(['b'])
+  })
+
+  it('finds none between strokes on separate rows', () => {
+    const clips = [first, { ...overlapping, row: 2 }]
+    const edges = crossfadedEdges(clips, effectiveFades(clips))
+    expect(edges.fadeIn.size).toBe(0)
+    expect(edges.fadeOut.size).toBe(0)
+  })
+
+  it('skips strokes the fades do not cover', () => {
+    const edges = crossfadedEdges([first, overlapping], new Map())
+    expect(edges.fadeIn.size).toBe(0)
+    expect(edges.fadeOut.size).toBe(0)
+  })
 })
 
 describe('applySourceDuration', () => {
@@ -153,5 +352,333 @@ describe('applySourceDuration', () => {
     const resolved = applySourceDuration(trimmed, 6)
     expect(resolved.durationSec).toBe(3)
     expect(resolved.offsetSec).toBe(1)
+  })
+
+  it('keeps the painted length of a stroke painted before its sample decoded', () => {
+    const painted = clip({ sourceDurationSec: null, durationSec: 1.5, fixedLength: true })
+    const resolved = applySourceDuration(painted, 7.5)
+    expect(resolved.sourceDurationSec).toBe(7.5)
+    expect(resolved.durationSec).toBe(1.5)
+    expect(resolved.startSec).toBe(painted.startSec)
+    expect(resolved.fixedLength).toBe(true)
+  })
+
+  it('lets a stroke painted longer than its source repeat it', () => {
+    const painted = clip({ sourceDurationSec: null, durationSec: 10, fixedLength: true })
+    const resolved = applySourceDuration(painted, 4)
+    expect(resolved.durationSec).toBe(10)
+    expect(clipRepeats(resolved)).toBeCloseTo(2.5, 5)
+  })
+})
+
+describe('automation', () => {
+  const line: AutomationPoint[] = [
+    [0.2, 1],
+    [0.5, 0.4],
+    [0.8, 0],
+  ]
+
+  describe('automationValueAt', () => {
+    it('is flat at full level without points', () => {
+      expect(automationValueAt([], 0)).toBe(1)
+      expect(automationValueAt([], 0.7)).toBe(1)
+    })
+
+    it('holds the first level before the line and the last after it', () => {
+      expect(automationValueAt(line, 0)).toBe(1)
+      expect(automationValueAt(line, 0.2)).toBe(1)
+      expect(automationValueAt(line, 0.8)).toBe(0)
+      expect(automationValueAt(line, 1)).toBe(0)
+      expect(automationValueAt([[0.5, 0.3]], 0.1)).toBe(0.3)
+      expect(automationValueAt([[0.5, 0.3]], 0.9)).toBe(0.3)
+    })
+
+    it('interpolates linearly between breakpoints', () => {
+      expect(automationValueAt(line, 0.35)).toBeCloseTo(0.7, 10)
+      expect(automationValueAt(line, 0.5)).toBeCloseTo(0.4, 10)
+      expect(automationValueAt(line, 0.65)).toBeCloseTo(0.2, 10)
+    })
+
+    it('drops straight down where two breakpoints share a position', () => {
+      const step: AutomationPoint[] = [
+        [0, 1],
+        [0.5, 1],
+        [0.5, 0],
+        [1, 0],
+      ]
+      expect(automationValueAt(step, 0.5)).toBe(1)
+      expect(automationValueAt(step, 0.51)).toBe(0)
+    })
+  })
+
+  describe('addAutomationPoint', () => {
+    it('keeps the line ordered and says where the point landed', () => {
+      const one = addAutomationPoint(clip(), 0.5, 0.4)
+      expect(one.index).toBe(0)
+      expect(one.clip.automation).toEqual([[0.5, 0.4]])
+
+      const before = addAutomationPoint(one.clip, 0.2, 1)
+      expect(before.index).toBe(0)
+      const after = addAutomationPoint(before.clip, 0.8, 0)
+      expect(after.index).toBe(2)
+      expect(after.clip.automation).toEqual(line)
+
+      const between = addAutomationPoint(after.clip, 0.6, 0.9)
+      expect(between.index).toBe(2)
+      expect(between.clip.automation.map(([t]) => t)).toEqual([0.2, 0.5, 0.6, 0.8])
+    })
+
+    it('lands a point at an occupied position after the one already there', () => {
+      const added = addAutomationPoint(clip({ automation: line }), 0.5, 1)
+      expect(added.index).toBe(2)
+      expect(added.clip.automation[1]).toEqual([0.5, 0.4])
+      expect(added.clip.automation[2]).toEqual([0.5, 1])
+    })
+
+    it('clamps position and level to 0..1 and leaves the original alone', () => {
+      const origin = clip({ automation: line })
+      const added = addAutomationPoint(origin, 1.5, -1)
+      expect(added.index).toBe(3)
+      expect(added.clip.automation[3]).toEqual([1, 0])
+      expect(addAutomationPoint(origin, -0.5, 2).clip.automation[0]).toEqual([0, 1])
+      expect(origin.automation).toEqual(line)
+    })
+  })
+
+  describe('moveAutomationPoint', () => {
+    const origin = clip({ automation: line })
+
+    it('moves one breakpoint and leaves the others', () => {
+      const moved = moveAutomationPoint(origin, 1, 0.6, 0.9)
+      expect(moved.automation).toEqual([
+        [0.2, 1],
+        [0.6, 0.9],
+        [0.8, 0],
+      ])
+    })
+
+    it('cannot pass its neighbours, so the line never folds back', () => {
+      expect(moveAutomationPoint(origin, 1, 0.95, 0.4).automation[1]).toEqual([0.8, 0.4])
+      expect(moveAutomationPoint(origin, 1, 0.05, 0.4).automation[1]).toEqual([0.2, 0.4])
+    })
+
+    it('lets the end points reach the ends of the stroke and clamps the level', () => {
+      expect(moveAutomationPoint(origin, 0, -1, 2).automation[0]).toEqual([0, 1])
+      expect(moveAutomationPoint(origin, 0, 0.7, 0.5).automation[0]).toEqual([0.5, 0.5])
+      expect(moveAutomationPoint(origin, 2, 3, -2).automation[2]).toEqual([1, 0])
+    })
+
+    it('ignores an index that is not on the line', () => {
+      expect(moveAutomationPoint(origin, 3, 0.5, 0.5)).toBe(origin)
+      expect(moveAutomationPoint(origin, -1, 0.5, 0.5)).toBe(origin)
+    })
+  })
+
+  describe('removeAutomationPoint', () => {
+    const origin = clip({ automation: line })
+
+    it('takes one breakpoint off the line', () => {
+      expect(removeAutomationPoint(origin, 1).automation).toEqual([
+        [0.2, 1],
+        [0.8, 0],
+      ])
+      expect(origin.automation).toEqual(line)
+    })
+
+    it('ignores an index that is not on the line', () => {
+      expect(removeAutomationPoint(origin, 3)).toBe(origin)
+      expect(removeAutomationPoint(origin, -1)).toBe(origin)
+    })
+  })
+})
+
+describe('eraseSpan', () => {
+  // 4..10 s on the timeline, the whole of a 6 s source.
+  const stroke = clip({ id: 'a', fadeInSec: 1, fadeOutSec: 1 })
+
+  it('splits a stroke in two when the middle is erased', () => {
+    const pieces = eraseSpan(stroke, 6, 8)
+    expect(pieces).toHaveLength(2)
+    const [left, right] = pieces
+    expect(left).toMatchObject({ id: 'a', startSec: 4, durationSec: 2, offsetSec: 0 })
+    expect(right).toMatchObject({ startSec: 8, durationSec: 2, offsetSec: 4 })
+    expect(right.id).not.toBe('a')
+    // The right-hand piece still ends where the source does.
+    expect(right.offsetSec + right.durationSec).toBe(6)
+    for (const piece of pieces) {
+      expect(piece.sampleId).toBe(stroke.sampleId)
+      expect(piece.row).toBe(stroke.row)
+      expect(piece.rows).toBe(stroke.rows)
+      expect(piece.sourceDurationSec).toBe(6)
+      // A piece keeps its length when the sample is decoded again.
+      expect(piece.fixedLength).toBe(true)
+    }
+  })
+
+  it('keeps each fade on the edge it belonged to and cuts the new edges square', () => {
+    const [left, right] = eraseSpan(stroke, 6, 8)
+    expect(left.fadeInSec).toBe(1)
+    expect(left.fadeOutSec).toBe(0)
+    expect(right.fadeInSec).toBe(0)
+    expect(right.fadeOutSec).toBe(1)
+  })
+
+  it('takes the span in either direction', () => {
+    const [left, right] = eraseSpan(stroke, 8, 6)
+    expect(left).toMatchObject({ startSec: 4, durationSec: 2 })
+    expect(right).toMatchObject({ startSec: 8, durationSec: 2, offsetSec: 4 })
+  })
+
+  it('trims the end when the erase runs off it', () => {
+    const pieces = eraseSpan(stroke, 8, 40)
+    expect(pieces).toHaveLength(1)
+    expect(pieces[0]).toMatchObject({
+      id: 'a',
+      startSec: 4,
+      durationSec: 4,
+      offsetSec: 0,
+      fadeInSec: 1,
+      fadeOutSec: 0,
+    })
+  })
+
+  it('trims the start, moving into the source, and the piece keeps the stroke\u2019s id', () => {
+    const pieces = eraseSpan(stroke, 0, 6)
+    expect(pieces).toHaveLength(1)
+    expect(pieces[0]).toMatchObject({
+      id: 'a',
+      startSec: 6,
+      durationSec: 4,
+      offsetSec: 2,
+      fadeInSec: 0,
+      fadeOutSec: 1,
+    })
+  })
+
+  it('removes the stroke when everything is erased', () => {
+    expect(eraseSpan(stroke, 0, LOOP_LENGTH_SEC)).toEqual([])
+    expect(eraseSpan(stroke, 4, 10)).toEqual([])
+  })
+
+  it('drops a leftover too short to grab', () => {
+    expect(eraseSpan(stroke, 4 + MIN_CLIP_SEC / 2, 10)).toEqual([])
+    const pieces = eraseSpan(stroke, 4 + MIN_CLIP_SEC / 2, 7)
+    expect(pieces).toHaveLength(1)
+    expect(pieces[0]).toMatchObject({ id: 'a', startSec: 7, offsetSec: 3 })
+  })
+
+  it('leaves a stroke the span does not reach exactly as it was', () => {
+    expect(eraseSpan(stroke, 12, 14)).toEqual([stroke])
+    expect(eraseSpan(stroke, 12, 14)[0]).toBe(stroke)
+    expect(eraseSpan(stroke, 0, 4)[0]).toBe(stroke)
+    expect(eraseSpan(stroke, 7, 7)[0]).toBe(stroke)
+  })
+
+  it('counts the offset from where a trimmed stroke already entered the source', () => {
+    const trimmed = clip({ id: 'a', offsetSec: 1, durationSec: 4 })
+    const [left, right] = eraseSpan(trimmed, 5, 6)
+    expect(left).toMatchObject({ startSec: 4, durationSec: 1, offsetSec: 1 })
+    // 2 s into a stroke that entered the source at 1 s.
+    expect(right).toMatchObject({ startSec: 6, durationSec: 2, offsetSec: 3 })
+  })
+
+  describe('on a stroke that repeats its source', () => {
+    // 0..12 s, entering a 6 s source at 1 s: a 5 s pass played 2.4 times.
+    const looping = clip({ id: 'a', startSec: 0, durationSec: 12, offsetSec: 1 })
+
+    it('enters the right-hand piece where the repeat had got to', () => {
+      const [left, right] = eraseSpan(looping, 6, 7)
+      expect(left).toMatchObject({ startSec: 0, durationSec: 6, offsetSec: 1 })
+      expect(isClipLooping(left)).toBe(true)
+      // 7 s in is 2 s into the second pass: source second 1 + 2.
+      expect(right).toMatchObject({ startSec: 7, durationSec: 5, offsetSec: 3 })
+    })
+
+    it('enters at the top of the pass when the cut lands on a repeat', () => {
+      const [, right] = eraseSpan(looping, 4, 5)
+      expect(right).toMatchObject({ startSec: 5, durationSec: 7, offsetSec: 1 })
+      const [, later] = eraseSpan(looping, 9, 10)
+      expect(later).toMatchObject({ startSec: 10, durationSec: 2, offsetSec: 1 })
+    })
+
+    it('never enters the source past its end', () => {
+      for (const to of [1, 2.5, 4.75, 5.25, 8, 11.5]) {
+        const pieces = eraseSpan(looping, 0, to)
+        expect(pieces).toHaveLength(1)
+        expect(pieces[0].offsetSec, `cut at ${to}`).toBeCloseTo(1 + (to % 5), 10)
+        expect(pieces[0].offsetSec, `cut at ${to}`).toBeLessThan(6)
+      }
+    })
+  })
+
+  describe('automation', () => {
+    it('gives each piece its part of the line, stretched back over the piece', () => {
+      const ramp = clip({
+        id: 'a',
+        automation: [
+          [0, 1],
+          [1, 0],
+        ],
+      })
+      // The stroke is 6 s long: 5.5..8.5 s is its second and third quarter.
+      const [left, right] = eraseSpan(ramp, 5.5, 8.5)
+      expect(left.automation).toEqual([
+        [0, 1],
+        [1, 0.75],
+      ])
+      expect(right.automation).toEqual([
+        [0, 0.25],
+        [1, 0],
+      ])
+    })
+
+    it('keeps the breakpoints inside a piece at the same seconds', () => {
+      const bent = clip({
+        id: 'a',
+        automation: [
+          [0, 1],
+          [0.5, 0.2],
+          [1, 0],
+        ],
+      })
+      const [piece] = eraseSpan(bent, 8.5, 10)
+      expect(piece.durationSec).toBe(4.5)
+      expect(piece.automation).toHaveLength(3)
+      expect(piece.automation[0]).toEqual([0, 1])
+      // 3 s into the stroke, now two thirds of the way along the piece.
+      expect(piece.automation[1][0]).toBeCloseTo(3 / 4.5, 10)
+      expect(piece.automation[1][1]).toBe(0.2)
+      expect(piece.automation[2][0]).toBe(1)
+      expect(piece.automation[2][1]).toBeCloseTo(0.1, 10)
+    })
+
+    it('stays empty on a stroke that had none', () => {
+      const [left, right] = eraseSpan(stroke, 6, 8)
+      expect(left.automation).toEqual([])
+      expect(right.automation).toEqual([])
+    })
+  })
+})
+
+describe('duplicateClip', () => {
+  it('places the copy right after the original under a new id', () => {
+    const origin = clip({ id: 'a', row: 3, rows: 4, offsetSec: 1, durationSec: 5, muted: true })
+    const copy = duplicateClip(origin)
+    expect(copy.id).not.toBe('a')
+    expect(copy).toEqual({ ...origin, id: copy.id, startSec: 9 })
+  })
+
+  it('uses the room up to the very end of the loop', () => {
+    const origin = clip({ startSec: LOOP_LENGTH_SEC - 12, durationSec: 6 })
+    expect(duplicateClip(origin).startSec).toBe(LOOP_LENGTH_SEC - 6)
+  })
+
+  it('goes back to the start of the loop when there is no room after the original', () => {
+    const origin = clip({ id: 'a', row: 3, startSec: LOOP_LENGTH_SEC - 8, durationSec: 6 })
+    const copy = duplicateClip(origin)
+    expect(copy.id).not.toBe('a')
+    expect(copy.startSec).toBe(0)
+    expect(copy.row).toBe(3)
+    expect(copy.durationSec).toBe(6)
   })
 })

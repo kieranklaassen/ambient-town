@@ -1,20 +1,27 @@
-import { type PointerEvent as ReactPointerEvent } from 'react'
+import { useMemo, type PointerEvent as ReactPointerEvent } from 'react'
 
-import { slicePeaks, type WaveformPeaks } from '@kieranklaassen/live-mix'
-import { Waveform } from '@kieranklaassen/live-mix/react'
+import { slicePeaks, type SoundAnalysis, type WaveformPeaks } from '@kieranklaassen/live-mix'
+import { Stroke } from '@kieranklaassen/live-mix/react'
 
-import { type ClipFades } from './timeline-clips'
-import { LOOP_LENGTH_SEC, timeToX, type SampleRegion } from './timeline-model'
+import { clipRepeats, passLengthSec, strokeGainDb, type ClipFades } from './timeline-clips'
+import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
 
-/** Below this the clip is a sliver and the waveform reads as noise. */
-const MIN_CLIP_WIDTH_PERCENT = 1.2
+/** Hit marks closer together than this blur into a band, so the rest are dropped. */
+const MIN_HIT_SPACING_PX = 4
 
 interface TimelineClipProps {
   clip: SampleRegion
-  /** Fades after overlap crossfades — what the clip actually plays. */
+  /** Fades after overlap crossfades — what the stroke actually plays. */
   fades: ClipFades
+  /** A drawn fade comes from an overlap with a neighbour on the same rows. */
+  crossfade: boolean
   peaks: WaveformPeaks | null
-  dragging: boolean
+  analysis: SoundAnalysis | null
+  /** Brush colour of the stroke's sample, 1 … 6. */
+  brush: number
+  pxPerSec: number
+  selected: boolean
+  cursor: string
   onPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
     clip: SampleRegion,
@@ -24,25 +31,80 @@ interface TimelineClipProps {
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void
 }
 
+/** Hits of one pass of the source as fractions of that pass, thinned to what the width can show. */
+export function passHits(
+  onsetsSec: readonly number[],
+  offsetSec: number,
+  passSec: number,
+  passPx: number,
+): number[] {
+  const hits: number[] = []
+  let lastPx = -Infinity
+  for (const onset of onsetsSec) {
+    const into = onset - offsetSec
+    if (into < 0 || into >= passSec) continue
+    const px = (into / passSec) * passPx
+    if (px - lastPx < MIN_HIT_SPACING_PX) continue
+    hits.push(into / passSec)
+    lastPx = px
+  }
+  return hits
+}
+
+export function gainTag(rows: number): string | null {
+  if (rows === DEFAULT_STROKE_ROWS) return null
+  const db = Math.round(strokeGainDb(rows))
+  return `${db > 0 ? '+' : ''}${db} dB`
+}
+
 export default function TimelineClip({
   clip,
   fades,
+  crossfade,
   peaks,
-  dragging,
+  analysis,
+  brush,
+  pxPerSec,
+  selected,
+  cursor,
   onPointerDown,
   onPointerMove,
   onPointerUp,
 }: TimelineClipProps) {
-  const leftPercent = timeToX(clip.startSec, 100, LOOP_LENGTH_SEC)
-  const widthPercent = Math.max(
-    (clip.durationSec / LOOP_LENGTH_SEC) * 100,
-    MIN_CLIP_WIDTH_PERCENT,
+  const height = clip.rows * ROW_PX
+  const width = Math.max(clip.durationSec * pxPerSec, 8)
+  const pass = passLengthSec(clip)
+  const repeats = clipRepeats(clip)
+
+  // One pass of the audible slice, so a trim reveals a different part of the wave.
+  const passPeaks = useMemo(() => {
+    if (!peaks || clip.sourceDurationSec == null) return null
+    const audible = Math.min(clip.durationSec, pass ?? clip.durationSec)
+    const sliced = slicePeaks(peaks, clip.offsetSec, audible, clip.sourceDurationSec)
+    return sliced.min.length === 0 ? null : sliced
+  }, [peaks, clip.offsetSec, clip.durationSec, clip.sourceDurationSec, pass])
+
+  const hits = useMemo(() => {
+    if (!analysis || pass == null) return undefined
+    const audible = Math.min(clip.durationSec, pass)
+    return passHits(analysis.onsetsSec, clip.offsetSec, audible, audible * pxPerSec)
+  }, [analysis, clip.offsetSec, clip.durationSec, pass, pxPerSec])
+
+  const tags = useMemo(() => {
+    const list: string[] = []
+    if (analysis?.tempo) list.push(`${Math.round(analysis.tempo.bpm)} bpm`)
+    const gain = gainTag(clip.rows)
+    if (gain) list.push(gain)
+    return list
+  }, [analysis, clip.rows])
+
+  const automation = useMemo(
+    () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
+    [clip.automation],
   )
-  const fadeInPercent = percentOfClip(fades.fadeInSec, clip.durationSec)
-  const fadeOutPercent = percentOfClip(fades.fadeOutSec, clip.durationSec)
 
   return (
-    <div
+    <Stroke
       data-region={clip.id}
       data-testid="timeline-clip"
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s`}
@@ -50,85 +112,29 @@ export default function TimelineClip({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      className={`absolute top-0 bottom-0 touch-none select-none overflow-hidden rounded-[1px] border border-al-accent bg-al-accent-soft ${
-        dragging ? 'cursor-grabbing' : 'cursor-grab'
-      }`}
-      style={{ left: `${leftPercent}%`, width: `${widthPercent}%` }}
-    >
-      {peaks && <ClipWaveform clip={clip} peaks={peaks} />}
-      <ClipFadeShape fadeInPercent={fadeInPercent} fadeOutPercent={fadeOutPercent} />
-      <span className="pointer-events-none relative block truncate px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-al-text">
-        {clip.name}
-      </span>
-      {/* Affordances only — presses fall through to the clip's own hit test. */}
-      <span className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize" />
-      <span className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize" />
-      <FadeHandle side="left" atPercent={fadeInPercent} />
-      <FadeHandle side="right" atPercent={fadeOutPercent} />
-    </div>
-  )
-}
-
-/** The audible slice of the sample, stretched to the clip so a trim reveals a different part of the wave. */
-function ClipWaveform({ clip, peaks }: { clip: SampleRegion; peaks: WaveformPeaks }) {
-  const sliced = slicePeaks(peaks, clip.offsetSec, clip.durationSec, clip.sourceDurationSec ?? 0)
-  if (sliced.min.length === 0) return null
-
-  return (
-    <Waveform
-      peaks={sliced}
-      fill="var(--lm-accent)"
-      className="pointer-events-none absolute inset-0"
-      style={{ opacity: 0.75 }}
+      className="touch-none"
+      style={{
+        position: 'absolute',
+        left: clip.startSec * pxPerSec,
+        top: clip.row * ROW_PX,
+        cursor,
+        zIndex: selected ? 2 : 1,
+      }}
+      width={width}
+      height={height}
+      brush={brush}
+      name={width >= 72 ? clip.name : undefined}
+      kind={analysis?.kind}
+      peaks={passPeaks}
+      repeats={repeats}
+      fadeIn={clip.durationSec > 0 ? fades.fadeInSec / clip.durationSec : 0}
+      fadeOut={clip.durationSec > 0 ? fades.fadeOutSec / clip.durationSec : 0}
+      crossfade={crossfade}
+      hits={hits}
+      automation={automation}
+      selected={selected}
+      muted={clip.muted}
+      tags={tags}
     />
   )
-}
-
-function ClipFadeShape({
-  fadeInPercent,
-  fadeOutPercent,
-}: {
-  fadeInPercent: number
-  fadeOutPercent: number
-}) {
-  if (fadeInPercent <= 0 && fadeOutPercent <= 0) return null
-
-  // The shaded wedge is the attenuated part, so the drawn slope is the gain.
-  return (
-    <svg
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 h-full w-full"
-      viewBox="0 0 100 100"
-      preserveAspectRatio="none"
-    >
-      {fadeInPercent > 0 && (
-        <polygon points={`0,0 ${fadeInPercent},0 0,100`} fill="var(--color-al-sunken)" opacity="0.72" />
-      )}
-      {fadeOutPercent > 0 && (
-        <polygon
-          points={`100,0 ${100 - fadeOutPercent},0 100,100`}
-          fill="var(--color-al-sunken)"
-          opacity="0.72"
-        />
-      )}
-    </svg>
-  )
-}
-
-function FadeHandle({ side, atPercent }: { side: 'left' | 'right'; atPercent: number }) {
-  const position =
-    side === 'left'
-      ? { left: `${atPercent}%`, marginLeft: '-3px' }
-      : { right: `${atPercent}%`, marginRight: '-3px' }
-  return (
-    <span
-      className="absolute top-0 size-1.5 cursor-ew-resize border border-al-accent bg-al-chrome"
-      style={position}
-    />
-  )
-}
-
-function percentOfClip(fadeSec: number, durationSec: number): number {
-  if (durationSec <= 0) return 0
-  return Math.min(100, Math.max(0, (fadeSec / durationSec) * 100))
 }

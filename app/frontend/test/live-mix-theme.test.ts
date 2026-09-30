@@ -1,23 +1,30 @@
-// The live-mix React kit is themed through `--lm-*` custom properties. The app
-// declares every one on `.workstation-shell`, reading colours from its own
-// `al-*` palette, so the kit's controls match the page. The kit's
-// `ambientWater` preset is that same mapping as a JS object; both must agree.
+// The live-mix React kit is themed through `--lm-*` custom properties, and its
+// stylesheet sets every one per grid theme on `[data-lm-theme]`. The
+// workstation shell carries that attribute (graphite, paper or water) and
+// `.workstation-shell` maps the app's own `al-*` palette FROM those tokens, so
+// the shell's chrome follows whichever kit theme is active. The `@theme`
+// defaults are graphite, for the pages outside the shell.
 
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-import { LM_TOKENS, ambientWater, type LiveMixToken } from '@kieranklaassen/live-mix/react'
+import { LM_TOKENS, themes, type LiveMixToken } from '@kieranklaassen/live-mix/react'
 
-const css = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'),
+import { DEFAULT_SCHEME, SCHEMES } from '../pages/live/scheme-switch'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+const kitCss = readFileSync(
+  join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/react/styles.css'),
   'utf8',
 )
 
-function block(selector: string): string {
-  const match = new RegExp(`${selector.replace(/[.@]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(css)
-  if (!match) throw new Error(`no ${selector} block in application.css`)
+function block(selector: string, source: string = css): string {
+  const escaped = selector.replace(/[.@[\]'=]/g, '\\$&')
+  const match = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(source)
+  if (!match) throw new Error(`no ${selector} block`)
   return match[1]
 }
 
@@ -29,47 +36,86 @@ function declarations(body: string): Map<string, string> {
   return found
 }
 
+const isToken = (name: string): name is LiveMixToken =>
+  (LM_TOKENS as readonly string[]).includes(name)
+
 const palette = declarations(block('@theme'))
-const tokens = declarations(block('.workstation-shell'))
+const shell = declarations(block('.workstation-shell'))
+const alNames = [...palette.keys()].filter((name) => name.startsWith('--color-al-'))
+
+/** The kit token each shell declaration reads, or undefined when it is not a plain `var(--lm-…)`. */
+const tokenOf = (value: string): string | undefined => /^var\(--lm-([a-z0-9-]+)\)$/.exec(value)?.[1]
+
+/**
+ * `al-*` names the shell block leaves alone: the piano keys are the one colour
+ * pair the kit has no token for, so each theme sets them in its own block.
+ */
+const PER_THEME = ['--color-al-key-white', '--color-al-key-black']
 
 describe('application.css live-mix theme', () => {
   it('imports the kit stylesheet', () => {
     expect(css).toMatch(/@import '@kieranklaassen\/live-mix\/react\/styles\.css';/)
   })
 
-  it('declares every kit token on the workstation shell', () => {
-    const missing = LM_TOKENS.filter((token) => !tokens.has(`--lm-${token}`))
-    expect(missing).toEqual([])
-    const extra = [...tokens.keys()].filter(
-      (name) => !(LM_TOKENS as readonly string[]).includes(name.replace(/^--lm-/, '')),
-    )
-    expect(extra).toEqual([])
-  })
-
-  it('reads every colour from an al-* palette entry that matches the ambientWater preset', () => {
-    const colourTokens = LM_TOKENS.filter((token) => /^#/.test(ambientWater[token]))
-    expect(colourTokens.length).toBe(25)
-    for (const token of colourTokens) {
-      const value = tokens.get(`--lm-${token}`)!
-      const source = /^var\((--color-al-[a-z-]+)\)$/.exec(value)?.[1]
-      expect(source, `--lm-${token} should read an al-* colour, got ${value}`).toBeDefined()
-      expect(palette.get(source!), `${source} referenced by --lm-${token}`).toBeDefined()
-      expect(palette.get(source!)!.toLowerCase(), `--lm-${token} vs ambientWater`).toBe(
-        ambientWater[token as LiveMixToken].toLowerCase(),
-      )
+  it('maps every al-* colour on the shell from a kit token that exists', () => {
+    expect(shell.size).toBeGreaterThan(0)
+    for (const [name, value] of shell) {
+      expect(name, `${name} should be an al-* colour`).toMatch(/^--color-al-[a-z-]+$/)
+      const token = tokenOf(value)
+      expect(token, `${name} should read a kit token, got ${value}`).toBeDefined()
+      expect(isToken(token!), `--lm-${token} read by ${name}`).toBe(true)
     }
   })
 
-  it('takes type and spacing from the app theme', () => {
-    expect(tokens.get('--lm-font')).toBe('var(--font-ui)')
-    expect(palette.has('--font-ui')).toBe(true)
-    for (const [token, spacing] of [
-      ['--lm-space-1', '--spacing-sg-1'],
-      ['--lm-space-2', '--spacing-sg-2'],
-      ['--lm-space-3', '--spacing-sg-3'],
-    ] as const) {
-      expect(tokens.get(token)).toBe(`var(${spacing})`)
-      expect(palette.has(spacing)).toBe(true)
+  it('declares no --lm-* token itself: the kit stylesheet owns them', () => {
+    expect(css).not.toMatch(/--lm-[a-z0-9-]+\s*:/)
+    // Every token the app reads anywhere in the sheet is one the kit defines.
+    const read = [...css.matchAll(/var\(--lm-([a-z0-9-]+)\)/g)].map(([, token]) => token)
+    expect(read.length).toBeGreaterThan(shell.size)
+    expect(read.filter((token) => !isToken(token))).toEqual([])
+  })
+
+  it('remaps every al-* colour of the palette, bar the per-theme piano keys', () => {
+    expect(alNames).toHaveLength(20)
+    expect(alNames.filter((name) => !shell.has(name))).toEqual(PER_THEME)
+    // And nothing on the shell that the palette does not define.
+    expect([...shell.keys()].filter((name) => !palette.has(name))).toEqual([])
+  })
+
+  it('sets the piano keys in a block per scheme', () => {
+    for (const { scheme } of SCHEMES) {
+      const keys = declarations(block(`.workstation-shell[data-lm-theme='${scheme}']`))
+      expect([...keys.keys()], scheme).toEqual(PER_THEME)
+      for (const value of keys.values()) expect(value, scheme).toMatch(/^#[0-9a-f]{6}$/)
+    }
+    const graphite = declarations(block(`.workstation-shell[data-lm-theme='${DEFAULT_SCHEME}']`))
+    for (const name of PER_THEME) expect(palette.get(name), name).toBe(graphite.get(name))
+  })
+
+  it('defaults the palette to graphite outside the shell', () => {
+    expect(DEFAULT_SCHEME).toBe('graphite')
+    const differing = [...shell].filter(([name, value]) => {
+      const token = tokenOf(value) as LiveMixToken
+      return palette.get(name)!.toLowerCase() !== themes.graphite[token].toLowerCase()
+    })
+    expect(differing.map(([name]) => name)).toEqual([])
+  })
+})
+
+describe('kit themes behind the schemes', () => {
+  it('exports graphite, paper and water, each setting every token', () => {
+    for (const name of ['graphite', 'paper', 'water'] as const) {
+      expect(themes, name).toHaveProperty(name)
+      expect(LM_TOKENS.filter((token) => !themes[name][token])).toEqual([])
+    }
+  })
+
+  it('has a theme for every scheme the switch offers', () => {
+    expect(SCHEMES.map((entry) => entry.scheme)).toEqual(['graphite', 'paper', 'water'])
+    for (const { scheme } of SCHEMES) {
+      expect(Object.keys(themes), scheme).toContain(scheme)
+      // The stylesheet is what applies it: `data-lm-theme` on the shell.
+      expect(() => block(`[data-lm-theme='${scheme}']`, kitCss), scheme).not.toThrow()
     }
   })
 })

@@ -1,45 +1,44 @@
 @import 'tailwindcss';
 @import '@kieranklaassen/swiss-grid/css';
 @import '@kieranklaassen/live-mix/react/styles.css';
+@import '@fontsource-variable/jost';
+@import '@fontsource-variable/jetbrains-mono';
 
 @plugin '@tailwindcss/typography';
 @plugin '@tailwindcss/forms';
 
 /*
-  Color/surface: paper.design–inspired water→grass chill fields + soft grain.
-  Structure: swiss-grid (sg-*). Control density: Ableton-flat (squared, dense).
-  Token names keep the `al-*` prefix used by the live shell components.
+  Colour and type come from the live-mix kit's grid themes. The shell carries
+  `data-lm-theme` (graphite, paper or water), which sets every `--lm-*` token,
+  and the `al-*` names the shell's own chrome is written in read those tokens.
+  Structure: swiss-grid (sg-*) on a 20px cell, one row of the kit's 40 × 20
+  module. Hairlines instead of gaps, square controls, regular-weight type.
 */
 @theme {
-  --font-ui: 'Futura', 'Futura PT', 'Jost', 'Century Gothic', ui-sans-serif, system-ui, sans-serif;
+  --font-ui: 'Jost Variable', 'Jost', 'Futura', 'Futura PT', 'Century Gothic', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  /* Water / moss / sage — desaturated ambient fields */
-  --color-al-chrome: #0e1c1a;
-  --color-al-panel: #173028;
-  --color-al-raised: #214038;
-  --color-al-sunken: #0b1614;
-  --color-al-border: #071210;
-  --color-al-hairline: #3a534c;
-  --color-al-text: #d7e4df;
-  --color-al-muted: #8eaaa1;
-  --color-al-dim: #5d756d;
-  --color-al-accent: #5fafa0;
-  --color-al-accent-soft: #5fafa045;
-  --color-al-key-white: #c9d8d2;
-  --color-al-key-black: #132420;
-  --color-al-danger: #d27a7a;
-  /* Mixer-only accents (solo buttons, loudness bars); same values as the kit's ambientWater preset. */
-  --color-al-solo: #d9c36a;
-  --color-al-lufs: #7aa6c2;
-
-  /* Soft field washes (paper-texture layered color feel, CSS-only) */
-  --color-al-wash-water: #163845;
-  --color-al-wash-pool: #1c3f3a;
-  --color-al-wash-moss: #2a4534;
-  --color-al-wash-sage: #3a5240;
-
-  /* DAW / overlay value chrome */
-  --color-al-control-value: #dceae4;
+  /* Graphite, for pages outside the workstation shell (sign in). */
+  --color-al-chrome: #232826;
+  --color-al-panel: #2a302d;
+  --color-al-raised: #3a413d;
+  --color-al-sunken: #1e2220;
+  --color-al-border: #141816;
+  --color-al-hairline: #4a524e;
+  --color-al-line: #3a423e;
+  --color-al-rule: #0f1211;
+  --color-al-text: #e2e7e4;
+  --color-al-muted: #a2aca7;
+  --color-al-dim: #7d8782;
+  --color-al-accent: #7fd0bd;
+  --color-al-accent-soft: #7fd0bd33;
+  --color-al-danger: #e07a6a;
+  --color-al-solo: #e0c05a;
+  --color-al-lufs: #8fb3cf;
+  --color-al-playhead: #f0f4f2;
+  --color-al-control-value: #f0f4f2;
+  --color-al-key-white: #d5dcd8;
+  --color-al-key-black: #1a1e1c;
 
   --spacing-sg-1: 6px;
   --spacing-sg-2: 12px;
@@ -48,56 +47,57 @@
 }
 
 /*
-  live-mix React kit tokens (`--lm-*`) read from the `al-*` palette above, so the
-  kit's knobs, faders, meters and device chrome follow this theme (the kit's
-  `ambientWater` preset is this same mapping as a JS object). Declared
-  unlayered so it beats the kit stylesheet's `:root` defaults.
+  Inside the shell the `al-*` palette follows the active kit theme. Declared
+  unlayered so it beats the `@theme` defaults above.
 */
 .workstation-shell {
-  --lm-bg: var(--color-al-chrome);
-  --lm-panel: var(--color-al-panel);
-  --lm-raised: var(--color-al-raised);
-  --lm-sunken: var(--color-al-sunken);
-  --lm-border: var(--color-al-border);
-  --lm-hairline: var(--color-al-hairline);
-  --lm-text: var(--color-al-text);
-  --lm-muted: var(--color-al-muted);
-  --lm-dim: var(--color-al-dim);
-  --lm-accent: var(--color-al-accent);
-  --lm-accent-soft: var(--color-al-accent-soft);
-  --lm-control-value: var(--color-al-control-value);
-  --lm-danger: var(--color-al-danger);
-  --lm-solo: var(--color-al-solo);
-  --lm-mute: var(--color-al-text);
-  --lm-meter: var(--color-al-accent);
-  --lm-meter-hot: var(--color-al-danger);
-  --lm-meter-rms: var(--color-al-muted);
-  --lm-meter-lufs: var(--color-al-lufs);
-  --lm-meter-track: var(--color-al-sunken);
-  --lm-meter-border: var(--color-al-hairline);
-  --lm-playhead: var(--color-al-accent);
-  --lm-clip: var(--color-al-raised);
-  --lm-clip-border: var(--color-al-accent);
-  --lm-clip-active: var(--color-al-accent-soft);
-  --lm-focus: var(--color-al-accent);
+  --color-al-chrome: var(--lm-bg);
+  --color-al-panel: var(--lm-panel);
+  --color-al-raised: var(--lm-raised);
+  --color-al-sunken: var(--lm-sunken);
+  --color-al-border: var(--lm-border);
+  --color-al-hairline: var(--lm-hairline);
+  --color-al-line: var(--lm-grid-line-strong);
+  --color-al-rule: var(--lm-rule);
+  --color-al-text: var(--lm-text);
+  --color-al-muted: var(--lm-muted);
+  --color-al-dim: var(--lm-dim);
+  --color-al-accent: var(--lm-accent);
+  --color-al-accent-soft: var(--lm-accent-soft);
+  --color-al-danger: var(--lm-danger);
+  --color-al-solo: var(--lm-solo);
+  --color-al-lufs: var(--lm-meter-lufs);
+  --color-al-playhead: var(--lm-playhead);
+  --color-al-control-value: var(--lm-control-value);
+}
 
-  --lm-font: var(--font-ui);
-  --lm-font-mono: var(--font-mono);
-  --lm-font-size: 11px;
-  --lm-label-size: 9px;
+/* Piano keys are the one colour pair the kit has no token for. */
+.workstation-shell[data-lm-theme='graphite'] {
+  --color-al-key-white: #d5dcd8;
+  --color-al-key-black: #1a1e1c;
+}
 
-  --lm-radius: 1px;
-  --lm-space-1: var(--spacing-sg-1);
-  --lm-space-2: var(--spacing-sg-2);
-  --lm-space-3: var(--spacing-sg-3);
-  --lm-knob-size: 40px;
-  --lm-fader-width: 20px;
-  --lm-fader-height: 88px;
-  --lm-meter-width: 6px;
-  --lm-strip-width: 76px;
-  --lm-stroke: 2px;
-  --lm-lane-height: 44px;
-  --lm-transition: 80ms;
+.workstation-shell[data-lm-theme='paper'] {
+  --color-al-key-white: #fcfcfa;
+  --color-al-key-black: #2b3631;
+}
+
+.workstation-shell[data-lm-theme='water'] {
+  --color-al-key-white: #c9d8d2;
+  --color-al-key-black: #132420;
+}
+
+/* The workstation is dense at every width: one row of the module per cell,
+   where swiss-grid would step up to 48px/72px cells on wider screens.
+   Unlayered for the same reason as the palette. */
+.workstation-shell.sg-grid {
+  --sg-cell: 20px;
+}
+
+/* Device strip starts on an integer row and eats the leftover sub-cell.
+   Unlayered: swiss-grid's layer comes after `base` and would win otherwise. */
+.workstation-region[data-fill-block-end] {
+  grid-row-end: -1;
 }
 
 @layer base {
@@ -111,18 +111,13 @@
 
   .workstation-shell.sg-grid {
     font-family: var(--font-ui);
+    font-weight: 400;
     color: var(--color-al-text);
-    /* Gentle water→grass wash; grain sits in a static ::before so the
-       timeline playhead can animate without re-rasterizing noise each frame. */
     background-color: var(--color-al-chrome);
-    background-image:
-      radial-gradient(120% 80% at 12% 0%, color-mix(in srgb, var(--color-al-wash-water) 55%, transparent), transparent 58%),
-      radial-gradient(90% 70% at 88% 18%, color-mix(in srgb, var(--color-al-wash-moss) 42%, transparent), transparent 60%),
-      linear-gradient(165deg, var(--color-al-wash-pool) 0%, var(--color-al-chrome) 42%, var(--color-al-wash-sage) 100%);
-    --sg-line-color: rgb(180 210 200 / 0.05);
-    --sg-rhythm-guide-color: rgb(180 210 200 / 0.035);
-    --sg-baseline-guide-color: rgb(180 210 200 / 0.02);
-    --al-row-count: 12;
+    --sg-line-color: color-mix(in srgb, var(--color-al-text) 6%, transparent);
+    --sg-rhythm-guide-color: color-mix(in srgb, var(--color-al-text) 4%, transparent);
+    --sg-baseline-guide-color: color-mix(in srgb, var(--color-al-text) 2%, transparent);
+    --al-row-count: 30;
     min-block-size: 100dvh;
     block-size: 100dvh;
     overflow: hidden;
@@ -130,19 +125,6 @@
     align-content: start;
     /* Complete cells, then a remainder track — same idea as sg-span-edge. */
     grid-template-rows: repeat(var(--al-row-count), var(--sg-cell)) minmax(0, 1fr);
-  }
-
-  /* Lightweight paper grain — fixed overlay, pointer-events none, no filter animation */
-  .workstation-shell.sg-grid::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    opacity: 0.14;
-    mix-blend-mode: soft-light;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.55 0 0 0 0 0.7 0 0 0 0 0.65 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    background-size: 180px 180px;
   }
 
   .workstation-shell.sg-grid > * {
@@ -161,27 +143,76 @@
     min-block-size: 0;
     overflow: hidden;
   }
+}
 
-  /* Device strip starts on an integer row and eats the leftover sub-cell. */
-  .workstation-region[data-fill-block-end] {
-    grid-row-end: -1;
+/*
+  The shell's own chrome, on the kit's tokens. A bar (`al-bar`) is one 20px
+  row of cells split by hairlines: `al-cell` is a button that fills its cell,
+  `al-field` a text field that does. The kit's `lm-button` stays for buttons
+  that sit inside a device body.
+*/
+@layer components {
+  .al-cell {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 0;
+    padding: 0 4px;
+    border: 0;
+    border-inline-end: 1px solid var(--lm-border);
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    font: inherit;
+    font-size: var(--lm-font-size);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
   }
 
-  /* Matte panel surfaces — no glass, subtle wash only */
-  .workstation-region.bg-al-panel {
-    background-image: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-al-wash-moss) 35%, var(--color-al-panel)) 0%,
-      var(--color-al-panel) 100%
-    );
+  .al-cell:hover:not(:disabled) {
+    background: var(--lm-raised);
+    color: var(--lm-text);
   }
 
-  .workstation-region.bg-al-chrome {
-    background-image: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-al-wash-water) 28%, var(--color-al-sunken)) 0%,
-      var(--color-al-sunken) 55%,
-      color-mix(in srgb, var(--color-al-wash-moss) 22%, var(--color-al-sunken)) 100%
-    );
+  .al-cell:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .al-cell--on,
+  .al-cell--on:hover:not(:disabled) {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
+  .al-field {
+    block-size: 100%;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 0;
+    background: var(--lm-sunken);
+    color: var(--lm-text);
+    font-size: var(--lm-font-size);
+    line-height: 1;
+  }
+
+  .al-field--boxed {
+    block-size: 20px;
+    border: 1px solid var(--lm-border);
+  }
+
+  .al-field::placeholder {
+    color: var(--lm-dim);
+  }
+
+  .al-field:focus {
+    outline: 1px solid var(--lm-focus);
+    outline-offset: -1px;
+    box-shadow: none;
   }
 }

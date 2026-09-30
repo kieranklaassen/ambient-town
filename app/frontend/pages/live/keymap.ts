@@ -19,6 +19,13 @@ export type ShortcutAction =
   | 'keyboard.octaveUp'
   | 'overlay.shortcuts'
   | 'overlay.dismiss'
+  | 'tool.select'
+  | 'tool.paint'
+  | 'tool.erase'
+  | 'tool.automate'
+  | 'stroke.delete'
+  | 'stroke.mute'
+  | 'stroke.duplicate'
 
 /** Offset 0 is the default C3–C4 computer-keyboard range (MIDI 48–60). */
 export const KEYBOARD_OCTAVE_MIN = -4
@@ -64,6 +71,26 @@ export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
   {
     keys: 'L',
     description: 'Toggle arrangement loop',
+  },
+  {
+    keys: '1 / 2 / 3 / 4',
+    description: 'Select, paint, erase or automate',
+  },
+  {
+    keys: 'Delete',
+    description: 'Remove the selected stroke',
+  },
+  {
+    keys: '0',
+    description: 'Mute or unmute the selected stroke',
+  },
+  {
+    keys: 'Mod+D',
+    description: 'Duplicate the selected stroke',
+  },
+  {
+    keys: 'Alt+drag',
+    description: 'Move or trim a stroke off the half-second grid',
   },
   {
     keys: 'Mod+F',
@@ -205,6 +232,30 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     return 'loop.toggle'
   }
 
+  // Tools sit on the digits, which no synth key uses.
+  if (bareKey(event) && !event.shiftKey) {
+    switch (event.code) {
+      case 'Digit1':
+        return 'tool.select'
+      case 'Digit2':
+        return 'tool.paint'
+      case 'Digit3':
+        return 'tool.erase'
+      case 'Digit4':
+        return 'tool.automate'
+      case 'Digit0':
+        return 'stroke.mute'
+      case 'Delete':
+      case 'Backspace':
+        return 'stroke.delete'
+    }
+  }
+
+  // Mod+D only: bare D is a synth key.
+  if (hasMod(event) && !event.altKey && !event.shiftKey && event.code === 'KeyD') {
+    return 'stroke.duplicate'
+  }
+
   // Mod+F only — bare F is the synth F3 key.
   if (
     hasMod(event) &&
@@ -264,7 +315,15 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'keyboard.octaveUp':
     case 'overlay.shortcuts':
     case 'overlay.dismiss':
+    case 'stroke.duplicate':
       return true
+    case 'tool.select':
+    case 'tool.paint':
+    case 'tool.erase':
+    case 'tool.automate':
+    case 'stroke.delete':
+    case 'stroke.mute':
+      return false
     default: {
       const _exhaustive: never = action
       return _exhaustive
