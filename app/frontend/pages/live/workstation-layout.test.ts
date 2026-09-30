@@ -20,9 +20,9 @@ describe('headerRowsForCell', () => {
 
 describe('defaults', () => {
   it('matches the previous breakpoint spans', () => {
-    expect(defaultBrowserCols(24)).toBe(4)
+    expect(defaultBrowserCols(24)).toBe(10)
     expect(defaultBrowserCols(48)).toBe(3)
-    expect(defaultDeviceRows(24)).toBe(5)
+    expect(defaultDeviceRows(24)).toBe(6)
     expect(defaultDeviceRows(48)).toBe(3)
     expect(defaultDeviceRows(72)).toBe(2)
   })

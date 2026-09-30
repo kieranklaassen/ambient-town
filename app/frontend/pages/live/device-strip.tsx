@@ -61,16 +61,16 @@ export default function DeviceStrip({
       aria-label="Devices"
     >
       {children}
-      <div className="grid h-full min-h-0 gap-px overflow-auto bg-al-border lg:grid-cols-[minmax(18rem,21rem)_1fr_minmax(12rem,17rem)_minmax(11rem,14rem)_minmax(9rem,12rem)]">
-        <div className="min-w-0 bg-al-raised sg-p-1">
+      <div className="grid h-full min-h-0 gap-px overflow-auto bg-al-border lg:grid-cols-[minmax(17rem,20rem)_minmax(14rem,1fr)_minmax(12rem,16rem)_minmax(15rem,18rem)_minmax(10rem,13rem)]">
+        <div className="min-w-0 bg-al-raised p-1.5 [&>*]:h-full">
           <ReverbControls enabled={enabled} settings={settings} onChange={onChange} />
         </div>
-        <div className="min-w-0 overflow-x-auto bg-al-raised sg-p-1">
+        <div className="min-w-0 overflow-x-auto bg-al-raised p-1.5 [&>*]:h-full">
           <DeviceFrame title="Keyboard" data-testid="device-keyboard">
             <Keyboard enabled={enabled} onNoteOn={onNoteOn} onNoteOff={onNoteOff} compact />
           </DeviceFrame>
         </div>
-        <div className="min-w-0 bg-al-raised sg-p-1">
+        <div className="min-w-0 bg-al-raised p-1.5 [&>*]:h-full">
           <DeviceFrame title="MIDI" data-testid="device-midi">
             <MidiControls
               enabled={enabled}
@@ -82,10 +82,10 @@ export default function DeviceStrip({
             </MidiControls>
           </DeviceFrame>
         </div>
-        <div className="min-w-0 bg-al-raised sg-p-1">
+        <div className="min-w-0 bg-al-raised p-1.5 [&>*]:h-full">
           <LiveInputControls enabled={enabled} {...liveInput} />
         </div>
-        <div className="min-w-0 bg-al-raised sg-p-1">
+        <div className="min-w-0 bg-al-raised p-1.5 [&>*]:h-full">
           <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
         </div>
       </div>

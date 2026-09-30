@@ -243,39 +243,39 @@ export default function MidiControls({
 
   if (status.kind === 'unsupported') {
     return (
-      <p className="text-xs text-al-dim" data-testid="midi-status">
+      <p className="text-[10px] text-al-dim" data-testid="midi-status">
         No MIDI in this browser.
       </p>
     )
   }
 
   return (
-    <div className="space-y-2" data-testid="midi-controls">
+    <div className="space-y-1.5" data-testid="midi-controls">
       {status.kind !== 'ready' && (
         <button
           type="button"
           disabled={!enabled || status.kind === 'connecting'}
           onClick={() => void connectMidi()}
-          className="rounded-[1px] border border-al-hairline px-3 py-1.5 text-sm text-al-text transition hover:border-zinc-500 hover:text-white disabled:opacity-40"
+          className="al-btn"
         >
           {status.kind === 'connecting' ? 'Connecting…' : 'Connect MIDI'}
         </button>
       )}
 
       {status.kind === 'denied' && (
-        <p className="text-xs text-al-danger" data-testid="midi-status">
+        <p className="text-[10px] text-al-danger" data-testid="midi-status">
           MIDI permission denied — {status.message}. Pointer and computer keys still work.
         </p>
       )}
 
       {status.kind === 'ready' && (
-        <label className="flex flex-col gap-1 text-xs text-al-muted">
+        <label className="flex flex-col gap-1 text-[9px] uppercase tracking-[0.12em] text-al-dim">
           MIDI input
           <select
             value={selectedId}
             disabled={!enabled}
             onChange={(event) => selectInput(event.target.value)}
-            className="rounded-[1px] border border-al-hairline bg-al-sunken px-2 py-1.5 text-sm text-al-text disabled:opacity-40"
+            className="al-field py-0 normal-case tracking-normal disabled:opacity-40"
             data-testid="midi-input-select"
           >
             <option value="">Select a device…</option>
@@ -286,7 +286,7 @@ export default function MidiControls({
             ))}
           </select>
           {inputs.length === 0 && (
-            <span className="text-al-dim">None found.</span>
+            <span className="normal-case tracking-normal">None found.</span>
           )}
         </label>
       )}

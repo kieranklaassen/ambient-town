@@ -83,11 +83,7 @@ function MapRow({ enabled, surface, spec }: MapRowProps) {
         disabled={!enabled}
         aria-pressed={learn.armed}
         onClick={() => learn.toggle()}
-        className={`shrink-0 rounded-[1px] border px-1.5 py-0.5 text-[10px] uppercase tracking-wide disabled:opacity-40 ${
-          learn.armed
-            ? 'border-al-accent bg-al-accent text-al-chrome'
-            : 'border-al-hairline text-al-muted hover:border-zinc-500 hover:text-white'
-        }`}
+        className="al-btn h-4 shrink-0 px-1.5 text-[9px]"
         data-testid={`midi-map-${spec.id}-learn`}
       >
         {learn.armed ? 'Cancel' : 'Learn'}

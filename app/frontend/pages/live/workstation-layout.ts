@@ -49,11 +49,11 @@ export function headerRowsForCell(cellPx: number): number {
 }
 
 export function defaultBrowserCols(cellPx: number): number {
-  return cellPx <= COMPACT_QUARTER_CELL ? 4 : 3
+  return cellPx <= COMPACT_QUARTER_CELL ? 10 : 3
 }
 
 export function defaultDeviceRows(cellPx: number): number {
-  if (cellPx <= COMPACT_QUARTER_CELL) return 5
+  if (cellPx <= COMPACT_QUARTER_CELL) return 6
   if (cellPx <= 48) return 3
   return 2
 }

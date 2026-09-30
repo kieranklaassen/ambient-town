@@ -31,6 +31,7 @@ import ShortcutOverlay from './shortcut-overlay'
 import Timeline from './timeline'
 import { applySourceDuration, effectiveFades } from './timeline-clips'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
+import Transport from './transport'
 import { useClipTransport } from './use-clip-transport'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useWorkstationPanes } from './use-workstation-panes'
@@ -95,7 +96,7 @@ function OutputMeter({ live }: { live: boolean }) {
     'data-testid': 'output-meter',
   } as const
   return (
-    <div className="w-24 sm:w-32">
+    <div className="w-20 sm:w-28">
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
@@ -495,39 +496,47 @@ export default function Live({ samples }: LiveProps) {
         <Head title="Ambient Live" />
         <ShortcutOverlay open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         <header
-          className="workstation-region sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-center justify-between gap-3 border-b border-al-border bg-al-panel px-sg-2"
+          className="workstation-region sg-col-1 sg-span-edge sg-row-1 sg-rows-1 grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-al-border bg-al-panel px-sg-2"
           style={paneVars({ row: 1, rows: layout.headerRows })}
         >
-          <h1 className="text-[11px] font-medium uppercase tracking-[0.16em] text-al-text sg-leading-2">
-            Ambient Live
-          </h1>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {!started ? (
-              <div className="flex flex-col items-end gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => void startAudio()}
-                  disabled={starting}
-                  className="rounded-[1px] border border-al-accent bg-al-accent px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-al-chrome disabled:opacity-50"
-                >
-                  {starting ? 'Starting…' : 'Start audio'}
-                </button>
-                {startError && (
-                  <p className="max-w-xs text-right text-[11px] text-al-danger">{startError}</p>
-                )}
-              </div>
-            ) : (
-              <span
-                className="size-1.5 rounded-[1px] bg-al-accent"
-                data-testid="audio-started"
-                title="Audio live"
-              />
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={`size-1.5 shrink-0 rounded-full ${started ? 'bg-al-accent shadow-[0_0_6px_var(--color-al-accent)]' : 'bg-al-dim'}`}
+              data-testid={started ? 'audio-started' : undefined}
+              title={started ? 'Audio live' : 'Audio off'}
+            />
+            <h1 className="truncate text-[11px] font-medium uppercase tracking-[0.2em] text-al-text">
+              Ambient Live
+            </h1>
+          </div>
+          <Transport
+            transport={transport}
+            playheadSec={playheadSec}
+            loopEnabled={loopEnabled}
+            onTransportChange={changeTransport}
+            onLoopEnabledChange={setLoopEnabled}
+          />
+          <div className="flex min-w-0 items-center justify-end gap-2">
+            {startError && (
+              <p className="truncate text-[10px] text-al-danger" title={startError}>
+                {startError}
+              </p>
+            )}
+            {!started && (
+              <button
+                type="button"
+                onClick={() => void startAudio()}
+                disabled={starting}
+                className="al-btn al-btn-on"
+              >
+                {starting ? 'Starting…' : 'Start audio'}
+              </button>
             )}
             <OutputMeter live={started} />
             <button
               type="button"
               onClick={() => router.delete('/session')}
-              className="rounded-[1px] px-2 py-1 text-[11px] uppercase tracking-wide text-al-dim hover:text-al-text"
+              className="al-btn al-btn-ghost"
             >
               Sign out
             </button>
@@ -599,10 +608,6 @@ export default function Live({ samples }: LiveProps) {
           clipFades={clipFades}
           peaksBySampleId={peaksBySampleId}
           playheadSec={playheadSec}
-          transport={transport}
-          loopEnabled={loopEnabled}
-          onLoopEnabledChange={setLoopEnabled}
-          onTransportChange={changeTransport}
           onSeek={seek}
           onDropSample={handleDropSample}
           onClipChange={changeClip}

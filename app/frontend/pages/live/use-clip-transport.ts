@@ -4,7 +4,7 @@ import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { regionsToClips } from './regions-to-clips'
-import type { TransportState } from './timeline'
+import type { TransportState } from './transport'
 import type { ClipFades } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
 

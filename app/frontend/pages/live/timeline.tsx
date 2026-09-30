@@ -7,7 +7,10 @@ import type { ClipFades } from './timeline-clips'
 import { LOOP_LENGTH_SEC, timeToX, xToTime, type SampleRegion } from './timeline-model'
 import { useClipDrag } from './use-clip-drag'
 
-export type TransportState = 'stopped' | 'playing' | 'paused'
+export type { TransportState } from './transport'
+
+/** One ruler mark per grid division (8 across the loop). */
+const RULER_MARKS = Array.from({ length: 8 }, (_, i) => (i * LOOP_LENGTH_SEC) / 8)
 
 interface TimelineProps {
   regions: SampleRegion[]
@@ -15,10 +18,6 @@ interface TimelineProps {
   clipFades: ReadonlyMap<string, ClipFades>
   peaksBySampleId: ReadonlyMap<number, WaveformPeaks>
   playheadSec: number
-  transport: TransportState
-  loopEnabled: boolean
-  onLoopEnabledChange: (enabled: boolean) => void
-  onTransportChange: (next: TransportState) => void
   onSeek: (timeSec: number) => void
   onDropSample: (sample: SampleDragPayload, startSec: number) => void
   onClipChange: (clip: SampleRegion) => void
@@ -31,10 +30,6 @@ export default function Timeline({
   clipFades,
   peaksBySampleId,
   playheadSec,
-  transport,
-  loopEnabled,
-  onLoopEnabledChange,
-  onTransportChange,
   onSeek,
   onDropSample,
   onClipChange,
@@ -70,53 +65,28 @@ export default function Timeline({
       data-testid="paint-timeline"
       aria-label="Paint timeline"
     >
-      <div className="flex items-center justify-end gap-1 border-b border-al-border bg-al-panel px-sg-2 py-sg-1">
-        <div className="flex items-center gap-px" role="group" aria-label="Transport">
-          <button
-            type="button"
-            onClick={() => onTransportChange(transport === 'playing' ? 'paused' : 'playing')}
-            className={`rounded-[1px] border px-2 py-1 text-[11px] uppercase tracking-wide ${
-              transport === 'playing'
-                ? 'border-al-accent bg-al-accent text-al-chrome'
-                : 'border-al-hairline bg-al-raised text-al-text'
-            }`}
-            data-testid="transport-play-pause"
-            aria-label={transport === 'playing' ? 'Pause' : 'Play'}
-            title={transport === 'playing' ? 'Pause' : 'Play'}
-          >
-            {transport === 'playing' ? 'Pause' : 'Play'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onTransportChange('stopped')}
-            className="rounded-[1px] border border-al-hairline bg-al-raised px-2 py-1 text-[11px] uppercase tracking-wide text-al-text"
-            data-testid="transport-stop"
-            aria-label="Stop"
-            title="Stop"
-          >
-            Stop
-          </button>
-          <button
-            type="button"
-            onClick={() => onLoopEnabledChange(!loopEnabled)}
-            className={`rounded-[1px] border px-2 py-1 text-[11px] uppercase tracking-wide ${
-              loopEnabled
-                ? 'border-al-accent bg-al-accent-soft text-al-text'
-                : 'border-al-hairline bg-al-raised text-al-muted'
-            }`}
-            aria-pressed={loopEnabled}
-            data-testid="transport-loop"
-            title="Loop (L)"
-          >
-            Loop
-          </button>
+      <div
+        className="relative h-4 shrink-0 cursor-pointer border-b border-al-border bg-al-panel"
+        onClick={(event) => {
+          const bounds = event.currentTarget.getBoundingClientRect()
+          onSeek(xToTime(event.clientX - bounds.left, bounds.width, LOOP_LENGTH_SEC))
+        }}
+        data-testid="timeline-ruler"
+        aria-hidden="true"
+      >
+        {RULER_MARKS.map((sec) => (
           <span
-            className="ml-1 border border-al-border bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-al-muted"
-            data-testid="playhead-readout"
+            key={sec}
+            className="absolute inset-y-0 border-l border-al-hairline pl-1 font-mono text-[9px] leading-4 text-al-dim tabular-nums"
+            style={{ left: `${timeToX(sec, 100, LOOP_LENGTH_SEC)}%` }}
           >
-            {playheadSec.toFixed(2)} / {LOOP_LENGTH_SEC}
+            {sec}
           </span>
-        </div>
+        ))}
+        <div
+          className="pointer-events-none absolute top-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-accent"
+          style={{ left: `${playheadPercent}%` }}
+        />
       </div>
       <div
         className="relative min-h-0 flex-1 overflow-hidden bg-al-sunken"
@@ -140,7 +110,15 @@ export default function Timeline({
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-al-hairline"
         />
-        <div ref={laneRef} className="absolute inset-x-sg-2 top-[20%] bottom-[24%]">
+        {regions.length === 0 && (
+          <p
+            className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] uppercase tracking-[0.16em] text-al-dim"
+            data-testid="timeline-empty"
+          >
+            <span className="bg-al-sunken px-3 py-1">Drag a sample here to paint it onto the loop</span>
+          </p>
+        )}
+        <div ref={laneRef} className="absolute inset-x-0 top-[20%] bottom-[24%]">
           {regions.map((region) => (
             <TimelineClip
               key={region.id}

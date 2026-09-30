@@ -100,6 +100,19 @@
   --lm-transition: 80ms;
 }
 
+/* The workstation is dense at every width: swiss-grid would otherwise step up
+   to 48px/72px cells on wider screens and blow every pane up. Unlayered for
+   the same reason as the kit tokens. */
+.workstation-shell.sg-grid {
+  --sg-cell: var(--sg-quarter-cell);
+}
+
+/* Device strip starts on an integer row and eats the leftover sub-cell.
+   Unlayered: swiss-grid's layer comes after `base` and would win otherwise. */
+.workstation-region[data-fill-block-end] {
+  grid-row-end: -1;
+}
+
 @layer base {
   html,
   body,
@@ -162,11 +175,6 @@
     overflow: hidden;
   }
 
-  /* Device strip starts on an integer row and eats the leftover sub-cell. */
-  .workstation-region[data-fill-block-end] {
-    grid-row-end: -1;
-  }
-
   /* Matte panel surfaces — no glass, subtle wash only */
   .workstation-region.bg-al-panel {
     background-image: linear-gradient(
@@ -183,5 +191,77 @@
       var(--color-al-sunken) 55%,
       color-mix(in srgb, var(--color-al-wash-moss) 22%, var(--color-al-sunken)) 100%
     );
+  }
+}
+
+/*
+  Shared control chrome for the shell's own buttons and fields, so every
+  panel draws the same 20px Ableton-flat control instead of ad-hoc sizes.
+*/
+@layer components {
+  .al-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    block-size: 20px;
+    padding-inline: 8px;
+    border: 1px solid var(--color-al-hairline);
+    border-radius: 1px;
+    background: var(--color-al-raised);
+    color: var(--color-al-text);
+    font-size: 10px;
+    line-height: 1;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    transition: border-color 80ms, color 80ms, background-color 80ms;
+  }
+
+  .al-btn:hover:not(:disabled) {
+    border-color: var(--color-al-muted);
+  }
+
+  .al-btn:disabled {
+    opacity: 0.4;
+  }
+
+  .al-btn[aria-pressed='true'],
+  .al-btn-on {
+    border-color: var(--color-al-accent);
+    background: var(--color-al-accent);
+    color: var(--color-al-chrome);
+  }
+
+  .al-btn-ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-al-dim);
+  }
+
+  .al-btn-ghost:hover:not(:disabled) {
+    border-color: transparent;
+    color: var(--color-al-text);
+  }
+
+  .al-field {
+    block-size: 20px;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0 6px;
+    border: 1px solid var(--color-al-hairline);
+    border-radius: 1px;
+    background: var(--color-al-sunken);
+    color: var(--color-al-text);
+    font-size: 11px;
+  }
+
+  .al-field::placeholder {
+    color: var(--color-al-dim);
+  }
+
+  .al-field:focus {
+    border-color: var(--color-al-accent);
+    box-shadow: none;
   }
 }
