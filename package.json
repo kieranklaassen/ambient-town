@@ -10,12 +10,14 @@
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
     "vite": "^8.1.5",
-    "vite-plugin-ruby": "^5.2.2",
+    "vite-plugin-ruby": "^5.2.5",
     "vitest": "^3.2.4"
   },
   "scripts": {
     "check": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "standalone": "vite build -c vite.standalone.config.ts",
+    "standalone:preview": "vite preview -c vite.standalone.config.ts"
   },
   "dependencies": {
     "@inertiajs/react": "^3.6.1",

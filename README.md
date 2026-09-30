@@ -16,3 +16,12 @@ Personal project. Product requirements and decisions live in [docs/plans/2026-07
 bin/setup   # install dependencies
 bin/dev     # run Rails + Vite dev servers
 ```
+
+### Without the Rails server
+
+```bash
+npm run standalone           # static build of the instrument in standalone/dist
+npm run standalone:preview   # serve it on localhost:4173
+```
+
+The standalone build swaps Inertia for a stub and the server library for a few tones synthesized in the browser, so any static host can serve it. Uploads and sign-out need the Rails app; the Local tab still loads your own files.
