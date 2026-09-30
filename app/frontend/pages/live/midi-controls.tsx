@@ -256,7 +256,7 @@ export default function MidiControls({
           type="button"
           disabled={!enabled || status.kind === 'connecting'}
           onClick={() => void connectMidi()}
-          className="al-btn"
+          className="lm-button lm-button--neutral"
         >
           {status.kind === 'connecting' ? 'Connecting…' : 'Connect MIDI'}
         </button>

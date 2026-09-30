@@ -83,17 +83,17 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
         <form onSubmit={upload} className="space-y-1 border-b border-al-border p-1.5" data-testid="sample-upload-form">
           <div className="flex gap-1">
             <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field flex-1" aria-label="Sample name" />
-            <label className="al-btn max-w-24 min-w-0 cursor-pointer" title={data.audio_file?.name ?? 'Choose an audio file'}>
+            <label className="lm-button lm-button--neutral max-w-24 min-w-0" title={data.audio_file?.name ?? 'Choose an audio file'}>
               <span className="truncate">{data.audio_file ? data.audio_file.name : 'File'}</span>
               <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => setData('audio_file', e.target.files?.[0] ?? null)} className="sr-only" />
             </label>
-            <button type="submit" disabled={processing || !data.audio_file} className={`al-btn ${data.audio_file ? 'al-btn-on' : ''}`}>Upload</button>
+            <button type="submit" disabled={processing || !data.audio_file} className={`lm-button lm-button--accent ${data.audio_file ? 'lm-button--on' : ''}`}>Upload</button>
           </div>
           {errors.audio_file && <p className="text-[10px] text-al-danger">{errors.audio_file}</p>}
         </form>
       ) : (
         <div className="space-y-1 border-b border-al-border p-1.5" data-testid="local-folder-controls">
-          <button type="button" onClick={() => void openLocalFolder()} disabled={loadingLocal} className="al-btn w-full" data-testid="open-local-folder">
+          <button type="button" onClick={() => void openLocalFolder()} disabled={loadingLocal} className="lm-button lm-button--neutral w-full" data-testid="open-local-folder">
             {loadingLocal ? 'Loading…' : folderMode === 'directory-picker' ? 'Open folder' : 'Open files'}
           </button>
           <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { onLocalFilesSelected(e.target.files); e.target.value = '' }} />
@@ -127,8 +127,8 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
               return (
                 <li key={`${tab}-${sample.id}`} draggable onDragStart={(event) => onDragStart(event, sample)} className={`group flex h-6 cursor-grab items-center gap-1 pl-2 pr-1 ${playing ? 'bg-al-accent-soft' : 'hover:bg-al-raised'}`}>
                   <span className="min-w-0 flex-1 truncate text-[11px] text-al-text">{sample.name}</span>
-                  <button type="button" disabled={!enabled} onClick={() => (playing ? onStop() : onPlay(sample))} aria-label={playing ? 'Stop' : 'Play'} aria-pressed={playing} className="al-btn h-4 px-1.5 text-[9px]">{playing ? 'Stop' : 'Play'}</button>
-                  {tab === 'library' && <button type="button" onClick={() => router.delete(`/samples/${sample.id}`)} aria-label={`Delete ${sample.name}`} className="al-btn al-btn-ghost h-4 px-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:!text-al-danger">×</button>}
+                  <button type="button" disabled={!enabled} onClick={() => (playing ? onStop() : onPlay(sample))} aria-label={playing ? 'Stop' : 'Play'} aria-pressed={playing} className={`lm-button lm-button--accent h-4 ${playing ? 'lm-button--on' : ''}`}>{playing ? 'Stop' : 'Play'}</button>
+                  {tab === 'library' && <button type="button" onClick={() => router.delete(`/samples/${sample.id}`)} aria-label={`Delete ${sample.name}`} className="h-4 px-1 text-al-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger">×</button>}
                 </li>
               )
             })}

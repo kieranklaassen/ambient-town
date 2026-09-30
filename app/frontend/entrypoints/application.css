@@ -195,73 +195,29 @@
 }
 
 /*
-  Shared control chrome for the shell's own buttons and fields, so every
-  panel draws the same 20px Ableton-flat control instead of ad-hoc sizes.
+  Text fields in the shell's own chrome. The live-mix kit ships `lm-button`
+  but no input, so this one class matches `.lm-button`'s 20px height and
+  reads the kit's tokens.
 */
 @layer components {
-  .al-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    block-size: 20px;
-    padding-inline: 8px;
-    border: 1px solid var(--color-al-hairline);
-    border-radius: 1px;
-    background: var(--color-al-raised);
-    color: var(--color-al-text);
-    font-size: 10px;
-    line-height: 1;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    transition: border-color 80ms, color 80ms, background-color 80ms;
-  }
-
-  .al-btn:hover:not(:disabled) {
-    border-color: var(--color-al-muted);
-  }
-
-  .al-btn:disabled {
-    opacity: 0.4;
-  }
-
-  .al-btn[aria-pressed='true'],
-  .al-btn-on {
-    border-color: var(--color-al-accent);
-    background: var(--color-al-accent);
-    color: var(--color-al-chrome);
-  }
-
-  .al-btn-ghost {
-    border-color: transparent;
-    background: transparent;
-    color: var(--color-al-dim);
-  }
-
-  .al-btn-ghost:hover:not(:disabled) {
-    border-color: transparent;
-    color: var(--color-al-text);
-  }
-
   .al-field {
     block-size: 20px;
     inline-size: 100%;
     min-inline-size: 0;
     padding: 0 6px;
-    border: 1px solid var(--color-al-hairline);
-    border-radius: 1px;
-    background: var(--color-al-sunken);
-    color: var(--color-al-text);
-    font-size: 11px;
+    border: 1px solid var(--lm-border);
+    border-radius: var(--lm-radius);
+    background: var(--lm-sunken);
+    color: var(--lm-text);
+    font-size: var(--lm-font-size);
   }
 
   .al-field::placeholder {
-    color: var(--color-al-dim);
+    color: var(--lm-dim);
   }
 
   .al-field:focus {
-    border-color: var(--color-al-accent);
+    border-color: var(--lm-focus);
     box-shadow: none;
   }
 }

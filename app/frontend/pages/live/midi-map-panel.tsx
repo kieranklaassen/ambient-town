@@ -83,7 +83,7 @@ function MapRow({ enabled, surface, spec }: MapRowProps) {
         disabled={!enabled}
         aria-pressed={learn.armed}
         onClick={() => learn.toggle()}
-        className="al-btn h-4 shrink-0 px-1.5 text-[9px]"
+        className={`lm-button lm-button--accent h-4 shrink-0 ${learn.armed ? 'lm-button--on' : ''}`}
         data-testid={`midi-map-${spec.id}-learn`}
       >
         {learn.armed ? 'Cancel' : 'Learn'}

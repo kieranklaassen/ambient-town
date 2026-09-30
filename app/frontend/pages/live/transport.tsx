@@ -24,7 +24,7 @@ export default function Transport({
       <button
         type="button"
         onClick={() => onTransportChange(playing ? 'paused' : 'playing')}
-        className={`al-btn w-7 px-0 ${playing ? 'al-btn-on' : ''}`}
+        className={`lm-button lm-button--accent w-7 ${playing ? 'lm-button--on' : ''}`}
         data-testid="transport-play-pause"
         aria-label={playing ? 'Pause' : 'Play'}
         title={playing ? 'Pause (Shift+Space)' : 'Play (Space)'}
@@ -43,7 +43,7 @@ export default function Transport({
       <button
         type="button"
         onClick={() => onTransportChange('stopped')}
-        className="al-btn w-7 px-0"
+        className="lm-button lm-button--neutral w-7"
         data-testid="transport-stop"
         aria-label="Stop"
         title="Stop (Space)"
@@ -55,7 +55,7 @@ export default function Transport({
       <button
         type="button"
         onClick={() => onLoopEnabledChange(!loopEnabled)}
-        className="al-btn w-7 px-0 aria-pressed:bg-al-accent-soft aria-pressed:text-al-text"
+        className={`lm-button lm-button--accent w-7 ${loopEnabled ? 'lm-button--on' : ''}`}
         aria-pressed={loopEnabled}
         aria-label="Loop"
         data-testid="transport-loop"

@@ -72,7 +72,7 @@ export default function LiveInputControls({
             aria-pressed={input.monitor}
             disabled={!active}
             onClick={() => onMonitorChange(!input.monitor)}
-            className="al-btn"
+            className={`lm-button lm-button--accent ${input.monitor ? 'lm-button--on' : ''}`}
             data-testid="live-input-monitor"
           >
             Monitor
@@ -85,7 +85,7 @@ export default function LiveInputControls({
             disabled={!active || measuring}
             onClick={onMeasure}
             title="Plays a short chirp through the output and times its return through the input (speakers → mic, or a loopback cable)."
-            className="al-btn shrink-0"
+            className="lm-button lm-button--neutral shrink-0"
             data-testid="live-input-measure"
           >
             Measure

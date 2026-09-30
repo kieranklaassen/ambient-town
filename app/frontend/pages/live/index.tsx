@@ -527,7 +527,7 @@ export default function Live({ samples }: LiveProps) {
                 type="button"
                 onClick={() => void startAudio()}
                 disabled={starting}
-                className="al-btn al-btn-on"
+                className="lm-button lm-button--accent lm-button--on"
               >
                 {starting ? 'Starting…' : 'Start audio'}
               </button>
@@ -536,7 +536,7 @@ export default function Live({ samples }: LiveProps) {
             <button
               type="button"
               onClick={() => router.delete('/session')}
-              className="al-btn al-btn-ghost"
+              className="px-1 text-[9px] font-semibold tracking-[0.04em] text-al-dim hover:text-al-text"
             >
               Sign out
             </button>
