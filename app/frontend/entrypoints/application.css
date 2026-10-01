@@ -100,6 +100,109 @@
   grid-row-end: -1;
 }
 
+/*
+  The device strip reads left to right as one signal chain. Between every two
+  blocks sits a connector (`al-flow`): one cell wide, as tall as the strip,
+  with an arrow in the title row that says what travels there. Notes are a
+  dotted arrow in the muted colour, audio a solid one in the accent. The
+  arrows are masks, so their colour is the theme's.
+
+  The kit draws a channel's effects as one element (`lm-chain`); inside the
+  strip (`al-chain`) each of its devices after the first, and its picker, is
+  set one cell off its neighbour and the same audio connector is drawn in the
+  gap. Unlayered, like the palette: the kit's own rules are.
+*/
+.workstation-shell {
+  --al-arrow-audio: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 19 19' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9.5H14'/%3E%3Cpath d='M11 6.5L14.5 9.5L11 12.5'/%3E%3C/svg%3E");
+  --al-arrow-notes: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 19 19' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9.5H14' stroke-dasharray='1.5 3'/%3E%3Cpath d='M11 6.5L14.5 9.5L11 12.5'/%3E%3C/svg%3E");
+}
+
+.al-flow,
+.al-chain .lm-chain > * + *::before {
+  box-sizing: border-box;
+  inline-size: 20px;
+  border-inline-end: 1px solid var(--lm-grid-line-strong);
+  /* The title row's hairline carries on through the connector. */
+  background:
+    linear-gradient(var(--lm-grid-line-strong), var(--lm-grid-line-strong)) 0 19px / 100% 1px no-repeat,
+    var(--lm-sunken);
+}
+
+.al-flow {
+  position: relative;
+  flex: 0 0 20px;
+  color: var(--lm-accent);
+}
+
+.al-flow--notes {
+  color: var(--lm-muted);
+}
+
+.al-arrow,
+.al-flow::after,
+.al-chain .lm-chain > * + *::after {
+  inline-size: 19px;
+  block-size: 19px;
+  background: currentColor;
+  -webkit-mask: var(--al-arrow-audio) center / 19px 19px no-repeat;
+  mask: var(--al-arrow-audio) center / 19px 19px no-repeat;
+}
+
+.al-arrow {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.al-flow::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+}
+
+.al-arrow--notes,
+.al-flow--notes::after {
+  -webkit-mask-image: var(--al-arrow-notes);
+  mask-image: var(--al-arrow-notes);
+}
+
+.al-chain .lm-chain > * + * {
+  position: relative;
+  margin-inline-start: 20px;
+}
+
+.al-chain .lm-chain > * + *::before,
+.al-chain .lm-chain > * + *::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: -20px;
+}
+
+.al-chain .lm-chain > * + *::before {
+  inset-block-end: 0;
+}
+
+.al-chain .lm-chain > * + *::after {
+  background: var(--lm-accent);
+}
+
+/* The picker is the chain's last block: its edge runs the strip's height. */
+.al-chain .lm-chain__add {
+  border-inline-end: 1px solid var(--lm-grid-line-strong);
+}
+
+.al-chain .lm-chain__picker {
+  border-inline-end: 0;
+}
+
+/* A channel's level in its row of the list. On the lit row the bar would be
+   the row's own colour, so there it is drawn in the text colour instead. */
+.al-tab--on .lm-meter__fill:not(.lm-meter__fill--hot),
+.al-tab--on .lm-meter__hold:not(.lm-meter__hold--hot) {
+  background: var(--lm-text);
+}
+
 @layer base {
   html,
   body,

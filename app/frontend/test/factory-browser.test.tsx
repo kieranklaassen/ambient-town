@@ -376,9 +376,9 @@ describe('PresetBrowser and ChainBrowser', () => {
     const target = screen.getByTestId('chain-target') as HTMLSelectElement
     expect(target.value).toBe('instrument')
     expect(Array.from(target.options).map((option) => option.textContent)).toEqual([
-      'Instrument',
-      'Sound: Rain',
-      'Input',
+      'Keys',
+      'Strokes: Rain',
+      'Mic',
       'Master',
     ])
     fireEvent.change(target, { target: { value: 'master' } })

@@ -10,7 +10,7 @@ import {
 } from 'react'
 
 import { encodeWav, type PlanarAudio, type StorageLike } from '@kieranklaassen/live-mix'
-import { LiveMixProvider, Meter, type MeterSnapshot } from '@kieranklaassen/live-mix/react'
+import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { bounce } from '@/audio/bounce'
@@ -61,6 +61,7 @@ import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import SettingsMenu from './settings-menu'
+import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
   applySourceDuration,
@@ -107,17 +108,6 @@ function browserStorage(): StorageLike | null {
     // Storage access can throw in sandboxed frames; the map then lives for the session only.
     return null
   }
-}
-
-const SILENT_READING: MeterSnapshot = {
-  peak: 0,
-  rms: 0,
-  peakDb: -Infinity,
-  lufs: null,
-  lufsShortTerm: -Infinity,
-  truePeakDb: -Infinity,
-  hasMeter: false,
-  hasLufs: false,
 }
 
 /** What the header's status dot says when it is pointed at. */

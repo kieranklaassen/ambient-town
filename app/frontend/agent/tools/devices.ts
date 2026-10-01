@@ -212,7 +212,7 @@ export const deviceTools: AgentTool[] = [
     name: 'show_channel',
     title: 'Show a channel',
     description:
-      'Brings a channel up in the device strip so the person sees its devices: the Instrument, Sound, Input and Master tabs. For "sound" with a soundId the strip shows that sound (by selecting one of its strokes, or making it the brush when it has none).',
+      'Brings a channel up in the device strip so the person sees its devices: the tabs the person sees as Keys ("instrument"), Strokes ("sound"), Mic ("input") and Master. Each is drawn left to right as a signal chain: its source, each step, then Out. For "sound" with a soundId the strip shows that sound (by selecting one of its strokes, or making it the brush when it has none).',
     area: 'devices',
     input: object({ channel: CHANNEL, soundId: CHANNEL_ARGUMENTS.soundId }, ['channel']),
     run: async (args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number }, host) => {
