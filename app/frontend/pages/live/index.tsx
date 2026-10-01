@@ -66,6 +66,7 @@ import { useArrangement } from './use-arrangement'
 import { useChords } from './use-chords'
 import { useClipTransport } from './use-clip-transport'
 import { useFactory } from './use-factory'
+import { usePluginHost } from './use-plugin-host'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useRenderCount } from './use-render-count'
 import { useWorkstationPanes } from './use-workstation-panes'
@@ -202,6 +203,8 @@ export default function Live({ samples }: LiveProps) {
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
+  // The desktop app's plug-in host; null in a browser tab.
+  const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
@@ -405,7 +408,14 @@ export default function Live({ samples }: LiveProps) {
     setStarting(true)
     setStartError(null)
     try {
-      const engine = await LiveEngine.start(arrangement.document)
+      // The plug-ins the host knows have to be in the registry before the
+      // arrangement is read, or the ones it uses would be taken for missing.
+      // This waits for the connection, not for a scan.
+      await pluginHost?.open()
+      const engine = await LiveEngine.start(
+        arrangement.document,
+        pluginHost ? { register: pluginHost.register } : {},
+      )
       engineRef.current = engine
       if (engine.unplayable !== null) {
         backUpArrangement(browserStorage(), engine.unplayable)
@@ -1156,6 +1166,15 @@ export default function Live({ samples }: LiveProps) {
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
           onInstrumentChange={(id) => void changeInstrument(id)}
+          plugins={
+            pluginHost && pluginState
+              ? {
+                  state: pluginState,
+                  onScan: (fresh) => void pluginHost.scan(fresh),
+                  onBufferChange: (buffer) => pluginHost.setBuffer(buffer),
+                }
+              : null
+          }
           sound={activeSound}
           channel={deviceChannel}
           onChannelChange={setDeviceChannel}

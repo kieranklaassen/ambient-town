@@ -198,7 +198,10 @@ export function repairOps(score: Score, devices: DeviceRegistry): Operation[] {
       if (slot === 'insert') ops.push({ type: 'device.remove', id: device.id })
       continue
     }
-    const unknown = Object.keys(device.params).filter((name) => !(name in descriptor.params))
+    // A hosted plug-in's parameters are only known once it is loaded: nothing to check them against.
+    const unknown = descriptor.dynamicParams
+      ? []
+      : Object.keys(device.params).filter((name) => !(name in descriptor.params))
     const stalePreset = device.preset !== undefined && !(device.preset in (descriptor.presets ?? {}))
     if (stalePreset) {
       const params = Object.fromEntries(
