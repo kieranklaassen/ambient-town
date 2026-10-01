@@ -10,6 +10,13 @@
 // after the last stroke instead of being cut, and the file ends where the
 // sound does.
 //
+// The instrument is in the file for what plays it without a hand on it: the
+// notes the latch holds and the generated chords. An instrument takes notes
+// as messages with no timestamp, so the render is held at each note's time,
+// the messages are sent, and once the audio thread has them the render
+// carries on: a note lands on the 128 frame block at or after its time, the
+// same place every time.
+//
 // Not in a bounce: what is played by hand (the keys, MIDI, the live input).
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
@@ -33,6 +40,7 @@ import {
   type WavBitDepth,
 } from '@kieranklaassen/live-mix'
 
+import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
 import {
   brushLaneId,
   brushTrackName,
@@ -41,7 +49,9 @@ import {
 } from './arrangement-score'
 import {
   BRUSH_PINNED_INSERTS,
+  BUILT_IN_INSTRUMENT,
   LIVE_ENGINE_OPTIONS,
+  LOOP_LENGTH_SEC,
   LiveEngine,
   MASTER_PINNED_INSERTS,
   SCHEDULE_TICK_MS,
@@ -58,6 +68,8 @@ export const BOUNCE_TAIL_MARGIN_SEC = 0.25
 /** The fade a tail gets when it is still sounding at the cap. */
 export const BOUNCE_CUT_FADE_SEC = 2
 export const BOUNCE_BIT_DEPTH: WavBitDepth = 24
+/** The block an audio context renders in: a note can only start on one. */
+export const RENDER_QUANTUM_FRAMES = 128
 
 /** A device as a bounce rebuilds it: its registry id and every parameter. */
 export interface DeviceState {
@@ -83,6 +95,19 @@ export interface BrushState {
   effects: DeviceState[]
 }
 
+/** What the keys play: the instrument, its settings, its mixer strip and its effects. */
+export interface InstrumentState {
+  /** `BUILT_IN_INSTRUMENT` or a registry id. */
+  id: string
+  params: Record<string, number>
+  /** The level a note without velocity is played at. */
+  keyGain: number
+  strip: StripState
+  effects: DeviceState[]
+  /** The sound a sample instrument plays, when it has one that is decoded. */
+  sample: { id: number; buffer: AudioBuffer } | null
+}
+
 /** Everything a bounce needs from the running engine, copied so later edits do not reach it. */
 export interface MixState {
   sampleRate: number
@@ -94,6 +119,7 @@ export interface MixState {
   /** The bus all painted sound runs through. */
   clips: { strip: StripState; effects: DeviceState[] }
   brushes: BrushState[]
+  instrument: InstrumentState
 }
 
 function deviceState(device: Device): DeviceState {
@@ -124,6 +150,19 @@ function stripState(strip: ChannelStrip): StripState {
   }
 }
 
+function instrumentState(live: LiveEngine): InstrumentState {
+  const sampleId = live.instrumentSample
+  const buffer = sampleId === null ? null : (live.sample(sampleId)?.buffer ?? null)
+  return {
+    id: live.instrumentId,
+    params: deviceState(live.synth.device).params,
+    keyGain: live.keyGain,
+    strip: stripState(live.synth.strip),
+    effects: effectsOf(live.synth.strip.inserts, 0),
+    sample: sampleId !== null && buffer ? { id: sampleId, buffer } : null,
+  }
+}
+
 /** Reads the mix off the running engine. Synchronous, so it is one moment of it. */
 export function captureMix(live: LiveEngine): MixState {
   const master = live.engine.master
@@ -142,6 +181,7 @@ export function captureMix(live: LiveEngine): MixState {
       strip: stripState(track.strip),
       effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS),
     })),
+    instrument: instrumentState(live),
   }
 }
 
@@ -227,8 +267,37 @@ function brushOf(offline: LiveEngine, sampleId: number): BrushTrack {
   return brush
 }
 
-/** Makes `offline`, a freshly built engine, the mix that was captured; the plate's values go in when it is built. */
-export async function applyMix(offline: LiveEngine, mix: MixState): Promise<void> {
+/**
+ * Puts the captured instrument on `offline`'s keys with its effects and the
+ * sound it plays. The sine core's settings go in when the engine is built.
+ */
+async function applyInstrument(offline: LiveEngine, state: InstrumentState): Promise<void> {
+  const { engine, context } = offline
+  if (state.id !== BUILT_IN_INSTRUMENT) {
+    if (!engine.devices.has(state.id)) {
+      throw new Error(`The instrument "${state.id}" cannot be rendered to a file.`)
+    }
+    await offline.setInstrument(state.id, state.params)
+  }
+  for (const device of await createEffects(engine.devices, context, state.effects)) {
+    offline.synth.strip.addInsert(device)
+  }
+  if (state.sample) {
+    await engine.samples.load(String(state.sample.id), state.sample.buffer)
+    offline.setInstrumentSample(state.sample.id)
+  }
+}
+
+/**
+ * Makes `offline`, a freshly built engine, the mix that was captured; the
+ * plate's values go in when it is built. The instrument is set up only when
+ * `withInstrument` says something will play it.
+ */
+export async function applyMix(
+  offline: LiveEngine,
+  mix: MixState,
+  withInstrument = false,
+): Promise<void> {
   const { engine, context } = offline
   offline.plate.bypass = mix.plateBypass
   // The document first: nothing changes it after this, so what is added to
@@ -247,8 +316,10 @@ export async function applyMix(offline: LiveEngine, mix: MixState): Promise<void
     }
     if (brush.buffer) await engine.samples.load(String(brush.sampleId), brush.buffer)
   }
+  if (withInstrument) await applyInstrument(offline, mix.instrument)
   // Mixer settings last: a strip that joins after a solo is gated with the
   // usual ramp, and every track exists by now.
+  if (withInstrument) applyStrip(offline.synth.strip, mix.instrument.strip)
   applyStrip(offline.clips.strip, mix.clips.strip)
   for (const brush of mix.brushes) {
     applyStrip(brushOf(offline, brush.sampleId).track.strip, brush.strip)
@@ -314,13 +385,93 @@ export function trimToSound(audio: PlanarAudio, options: TrimOptions = {}): Plan
   return { channels, sampleRate }
 }
 
+/**
+ * Runs `send` when the render reaches `timeSec`, a time after its start, and
+ * waits for it before the render goes on. The browser's way is to hold an
+ * offline context there; a test hands in its own.
+ */
+export type RenderHold = (
+  context: BaseAudioContext,
+  timeSec: number,
+  send: () => Promise<void>,
+) => void
+
+/**
+ * Holds the render at `timeSec` with `OfflineAudioContext.suspend`, sends,
+ * and lets it carry on once what was sent has arrived: a render let go any
+ * sooner leaves all but the first message waiting for the next hold.
+ */
+export function holdRender(onError: (error: unknown) => void): RenderHold {
+  return (context, timeSec, send) => {
+    const offline = context as OfflineAudioContext
+    if (typeof offline.suspend !== 'function') {
+      throw new Error(
+        'This browser cannot put held notes or chords in a file. Let go of them and export again.',
+      )
+    }
+    offline
+      .suspend(timeSec)
+      .then(async () => {
+        try {
+          await send()
+        } catch (error) {
+          onError(error)
+        }
+        // Whatever happened, the render must go on or it never ends.
+        return offline.resume()
+      })
+      .catch(onError)
+  }
+}
+
+/**
+ * Hands every note to the instrument at its time. Notes at the very start go
+ * now, and have arrived when this resolves; the rest are grouped by the
+ * render block they land on, since a context can be held once per block, and
+ * each group goes out in order.
+ */
+export async function scheduleNotes(
+  offline: LiveEngine,
+  events: readonly NoteEvent[],
+  durationSec: number,
+  hold: RenderHold,
+): Promise<void> {
+  const { sampleRate } = offline.context
+  const groups = new Map<number, NoteEvent[]>()
+  for (const event of events) {
+    if (event.timeSec >= durationSec) continue
+    const block = Math.ceil((event.timeSec * sampleRate) / RENDER_QUANTUM_FRAMES - 1e-6)
+    const group = groups.get(block)
+    if (group) group.push(event)
+    else groups.set(block, [event])
+  }
+  const send = (group: readonly NoteEvent[]) => (): Promise<void> => {
+    for (const event of group) {
+      if (event.on) offline.noteOn(event.noteId, event.frequency, event.gain)
+      else offline.noteOff(event.noteId)
+    }
+    return offline.notesDelivered()
+  }
+  let atStart: Promise<void> | null = null
+  for (const [block, group] of groups) {
+    if (block <= 0) atStart = send(group)()
+    // Half a block before its edge, so rounding to the edge cannot put two groups on one.
+    else hold(offline.context, ((block - 0.5) * RENDER_QUANTUM_FRAMES) / sampleRate, send(group))
+  }
+  await atStart
+}
+
 export interface BounceOptions {
-  /** How long the tail may ring after the last stroke. Default `BOUNCE_TAIL_MAX_SEC`. */
+  /** How long the tail may ring after the end of the pass. Default `BOUNCE_TAIL_MAX_SEC`. */
   tailSec?: number
   bitDepth?: WavBitDepth
+  /** What plays the instrument by itself: the latched notes and the chords. Default: nothing. */
+  notes?: BounceNotes
   /** Device-loading overrides and the context factory, which tests replace. */
   devices?: LiveEngineDeviceOptions
   createContext?: OfflineContextFactory
+  /** How a note is sent at its time in the render. Default: `holdRender`. */
+  hold?: RenderHold
 }
 
 export interface Bounce {
@@ -331,6 +482,8 @@ export interface Bounce {
   durationSec: number
   /** Where the last stroke ends on the timeline, muted ones included. */
   arrangementSec: number
+  /** How much of the timeline was played: to the last stroke, or one loop when the instrument plays and that is longer. */
+  passSec: number
   /** Highest sample in the file, linear; above 1 the file clips. */
   peak: number
 }
@@ -346,61 +499,80 @@ function onePassScore(): Score {
   return score
 }
 
-/** The mix as it will be rendered: what `captureMix` read, with the plate's start-up values. */
-function buildOffline(mix: MixState, devices: LiveEngineDeviceOptions) {
-  return async (engine: Engine): Promise<void> => {
-    const offline = await LiveEngine.build(
-      engine,
-      {
-        ...devices,
-        // Handed over at creation, so the plate starts on them instead of gliding from its defaults.
-        plate: { ...devices.plate, params: mix.plate.params },
-      },
-      new ScoreDocument(onePassScore()),
-    )
-    await applyMix(offline, mix)
-  }
-}
-
 /**
  * Render what the engine is playing to a WAV file: one pass of the timeline
  * from its start, through the same mixer and effects, with the tail rung out.
+ * With `notes`, the instrument plays them over the pass and lets go at its end.
  */
 export async function bounce(live: LiveEngine, options: BounceOptions = {}): Promise<Bounce> {
   const mix = captureMix(live)
+  const notes = options.notes ?? NO_NOTES
+  const playing = hasNotes(notes)
   const arrangementSec = arrangementEndSec(mix)
-  if (arrangementSec <= 0) throw new Error('Nothing to export: paint a stroke first.')
+  if (arrangementSec <= 0 && !playing) throw new Error('Nothing to export: paint a stroke first.')
   if (undecodedSamples(mix).length > 0) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
-  const tailSec = options.tailSec ?? BOUNCE_TAIL_MAX_SEC
-  const rendered = await renderOffline({
-    durationSec: arrangementSec + tailSec,
-    sampleRate: mix.sampleRate,
-    // The live scheduler's step, so the two engines hand over the same windows.
-    tickSec: SCHEDULE_TICK_MS / 1000,
-    createContext: options.createContext,
-    engine: {
-      ...LIVE_ENGINE_OPTIONS,
-      master: { ...LIVE_ENGINE_OPTIONS.master, gain: mix.masterLevel },
-      // The buffers arrive decoded; nothing draws or classifies them here.
-      samples: { peaks: false, analysis: false },
-      // One pass, as `onePassScore` declares it.
-      loop: { enabled: false, lengthSec: Infinity },
-      devices: live.engine.devices,
-    },
-    build: buildOffline(mix, options.devices ?? {}),
-  })
-  rendered.engine.dispose()
-  const audio = trimToSound(rendered.audio)
-  if (audio.channels[0].length === 0) {
-    throw new Error('Nothing to export: every sound is silent or muted.')
-  }
-  return {
-    wav: encodeWav(audio, { bitDepth: options.bitDepth ?? BOUNCE_BIT_DEPTH }),
-    audio,
-    durationSec: (audio.channels[0]?.length ?? 0) / audio.sampleRate,
-    arrangementSec,
-    peak: peakOf(audio.channels),
+  // Held notes and chords have no end of their own: they get one loop of the
+  // timeline, or as far as the strokes reach past it.
+  const passSec = playing ? Math.max(arrangementSec, LOOP_LENGTH_SEC) : arrangementSec
+  const durationSec = passSec + (options.tailSec ?? BOUNCE_TAIL_MAX_SEC)
+  const events = playing ? planNotes(notes, passSec, mix.instrument.keyGain) : []
+  const devices = options.devices ?? {}
+  const sine = playing && mix.instrument.id === BUILT_IN_INSTRUMENT
+
+  const built: { offline?: LiveEngine } = {}
+  let failure: unknown = null
+  const hold = options.hold ?? holdRender((error) => (failure ??= error))
+  try {
+    const rendered = await renderOffline({
+      durationSec,
+      sampleRate: mix.sampleRate,
+      // The live scheduler's step, so the two engines hand over the same windows.
+      tickSec: SCHEDULE_TICK_MS / 1000,
+      createContext: options.createContext,
+      engine: {
+        ...LIVE_ENGINE_OPTIONS,
+        master: { ...LIVE_ENGINE_OPTIONS.master, gain: mix.masterLevel },
+        // The buffers arrive decoded; nothing draws or classifies them here.
+        samples: { peaks: false, analysis: false },
+        // One pass, as `onePassScore` declares it.
+        loop: { enabled: false, lengthSec: Infinity },
+        devices: live.engine.devices,
+      },
+      build: async (engine: Engine): Promise<void> => {
+        const offline = await LiveEngine.build(
+          engine,
+          {
+            ...devices,
+            // Handed over at creation, so each starts on its values instead of gliding from its defaults.
+            instrument: sine
+              ? { ...devices.instrument, params: mix.instrument.params }
+              : devices.instrument,
+            plate: { ...devices.plate, params: mix.plate.params },
+          },
+          new ScoreDocument(onePassScore()),
+        )
+        built.offline = offline
+        await applyMix(offline, mix, playing)
+        await scheduleNotes(offline, events, durationSec, hold)
+      },
+    })
+    if (failure) throw failure
+    const audio = trimToSound(rendered.audio)
+    if (audio.channels[0].length === 0) {
+      throw new Error('Nothing to export: every sound is silent or muted.')
+    }
+    return {
+      wav: encodeWav(audio, { bitDepth: options.bitDepth ?? BOUNCE_BIT_DEPTH }),
+      audio,
+      durationSec: (audio.channels[0]?.length ?? 0) / audio.sampleRate,
+      arrangementSec,
+      passSec,
+      peak: peakOf(audio.channels),
+    }
+  } finally {
+    // Also on a failed build: a swapped instrument leaves a timer behind.
+    built.offline?.dispose()
   }
 }

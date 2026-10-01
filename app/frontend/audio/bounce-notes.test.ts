@@ -1,0 +1,154 @@
+// The notes a bounce plays on the instrument: the latch's held from start to
+// end, the chords as the chord player would hand them over, both through the
+// router the page uses.
+
+import { describe, expect, it } from 'vitest'
+
+import { NO_NOTES, hasNotes, planNotes, type NoteEvent } from './bounce-notes'
+import { ChordPlayer } from './chord-player'
+import { DEFAULT_CHORDS, chordParameters, chordShare, type ChordSetup } from './chords'
+import { voiceChords } from './lilt/music'
+import { midiToFrequency } from './midi'
+import { NoteRouter } from './play-tools'
+
+const C_MAJOR = { root: 0, scale: 'major' } as const
+const KEY_GAIN = 0.4
+
+// Two seconds a chord, held for half of it, no strum or velocity variation.
+function parameters(setup: Partial<ChordSetup> = {}, extra: Record<string, number> = {}) {
+  return {
+    ...chordParameters({ ...DEFAULT_CHORDS, length: 0, ...setup }, C_MAJOR),
+    strum: 0,
+    humanize: 0,
+    gate: 50,
+    ...extra,
+  }
+}
+
+const brief = (events: readonly NoteEvent[]) =>
+  events.map((event) => `${event.timeSec} ${event.on ? 'on' : 'off'} ${event.noteId}`)
+
+/** What sounds once every event has gone out. */
+function sounding(events: readonly NoteEvent[]): number[] {
+  const on = new Set<number>()
+  for (const event of events) {
+    if (event.on) on.add(event.noteId)
+    else on.delete(event.noteId)
+  }
+  return [...on]
+}
+
+describe('planNotes', () => {
+  it('has nothing to play without a held note or the chords', () => {
+    expect(hasNotes(NO_NOTES)).toBe(false)
+    expect(hasNotes({ held: [{ note: 60, gain: null }], chords: null })).toBe(true)
+    expect(hasNotes({ held: [], chords: parameters() })).toBe(true)
+    expect(planNotes(NO_NOTES, 32, KEY_GAIN)).toEqual([])
+  })
+
+  it('holds the latched notes from the start and lets go at the end of the pass', () => {
+    const events = planNotes(
+      { held: [{ note: 48, gain: null }, { note: 55, gain: 0.9 }], chords: null },
+      32,
+      KEY_GAIN,
+    )
+    expect(events).toEqual([
+      // A key without velocity takes the instrument's key level, a MIDI note its own.
+      { timeSec: 0, on: true, noteId: 48, frequency: midiToFrequency(48), gain: KEY_GAIN },
+      { timeSec: 0, on: true, noteId: 55, frequency: midiToFrequency(55), gain: 0.9 },
+      { timeSec: 32, on: false, noteId: 48, frequency: 0, gain: 0 },
+      { timeSec: 32, on: false, noteId: 55, frequency: 0, gain: 0 },
+    ])
+  })
+
+  it('plays the chords from the first one, on the timeline’s half-second beat', () => {
+    const p = parameters()
+    const chords = voiceChords(p)
+    const events = planNotes({ held: [], chords: p }, 8, KEY_GAIN)
+    // Four chords of two seconds, each held for one.
+    const expected = chords.flatMap((chord, step) => [
+      ...chord.map((note) => `${step * 2} on ${note}`),
+      ...chord.map((note) => `${step * 2 + 1} off ${note}`),
+    ])
+    expect(brief(events)).toEqual(expected)
+    const first = events[0]
+    expect(first.frequency).toBe(midiToFrequency(chords[0][0]))
+    // A chord note is a share of a key press, by its velocity.
+    expect(first.gain).toBeCloseTo(KEY_GAIN * chordShare(p.velocity), 12)
+    expect(first.gain).toBeLessThan(KEY_GAIN)
+  })
+
+  it('lets go of a chord still held where the pass ends', () => {
+    const p = parameters({}, { gate: 100 })
+    const chords = voiceChords(p)
+    const events = planNotes({ held: [], chords: p }, 3, KEY_GAIN)
+    expect(sounding(events)).toEqual([])
+    // The second chord started at 2 s and is cut at 3 s, not at its own end.
+    expect(brief(events).slice(-chords[1].length)).toEqual(chords[1].map((note) => `3 off ${note}`))
+    expect(events.every((event) => event.timeSec <= 3)).toBe(true)
+  })
+
+  it('shares a voice between a latched note and a chord note of the same pitch', () => {
+    const p = parameters()
+    const [first] = voiceChords(p)
+    const shared = first[0]
+    const events = planNotes({ held: [{ note: shared, gain: null }], chords: p }, 8, KEY_GAIN)
+    const ofShared = events.filter((event) => event.noteId === shared)
+    // Started once by the latch at its level, and not ended by the chord letting go.
+    expect(ofShared[0]).toMatchObject({ timeSec: 0, on: true, gain: KEY_GAIN })
+    expect(ofShared.filter((event) => event.on && event.timeSec === 0)).toHaveLength(1)
+    expect(ofShared.find((event) => !event.on)?.timeSec).toBe(8)
+    expect(sounding(events)).toEqual([])
+  })
+
+  it('keeps events in time order, strum and velocity variation included', () => {
+    const p = { ...chordParameters(DEFAULT_CHORDS, C_MAJOR) }
+    const events = planNotes({ held: [{ note: 36, gain: null }], chords: p }, 32, KEY_GAIN)
+    const times = events.map((event) => event.timeSec)
+    expect(times).toEqual([...times].sort((a, b) => a - b))
+    expect(events.every((event) => !event.on || (event.gain > 0 && event.gain <= KEY_GAIN))).toBe(true)
+    expect(sounding(events)).toEqual([])
+  })
+
+  it('hands over the notes the chord player does live, in the same order, never later than it', () => {
+    const p = { ...chordParameters(DEFAULT_CHORDS, C_MAJOR) }
+    const seconds = 64
+    // The page's wiring: chord player into a router into the instrument.
+    const state = { clock: 0 }
+    const live: { timeSec: number; on: boolean; noteId: number; gain: number }[] = []
+    const router = new NoteRouter({
+      noteOn: (noteId, _frequency, gain, share) =>
+        live.push({ timeSec: state.clock, on: true, noteId, gain: gain ?? KEY_GAIN * share }),
+      noteOff: (noteId) => live.push({ timeSec: state.clock, on: false, noteId, gain: 0 }),
+    })
+    let tick: (() => void) | null = null
+    const player = new ChordPlayer(p, {
+      now: () => state.clock,
+      timeline: () => state.clock,
+      noteOn: (note, velocity) => router.start(note, chordShare(velocity)),
+      noteOff: (note) => router.stop(note),
+      timer: { set: (fn) => ((tick = fn), 'timer'), clear: () => (tick = null) },
+    })
+    const step = 0.005
+    player.start()
+    for (let i = 1; i * step < seconds - 1e-9; i += 1) {
+      state.clock = i * step
+      tick?.()
+    }
+
+    const planned = planNotes({ held: [], chords: p }, seconds, KEY_GAIN).filter(
+      (event) => event.timeSec < seconds - step,
+    )
+    const heard = live.filter((event) => event.timeSec < seconds - step)
+    expect(heard.length).toBeGreaterThan(20)
+    expect(planned.map(({ on, noteId }) => [on, noteId])).toEqual(
+      heard.map(({ on, noteId }) => [on, noteId]),
+    )
+    planned.forEach((event, index) => {
+      expect(event.gain).toBeCloseTo(heard[index].gain, 12)
+      // Live, a note waits for the timer's next tick; in a file it is on its beat.
+      expect(heard[index].timeSec - event.timeSec).toBeGreaterThanOrEqual(-1e-9)
+      expect(heard[index].timeSec - event.timeSec).toBeLessThanOrEqual(step + 1e-9)
+    })
+  })
+})

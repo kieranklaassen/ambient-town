@@ -131,6 +131,19 @@ describe('NoteRouter', () => {
     expect(router.latched).toEqual([])
   })
 
+  it('lists what the latch holds with the level each was played at, lowest first', () => {
+    const { router } = recorder()
+    router.latch = true
+    router.press('midi', 55, 0.9)
+    router.press('keys', 48, null)
+    expect(router.latchedNotes).toEqual([
+      { note: 48, gain: null },
+      { note: 55, gain: 0.9 },
+    ])
+    router.press('keys', 48, null)
+    expect(router.latchedNotes).toEqual([{ note: 55, gain: 0.9 }])
+  })
+
   it('lets go of a note latched before the scale moved away from it, from its own key', () => {
     const { events, router } = recorder()
     router.lock = C_MAJOR

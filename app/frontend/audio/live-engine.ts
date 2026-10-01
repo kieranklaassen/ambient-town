@@ -76,6 +76,7 @@ import {
   type MeasureRoundTripOptions,
   type RoundTripMeasurement,
 } from './latency-probe'
+import type { InstrumentMessage, InstrumentReply } from './messages'
 
 export type { LoadedSample }
 export { LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
@@ -104,6 +105,9 @@ export const SINE_TAIL_MS = 1_000
 export const BRUSH_PINNED_INSERTS = 1
 /** The master's first insert is the plate the Reverb panel and the MIDI map drive. */
 export const MASTER_PINNED_INSERTS = 1
+
+/** How long the audio thread gets to answer `notesDelivered` before it counts as gone. */
+export const SYNC_TIMEOUT_MS = 5_000
 
 /**
  * Microphone/instrument capture for monitoring: the browser's voice processing
@@ -176,6 +180,12 @@ export class LiveEngine {
   private instrumentSampleId: number | null = null
   // Swapped-out instruments still ringing through the strip, each with the timer that retires it.
   private readonly retiring = new Map<NoteDevice, ReturnType<typeof setTimeout>>()
+  // `notesDelivered` calls waiting for the sine core's answer, by the id each sent.
+  private readonly syncs = new Map<
+    number,
+    { done: () => void; timer: ReturnType<typeof setTimeout> }
+  >()
+  private nextSync = 0
   // Whether the sine core feeds the master directly, as it does while off the track.
   private sineOnMaster = false
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
@@ -210,6 +220,11 @@ export class LiveEngine {
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
     this.stopFollowing = document.onChange(() => void this.announceRender())
+    // Nothing else listens to the sine core's port.
+    instrument.node.port.onmessage = (event: MessageEvent<InstrumentReply>) => {
+      if (event.data.type !== 'synced') return
+      this.syncs.get(event.data.id)?.done()
+    }
   }
 
   // Must be called from a user gesture so the AudioContext can start.
@@ -235,7 +250,7 @@ export class LiveEngine {
   /**
    * Builds the graph on an engine that already exists and makes it follow
    * `document`. A bounce hands in an engine the library made on an offline
-   * context, which has no `close`; the caller disposes that engine itself.
+   * context, which has no `close`: it ends with `dispose`.
    */
   static async build(
     engine: Engine,
@@ -311,6 +326,38 @@ export class LiveEngine {
     this.synth.noteOff(noteId)
   }
 
+  /**
+   * Resolves once the audio thread has taken in the notes sent so far. A
+   * running context gets there by itself; a bounce needs to know, since a
+   * render that is let go on before a note has arrived plays it late or never.
+   *
+   * The sine core answers on its own port, where notes sent to it are ahead
+   * in the queue. Notes to a library instrument travel on another port: there
+   * one answer was enough in Chrome every time it was measured, and a second
+   * gives them one more turn of the audio thread.
+   */
+  async notesDelivered(): Promise<void> {
+    await this.syncSine()
+    if (this.synth.device !== this.instrument) await this.syncSine()
+  }
+
+  private syncSine(): Promise<void> {
+    const id = this.nextSync++
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.syncs.delete(id)
+        reject(new Error('The audio engine stopped answering.'))
+      }, SYNC_TIMEOUT_MS)
+      const done = (): void => {
+        clearTimeout(timer)
+        this.syncs.delete(id)
+        resolve()
+      }
+      this.syncs.set(id, { done, timer })
+      this.instrument.postMessage({ type: 'sync', id } satisfies InstrumentMessage)
+    })
+  }
+
   // Instrument ---------------------------------------------------------------
 
   /** What the keys play: `BUILT_IN_INSTRUMENT` or a registry device id. */
@@ -328,13 +375,16 @@ export class LiveEngine {
    * stay. The sine core is never disposed: off the track it feeds the master
    * directly so sample audition, which runs through it, keeps sounding.
    * Resolves true when this call swapped the instrument, false when it was
-   * the one already playing or a later pick took over.
+   * the one already playing or a later pick took over. `params` are what a
+   * library instrument starts on (a bounce passes the live one's settings).
    */
-  async setInstrument(id: string): Promise<boolean> {
+  async setInstrument(id: string, params?: Readonly<Record<string, number>>): Promise<boolean> {
     const pick = ++this.instrumentPick
     if (id === this.instrumentIdValue) return false
     const builtIn = id === BUILT_IN_INSTRUMENT
-    const next = builtIn ? this.instrument : await this.engine.devices.create(id, this.context)
+    const next = builtIn
+      ? this.instrument
+      : await this.engine.devices.create(id, this.context, { params })
     // A later pick was made while this one loaded: that one decides.
     if (pick !== this.instrumentPick) {
       if (!builtIn) next.dispose()
@@ -381,6 +431,11 @@ export class LiveEngine {
     if (!this.sineOnMaster) return
     this.instrument.output.disconnect(this.engine.master.input)
     this.sineOnMaster = false
+  }
+
+  /** The sound a sample instrument is pointed at, whether or not the current instrument plays one. */
+  get instrumentSample(): number | null {
+    return this.instrumentSampleId
   }
 
   /** The sound a sample instrument (granular synth, sampler) plays: the app points it at the brush. */
@@ -551,17 +606,26 @@ export class LiveEngine {
     return this.engine.master.level()
   }
 
-  async close(): Promise<void> {
+  /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
+  dispose(): void {
     this.stopInputStream()
     for (const [device, timer] of this.retiring) {
       clearTimeout(timer)
       if (device !== this.instrument) device.dispose()
     }
     this.retiring.clear()
+    for (const { timer } of this.syncs.values()) clearTimeout(timer)
+    this.syncs.clear()
     this.stopFollowing()
     this.renderListeners.clear()
     this.arbiter.dispose()
+    // Off the track the sine core is not the engine's to take down.
+    if (this.synth.device !== this.instrument) this.instrument.dispose()
     this.engine.dispose()
+  }
+
+  async close(): Promise<void> {
+    this.dispose()
     await this.context.close()
   }
 }

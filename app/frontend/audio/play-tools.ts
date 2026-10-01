@@ -71,6 +71,12 @@ export interface NoteSink {
   noteOff(noteId: number): void
 }
 
+/** A note the latch holds, and what it was played at. */
+export interface LatchedNote {
+  note: number
+  gain: number | null
+}
+
 /**
  * Turns presses and releases from several inputs into notes for one
  * instrument. Each press is remembered with the note it started, so a release
@@ -115,6 +121,13 @@ export class NoteRouter {
   /** The notes the latch is holding. */
   get latched(): readonly number[] {
     return [...this.latchedGains.keys()].sort((a, b) => a - b)
+  }
+
+  /** The latched notes with the gain each was played at (null: the instrument's key level), lowest first. */
+  get latchedNotes(): readonly LatchedNote[] {
+    return [...this.latchedGains]
+      .map(([note, gain]) => ({ note, gain }))
+      .sort((a, b) => a.note - b.note)
   }
 
   /** Called whenever the latched notes change; returns the unsubscribe function. */

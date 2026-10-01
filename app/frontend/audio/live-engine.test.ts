@@ -64,6 +64,7 @@ import {
   type LiveEngine,
   SINE_KEY_GAIN,
   SINE_TAIL_MS,
+  SYNC_TIMEOUT_MS,
 } from './live-engine'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -402,6 +403,93 @@ describe('LiveEngine instruments', () => {
     expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(INSTRUMENT_TAIL_MS)
     expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts a picked instrument on the settings it is handed, and is taken down without closing its context', async () => {
+    vi.useFakeTimers()
+    const { ctx, live } = await build()
+    const handed: unknown[] = []
+    if (live.engine.devices.has('pad')) live.engine.devices.unregister('pad')
+    const pad = fakeInstrument(ctx, 'pad', [])
+    live.engine.devices.register({
+      id: 'pad',
+      name: 'pad',
+      kind: 'wasm',
+      category: 'instrument',
+      version: 1,
+      params: {
+        volume: { id: 0, name: 'Volume', min: 0, max: 1, default: 1, taper: 'linear', unit: '' },
+      },
+      create: async (_context, options) => {
+        handed.push(options.params)
+        return pad.device
+      },
+    })
+    await live.setInstrument('pad', { volume: 0.3 })
+    expect(handed).toEqual([{ volume: 0.3 }])
+    expect(live.instrumentSample).toBeNull()
+    live.setInstrumentSample(7)
+    expect(live.instrumentSample).toBe(7)
+
+    // What a bounce does with its engine: the graph goes, the timers with it, the context stays.
+    live.dispose()
+    expect(ctx.state).not.toBe('closed')
+    expect(ctx.workletNodes[0].disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('knows when the audio thread has taken in the notes sent so far', async () => {
+    const { ctx, live } = await build()
+    const [sineNode] = ctx.workletNodes
+    const syncs = () =>
+      sineNode.port.posted.calls
+        .map((call) => call[0] as { type: string; id: number })
+        .filter((message) => message.type === 'sync')
+    let delivered = false
+    live.noteOn(60, 261.6)
+    const waiting = live.notesDelivered().then(() => (delivered = true))
+    // Asked on the port the note went out on, after the note.
+    expect(sineNode.port.posted.calls.map((call) => (call[0] as { type: string }).type)).toEqual([
+      'note-on',
+      'sync',
+    ])
+    await Promise.resolve()
+    expect(delivered).toBe(false)
+    // An answer to something else does not count.
+    sineNode.port.receive({ type: 'synced', id: syncs()[0].id + 100 })
+    sineNode.port.receive({ type: 'ready', deviceId: 'ambient-instrument', maxBlockFrames: 128 })
+    await Promise.resolve()
+    expect(delivered).toBe(false)
+    sineNode.port.receive({ type: 'synced', id: syncs()[0].id })
+    await waiting
+    expect(delivered).toBe(true)
+
+    // A library instrument's notes go out on another port: the core is asked twice.
+    registerInstrument(live, ctx, 'pad', [])
+    await live.setInstrument('pad')
+    const twice = live.notesDelivered()
+    expect(syncs()).toHaveLength(2)
+    sineNode.port.receive({ type: 'synced', id: syncs()[1].id })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(syncs()).toHaveLength(3)
+    sineNode.port.receive({ type: 'synced', id: syncs()[2].id })
+    await twice
+    await live.close()
+  })
+
+  it('gives up on an audio thread that does not answer', async () => {
+    vi.useFakeTimers()
+    const { live } = await build()
+    const waiting = live.notesDelivered()
+    const failed = expect(waiting).rejects.toThrow('The audio engine stopped answering.')
+    await vi.advanceTimersByTimeAsync(SYNC_TIMEOUT_MS)
+    await failed
+    // Taking the engine down drops the waits it still has, with their timers.
+    void live.notesDelivered()
+    expect(vi.getTimerCount()).toBe(1)
+    live.dispose()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('lets the last pick win when two instruments load at once', async () => {
