@@ -47,6 +47,17 @@ class Agent::TurnTest < ActiveSupport::TestCase
     end
   end
 
+  test "answers with zero usage when the provider reports none" do
+    with_fake_anthropic do |fake|
+      status, body = FakeAnthropic.text("Hello.")
+      fake.reply_with [ status, body.except(:usage) ]
+
+      reply = turn(messages: [ { role: "user", content: "hi" } ]).reply
+      assert_equal "Hello.", reply[:message][:content]
+      assert_equal({ input: 0, output: 0 }, reply[:usage])
+    end
+  end
+
   private
     # A turn as the controller builds it: from parsed JSON, so with string keys throughout.
     def turn(context: "The guide.", tools: [ { name: "get_state" } ], messages:)

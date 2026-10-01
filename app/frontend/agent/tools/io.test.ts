@@ -22,6 +22,10 @@ const decoder = new MidiDecoder({ pair14Bit: false })
 const cc = (controller: number, value: number, channel = 1): ControlEvent =>
   decoder.decode(Uint8Array.from([0xb0 | (channel - 1), controller, value]))[0]
 
+/** A pad hit, as it arrives from a MIDI port. */
+const pad = (note: number, velocity = 100, channel = 1): ControlEvent =>
+  decoder.decode(Uint8Array.from([0x90 | (channel - 1), note, velocity]))[0]
+
 async function call(host: TestHost, name: string, args: unknown = {}) {
   const outcome = await runTool(host, name, args, 'script')
   if (!outcome.ok) throw new Error(`${name} was refused: ${outcome.error}`)
@@ -178,6 +182,23 @@ describe('map_midi_control', () => {
     expect(map.learning).toBeNull()
     expect(mapped(map)).toEqual(['reverb.decay'])
     expect(boundTo(host, 'reverb.decay')).toMatchObject({ kind: 'cc', controller: 74 })
+  })
+
+  it('learns as the panel\'s Learn does: a pad toggles a switch, a knob learned over it sets it', async () => {
+    const host = createTestHost()
+    const monitor = liveControl('input.monitor').target
+    await call(host, 'map_midi_control', { controlId: 'input.monitor', learn: true })
+    host.surface.handle(pad(36))
+    expect(host.surface.mappingFor(monitor)).toMatchObject({ source: { kind: 'note', note: 36 }, mode: 'toggle' })
+
+    await call(host, 'map_midi_control', { controlId: 'input.monitor', learn: true })
+    host.surface.handle(cc(20, 127))
+    expect(host.surface.mappingFor(monitor)).toMatchObject({ source: { kind: 'cc', controller: 20 }, mode: 'set' })
+
+    // A pad on a knob sets it from how hard it was hit.
+    await call(host, 'map_midi_control', { controlId: 'reverb.decay', learn: true })
+    host.surface.handle(pad(40))
+    expect(host.surface.mappingFor(liveControl('reverb.decay').target)).toMatchObject({ mode: 'set' })
   })
 
   it('stops waiting with learn false, and then a moved knob binds nothing', async () => {

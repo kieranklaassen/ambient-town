@@ -267,6 +267,64 @@ describe('play_notes', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('lets a repeated note last its own length, whenever the one before it ends', async () => {
+    vi.useFakeTimers()
+    const host = createTestHost({ engine })
+    await call(host, 'play_notes', {
+      notes: [
+        { note: 60, durSec: 2 },
+        { note: 60, atSec: 1, durSec: 2 },
+      ],
+    })
+    await vi.advanceTimersByTimeAsync(1_000)
+    // The second strikes the note again.
+    expect(host.log).toEqual(['note on 60', 'note off 60', 'note on 60'])
+    // The first ending leaves the second sounding.
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(host.log).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(host.log.slice(3)).toEqual(['note off 60'])
+    expect(await call(host, 'note_off')).toMatchObject({ released: 0, holding: [] })
+  })
+
+  it('keeps a long note sounding past a shorter one on the same pitch', async () => {
+    vi.useFakeTimers()
+    const host = createTestHost({ engine })
+    await call(host, 'play_notes', {
+      notes: [
+        { note: 60, durSec: 4 },
+        { note: 60, durSec: 1 },
+      ],
+    })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(host.log.filter((line) => line === 'note off 60')).toHaveLength(1) // the second strike only
+    expect(host.log.at(-1)).toBe('note on 60')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(host.log.at(-1)).toBe('note off 60')
+  })
+
+  it('leaves a held note down when a phrase plays the same note', async () => {
+    vi.useFakeTimers()
+    const host = createTestHost({ engine })
+    await call(host, 'note_on', { notes: [60] })
+    await call(host, 'play_notes', { notes: [{ note: 60, durSec: 1 }] })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(host.log).toEqual(['note on 60', 'note off 60', 'note on 60'])
+    expect(await call(host, 'note_off', { notes: [60] })).toMatchObject({ released: 1, holding: [] })
+    expect(host.log.at(-1)).toBe('note off 60')
+  })
+
+  it('does not let go of a note held after the phrase that played it was stopped', async () => {
+    vi.useFakeTimers()
+    const host = createTestHost({ engine })
+    await call(host, 'play_notes', { notes: [{ note: 60, durSec: 4 }] })
+    await call(host, 'note_off', { notes: [60] })
+    await call(host, 'note_on', { notes: [60] })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(host.log).toEqual(['note on 60', 'note off 60', 'note on 60'])
+    expect(await call(host, 'note_off')).toMatchObject({ released: 1, holding: [] })
+  })
+
   it('cuts a phrase off at two minutes', async () => {
     vi.useFakeTimers()
     const host = createTestHost({ engine })

@@ -41,9 +41,13 @@ const PHRASE_MAX_SEC = 120
 
 const MIDI_NOTE = integer('MIDI note number: 60 is middle C.', { minimum: 0, maximum: 127 })
 
-/** What the agent has down on one router, and the phrase it still has to play. */
+/**
+ * What the agent has down on one router, and the phrase it still has to play. A note is down for
+ * as long as any press of it lasts: a phrase can repeat a note before its last one has ended, or
+ * play one the agent is holding, and the earlier press ending must not cut the later one short.
+ */
 interface Hands {
-  down: Set<number>
+  down: Map<number, Set<symbol>>
   timers: Set<ReturnType<typeof setTimeout>>
 }
 
@@ -52,21 +56,31 @@ const hands = new WeakMap<NoteRouter, Hands>()
 function handsOn(router: NoteRouter): Hands {
   let own = hands.get(router)
   if (!own) {
-    own = { down: new Set(), timers: new Set() }
+    own = { down: new Map(), timers: new Set() }
     hands.set(router, own)
   }
   return own
 }
 
-function press(router: NoteRouter, note: number, gain: number | null): void {
+/** Strikes the note, again if it is already down, and answers with this press of it. */
+function press(router: NoteRouter, note: number, gain: number | null): symbol {
   const own = handsOn(router)
-  if (own.down.has(note)) router.release(AGENT_INPUT, note)
-  own.down.add(note)
+  const presses = own.down.get(note) ?? new Set()
+  if (presses.size > 0) router.release(AGENT_INPUT, note)
+  const pressed = Symbol(note)
+  own.down.set(note, presses.add(pressed))
   router.press(AGENT_INPUT, note, gain)
+  return pressed
 }
 
-function release(router: NoteRouter, note: number): void {
-  if (handsOn(router).down.delete(note)) router.release(AGENT_INPUT, note)
+/** Ends one press of the note, which sounds on while another lasts; with no press named, ends them all. */
+function release(router: NoteRouter, note: number, pressed?: symbol): void {
+  const own = handsOn(router)
+  const presses = own.down.get(note)
+  if (!presses) return
+  if (pressed && (!presses.delete(pressed) || presses.size > 0)) return
+  own.down.delete(note)
+  router.release(AGENT_INPUT, note)
 }
 
 /** Lets go of everything the agent holds and forgets the rest of its phrase. */
@@ -75,7 +89,7 @@ export function releaseAgentNotes(router: NoteRouter): number {
   for (const timer of own.timers) clearTimeout(timer)
   own.timers.clear()
   const held = own.down.size
-  for (const note of [...own.down]) release(router, note)
+  for (const note of [...own.down.keys()]) release(router, note)
   return held
 }
 
@@ -159,7 +173,7 @@ export const playingTools: AgentTool[] = [
       needEngine(host)
       for (const note of args.notes) press(host.noteRouter, note, args.gain ?? null)
       await host.settle()
-      return { holding: [...handsOn(host.noteRouter).down].sort((a, b) => a - b), ...describePlayTools(host) }
+      return { holding: [...handsOn(host.noteRouter).down.keys()].sort((a, b) => a - b), ...describePlayTools(host) }
     },
   },
   {
@@ -175,7 +189,7 @@ export const playingTools: AgentTool[] = [
         : releaseAgentNotes(host.noteRouter)
       if (args.notes) for (const note of args.notes) release(host.noteRouter, note)
       await host.settle()
-      return { released, holding: [...handsOn(host.noteRouter).down].sort((a, b) => a - b), ...describePlayTools(host) }
+      return { released, holding: [...handsOn(host.noteRouter).down.keys()].sort((a, b) => a - b), ...describePlayTools(host) }
     },
   },
   {
@@ -217,9 +231,15 @@ export const playingTools: AgentTool[] = [
           }, seconds * 1000)
           own.timers.add(timer)
         }
-        if (atSec === 0) press(router, note, gain ?? null)
-        else at(atSec, () => press(router, note, gain ?? null))
-        at(endSec, () => release(router, note))
+        let pressed: symbol | undefined
+        const start = () => {
+          pressed = press(router, note, gain ?? null)
+        }
+        if (atSec === 0) start()
+        else at(atSec, start)
+        at(endSec, () => {
+          if (pressed) release(router, note, pressed)
+        })
       }
       return { playing: args.notes.length, lengthSec }
     },
