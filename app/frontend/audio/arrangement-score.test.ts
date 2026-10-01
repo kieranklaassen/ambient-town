@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { ScoreDocument, createScore, devices, validateScore } from '@kieranklaassen/live-mix'
+import {
+  DeviceRegistry,
+  ScoreDocument,
+  createScore,
+  devices,
+  validateScore,
+} from '@kieranklaassen/live-mix'
 
 import {
   CLIPS_GROUP,
@@ -99,5 +105,34 @@ describe('arrangement score', () => {
     expect(document.score.master.inserts).toEqual([
       { id: 'trim', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
     ])
+  })
+
+  it('keeps every setting of a device whose parameters are only known once it is loaded', () => {
+    // A hosted plug-in: its descriptor has no parameter table to check against.
+    const registry = new DeviceRegistry()
+    registry.register(devices.describe('utility'))
+    registry.register({
+      id: 'native:VST3-Verb-1-2',
+      name: 'Verb',
+      kind: 'native',
+      category: 'plugin',
+      version: 1,
+      params: {},
+      dynamicParams: true,
+      create: () => Promise.reject(new Error('not loaded in this test')),
+    })
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: {
+        id: 'verb',
+        deviceId: 'native:VST3-Verb-1-2',
+        params: { p12: 0.3, p40: 1 },
+        bypass: false,
+      },
+    })
+    expect(repairOps(document.score, registry)).toEqual([])
+    expect(isRenderable(document.score, registry)).toBe(true)
   })
 })

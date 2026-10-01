@@ -14,6 +14,10 @@
 // The synth track plays the app's sine core or any instrument in the device
 // registry, and every channel (synth, each brush track, the input, the
 // master) takes a chain of registry effects after the inserts listed above.
+// In the desktop app the registry also holds the VST3 and Audio Unit plug-ins
+// its plug-in host found: they are devices like the rest. An arrangement that
+// uses a plug-in this machine cannot load keeps it as a stand-in that passes
+// the sound through and holds on to its settings.
 //
 // The painted half of that graph is not built here. The clips group, the
 // brush tracks, their clips, level lanes and effects, and the effects added
@@ -45,6 +49,7 @@ import {
   validatePatch,
   type AudioTrack,
   type Device,
+  type DeviceRegistry,
   type Engine,
   type EngineOptions,
   type GroupTrack,
@@ -59,6 +64,7 @@ import {
   type PlanarAudio,
   type ScoreRenderer,
 } from '@kieranklaassen/live-mix'
+import { followNativeEdits, registerMissingNativeDevices } from '@kieranklaassen/live-mix/native'
 import {
   SAMPLE_DEVICE_IDS,
   createDattorroReverb,
@@ -184,6 +190,11 @@ export interface LiveEngineDeviceOptions {
   plate?: Parameters<typeof createDattorroReverb>[1]
   /** Registry ids of the instruments that play the brush (default: the library's sample devices). */
   sampleInstruments?: ReadonlySet<string>
+  /**
+   * More devices for the engine's registry, added before the arrangement is
+   * checked against it: the desktop app's hosted plug-ins (`plugin-host.ts`).
+   */
+  register?: (devices: DeviceRegistry) => void
 }
 
 export class LiveEngine {
@@ -234,6 +245,7 @@ export class LiveEngine {
   // The same per channel, for chains put straight on the graph.
   private readonly chainLoads = new WeakMap<PatchInsertHost, number>()
   private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
+  private readonly stopFollowingPlugins: () => void
 
   private constructor(
     context: AudioContext,
@@ -260,6 +272,11 @@ export class LiveEngine {
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
     this.stopFollowing = document.onChange(() => void this.announceRender())
+    // A knob turned in a plug-in's own window is an edit like any other: it
+    // goes into the arrangement, so it is saved and can be undone.
+    this.stopFollowingPlugins = followNativeEdits(document, renderer, {
+      label: (plugin, param) => `${plugin}: ${param}`,
+    })
     // Nothing else listens to the sine core's port.
     instrument.node.port.onmessage = (event: MessageEvent<InstrumentReply>) => {
       if (event.data.type !== 'synced') return
@@ -268,10 +285,13 @@ export class LiveEngine {
   }
 
   // Must be called from a user gesture so the AudioContext can start.
-  static async start(document?: ScoreDocument): Promise<LiveEngine> {
+  static async start(
+    document?: ScoreDocument,
+    devices: LiveEngineDeviceOptions = {},
+  ): Promise<LiveEngine> {
     const context = new AudioContext({ latencyHint: 'interactive' })
     await context.resume()
-    return LiveEngine.create(context, {}, document)
+    return LiveEngine.create(context, devices, document)
   }
 
   /**
@@ -303,6 +323,10 @@ export class LiveEngine {
       createDattorroReverb(context, devices.plate),
     ])
     registerStockWasmDevices(engine.devices)
+    devices.register?.(engine.devices)
+    // Whatever plug-in the arrangement names and nothing above brought: a
+    // stand-in, so the arrangement plays and keeps the plug-in's settings.
+    registerMissingNativeDevices(document.score, engine.devices)
     const synth = engine.addInstrumentTrack('synth', { device: instrument })
     engine.master.addInsert(plate)
     const input = engine.addLiveInputTrack('input')
@@ -378,7 +402,10 @@ export class LiveEngine {
    */
   async notesDelivered(): Promise<void> {
     await this.syncSine()
-    if (this.synth.device !== this.instrument) await this.syncSine()
+    if (this.synth.device === this.instrument) return
+    await this.syncSine()
+    // A hosted plug-in's notes go to another process; it says when they have left.
+    await this.synth.device.notesDelivered?.()
   }
 
   private syncSine(): Promise<void> {
@@ -419,13 +446,21 @@ export class LiveEngine {
    * instrument starts on (a preset's settings, or the live one's in a
    * bounce); without them it starts on its defaults.
    */
-  async setInstrument(id: string, params?: Readonly<Record<string, number>>): Promise<boolean> {
+  async setInstrument(
+    id: string,
+    params?: Readonly<Record<string, number>>,
+    /** A hosted plug-in's own state to start on (a bounce hands over the playing one's). */
+    state?: string,
+  ): Promise<boolean> {
     const pick = ++this.instrumentPick
     if (id === this.instrumentIdValue) return false
     const builtIn = id === BUILT_IN_INSTRUMENT
     const next = builtIn
       ? this.instrument
-      : await this.engine.devices.create(id, this.context, { params })
+      : await this.engine.devices.create(id, this.context, {
+          params,
+          ...(state === undefined ? {} : { state }),
+        })
     // A later pick was made while this one loaded: that one decides.
     if (pick !== this.instrumentPick) {
       if (!builtIn) next.dispose()
@@ -838,6 +873,7 @@ export class LiveEngine {
     for (const { timer } of this.syncs.values()) clearTimeout(timer)
     this.syncs.clear()
     this.stopFollowing()
+    this.stopFollowingPlugins()
     this.renderListeners.clear()
     this.arbiter.dispose()
     // Off the track the sine core is not the engine's to take down.

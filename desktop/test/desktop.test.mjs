@@ -1,0 +1,386 @@
+// The desktop app, end to end: the real Electron shell, the real plug-in host
+// and the two small VST3 plug-ins live-mix builds for its own tests.
+//
+//   AMBIENT_LIVE_PLUGIN_HOST   the host's build directory, built with its test
+//                              plug-ins (node .../native/host/build.mjs --test-plugins);
+//                              default desktop/build/host
+//
+// Needs a display (xvfb-run on a machine without one) and the standalone
+// build in standalone/dist. Skipped when the host or its test plug-ins have
+// not been built, unless AMBIENT_LIVE_REQUIRE_DESKTOP is set.
+
+import assert from 'node:assert/strict'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { _electron as electron } from 'playwright-core'
+
+import {
+  pluginHostBinaryPath,
+  pluginHostTestPluginsDir,
+} from '@kieranklaassen/live-mix/native/shell'
+
+const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const hostBuild = resolve(process.env.AMBIENT_LIVE_PLUGIN_HOST ?? join(desktop, 'build', 'host'))
+const testPlugins = pluginHostTestPluginsDir(hostBuild)
+const site = join(desktop, '..', 'standalone', 'dist', 'index.html')
+
+const missing = [pluginHostBinaryPath(hostBuild), testPlugins, site].filter(
+  (path) => !existsSync(path),
+)
+if (missing.length > 0 && process.env.AMBIENT_LIVE_REQUIRE_DESKTOP) {
+  throw new Error(`The desktop test needs: ${missing.join(', ')}`)
+}
+const skip = missing.length > 0 ? `not built: ${missing.join(', ')}` : false
+
+/** Every .vst3 bundle under `dir`. */
+function bundles(dir) {
+  const found = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const path = join(dir, entry.name)
+    if (entry.name.endsWith('.vst3')) found.push(path)
+    else found.push(...bundles(path))
+  }
+  return found
+}
+
+/**
+ * A home folder of its own for each launch: the app's storage starts empty,
+ * and the test plug-ins sit where a person's VST3 plug-ins do, so the host
+ * finds them with the scan the app runs by itself.
+ */
+function makeHome() {
+  const home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+  const folder =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Audio', 'Plug-Ins', 'VST3')
+      : join(home, '.vst3')
+  mkdirSync(folder, { recursive: true })
+  for (const bundle of bundles(testPlugins)) {
+    cpSync(bundle, join(folder, bundle.split(/[\\/]/).pop()), { recursive: true })
+  }
+  return home
+}
+
+async function launch(home, env = {}) {
+  const app = await electron.launch({
+    // Chromium's own sandbox needs privileges a container or a CI runner lacks.
+    args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '.'],
+    cwd: desktop,
+    env: {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      AMBIENT_LIVE_PLUGIN_HOST: hostBuild,
+      ...env,
+    },
+  })
+  const page = await app.firstWindow()
+  const problems = []
+  page.on('pageerror', (error) => problems.push(error.message))
+  await page.waitForLoadState('domcontentloaded')
+  return { app, page, problems }
+}
+
+const tab = (page, id) => page.getByTestId(`device-tab-${id}`)
+
+/** The first effect added to the master (the built-in reverb has a panel of its own). */
+const PLUGIN_PANEL = 'master-chain-device-0'
+/** Where the output meter's scale ends: what it reads when nothing sounds. */
+const SILENCE_DB = -59
+
+/** The master's peak level in dB, as the meter in the header reports it. */
+const outputDb = async (page) =>
+  Number(await page.getByTestId('output-meter').getAttribute('aria-valuenow'))
+
+async function waitForOutput(page, test, what) {
+  const deadline = Date.now() + 15000
+  let last = Number.NaN
+  while (Date.now() < deadline) {
+    last = await outputDb(page)
+    if (test(last)) return last
+    await page.waitForTimeout(100)
+  }
+  assert.fail(`${what}: the output stayed at ${last} dB`)
+}
+
+/**
+ * Saves the app's downloads into `dir` without the dialog a person gets, and
+ * returns a function that waits for the next one and hands back its path.
+ */
+async function catchDownloads(app, dir) {
+  await app.evaluate(({ session }, folder) => {
+    globalThis.savedFiles = []
+    session.defaultSession.on('will-download', (_event, item) => {
+      const path = `${folder}/${item.getFilename()}`
+      item.setSavePath(path)
+      item.once('done', (_done, state) => globalThis.savedFiles.push({ path, state }))
+    })
+  }, dir)
+  let taken = 0
+  return async () => {
+    const deadline = Date.now() + 120000
+    while (Date.now() < deadline) {
+      const saved = await app.evaluate(() => globalThis.savedFiles)
+      if (saved.length > taken) {
+        const file = saved[taken]
+        taken += 1
+        assert.equal(file.state, 'completed')
+        return file.path
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    assert.fail('no file was saved')
+  }
+}
+
+/** Length in seconds and peak level of a 24-bit WAV, which is what the app exports. */
+function readWav(path) {
+  const bytes = readFileSync(path)
+  assert.equal(bytes.toString('latin1', 0, 4), 'RIFF')
+  let at = 12
+  let format = null
+  while (at + 8 <= bytes.length) {
+    const id = bytes.toString('latin1', at, at + 4)
+    const size = bytes.readUInt32LE(at + 4)
+    if (id === 'fmt ') {
+      format = {
+        channels: bytes.readUInt16LE(at + 10),
+        sampleRate: bytes.readUInt32LE(at + 12),
+        bits: bytes.readUInt16LE(at + 22),
+      }
+    } else if (id === 'data') {
+      assert.ok(format, 'the format comes before the audio')
+      assert.equal(format.bits, 24)
+      let peak = 0
+      for (let i = at + 8; i + 3 <= at + 8 + size; i += 3) {
+        peak = Math.max(peak, Math.abs(bytes.readIntLE(i, 3)) / 0x800000)
+      }
+      return { ...format, seconds: size / 3 / format.channels / format.sampleRate, peak }
+    }
+    at += 8 + size + (size % 2)
+  }
+  assert.fail(`${path} has no audio`)
+}
+
+async function waitForPlugins(page) {
+  await tab(page, 'plugins').click()
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid=plugin-host-status]')?.getAttribute('data-status') ===
+        'ready' && document.querySelectorAll('[data-testid=plugin-row]').length > 0,
+    null,
+    { timeout: 120000 },
+  )
+}
+
+async function pluginOption(page, picker, name) {
+  const value = await picker
+    .locator('optgroup[label="Plug-ins"] option', { hasText: name })
+    .first()
+    .getAttribute('value')
+  assert.ok(value, `${name} is offered under Plug-ins`)
+  return value
+}
+
+describe('Ambient Live desktop', { skip }, () => {
+  let home
+  let app
+  let page
+  let problems
+  let nextDownload
+
+  before(async () => {
+    home = makeHome()
+    ;({ app, page, problems } = await launch(home))
+    nextDownload = await catchDownloads(app, home)
+  })
+
+  after(async () => {
+    await app?.close()
+    if (home) rmSync(home, { recursive: true, force: true })
+  })
+
+  it('serves the app from its own address with the isolation the audio bridge needs', async () => {
+    assert.equal(page.url(), 'app://ambient-live/')
+    const seen = await page.evaluate(() => ({
+      isolated: globalThis.crossOriginIsolated,
+      host: typeof globalThis.liveMixHost?.url,
+      token: typeof globalThis.liveMixHost?.token,
+      desktop: globalThis.ambientLiveDesktop,
+      // The shell keeps Node out of the page.
+      node: typeof globalThis.require + typeof globalThis.process,
+    }))
+    assert.equal(seen.isolated, true)
+    assert.equal(seen.host, 'string')
+    assert.equal(seen.token, 'string')
+    assert.equal(seen.desktop.pluginHostError, null)
+    assert.equal(seen.node, 'undefinedundefined')
+  })
+
+  it('finds the plug-ins in the person’s plug-in folder', async () => {
+    await waitForPlugins(page)
+    const rows = await page.getByTestId('plugin-row').allTextContents()
+    assert.ok(
+      rows.some((row) => row.startsWith('LiveMix Test Gain') && row.endsWith('Effect · VST3')),
+      rows.join(' | '),
+    )
+    assert.ok(
+      rows.some((row) => row.startsWith('LiveMix Test Sine') && row.endsWith('Instrument · VST3')),
+      rows.join(' | '),
+    )
+    assert.match(await page.getByTestId('plugin-host-formats').textContent(), /VST3/)
+  })
+
+  it('loads a plug-in on the master and runs the sound through it', async () => {
+    await page.getByRole('button', { name: 'Start audio' }).click()
+    await tab(page, 'master').click()
+    const picker = page.getByTestId('master-chain-add')
+    await picker.selectOption(await pluginOption(page, picker, 'LiveMix Test Gain'))
+
+    const chain = page.getByTestId('device-chain')
+    await chain.getByRole('heading', { name: 'LiveMix Test Gain' }).waitFor()
+    // The plug-in's own parameters, worded by the plug-in.
+    const panel = page.getByTestId(PLUGIN_PANEL)
+    const mode = panel.getByRole('slider', { name: 'Mode' })
+    assert.equal(await mode.getAttribute('aria-valuetext'), 'Normal')
+    assert.equal(
+      await panel.getByRole('slider', { name: 'Gain' }).getAttribute('aria-valuetext'),
+      '1.00',
+    )
+    assert.equal(await chain.getByRole('note').count(), 0)
+
+    // A held note reaches the output through the plug-in...
+    await page.getByRole('button', { name: 'Latch' }).click()
+    await page.keyboard.press('a')
+    await waitForOutput(page, (db) => db > -40, 'a held note through the plug-in')
+
+    // ...and when the plug-in mutes, the output goes quiet: the sound really
+    // is going out to the host and coming back.
+    await mode.focus()
+    await page.keyboard.press('End')
+    assert.equal(await mode.getAttribute('aria-valuetext'), 'Mute')
+    await waitForOutput(page, (db) => db <= SILENCE_DB, 'the plug-in muting')
+
+    await page.keyboard.press('Home')
+    assert.equal(await mode.getAttribute('aria-valuetext'), 'Normal')
+    await waitForOutput(page, (db) => db > -40, 'the plug-in passing sound again')
+  })
+
+  it('exports a WAV with the plug-in in the chain', async () => {
+    // The held note from the keys is in an export; the plug-in is on the master.
+    await page.getByTestId('export-wav').click()
+    const wav = readWav(await nextDownload())
+    assert.equal(wav.channels, 2)
+    // One pass of the loop and what rings after it.
+    assert.ok(wav.seconds > 30, `${wav.seconds} s`)
+    assert.ok(wav.peak > 0.05, `peak ${wav.peak}`)
+    assert.match(await page.getByTestId('export-note').textContent(), /\.wav/)
+
+    // With the plug-in muting there is nothing to put in a file: the render
+    // went through the host too, not around it.
+    const mode = page.getByTestId(PLUGIN_PANEL).getByRole('slider', { name: 'Mode' })
+    await mode.focus()
+    await page.keyboard.press('End')
+    await page.getByTestId('export-wav').click()
+    await page
+      .getByTestId('export-note')
+      .filter({ hasText: 'every sound is silent or muted' })
+      .waitFor({ timeout: 120000 })
+    await mode.focus()
+    await page.keyboard.press('Home')
+    assert.equal(await mode.getAttribute('aria-valuetext'), 'Normal')
+  })
+
+  it('opens the plug-in’s own window from the panel', async () => {
+    const edit = page.getByRole('button', { name: 'Open LiveMix Test Gain editor' })
+    await edit.click()
+    // The window belongs to the host process; what the page can see is that
+    // asking for it went through without the panel turning into a notice.
+    await page.waitForTimeout(500)
+    assert.equal(await page.getByTestId('device-chain').getByRole('note').count(), 0)
+  })
+
+  it('plays a plug-in instrument from the keys', async () => {
+    await tab(page, 'instrument').click()
+    await page
+      .getByTestId('instrument-list')
+      .getByRole('option', { name: 'LiveMix Test Sine' })
+      .click()
+    await page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' }).waitFor()
+    await page.keyboard.press('s')
+    await waitForOutput(page, (db) => db > -40, 'a note on the plug-in instrument')
+
+    // And in a file: the plug-in instrument plays the held notes there too.
+    await page.getByTestId('export-wav').click()
+    const wav = readWav(await nextDownload())
+    assert.ok(wav.seconds > 30, `${wav.seconds} s`)
+    assert.ok(wav.peak > 0.05, `peak ${wav.peak}`)
+  })
+
+  it('keeps the plug-in and its settings in the arrangement across a restart', async () => {
+    await tab(page, 'master').click()
+    const mode = page.getByTestId(PLUGIN_PANEL).getByRole('slider', { name: 'Mode' })
+    await mode.focus()
+    await page.keyboard.press('ArrowUp')
+    assert.equal(await mode.getAttribute('aria-valuetext'), 'Invert')
+    // The save is written a moment after the change.
+    await page.waitForTimeout(1000)
+
+    await app.close()
+    ;({ app, page, problems } = await launch(home))
+    await waitForPlugins(page)
+    await page.getByRole('button', { name: 'Start audio' }).click()
+    await tab(page, 'master').click()
+    const chain = page.getByTestId('device-chain')
+    await chain.getByRole('heading', { name: 'LiveMix Test Gain' }).waitFor()
+    assert.equal(
+      await page
+        .getByTestId(PLUGIN_PANEL)
+        .getByRole('slider', { name: 'Mode' })
+        .getAttribute('aria-valuetext'),
+      'Invert',
+    )
+  })
+
+  it('raised no errors in the page', () => {
+    assert.deepEqual(problems, [])
+  })
+})
+
+describe('Ambient Live desktop without its plug-in host', { skip }, () => {
+  it('still opens, and the Plug-ins tab says what to do', async () => {
+    const home = makeHome()
+    const { app, page } = await launch(home, {
+      AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+    })
+    try {
+      assert.equal(await page.evaluate(() => typeof globalThis.liveMixHost), 'undefined')
+      await tab(page, 'plugins').click()
+      assert.match(
+        await page.getByTestId('plugin-host-error').textContent(),
+        /has not been built.*npm run desktop:host/,
+      )
+      assert.equal(await page.getByTestId('plugin-host-scan').isDisabled(), true)
+      // The rest of the app is as in a browser tab.
+      await page.getByRole('button', { name: 'Start audio' }).click()
+      await tab(page, 'master').click()
+      await page.getByTestId('master-chain-add').waitFor()
+    } finally {
+      await app.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
