@@ -16,6 +16,7 @@ function rig(p = parameters()) {
   const state = { clock: 100, timeline: null as number | null, ticking: 0 }
   const events: string[] = []
   const steps: number[] = []
+  const wraps: number[] = []
   let callback: (() => void) | null = null
   const player = new ChordPlayer(p, {
     now: () => state.clock,
@@ -23,6 +24,7 @@ function rig(p = parameters()) {
     noteOn: (note, velocity) => events.push(`on ${note} ${velocity}`),
     noteOff: (note) => events.push(`off ${note}`),
     onStep: (step) => steps.push(step),
+    onWrap: () => wraps.push(state.clock),
     timer: {
       set: (fn) => {
         callback = fn
@@ -46,7 +48,7 @@ function rig(p = parameters()) {
       callback?.()
     }
   }
-  return { state, events, steps, player, advance }
+  return { state, events, steps, wraps, player, advance }
 }
 
 const ons = (chord: number[], velocity = 76) => chord.map((note) => `on ${note} ${velocity}`)
@@ -165,6 +167,49 @@ describe('ChordPlayer', () => {
     expect(pulse.events).toEqual([])
     pulse.advance(0.11)
     expect(pulse.events).toEqual(ons(voiceChords(changed)[0]))
+  })
+
+  it('says when the four chords came round, and only when they did by playing on', () => {
+    const { state, steps, wraps, player, advance } = rig()
+    player.start()
+    expect(wraps).toEqual([])
+    advance(7.99)
+    expect(wraps).toEqual([])
+    advance(0.02)
+    expect(steps).toEqual([0, 1, 2, 3, 0])
+    expect(wraps).toHaveLength(1)
+    // Once a time round, not once a tick.
+    advance(8)
+    expect(wraps).toHaveLength(2)
+    // The timeline starts, at its beginning: the first chord again, but nothing came round.
+    advance(5)
+    state.timeline = 0
+    advance(0.01)
+    expect(steps.slice(-2)).toEqual([2, 0])
+    // Nor when it is moved back from the last chord to the first.
+    advance(6.5)
+    state.timeline = 0
+    advance(0.01)
+    expect(steps.slice(-2)).toEqual([3, 0])
+    // Nor when it stops and starts over.
+    advance(3)
+    state.timeline = null
+    advance(1)
+    state.timeline = 0
+    advance(0.01)
+    expect(wraps).toHaveLength(2)
+    // Played on from there to the end of its fourth chord, they have.
+    advance(8)
+    expect(wraps).toHaveLength(3)
+    // Longer chords put the place back at the second of them without the loop having ended.
+    advance(6.5)
+    expect(steps.at(-1)).toBe(3)
+    player.parameters = parameters({ length: 2, rhythm: 2 })
+    advance(0.5)
+    expect(steps.at(-1)).toBe(1)
+    player.stop()
+    player.start()
+    expect(wraps).toHaveLength(3)
   })
 
   it('does not replay what it missed after the page slept', () => {

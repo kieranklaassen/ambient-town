@@ -25,6 +25,12 @@ export interface ChordPlayerOptions {
   noteOff: (note: number) => void
   /** Which of the four chords plays; -1 when none does. */
   onStep?: (step: number) => void
+  /**
+   * The four chords came round to the first by playing on. Not called when
+   * the first chord is reached any other way: a start, a move of the
+   * timeline, a change of the chords' length, a page that slept.
+   */
+  onWrap?: () => void
   tickMs?: number
   timer?: ChordTimer
 }
@@ -129,6 +135,8 @@ export class ChordPlayer {
     this.engine.process(this.parameters, from, to, this.emit)
     this.last = { beat: to, clock }
     this.report()
+    const loop = this.engine.loopBeats(this.parameters)
+    if (follows && Math.floor(to / loop) > Math.floor(from / loop)) this.options.onWrap?.()
   }
 
   /**

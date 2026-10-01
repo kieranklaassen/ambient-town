@@ -157,6 +157,11 @@ export class ChordEngine {
     return this.stepValue
   }
 
+  /** How long the four chords take to come round, in beats. */
+  loopBeats(p: ChordParameters): number {
+    return timingOf(p, this.beatsPerBar).chordLength * 4
+  }
+
   /** Ends every sounding note and forgets the ones still to come. */
   silence(emit: ChordEmit, beat: number): void {
     for (const voice of this.voices) if (voice.on) emit(beat, voice.note, 0, false)

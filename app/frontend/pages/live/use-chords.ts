@@ -59,7 +59,7 @@ export function useChords(options: UseChordsOptions): Chords {
   const [drift, setDrift] = useState(false)
 
   // The player's callbacks outlive a render; they read what is current here.
-  const latest = useRef({ options, hold, drift, step, pass: 0 })
+  const latest = useRef({ options, hold, drift, pass: 0 })
   latest.current = { ...latest.current, options, hold, drift }
 
   const [player] = useState(
@@ -69,15 +69,12 @@ export function useChords(options: UseChordsOptions): Chords {
         timeline: (clock) => latest.current.options.timeline(clock),
         noteOn: (note, velocity) => latest.current.options.noteOn(note, chordShare(velocity)),
         noteOff: (note) => latest.current.options.noteOff(note),
-        onStep: (next) => {
+        onStep: setStep,
+        // The loop came round by playing on, not by a jump back: with Drift
+        // on, one chord moves on.
+        onWrap: () => {
           const state = latest.current
-          const previous = state.step
-          state.step = next
-          setStep(next)
-          // The loop came round: with Drift on, one chord moves on.
-          if (!state.drift || state.hold !== null || previous < 0 || next < 0 || next >= previous) {
-            return
-          }
+          if (!state.drift || state.hold !== null) return
           state.pass += 1
           const { setup: current, scale: key, onSetupChange, random } = state.options
           onSetupChange(driftChords(current, key, state.pass, random), 'Drift', { history: false })

@@ -749,11 +749,22 @@ describe('Chords in front of the instrument', () => {
     expect(edits).toEqual(['Drift (no undo)', 'Drift (no undo)'])
     expect(twice.slice(0, 3)).toEqual(once.slice(0, 3))
     expect(twice[3]).not.toBe('F')
+    // A longer chord moves the place back in the loop; nothing came round, nothing drifts.
+    for (let bar = 0; bar < 3; bar += 1) advance(clock, 8)
+    expect(chord(3).getAttribute('aria-current')).toBe('step')
+    fireEvent.change(select('chords-length'), { target: { value: '3' } })
+    advance(clock, 0.05)
+    expect(chord(1).getAttribute('aria-current')).toBe('step')
+    expect(labels()).toEqual(twice)
+    fireEvent.change(select('chords-length'), { target: { value: '2' } })
+    advance(clock, 0.05)
+    expect(labels()).toEqual(twice)
+    expect(edits).toEqual(['Drift (no undo)', 'Drift (no undo)', 'Chord settings', 'Chord settings'])
     // Off, the loop is left as it stands.
     fireEvent.click(drift)
     for (let bar = 0; bar < 4; bar += 1) advance(clock, 8)
     expect(labels()).toEqual(twice)
-    expect(edits).toHaveLength(2)
+    expect(edits).toHaveLength(4)
   })
 
   it("follows the scale bar's key, whether or not the keys are locked to it", () => {
