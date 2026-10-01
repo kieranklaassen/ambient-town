@@ -66,7 +66,7 @@ export const ioTools: AgentTool[] = [
     name: 'set_live_input',
     title: 'Live input on or off',
     description:
-      'Turns the microphone or instrument input on or off: the Input channel\'s switch. Turning it on makes the browser ask the person for the microphone the first time; only they can answer that. Its level, pan and monitoring are set_control\'s input.level, input.pan and input.monitor.',
+      'Turns the microphone or instrument input on or off: the switch on the Mic channel ("input"). Turning it on makes the browser ask the person for the microphone the first time; only they can answer that. Its level, pan and monitoring are set_control\'s input.level, input.pan and input.monitor.',
     area: 'input',
     input: object({ enabled: boolean('Capture the input.') }, ['enabled']),
     needsAudio: true,

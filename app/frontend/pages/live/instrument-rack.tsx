@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
@@ -52,6 +52,8 @@ interface InstrumentRackProps {
   onInstrumentChange: (id: string) => void
   /** How many plug-ins the host has found: when it changes, the list is read again. */
   pluginCount?: number
+  /** Drawn between the instrument and its effects: the strip's audio connector. */
+  between?: ReactNode
 }
 
 /** What the keys play and what it runs through: the instrument list, its panel, then its effects. */
@@ -62,6 +64,7 @@ export default function InstrumentRack({
   error,
   onInstrumentChange,
   pluginCount = 0,
+  between = null,
 }: InstrumentRackProps) {
   // Once there is an engine its registry is the list: the library's
   // instruments and whatever plug-in instruments were registered with it.
@@ -121,6 +124,7 @@ export default function InstrumentRack({
             className="lm-device--rack shrink-0"
             data-testid="instrument-panel"
           />
+          {between}
           <DeviceChainView
             strip={live.synth}
             panelProps={{ knobSize: STRIP_KNOB_SIZE }}

@@ -271,7 +271,7 @@ export const strokeTools: AgentTool[] = [
           { minItems: 1, maxItems: 64 },
         ),
         snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
-        select: boolean('Select the last stroke painted, so the toolbar and the Sound channel show it.'),
+        select: boolean('Select the last stroke painted, so the toolbar and the Strokes channel ("sound") show it.'),
       },
       ['strokes'],
     ),
@@ -493,7 +493,7 @@ export const strokeTools: AgentTool[] = [
     name: 'select_stroke',
     title: 'Select a stroke',
     description:
-      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Sound channel shows its sound\'s effects. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
+      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
     area: 'strokes',
     input: object({ strokeId: { type: ['string', 'null'], description: 'The stroke to select, or null to select nothing.' } }, [
       'strokeId',

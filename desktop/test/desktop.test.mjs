@@ -263,8 +263,11 @@ describe('Ambient Live desktop', { skip }, () => {
     )
     assert.equal(await chain.getByRole('note').count(), 0)
 
-    // A held note reaches the output through the plug-in...
+    // A held note reaches the output through the plug-in. Latch is on the
+    // Keys channel; the computer keys play whichever channel is shown.
+    await tab(page, 'instrument').click()
     await page.getByRole('button', { name: 'Latch' }).click()
+    await tab(page, 'master').click()
     await page.keyboard.press('a')
     await waitForOutput(page, (db) => db > -40, 'a held note through the plug-in')
 

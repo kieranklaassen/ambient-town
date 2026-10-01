@@ -123,7 +123,7 @@ export default function ChordsPanel({
       actions={
         <span
           className="text-[10px] text-al-dim"
-          title="The chords are in the key of the Scale bar above the keys"
+          title="The chords are in the key set in Play"
           data-testid="chords-key"
         >
           {chordKeyName(scale)}

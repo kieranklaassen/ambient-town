@@ -1,14 +1,14 @@
 import { useEffect, useEffectEvent, useState, type CSSProperties, type ReactNode } from 'react'
 
 import type { ControlSurface } from '@kieranklaassen/live-mix'
-import { DeviceChainView, DeviceFrame } from '@kieranklaassen/live-mix/react'
+import { DeviceChainView, DeviceFrame, type MeterSource } from '@kieranklaassen/live-mix/react'
 
 import type { ContextLatency } from '@/audio/latency'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
-import InstrumentRack, { STRIP_KNOB_SIZE } from './instrument-rack'
+import InstrumentRack, { LIST_FRAME, STRIP_KNOB_SIZE } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputState } from './live-input-controls'
 import MidiControls from './midi-controls'
@@ -16,6 +16,7 @@ import MidiMapPanel from './midi-map-panel'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
+import { Flow, FlowLegend, Hint, InBlock, Level, OutBlock, useStripLevel } from './signal-flow'
 import { useRenderCount } from './use-render-count'
 
 export interface LiveInputPanelProps {
@@ -31,13 +32,20 @@ export interface LiveInputPanelProps {
   onMeasure: () => void
 }
 
-/** The channels whose devices the strip can show, in signal order. */
+/**
+ * The channels whose devices the strip can show, in signal order: three that
+ * make sound and the Master they all run into. The ids are what the rest of
+ * the app calls them; the labels say what each one is to the person playing.
+ */
 export const DEVICE_CHANNELS = [
-  { id: 'instrument', label: 'Instrument' },
-  { id: 'sound', label: 'Sound' },
-  { id: 'input', label: 'Input' },
+  { id: 'instrument', label: 'Keys' },
+  { id: 'sound', label: 'Strokes' },
+  { id: 'input', label: 'Mic' },
   { id: 'master', label: 'Master' },
 ] as const
+
+/** What arrives at the Master: every channel in front of it. */
+const MASTER_SOURCES = DEVICE_CHANNELS.filter((channel) => channel.id !== 'master')
 
 /** The desktop app's extra tab: what its plug-in host found. Not a channel, so it sits last. */
 export const PLUGINS_TAB = { id: 'plugins', label: 'Plug-ins' } as const
@@ -69,7 +77,7 @@ interface DeviceStripProps {
   onMidiNoteOn: (noteId: number, frequency: number, gain: number) => void
   onNoteOff: (noteId: number) => void
   onMidiNoteOff: (noteId: number) => void
-  /** Latch and scale lock, between the keys and MIDI and the instrument. */
+  /** Latch and scale lock: the Play block, between the keys and MIDI and the chords. */
   play: PlayTools
   /** Generated chords, a note source in front of the instrument. */
   chords: ChordTools
@@ -103,13 +111,12 @@ interface DeviceStripProps {
 
 const CHAIN_PANEL = { knobSize: STRIP_KNOB_SIZE } as const
 
+/** Rows of the module the legend under the channel list wants free. */
+const LEGEND_ROWS = 2
+
 /** A knob cell is three rows of the module; the title bar and the strip's top rule come off first. */
 export function knobRows(stripRows: number): number {
   return Math.max(1, Math.floor((stripRows - 1) / 3))
-}
-
-function Hint({ children }: { children: ReactNode }) {
-  return <p className="w-60 shrink-0 p-1.5 text-[10px] leading-4 text-al-dim">{children}</p>
 }
 
 /** Every stroke of one sound runs through this chain, after the stroke's own level. */
@@ -117,10 +124,13 @@ function SoundChain({
   live,
   sound,
   onSoundNeeded,
+  out,
 }: {
   live: LiveEngine
   sound: ActiveSound
   onSoundNeeded?: (sound: ActiveSound) => void
+  /** The block the chain ends in. */
+  out: ReactNode
 }) {
   // The track exists from the first stroke. Before that the arrangement is
   // asked for one, and the chain shows once the engine has made it.
@@ -146,17 +156,22 @@ function SoundChain({
           Effects on every stroke of this sound.
         </div>
       </DeviceFrame>
+      <Flow kind="audio" />
       {track && (
-        <DeviceChainView
-          key={sound.sampleId}
-          strip={track}
-          pinned={BRUSH_PINNED_INSERTS}
-          panelProps={CHAIN_PANEL}
-          addLabel="Add effect…"
-          className="shrink-0"
-          data-testid="sound-chain"
-        />
+        <>
+          <DeviceChainView
+            key={sound.sampleId}
+            strip={track}
+            pinned={BRUSH_PINNED_INSERTS}
+            panelProps={CHAIN_PANEL}
+            addLabel="Add effect…"
+            className="shrink-0"
+            data-testid="sound-chain"
+          />
+          <Flow kind="audio" />
+        </>
       )}
+      {out}
     </>
   )
 }
@@ -203,6 +218,30 @@ export default function DeviceStrip({
     setPluginsShown(id === PLUGINS_TAB.id)
     if (id !== PLUGINS_TAB.id) setChannel(id)
   }
+  const keys = shown === 'instrument'
+
+  // What each channel sends on: a tap on its strip's output, read by the
+  // meters in the channel list and in the Out block. A sound's track comes a
+  // moment after the sound is picked, so the strip follows the engine's renders.
+  useRenderCount(live)
+  const soundStrip = live && sound ? (live.brushTrack(sound.sampleId)?.track.strip ?? null) : null
+  const levels: Record<DeviceChannel, MeterSource | null> = {
+    instrument: useStripLevel(live?.synth.strip ?? null),
+    sound: useStripLevel(soundStrip),
+    input: useStripLevel(live?.input.strip ?? null),
+    master: live?.engine.master ?? null,
+  }
+  const out = (id: DeviceChannel) => {
+    const { label } = DEVICE_CHANNELS.find((entry) => entry.id === id)!
+    return (
+      <OutBlock
+        channel={id}
+        name={label}
+        level={levels[id]}
+        onShowMaster={id === 'master' ? undefined : () => show('master')}
+      />
+    )
+  }
 
   return (
     <section
@@ -214,40 +253,88 @@ export default function DeviceStrip({
     >
       {children}
       <div className="flex h-full min-h-0">
-        <div
-          role="tablist"
-          aria-label="Channel"
-          aria-orientation="vertical"
-          className="flex w-20 shrink-0 flex-col overflow-y-auto border-r border-al-border"
-        >
-          {tabs.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              id={`device-tab-${id}`}
-              aria-selected={shown === id}
-              aria-controls="device-chain"
-              onClick={() => show(id)}
-              className={`al-tab ${shown === id ? 'al-tab--on' : ''}`}
-              data-testid={`device-tab-${id}`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex w-[120px] shrink-0 flex-col border-r border-al-border">
+          <div
+            role="tablist"
+            aria-label="Channel"
+            aria-orientation="vertical"
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+          >
+            {tabs.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`device-tab-${id}`}
+                aria-selected={shown === id}
+                aria-controls="device-chain"
+                onClick={() => show(id)}
+                className={`al-tab gap-1.5 ${shown === id ? 'al-tab--on' : ''}`}
+                data-testid={`device-tab-${id}`}
+              >
+                <span className="min-w-0 flex-1 truncate">{label}</span>
+                {id !== PLUGINS_TAB.id && (
+                  // The level is for the eye; the Out block's meter is the one that is announced.
+                  <span aria-hidden="true" className="w-[30px] shrink-0">
+                    <Level source={levels[id]} label={`${label} level`} data-testid={`channel-level-${id}`} />
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          {rows >= tabs.length + LEGEND_ROWS && <FlowLegend />}
         </div>
         <div
           role="tabpanel"
           id="device-chain"
           aria-labelledby={`device-tab-${shown}`}
-          className="flex min-w-0 flex-1 overflow-x-auto"
+          className="al-chain flex min-w-0 flex-1 overflow-x-auto"
           style={{ '--lm-rack-rows': knobRows(rows) } as CSSProperties}
           data-testid="device-chain"
           data-channel={shown}
         >
-          {shown === 'instrument' && (
+          {/*
+            The note sources are the start of the Keys channel. They stay
+            mounted while another channel shows: the computer keys are bound
+            by the keyboard and the MIDI port is held by its picker, and both
+            go on playing the instrument whatever the strip shows.
+          */}
+          <div className={keys ? 'contents' : 'hidden'} hidden={!keys} data-testid="note-sources">
+            <DeviceFrame title="Keyboard" className="w-60 shrink-0" data-testid="device-keyboard">
+              <Keyboard
+                enabled={enabled}
+                onNoteOn={onNoteOn}
+                onNoteOff={onNoteOff}
+                compact
+                lock={play.scaleOn ? play.scale : null}
+                latched={play.latched}
+              />
+            </DeviceFrame>
+            <DeviceFrame
+              title="MIDI"
+              // The mapping table is longer than the strip is tall: it scrolls under the title.
+              className={`w-40 shrink-0 ${LIST_FRAME} [&>:last-child]:overflow-y-auto`}
+              data-testid="device-midi"
+            >
+              <MidiControls
+                enabled={enabled}
+                surface={surface}
+                onNoteOn={onMidiNoteOn}
+                onNoteOff={onMidiNoteOff}
+              >
+                <MidiMapPanel enabled={enabled} surface={surface} />
+              </MidiControls>
+            </DeviceFrame>
+          </div>
+          {keys && (
             <>
+              <Flow kind="notes" />
+              <DeviceFrame title="Play" className="w-[120px] shrink-0" data-testid="device-play">
+                <PlayToolsBar {...play} />
+              </DeviceFrame>
+              <Flow kind="notes" />
               <ChordsPanel enabled={enabled} {...chords} />
+              <Flow kind="notes" />
               <InstrumentRack
                 live={live}
                 instrumentId={instrumentId}
@@ -256,12 +343,15 @@ export default function DeviceStrip({
                 onInstrumentChange={onInstrumentChange}
                 // A scan changes what the registry offers; the list is read again.
                 pluginCount={plugins?.state.plugins.length ?? 0}
+                between={<Flow kind="audio" />}
               />
+              <Flow kind="audio" />
+              {out('instrument')}
             </>
           )}
           {shown === 'sound' &&
             (live && sound ? (
-              <SoundChain live={live} sound={sound} onSoundNeeded={onSoundNeeded} />
+              <SoundChain live={live} sound={sound} onSoundNeeded={onSoundNeeded} out={out('sound')} />
             ) : (
               <Hint>
                 {live
@@ -274,63 +364,51 @@ export default function DeviceStrip({
               <div className="w-80 shrink-0 [&>*]:h-full">
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
+              <Flow kind="audio" />
               {live && (
-                <DeviceChainView
-                  strip={live.input}
-                  panelProps={CHAIN_PANEL}
-                  addLabel="Add effect…"
-                  className="shrink-0"
-                  data-testid="input-chain"
-                />
+                <>
+                  <DeviceChainView
+                    strip={live.input}
+                    panelProps={CHAIN_PANEL}
+                    addLabel="Add effect…"
+                    className="shrink-0"
+                    data-testid="input-chain"
+                  />
+                  <Flow kind="audio" />
+                </>
               )}
+              {out('input')}
             </>
           )}
           {shown === 'master' && (
             <>
+              <InBlock sources={MASTER_SOURCES} onShow={show} />
+              <Flow kind="audio" />
               <div className="w-40 shrink-0 [&>*]:h-full">
                 <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
               </div>
+              <Flow kind="audio" />
               <div className="w-40 shrink-0 [&>*]:h-full">
                 <ReverbControls enabled={enabled} settings={settings} onChange={onChange} />
               </div>
+              <Flow kind="audio" />
               {live && (
-                <DeviceChainView
-                  strip={live.engine.master}
-                  pinned={MASTER_PINNED_INSERTS}
-                  panelProps={CHAIN_PANEL}
-                  addLabel="Add effect…"
-                  className="shrink-0"
-                  data-testid="master-chain"
-                />
+                <>
+                  <DeviceChainView
+                    strip={live.engine.master}
+                    pinned={MASTER_PINNED_INSERTS}
+                    panelProps={CHAIN_PANEL}
+                    addLabel="Add effect…"
+                    className="shrink-0"
+                    data-testid="master-chain"
+                  />
+                  <Flow kind="audio" />
+                </>
               )}
+              {out('master')}
             </>
           )}
           {shown === 'plugins' && plugins && <PluginsPanel {...plugins} />}
-        </div>
-        <div className="w-[280px] shrink-0 overflow-x-auto border-l border-al-border [&>*]:h-full">
-          <DeviceFrame title="Keyboard" data-testid="device-keyboard">
-            <PlayToolsBar {...play} />
-            <Keyboard
-              enabled={enabled}
-              onNoteOn={onNoteOn}
-              onNoteOff={onNoteOff}
-              compact
-              lock={play.scaleOn ? play.scale : null}
-              latched={play.latched}
-            />
-          </DeviceFrame>
-        </div>
-        <div className="w-60 shrink-0 [&>*]:h-full">
-          <DeviceFrame title="MIDI" data-testid="device-midi">
-            <MidiControls
-              enabled={enabled}
-              surface={surface}
-              onNoteOn={onMidiNoteOn}
-              onNoteOff={onMidiNoteOff}
-            >
-              <MidiMapPanel enabled={enabled} surface={surface} />
-            </MidiControls>
-          </DeviceFrame>
         </div>
       </div>
     </section>

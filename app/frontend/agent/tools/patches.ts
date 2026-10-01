@@ -83,7 +83,7 @@ export const patchTools: AgentTool[] = [
     name: 'list_patches',
     title: 'List presets and chains',
     description:
-      'The instrument presets (an instrument with its settings and effects, loaded onto the Instrument channel) and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, and the devices it is built from.',
+      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, and the devices it is built from.',
     area: 'patches',
     input: object({
       type: choice('Only presets, or only chains.', ['preset', 'chain']),
@@ -133,7 +133,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_preset',
     title: 'Load a preset',
     description:
-      'Loads an instrument preset: its instrument with its settings goes under the keys and its effects replace the Instrument channel\'s. A click on a row of the Presets list. The device strip switches to the Instrument channel to show it.',
+      'Loads an instrument preset: its instrument with its settings goes under the keys and its effects replace the ones on the Keys channel ("instrument"). A click on a row of the Presets list. The device strip switches to that channel to show it.',
     area: 'patches',
     input: object({ patchId: PATCH_ID }, ['patchId']),
     needsAudio: true,
@@ -189,7 +189,7 @@ export const patchTools: AgentTool[] = [
     name: 'audition_patch',
     title: 'Preview a preset or chain',
     description:
-      'Plays eight seconds of a preset or a chain beside the session without loading anything: its Play button. A chain is heard on the sound the Sound channel shows, else on a dry electric piano. stop_audition stops it.',
+      'Plays eight seconds of a preset or a chain beside the session without loading anything: its Play button. A chain is heard on the sound the Strokes channel ("sound") shows, else on a dry electric piano. stop_audition stops it.',
     area: 'patches',
     input: object({ patchId: PATCH_ID }, ['patchId']),
     needsAudio: true,
@@ -206,7 +206,7 @@ export const patchTools: AgentTool[] = [
     name: 'save_preset',
     title: 'Save an instrument preset',
     description:
-      'Keeps an instrument preset in the Presets list under "Made". Either describe it (instrument with params, then effects), or leave instrument out to capture what is on the Instrument channel right now, knobs as they stand. Give id to replace a made preset.',
+      'Keeps an instrument preset in the Presets list under "Made". Either describe it (instrument with params, then effects), or leave instrument out to capture what is on the Keys channel ("instrument") right now, knobs as they stand. Give id to replace a made preset.',
     area: 'patches',
     input: object(
       {
