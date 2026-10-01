@@ -88,6 +88,30 @@ describe('strokes in the document', () => {
     })
   })
 
+  it('takes other operations into the step a commit makes, and reads a sound\u2019s mixer level', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.soundLevel(7)).toBeNull()
+    arrangement.commit([stroke()], 'Paint')
+    const level = arrangement.soundLevel(7)!
+    expect(level).toBeGreaterThan(0)
+
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12 })], 'Record take', [
+      { type: 'strip.set', owner: 'brush-7', param: 'level', value: level / 2 },
+    ])
+    expect(arrangement.strokes).toHaveLength(2)
+    expect(arrangement.soundLevel(7)).toBe(level / 2)
+    // One step back takes both away.
+    arrangement.undo()
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.soundLevel(7)).toBe(level)
+
+    // With no stroke changed, the other operations are still a step.
+    arrangement.commit(arrangement.strokes, 'Fade', [
+      { type: 'strip.set', owner: 'brush-7', param: 'level', value: 0.25 },
+    ])
+    expect(arrangement.soundLevel(7)).toBe(0.25)
+  })
+
   it('reads every stroke back exactly as it was written, through a save', () => {
     const arrangement = new Arrangement()
     const strokes = [

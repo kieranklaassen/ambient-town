@@ -7,7 +7,7 @@ outside, such as Codex.
 
 <!-- summary:start -->
 
-75 things a person can do: 70 an agent can do too, through 72 tools, and 5 only a person can.
+81 things a person can do: 76 an agent can do too, through 76 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -244,6 +244,12 @@ A new control needs its tool and its row:
 | Turn the live input on and off | Device strip, Input | `set_live_input`, `get_live_input` | The first time, the browser asks the person for the microphone. |
 | Monitor, level and pan of the input | Device strip, Input | `set_control` |  |
 | Measure round-trip latency | Device strip, Input, Measure | `measure_latency` |  |
+| Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
+| Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
+| Record the live input onto the field, in time with the loop | Header transport, record; R | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. |
+| Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
+| Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
+| Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
 | Connect a MIDI device and choose its port | Device strip, MIDI | Person only | The browser asks the person for MIDI access, and the controller is in their hands. |
 | Map a controller to a control: learn, unmap, clear all | MIDI, Map | `get_midi_map`, `map_midi_control`, `unmap_midi_control` | The agent can also bind a message outright, without learn. |
 | Export a WAV file | Header, Export | `export_wav` | The file lands in the person's downloads. |
@@ -370,6 +376,10 @@ A new control needs its tool and its row:
 | --- | --- | --- |
 | `set_live_input` | Live input on or off | needs audio |
 | `get_live_input` | Read the live input | reads only |
+| `set_input_source` | Choose the input device and how takes are recorded |  |
+| `set_recording` | Record the live input | needs audio |
+| `save_take` | Save a take as a WAV file |  |
+| `delete_take` | Delete a take | cannot be undone |
 | `measure_latency` | Measure round-trip latency | needs audio |
 | `get_midi_map` | Read the MIDI map | reads only |
 | `map_midi_control` | Map a MIDI control |  |

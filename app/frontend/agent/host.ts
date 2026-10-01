@@ -11,6 +11,7 @@ import type { ControlSurface, LoadedSample, PlanarAudio, SoundKind } from '@kier
 
 import type { ChordSetup } from '@/audio/chords'
 import type { ChainPatch, FactoryRenderContext, PresetPatch } from '@/audio/factory'
+import type { InputMode } from '@/audio/input-format'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
@@ -21,6 +22,8 @@ import type { Arrangement } from '@/pages/live/arrangement'
 import type { SaveState } from '@/pages/live/arrangement-storage'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
 import type { ExportNote } from '@/pages/live/export-file'
+import type { LayerFadeDb } from '@/pages/live/layer-fade'
+import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
 import type { PaintTool } from '@/pages/live/paint-tools'
 import type { BrowserView } from '@/pages/live/sample-browser'
@@ -29,9 +32,11 @@ import type { Scheme } from '@/pages/live/scheme-switch'
 import type { SampleInfo } from '@/pages/live/timeline'
 import type { TransportState } from '@/pages/live/transport'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
+import type { InputDevice } from '@/pages/live/use-live-input'
+import type { RecordingState } from '@/pages/live/use-live-recording'
 
 /** Where a sound in the browser comes from. */
-export type SoundSource = 'factory' | 'made' | 'library' | 'local'
+export type SoundSource = 'factory' | 'made' | 'library' | 'local' | 'take'
 
 /** One row of the browser's sample lists, whichever tab it is under. */
 export interface SoundEntry extends SampleItem {
@@ -90,7 +95,27 @@ export interface AgentPageState {
     busy: boolean
     error: string | null
     deviceLabel: string | null
+    /** The device asked for; null takes whatever the browser offers first. */
+    deviceId: string | null
+    /** The inputs the browser lists; their names are blank until the microphone has been allowed. */
+    devices: readonly InputDevice[]
+    /** Which of the device's channels are used, and where they sit. */
+    mode: InputMode
+    /** How many channels the open device hands over; null while it is off. */
+    channelCount: number | null
+    /** Takes are recorded after the input's effects and level. */
+    recordWet: boolean
+    /** How many dB the earlier layers of a recording drop each time the loop lays down a new one. */
+    layerFadeDb: LayerFadeDb
+    /** How far a take is moved earlier to sit where it was played. */
+    takeLatency: TakeLatency
   }
+  /** Recording the live input onto the field: where it stands, and what last went wrong. */
+  recording: { state: RecordingState; error: string | null }
+  /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
+  takesInUse: ReadonlySet<number>
+  /** False when this browser keeps takes only until the page closes. */
+  takesPersistent: boolean
   latency: ContextLatency | null
   measurement: RoundTripMeasurement | null
   measureError: string | null
@@ -194,5 +219,18 @@ export interface AgentHost {
   enableLiveInput(): Promise<void>
   disableLiveInput(): void
   measureLatency(): Promise<void>
+  /** Opens this device instead (null: the browser's first); the choice is kept for the next visit. */
+  setInputDevice(deviceId: string | null): void
+  setInputMode(mode: InputMode): void
+  setRecordWet(wet: boolean): void
+  setLayerFade(db: LayerFadeDb): void
+  /** The record button: opens the input if it is off, runs the loop, records from the playhead. */
+  startRecording(): Promise<void>
+  /** Ends the take where the playhead is; the loop plays on. */
+  stopRecording(): Promise<void>
+  /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */
+  deleteTake(sampleId: number): void
+  /** Hands a take to the person's browser as a WAV file; false when its audio is gone. */
+  saveTake(sampleId: number): Promise<boolean>
   exportWav(): Promise<void>
 }

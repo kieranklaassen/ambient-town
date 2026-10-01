@@ -1,0 +1,312 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+
+import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
+
+import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
+import type { LoopRecorder, RecordedLayer, RecordingProgress } from '@/audio/loop-recorder'
+import { compactTake, type TakeSummary } from '@/audio/take-store'
+import { nextTakeSampleId, takeName, takeUrl } from '@/audio/takes'
+import type { Arrangement } from './arrangement'
+import { layerFadeOps } from './layer-fade'
+import { TAKE_ROWS, takeRow } from './take-rows'
+import { LOOP_LENGTH_SEC, createSampleRegion } from './timeline-model'
+import type { TransportState } from './transport'
+
+/**
+ * Where a recording stands: `arming` while the input is opened and the
+ * recorder made, `finishing` while the last of a take arrives.
+ */
+export type RecordingState = 'idle' | 'arming' | 'recording' | 'finishing'
+
+/** A take as the field draws it before it is a stroke: still growing, or about to land. */
+export interface RecordingStroke {
+  /** Which pass of the loop it belongs to; one stroke per pass. */
+  pass: number
+  sampleId: number
+  name: string
+  colour: number
+  row: number
+  rows: number
+  startSec: number
+  durationSec: number
+  peaks: WaveformPeaks | null
+  /** Recorded and on its way onto the field; false while it is still being played. */
+  landing: boolean
+}
+
+/** A layer shorter than this is a slip of the record button, not a take. */
+export const MIN_TAKE_SEC = 0.05
+/** A layer that never gets louder than this (−60 dB) had nothing played into it. */
+export const SILENT_TAKE_PEAK = 0.001
+
+/** The loudest sample of a take, either side. */
+export function takePeak(audio: PlanarAudio): number {
+  let peak = 0
+  for (const channel of audio.channels) {
+    for (let index = 0; index < channel.length; index += 1) {
+      const value = Math.abs(channel[index]!)
+      if (value > peak) peak = value
+    }
+  }
+  return peak
+}
+
+/** Whether a recorded layer is kept: long enough to be meant, and with something in it. */
+export function worthKeeping(durationSec: number, audio: PlanarAudio): boolean {
+  return durationSec >= MIN_TAKE_SEC && takePeak(audio) >= SILENT_TAKE_PEAK
+}
+
+interface UseLiveRecordingOptions {
+  engineRef: RefObject<LiveEngine | null>
+  arrangement: Arrangement
+  /** Makes sure there is a live input to record; false when there is none to be had. */
+  ensureInput: () => Promise<boolean>
+  /** How far takes are moved earlier, read when a recording starts. */
+  latencySec: () => number
+  /** How many dB the layers already laid down by a recording drop when its next one lands; 0 leaves them. */
+  layerFadeDb: () => number
+  transportRef: RefObject<TransportState>
+  changeTransport: (next: TransportState) => void
+  /** How many rows the paint field shows. */
+  fieldRows: () => number
+  /** Every take id in use, and a promise that the stored ones are among them. */
+  takeIds: RefObject<Set<number>>
+  takesReady: () => Promise<void>
+  colourSample: (sampleId: number) => number
+  ensureSound: (sampleId: number, name: string, url: string) => void
+  /** A take has been recorded and decoded: list it, keep it, show its waveform. */
+  onTake: (summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) => void
+}
+
+/**
+ * Recording the live input onto the field. Record starts the loop if it is
+ * not running; what is played is drawn where the playhead is and lands as a
+ * stroke of its own sound, a take. Each time the loop comes round the take is
+ * laid down and the next one starts on the rows below, played over the last:
+ * a looper, painted. With a layer fade set, each layer that lands turns down
+ * the ones the same recording laid down before it, as a tape loop wears.
+ */
+export function useLiveRecording(options: UseLiveRecordingOptions) {
+  const optionsRef = useRef(options)
+  optionsRef.current = options
+  const [state, setState] = useState<RecordingState>('idle')
+  const stateRef = useRef(state)
+  const [strokes, setStrokes] = useState<readonly RecordingStroke[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const looperRef = useRef<LoopRecorder | null>(null)
+  // The take each pass is recorded into, from its first sound to its landing.
+  const passesRef = useRef(new Map<number, RecordingStroke>())
+  // The takes this recording has laid down so far: the layers a fade lowers.
+  const layersRef = useRef(new Set<number>())
+
+  const move = useCallback((next: RecordingState) => {
+    stateRef.current = next
+    setState(next)
+  }, [])
+
+  const show = useCallback(() => {
+    setStrokes([...passesRef.current.values()])
+  }, [])
+
+  /** Gives a pass its take: the next number, a colour, and the first free rows for the rest of the loop. */
+  const begin = useCallback((pass: number, startSec: number): RecordingStroke => {
+    const { arrangement, takeIds, colourSample, fieldRows } = optionsRef.current
+    const sampleId = nextTakeSampleId(takeIds.current)
+    takeIds.current.add(sampleId)
+    // Layers on their way to the field hold their rows too.
+    const taken = [...arrangement.strokes, ...passesRef.current.values()]
+    const stroke: RecordingStroke = {
+      pass,
+      sampleId,
+      name: takeName(sampleId),
+      colour: colourSample(sampleId),
+      row: takeRow(taken, startSec, LOOP_LENGTH_SEC - startSec, fieldRows()),
+      rows: TAKE_ROWS,
+      startSec,
+      durationSec: 0,
+      peaks: null,
+      landing: false,
+    }
+    passesRef.current.set(pass, stroke)
+    return stroke
+  }, [])
+
+  const onProgress = useCallback(
+    (progress: RecordingProgress | null) => {
+      if (!progress) {
+        // The recording is over: what is left is landing, or was dropped.
+        for (const [pass, stroke] of passesRef.current) {
+          if (!stroke.landing) passesRef.current.delete(pass)
+        }
+        show()
+        return
+      }
+      const known = passesRef.current.get(progress.pass)
+      const stroke = known && !known.landing ? known : begin(progress.pass, progress.startSec)
+      passesRef.current.set(progress.pass, {
+        ...stroke,
+        startSec: progress.startSec,
+        durationSec: progress.durationSec,
+        peaks: progress.peaks,
+      })
+      show()
+    },
+    [begin, show],
+  )
+
+  /** Makes a recorded layer a sound and lays its stroke on the field, behind its stand-in when it has one. */
+  const land = useCallback(
+    async ({ layer, audio, bridge }: RecordedLayer) => {
+      const { engineRef, arrangement, ensureSound, onTake } = optionsRef.current
+      const engine = engineRef.current
+      const known = passesRef.current.get(layer.pass)
+      const stroke = known && !known.landing ? known : begin(layer.pass, layer.startSec)
+      const drop = () => {
+        bridge?.stop()
+        if (passesRef.current.get(layer.pass)?.sampleId === stroke.sampleId) {
+          passesRef.current.delete(layer.pass)
+        }
+        // Its number goes back, so the takes that are kept count up without gaps.
+        optionsRef.current.takeIds.current.delete(stroke.sampleId)
+        show()
+      }
+      if (!engine || !worthKeeping(layer.durationSec, audio)) {
+        drop()
+        return
+      }
+      const { sampleId, name } = stroke
+      passesRef.current.set(layer.pass, {
+        ...stroke,
+        startSec: layer.startSec,
+        durationSec: layer.durationSec,
+        landing: true,
+      })
+      show()
+      try {
+        const loaded = await engine.adoptSample(sampleId, audio)
+        const kept = compactTake(audio)
+        onTake(
+          {
+            id: sampleId,
+            name,
+            durationSec: loaded.durationSec,
+            channelCount: kept.channels.length,
+            sampleRate: kept.sampleRate,
+            createdAt: Date.now(),
+          },
+          kept,
+          loaded,
+        )
+        ensureSound(sampleId, name, takeUrl(sampleId))
+        if (bridge) {
+          // A stroke laid down after its start has passed is silent until the
+          // loop next brings it round: the stand-in plays this repetition,
+          // through the take's own track.
+          await engine.whenRendered()
+          await engine.standInFor(sampleId, bridge, layer.durationSec)
+        }
+        const region = createSampleRegion({
+          sampleId,
+          name,
+          url: takeUrl(sampleId),
+          startSec: layer.startSec,
+          durationSec: Math.min(layer.durationSec, LOOP_LENGTH_SEC - layer.startSec),
+          sourceDurationSec: loaded.durationSec,
+          row: stroke.row,
+          rows: stroke.rows,
+          fixedLength: true,
+        })
+        // One step: the new layer on the field, and the ones under it a little further off.
+        const fade = layerFadeOps(arrangement, layersRef.current, optionsRef.current.layerFadeDb())
+        arrangement.commit([...arrangement.strokes, region], 'Record take', fade)
+        layersRef.current.add(sampleId)
+        if (bridge) {
+          await engine.whenRendered()
+          engine.takeLaid(sampleId)
+        }
+      } catch (failure) {
+        bridge?.stop()
+        setError(failure instanceof Error ? failure.message : String(failure))
+      } finally {
+        if (passesRef.current.get(layer.pass)?.sampleId === sampleId) {
+          passesRef.current.delete(layer.pass)
+        }
+        show()
+      }
+    },
+    [begin, show],
+  )
+
+  // The recorder is made once and keeps the handlers it was given, so they
+  // reach the current ones through refs.
+  const handlersRef = useRef({ onProgress, land })
+  handlersRef.current = { onProgress, land }
+
+  const start = useCallback(async () => {
+    const { engineRef, ensureInput, takesReady, transportRef, changeTransport } = optionsRef.current
+    if (stateRef.current !== 'idle') return
+    if (!engineRef.current) {
+      setError('Audio has not started yet.')
+      return
+    }
+    move('arming')
+    setError(null)
+    try {
+      if (!(await ensureInput())) {
+        setError('The live input could not be opened. The Input tab says why.')
+        move('idle')
+        return
+      }
+      await takesReady()
+      const engine = engineRef.current
+      if (!engine) {
+        move('idle')
+        return
+      }
+      const looper = await engine.loopRecorder({
+        latencySec: () => optionsRef.current.latencySec(),
+        onLayer: (layer) => void handlersRef.current.land(layer),
+        onProgress: (progress) => handlersRef.current.onProgress(progress),
+        onEnd: (failure) => {
+          if (failure) setError(failure.message)
+          stateRef.current = 'idle'
+          setState('idle')
+        },
+      })
+      looperRef.current = looper
+      layersRef.current = new Set()
+      // Record runs the loop: from where it is paused, or from the top.
+      if (transportRef.current !== 'playing') changeTransport('playing')
+      if (!looper.start()) throw new Error('Recording could not start: the loop is not running.')
+      move('recording')
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+      move('idle')
+    }
+  }, [move])
+
+  /** Ends the take here. The loop plays on, with the take in it. */
+  const stop = useCallback(async () => {
+    if (stateRef.current !== 'recording') return
+    move('finishing')
+    await looperRef.current?.stop()
+  }, [move])
+
+  const toggle = useCallback(() => {
+    if (stateRef.current === 'recording') void stop()
+    else void start()
+  }, [start, stop])
+
+  // The recorder goes down with the engine; nothing here outlives the page.
+  useEffect(
+    () => () => {
+      looperRef.current = null
+      passesRef.current.clear()
+    },
+    [],
+  )
+
+  return { state, strokes, error, toggle, start, stop, clearError: () => setError(null) }
+}
+
+export type LiveRecording = ReturnType<typeof useLiveRecording>

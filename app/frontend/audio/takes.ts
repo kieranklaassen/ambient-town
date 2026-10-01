@@ -7,10 +7,11 @@
 /**
  * Sample ids at and above this are takes: the base plus the take's number,
  * which counts up from one and is never used twice. Server samples count up
- * from one, local files count down from minus one and factory sounds start
- * at a billion, so the four never meet.
+ * from one, local files count down from minus one, factory sounds start at a
+ * thousand million and made sounds at two (ending where takes begin, see
+ * made-sounds.ts), so the five never meet.
  */
-export const TAKE_SAMPLE_ID_BASE = 2_000_000_000
+export const TAKE_SAMPLE_ID_BASE = 3_000_000_000
 
 /** A take's url: nothing is fetched, the audio is read from the take store. */
 export const TAKE_URL_SCHEME = 'take:'

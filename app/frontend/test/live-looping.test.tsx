@@ -1,0 +1,571 @@
+// @vitest-environment jsdom
+//
+// Recording the live input as the page sees it: the input panel's device,
+// channel and recording choices, the record button, the Takes list, and the
+// hook that turns recorded layers into strokes.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { Operation } from '@kieranklaassen/live-mix'
+
+import { brushTrackName } from '@/audio/arrangement-score'
+import type { LiveEngine } from '@/audio/live-engine'
+import type { LoopRecordingHandlers } from '@/audio/live-engine'
+import type { RecordedLayer, TakeBridge } from '@/audio/loop-recorder'
+import { takeSampleId, takeUrl } from '@/audio/takes'
+import type { Arrangement } from '@/pages/live/arrangement'
+import LiveInputControls, {
+  INPUT_MODE_LABELS,
+  METER_FLOOR_DB,
+  meterPosition,
+  type LiveInputSource,
+  type LiveInputState,
+} from '@/pages/live/live-input-controls'
+import SampleBrowser from '@/pages/live/sample-browser'
+import { TAKE_ROWS } from '@/pages/live/take-rows'
+import type { SampleRegion } from '@/pages/live/timeline-model'
+import Transport, { RECORD_TITLES, type TransportState } from '@/pages/live/transport'
+import { inputDevices } from '@/pages/live/use-live-input'
+import {
+  MIN_TAKE_SEC,
+  SILENT_TAKE_PEAK,
+  takePeak,
+  useLiveRecording,
+  worthKeeping,
+} from '@/pages/live/use-live-recording'
+
+vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('@/audio/take-recorder-processor?worker&url', () => ({ default: '/take-recorder-processor.js' }))
+vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
+vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
+
+afterEach(cleanup)
+
+const RATE = 48000
+
+describe('the input panel: device, channels and how takes are recorded', () => {
+  const on: LiveInputState = {
+    enabled: true,
+    busy: false,
+    error: null,
+    monitor: true,
+    level: 1,
+    pan: 0,
+    deviceLabel: 'Scarlett 2i2',
+    trackLatencySec: 0.004,
+  }
+
+  function renderPanel(source: Partial<LiveInputSource> = {}, input: Partial<LiveInputState> = {}) {
+    const handlers = {
+      onDeviceChange: vi.fn(),
+      onModeChange: vi.fn(),
+      onRecordWetChange: vi.fn(),
+      onLayerFadeChange: vi.fn(),
+    }
+    render(
+      <LiveInputControls
+        enabled
+        input={{ ...on, ...input }}
+        latency={null}
+        measurement={null}
+        measuring={false}
+        measureError={null}
+        onInputEnabledChange={vi.fn()}
+        onMonitorChange={vi.fn()}
+        onLevelChange={vi.fn()}
+        onPanChange={vi.fn()}
+        onMeasure={vi.fn()}
+        source={{
+          devices: [
+            { id: 'built-in', label: 'MacBook microphone' },
+            { id: 'scarlett', label: 'Scarlett 2i2' },
+          ],
+          deviceId: 'scarlett',
+          mode: 'stereo',
+          channelCount: 2,
+          recordWet: true,
+          layerFadeDb: 0,
+          compensation: { sec: 0.0184, source: 'measured' },
+          readLevel: () => 0,
+          ...handlers,
+          ...source,
+        }}
+      />,
+    )
+    return handlers
+  }
+
+  it('lists the devices with the one in use picked, and hands a choice on', () => {
+    const { onDeviceChange } = renderPanel()
+    const select = screen.getByTestId('live-input-device-select') as HTMLSelectElement
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      'Default input',
+      'MacBook microphone',
+      'Scarlett 2i2',
+    ])
+    expect(select.value).toBe('scarlett')
+    fireEvent.change(select, { target: { value: 'built-in' } })
+    expect(onDeviceChange).toHaveBeenLastCalledWith('built-in')
+    fireEvent.change(select, { target: { value: '' } })
+    expect(onDeviceChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('keeps a line for the device in use when the browser does not list it', () => {
+    renderPanel({ devices: [], deviceId: 'gone' })
+    const select = screen.getByTestId('live-input-device-select') as HTMLSelectElement
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      'Default input',
+      'Scarlett 2i2',
+    ])
+    expect(select.value).toBe('gone')
+  })
+
+  it('offers stereo, mono and each input on its own', () => {
+    const { onModeChange } = renderPanel({ mode: 'left' })
+    for (const mode of ['stereo', 'mono', 'left', 'right'] as const) {
+      const cell = screen.getByTestId(`live-input-mode-${mode}`)
+      expect(cell.textContent).toBe(INPUT_MODE_LABELS[mode].label)
+      expect(cell.getAttribute('aria-checked')).toBe(String(mode === 'left'))
+    }
+    fireEvent.click(screen.getByTestId('live-input-mode-mono'))
+    expect(onModeChange).toHaveBeenCalledWith('mono')
+  })
+
+  it('says whether takes carry the effects, and flips it', () => {
+    const { onRecordWetChange } = renderPanel({ recordWet: false })
+    const toggle = screen.getByTestId('live-input-record-wet')
+    expect(toggle.textContent).toBe('Rec: dry')
+    fireEvent.click(toggle)
+    expect(onRecordWetChange).toHaveBeenCalledWith(true)
+  })
+
+  it('sets how far the layers of a recording sink back each pass', () => {
+    const { onLayerFadeChange } = renderPanel({ layerFadeDb: 3 })
+    expect(screen.getByTestId('live-input-layer-fade-0').textContent).toBe('Keep')
+    expect(screen.getByTestId('live-input-layer-fade-3').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('live-input-layer-fade-0').getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(screen.getByTestId('live-input-layer-fade-6'))
+    expect(onLayerFadeChange).toHaveBeenCalledWith(6)
+  })
+
+  it('reads out how far takes are moved earlier, and whether that was measured', () => {
+    renderPanel()
+    const takes = screen.getByTestId('latency-takes')
+    expect(Number(takes.getAttribute('data-seconds'))).toBeCloseTo(0.0184, 9)
+    expect(takes.getAttribute('data-source')).toBe('measured')
+    expect(takes.textContent).toContain('18.4')
+  })
+
+  it('shows the meter on a decibel scale', () => {
+    expect(meterPosition(0)).toBe(0)
+    expect(meterPosition(1)).toBe(1)
+    expect(meterPosition(2)).toBe(1)
+    expect(meterPosition(10 ** (METER_FLOOR_DB / 20))).toBeCloseTo(0, 9)
+    expect(meterPosition(10 ** (METER_FLOOR_DB / 40))).toBeCloseTo(0.5, 9)
+    renderPanel()
+    expect(screen.getByTestId('live-input-meter').getAttribute('role')).toBe('meter')
+  })
+})
+
+describe('inputDevices', () => {
+  const device = (kind: MediaDeviceKind, deviceId: string, label: string) =>
+    ({ kind, deviceId, label }) as MediaDeviceInfo
+
+  it('keeps the audio inputs and numbers the ones the browser will not name yet', () => {
+    expect(
+      inputDevices([
+        device('audiooutput', 'out', 'Speakers'),
+        device('audioinput', 'a', 'Scarlett 2i2'),
+        device('videoinput', 'cam', 'Camera'),
+        device('audioinput', 'b', ''),
+        device('audioinput', '', ''),
+      ]),
+    ).toEqual([
+      { id: 'a', label: 'Scarlett 2i2' },
+      { id: 'b', label: 'Input 2' },
+    ])
+  })
+})
+
+describe('the record button', () => {
+  function renderTransport(props: Partial<Parameters<typeof Transport>[0]> = {}) {
+    const onRecordToggle = vi.fn()
+    render(
+      <Transport
+        transport="stopped"
+        playheadSec={0}
+        loopEnabled
+        onTransportChange={vi.fn()}
+        onLoopEnabledChange={vi.fn()}
+        recording="idle"
+        recordEnabled
+        onRecordToggle={onRecordToggle}
+        {...props}
+      />,
+    )
+    return onRecordToggle
+  }
+
+  it('is there when the page records, and toggles the recording', () => {
+    const onRecordToggle = renderTransport()
+    const record = screen.getByTestId('transport-record') as HTMLButtonElement
+    expect(record.getAttribute('data-recording')).toBe('idle')
+    expect(record.getAttribute('aria-pressed')).toBe('false')
+    expect(record.title).toBe(RECORD_TITLES.idle)
+    fireEvent.click(record)
+    expect(onRecordToggle).toHaveBeenCalledTimes(1)
+  })
+
+  it('lights while a take is being recorded and waits while one starts or finishes', () => {
+    renderTransport({ recording: 'recording' })
+    const record = screen.getByTestId('transport-record') as HTMLButtonElement
+    expect(record.getAttribute('aria-pressed')).toBe('true')
+    expect(record.className).toContain('al-record--on')
+    expect(record.disabled).toBe(false)
+    cleanup()
+    for (const recording of ['arming', 'finishing'] as const) {
+      renderTransport({ recording })
+      expect((screen.getByTestId('transport-record') as HTMLButtonElement).disabled).toBe(true)
+      cleanup()
+    }
+  })
+
+  it('is locked before audio has started, and left out where nothing records', () => {
+    renderTransport({ recordEnabled: false })
+    expect((screen.getByTestId('transport-record') as HTMLButtonElement).disabled).toBe(true)
+    cleanup()
+    render(
+      <Transport
+        transport="stopped"
+        playheadSec={0}
+        loopEnabled
+        onTransportChange={vi.fn()}
+        onLoopEnabledChange={vi.fn()}
+      />,
+    )
+    expect(screen.queryByTestId('transport-record')).toBeNull()
+  })
+})
+
+describe('the Takes list', () => {
+  const base = {
+    samples: [],
+    localSamples: [],
+    localFolderName: null,
+    enabled: true,
+    playingSampleId: null,
+    onPlay: () => {},
+    onStop: () => {},
+    onLocalSamplesChange: () => {},
+    brushSampleId: null,
+    brushColours: new Map<number, number>(),
+    sampleInfo: new Map(),
+  }
+  const takes = [1, 2].map((number) => ({
+    id: takeSampleId(number),
+    name: `Take ${number}`,
+    url: takeUrl(takeSampleId(number)),
+    durationSec: 32,
+  }))
+
+  it('lists the takes under their own tab, each a brush', () => {
+    const onPickBrush = vi.fn()
+    render(<SampleBrowser {...base} takes={takes} onPickBrush={onPickBrush} />)
+    const tab = screen.getByTestId('browser-tab-takes')
+    expect(tab.textContent).toBe('Takes 2')
+    fireEvent.click(tab)
+    const rows = screen.getAllByTestId('sample-row')
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Take 1'),
+      expect.stringContaining('Take 2'),
+    ])
+    expect(rows[0].textContent).toContain('0:32')
+    fireEvent.click(rows[1])
+    expect(onPickBrush).toHaveBeenCalledWith(takes[1])
+    expect(screen.queryByTestId('sample-upload-form')).toBeNull()
+    expect(screen.queryByTestId('takes-not-kept')).toBeNull()
+  })
+
+  it('saves a take, and deletes one only once its strokes are off the field', () => {
+    const onDeleteTake = vi.fn()
+    const onSaveTake = vi.fn()
+    const onPickBrush = vi.fn()
+    render(
+      <SampleBrowser
+        {...base}
+        takes={takes}
+        takesInUse={new Set([takes[0].id])}
+        onDeleteTake={onDeleteTake}
+        onSaveTake={onSaveTake}
+        onPickBrush={onPickBrush}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('browser-tab-takes'))
+    const [first, second] = screen.getAllByTestId('sample-row')
+    expect((within(first).getByTestId('take-delete') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(second).getByTestId('take-delete'))
+    expect(onDeleteTake).toHaveBeenCalledWith(takes[1])
+    fireEvent.click(within(first).getByTestId('take-save'))
+    expect(onSaveTake).toHaveBeenCalledWith(takes[0])
+    // Neither picks the take as the brush.
+    expect(onPickBrush).not.toHaveBeenCalled()
+  })
+
+  it('says so when the browser will not keep takes, and has no tab where nothing records', () => {
+    const view = render(
+      <SampleBrowser {...base} takes={[]} takesPersistent={false} onPickBrush={() => {}} />,
+    )
+    expect(screen.getByTestId('browser-tab-takes').textContent).toBe('Takes')
+    fireEvent.click(screen.getByTestId('browser-tab-takes'))
+    expect(screen.getByTestId('takes-not-kept')).toBeTruthy()
+    view.unmount()
+    render(<SampleBrowser {...base} onPickBrush={() => {}} />)
+    expect(screen.queryByTestId('browser-tab-takes')).toBeNull()
+  })
+})
+
+describe('worthKeeping', () => {
+  const audio = (peak: number, frames = RATE) => {
+    const channel = new Float32Array(frames)
+    channel[frames >> 1] = -peak
+    return { sampleRate: RATE, channels: [new Float32Array(frames), channel] }
+  }
+
+  it('reads the loudest sample of either side', () => {
+    expect(takePeak(audio(0.25))).toBeCloseTo(0.25, 6)
+  })
+
+  it('drops a slip of the button and a take with nothing in it', () => {
+    expect(worthKeeping(1, audio(0.5))).toBe(true)
+    expect(worthKeeping(MIN_TAKE_SEC / 2, audio(0.5))).toBe(false)
+    expect(worthKeeping(1, audio(SILENT_TAKE_PEAK / 2))).toBe(false)
+    expect(worthKeeping(1, audio(0))).toBe(false)
+  })
+})
+
+describe('useLiveRecording', () => {
+  /** A stand-in for the engine and the arrangement: what the hook asks of each. */
+  function setup(options: { layerFadeDb?: number; input?: boolean; transport?: TransportState } = {}) {
+    const order: string[] = []
+    let handlers: LoopRecordingHandlers | null = null
+    const looper = {
+      start: vi.fn(() => true),
+      stop: vi.fn(async () => {
+        handlers?.onProgress?.(null)
+        handlers?.onEnd?.(null)
+      }),
+    }
+    const engine = {
+      loopRecorder: vi.fn(async (given: LoopRecordingHandlers) => {
+        handlers = given
+        return looper
+      }),
+      adoptSample: vi.fn(async (_id: number, audio: { sampleRate: number; channels: Float32Array[] }) => ({
+        durationSec: audio.channels[0].length / audio.sampleRate,
+        peaks: null,
+        buffer: {},
+      })),
+      whenRendered: vi.fn(async () => {}),
+      standInFor: vi.fn(async () => void order.push('stand-in')),
+      takeLaid: vi.fn(() => void order.push('laid')),
+    }
+    const levels = new Map<string, number>()
+    const arrangement = {
+      strokes: [] as readonly SampleRegion[],
+      soundLevel: (sampleId: number) =>
+        arrangement.strokes.some((stroke) => stroke.sampleId === sampleId)
+          ? (levels.get(brushTrackName(sampleId)) ?? 1)
+          : null,
+      commit: vi.fn((next: readonly SampleRegion[], label: string, also: readonly Operation[] = []) => {
+        arrangement.strokes = next
+        for (const op of also) if (op.type === 'strip.set') levels.set(op.owner, op.value)
+        order.push(`commit:${label}`)
+      }),
+    }
+    const transportRef = { current: options.transport ?? ('stopped' as TransportState) }
+    const changeTransport = vi.fn((next: TransportState) => {
+      transportRef.current = next
+    })
+    const takeIds = { current: new Set<number>() }
+    const onTake = vi.fn()
+    const ensureSound = vi.fn()
+    const ensureInput = vi.fn(async () => options.input ?? true)
+    const fade = { db: options.layerFadeDb ?? 0 }
+    const hook = renderHook(() =>
+      useLiveRecording({
+        engineRef: { current: engine as unknown as LiveEngine },
+        arrangement: arrangement as unknown as Arrangement,
+        ensureInput,
+        latencySec: () => 0.02,
+        layerFadeDb: () => fade.db,
+        transportRef,
+        changeTransport,
+        fieldRows: () => 12,
+        takeIds,
+        takesReady: async () => {},
+        colourSample: () => 1,
+        ensureSound,
+        onTake,
+      }),
+    )
+    const layer = (pass: number, startSec: number, durationSec: number, peak = 0.5, bridge: TakeBridge | null = null) => {
+      const channel = new Float32Array(Math.round(durationSec * RATE)).fill(peak)
+      const recorded: RecordedLayer = {
+        layer: { pass, fromFrame: 0, toFrame: channel.length, startSec, durationSec, wrapped: true },
+        audio: { sampleRate: RATE, channels: [channel] },
+        bridge,
+        last: false,
+      }
+      return recorded
+    }
+    const land = async (recorded: RecordedLayer) => {
+      await act(async () => {
+        handlers!.onLayer(recorded)
+        for (let turn = 0; turn < 12; turn += 1) await Promise.resolve()
+      })
+    }
+    return { hook, engine, looper, arrangement, changeTransport, ensureInput, ensureSound, onTake, takeIds, order, layer, land, fade }
+  }
+
+  it('opens the input, runs the loop and records; stopping leaves the loop playing', async () => {
+    const { hook, looper, changeTransport, ensureInput } = setup()
+    await act(() => hook.result.current.start())
+    expect(ensureInput).toHaveBeenCalledTimes(1)
+    expect(changeTransport).toHaveBeenCalledWith('playing')
+    expect(looper.start).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.state).toBe('recording')
+    await act(() => hook.result.current.stop())
+    expect(looper.stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.state).toBe('idle')
+    expect(changeTransport).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a loop that is already running as it is', async () => {
+    const { hook, changeTransport } = setup({ transport: 'playing' })
+    await act(() => hook.result.current.start())
+    expect(changeTransport).not.toHaveBeenCalled()
+    expect(hook.result.current.state).toBe('recording')
+  })
+
+  it('says why when there is no input to record', async () => {
+    const { hook, engine } = setup({ input: false })
+    await act(() => hook.result.current.start())
+    expect(hook.result.current.state).toBe('idle')
+    expect(hook.result.current.error).toMatch(/input could not be opened/)
+    expect(engine.loopRecorder).not.toHaveBeenCalled()
+  })
+
+  it('lays a recorded layer on the field as a stroke of its own sound', async () => {
+    const { hook, arrangement, ensureSound, onTake, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    await land(layer(0, 4, 28))
+    const id = takeSampleId(1)
+    expect(ensureSound).toHaveBeenCalledWith(id, 'Take 1', takeUrl(id))
+    expect(onTake.mock.calls[0][0]).toMatchObject({ id, name: 'Take 1', durationSec: 28, channelCount: 1 })
+    expect(arrangement.commit).toHaveBeenCalledTimes(1)
+    expect(arrangement.commit.mock.calls[0][1]).toBe('Record take')
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.strokes[0]).toMatchObject({
+      sampleId: id,
+      name: 'Take 1',
+      url: takeUrl(id),
+      startSec: 4,
+      durationSec: 28,
+      row: 0,
+      rows: TAKE_ROWS,
+      fixedLength: true,
+      automation: [],
+    })
+    expect(hook.result.current.strokes).toEqual([])
+  })
+
+  it('puts each pass on rows of its own, as a take of its own', async () => {
+    const { hook, arrangement, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    await land(layer(0, 0, 32))
+    await land(layer(1, 0, 32))
+    expect(arrangement.strokes.map((stroke) => [stroke.name, stroke.row])).toEqual([
+      ['Take 1', 0],
+      ['Take 2', TAKE_ROWS],
+    ])
+  })
+
+  it('lets the earlier layers of a recording sink back as each new one lands', async () => {
+    const { hook, arrangement, layer, land, fade } = setup({ layerFadeDb: 3 })
+    await act(() => hook.result.current.start())
+    await land(layer(0, 0, 32))
+    await land(layer(1, 0, 32))
+    await land(layer(2, 0, 32))
+    const levels = () =>
+      arrangement.strokes.map((stroke) => 20 * Math.log10(arrangement.soundLevel(stroke.sampleId)!))
+    expect(levels()[0]).toBeCloseTo(-6, 9)
+    expect(levels()[1]).toBeCloseTo(-3, 9)
+    expect(levels()[2]).toBeCloseTo(0, 9)
+    // The fade and the new layer are one step.
+    expect(arrangement.commit).toHaveBeenCalledTimes(3)
+    expect(arrangement.commit.mock.calls[2][2]).toHaveLength(2)
+    // The strokes themselves are left as they were played.
+    expect(arrangement.strokes.every((stroke) => stroke.automation.length === 0)).toBe(true)
+    // The fade is read as each layer lands, so it can be changed mid-recording.
+    fade.db = 6
+    await land(layer(3, 0, 32))
+    expect(levels()[0]).toBeCloseTo(-12, 9)
+    expect(levels()[2]).toBeCloseTo(-6, 9)
+
+    // A new recording leaves what earlier ones laid down where it is.
+    await act(() => hook.result.current.stop())
+    await act(() => hook.result.current.start())
+    const before = levels()
+    await land(layer(0, 0, 32))
+    await land(layer(1, 0, 32))
+    expect(levels().slice(0, 4)).toEqual(before)
+    expect(levels()[4]).toBeCloseTo(-6, 9)
+    expect(levels()[5]).toBeCloseTo(0, 9)
+  })
+
+  it('moves no fader with the fade off', async () => {
+    const { hook, arrangement, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    await land(layer(0, 0, 32))
+    await land(layer(1, 0, 32))
+    expect(arrangement.commit.mock.calls.map((call) => call[2])).toEqual([[], []])
+  })
+
+  it('drops a layer with nothing in it and gives its number back', async () => {
+    const { hook, arrangement, engine, takeIds, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    const stop = vi.fn()
+    await land(layer(0, 0, 32, 0, { stop } as unknown as TakeBridge))
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(engine.adoptSample).not.toHaveBeenCalled()
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(takeIds.current.size).toBe(0)
+    await land(layer(1, 0, 32))
+    expect(arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Take 1'])
+  })
+
+  it('hands a layer that is already playing to its stand-in before the stroke goes down', async () => {
+    const { hook, engine, order, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    const bridge = { stop: vi.fn() } as unknown as TakeBridge
+    await land(layer(0, 0, 32, 0.5, bridge))
+    expect(engine.standInFor).toHaveBeenCalledWith(takeSampleId(1), bridge, 32)
+    expect(order).toEqual(['stand-in', 'commit:Record take', 'laid'])
+    expect(engine.takeLaid).toHaveBeenCalledWith(takeSampleId(1))
+  })
+
+  it('stops the stand-in and says what went wrong when a take cannot be made', async () => {
+    const { hook, engine, arrangement, layer, land } = setup()
+    await act(() => hook.result.current.start())
+    engine.adoptSample.mockRejectedValueOnce(new Error('Out of memory'))
+    const stop = vi.fn()
+    await land(layer(0, 0, 32, 0.5, { stop } as unknown as TakeBridge))
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(hook.result.current.error).toBe('Out of memory')
+  })
+})

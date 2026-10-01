@@ -48,6 +48,8 @@ export function memoryStorage(): StorageLike & { data: Map<string, string> } {
 export interface TestHostOptions {
   /** Uploaded library samples: with any, the host says it has a server. */
   library?: SampleItem[]
+  /** Takes already recorded and kept. */
+  takes?: (SampleItem & { durationSec: number })[]
   server?: boolean
   engine?: LiveEngine | null
   storage?: StorageLike | null
@@ -68,6 +70,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const log: string[] = []
   let engine = options.engine ?? null
   const library = options.library ?? []
+  const takes = options.takes ?? []
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
   let picked: number | null = null
 
@@ -83,6 +86,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     })),
     ...made.snapshot.sounds.map((sound) => ({ ...madeSampleItem(sound), source: 'made' as const })),
     ...library.map((sample) => ({ ...sample, source: 'library' as const })),
+    ...takes.map((take) => ({ ...take, source: 'take' as const })),
   ]
 
   const page: AgentPageState = {
@@ -124,7 +128,31 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return page.chordHold ?? picked ?? Math.max(0, page.chordStep)
     },
     chordDrift: false,
-    input: { enabled: false, busy: false, error: null, deviceLabel: null },
+    input: {
+      enabled: false,
+      busy: false,
+      error: null,
+      deviceLabel: null,
+      deviceId: null,
+      devices: [],
+      mode: 'stereo',
+      channelCount: null,
+      recordWet: true,
+      layerFadeDb: 0,
+      takeLatency: { sec: 0.05, source: 'estimated' },
+    },
+    recording: { state: 'idle', error: null },
+    // A take on the field, or that a made sound is made from, is in use, as on the page.
+    get takesInUse() {
+      const isTake = (sampleId: number | null) => takes.some((take) => take.id === sampleId)
+      return new Set([
+        ...arrangement.snapshot.sounds
+          .filter((sound) => sound.strokes > 0 && isTake(sound.sampleId))
+          .map((sound) => sound.sampleId),
+        ...made.snapshot.sounds.flatMap((sound) => (isTake(sound.source) ? [sound.source!] : [])),
+      ])
+    },
+    takesPersistent: true,
     latency: null,
     measurement: null,
     measureError: null,
@@ -290,6 +318,41 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     enableLiveInput: async () => void log.push('input on'),
     disableLiveInput: () => void log.push('input off'),
     measureLatency: async () => void log.push('measure'),
+    setInputDevice: (deviceId) => {
+      page.input = { ...page.input, deviceId }
+    },
+    setInputMode: (mode) => {
+      page.input = { ...page.input, mode }
+    },
+    setRecordWet: (recordWet) => {
+      page.input = { ...page.input, recordWet }
+    },
+    setLayerFade: (layerFadeDb) => {
+      page.input = { ...page.input, layerFadeDb }
+    },
+    // The record button without a microphone behind it: it runs the loop and
+    // records when the input is on, and says why not when it is off.
+    startRecording: async () => {
+      log.push('record')
+      if (!page.input.enabled) {
+        page.recording = { state: 'idle', error: 'The live input could not be opened. The Input tab says why.' }
+        return
+      }
+      page.transport = 'playing'
+      page.recording = { state: 'recording', error: null }
+    },
+    stopRecording: async () => {
+      log.push('stop recording')
+      page.recording = { state: 'idle', error: null }
+    },
+    deleteTake: (sampleId) => {
+      const at = takes.findIndex((take) => take.id === sampleId)
+      if (at >= 0 && !page.takesInUse.has(sampleId)) takes.splice(at, 1)
+    },
+    saveTake: async (sampleId) => {
+      log.push(`save take ${sampleId}`)
+      return takes.some((take) => take.id === sampleId)
+    },
     exportWav: async () => void log.push('export'),
     attach(next) {
       engine = next

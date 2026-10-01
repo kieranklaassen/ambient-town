@@ -40,7 +40,11 @@ The wiring is `app/frontend/pages/live/use-chords.ts`, the panel `chords-panel.t
 
 ### Export
 
-**Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: one pass of the timeline from its start through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`). The instrument is in the file for what plays it by itself: notes the latch holds sound from the start, the generated chords play from their first chord (or the one chord Hold keeps them on), and both are let go at the end of the pass, which is then one loop long (32 s) unless the strokes reach further. What is played by hand (keys, MIDI, the live input) is not in the file.
+**Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: one pass of the timeline from its start through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`). The instrument is in the file for what plays it by itself: notes the latch holds sound from the start, the generated chords play from their first chord (or the one chord Hold keeps them on), and both are let go at the end of the pass, which is then one loop long (32 s) unless the strokes reach further. What is played by hand (keys, MIDI, the live input) is not in the file; recorded takes are strokes, so they are.
+
+### Live input and looping
+
+The **Input** tab of the device strip picks the audio interface and its channels (stereo, mono, or one input alone), with a level meter and its own effect chain. **Record** (the red dot, or **R**) records what is played onto the field as a stroke, in time with the loop: each time the loop comes round the take is laid down and the next pass is played over it, on rows of its own. Takes are listed under **Takes** in the browser, are brushes like any other sound, and are in the export. **Layers** turns the looper into a tape loop: each new layer turns the earlier ones down a little. How takes are timed, stored and checked: `docs/live-looping.md`.
 
 ### Without the Rails server
 

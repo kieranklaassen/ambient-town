@@ -17,6 +17,7 @@ import {
   BRIDGE_FADE_IN_SEC,
   BRIDGE_LEAD_SEC,
   BRIDGE_MAX_SEC,
+  HANDOVER_LEAD_SEC,
   HANDOVER_TIME_CONSTANT_SEC,
   LoopRecorder,
   TakeBridge,
@@ -408,6 +409,8 @@ describe('LoopRecorder', () => {
 
 describe('TakeBridge', () => {
   const head = (frames: number) => ({ sampleRate: RATE, channels: [new Float32Array(frames).fill(0.5)] })
+  const layer = (ctx: MockAudioContext, seconds: number) =>
+    ctx.createBuffer(1, seconds * RATE, RATE) as unknown as AudioBuffer
 
   it('plays from its first frame when set ahead of time', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
@@ -422,12 +425,20 @@ describe('TakeBridge', () => {
     expect(gain.gain.events).toHaveLength(0)
   })
 
+  it('starts on a whole frame, so the rest of the layer can follow it to the sample', () => {
+    const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
+    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(ctx.createGain()), head(RATE), 5.40000791)
+    expect(bridge.startsAt * RATE).toBeCloseTo(Math.round(5.40000791 * RATE), 6)
+    expect(ctx.sources[0]!.startCalls.calls[0]![0]).toBe(bridge.startsAt)
+  })
+
   it('joins in step with a short fade when it is set late', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5.25 })
     const output = ctx.createGain()
     new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(RATE), 5)
     expect(ctx.sources[0]!.startCalls.calls[0]).toEqual([5.25, 0.25])
     const gain = ctx.gains[1]!
+    expect(gain.gain.value).toBe(0)
     expect(gain.gain.eventsFor('setValueAtTime')[0]?.args).toEqual([0, 5.25])
     expect(gain.gain.eventsFor('linearRampToValueAtTime')[0]?.args).toEqual([1, 5.25 + BRIDGE_FADE_IN_SEC])
   })
@@ -437,19 +448,76 @@ describe('TakeBridge', () => {
     const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(ctx.createGain()), head(RATE), 5)
     expect(ctx.sources).toHaveLength(0)
     expect(bridge.playingAt(9)).toBe(false)
-    bridge.handOver(9)
+    bridge.stop()
   })
 
-  it('hands over by falling away from a set moment, then stops', () => {
+  it('takes the rest of the layer on behind the head, both in step, crossfaded a little ahead', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(ctx.createGain()), head(4 * RATE), 5)
-    bridge.handOver(5.6)
-    const gain = ctx.gains[1]!
-    expect(gain.gain.lastEvent('setTargetAtTime')?.args).toEqual([0, 5.6, HANDOVER_TIME_CONSTANT_SEC])
-    expect(ctx.sources[0]!.stopCalls.calls[0]![0]).toBeCloseTo(5.6 + 12 * HANDOVER_TIME_CONSTANT_SEC, 9)
-    // Out of the graph once it has ended.
-    ctx.sources[0]!.finish()
-    expect(gain.isConnectedTo(ctx.gains[0]!)).toBe(false)
+    const clips = ctx.createGain()
+    const track = ctx.createGain()
+    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(clips), head(2 * RATE), 5)
+    ctx.currentTime = 5.3
+    bridge.continueWith(layer(ctx, 30), asAudioNode(track), 30)
+
+    const [first, rest] = ctx.sources
+    const at = 5.3 + HANDOVER_LEAD_SEC
+    // The rest starts where the head has got to, and runs to the layer's end.
+    expect(rest!.startCalls.calls[0]![0]).toBeCloseTo(at, 9)
+    expect(rest!.startCalls.calls[0]![1]).toBeCloseTo(at - 5, 9)
+    expect(rest!.startCalls.calls[0]![2]).toBeCloseTo(30 - (at - 5), 9)
+    expect(rest!.reaches(track)).toBe(true)
+    expect(rest!.reaches(clips)).toBe(false)
+    // One rises as the other falls, from the same moment at the same rate.
+    const headGain = ctx.gains[2]!
+    const restGain = ctx.gains[3]!
+    expect(headGain.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0)
+    expect(headGain.gain.lastEvent('setTargetAtTime')?.args[1]).toBeCloseTo(at, 9)
+    // Silent before it starts, so no frame of it can slip out at full level.
+    expect(restGain.gain.value).toBe(0)
+    expect(restGain.gain.eventsFor('setValueAtTime')).toHaveLength(0)
+    expect(restGain.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(1)
+    expect(restGain.gain.lastEvent('setTargetAtTime')?.args[1]).toBeCloseTo(at, 9)
+    expect(restGain.gain.lastEvent('setTargetAtTime')?.args[2]).toBe(HANDOVER_TIME_CONSTANT_SEC)
+    expect(first!.stopCalls.calls[0]![0]).toBeCloseTo(at + 12 * HANDOVER_TIME_CONSTANT_SEC, 9)
+    expect(bridge.endsAt).toBeCloseTo(35, 9)
+    expect(bridge.playingAt(20)).toBe(true)
   })
 
+  it('plays the layer from its top when the head has not begun', () => {
+    const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
+    const output = ctx.createGain()
+    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(2 * RATE), 5.2)
+    bridge.continueWith(layer(ctx, 10), asAudioNode(output), 10)
+    const [first, rest] = ctx.sources
+    expect(rest!.startCalls.calls[0]).toEqual([5.2, 0, 10])
+    // The head is stopped before it would have started.
+    expect(first!.stopCalls.calls[0]![0]).toBeLessThan(5.2)
+    expect(ctx.gains[2]!.gain.eventsFor('setTargetAtTime')).toHaveLength(0)
+  })
+
+  it('leaves a layer its head holds whole alone', () => {
+    const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
+    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(ctx.createGain()), head(2 * RATE), 5)
+    bridge.continueWith(layer(ctx, 2), asAudioNode(ctx.createGain()), 2)
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0]!.stopCalls.count).toBe(0)
+  })
+
+  it('stops both halves at once, without a click', () => {
+    const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
+    const output = ctx.createGain()
+    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(2 * RATE), 5)
+    ctx.currentTime = 5.3
+    bridge.continueWith(layer(ctx, 30), asAudioNode(output), 30)
+    ctx.currentTime = 9
+    bridge.stop()
+    for (const source of ctx.sources) {
+      expect(source.stopCalls.calls.at(-1)![0]).toBeCloseTo(9 + 12 * HANDOVER_TIME_CONSTANT_SEC, 9)
+    }
+    expect(ctx.gains[2]!.gain.lastEvent('setTargetAtTime')?.args.slice(0, 2)).toEqual([0, 9])
+    expect(bridge.playingAt(9)).toBe(false)
+    // Out of the graph once they have ended.
+    ctx.sources[1]!.finish()
+    expect(ctx.gains[2]!.isConnectedTo(output)).toBe(false)
+  })
 })

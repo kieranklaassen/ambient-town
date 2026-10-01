@@ -48,6 +48,7 @@ import {
   DEPTH_META,
   KEY_META,
   brushLaneId,
+  brushTrackName,
   brushTracksOf,
   createArrangementScore,
   sampleSourceId,
@@ -510,13 +511,21 @@ export class Arrangement {
     this.amend(soundOps(this.document.score, sound), 'Add sound')
   }
 
+  /** The mixer level of a sound's track (1 is unity), or null while the sound has no track. */
+  soundLevel(sampleId: number): number | null {
+    const id = brushTrackName(sampleId)
+    const track = this.document.score.tracks.find((candidate) => candidate.id === id)
+    return track ? track.strip.level : null
+  }
+
   /**
    * Makes the document hold exactly `next`. Outside a gesture this is one
    * undo step; inside one, every commit until `endGesture` is the same step.
    */
-  commit(next: readonly SampleRegion[], label: string): void {
+  commit(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
     this.prepare(next)
-    const ops = arrangementOps(this.document.score, next)
+    // `also` rides in the same step: what an edit changes besides the strokes.
+    const ops = [...arrangementOps(this.document.score, next), ...also]
     if (ops.length === 0) return
     const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
     if (this.gesture) {

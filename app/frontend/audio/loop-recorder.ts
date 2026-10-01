@@ -12,10 +12,13 @@
 //
 // A layer that starts at the top of the loop has to sound again the moment
 // the loop comes round, before its last notes have even reached the main
-// thread. So just before the pass ends, the head of the layer is scheduled as
-// a stand-in (a `TakeBridge`) at exactly the time its stroke would have
-// started. The stroke arrives a little later, joins in step but silent, and
-// `TakeBridge.handOver` crossfades from one to the other.
+// thread, and a stroke laid on the field after its start has passed stays
+// silent until the loop next brings it round. So just before the pass ends,
+// the head of the layer is scheduled as a stand-in (a `TakeBridge`) at exactly
+// the time its stroke would have started. When the whole layer has arrived,
+// `TakeBridge.continueWith` schedules the rest of it behind the head, and the
+// stand-in plays the layer's first repetition. The stroke plays every one
+// after that.
 //
 // Boundary rule (plan KTD-8 / R16): no Inertia, pages, or server state here.
 
@@ -36,13 +39,13 @@ import {
 export const BRIDGE_LEAD_SEC = 0.4
 /** A layer whose stroke comes round sooner than this after it was cut gets a stand-in. */
 export const BRIDGE_NEEDED_SEC = 1
-/** The most of a layer a stand-in plays: the stroke has this long to take over. */
+/** The most of a layer a stand-in's head holds: the rest has this long to arrive and take over. */
 export const BRIDGE_MAX_SEC = 8
 /** A stand-in that has to start late fades in over this, so it does not click. */
 export const BRIDGE_FADE_IN_SEC = 0.003
-/** The crossfade from a stand-in to its stroke: `setTargetAtTime`'s time constant. */
+/** The crossfade from a stand-in's head to the rest of its layer: `setTargetAtTime`'s time constant. */
 export const HANDOVER_TIME_CONSTANT_SEC = 0.004
-/** How far ahead of the audio clock a handover is set, so both ramps start together. */
+/** How far ahead of the audio clock that crossfade is set, so both sides are scheduled, not late. */
 export const HANDOVER_LEAD_SEC = 0.1
 /** Waveform detail of the stroke being recorded. */
 export const LIVE_PEAKS_PER_SEC = 50
@@ -60,31 +63,37 @@ export interface LoopTicker {
   onTick(listener: () => void): () => void
 }
 
+interface StandInSource {
+  source: AudioBufferSourceNode
+  gain: GainNode
+}
+
 /**
- * A layer's head, playing in place of the stroke that is not there yet. It
- * starts on the frame the stroke would have, so the two are the same signal
- * and a crossfade between them is inaudible.
+ * A layer playing in place of the stroke that cannot yet: first its head,
+ * from audio that was in hand before the loop came round, then the rest of
+ * it. It starts on the frame the stroke would have, so what is heard is the
+ * layer exactly where it was played.
  */
 export class TakeBridge {
-  /** Audio-clock time the head's first frame belongs at. */
+  /** Audio-clock time the layer's first frame belongs at, on a whole frame. */
   readonly startsAt: number
-  /** Audio-clock time the head runs out. */
-  readonly endsAt: number
   private readonly context: BaseAudioContext
-  private readonly source: AudioBufferSourceNode | null
-  private readonly gain: GainNode | null
+  private readonly head: StandInSource | null
+  private readonly headSec: number
+  private tail: StandInSource | null = null
+  private endsAtValue: number
 
   constructor(context: BaseAudioContext, output: AudioNode, head: PlanarAudio, startsAt: number) {
     this.context = context
-    this.startsAt = startsAt
+    // Both halves of the stand-in start on whole frames, so they stay in step to the sample.
+    this.startsAt = onFrame(startsAt, context.sampleRate)
     const frames = head.channels[0]?.length ?? 0
-    const durationSec = frames / head.sampleRate
-    this.endsAt = startsAt + durationSec
-    const when = Math.max(startsAt, context.currentTime)
-    const late = when - startsAt
-    if (frames === 0 || late >= durationSec) {
-      this.source = null
-      this.gain = null
+    this.headSec = frames / head.sampleRate
+    this.endsAtValue = this.startsAt + this.headSec
+    const when = Math.max(this.startsAt, context.currentTime)
+    const late = when - this.startsAt
+    if (frames === 0 || late >= this.headSec) {
+      this.head = null
       return
     }
     const buffer = context.createBuffer(head.channels.length, frames, head.sampleRate)
@@ -95,42 +104,91 @@ export class TakeBridge {
     source.connect(gain)
     gain.connect(output)
     if (late > 0) {
+      // Silent from the outset: an event at `when` alone can take hold a frame after the source does.
+      gain.gain.value = 0
       gain.gain.setValueAtTime(0, when)
       gain.gain.linearRampToValueAtTime(1, when + BRIDGE_FADE_IN_SEC)
     }
     source.onended = () => gain.disconnect()
     source.start(when, late)
-    this.source = source
-    this.gain = gain
+    this.head = { source, gain }
   }
 
-  /** True while the head has sound left at `at`. */
+  /** Audio-clock time the stand-in runs out. */
+  get endsAt(): number {
+    return this.endsAtValue
+  }
+
+  /** True while the stand-in has sound left at `at`. */
   playingAt(at: number): boolean {
-    return this.source !== null && at < this.endsAt
+    return (this.head !== null || this.tail !== null) && at < this.endsAtValue
   }
 
   /**
-   * Fade out from `at`, approaching silence with `timeConstant`. Whatever
-   * takes over approaches unity from silence at the same moment with the same
-   * constant, and the two always sum to one.
+   * Plays the rest of the layer behind the head: `buffer` is the whole layer,
+   * `durationSec` how much of it there is. The rest comes in a little ahead
+   * of now, already in step, and the head falls away under it at the same
+   * moment and rate, so the two always sum to the layer itself. A head that
+   * has not started is left out and the layer plays from its top. Nothing
+   * happens when the head already holds the whole layer.
    */
-  handOver(at: number, timeConstant: number = HANDOVER_TIME_CONSTANT_SEC): void {
-    if (!this.source || !this.gain) return
-    this.gain.gain.setTargetAtTime(0, at, timeConstant)
-    this.source.stop(at + timeConstant * 12)
+  continueWith(buffer: AudioBuffer, output: AudioNode, durationSec: number): void {
+    if (this.tail || durationSec <= this.headSec + 1 / this.context.sampleRate) return
+    const { context } = this
+    const at = onFrame(
+      Math.max(context.currentTime + HANDOVER_LEAD_SEC, this.startsAt),
+      context.sampleRate,
+    )
+    const into = at - this.startsAt
+    if (into >= durationSec) return
+    const source = context.createBufferSource()
+    const gain = context.createGain()
+    source.buffer = buffer
+    source.connect(gain)
+    gain.connect(output)
+    const head = this.head
+    if (head && into > 0 && at < this.startsAt + this.headSec) {
+      // Silent from the outset, not from an event at `at`: that can take hold
+      // a frame after the source starts, and one frame at full level is a click.
+      gain.gain.value = 0
+      gain.gain.setTargetAtTime(1, at, HANDOVER_TIME_CONSTANT_SEC)
+      this.fadeOut(head, at)
+    } else if (head) {
+      // Not begun, or already run out: the rest plays alone.
+      this.fadeOut(head, context.currentTime)
+    }
+    source.onended = () => gain.disconnect()
+    source.start(at, into, durationSec - into)
+    this.tail = { source, gain }
+    this.endsAtValue = this.startsAt + durationSec
   }
 
-  /** Stop now, without a click: nothing is taking over. */
+  /** Stop now, without a click: the stroke is gone, or the playhead has left. */
   stop(): void {
-    this.handOver(this.context.currentTime)
+    const now = this.context.currentTime
+    if (this.head) this.fadeOut(this.head, now)
+    if (this.tail) this.fadeOut(this.tail, now)
+    this.endsAtValue = Math.min(this.endsAtValue, now)
   }
+
+  /** Approaches silence from `at`, then stops the source. */
+  private fadeOut({ source, gain }: StandInSource, at: number): void {
+    gain.gain.cancelScheduledValues(at)
+    gain.gain.setTargetAtTime(0, at, HANDOVER_TIME_CONSTANT_SEC)
+    source.stop(at + HANDOVER_TIME_CONSTANT_SEC * 12)
+  }
+}
+
+/** The whole frame nearest `time` on the audio clock. */
+function onFrame(time: number, sampleRate: number): number {
+  return Math.round(time * sampleRate) / sampleRate
 }
 
 /** A finished layer: its audio, and where it goes. */
 export interface RecordedLayer {
   layer: TakeLayer
   audio: PlanarAudio
-  /** Playing this layer already, because its stroke would have been late; hand over once the stroke is in. */
+  /** Playing this layer's head already, because its stroke would be late; `continueWith` gives it the rest. */
   bridge: TakeBridge | null
   /** Nothing follows: the recording has ended. */
   last: boolean

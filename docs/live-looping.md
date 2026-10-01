@@ -1,0 +1,137 @@
+# Live input: recording and looping
+
+Play an instrument in through an audio interface, hear it through effects, and
+record it onto the paint field as strokes. Recording runs with the loop: every
+time the loop comes round, what was played is laid down as a stroke of its own
+and the next pass is played over it. The takes are sounds like any other, so
+they can be painted with, trimmed, reversed, faded and exported.
+
+## What is on the screen
+
+**Device strip → Input.** The panel's left column, top to bottom:
+
+| Row | What it does |
+|---|---|
+| Device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. |
+| Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
+| Meter, `Rec: with FX` / `Rec: dry` | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off. The toggle says whether takes carry the input's effect chain and level, or the input as it comes in. |
+| Layers `Keep` / `−1.5` / `−3` / `−6` | The tape loop: how many dB the earlier layers of a recording drop each time the loop lays down a new one. See below. |
+| Monitor | Hear the input through the mix. Recording works with it off. |
+
+The right column keeps level, pan and the latency readout, with one new line,
+**Takes**: how far a take is moved earlier to sit where it was played.
+
+**Transport.** The red dot, or **R**. Record opens the input if it is off (the
+strip switches to the Input tab so a refusal can be read there), starts the
+loop if it is not running, and records from where the playhead is. Press again
+to stop recording; the loop plays on with the take in it.
+
+**The field.** What is being recorded is drawn as a growing stroke at the
+playhead. When the loop comes round it lands: `Take 1` on the first free pair
+of rows, the next pass as `Take 2` on the rows below, and so on. Layers never
+share rows, because strokes that share rows crossfade where they overlap. A
+pass with nothing played into it (never above −60 dB) is not kept.
+
+**Browser → Takes.** Every take, as a brush. `↓` saves one as a WAV file, `×`
+deletes one once its strokes are off the field.
+
+## The tape loop
+
+With **Layers** set to anything but Keep, a recording that runs on round the
+loop behaves like a tape loop with its feedback turned down: each layer that
+lands turns down the layers the same recording laid down before it. What was
+played first is still there some passes later, further off each time; at −3 dB
+a layer is 12 dB down after four more passes, and gone (below −60 dB) after
+twenty.
+
+The fade is the take's own fader in the mixer, so it can be seen there and
+pushed back up, and it is one undo step together with the layer that caused
+it. Layers from an earlier recording are left alone. The setting is read as
+each layer lands, so it can be changed while recording.
+
+## How a take is placed
+
+`app/frontend/audio/`:
+
+- `input-format.ts`: the channel modes, as a small graph between the stream
+  and the input strip.
+- `take-recorder.ts` and `take-recorder-processor.ts`: a worklet that posts
+  what it hears in chunks, each with the render frame it starts on, so every
+  recorded sample has a place on the audio clock. It is a tap: after the
+  input's fader (`with FX`) or straight after the channel mode (`dry`).
+- `take-session.ts` (pure): a frame captured at clock time `c` belongs at the
+  timeline position the transport had at `c − latency`. A recording is cut
+  where a pass of the loop ends, to the frame.
+- `loop-recorder.ts`: follows the transport and hands over one layer per pass.
+- `takes.ts` and `take-store.ts`: a take's sample id (two billion and up), its
+  `take:<n>` url, and its audio in IndexedDB (`ambient-live-takes`). Takes are
+  kept in this browser only. If the browser refuses the store, the Takes tab
+  says they last until the page closes.
+
+`app/frontend/pages/live/`: `use-live-input.ts` (device, mode, latency),
+`use-live-recording.ts` (layers to strokes), `use-takes.ts` (the list),
+`take-rows.ts` (which rows), `layer-fade.ts` (the tape loop),
+`live-input-settings.ts` (what is remembered, under `ambient-live.input`).
+
+### Latency
+
+A take is moved earlier by the round trip, so it lines up with what was heard
+while it was played:
+
+- after **Measure** has heard a loopback on this device, by that measured
+  round trip (kept per device);
+- before that, by an estimate: `baseLatency + outputLatency` plus the input
+  latency Chrome reports for the track, or 10 ms where the browser says
+  nothing.
+
+The **Takes** line shows the figure and which of the two it is. For a tight
+overdub, measure once on the interface in use (see `live-input-latency.md`).
+
+### The first repeat
+
+A layer is finished at the instant the loop comes round, and its stroke cannot
+be on the field before then. The library's scheduler does not start a clip
+whose start has already passed until the next pass, so without help a layer
+would be silent the first time round. `TakeBridge` plays that one repetition
+instead: its head is scheduled 0.4 s before the loop comes round, from audio
+already in hand, on the frame the stroke would have started on; the rest of the
+layer joins behind it through the take's own track, crossfaded on a shared
+frame. The stroke is committed once its start has passed, so the scheduler
+does not play it twice, and takes over from the next pass. The same stand-in
+covers a recording stopped just before the loop comes round.
+
+## What was checked, and how
+
+Headless Chromium with a fake stereo microphone (440 Hz left at −6 dB, 660 Hz
+right at −12 dB), everything that reaches the speakers tapped by a worklet and
+compared with the stored takes:
+
+| Check | Result |
+|---|---|
+| Stereo / Mono / In 1 / In 2 | Left and right as described above, levels to four decimals. |
+| Meter with the monitor off | Reads the input. |
+| Take cut at the loop | Take 1 is exactly 32 s (1 411 200 frames at 44.1 kHz); take 2 follows it with no jump in phase. |
+| First repeat (stand-in, handover, stroke) | Identical to the take, sample for sample (residual at the −120 dB floor of the comparison), in 10 ms windows across the whole pass. |
+| Next pass, two layers | Identical to the sum of both takes, one loop later to the sample. |
+| Recording started mid-loop, second take over the first | Both where they were played, sample for sample. |
+| Stopped 0.2 s before the loop comes round | Plays from the top of the next pass, sample for sample. |
+| Layers at −6 dB, three passes | The earlier layer plays at −6.00 dB once the next has landed; the move takes about 35 ms and has no step in it. |
+| Export | The WAV holds the takes at the level they play at. |
+| Reload | Takes, strokes and levels come back and play. |
+
+Not checked, because a cloud machine has no interface and no ears: a real
+audio interface with a piano on it, the estimate against a measured round trip
+on real hardware, and how any of it sounds. Firefox and Safari were not run;
+Safari reports no output latency, so there the estimate is short and Measure
+matters more.
+
+## Limits
+
+- Takes live in this browser's storage, not on the server and not in the
+  saved arrangement file. Save the ones that matter as WAV.
+- The loop is 32 s; a recording follows it. There is no count-in and no
+  punch-in at a set bar.
+- The stand-in's first half second bypasses the take's own track. A new take
+  has no effects there yet, so nothing is lost.
+- Recording `with FX` records the input's effects; the master reverb is after
+  the tap and is not in the take.

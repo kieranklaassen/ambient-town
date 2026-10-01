@@ -51,7 +51,7 @@ import {
   createArrangementScore,
   soundOps,
 } from './arrangement-score'
-import { HANDOVER_LEAD_SEC, HANDOVER_TIME_CONSTANT_SEC, TakeBridge } from './loop-recorder'
+import { HANDOVER_LEAD_SEC, TakeBridge } from './loop-recorder'
 import { TAKE_RECORDER_PROCESSOR_NAME } from './take-recorder'
 import {
   MIDI_MAP_STORAGE_KEY,
@@ -75,6 +75,8 @@ import {
   liveInputConstraints,
   SINE_KEY_GAIN,
   SINE_TAIL_MS,
+  STROKE_LEAD_SEC,
+  STROKE_PASSED_SEC,
   SYNC_TIMEOUT_MS,
 } from './live-engine'
 
@@ -1174,47 +1176,92 @@ describe('LiveEngine recording the live input', () => {
     await live.close()
   })
 
-  it('holds the track of a take silent, then lets it in under its stand-in', async () => {
+  /** A take with its sound loaded and its track made, as the page has it when a layer lands. */
+  async function take(live: LiveEngine, sampleId: number, seconds: number) {
+    await live.adoptSample(sampleId, {
+      sampleRate: 48000,
+      channels: [new Float32Array(48000 * seconds)],
+    })
+    return addSound(live, sampleId)
+  }
+  const head = { sampleRate: 48000, channels: [new Float32Array(48000 * 2)] }
+
+  it('gives a stand-in the rest of its layer, through the track of the take', async () => {
+    vi.useFakeTimers()
     const { ctx, live } = await build()
-    expect(live.holdTake(77)).toBe(false)
-    const brush = await addSound(live, 77)
-    const gate = brush.track.strip.gate.gain as unknown as MockAudioNode & {
-      lastEvent(method: string): { args: unknown[] } | undefined
-    }
+    const brush = await take(live, 77, 30)
     ctx.currentTime = 4
-    expect(live.holdTake(77)).toBe(true)
-    expect(gate.lastEvent('setValueAtTime')?.args).toEqual([0, 4])
-
-    // A stand-in with sound left: both ramps are set for the same moment, a little ahead.
-    const head = { sampleRate: 48000, channels: [new Float32Array(48000 * 2)] }
     const bridge = new TakeBridge(asAudioContext(ctx), live.context.destination, head, 4)
-    const bridgeGain = ctx.gains[ctx.gains.length - 1]
     ctx.currentTime = 4.2
-    live.releaseTake(77, bridge)
-    const at = 4.2 + HANDOVER_LEAD_SEC
-    expect(gate.lastEvent('setTargetAtTime')?.args).toEqual([1, at, HANDOVER_TIME_CONSTANT_SEC])
-    expect(bridgeGain.gain.lastEvent('setTargetAtTime')?.args).toEqual([0, at, HANDOVER_TIME_CONSTANT_SEC])
+    const sources = ctx.sources.length
+    let ready = false
+    void live.standInFor(77, bridge, 30).then(() => {
+      ready = true
+    })
+    await vi.advanceTimersByTimeAsync(50)
+    const rest = ctx.sources[sources]
+    expect(rest.buffer).toBe(live.sample(77)?.buffer)
+    expect(rest.startCalls.calls[0]![0]).toBeCloseTo(4.2 + HANDOVER_LEAD_SEC, 9)
+    expect(rest.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
+    expect(bridge.endsAt).toBeCloseTo(34, 9)
+    // The start has long passed: the stroke can go on the field at once.
+    expect(ready).toBe(true)
   })
 
-  it('opens a held take at once when no stand-in is playing', async () => {
+  it('waits for the start of the stroke to pass before it is laid down', async () => {
+    vi.useFakeTimers()
     const { ctx, live } = await build()
-    const brush = await addSound(live, 78)
-    const gate = brush.track.strip.gate.gain
+    await take(live, 78, 30)
     ctx.currentTime = 6
-    live.holdTake(78)
-    live.releaseTake(78)
-    expect(gate.lastEvent('setTargetAtTime')?.args).toEqual([1, 6, HANDOVER_TIME_CONSTANT_SEC])
+    // Set for a moment from now: too soon for the scheduler, so the stand-in plays it.
+    const bridge = new TakeBridge(asAudioContext(ctx), live.context.destination, head, 6.1)
+    let ready = false
+    void live.standInFor(78, bridge, 30).then(() => {
+      ready = true
+    })
+    await vi.advanceTimersByTimeAsync(60)
+    expect(ready).toBe(false)
+    ctx.currentTime = 6.1 + STROKE_PASSED_SEC + 0.001
+    await vi.advanceTimersByTimeAsync(200)
+    expect(ready).toBe(true)
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
   })
 
-  it('leaves a muted take shut', async () => {
+  it('leaves a stroke whose start is well ahead to the scheduler', async () => {
     const { ctx, live } = await build()
-    const brush = await addSound(live, 79)
-    brush.track.strip.setMute(true)
-    const gate = brush.track.strip.gate.gain
+    await take(live, 79, 30)
     ctx.currentTime = 6
-    live.holdTake(79)
-    live.releaseTake(79)
-    expect(gate.lastEvent('setTargetAtTime')?.args[0]).toBe(0)
+    const bridge = new TakeBridge(asAudioContext(ctx), live.context.destination, head, 6 + STROKE_LEAD_SEC + 0.1)
+    const sources = ctx.sources.length
+    await live.standInFor(79, bridge, 30)
+    expect(ctx.sources).toHaveLength(sources)
+    expect(bridge.playingAt(ctx.currentTime)).toBe(false)
+    expect(ctx.sources[sources - 1].stopCalls.count).toBe(1)
+  })
+
+  it('stops a stand-in when its stroke is taken off the field again', async () => {
+    vi.useFakeTimers()
+    const { ctx, live } = await build()
+    const brush = await take(live, 80, 30)
+    const stroke = { ...clip('take-stroke', 80), durationSec: 30 }
+    ctx.currentTime = 4
+    const bridge = new TakeBridge(asAudioContext(ctx), live.context.destination, head, 4)
+    ctx.currentTime = 4.2
+    const waiting = live.standInFor(80, bridge, 30)
+    await vi.advanceTimersByTimeAsync(50)
+    await waiting
+    vi.useRealTimers()
+    // Edits before the stroke is on the field leave the stand-in playing.
+    await edit(live, { type: 'clip.add', track: 'brush-80', clip: stroke })
+    await edit(live, { type: 'clip.remove', track: 'brush-80', id: stroke.id })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+
+    await edit(live, { type: 'clip.add', track: 'brush-80', clip: stroke })
+    live.takeLaid(80)
+    await edit(live, { type: 'clip.remove', track: 'brush-80', id: stroke.id })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(false)
   })
 
   it('close takes the recorder down with the engine', async () => {

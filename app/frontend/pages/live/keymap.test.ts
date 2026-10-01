@@ -39,6 +39,18 @@ describe('resolveShortcutAction', () => {
     )
   })
 
+  it('maps a bare R to record, and leaves it alone with a modifier', () => {
+    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR' }))).toBe('transport.record')
+    expect(resolveShortcutAction(event({ key: 'R', code: 'KeyR' }))).toBe('transport.record')
+    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', metaKey: true }))).not.toBe(
+      'transport.record',
+    )
+    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', ctrlKey: true }))).not.toBe(
+      'transport.record',
+    )
+    expect(shouldPreventDefault('transport.record')).toBe(true)
+  })
+
   it('maps Home and period to transport.home', () => {
     expect(resolveShortcutAction(event({ key: 'Home', code: 'Home' }))).toBe('transport.home')
     expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).toBe('transport.home')

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
+import { takeSampleId, takeUrl } from '@/audio/takes'
 
 import {
   SAMPLE_DRAG_MIME,
@@ -46,6 +47,17 @@ describe('serializeSampleDrag / parseSampleDrag', () => {
     expect(isAllowedSampleUrl('blob:https://app.example/uuid-1')).toBe(true)
     expect(isAllowedSampleUrl('https://app.example/rails/blob', 'https://app.example')).toBe(true)
     expect(isAllowedSampleUrl('https://other.example/rails/blob', 'https://app.example')).toBe(false)
+  })
+
+  it('allows the url of a take, and nothing that only looks like one', () => {
+    const url = takeUrl(takeSampleId(1))
+    expect(isAllowedSampleUrl(url)).toBe(true)
+    const payload = { sampleId: takeSampleId(1), name: 'Take 1', url }
+    expect(parseSampleDrag(serializeSampleDrag(payload))).toEqual(payload)
+    expect(isAllowedSampleUrl('take:')).toBe(false)
+    expect(isAllowedSampleUrl('take:nope')).toBe(false)
+    expect(isAllowedSampleUrl('take:0')).toBe(false)
+    expect(isAllowedSampleUrl('take:-1')).toBe(false)
   })
 
   it('allows a factory sound the bank has, and no other factory url', () => {
