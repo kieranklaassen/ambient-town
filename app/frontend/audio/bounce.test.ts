@@ -995,6 +995,35 @@ describe('bounce with the instrument', () => {
     }
   })
 
+  it('does not rewire a render part-way through, however long it takes', async () => {
+    vi.useFakeTimers()
+    configureMocks({ advanceTimers: vi.advanceTimersByTimeAsync })
+    const { live } = await build()
+    await arrange(live)
+    registerPad(live)
+    try {
+      await live.setInstrument('pad')
+      const disconnects = (offlineCtx: MockOfflineAudioContext): number =>
+        offlineCtx.workletNodes.reduce((count, node) => count + node.disconnectCalls.count, 0)
+      let before = -1
+      let after = -1
+      render = (offlineCtx) => {
+        before = disconnects(offlineCtx)
+        // A render takes as long as it takes: longer than any tail a swap leaves ringing live.
+        vi.advanceTimersByTime(10_000)
+        after = disconnects(offlineCtx)
+        return blip(offlineCtx)
+      }
+      await bounce(live, { devices, createContext, hold, notes: drone })
+      expect(before).toBeGreaterThanOrEqual(0)
+      expect(after).toBe(before)
+    } finally {
+      configureMocks({})
+      vi.useRealTimers()
+      await live.close()
+    }
+  })
+
   it('leaves the instrument out of a render nothing plays it in', async () => {
     const { live } = await build()
     await arrange(live)
