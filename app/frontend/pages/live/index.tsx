@@ -32,6 +32,7 @@ import {
   BUILT_IN_INSTRUMENT,
   LIVE_INPUT_CONSTRAINTS,
   type LiveEngine,
+  type LiveEngineDeviceOptions,
   type LoadedSample,
 } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
@@ -76,6 +77,7 @@ import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { useClipTransport } from './use-clip-transport'
 import { useFactory } from './use-factory'
+import { usePluginHost } from './use-plugin-host'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useRenderCount } from './use-render-count'
 import { useWorkstationPanes } from './use-workstation-panes'
@@ -196,7 +198,12 @@ export default function Live({ samples }: LiveProps) {
     status: audioStatus,
     error: startError,
     retry: retryAudio,
-  } = useAudioStart({ engineRef, document: arrangement.document, onEngine: adoptAudio })
+  } = useAudioStart({
+    engineRef,
+    document: arrangement.document,
+    devices: pluginDevices,
+    onEngine: adoptAudio,
+  })
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
@@ -227,6 +234,8 @@ export default function Live({ samples }: LiveProps) {
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
+  // The desktop app's plug-in host; null in a browser tab.
+  const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
@@ -429,6 +438,16 @@ export default function Live({ samples }: LiveProps) {
   function changeScheme(next: Scheme) {
     setScheme(next)
     storeScheme(browserStorage(), next)
+  }
+
+  /**
+   * The plug-ins the host knows have to be in the registry before the
+   * arrangement is read, or the ones it uses would be taken for missing.
+   * This waits for the connection, not for a scan.
+   */
+  async function pluginDevices(): Promise<LiveEngineDeviceOptions> {
+    await pluginHost?.open()
+    return pluginHost ? { register: pluginHost.register } : {}
   }
 
   /** The engine has just been built: the page takes it up before `started` turns true. */
@@ -1200,6 +1219,15 @@ export default function Live({ samples }: LiveProps) {
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
           onInstrumentChange={(id) => void changeInstrument(id)}
+          plugins={
+            pluginHost && pluginState
+              ? {
+                  state: pluginState,
+                  onScan: (fresh) => void pluginHost.scan(fresh),
+                  onBufferChange: (buffer) => pluginHost.setBuffer(buffer),
+                }
+              : null
+          }
           sound={activeSound}
           channel={deviceChannel}
           onChannelChange={setDeviceChannel}

@@ -4,6 +4,7 @@ import type { ControlSurface } from '@kieranklaassen/live-mix'
 import { DeviceChainView, DeviceFrame } from '@kieranklaassen/live-mix/react'
 
 import type { ContextLatency } from '@/audio/latency'
+import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
@@ -13,6 +14,7 @@ import LiveInputControls, { type LiveInputState } from './live-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapPanel from './midi-map-panel'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
+import PluginsPanel from './plugins-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { useRenderCount } from './use-render-count'
 
@@ -37,7 +39,17 @@ export const DEVICE_CHANNELS = [
   { id: 'master', label: 'Master' },
 ] as const
 
+/** The desktop app's extra tab: what its plug-in host found. Not a channel, so it sits last. */
+export const PLUGINS_TAB = { id: 'plugins', label: 'Plug-ins' } as const
+
 export type DeviceChannel = (typeof DEVICE_CHANNELS)[number]['id']
+
+/** The plug-in host as the strip shows it; absent in a browser tab. */
+export interface PluginsProps {
+  state: PluginHostState
+  onScan: (fresh: boolean) => void
+  onBufferChange: (buffer: PluginBuffer) => void
+}
 
 /** The painted sound the Sound channel edits: the selected stroke's, else the brush's. */
 export interface ActiveSound {
@@ -80,6 +92,8 @@ interface DeviceStripProps {
    */
   channel?: DeviceChannel
   onChannelChange?: (channel: DeviceChannel) => void
+  /** The desktop app's plug-in host; with it the strip gains a Plug-ins tab. */
+  plugins?: PluginsProps | null
   /** The strip's height in cells of the shell's module, title row included. */
   rows: number
   className?: string
@@ -168,6 +182,7 @@ export default function DeviceStrip({
   onSoundNeeded,
   channel: shownChannel,
   onChannelChange,
+  plugins = null,
   rows,
   className = '',
   style,
@@ -178,6 +193,15 @@ export default function DeviceStrip({
   const setChannel = (next: DeviceChannel) => {
     setOwnChannel(next)
     onChannelChange?.(next)
+  }
+  // The Plug-ins tab is the strip's own: the page's channel stays the one a
+  // chain from the browser loads onto.
+  const [pluginsShown, setPluginsShown] = useState(false)
+  const shown = plugins && pluginsShown ? PLUGINS_TAB.id : channel
+  const tabs = plugins ? [...DEVICE_CHANNELS, PLUGINS_TAB] : DEVICE_CHANNELS
+  const show = (id: (typeof tabs)[number]['id']) => {
+    setPluginsShown(id === PLUGINS_TAB.id)
+    if (id !== PLUGINS_TAB.id) setChannel(id)
   }
 
   return (
@@ -196,16 +220,16 @@ export default function DeviceStrip({
           aria-orientation="vertical"
           className="flex w-20 shrink-0 flex-col overflow-y-auto border-r border-al-border"
         >
-          {DEVICE_CHANNELS.map(({ id, label }) => (
+          {tabs.map(({ id, label }) => (
             <button
               key={id}
               type="button"
               role="tab"
               id={`device-tab-${id}`}
-              aria-selected={channel === id}
+              aria-selected={shown === id}
               aria-controls="device-chain"
-              onClick={() => setChannel(id)}
-              className={`al-tab ${channel === id ? 'al-tab--on' : ''}`}
+              onClick={() => show(id)}
+              className={`al-tab ${shown === id ? 'al-tab--on' : ''}`}
               data-testid={`device-tab-${id}`}
             >
               {label}
@@ -215,13 +239,13 @@ export default function DeviceStrip({
         <div
           role="tabpanel"
           id="device-chain"
-          aria-labelledby={`device-tab-${channel}`}
+          aria-labelledby={`device-tab-${shown}`}
           className="flex min-w-0 flex-1 overflow-x-auto"
           style={{ '--lm-rack-rows': knobRows(rows) } as CSSProperties}
           data-testid="device-chain"
-          data-channel={channel}
+          data-channel={shown}
         >
-          {channel === 'instrument' && (
+          {shown === 'instrument' && (
             <>
               <ChordsPanel enabled={enabled} {...chords} />
               <InstrumentRack
@@ -230,10 +254,12 @@ export default function DeviceStrip({
                 loadingId={instrumentLoadingId}
                 error={instrumentError}
                 onInstrumentChange={onInstrumentChange}
+                // A scan changes what the registry offers; the list is read again.
+                pluginCount={plugins?.state.plugins.length ?? 0}
               />
             </>
           )}
-          {channel === 'sound' &&
+          {shown === 'sound' &&
             (live && sound ? (
               <SoundChain live={live} sound={sound} onSoundNeeded={onSoundNeeded} />
             ) : (
@@ -243,7 +269,7 @@ export default function DeviceStrip({
                   : 'Pick a sound to give it its own effects.'}
               </Hint>
             ))}
-          {channel === 'input' && (
+          {shown === 'input' && (
             <>
               <div className="w-80 shrink-0 [&>*]:h-full">
                 <LiveInputControls enabled={enabled} {...liveInput} />
@@ -259,7 +285,7 @@ export default function DeviceStrip({
               )}
             </>
           )}
-          {channel === 'master' && (
+          {shown === 'master' && (
             <>
               <div className="w-40 shrink-0 [&>*]:h-full">
                 <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
@@ -279,6 +305,7 @@ export default function DeviceStrip({
               )}
             </>
           )}
+          {shown === 'plugins' && plugins && <PluginsPanel {...plugins} />}
         </div>
         <div className="w-[280px] shrink-0 overflow-x-auto border-l border-al-border [&>*]:h-full">
           <DeviceFrame title="Keyboard" data-testid="device-keyboard">

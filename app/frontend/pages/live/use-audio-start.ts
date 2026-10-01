@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
 import type { ScoreDocument } from '@kieranklaassen/live-mix'
 
-import { LiveEngine } from '@/audio/live-engine'
+import { LiveEngine, type LiveEngineDeviceOptions } from '@/audio/live-engine'
 
 /**
  * Where the audio is on its way to sounding: `starting` while the engine is
@@ -42,6 +42,8 @@ interface UseAudioStartOptions {
   engineRef: RefObject<LiveEngine | null>
   /** The arrangement the engine follows from its first moment. */
   document: ScoreDocument
+  /** More devices for the engine, waited for before its context opens (the desktop app's plug-ins). */
+  devices?: () => Promise<LiveEngineDeviceOptions>
   /** Called once with the engine, before `started` turns true. */
   onEngine: (engine: LiveEngine) => void
 }
@@ -51,7 +53,7 @@ interface UseAudioStartOptions {
  * browser holds audio back the engine is built anyway, and the first press or
  * key anywhere on the page lets it sound.
  */
-export function useAudioStart({ engineRef, document, onEngine }: UseAudioStartOptions) {
+export function useAudioStart({ engineRef, document, devices, onEngine }: UseAudioStartOptions) {
   const [started, setStarted] = useState(false)
   const [contextState, setContextState] = useState<AudioContextState | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -62,6 +64,8 @@ export function useAudioStart({ engineRef, document, onEngine }: UseAudioStartOp
   const mountedRef = useRef(false)
   const onEngineRef = useRef(onEngine)
   onEngineRef.current = onEngine
+  const devicesRef = useRef(devices)
+  devicesRef.current = devices
 
   const start = useCallback(async () => {
     if (engineRef.current || startingRef.current) return
@@ -70,6 +74,7 @@ export function useAudioStart({ engineRef, document, onEngine }: UseAudioStartOp
     setWaited(false)
     let context: AudioContext | null = null
     try {
+      const extra = (await devicesRef.current?.()) ?? {}
       const opened = LiveEngine.openContext()
       context = opened
       contextRef.current = opened
@@ -77,7 +82,7 @@ export function useAudioStart({ engineRef, document, onEngine }: UseAudioStartOp
       opened.addEventListener('statechange', () => {
         if (contextRef.current === opened) setContextState(opened.state)
       })
-      const engine = await LiveEngine.start(document, opened)
+      const engine = await LiveEngine.start(document, extra, opened)
       if (!mountedRef.current) {
         // The page went away while the engine was being built.
         contextRef.current = null

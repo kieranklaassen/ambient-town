@@ -143,6 +143,14 @@
     min-block-size: 0;
     overflow: hidden;
   }
+
+  /* Lists that scroll inside a pane get a thin bar in the scheme's own
+     colours, not the system's light one. */
+  .workstation-region,
+  .workstation-region * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-al-hairline) transparent;
+  }
 }
 
 /*

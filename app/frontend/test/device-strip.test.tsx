@@ -13,9 +13,12 @@ import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
+import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { LiveMixProvider } from '@kieranklaassen/live-mix/react'
 import {
+  FAKE_REVERB,
+  FAKE_SYNTH,
   asAudioContext,
   createMockContext,
   type MockAudioContext,
@@ -28,11 +31,13 @@ import { soundOps } from '@/audio/arrangement-score'
 import { createLiveControlSurface } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
+import type { PluginHostState } from '@/audio/plugin-host'
 import DeviceStrip, {
   DEVICE_CHANNELS,
   knobRows,
   type ActiveSound,
   type LiveInputPanelProps,
+  type PluginsProps,
 } from '@/pages/live/device-strip'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
@@ -147,7 +152,10 @@ function Strip({
   enabled = live !== null,
   notes = [],
   clock = { now: 0, tick: () => {} },
+  plugins = null,
 }: {
+  /** The desktop app's plug-in host, as the page hands it over; null in a browser tab. */
+  plugins?: PluginsProps | null
   live?: LiveEngine | null
   instrumentId?: string
   loadingId?: string | null
@@ -258,6 +266,7 @@ function Strip({
         instrumentError={error}
         onInstrumentChange={onInstrumentChange}
         sound={sound}
+        plugins={plugins}
       />
     </LiveMixProvider>
   )
@@ -287,6 +296,178 @@ describe('instrumentChoices', () => {
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
     expect(choices.every((choice) => choice.description.length > 0)).toBe(true)
     expect(choices.map((choice) => choice.id)).not.toContain('tape-echo')
+  })
+})
+
+describe('instrumentChoices with plug-ins', () => {
+  const hosted: DeviceDescriptor = {
+    id: `native:${FAKE_SYNTH.id}`,
+    name: FAKE_SYNTH.name,
+    kind: 'native',
+    category: 'instrument',
+    description: 'AudioUnit plug-in by Fakes.',
+    version: 1,
+    params: {},
+    dynamicParams: true,
+    create: () => Promise.reject(new Error('not loaded in this test')),
+  }
+
+  it('lists a plug-in instrument among the others, by name', () => {
+    const choices = instrumentChoices([...STOCK_WASM_DEVICES, hosted])
+    const names = choices.slice(1).map((choice) => choice.name)
+    expect(names).toContain('Fake Synth')
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
+    expect(choices.find((choice) => choice.id === hosted.id)?.description).toBe(
+      'AudioUnit plug-in by Fakes.',
+    )
+  })
+
+  it('leaves out a plug-in that cannot be loaded here', () => {
+    const gone = { ...missingNativeDescriptor('native:VST3-Gone-1-2'), category: 'instrument' as const }
+    expect(instrumentChoices([hosted, gone]).map((choice) => choice.id)).toEqual([
+      BUILT_IN_INSTRUMENT,
+      hosted.id,
+    ])
+  })
+})
+
+const HOST_READY: PluginHostState = {
+  status: 'ready',
+  info: {
+    protocol: 1,
+    name: 'live-mix-plugin-host',
+    version: '0.1.0',
+    juce: '9.0.2',
+    formats: ['VST3', 'AudioUnit'],
+    platform: 'mac',
+  },
+  plugins: [FAKE_SYNTH, FAKE_REVERB],
+  failed: [],
+  scanning: null,
+  error: null,
+  buffer: 'auto',
+}
+
+function hostProps(state: Partial<PluginHostState> = {}) {
+  const onScan = vi.fn()
+  const onBufferChange = vi.fn()
+  const plugins: PluginsProps = { state: { ...HOST_READY, ...state }, onScan, onBufferChange }
+  return { plugins, onScan, onBufferChange }
+}
+
+describe('Plug-ins in the desktop app', () => {
+  it('has no Plug-ins tab in a browser tab', () => {
+    render(<Strip />)
+    expect(screen.queryByTestId('device-tab-plugins')).toBeNull()
+    expect(screen.getAllByRole('tab')).toHaveLength(DEVICE_CHANNELS.length)
+  })
+
+  it('adds a Plug-ins tab after the channels, listing what the host found', () => {
+    const { plugins } = hostProps()
+    render(<Strip plugins={plugins} />)
+    const tabs = screen.getAllByRole('tab').map((entry) => entry.textContent)
+    expect(tabs.at(-1)).toBe('Plug-ins')
+    expect(tabs).toHaveLength(DEVICE_CHANNELS.length + 1)
+    fireEvent.click(tab('plugins'))
+    expect(tab('plugins').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe(
+      'Ready · 1 effect, 1 instrument',
+    )
+    expect(screen.getByTestId('plugin-host-formats').textContent).toBe('VST3 and AudioUnit')
+    const rows = screen.getAllByTestId('plugin-row')
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'Fake SynthFakesInstrument · AU',
+      'Fake VerbFakesEffect · VST3',
+    ])
+    expect(rows[1].getAttribute('title')).toBe('/plugins/FakeVerb.vst3')
+    // The keyboard and MIDI stay, as on every tab.
+    expect(screen.getByTestId('device-keyboard')).toBeTruthy()
+  })
+
+  it('scans again, or from scratch, and takes the buffer choice', () => {
+    const { plugins, onScan, onBufferChange } = hostProps()
+    render(<Strip plugins={plugins} />)
+    fireEvent.click(tab('plugins'))
+    fireEvent.click(screen.getByTestId('plugin-host-scan'))
+    expect(onScan).toHaveBeenLastCalledWith(false)
+    fireEvent.click(screen.getByTestId('plugin-host-rescan'))
+    expect(onScan).toHaveBeenLastCalledWith(true)
+    const buffer = screen.getByTestId('plugin-host-buffer') as HTMLSelectElement
+    expect(buffer.value).toBe('auto')
+    expect(within(buffer).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Auto',
+      '256',
+      '512',
+      '1024',
+      '2048',
+    ])
+    fireEvent.change(buffer, { target: { value: '1024' } })
+    expect(onBufferChange).toHaveBeenCalledWith(1024)
+  })
+
+  it('shows a scan under way, the files that failed and a host that stopped', () => {
+    const scanning = hostProps({
+      status: 'scanning',
+      scanning: '/Library/Audio/Plug-Ins/VST3/ValhallaVintageVerb.vst3',
+      plugins: [],
+    })
+    const { rerender } = render(<Strip plugins={scanning.plugins} />)
+    fireEvent.click(tab('plugins'))
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe(
+      'Scanning ValhallaVintageVerb.vst3',
+    )
+    expect((screen.getByTestId('plugin-host-scan') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('plugin-list').textContent).toContain(
+      'Looking through the plug-in folders.',
+    )
+
+    rerender(<Strip plugins={hostProps({ failed: ['/plugins/Broken.vst3'] }).plugins} />)
+    expect(screen.getByTestId('plugin-host-failed').textContent).toContain('1 could not be loaded')
+    expect(screen.getByTestId('plugin-host-failed').textContent).toContain('Broken.vst3')
+
+    rerender(
+      <Strip
+        plugins={
+          hostProps({
+            status: 'lost',
+            error: 'The plug-in host stopped. Restart the app to use plug-ins again.',
+          }).plugins
+        }
+      />,
+    )
+    expect(screen.getByTestId('plugin-host-status').getAttribute('data-status')).toBe('lost')
+    expect(screen.getByRole('alert').textContent).toContain('Restart the app')
+    expect((screen.getByTestId('plugin-host-rescan') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says so when no plug-in was found', () => {
+    render(<Strip plugins={hostProps({ plugins: [] }).plugins} />)
+    fireEvent.click(tab('plugins'))
+    expect(screen.getByTestId('plugin-list').textContent).toContain('No plug-ins found')
+    expect(screen.getByTestId('plugin-host-status').textContent).toBe(
+      'Ready · 0 effects, 0 instruments',
+    )
+  })
+
+  it('offers a plug-in instrument in the list and a plug-in effect in every picker, once there is audio', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, `native:${FAKE_SYNTH.id}`, 'Fake Synth', 'instrument')
+    registerFake(live, ctx, `native:${FAKE_REVERB.id}`, 'Fake Verb', 'plugin')
+    render(<Strip live={live} plugins={hostProps().plugins} />)
+    const list = within(screen.getByTestId('instrument-list'))
+    expect(list.getAllByRole('option').map((option) => option.textContent)).toContain('Fake Synth')
+    const picker = screen.getByTestId('instrument-chain-add')
+    const group = within(picker).getByRole('group', { name: 'Plug-ins' })
+    expect(within(group).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Fake Verb',
+    ])
+    await act(async () => {
+      fireEvent.change(picker, { target: { value: `native:${FAKE_REVERB.id}` } })
+    })
+    await waitFor(() =>
+      expect(live.synth.strip.inserts.map((d) => d.id)).toEqual([`native:${FAKE_REVERB.id}`]),
+    )
+    expect(screen.getByRole('heading', { name: 'Fake Verb' })).toBeTruthy()
   })
 })
 

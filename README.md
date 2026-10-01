@@ -36,6 +36,16 @@ npm run standalone:preview   # serve it on localhost:4173
 
 The standalone build swaps Inertia for a stub and starts with an empty server library, so any static host can serve it. The browser opens on the factory sounds, which are rendered in the page; uploads and sign-out need the Rails app, and the Local tab still loads your own files. Hosted as a Claude artifact, where the page cannot start a download itself, Export goes through the host's save prompt and arrives as a zip holding the WAV.
 
+### Desktop app: VST3 and Audio Unit plug-ins
+
+```bash
+npm run desktop:install   # Electron, once
+npm run desktop:host      # the plug-in host, once per live-mix version (needs CMake and a C++ compiler)
+npm run desktop           # build the page and open it in its own window
+```
+
+A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Electron window on the standalone page, with live-mix's plug-in host (a JUCE program) running beside it. There the device strip has a **Plug-ins** tab, scanned plug-ins are offered under **Plug-ins** when adding an effect and in the instrument list, each has an **Edit** button for its own window, and Export renders through them. A plug-in on a sound or the master is saved with the arrangement, with its parameters; opened where the plug-in is missing, the arrangement keeps its place and settings and passes the sound through. [desktop/README.md](desktop/README.md) has the steps, the limits and what has and has not been checked on a Mac.
+
 ### Hosting
 
 Nothing is deployed yet. `.github/workflows/pages.yml` builds the standalone site on every pull request and, on main, publishes it to GitHub Pages once Pages is switched on for the repository (Settings → Pages → Source: GitHub Actions); until then it publishes nothing. Pages serves it from a subpath with no COOP/COEP headers, which the build is made for: its asset paths are relative and the engine never needs `SharedArrayBuffer`. The Rails app, which adds the login and the uploaded library, has no host: `config/deploy.yml` is still the Kamal scaffold `rails new` wrote, and the stock `Dockerfile` has no Node for the Vite build.
