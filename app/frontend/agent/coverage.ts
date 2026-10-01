@@ -48,8 +48,10 @@ export const COVERAGE: readonly CoverageGroup[] = [
   {
     title: 'Transport and history',
     rows: [
-      { action: 'Play, pause, stop', where: 'Header transport; Space, Shift+Space', tools: ['set_transport'] },
-      { action: 'Move the playhead', where: 'Timeline ruler; Home', tools: ['seek'] },
+      { action: 'Play, pause, stop', where: 'Header transport; Space, Shift+Space', tools: ['set_transport'], note: 'Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it.' },
+      { action: 'Put the playhead somewhere, and it stays there', where: 'Timeline ruler; the open field with the select tool; Home', tools: ['seek'] },
+      { action: 'Have the timeline follow the playhead, or stay put', where: 'Header transport, Follow; Mod+Shift+F', tools: ['set_timeline_view'], note: 'Scrolling by hand or editing while it plays makes following wait until the next play.' },
+      { action: 'Zoom the timeline in and out, and scroll along it', where: 'Header transport, zoom; + and -; Mod+wheel; wheel or trackpad', tools: ['set_timeline_view'], note: 'The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view.' },
       { action: 'Loop on or off', where: 'Header transport; L', tools: ['set_loop'] },
       { action: 'Undo and redo', where: 'Header; Mod+Z, Mod+Shift+Z', tools: ['undo', 'redo'], note: 'One history, shared with the person.' },
     ],

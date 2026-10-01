@@ -361,6 +361,20 @@
     color: var(--lm-bg);
   }
 
+  /* The pane the loop is seen through. Zoomed in it scrolls sideways, with a
+     wheel, a trackpad or by following the playhead; a bar under the field
+     would take a row from it, so the ruler's top edge shows the place instead. */
+  .al-timeline-view {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .al-timeline-view::-webkit-scrollbar {
+    display: none;
+  }
+
   /* The cell edits land on: a ring in the accent, under whatever else it shows. */
   .al-cell--target:not(.al-cell--on) {
     box-shadow: inset 0 0 0 1px var(--lm-accent);

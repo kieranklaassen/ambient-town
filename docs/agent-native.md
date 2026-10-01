@@ -7,7 +7,7 @@ outside, such as Codex.
 
 <!-- summary:start -->
 
-83 things a person can do: 78 an agent can do too, through 77 tools, and 5 only a person can.
+85 things a person can do: 80 an agent can do too, through 78 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -143,8 +143,10 @@ A new control needs its tool and its row:
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Play, pause, stop | Header transport; Space, Shift+Space | `set_transport` |  |
-| Move the playhead | Timeline ruler; Home | `seek` |  |
+| Play, pause, stop | Header transport; Space, Shift+Space | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
+| Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home | `seek` |  |
+| Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
+| Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; L | `set_loop` |  |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
 
@@ -279,6 +281,7 @@ A new control needs its tool and its row:
 | --- | --- | --- |
 | `set_transport` | Play, pause or stop | needs audio |
 | `seek` | Move the playhead | needs audio |
+| `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
 | `undo` | Undo |  |
 | `redo` | Redo |  |

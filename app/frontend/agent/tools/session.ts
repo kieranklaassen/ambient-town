@@ -48,9 +48,12 @@ export function describeState(host: AgentHost) {
     transport: {
       state: state.transport,
       positionSec: round(state.playheadSec, 2),
+      placedSec: round(state.startSec, 2),
       loop: loopEnabled,
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
+      follow: state.follow,
+      zoom: round(state.zoom, 2),
     },
     timeline: {
       strokes: strokes.length,

@@ -96,6 +96,31 @@ describe('resolveShortcutAction', () => {
     }
   })
 
+  it('maps Mod+Shift+F and Alt+Shift+F to view.follow, and leaves Mod+F the filter', () => {
+    expect(resolveShortcutAction(event({ key: 'F', code: 'KeyF', ctrlKey: true, shiftKey: true }))).toBe('view.follow')
+    expect(resolveShortcutAction(event({ key: 'F', code: 'KeyF', metaKey: true, shiftKey: true }))).toBe('view.follow')
+    expect(resolveShortcutAction(event({ key: 'Ï', code: 'KeyF', altKey: true, shiftKey: true }))).toBe('view.follow')
+    expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF', ctrlKey: true }))).toBe('browser.focusFilter')
+    // Bare and shifted F stay the synth's.
+    expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'F', code: 'KeyF', shiftKey: true }))).toBeNull()
+  })
+
+  it('zooms the timeline on + and -, shifted or not, and on the numpad', () => {
+    expect(resolveShortcutAction(event({ key: '=', code: 'Equal' }))).toBe('view.zoomIn')
+    expect(resolveShortcutAction(event({ key: '+', code: 'Equal', shiftKey: true }))).toBe('view.zoomIn')
+    expect(resolveShortcutAction(event({ key: '+', code: 'NumpadAdd' }))).toBe('view.zoomIn')
+    expect(resolveShortcutAction(event({ key: '-', code: 'Minus' }))).toBe('view.zoomOut')
+    expect(resolveShortcutAction(event({ key: '-', code: 'NumpadSubtract' }))).toBe('view.zoomOut')
+    // The browser's own page zoom is left alone.
+    expect(resolveShortcutAction(event({ key: '=', code: 'Equal', ctrlKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '-', code: 'Minus', metaKey: true }))).toBeNull()
+    // A + that sits on a bracket (as on a German keyboard) stays the chords'.
+    expect(resolveShortcutAction(event({ key: '+', code: 'BracketRight' }))).toBe('chord.nudgeUp')
+    expect(shouldPreventDefault('view.follow')).toBe(true)
+    expect(shouldPreventDefault('view.zoomIn')).toBe(false)
+  })
+
   it('maps Mod+F to browser.focusFilter on both Cmd and Ctrl', () => {
     expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF', metaKey: true }))).toBe(
       'browser.focusFilter',
