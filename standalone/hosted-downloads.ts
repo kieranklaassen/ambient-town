@@ -36,19 +36,25 @@ export function installHostedDownloads(): void {
     revokeObjectURL(url)
   }
 
-  let downloads: HostedDownloads | null = null
-  void host.use('downloads').then((resolved) => {
-    downloads = resolved
-  })
+  // Asking for the capability is asynchronous and can land after a first save,
+  // so a download click waits on the answer rather than reading it.
+  const asked = host.use('downloads').catch(() => null)
 
   const click = HTMLAnchorElement.prototype.click
   HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
     const blob = this.download ? blobs.get(this.href) : undefined
-    if (!downloads || !blob) {
+    if (!blob) {
       click.call(this)
       return
     }
-    void offer(downloads, this.download, blob)
+    const name = this.download
+    void asked.then((downloads) => {
+      if (!downloads) {
+        click.call(this)
+        return
+      }
+      return offer(downloads, name, blob)
+    })
   }
 }
 
