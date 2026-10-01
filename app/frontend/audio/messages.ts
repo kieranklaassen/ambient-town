@@ -19,8 +19,15 @@ export type InstrumentMessage =
   | { type: 'load-sample'; frames: number; channels: 1 | 2; pcm: Float32Array }
   | { type: 'play-sample' }
   | { type: 'stop-sample' }
+  // Answered with `synced` once everything sent before it has been handled.
+  | { type: 'sync'; id: number }
 
 export type ProcessorMessage = DeviceMessage | InstrumentMessage
+
+/** What the processor sends back. */
+export type InstrumentReply =
+  | { type: 'ready'; deviceId: string; maxBlockFrames: number }
+  | { type: 'synced'; id: number }
 
 // The flat C ABI exported by engine.wasm (see engine/src/api.cpp): the
 // live-mix device ABI plus the sample-audition extras.
