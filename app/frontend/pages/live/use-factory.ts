@@ -168,6 +168,7 @@ export function useFactory({
   function previewPreset(preset: FactoryPreset) {
     const engine = engineRef.current
     if (!engine) return
+    setError(null)
     // A granular synth or a sampler is heard on the brush, as it will play once loaded.
     const loaded =
       brushSampleId !== null && SAMPLE_DEVICE_IDS.has(preset.instrument.deviceId)
@@ -184,6 +185,7 @@ export function useFactory({
   function previewChain(chain: FactoryChain) {
     const engine = engineRef.current
     if (!engine) return
+    setError(null)
     // On the Sound channel the chain is heard on that sound; elsewhere on a dry electric piano.
     const loaded = channel === 'sound' && sound ? engine.sample(sound.sampleId) : undefined
     const input = loaded
