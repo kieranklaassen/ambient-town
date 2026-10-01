@@ -220,7 +220,14 @@ export class TakeBridge {
   private fadeOut({ source, gain }: StandInVoice, at: number): void {
     gain.gain.cancelScheduledValues(at)
     gain.gain.setTargetAtTime(0, at, HANDOVER_TIME_CONSTANT_SEC)
-    source.stop(at + HANDOVER_TIME_CONSTANT_SEC * 12)
+    try {
+      source.stop(at + HANDOVER_TIME_CONSTANT_SEC * 12)
+    } catch {
+      // A head is stopped twice when the stand-in is stopped after the
+      // handover. The standard lets the later call win; a source that
+      // refuses it is silent by then anyway, and what is left to stop after
+      // it must still be stopped.
+    }
   }
 }
 
@@ -329,6 +336,8 @@ interface Session {
   /** The pass a stand-in was last looked at for, so it is decided once per pass. */
   bridgedPass: number
   cutting: boolean
+  /** The playhead was moved or stopped while the recording was ending: its last layer gets no stand-in. */
+  left: boolean
 }
 
 export class LoopRecorder {
@@ -354,6 +363,13 @@ export class LoopRecorder {
         for (const bridge of this.bridges) bridge.stop()
         this.bridges.clear()
         if (this.stateValue === 'recording') void this.finish(false)
+        else if (this.session) {
+          // Already ending, with the transport meant to play on: it has not.
+          // The stand-in of the pass in hand is not among the ones above yet.
+          this.session.left = true
+          this.session.bridge?.stop()
+          this.session.bridge = null
+        }
       }),
     ]
   }
@@ -388,6 +404,7 @@ export class LoopRecorder {
       bridge: null,
       bridgedPass: -1,
       cutting: false,
+      left: false,
     }
     this.stateValue = 'recording'
     recorder.start()
@@ -550,7 +567,7 @@ export class LoopRecorder {
       const layers = takeLayers(session.cutFrame, to, this.sampleRate, clock, latencySec)
       layers.forEach((layer, index) => {
         const last = index === layers.length - 1
-        if (last && playingOn && !layer.wrapped && !session.bridge) {
+        if (last && playingOn && !session.left && !layer.wrapped && !session.bridge) {
           session.bridge = this.lastBridge(session, layer)
         }
         this.emit(session, layer, last)

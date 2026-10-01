@@ -997,13 +997,20 @@ export class LiveEngine {
   }
 
   /**
-   * The stroke a stand-in is playing for is on the field. From here on the
-   * stand-in follows it: moved down the field it moves back with it, and
-   * taken off again it stops.
+   * The stroke a stand-in is playing for has been written to the document.
+   * Once the graph has caught up with that, the stand-in follows the stroke:
+   * moved down the field it moves back with it, and taken off again (deleted,
+   * undone, muted) it stops, whatever other strokes the take has by then.
+   * Until the graph has caught up, the stroke not being there means nothing.
    */
   takeLaid(sampleId: number, strokeId: string): void {
     const standIn = this.standIns.get(sampleId)
-    if (standIn) standIn.strokeId = strokeId
+    if (!standIn) return
+    void this.whenRendered().then(() => {
+      if (this.standIns.get(sampleId) !== standIn) return
+      standIn.strokeId = strokeId
+      this.settleStandIns()
+    })
   }
 
   /**
@@ -1018,11 +1025,12 @@ export class LiveEngine {
         continue
       }
       if (strokeId === null) continue
-      const clips = this.brushTrack(sampleId)?.track.clips
-      const stroke = clips?.audible().find((clip) => clip.id === strokeId)
+      const stroke = this.brushTrack(sampleId)
+        ?.track.clips.audible()
+        .find((clip) => clip.id === strokeId)
       if (stroke) {
         bridge.place(standInPlace(stroke))
-      } else if ((clips?.audible().length ?? 0) === 0) {
+      } else {
         bridge.stop()
         this.standIns.delete(sampleId)
       }

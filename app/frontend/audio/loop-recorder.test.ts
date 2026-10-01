@@ -27,6 +27,7 @@ import {
   type LoopTransport,
   type RecordedLayer,
   type RecordingProgress,
+  type StandInOutput,
 } from './loop-recorder'
 import { TAKE_CHUNK_FRAMES, TakeRecorder, type TakeRecorderMessage } from './take-recorder'
 
@@ -362,6 +363,36 @@ describe('LoopRecorder', () => {
     expect(ctx.sources[0]!.stopCalls.count).toBe(1)
   })
 
+  it('silences the stand-in of a recording that is ending when the transport stops under it', async () => {
+    const { ctx, looper, layers, runTo, change } = await build()
+    looper.start()
+    await runTo(STARTED_AT + LOOP - 0.3)
+    expect(ctx.sources).toHaveLength(1)
+    // Record is pressed again, and Stop before what was played has all come in.
+    const ending = looper.stop()
+    change('stop')
+    await ending
+    expect(layers).toHaveLength(1)
+    expect(layers[0]!.bridge).toBeNull()
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0]!.stopCalls.count).toBe(1)
+  })
+
+  it('makes no stand-in for a last layer when the playhead was moved while the recording was ending', async () => {
+    const { ctx, looper, layers, runTo, change, transport } = await build()
+    looper.start()
+    await runTo(STARTED_AT + LOOP - 0.7)
+    const ending = looper.stop()
+    // A seek: the transport plays on, from somewhere else.
+    change('seek')
+    transport.state = 'playing'
+    transport.anchor = { contextTime: ctx.currentTime, positionSec: 2 }
+    await ending
+    expect(layers).toHaveLength(1)
+    expect(layers[0]!.bridge).toBeNull()
+    expect(ctx.sources).toHaveLength(0)
+  })
+
   it('records one layer with the loop off, ending where the timeline does', async () => {
     const { ctx, looper, layers, runTo } = await build({
       positionSec: 3,
@@ -567,6 +598,35 @@ describe('TakeBridge', () => {
     expect(ctx.sources).toHaveLength(1)
     expect(ctx.sources[0]!.stopCalls.count).toBe(0)
     expect(bridge.endsAt).toBeCloseTo(7, 9)
+  })
+
+  it('still stops the rest when the head will not be stopped a second time', () => {
+    const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
+    const output = ctx.createGain()
+    // A source that throws on a second stop, as older browsers' did.
+    const strict: StandInOutput = (...args) => {
+      const voice = plain(ctx, output)(...args)!
+      let stops = 0
+      return {
+        ...voice,
+        source: {
+          stop(when?: number) {
+            stops += 1
+            if (stops > 1) throw new DOMException('cannot call stop more than once', 'InvalidStateError')
+            voice.source.stop(when)
+          },
+        },
+      }
+    }
+    const bridge = new TakeBridge(asAudioContext(ctx), strict, head(2 * RATE), 5)
+    ctx.currentTime = 5.3
+    // The handover stops the head once.
+    bridge.continueWith(layer(ctx, 30), plain(ctx, output), 30)
+    expect(ctx.sources[0]!.stopCalls.count).toBe(1)
+    ctx.currentTime = 6
+    expect(() => bridge.stop()).not.toThrow()
+    expect(ctx.sources[1]!.stopCalls.calls.at(-1)![0]).toBeCloseTo(6 + 12 * HANDOVER_TIME_CONSTANT_SEC, 9)
+    expect(bridge.playingAt(6)).toBe(false)
   })
 
   it('stops both halves at once, without a click', () => {

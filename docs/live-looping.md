@@ -117,7 +117,9 @@ the head is in place from its first frame. The tracks are the engine's own and
 are not registered with the scheduler, because an edit anywhere makes the
 scheduler take back every voice that has not started yet, and the rest of a
 stand-in is set a tenth of a second ahead while its own stroke is being
-committed. A stroke moved while its stand-in sounds takes the stand-in with it.
+committed. A stroke moved while its stand-in sounds takes the stand-in with
+it, and one taken off the field again (deleted, undone, muted) stops it, as
+does stopping or moving the transport.
 
 ## For agents
 
@@ -175,6 +177,14 @@ Play was pressed. It is fixed in the library (live-mix #62): the first look
 after Play or a seek starts at the pin. With the clock made to move between
 two reads every time, 4 of 6 plays were silent before the fix and 0 of 8
 after it; a further 80 plain runs after it had none.
+
+And one thing seen once and not chased: in one of ten runs of the mid-loop
+check, the first take's stroke came in 12 ms into its audio on the pass after
+it was recorded, in time but without its first 512 frames, and was whole on
+the pass after that. That is what the scheduler does when its timer has been
+held up for longer than its 0.2 s lookahead (it joins the clip late rather
+than skip it), so a stall of the page is the likely cause; it is not
+confirmed.
 
 Not checked, because a cloud machine has no interface and no ears: a real
 audio interface with a piano on it, the estimate against a measured round trip

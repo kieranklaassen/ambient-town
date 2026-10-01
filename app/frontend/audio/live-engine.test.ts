@@ -1267,6 +1267,42 @@ describe('LiveEngine recording the live input', () => {
     expect(bridge.playingAt(ctx.currentTime)).toBe(false)
   })
 
+  it('stops a stand-in when its stroke is taken off, though another stroke of the take stays', async () => {
+    const { ctx, live } = await build()
+    await take(live, 86, 30)
+    const { bridge } = await standingIn(ctx, live, 86)
+    const stroke = { ...clip('take-stroke', 86), durationSec: 30 }
+    await edit(live, { type: 'clip.add', track: 'brush-86', clip: stroke })
+    live.takeLaid(86, stroke.id)
+    // The take is painted a second time, further along.
+    await edit(live, {
+      type: 'clip.add',
+      track: 'brush-86',
+      clip: { ...clip('painted-again', 86), startSec: 20, durationSec: 5 },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+
+    await edit(live, { type: 'clip.remove', track: 'brush-86', id: stroke.id })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(false)
+    await live.close()
+  })
+
+  it('does not take a stroke for gone before the graph has caught up with it', async () => {
+    const { ctx, live } = await build()
+    await take(live, 87, 30)
+    const { bridge } = await standingIn(ctx, live, 87)
+    const stroke = { ...clip('take-stroke', 87), durationSec: 30 }
+    // Written to the document and reported laid in the same turn, as the page does.
+    const added = edit(live, { type: 'clip.add', track: 'brush-87', clip: stroke })
+    live.takeLaid(87, stroke.id)
+    await added
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+    await live.close()
+  })
+
   /** A stand-in for take `sampleId` with the rest of its layer set to play, as when the layer has just landed. */
   async function standingIn(
     ctx: MockAudioContext,
