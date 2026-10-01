@@ -17,8 +17,14 @@ import {
   type LiveControlId,
   type LiveControlValues,
 } from '@/audio/live-controls'
-import { LIVE_INPUT_CONSTRAINTS, LiveEngine, type LoadedSample } from '@/audio/live-engine'
-import DeviceStrip from './device-strip'
+import {
+  BUILT_IN_INSTRUMENT,
+  LIVE_INPUT_CONSTRAINTS,
+  LiveEngine,
+  SINE_KEY_GAIN,
+  type LoadedSample,
+} from '@/audio/live-engine'
+import DeviceStrip, { type ActiveSound } from './device-strip'
 import type { ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
@@ -150,6 +156,9 @@ export default function Live({ samples }: LiveProps) {
   const [mixerOpen, setMixerOpen] = useState(true)
   const [mixChannels, setMixChannels] = useState<MixChannel[]>([])
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
+  const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
+  const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
+  const [instrumentError, setInstrumentError] = useState<string | null>(null)
 
   const {
     shellRef,
@@ -174,6 +183,17 @@ export default function Live({ samples }: LiveProps) {
         : null,
     [brushSample, brushRows],
   )
+
+  // The sound the strip's Sound channel edits: the selected stroke's, else the brush's.
+  const activeSound: ActiveSound | null = useMemo(() => {
+    const sampleId = selected?.sampleId ?? brushSample?.id
+    if (sampleId == null) return null
+    return {
+      sampleId,
+      name: selected?.name ?? brushSample?.name ?? `Sample ${sampleId}`,
+      colour: brushColours.get(sampleId) ?? null,
+    }
+  }, [selected, brushSample, brushColours])
 
   const sampleLoadMutexRef = useRef(Promise.resolve())
   const regionsRef = useRef(regions)
@@ -285,6 +305,28 @@ export default function Live({ samples }: LiveProps) {
     [],
   )
 
+  // A sample instrument (granular synth, sampler) plays the brush.
+  useEffect(() => {
+    if (started) engineRef.current?.setInstrumentSample(brushSample?.id ?? null)
+  }, [started, brushSample])
+
+  async function changeInstrument(id: string) {
+    const engine = engineRef.current
+    if (!engine || instrumentLoadingId !== null) return
+    setInstrumentLoadingId(id)
+    setInstrumentError(null)
+    try {
+      await engine.setInstrument(id)
+      // The keys' holds belong to the instrument that just left the track.
+      noteHoldCounts.current.clear()
+    } catch (error) {
+      setInstrumentError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setInstrumentId(engine.instrumentId)
+      setInstrumentLoadingId(null)
+    }
+  }
+
   // Clips dropped before audio started have no decoded buffer. Load them once
   // the engine exists so they can play and draw their waveform; clips dropped
   // after that are loaded by the drop handler.
@@ -314,7 +356,7 @@ export default function Live({ samples }: LiveProps) {
   }, [])
   const noteOn = useCallback(
     (noteId: number, frequency: number) => {
-      acquireNote(noteId, frequency, 0.4)
+      acquireNote(noteId, frequency, engineRef.current?.keyGain ?? SINE_KEY_GAIN)
     },
     [acquireNote],
   )
@@ -826,7 +868,14 @@ export default function Live({ samples }: LiveProps) {
             row: layout.deviceStart,
             rows: layout.deviceRows,
           })}
+          rows={layout.deviceRows}
           enabled={started}
+          live={started ? engineRef.current : null}
+          instrumentId={instrumentId}
+          instrumentLoadingId={instrumentLoadingId}
+          instrumentError={instrumentError}
+          onInstrumentChange={(id) => void changeInstrument(id)}
+          sound={activeSound}
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}

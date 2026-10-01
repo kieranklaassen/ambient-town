@@ -188,6 +188,38 @@
     color: var(--lm-bg);
   }
 
+  /* A row in a vertical list of tabs: one cell high, the selected one lit. */
+  .al-tab {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    block-size: 20px;
+    padding: 0 6px;
+    border: 0;
+    border-block-end: 1px solid var(--lm-border);
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    font: inherit;
+    font-size: var(--lm-font-size);
+    line-height: 1;
+    text-align: start;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-tab:hover {
+    background: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
+  .al-tab--on,
+  .al-tab--on:hover {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
   .al-field {
     block-size: 100%;
     inline-size: 100%;

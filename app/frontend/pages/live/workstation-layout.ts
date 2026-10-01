@@ -40,9 +40,9 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   browserCols: 12,
   timelineCol: 13,
   contentStart: 2,
-  contentRows: 23,
-  deviceStart: 25,
-  deviceRows: 6,
+  contentRows: 22,
+  deviceStart: 24,
+  deviceRows: 7,
   colCount: 48,
   rowCount: 30,
 }
@@ -51,8 +51,8 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
 export const HEADER_ROWS = 1
 /** Six columns of the module: room for a sample's swatch, icon, name and length. */
 export const DEFAULT_BROWSER_COLS = 12
-/** A one-row title bar over five rows of controls. */
-export const DEFAULT_DEVICE_ROWS = 6
+/** A one-row title bar over six rows of controls: two rows of knobs, three cells each. */
+export const DEFAULT_DEVICE_ROWS = 7
 
 export function snapCount(px: number, cellPx: number): number {
   if (cellPx <= 0) return 1

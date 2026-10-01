@@ -10,11 +10,16 @@
 //     each with a level-automation insert)        │
 //     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → meter → destination
 //   live input (LiveInputTrack) ──────────────────┘  (getUserMedia, monitoring through the same mix)
+//
+// The synth track plays the app's sine core or any instrument in the device
+// registry, and every channel (synth, each brush track, the input, the
+// master) takes a chain of registry effects after the inserts listed above.
 
 import {
   ParamLane,
   createEngine,
   createUtility,
+  isNoteDevice,
   nodeDeviceParam,
   type AudioTrack,
   type Breakpoint,
@@ -25,10 +30,13 @@ import {
   type LaneWriter,
   type LiveInputTrack,
   type LoadedSample,
+  type NoteDevice,
   type Utility,
 } from '@kieranklaassen/live-mix'
 import {
+  SAMPLE_DEVICE_IDS,
   createDattorroReverb,
+  registerStockWasmDevices,
   type DattorroReverb,
   type WasmDeviceOptions,
 } from '@kieranklaassen/live-mix/dsp'
@@ -56,6 +64,20 @@ export const LOOP_LENGTH_SEC = 32
 export const SCHEDULE_LOOKAHEAD_SEC = 0.2
 export const SCHEDULE_TICK_MS = 40
 export const DEFAULT_MASTER_GAIN = 0.8
+/** The app's own sine core: what the keys play until another instrument is picked. */
+export const BUILT_IN_INSTRUMENT = 'sine'
+
+/**
+ * What a key press plays at when it carries no velocity (computer keys, the
+ * on-screen keyboard). The sine core takes the gain as amplitude; a library
+ * instrument takes it as velocity and leaves headroom for chords.
+ */
+export const SINE_KEY_GAIN = 0.4
+export const INSTRUMENT_KEY_GAIN = 0.8
+/** A brush track's first insert is its level-automation trim; device chains start after it. */
+export const BRUSH_PINNED_INSERTS = 1
+/** The master's first insert is the plate the Reverb panel and the MIDI map drive. */
+export const MASTER_PINNED_INSERTS = 1
 
 /**
  * Microphone/instrument capture for monitoring: the browser's voice processing
@@ -100,6 +122,8 @@ export type ReverbParam = 'mix' | 'decay' | 'damping' | 'predelayMs'
 export interface LiveEngineDeviceOptions {
   instrument?: WasmDeviceOptions<InstrumentParams>
   plate?: Parameters<typeof createDattorroReverb>[1]
+  /** Registry ids of the instruments that play the brush (default: the library's sample devices). */
+  sampleInstruments?: ReadonlySet<string>
 }
 
 export class LiveEngine {
@@ -114,6 +138,11 @@ export class LiveEngine {
   private readonly instrument: InstrumentDevice
   // Which sample currently occupies the core's single audition voice.
   private voiceSampleId: number | null = null
+  private instrumentIdValue = BUILT_IN_INSTRUMENT
+  // Bumped by every instrument pick so a slower, older pick cannot land last.
+  private instrumentPick = 0
+  private instrumentSampleId: number | null = null
+  private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
   private inputStream: MediaStream | null = null
   private readonly brushes = new Map<number, BrushChannel>()
 
@@ -158,12 +187,15 @@ export class LiveEngine {
       createInstrument(context, devices.instrument),
       createDattorroReverb(context, devices.plate),
     ])
+    registerStockWasmDevices(engine.devices)
     const synth = engine.addInstrumentTrack('synth', { device: instrument })
     engine.master.addInsert(plate)
     const clips = engine.addGroup('clips')
     const input = engine.addLiveInputTrack('input')
 
-    return new LiveEngine(context, engine, synth, clips, input, plate, instrument)
+    const live = new LiveEngine(context, engine, synth, clips, input, plate, instrument)
+    if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
+    return live
   }
 
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
@@ -172,6 +204,68 @@ export class LiveEngine {
 
   noteOff(noteId: number): void {
     this.synth.noteOff(noteId)
+  }
+
+  // Instrument ---------------------------------------------------------------
+
+  /** What the keys play: `BUILT_IN_INSTRUMENT` or a registry device id. */
+  get instrumentId(): string {
+    return this.instrumentIdValue
+  }
+
+  /** The gain for a key press without velocity, for the current instrument. */
+  get keyGain(): number {
+    return this.instrumentIdValue === BUILT_IN_INSTRUMENT ? SINE_KEY_GAIN : INSTRUMENT_KEY_GAIN
+  }
+
+  /**
+   * Put another instrument on the synth track; its level, pan and effects
+   * stay. The sine core is never disposed: off the track it feeds the master
+   * directly so sample audition, which runs through it, keeps sounding.
+   */
+  async setInstrument(id: string): Promise<void> {
+    const pick = ++this.instrumentPick
+    if (id === this.instrumentIdValue) return
+    const builtIn = id === BUILT_IN_INSTRUMENT
+    const next = builtIn ? this.instrument : await this.engine.devices.create(id, this.context)
+    // A later pick was made while this one loaded: that one decides.
+    if (pick !== this.instrumentPick) {
+      if (!builtIn) next.dispose()
+      return
+    }
+    if (!isNoteDevice(next)) {
+      next.dispose()
+      throw new Error(`"${id}" is not an instrument`)
+    }
+    const master = this.engine.master.input
+    if (builtIn) this.instrument.output.disconnect(master)
+    const previous = this.synth.setDevice(next)
+    if (previous === this.instrument) this.instrument.output.connect(master)
+    else previous.dispose()
+    this.instrumentIdValue = id
+    this.feedInstrument()
+  }
+
+  /** The sound a sample instrument (granular synth, sampler) plays: the app points it at the brush. */
+  setInstrumentSample(sampleId: number | null): void {
+    if (sampleId === this.instrumentSampleId) return
+    this.instrumentSampleId = sampleId
+    this.feedInstrument()
+  }
+
+  /** Call when a sample finishes decoding: the instrument may have been waiting for it. */
+  private feedInstrument(): void {
+    if (this.instrumentSampleId === null || !this.sampleInstruments.has(this.instrumentIdValue)) return
+    const loaded = this.sample(this.instrumentSampleId)
+    const device = this.synth.device as NoteDevice & {
+      loadSample?: (channels: readonly Float32Array[], sampleRate: number) => void
+    }
+    if (!loaded || !device.loadSample) return
+    const buffer = loaded.buffer
+    const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, index) =>
+      buffer.getChannelData(index),
+    )
+    device.loadSample(channels, buffer.sampleRate)
   }
 
   setReverbParam(param: ReverbParam, value: number): void {
@@ -211,9 +305,12 @@ export class LiveEngine {
     if (!channel) return
     this.brushes.delete(sampleId)
     this.engine.automation.remove(channel.writer)
+    // The effects added to the sound in the device strip go with its track.
+    const effects = channel.track.strip.inserts.filter((device) => device !== channel.trim)
     this.clips.remove(channel.track)
     this.engine.removeTrack(channel.track.name)
     channel.trim.dispose()
+    for (const device of effects) device.dispose()
   }
 
   /**
@@ -292,8 +389,10 @@ export class LiveEngine {
   // the peaks draw the clip, the buffer feeds clip playback, and the raw PCM
   // is what the codec-free core receives when auditioned. Decoding runs on
   // the engine's context so the PCM is already at the core's sample rate.
-  loadSample(sampleId: number, encoded: ArrayBuffer): Promise<LoadedSample> {
-    return this.engine.samples.load(String(sampleId), encoded)
+  async loadSample(sampleId: number, encoded: ArrayBuffer): Promise<LoadedSample> {
+    const loaded = await this.engine.samples.load(String(sampleId), encoded)
+    if (sampleId === this.instrumentSampleId) this.feedInstrument()
+    return loaded
   }
 
   sample(sampleId: number): LoadedSample | undefined {
@@ -304,6 +403,7 @@ export class LiveEngine {
     this.removeBrushTrack(sampleId)
     this.engine.samples.forget(String(sampleId))
     if (this.voiceSampleId === sampleId) this.voiceSampleId = null
+    if (this.instrumentSampleId === sampleId) this.instrumentSampleId = null
   }
 
   /** Auditions a loaded sample through the core's single sample voice. */
