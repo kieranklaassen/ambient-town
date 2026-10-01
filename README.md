@@ -19,7 +19,7 @@ bin/dev     # run Rails + Vite dev servers
 
 ### Export
 
-**Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: one pass of the timeline from its start through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`), so what is played by hand (keys, MIDI, the live input) is not in the file.
+**Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: one pass of the timeline from its start through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`). The instrument is in the file for what plays it by itself: notes the latch holds sound from the start, the generated chords play from their first chord, and both are let go at the end of the pass, which is then one loop long (32 s) unless the strokes reach further. What is played by hand (keys, MIDI, the live input) is not in the file.
 
 ### Without the Rails server
 

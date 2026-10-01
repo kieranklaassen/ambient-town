@@ -99,6 +99,9 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       case 'stop-sample':
         this.engine.instrument_sample_stop()
         break
+      case 'sync':
+        this.port.postMessage({ type: 'synced', id: message.id })
+        break
       case 'sample':
         // The library's sample-device message; the sine core plays no sample of its own.
         break

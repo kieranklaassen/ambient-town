@@ -65,14 +65,19 @@ const BROWSER_TIMER: ChordTimer = {
   clear: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
 }
 
-export class ChordPlayer {
-  /** What to play; a change is heard on the next hit, or at once on a held chord. */
-  parameters: ChordParameters
-  private readonly engine = new ChordEngine({
+/** The chord engine as the app runs it: one beat is the timeline's half second. A bounce makes its own. */
+export function createChordEngine(): ChordEngine {
+  return new ChordEngine({
     beatsPerMinute: 60 / CHORD_BEAT_SEC,
     beatsPerBar: CHORD_BEATS_PER_BAR,
     join: true,
   })
+}
+
+export class ChordPlayer {
+  /** What to play; a change is heard on the next hit, or at once on a held chord. */
+  parameters: ChordParameters
+  private readonly engine = createChordEngine()
   private readonly timer: ChordTimer
   private handle: unknown = null
   /** Where the last window ended, and when on the clock; null before the first. */

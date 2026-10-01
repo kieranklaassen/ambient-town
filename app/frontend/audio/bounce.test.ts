@@ -35,13 +35,28 @@ import { brushLaneId, brushTrackName, soundOps } from './arrangement-score'
 import {
   BOUNCE_SILENCE_FLOOR,
   BOUNCE_TAIL_MAX_SEC,
+  RENDER_QUANTUM_FRAMES,
   arrangementEndSec,
   bounce,
   captureMix,
+  holdRender,
+  scheduleNotes,
   trimToSound,
   undecodedSamples,
+  type RenderHold,
 } from './bounce'
-import { DEFAULT_MASTER_GAIN, type LiveEngine, type LiveEngineDeviceOptions } from './live-engine'
+import { planNotes, type NoteEvent } from './bounce-notes'
+import { DEFAULT_CHORDS, chordParameters } from './chords'
+import {
+  BUILT_IN_INSTRUMENT,
+  DEFAULT_MASTER_GAIN,
+  INSTRUMENT_KEY_GAIN,
+  LOOP_LENGTH_SEC,
+  SINE_KEY_GAIN,
+  type LiveEngine,
+  type LiveEngineDeviceOptions,
+} from './live-engine'
+import { midiToFrequency } from './midi'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -50,11 +65,17 @@ const SAMPLE_RATE = 48000
 const here = dirname(fileURLToPath(import.meta.url))
 let devices: LiveEngineDeviceOptions
 
-const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
-  (context as unknown as MockAudioContext).createWorkletNode(
-    name,
-    options,
-  ) as unknown as AudioWorkletNode
+/** The sine core's processor answers a `sync` once it has handled what came before it; so does its mock. */
+const mockNodeFactory: WorkletNodeFactory = (context, name, options) => {
+  const node = (context as unknown as MockAudioContext).createWorkletNode(name, options)
+  const post = node.port.postMessage.bind(node.port)
+  node.port.postMessage = (message: unknown, transfer?: unknown[]) => {
+    post(message, transfer)
+    const sent = message as { type?: string; id?: number }
+    if (sent.type === 'sync') queueMicrotask(() => node.port.receive({ type: 'synced', id: sent.id }))
+  }
+  return node as unknown as AudioWorkletNode
+}
 
 beforeAll(async () => {
   const engineModule = await WebAssembly.compile(await readFile(join(here, 'engine.wasm')))
@@ -98,8 +119,18 @@ const createContext: OfflineContextFactory = (options) => {
   return ctx as unknown as ReturnType<OfflineContextFactory>
 }
 
+/** The holds a bounce asked for; `renderWithNotes` sends them as rendering starts, in time order. */
+let holds: { timeSec: number; send: () => Promise<void> }[] = []
+const hold: RenderHold = (_context, timeSec, send) => holds.push({ timeSec, send })
+const renderWithNotes = (ctx: MockOfflineAudioContext): MockAudioBuffer => {
+  // The notes are posted as each send is called; the mocks render nothing, so nobody waits for them to land.
+  for (const held of [...holds].sort((a, b) => a.timeSec - b.timeSec)) void held.send()
+  return blip(ctx)
+}
+
 beforeEach(() => {
   offline = []
+  holds = []
   render = blip
 })
 
@@ -267,6 +298,9 @@ describe('bounce', () => {
     const starts = ctx.sources.map((source) => source.startCalls.calls[0]?.[0] as number).sort()
     expect(starts).toEqual([0, 1.5, 2.5])
     expect(result.arrangementSec).toBe(4)
+    expect(result.passSec).toBe(4)
+    // Nothing plays the instrument, so it is told nothing.
+    expect(ctx.workletNodes[0].port.posted.calls).toEqual([])
   })
 
   it('tells the offline graph exactly what the live engine tells its own', async () => {
@@ -447,6 +481,341 @@ describe('bounce', () => {
     await arrange(live)
     await bounce(live, { devices, createContext })
     expect(offline[0].gains[0].gain.value).toBe(DEFAULT_MASTER_GAIN)
+  })
+})
+
+/** A registry instrument made on whichever context asks: a gain node that records what it is told. */
+function registerPad(live: LiveEngine, id = 'pad') {
+  const made: {
+    context: BaseAudioContext
+    params: Record<string, number>
+    notes: string[]
+    loadSample: ReturnType<typeof vi.fn>
+    dispose: ReturnType<typeof vi.fn>
+  }[] = []
+  const spec = { id: 0, name: 'Volume', min: 0, max: 1, default: 1, taper: 'linear', unit: '' } as const
+  // The registry is the library's shared one: an earlier test's pad is still in it.
+  if (live.engine.devices.has(id)) live.engine.devices.unregister(id)
+  live.engine.devices.register({
+    id,
+    name: id,
+    kind: 'wasm',
+    category: 'instrument',
+    version: 1,
+    params: { volume: spec },
+    create: async (context, options) => {
+      const node = context.createGain()
+      const params: Record<string, number> = { volume: 1, ...options.params }
+      const record = { context, params, notes: [] as string[], loadSample: vi.fn(), dispose: vi.fn() }
+      made.push(record)
+      return {
+        id,
+        input: node,
+        output: node,
+        params: { volume: spec },
+        setParam: (name: string, value: number) => {
+          params[name] = value
+        },
+        getParam: (name: string) => params[name],
+        bypass: false,
+        latencySec: 0,
+        dispose: record.dispose,
+        noteOn: (noteId: number, frequency: number, gain: number) =>
+          record.notes.push(`on ${noteId} ${frequency.toFixed(1)} ${gain}`),
+        noteOff: (noteId: number) => record.notes.push(`off ${noteId}`),
+        loadSample: record.loadSample,
+      }
+    },
+  })
+  return made
+}
+
+const allPosted = (node: { port: { posted: { calls: unknown[][] } } }) =>
+  node.port.posted.calls.map((call) => call[0] as { type: string })
+/** The notes a node was sent, without the `sync` that follows each group. */
+const posted = (node: { port: { posted: { calls: unknown[][] } } }) =>
+  allPosted(node).filter((message) => message.type !== 'sync')
+
+describe('bounce with the instrument', () => {
+  const drone = { held: [{ note: 48, gain: null }], chords: null }
+
+  it('reads what the keys play off the running engine', async () => {
+    const { ctx, live } = await build()
+    live.synth.device.setParam('gain', 0.5)
+    live.synth.strip.setLevel(0.6)
+    live.synth.strip.addInsert(await live.engine.devices.create('filter', asAudioContext(ctx)))
+    const { instrument } = captureMix(live)
+    expect(instrument).toMatchObject({
+      id: BUILT_IN_INSTRUMENT,
+      params: { gain: 0.5 },
+      keyGain: SINE_KEY_GAIN,
+      sample: null,
+    })
+    expect(instrument.strip.level).toBe(0.6)
+    expect(instrument.effects.map((effect) => effect.id)).toEqual(['filter'])
+  })
+
+  it('renders one loop of a held note on an empty field, and lets go at its end', async () => {
+    const { live } = await build()
+    live.synth.device.setParam('gain', 0.5)
+    render = renderWithNotes
+    const result = await bounce(live, { devices, createContext, hold, notes: drone })
+
+    expect(result.arrangementSec).toBe(0)
+    expect(result.passSec).toBe(LOOP_LENGTH_SEC)
+    const [ctx] = offline
+    expect(ctx.length).toBe((LOOP_LENGTH_SEC + BOUNCE_TAIL_MAX_SEC) * SAMPLE_RATE)
+    // The sine core starts on the live one's settings.
+    const [sine] = ctx.workletNodes
+    const options = sine.options?.processorOptions as { params: [number, number][] }
+    expect(options.params).toContainEqual([expect.any(Number), 0.5])
+    // On before rendering starts; off held for the block the pass ends on.
+    expect(holds).toHaveLength(1)
+    const endBlock = (LOOP_LENGTH_SEC * SAMPLE_RATE) / RENDER_QUANTUM_FRAMES
+    expect(holds[0].timeSec).toBeCloseTo(((endBlock - 0.5) * RENDER_QUANTUM_FRAMES) / SAMPLE_RATE, 9)
+    expect(posted(sine)).toEqual([
+      { type: 'note-on', noteId: 48, frequency: midiToFrequency(48), gain: SINE_KEY_GAIN },
+      { type: 'note-off', noteId: 48 },
+    ])
+    // Each group is followed by a sync: the render waits for its answer before it goes on.
+    expect(allPosted(sine).map((message) => message.type)).toEqual([
+      'note-on',
+      'sync',
+      'note-off',
+      'sync',
+    ])
+  })
+
+  it('plays as far as the strokes reach when that is past the loop', async () => {
+    const { live } = await build()
+    await arrange(live)
+    const short = await bounce(live, { devices, createContext, hold, notes: drone })
+    expect(short.passSec).toBe(LOOP_LENGTH_SEC)
+    expect(offline[0].sources).toHaveLength(3)
+
+    await paint(live, clip('far', 7, 38))
+    holds = []
+    const long = await bounce(live, { devices, createContext, hold, notes: drone })
+    expect(long.passSec).toBe(40)
+    expect(offline[1].length).toBe((40 + BOUNCE_TAIL_MAX_SEC) * SAMPLE_RATE)
+    expect(holds[0].timeSec).toBeGreaterThan(39.99)
+    expect(holds[0].timeSec).toBeLessThan(40)
+  })
+
+  it('sends the chords to the instrument in order, one hold a block', async () => {
+    const { live } = await build()
+    const chords = chordParameters(DEFAULT_CHORDS, { root: 0, scale: 'major' })
+    render = renderWithNotes
+    await bounce(live, { devices, createContext, hold, notes: { held: [], chords } })
+
+    const planned = planNotes({ held: [], chords }, LOOP_LENGTH_SEC, SINE_KEY_GAIN)
+    expect(planned.length).toBeGreaterThan(10)
+    const times = holds.map((held) => held.timeSec)
+    expect(new Set(times).size).toBe(times.length)
+    expect(posted(offline[0].workletNodes[0])).toEqual(
+      planned.map((event) =>
+        event.on
+          ? { type: 'note-on', noteId: event.noteId, frequency: event.frequency, gain: event.gain }
+          : { type: 'note-off', noteId: event.noteId },
+      ),
+    )
+  })
+
+  it('puts the picked instrument on the keys with its settings, its strip, its effects and its sound', async () => {
+    const { ctx, live } = await build()
+    await arrange(live)
+    const pads = registerPad(live)
+    const withSamples = { ...devices, sampleInstruments: new Set(['pad']) }
+    try {
+      await live.setInstrument('pad')
+      live.synth.device.setParam('volume', 0.3)
+      live.synth.strip.setLevel(0.6)
+      live.synth.strip.addInsert(
+        await live.engine.devices.create('filter', asAudioContext(ctx), { params: { frequency: 800 } }),
+      )
+      live.setInstrumentSample(7)
+
+      render = renderWithNotes
+      await bounce(live, { devices: withSamples, createContext, hold, notes: drone })
+
+      expect(pads).toHaveLength(2)
+      const [, rendered] = pads
+      expect(rendered.context).toBe(offline[0])
+      expect(rendered.params).toEqual({ volume: 0.3 })
+      // A library instrument takes a key press as velocity.
+      expect(rendered.notes).toEqual([
+        `on 48 ${midiToFrequency(48).toFixed(1)} ${INSTRUMENT_KEY_GAIN}`,
+        'off 48',
+      ])
+      expect(rendered.loadSample).toHaveBeenCalledTimes(1)
+      expect(offline[0].filters).toHaveLength(1)
+      expect(offline[0].filters[0].frequency.value).toBe(800)
+      const levels = offline[0].gains.flatMap((node) =>
+        node.gain.events.filter((event) => event.method === 'setTargetAtTime'),
+      )
+      expect(levels.map((event) => event.args)).toContainEqual([0.6, 0, 0])
+      // The render's instrument goes with its engine; the live one is untouched.
+      expect(rendered.dispose).toHaveBeenCalled()
+      expect(pads[0].dispose).not.toHaveBeenCalled()
+      expect(pads[0].notes).toEqual([])
+    } finally {
+      await live.close()
+    }
+  })
+
+  it('leaves the instrument out of a render nothing plays it in', async () => {
+    const { live } = await build()
+    await arrange(live)
+    const pads = registerPad(live)
+    try {
+      await live.setInstrument('pad')
+      await bounce(live, { devices, createContext, hold })
+      expect(pads).toHaveLength(1)
+      expect(holds).toEqual([])
+    } finally {
+      await live.close()
+    }
+  })
+
+  it('refuses an instrument it cannot make again, and takes its engine down', async () => {
+    const { live } = await build()
+    registerPad(live)
+    try {
+      await live.setInstrument('pad')
+      live.engine.devices.unregister('pad')
+      await expect(bounce(live, { devices, createContext, hold, notes: drone })).rejects.toThrow(
+        'The instrument "pad" cannot be rendered to a file.',
+      )
+      expect(offline[0].renderCount).toBe(0)
+      expect(offline[0].workletNodes[0].disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    } finally {
+      await live.close()
+    }
+  })
+})
+
+describe('scheduleNotes', () => {
+  function recorder() {
+    const sent: string[] = []
+    const target = {
+      context: { sampleRate: SAMPLE_RATE },
+      noteOn: (noteId: number) => sent.push(`on ${noteId}`),
+      noteOff: (noteId: number) => sent.push(`off ${noteId}`),
+      notesDelivered: async () => {
+        sent.push('delivered')
+      },
+    } as unknown as LiveEngine
+    return { sent, target }
+  }
+  const at = (timeSec: number, on: boolean, noteId: number): NoteEvent => ({
+    timeSec,
+    on,
+    noteId,
+    frequency: 220,
+    gain: 0.4,
+  })
+  const block = RENDER_QUANTUM_FRAMES / SAMPLE_RATE
+  type Held = { timeSec: number; send: () => Promise<void> }
+  const blocks = (held: Held[]) => held.map((entry) => Math.round((entry.timeSec / block) * 1e6) / 1e6)
+
+  it('sends what starts at zero at once, waits for it to land, and holds the render for the rest', async () => {
+    const { sent, target } = recorder()
+    const held: Held[] = []
+    await scheduleNotes(target, [at(0, true, 1), at(1, true, 2), at(2, false, 1)], 10, (_c, timeSec, send) =>
+      held.push({ timeSec, send }),
+    )
+    expect(sent).toEqual(['on 1', 'delivered'])
+    // A note on a block's edge is held half a block before it, whichever way the browser rounds.
+    expect(blocks(held)).toEqual([374.5, 749.5])
+    await held[0].send()
+    await held[1].send()
+    expect(sent).toEqual(['on 1', 'delivered', 'on 2', 'delivered', 'off 1', 'delivered'])
+  })
+
+  it('puts notes that land on one block in one hold, in order, and the next block in its own', async () => {
+    const { sent, target } = recorder()
+    const held: Held[] = []
+    // A strum: three notes inside one block, a fourth just into the next.
+    const events = [
+      at(1 + 0.1 * block, true, 1),
+      at(1 + 0.5 * block, true, 2),
+      at(1 + 0.9 * block, false, 1),
+      at(1 + 1.1 * block, true, 3),
+    ]
+    await scheduleNotes(target, events, 10, (_c, timeSec, send) => held.push({ timeSec, send }))
+    expect(blocks(held)).toEqual([375.5, 376.5])
+    await held[0].send()
+    // One wait for the whole group, after its last note.
+    expect(sent).toEqual(['on 1', 'on 2', 'off 1', 'delivered'])
+  })
+
+  it('drops what falls at or after the end of the render', async () => {
+    const { target } = recorder()
+    const held: number[] = []
+    await scheduleNotes(target, [at(5, false, 1), at(6, false, 2)], 5, (_c, timeSec) => held.push(timeSec))
+    expect(held).toEqual([])
+  })
+})
+
+describe('holdRender', () => {
+  function context(suspend: (timeSec: number) => Promise<void>) {
+    const log: string[] = []
+    const ctx = {
+      suspend: (timeSec: number) => {
+        log.push(`suspend ${timeSec}`)
+        return suspend(timeSec)
+      },
+      resume: () => {
+        log.push('resume')
+        return Promise.resolve()
+      },
+    } as unknown as BaseAudioContext
+    return { ctx, log }
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('holds the render at the time, sends, and lets it carry on only once what was sent has landed', async () => {
+    const errors: unknown[] = []
+    const { ctx, log } = context(() => Promise.resolve())
+    let landed = (): void => {}
+    holdRender((error) => errors.push(error))(ctx, 1.5, () => {
+      log.push('send')
+      return new Promise<void>((resolve) => (landed = resolve))
+    })
+    expect(log).toEqual(['suspend 1.5'])
+    await settle()
+    // Still held: let go now, the notes after the first would wait for the next hold.
+    expect(log).toEqual(['suspend 1.5', 'send'])
+    landed()
+    await settle()
+    expect(log).toEqual(['suspend 1.5', 'send', 'resume'])
+    expect(errors).toEqual([])
+  })
+
+  it('lets the render carry on when a send fails, and reports it', async () => {
+    const errors: unknown[] = []
+    const { ctx, log } = context(() => Promise.resolve())
+    holdRender((error) => errors.push(error))(ctx, 1, () => Promise.reject(new Error('note failed')))
+    await settle()
+    expect(log).toEqual(['suspend 1', 'resume'])
+    expect(errors).toEqual([new Error('note failed')])
+  })
+
+  it('reports a hold the browser refuses', async () => {
+    const errors: unknown[] = []
+    const { ctx, log } = context(() => Promise.reject(new Error('cannot suspend twice')))
+    holdRender((error) => errors.push(error))(ctx, 1, async () => {
+      log.push('send')
+    })
+    await settle()
+    expect(log).toEqual(['suspend 1'])
+    expect(errors).toEqual([new Error('cannot suspend twice')])
+  })
+
+  it('says so where a render cannot be held at all', () => {
+    expect(() => holdRender(() => {})({} as BaseAudioContext, 1, async () => {})).toThrow(
+      /cannot put held notes or chords in a file/,
+    )
   })
 })
 

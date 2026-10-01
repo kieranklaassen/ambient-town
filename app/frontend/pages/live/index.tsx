@@ -450,7 +450,12 @@ export default function Live({ samples }: LiveProps) {
     setExporting(true)
     setExportNote(null)
     try {
-      const result = await bounce(engine)
+      const result = await bounce(engine, {
+        notes: {
+          held: noteRouter.latchedNotes,
+          chords: chordsPlaying ? chordParameters(chords, scale) : null,
+        },
+      })
       const name = bounceFileName(new Date())
       saveFile(result.wav, name, 'audio/wav')
       setExportNote(exportDoneNote(name, result))
@@ -900,7 +905,10 @@ export default function Live({ samples }: LiveProps) {
             )}
           </div>
           <ExportButton
-            enabled={started && regions.some((region) => !region.muted)}
+            enabled={
+              started &&
+              (regions.some((region) => !region.muted) || latched.length > 0 || chordsPlaying)
+            }
             exporting={exporting}
             onExport={() => void exportWav()}
           />

@@ -1,5 +1,5 @@
 interface ExportButtonProps {
-  /** Audio is running and there is a stroke to render. */
+  /** Audio is running and there is something to render: a stroke, a held note or the chords. */
   enabled: boolean
   exporting: boolean
   onExport: () => void
