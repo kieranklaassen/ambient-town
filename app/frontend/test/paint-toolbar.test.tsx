@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
-// The paint toolbar's hint line and what it offers for a selected stroke,
-// and the handles and automation guides laid over a stroke on the field.
+// The paint toolbar's hint line, what it offers for a selected stroke and its
+// depth field, the handles and automation guides laid over a stroke on the
+// field, and the depth ruler beside it.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -10,6 +11,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth-ruler'
+import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
 import PaintToolbar from '@/pages/live/paint-toolbar'
 import { TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
 import StrokeHandles, { AutomationGuide, FADE_KNOB_PX } from '@/pages/live/stroke-handles'
@@ -47,6 +50,8 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onFadeInSelected: vi.fn(),
     onFadeOutSelected: vi.fn(),
     onAutomateSelected: vi.fn(),
+    depth: 1,
+    onDepthChange: vi.fn(),
     mixerOpen: true,
     onMixerOpenChange: vi.fn(),
     ...overrides,
@@ -260,5 +265,83 @@ describe('AutomationGuide', () => {
     // The one point sits half way along a 200 px stroke, at half level.
     expect(Number(hot.getAttribute('x')) + Number(hot.getAttribute('width')) / 2).toBe(100)
     expect(Number(hot.getAttribute('y')) + Number(hot.getAttribute('height')) / 2).toBe(20)
+  })
+})
+
+describe('PaintToolbar depth', () => {
+  it('shows the depth in percent whatever is selected, stepped by ten', () => {
+    toolbar({ depth: 0.5 })
+    const field = screen.getByTestId<HTMLInputElement>('depth-field')
+    expect(field.value).toBe('50')
+    expect(field.min).toBe('0')
+    expect(field.max).toBe('100')
+    expect(field.step).toBe('10')
+    cleanup()
+    toolbar({ depth: 1, selected: stroke() })
+    expect(screen.getByTestId<HTMLInputElement>('depth-field').value).toBe('100')
+  })
+
+  it('hands a typed depth on as a part of one and waits out a field cleared to type', () => {
+    const props = toolbar({ depth: 1 })
+    const field = screen.getByTestId<HTMLInputElement>('depth-field')
+    fireEvent.change(field, { target: { value: '' } })
+    expect(props.onDepthChange).not.toHaveBeenCalled()
+    expect(field.value).toBe('')
+    fireEvent.change(field, { target: { value: '40' } })
+    expect(props.onDepthChange).toHaveBeenLastCalledWith(0.4)
+    // Past its ends it is taken as far as it goes, and shown as what was taken.
+    fireEvent.change(field, { target: { value: '250' } })
+    expect(props.onDepthChange).toHaveBeenLastCalledWith(1)
+    expect(field.value).toBe('100')
+  })
+})
+
+describe('DepthRuler', () => {
+  const fieldPx = 30 * ROW_PX
+
+  it('marks the level every six rows from where a top stroke has its middle, down to the back', () => {
+    expect(depthMarks(fieldPx, 1)).toEqual([
+      { y: 1 * ROW_PX, label: '0' },
+      { y: 7 * ROW_PX, label: '-3' },
+      { y: 13 * ROW_PX, label: '-6' },
+      { y: 19 * ROW_PX, label: '-9' },
+      { y: 25 * ROW_PX, label: '-12' },
+    ])
+    // Half the depth is half the fall; a short field has the marks that fit it.
+    expect(depthMarks(fieldPx, 0.5).map((mark) => mark.label)).toEqual(['0', '-1.5', '-3', '-4.5', '-6'])
+    expect(depthMarks(10 * ROW_PX, 1).map((mark) => mark.label)).toEqual(['0', '-3'])
+    // On a flat field every row plays the same.
+    expect(depthMarks(fieldPx, 0)).toEqual([{ y: ROW_PX, label: '0' }])
+  })
+
+  it('draws the line the pan follows down the field, straight on a flat one', () => {
+    const points = (path: string) =>
+      path.split(/[ML]/).filter(Boolean).map((point) => point.trim().split(' ').map(Number))
+    const weave = points(depthWeavePath(fieldPx, 1))
+    expect(weave[0]).toEqual([panX(0), 0])
+    expect(weave.at(-1)?.[1]).toBe(fieldPx)
+    for (const [x, y] of weave) {
+      // Written to a tenth of a px.
+      expect(Math.abs(x - panX(placeAt(y / ROW_PX).pan))).toBeLessThanOrEqual(0.051)
+    }
+    // It reaches both sides, further at the back than near the front.
+    const xs = weave.map(([x]) => x)
+    expect(Math.max(...xs)).toBeGreaterThan(panX(0.6))
+    expect(Math.min(...xs)).toBeLessThan(panX(-0.6))
+    expect(points(depthWeavePath(fieldPx, 0)).every(([x]) => x === panX(0))).toBe(true)
+  })
+
+  it('points out where the selected stroke sits, and nothing without one', () => {
+    const low = { row: DEPTH_ROWS - 4, rows: 2 }
+    const place = strokePlace(low)
+    render(<DepthRuler amount={1} heightPx={fieldPx} marked={low} />)
+    const marker = screen.getByTestId('depth-marker')
+    expect(Number(marker.getAttribute('cy'))).toBe((low.row + 1) * ROW_PX)
+    expect(Number(marker.getAttribute('cx'))).toBeCloseTo(panX(place.pan), 6)
+    expect(marker.getAttribute('data-level')).toBe(String(place.levelDb))
+    expect(screen.getAllByTestId('depth-mark')).toHaveLength(5)
+    cleanup()
+    render(<DepthRuler amount={1} heightPx={fieldPx} marked={null} />)
+    expect(screen.queryByTestId('depth-marker')).toBeNull()
   })
 })

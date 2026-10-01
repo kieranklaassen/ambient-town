@@ -83,12 +83,13 @@ export const COVERAGE: readonly CoverageGroup[] = [
   {
     title: 'Painting',
     rows: [
-      { action: 'Read the field', where: 'Timeline', tools: ['list_strokes'] },
+      { action: 'Read the field, and where each row sits in its depth', where: 'Timeline; depth ruler', tools: ['list_strokes'] },
       { action: 'Pick the tool: select, paint, erase, automate', where: 'Paint toolbar; 1 2 3 4', tools: ['set_paint_tool'] },
       { action: 'Pick the brush and its size', where: 'Sample row; mixer row; toolbar size', tools: ['set_brush'] },
       { action: 'Paint a stroke; drop a sound on the field', where: 'Timeline drag; drag from browser', tools: ['add_strokes'] },
       { action: 'Select a stroke', where: 'Timeline click', tools: ['select_stroke'] },
-      { action: 'Move, resize, repeat, trim a stroke; on or off the grid', where: 'Stroke body and edges; Alt+drag', tools: ['update_strokes'] },
+      { action: 'Move, resize, repeat, trim a stroke; on or off the grid', where: 'Stroke body and edges; Alt+drag', tools: ['update_strokes'], note: 'Up and down is also nearer and further away: the row sets a stroke\'s place in the depth.' },
+      { action: 'Set how much a stroke\'s height on the field changes its sound', where: 'Paint toolbar, Depth', tools: ['set_depth'] },
       { action: 'Fade in and out; crossfade two strokes of a sound', where: 'Stroke top corners; toolbar Fade in and Fade out', tools: ['update_strokes'], note: 'A crossfade is what overlapping strokes of one sound on shared rows do.' },
       { action: 'Mute, reverse', where: 'Toolbar; 0, 9', tools: ['update_strokes'] },
       { action: 'Draw, move and clear level automation', where: 'Automate tool; toolbar Automate and Clear', tools: ['update_strokes'] },

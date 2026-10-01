@@ -199,6 +199,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     loopEnabled,
     key: scale,
     chords: chordSetup,
+    depth,
     canUndo,
     canRedo,
     saveState,
@@ -1416,6 +1417,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           tool={tool}
           brush={brush}
           selectedId={selectedId}
+          depth={depth}
           playheadSec={playheadSec}
           onSeek={seek}
           onDropSample={handleDropSample}
@@ -1457,6 +1459,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
               onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
               onAutomateSelected={() => setTool('automate')}
+              depth={depth}
+              onDepthChange={(amount) => arrangement.setDepth(amount)}
               mixerOpen={mixerOpen}
               onMixerOpenChange={setMixerOpen}
             />

@@ -10,6 +10,7 @@
 //     insert brush-<id>-trim     a utility the level lane writes to
 //   lane   brush-<id>-level      the strokes' level automation, in dB
 //   meta   key, chords           the key of the scale bar and the chord loop
+//   meta   depth                 how much a stroke's height on the field does to its sound
 //
 // A sound's source, track and lane are made together the first time the sound
 // is used and stay for good, so a mixer setting or an effect survives taking
@@ -50,6 +51,11 @@ export const BRUSH_TRIM_PARAM = 'gainDb'
  */
 export const KEY_META = 'key'
 export const CHORDS_META = 'chords'
+/**
+ * The entry that holds the field's depth: `{ amount }`, 0..1.
+ * `pages/live/paint-depth.ts` says what it does.
+ */
+export const DEPTH_META = 'depth'
 
 const BRUSH_PREFIX = 'brush-'
 

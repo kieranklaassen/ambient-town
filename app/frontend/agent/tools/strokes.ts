@@ -3,6 +3,13 @@
 // key press is.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import {
+  DEPTH_FAR_HZ,
+  DEPTH_LEVEL_DB,
+  DEPTH_ROWS,
+  PAN_WEAVE_ROWS,
+  strokePlace,
+} from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import {
   MIN_CLIP_SEC,
@@ -60,9 +67,10 @@ const STROKE_FIELDS = {
     'How long it sounds. Longer than the sound and it repeats; shorter and it is cut. Left out, a new stroke is one pass of the sound.',
     { minimum: MIN_CLIP_SEC, maximum: LOOP_LENGTH_SEC },
   ),
-  row: integer('The top row it sits on, 0 at the top. Rows only place it on the field; they do not change the sound.', {
-    minimum: 0,
-  }),
+  row: integer(
+    'The top row it sits on, 0 at the top. The field has depth: a lower row plays further away (quieter, duller, off to a side, deeper in the room), by as much as set_depth says.',
+    { minimum: 0 },
+  ),
   rows: integer(`Brush size, 1 to ${MAX_STROKE_ROWS} rows: a thicker stroke plays louder (default ${DEFAULT_STROKE_ROWS}).`, {
     minimum: 1,
     maximum: MAX_STROKE_ROWS,
@@ -108,6 +116,28 @@ export function describeStroke(stroke: SampleRegion) {
       : {}),
     ...(isClipLooping(stroke) ? { repeats: true } : {}),
     ...(stroke.sourceDurationSec == null ? { soundNotDecodedYet: true } : {}),
+  }
+}
+
+/**
+ * A stroke as the tools hand it over: what it is, and where its row puts it in
+ * the depth of the field. A stroke in front, or any stroke on a flat field,
+ * has no place to speak of.
+ */
+function describeIn(host: AgentHost) {
+  const depth = host.arrangement.snapshot.depth
+  return (stroke: SampleRegion) => {
+    const place = strokePlace(stroke, depth)
+    if (place.depth <= 0) return describeStroke(stroke)
+    return {
+      ...describeStroke(stroke),
+      place: {
+        levelDb: place.levelDb,
+        pan: place.pan,
+        ...(place.lowpassHz === null ? {} : { lowpassHz: place.lowpassHz }),
+        ...(place.spaceDb === null ? {} : { roomSendDb: place.spaceDb }),
+      },
+    }
   }
 }
 
@@ -198,7 +228,12 @@ async function sourceDuration(host: AgentHost, sound: SoundEntry): Promise<numbe
 }
 
 function fieldOf(host: AgentHost) {
-  return { loopLengthSec: LOOP_LENGTH_SEC, snapSec: SNAP_SEC, fieldRows: host.state().fieldRows }
+  return {
+    loopLengthSec: LOOP_LENGTH_SEC,
+    snapSec: SNAP_SEC,
+    fieldRows: host.state().fieldRows,
+    depth: host.arrangement.snapshot.depth,
+  }
 }
 
 export const strokeTools: AgentTool[] = [
@@ -206,7 +241,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_strokes',
     title: 'List strokes',
     description:
-      'The strokes on the timeline: each with its id, sound, start, length, row and brush size, fades, mute, reverse and level automation. Also the size of the field. Filter by sound or time span.',
+      'The strokes on the timeline: each with its id, sound, start, length, row and brush size, fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. Also the size of the field and its depth. Filter by sound or time span.',
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
@@ -219,7 +254,7 @@ export const strokeTools: AgentTool[] = [
         .filter((stroke) => args.soundId === undefined || stroke.sampleId === args.soundId)
         .filter((stroke) => args.fromSec === undefined || clipEndSec(stroke) > args.fromSec)
         .filter((stroke) => args.toSec === undefined || stroke.startSec < args.toSec)
-        .map(describeStroke)
+        .map(describeIn(host))
       return { ...fieldOf(host), total: strokes.length, selectedStrokeId: host.state().selectedId, strokes }
     },
   },
@@ -278,8 +313,9 @@ export const strokeTools: AgentTool[] = [
       await host.settle()
       // In the order they were asked for, each as the arrangement now holds it.
       const held = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      const describe = describeIn(host)
       return {
-        painted: painted.map((stroke) => describeStroke(held.get(stroke.id) ?? stroke)),
+        painted: painted.map((stroke) => describe(held.get(stroke.id) ?? stroke)),
         total: host.arrangement.strokes.length,
         ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
       }
@@ -316,10 +352,11 @@ export const strokeTools: AgentTool[] = [
       await host.settle()
       // In the order they were named, so the answer lines up with the call.
       const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      const describe = describeIn(host)
       return {
         strokes: [...changed.keys()].flatMap((id) => {
           const stroke = now.get(id)
-          return stroke ? [describeStroke(stroke)] : []
+          return stroke ? [describe(stroke)] : []
         }),
       }
     },
@@ -374,7 +411,7 @@ export const strokeTools: AgentTool[] = [
       )
       host.select(copies[copies.length - 1].id)
       await host.settle()
-      return { copies: copies.map(describeStroke), total: host.arrangement.strokes.length }
+      return { copies: copies.map(describeIn(host)), total: host.arrangement.strokes.length }
     },
   },
   {
@@ -416,8 +453,8 @@ export const strokeTools: AgentTool[] = [
             const was = before.find((entry) => entry.id === stroke.id)
             return was !== undefined && (was.startSec !== stroke.startSec || was.durationSec !== stroke.durationSec)
           })
-          .map(describeStroke),
-        split: after.filter((stroke) => !beforeIds.has(stroke.id)).map(describeStroke),
+          .map(describeIn(host)),
+        split: after.filter((stroke) => !beforeIds.has(stroke.id)).map(describeIn(host)),
         total: after.length,
       }
     },
@@ -435,6 +472,21 @@ export const strokeTools: AgentTool[] = [
       host.select(null)
       await host.settle()
       return { removed, total: host.arrangement.strokes.length }
+    },
+  },
+  {
+    name: 'set_depth',
+    title: 'Set the depth of the field',
+    description: `Sets how much a stroke's height on the field does to its sound: Depth in the paint toolbar. A stroke on the top row is in front: at its own level, bright, dry and in the middle. Each row down moves it back, and ${DEPTH_ROWS} rows down it is fully back: ${-DEPTH_LEVEL_DB} dB quieter, its top end at ${DEPTH_FAR_HZ} Hz, more room than stroke, and off to one side or the other on the way (right, middle, left, middle, every ${PAN_WEAVE_ROWS} rows, wider the further back). amount scales all of it: 1 is the whole effect, 0 makes every row sound the same. Every stroke on the field is rewritten for it, in one undo step; depth changes that follow one another undo together. list_strokes gives each stroke's place.`,
+    area: 'strokes',
+    input: object(
+      { amount: number('0 (every row sounds the same) to 1 (the whole effect).', { minimum: 0, maximum: 1 }) },
+      ['amount'],
+    ),
+    run: async (args: { amount: number }, host) => {
+      host.arrangement.setDepth(args.amount)
+      await host.settle()
+      return { depth: host.arrangement.snapshot.depth, strokes: host.arrangement.strokes.map(describeIn(host)) }
     },
   },
   {

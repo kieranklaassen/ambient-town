@@ -7,7 +7,7 @@ outside, such as Codex.
 
 <!-- summary:start -->
 
-74 things a person can do: 69 an agent can do too, through 71 tools, and 5 only a person can.
+75 things a person can do: 70 an agent can do too, through 72 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -178,12 +178,13 @@ A new control needs its tool and its row:
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Read the field | Timeline | `list_strokes` |  |
+| Read the field, and where each row sits in its depth | Timeline; depth ruler | `list_strokes` |  |
 | Pick the tool: select, paint, erase, automate | Paint toolbar; 1 2 3 4 | `set_paint_tool` |  |
 | Pick the brush and its size | Sample row; mixer row; toolbar size | `set_brush` |  |
 | Paint a stroke; drop a sound on the field | Timeline drag; drag from browser | `add_strokes` |  |
 | Select a stroke | Timeline click | `select_stroke` |  |
-| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag | `update_strokes` |  |
+| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
+| Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
 | Mute, reverse | Toolbar; 0, 9 | `update_strokes` |  |
 | Draw, move and clear level automation | Automate tool; toolbar Automate and Clear | `update_strokes` |  |
@@ -320,6 +321,7 @@ A new control needs its tool and its row:
 | `duplicate_strokes` | Duplicate strokes |  |
 | `erase_span` | Erase part of the field |  |
 | `clear_strokes` | Clear the field |  |
+| `set_depth` | Set the depth of the field |  |
 | `select_stroke` | Select a stroke |  |
 | `set_paint_tool` | Pick the paint tool |  |
 | `set_brush` | Pick the brush |  |

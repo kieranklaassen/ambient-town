@@ -30,6 +30,9 @@ interface PaintToolbarProps {
   onFadeOutSelected: (sec: number) => void
   /** Switches to the automate tool with the stroke still selected. */
   onAutomateSelected: () => void
+  /** How much a stroke's height on the field does to its sound, 0..1. */
+  depth: number
+  onDepthChange: (depth: number) => void
   mixerOpen: boolean
   onMixerOpenChange: (open: boolean) => void
 }
@@ -78,7 +81,45 @@ function FadeField({ label, valueSec, maxSec, onChange, testId }: FadeFieldProps
   )
 }
 
-/** One row above the ruler: the tools, the brush and its size, and what can be done to the selection. */
+/** What one press of the depth field's arrows adds, in percent. */
+const DEPTH_STEP = 10
+
+interface DepthFieldProps {
+  depth: number
+  onChange: (depth: number) => void
+}
+
+/** How much the field's depth does, in percent: 100 is all of it, 0 a flat field. */
+function DepthField({ depth, onChange }: DepthFieldProps) {
+  // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <label
+      className="flex shrink-0 items-center border-l border-al-border pl-1 text-al-muted"
+      title="How much a stroke's height on the field does to its sound, in percent. Lower strokes play quieter, duller, off to a side and further into the room. 0 makes every row sound the same."
+    >
+      <span className="pr-1 whitespace-nowrap">Depth</span>
+      <input
+        type="number"
+        min={0}
+        max={100}
+        step={DEPTH_STEP}
+        value={draft ?? String(Math.round(depth * 100))}
+        onChange={(event) => {
+          const percent = event.target.valueAsNumber
+          const kept = Number.isFinite(percent) ? Math.min(Math.max(percent, 0), 100) : percent
+          setDraft(kept === percent || !Number.isFinite(percent) ? event.target.value : null)
+          if (Number.isFinite(kept)) onChange(kept / 100)
+        }}
+        onBlur={() => setDraft(null)}
+        className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
+        data-testid="depth-field"
+      />
+    </label>
+  )
+}
+
+/** One row above the ruler: the tools, the brush and its size, what can be done to the selection, and the field's depth. */
 export default function PaintToolbar({
   tool,
   onToolChange,
@@ -96,6 +137,8 @@ export default function PaintToolbar({
   onFadeInSelected,
   onFadeOutSelected,
   onAutomateSelected,
+  depth,
+  onDepthChange,
   mixerOpen,
   onMixerOpenChange,
   hint,
@@ -240,6 +283,7 @@ export default function PaintToolbar({
           </button>
         </div>
       )}
+      <DepthField depth={depth} onChange={onDepthChange} />
       <button
         type="button"
         aria-pressed={mixerOpen}

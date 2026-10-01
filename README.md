@@ -23,6 +23,10 @@ What is painted lives in one live-mix score document (`app/frontend/pages/live/a
 
 **Reverse** (or **9**) plays the selected stroke backwards. A stroke that plays its sound once keeps the same part of it; one that repeats keeps its trim.
 
+### Depth: where a stroke sits is how near it sounds
+
+The field has depth from top to bottom (`app/frontend/pages/live/paint-depth.ts`). A stroke on the top row is in front: at its own level, bright, dry and in the middle. Each row down moves it back: half a dB quieter, a little duller, further into a long dark room, and off to one side or the other (right, middle, left, middle, every eight rows, wider the further back). Twenty-four rows down it is fully back: 12 dB quieter, its top end at 2.4 kHz, and more room than stroke. So one sound painted in two places is heard in two places at once. The ruler down the left of the field shows the level in dB and the line the pan follows, with a dot for the selected stroke; **Depth** in the toolbar scales the whole effect, and 0 makes every row sound the same. The place is written onto each stroke's clip (`pan`, `lowpassHz`, `spaceDb`, and the level in `gainDb`), so it is saved, undone and in the export; the room is live-mix's per-track space, ahead of the sound's own effects and fader. An agent sets the amount with `set_depth` and reads each stroke's place from `list_strokes`.
+
 ### Chords
 
 The Chords device in front of the instrument plays a loop of four chords in the key of the Scale bar. Its grid has the loop's four places down the side and the key's seven chords across, in a ring of thirds, so the chords next to one another share two notes. A click on the grid puts that chord in that place, and the chord that sounds changes there and then; a dot in a cell is larger the more notes the chord shares with the one before its place.

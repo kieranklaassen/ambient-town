@@ -18,20 +18,24 @@
 //
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
-// stroke moved.
+// stroke moved. So is how much a stroke's height on the field does to its
+// sound (the depth, `paint-depth.ts`).
 //
 // Some clip fields and one lane are derived from the strokes: the fades
-// after crossfades, the gain from the brush size, `loop` and the part it
-// repeats from the source length, and the level lane's breakpoints. Every edit goes through
+// after crossfades, the gain from the brush size and the depth, the stroke's
+// place (pan, top end, room) from its row, `loop` and the part it repeats
+// from the source length, and the level lane's breakpoints. Every edit goes through
 // `arrangementOps`, which diffs the strokes it is given against the document
 // and writes the derived parts along with the change, so the document is
 // always playable as it stands.
 
 import {
+  CLIP_PLACEMENT_KEYS,
   ScoreDocument,
   sameJson,
   type Breakpoint,
   type Clip,
+  type ClipPatch,
   type JsonObject,
   type JsonValue,
   type Operation,
@@ -41,6 +45,7 @@ import {
 
 import {
   CHORDS_META,
+  DEPTH_META,
   KEY_META,
   brushLaneId,
   brushTracksOf,
@@ -52,6 +57,7 @@ import {
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
+import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { applySourceDuration, effectiveFades, type ClipFades } from './timeline-clips'
 import {
@@ -198,6 +204,15 @@ export function soundsOf(score: Score): ArrangementSound[] {
   })
 }
 
+/** How much a stroke's height on the field does to its sound, 0..1: all of it until the user turns it down. */
+export function depthAmountOf(score: Score): number {
+  const entry = score.meta?.[DEPTH_META]
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+    return DEFAULT_DEPTH_AMOUNT
+  }
+  return typeof entry.amount === 'number' ? clampDepthAmount(entry.amount) : DEFAULT_DEPTH_AMOUNT
+}
+
 // Strokes into the document -------------------------------------------------------
 
 function paintMeta(stroke: SampleRegion, z: number): JsonObject {
@@ -214,8 +229,8 @@ function paintMeta(stroke: SampleRegion, z: number): JsonObject {
 }
 
 /** The clip a stroke is in the document: what it plays, and what the field knows about it. */
-export function strokeClip(stroke: SampleRegion, fades: ClipFades, z: number): Clip {
-  const clip = regionToClip(stroke, fades)
+export function strokeClip(stroke: SampleRegion, fades: ClipFades, z: number, depth = 0): Clip {
+  const clip = regionToClip(stroke, fades, depth)
   if (stroke.muted) clip.muted = true
   clip.meta = { paint: paintMeta(stroke, z) }
   return clip
@@ -231,10 +246,14 @@ const PLAYED_FIELDS = [
 ] as const
 
 /** The fields of `wanted` that differ from `current`, or null when the clip already matches. */
-function clipPatch(current: Clip, wanted: Clip): Partial<Omit<Clip, 'id'>> | null {
-  const patch: Partial<Omit<Clip, 'id'>> = {}
+function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
+  const patch: ClipPatch = {}
   for (const field of PLAYED_FIELDS) {
     if (current[field] !== wanted[field]) patch[field] = wanted[field]
+  }
+  // A stroke's place: a part of it the stroke no longer has is taken off the clip.
+  for (const field of CLIP_PLACEMENT_KEYS) {
+    if (current[field] !== wanted[field]) patch[field] = wanted[field] ?? null
   }
   if (current.fadeCurve !== wanted.fadeCurve) patch.fadeCurve = wanted.fadeCurve
   if ((current.loop ?? false) !== (wanted.loop ?? false)) patch.loop = wanted.loop ?? false
@@ -276,9 +295,14 @@ function sameBreakpoints(a: readonly Breakpoint[], b: readonly Breakpoint[]): bo
  * removed and changed on their sounds' tracks, with the crossfades and level
  * lanes that follow from them. Empty when the document already does. Every
  * sound in `next` needs its track first (`soundOps`); strokes of a sound
- * without one are left out.
+ * without one are left out. `depth` is the depth the clips are written for:
+ * the document's own, unless the same edit is changing it.
  */
-export function arrangementOps(score: Score, next: readonly SampleRegion[]): Operation[] {
+export function arrangementOps(
+  score: Score,
+  next: readonly SampleRegion[],
+  depth: number = depthAmountOf(score),
+): Operation[] {
   const ops: Operation[] = []
   const fades = effectiveFades(next)
 
@@ -302,7 +326,7 @@ export function arrangementOps(score: Score, next: readonly SampleRegion[]): Ope
   for (const { sampleId, track } of brushTracksOf(score)) {
     const strokes = bySample.get(sampleId) ?? []
     const wanted = strokes.map((stroke) =>
-      strokeClip(stroke, fades.get(stroke.id) ?? stroke, stacking.get(stroke.id) ?? ++top),
+      strokeClip(stroke, fades.get(stroke.id) ?? stroke, stacking.get(stroke.id) ?? ++top, depth),
     )
     const wantedIds = new Set(wanted.map((clip) => clip.id))
     const current = new Map(track.clips.map((clip) => [clip.id, clip]))
@@ -353,6 +377,8 @@ export interface ArrangementSnapshot {
   key: ScaleLock
   /** The chord loop. */
   chords: ChordSetup
+  /** How much a stroke's height on the field does to its sound, 0..1. */
+  depth: number
   canUndo: boolean
   canRedo: boolean
 }
@@ -398,6 +424,9 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
     })
   )
 }
+
+/** The gesture depth changes share when no other one is open. */
+const DEPTH_GESTURE = 'depth'
 
 /**
  * The page's handle on the arrangement. Edits hand it the strokes as they
@@ -448,6 +477,7 @@ export class Arrangement {
       loopEnabled: score.transport.loop.enabled,
       key: this.keyEntry.of(score),
       chords: this.chordsEntry.of(score),
+      depth: depthAmountOf(score),
       canUndo,
       canRedo,
     }
@@ -459,6 +489,7 @@ export class Arrangement {
       previous.loopEnabled === next.loopEnabled &&
       previous.key === next.key &&
       previous.chords === next.chords &&
+      previous.depth === next.depth &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
     this.snapshotValue = unchanged ? previous : next
@@ -542,6 +573,25 @@ export class Arrangement {
     const next = chordsToJson(chords)
     if (sameJson(chordsToJson(this.chordsEntry.of(this.document.score)), next)) return
     this.setMeta(CHORDS_META, next, label, options.history !== false)
+  }
+
+  /**
+   * How much a stroke's height on the field does to its sound, 0..1. Every
+   * stroke is rewritten for it in the same step, and changes that follow one
+   * another with no other edit between them undo together, so stepping the
+   * depth down to where it sounds right is one undo.
+   */
+  setDepth(amount: number): void {
+    const score = this.document.score
+    const depth = clampDepthAmount(amount)
+    if (depth === depthAmountOf(score)) return
+    const ops: Operation[] = [
+      { type: 'score.setMeta', patch: { [DEPTH_META]: { amount: depth } } },
+      ...arrangementOps(score, settledStrokes(score), depth),
+    ]
+    const label = 'Change depth'
+    const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
+    this.document.apply(op, { gesture: this.gesture ?? DEPTH_GESTURE, label })
   }
 
   undo(): boolean {

@@ -29,7 +29,7 @@ const START_AUDIO_POLL_MS = 50
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
-  const { strokes, sounds, loopEnabled, canUndo, canRedo } = host.arrangement.snapshot
+  const { strokes, sounds, loopEnabled, depth, canUndo, canRedo } = host.arrangement.snapshot
   const instrument = describeDevice(host)(state.instrumentId)
   const made = host.made.snapshot
   const hints: string[] = []
@@ -55,6 +55,7 @@ export function describeState(host: AgentHost) {
     timeline: {
       strokes: strokes.length,
       fieldRows: state.fieldRows,
+      depth,
       sounds: sounds.map((sound) => ({ soundId: sound.sampleId, name: sound.name, strokes: sound.strokes })),
       canUndo,
       canRedo,

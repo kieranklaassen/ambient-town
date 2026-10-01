@@ -15,6 +15,7 @@ import { CHORD_FEELS } from '@/audio/chords'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { MADE_SOUND_MAX_SEC } from '@/audio/made-sounds'
 import { SCALES } from '@/audio/play-tools'
+import { DEPTH_ROWS } from '@/pages/live/paint-depth'
 import { MAX_STROKE_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
 import type { AgentHost } from './host'
@@ -27,7 +28,7 @@ const WORDS = `Ambient Live is a workstation for ambient music. The person paint
 Words the app uses, and you should use with the person:
 - Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours or earlier ones); the library holds uploads; the local folder holds files from the person's disk. Every sound has a numeric id (soundId).
 - Stroke: one painted piece of a sound on the timeline, from a start time for a length, on some rows. Longer than its sound, it repeats it. A stroke has fades, a mute, a reverse switch and a level automation line.
-- Field: the timeline, a ${LOOP_LENGTH_SEC}-second loop. Time runs left to right and snaps to ${SNAP_SEC} s. Rows run top to bottom and only place strokes; a stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
+- Field: the timeline, a ${LOOP_LENGTH_SEC}-second loop. Time runs left to right and snaps to ${SNAP_SEC} s. Rows run top to bottom and are the depth of the field: a stroke on the top row is in front, and each row down plays it further away (quieter, duller, off to a side, deeper in a room), fully back ${DEPTH_ROWS} rows down. set_depth scales that, and 0 makes every row sound the same. A stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
 - Brush: the sound the person's pointer paints with, and the sound a sample instrument plays.
 - Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument. "master" is everything, and ends in a plate reverb.
 - Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.

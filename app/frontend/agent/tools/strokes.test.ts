@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { strokePlace } from '@/pages/live/paint-depth'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import { DEFAULT_STROKE_ROWS, MAX_STROKE_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
@@ -423,10 +424,31 @@ describe('list_strokes', () => {
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
       fieldRows: 20,
+      depth: 1,
       total: 0,
       selectedStrokeId: null,
       strokes: [],
     })
+  })
+
+  it('says where a stroke’s row puts it in the depth of the field, and nothing for one in front', async () => {
+    const { host, long } = await setup()
+    const [front, back] = await paint(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 4, row: 0 },
+      { soundId: long.soundId, startSec: 8, durationSec: 4, row: 10 },
+    ])
+    expect(front).not.toHaveProperty('place')
+    const place = strokePlace({ row: 10, rows: DEFAULT_STROKE_ROWS })
+    expect(back.place).toEqual({
+      levelDb: place.levelDb,
+      pan: place.pan,
+      lowpassHz: place.lowpassHz,
+      roomSendDb: place.spaceDb,
+    })
+    expect(back.place.levelDb).toBeLessThan(0)
+    expect((await call(host, 'list_strokes')).strokes).toEqual([front, back])
+    // Moved to the top row it comes to the front.
+    expect(await update(host, back.strokeId, { row: 0 })).not.toHaveProperty('place')
   })
 
   it('lists every stroke as add_strokes described it', async () => {
@@ -1091,6 +1113,54 @@ describe('clear_strokes', () => {
     const { host } = await setup()
     expect(await call(host, 'clear_strokes')).toEqual({ removed: 0, total: 0 })
     expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+})
+
+describe('set_depth', () => {
+  it('scales what a row does to the sound, as Depth in the toolbar does', async () => {
+    const { host, long } = await setup()
+    const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4, row: 12 }])
+    expect(stroke.place.levelDb).toBe(strokePlace({ row: 12, rows: DEFAULT_STROKE_ROWS }).levelDb)
+
+    const half = await call(host, 'set_depth', { amount: 0.5 })
+    expect(half.depth).toBe(0.5)
+    expect(host.arrangement.snapshot.depth).toBe(0.5)
+    expect(half.strokes).toHaveLength(1)
+    expect(half.strokes[0].place.levelDb).toBe(strokePlace({ row: 12, rows: DEFAULT_STROKE_ROWS }, 0.5).levelDb)
+    expect((await call(host, 'list_strokes')).depth).toBe(0.5)
+    expect((await call(host, 'get_state')).timeline.depth).toBe(0.5)
+    // The stroke has not moved.
+    expect(stored(host, stroke.strokeId).row).toBe(12)
+  })
+
+  it('makes every row sound the same at 0: no stroke has a place', async () => {
+    const { host, long } = await setup()
+    await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4, row: 12 }])
+    const flat = await call(host, 'set_depth', { amount: 0 })
+    expect(flat.depth).toBe(0)
+    expect(flat.strokes[0]).not.toHaveProperty('place')
+    const [painted] = await paint(host, [{ soundId: long.soundId, startSec: 8, durationSec: 4, row: 18 }])
+    expect(painted).not.toHaveProperty('place')
+  })
+
+  it('is one undo step, shared with the person', async () => {
+    const { host, long } = await setup()
+    await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4, row: 12 }])
+    await call(host, 'set_depth', { amount: 0.8 })
+    await call(host, 'set_depth', { amount: 0.3 })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.depth).toBe(1)
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    await call(host, 'redo')
+    expect(host.arrangement.snapshot.depth).toBe(0.3)
+  })
+
+  it('refuses an amount outside 0 to 1, and a call without one', async () => {
+    const { host } = await setup()
+    expect(await refusal(host, 'set_depth', { amount: 1.5 })).toMatch(/amount/)
+    expect(await refusal(host, 'set_depth', { amount: -0.1 })).toMatch(/amount/)
+    expect(await refusal(host, 'set_depth', {})).toMatch(/amount/)
+    expect(host.arrangement.snapshot.depth).toBe(1)
   })
 })
 
