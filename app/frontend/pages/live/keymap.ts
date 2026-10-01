@@ -26,6 +26,9 @@ export type ShortcutAction =
   | 'stroke.delete'
   | 'stroke.mute'
   | 'stroke.duplicate'
+  | 'history.undo'
+  | 'history.redo'
+  | 'session.save'
 
 /** Offset 0 is the default C3–C4 computer-keyboard range (MIDI 48–60). */
 export const KEYBOARD_OCTAVE_MIN = -4
@@ -114,21 +117,15 @@ export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
   },
   {
     keys: 'Mod+Z',
-    description: 'Undo',
-    deferred: true,
-    deferredReason: 'No session undo stack yet',
+    description: 'Undo the last edit to the arrangement',
   },
   {
     keys: 'Mod+Shift+Z',
     description: 'Redo',
-    deferred: true,
-    deferredReason: 'No session undo stack yet',
   },
   {
     keys: 'Mod+S',
-    description: 'Save session',
-    deferred: true,
-    deferredReason: 'No session persistence path yet',
+    description: 'Save the arrangement now (it also saves by itself)',
   },
 ] as const
 
@@ -266,7 +263,20 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     return 'browser.focusFilter'
   }
 
-  // Bare Z/X — Mod+Z is deferred undo, not octave.
+  // Undo and redo: Mod+Z, Mod+Shift+Z, and Ctrl+Y where that is the habit.
+  if (hasMod(event) && !event.altKey && event.code === 'KeyZ') {
+    return event.shiftKey ? 'history.redo' : 'history.undo'
+  }
+  if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.code === 'KeyY') {
+    return 'history.redo'
+  }
+
+  // The arrangement saves by itself; Mod+S writes it now and keeps the browser's own save dialog away.
+  if (hasMod(event) && !event.altKey && !event.shiftKey && event.code === 'KeyS') {
+    return 'session.save'
+  }
+
+  // Bare Z/X — Mod+Z is undo, not octave.
   if (
     bareKey(event) &&
     !event.shiftKey &&
@@ -316,6 +326,9 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'overlay.shortcuts':
     case 'overlay.dismiss':
     case 'stroke.duplicate':
+    case 'history.undo':
+    case 'history.redo':
+    case 'session.save':
       return true
     case 'tool.select':
     case 'tool.paint':

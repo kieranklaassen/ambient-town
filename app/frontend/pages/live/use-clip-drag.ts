@@ -118,6 +118,9 @@ interface UseClipDragOptions {
   laneRef: RefObject<HTMLDivElement | null>
   loopLengthSec?: number
   onClipChange: (clip: SampleRegion) => void
+  /** A press on a stroke starts one edit, and letting go ends it. */
+  onGestureStart?: () => void
+  onGestureEnd?: () => void
 }
 
 /**
@@ -129,6 +132,8 @@ export function useClipDrag({
   laneRef,
   loopLengthSec = LOOP_LENGTH_SEC,
   onClipChange,
+  onGestureStart,
+  onGestureEnd,
 }: UseClipDragOptions) {
   const sessionRef = useRef<ClipDragSession | null>(null)
   const draggedRef = useRef(false)
@@ -172,8 +177,9 @@ export function useClipDrag({
       }
       draggedRef.current = false
       setDragTarget(target)
+      onGestureStart?.()
     },
-    [laneRef, loopLengthSec],
+    [laneRef, loopLengthSec, onGestureStart],
   )
 
   const onPointerMove = useCallback(
@@ -203,7 +209,8 @@ export function useClipDrag({
     }
     sessionRef.current = null
     setDragTarget(null)
-  }, [])
+    onGestureEnd?.()
+  }, [onGestureEnd])
 
   /** True while a drag is in flight or just ended, so the surface skips its seek click. */
   const consumeDragClick = useCallback(() => {

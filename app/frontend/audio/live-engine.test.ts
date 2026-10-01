@@ -1,7 +1,8 @@
 // The graph the workstation runs on, built on the library's recording mocks
 // with the real committed engine.wasm and dattorro.wasm: proves the wiring
 // (synth + brush tracks → clips group → master 0.8 → plate → meter →
-// destination), the parameter routing, and that engine.wasm implements the
+// destination), that the painted half follows the arrangement's score
+// document, the parameter routing, and that engine.wasm implements the
 // device ABI plus the instrument's extras.
 
 import { readFile } from 'node:fs/promises'
@@ -15,10 +16,12 @@ import {
   MidiDecoder,
   controlTargetKey,
   parseMappingTable,
+  ScoreDocument,
   type Breakpoint,
   type Clip,
   type ControlEvent,
   type ControlTarget,
+  type Operation,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import {
@@ -36,6 +39,11 @@ import {
   type WorkletNodeFactory,
 } from '@kieranklaassen/live-mix/dsp'
 
+import {
+  brushLaneId,
+  createArrangementScore,
+  soundOps,
+} from './arrangement-score'
 import {
   MIDI_MAP_STORAGE_KEY,
   createLiveControlSurface,
@@ -80,15 +88,33 @@ beforeAll(async () => {
   )
 })
 
-async function build(sampleInstruments?: ReadonlySet<string>) {
+async function build(sampleInstruments?: ReadonlySet<string>, document?: ScoreDocument) {
   const { LiveEngine } = await import('./live-engine')
   const ctx = createMockContext({ sampleRate: 48000 })
-  const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, {
-    instrument: { wasm: engineModule, createNode: mockNodeFactory },
-    plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
-    sampleInstruments,
-  })
+  const live = await LiveEngine.create(
+    asAudioContext(ctx) as AudioContext,
+    {
+      instrument: { wasm: engineModule, createNode: mockNodeFactory },
+      plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+      sampleInstruments,
+    },
+    document,
+  )
   return { ctx, live }
+}
+
+/** Applies operations to the engine's document, as the page's arrangement does, and waits for the graph. */
+async function edit(live: LiveEngine, ...ops: Operation[]) {
+  for (const op of ops) live.document.apply(op)
+  await live.whenRendered()
+}
+
+/** Gives a sound its source, track and level lane, the way the arrangement does before the first stroke. */
+async function addSound(live: LiveEngine, sampleId: number, name = `Sample ${sampleId}`) {
+  await edit(live, ...soundOps(live.document.score, { sampleId, name }))
+  const brush = live.brushTrack(sampleId)
+  if (!brush) throw new Error(`no brush track for ${sampleId}`)
+  return brush
 }
 
 describe('engine.wasm', () => {
@@ -433,14 +459,22 @@ describe('LiveEngine instruments', () => {
     expect(pads[0].device.loadSample).not.toHaveBeenCalled()
   })
 
-  it('disposes a sound\u2019s effects with its brush track', async () => {
+  it('adds a sound\u2019s effects through the arrangement, after its level trim', async () => {
     const { ctx, live } = await build()
-    const { track } = live.brushTrack(7)
-    const effect = fakeInstrument(ctx, 'echo', []).device
-    track.strip.addInsert(effect)
+    const { track } = await addSound(live, 7)
+    const made = registerInstrument(live, ctx, 'echo', [])
+    await edit(live, {
+      type: 'device.add',
+      owner: 'brush-7',
+      device: { id: 'echo-1', deviceId: 'echo', params: {}, bypass: false },
+    })
     expect(track.strip.inserts).toHaveLength(BRUSH_PINNED_INSERTS + 1)
-    live.removeBrushTrack(7)
-    expect(effect.dispose).toHaveBeenCalledTimes(1)
+    expect(track.strip.inserts[BRUSH_PINNED_INSERTS]).toBe(made[0].device)
+    // Undo takes it out of the graph and disposes it.
+    live.document.undo()
+    await live.whenRendered()
+    expect(track.strip.inserts).toHaveLength(BRUSH_PINNED_INSERTS)
+    expect(made[0].device.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the plate first on the master so added effects follow it', async () => {
@@ -474,9 +508,10 @@ describe('LiveEngine brush tracks', () => {
     expect(brushTrackName(12)).toBe('brush-12')
   })
 
-  it('makes one audio track per sample, the first time it is asked for, and reuses it', async () => {
+  it('has no track for a sound until the arrangement gives it one, then keeps handing back the same one', async () => {
     const { live } = await build()
-    const brush = live.brushTrack(7)
+    expect(live.brushTrack(7)).toBeNull()
+    const brush = await addSound(live, 7)
     expect(brush.sampleId).toBe(7)
     expect(brush.track.name).toBe('brush-7')
     expect(live.engine.track('brush-7')).toBe(brush.track)
@@ -485,27 +520,27 @@ describe('LiveEngine brush tracks', () => {
     expect(brush.track.lookaheadSec).toBe(0.2)
 
     expect(live.brushTrack(7)).toBe(brush)
-    expect(live.brushTrack(7).track).toBe(brush.track)
     expect(live.engine.tracks).toHaveLength(1)
 
-    const other = live.brushTrack(9)
+    const other = await addSound(live, 9)
     expect(other).not.toBe(brush)
     expect(other.track).not.toBe(brush.track)
     expect(other.automation).not.toBe(brush.automation)
+    expect(live.brushTrack(7)).toBe(brush)
     expect(live.engine.tracks.map((track) => track.name)).toEqual(['brush-7', 'brush-9'])
   })
 
   it('routes each brush track through the clips group into the master', async () => {
     const { ctx, live } = await build()
     const master = ctx.gains[0]
-    const { track } = live.brushTrack(7)
+    const { track } = await addSound(live, 7)
     expect(live.clips.members).toEqual([track.strip])
     expect(track.strip.parent).toBe(live.clips.strip)
     expect(asNode(track.strip.output).reaches(asNode(live.clips.input))).toBe(true)
     expect(asNode(track.strip.output).reaches(master)).toBe(true)
     expect(asNode(track.strip.output).reaches(ctx.destination)).toBe(true)
 
-    live.brushTrack(9)
+    await addSound(live, 9)
     expect(live.clips.members).toHaveLength(2)
     // The group fader is one level for all painted sound.
     ctx.currentTime = 1
@@ -516,8 +551,9 @@ describe('LiveEngine brush tracks', () => {
   it('gives each brush track a gain insert its level lane writes to, leaving the fader alone', async () => {
     const { ctx, live } = await build()
     const gainsBefore = ctx.gains.length
-    const brush = live.brushTrack(7)
-    expect(brush.track.strip.inserts).toHaveLength(1)
+    const brush = await addSound(live, 7)
+    expect(brush.track.strip.inserts).toHaveLength(BRUSH_PINNED_INSERTS)
+    expect(brush.track.strip.inserts[0].id).toBe('utility')
     expect(ctx.gains.length).toBeGreaterThan(gainsBefore)
 
     // The lane is in dB over the utility's gain range, flat at unity until automated.
@@ -532,29 +568,30 @@ describe('LiveEngine brush tracks', () => {
     expect(writers[0].lane).toBe(brush.automation)
     expect(brush.track.strip.level).toBe(1)
 
-    live.brushTrack(9)
+    await addSound(live, 9)
     expect(live.engine.automation.writers.size).toBe(2)
   })
 
   it('writes the level lane to the insert while the transport plays', async () => {
     const { ctx, live } = await build()
-    const brush = live.brushTrack(7)
+    const brush = await addSound(live, 7)
     const written = () => ctx.gains.filter((gain) => gain.gain.events.length > 0)
-    expect(written()).toEqual([])
+    const before = written()
 
     // −20 dB across the first four seconds of the loop.
-    brush.automation.replace([
-      { timeSec: 0, value: -20, curve: 'linear' },
-      { timeSec: 4, value: -20, curve: 'linear' },
-    ])
+    await edit(live, {
+      type: 'lane.setBreakpoints',
+      id: brushLaneId(7),
+      breakpoints: [
+        { timeSec: 0, value: -20, curve: 'linear' },
+        { timeSec: 4, value: -20, curve: 'linear' },
+      ],
+    })
     live.engine.transport.start()
     live.engine.automation.tick()
-    expect(written()).toHaveLength(1)
-    const [trim] = written()
-    const first = trim.gain.events[0]
-    expect(first.method).toBe('setValueAtTime')
-    expect(first.args[0]).toBeCloseTo(0.1, 6)
-    expect(first.args[1]).toBe(0)
+    const [trim] = written().filter((gain) => !before.includes(gain))
+    const event = trim.gain.events.find((entry) => entry.method === 'setValueAtTime')
+    expect(event?.args[0]).toBeCloseTo(0.1, 6)
     // The insert sits on the track, ahead of the group; the mixer's fader is not what moves.
     expect(trim).not.toBe(brush.track.strip.fader)
     expect(trim).not.toBe(live.clips.strip.fader)
@@ -562,103 +599,66 @@ describe('LiveEngine brush tracks', () => {
     await live.close()
   })
 
-  it('lists the brush tracks in the order the samples were first painted', async () => {
+  it('lists the brush tracks in the order the sounds were first used', async () => {
     const { live } = await build()
     expect(live.brushTracks()).toEqual([])
-    const nine = live.brushTrack(9)
-    const seven = live.brushTrack(7)
-    live.brushTrack(9)
+    const nine = await addSound(live, 9)
+    const seven = await addSound(live, 7)
     expect(live.brushTracks()).toEqual([nine, seven])
     expect(live.brushTracks().map((brush) => brush.sampleId)).toEqual([9, 7])
     // A fresh list each time: the caller cannot reorder the engine's own.
     expect(live.brushTracks()).not.toBe(live.brushTracks())
   })
 
-  it('removeBrushTrack takes the track, its insert and its lane writer out of the engine', async () => {
-    const { live } = await build()
-    const seven = live.brushTrack(7)
-    const nine = live.brushTrack(9)
-    const output = asNode(seven.track.strip.output)
-    const disconnects = output.disconnectCalls.count
-
-    live.removeBrushTrack(7)
-    expect(live.brushTracks()).toEqual([nine])
-    expect(live.engine.tracks).toEqual([nine.track])
-    expect(() => live.engine.track('brush-7')).toThrow()
-    expect(live.clips.members).toEqual([nine.track.strip])
-    expect([...live.engine.automation.writers].map((writer) => writer.lane)).toEqual([nine.automation])
-    expect(output.disconnectCalls.count).toBeGreaterThan(disconnects)
-    expect(output.reaches(asNode(live.clips.input))).toBe(false)
-
-    // Asking again starts a fresh track under the same name.
-    const again = live.brushTrack(7)
-    expect(again).not.toBe(seven)
-    expect(again.track).not.toBe(seven.track)
-    expect(again.track.name).toBe('brush-7')
-    expect(live.brushTracks()).toEqual([nine, again])
-  })
-
-  it('removeBrushTrack ignores a sample that has no track', async () => {
-    const { live } = await build()
-    const seven = live.brushTrack(7)
-    expect(() => live.removeBrushTrack(8)).not.toThrow()
-    expect(live.brushTracks()).toEqual([seven])
-    live.removeBrushTrack(7)
-    expect(() => live.removeBrushTrack(7)).not.toThrow()
-    expect(live.brushTracks()).toEqual([])
-  })
-
-  it('forgetSample removes the sample\u2019s brush track along with its audio', async () => {
+  it('forgetSample drops the audio and keeps the sound’s track and strokes', async () => {
     const { live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))
     await live.loadSample(9, new ArrayBuffer(2))
-    live.setArrangement([
-      { sampleId: 7, clips: [clip('a', 7)], automation: [] },
-      { sampleId: 9, clips: [clip('b', 9)], automation: [] },
-    ])
-    const nine = live.brushTracks()[1]
+    const seven = await addSound(live, 7)
+    const nine = await addSound(live, 9)
+    await edit(
+      live,
+      { type: 'clip.add', track: 'brush-7', clip: clip('a', 7) },
+      { type: 'clip.add', track: 'brush-9', clip: clip('b', 9) },
+    )
 
     live.forgetSample(7)
     expect(live.sample(7)).toBeUndefined()
     expect(live.sample(9)).toBeDefined()
-    expect(live.brushTracks()).toEqual([nine])
-    expect(live.engine.tracks.map((track) => track.name)).toEqual(['brush-9'])
-    expect(live.clips.members).toEqual([nine.track.strip])
-    expect(live.engine.automation.writers.size).toBe(1)
+    expect(live.brushTracks()).toEqual([seven, nine])
+    expect(seven.track.clips.all().map((placed) => placed.id)).toEqual(['a'])
+    expect(seven.track.voices()).toEqual([])
     expect(nine.track.clips.all().map((placed) => placed.id)).toEqual(['b'])
   })
 })
 
-describe('LiveEngine.setArrangement', () => {
+describe('LiveEngine follows the arrangement', () => {
   const level: Breakpoint[] = [
-    { timeSec: 4, value: -20, curve: 'linear' },
+    { timeSec: 4, value: -20 },
     { timeSec: 8, value: 0, curve: 'step' },
   ]
 
-  it('puts each sample\u2019s clips on its own brush track, making the tracks it needs', async () => {
+  it('starts on an empty arrangement of its own: the clips group and the loop', async () => {
     const { live } = await build()
-    live.setArrangement([
-      { sampleId: 7, clips: [clip('a', 7, 0), clip('b', 7, 8)], automation: level },
-      { sampleId: 9, clips: [clip('c', 9, 2)], automation: [] },
-    ])
-    expect(live.brushTracks().map((brush) => brush.sampleId)).toEqual([7, 9])
-    const [seven, nine] = live.brushTracks()
-    expect(seven.track.name).toBe('brush-7')
-    expect(seven.track.clips.all()).toEqual([clip('a', 7, 0), clip('b', 7, 8)])
-    expect(nine.track.clips.all()).toEqual([clip('c', 9, 2)])
-    // No clip strays onto the other sample's track.
-    expect(seven.track.clips.has('c')).toBe(false)
-    expect(nine.track.clips.has('a')).toBe(false)
-    expect(live.brushTrack(7)).toBe(seven)
+    expect(live.unplayable).toBeNull()
+    expect(live.document.score.groups.map((group) => group.id)).toEqual(['clips'])
+    expect(live.renderer.group('clips')).toBe(live.clips)
+    expect(live.arbiter.document).toBe(live.document)
   })
 
-  it('writes each sample\u2019s level lane and leaves the others at unity', async () => {
+  it('puts each sound’s clips on its own brush track and its level on its lane', async () => {
     const { live } = await build()
-    live.setArrangement([
-      { sampleId: 7, clips: [clip('a', 7)], automation: level },
-      { sampleId: 9, clips: [clip('c', 9)], automation: [] },
-    ])
-    const [seven, nine] = live.brushTracks()
+    const seven = await addSound(live, 7)
+    const nine = await addSound(live, 9)
+    await edit(
+      live,
+      { type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 0) },
+      { type: 'clip.add', track: 'brush-7', clip: clip('b', 7, 8) },
+      { type: 'clip.add', track: 'brush-9', clip: clip('c', 9, 2) },
+      { type: 'lane.setBreakpoints', id: brushLaneId(7), breakpoints: level },
+    )
+    expect(seven.track.clips.all()).toEqual([clip('a', 7, 0), clip('b', 7, 8)])
+    expect(nine.track.clips.all()).toEqual([clip('c', 9, 2)])
     expect(seven.automation.breakpoints.map(({ timeSec, value }) => [timeSec, value])).toEqual([
       [4, -20],
       [8, 0],
@@ -668,73 +668,114 @@ describe('LiveEngine.setArrangement', () => {
     expect(nine.automation.valueAt(6)).toBe(0)
   })
 
-  it('replaces the previous arrangement on the tracks it already has', async () => {
+  it('undo and redo reach the graph, and a mixer setting made on the engine stays', async () => {
     const { live } = await build()
-    live.setArrangement([
-      { sampleId: 7, clips: [clip('a', 7, 0), clip('b', 7, 8)], automation: level },
-    ])
-    const seven = live.brushTrack(7)
+    const seven = await addSound(live, 7)
+    await edit(live, { type: 'clip.add', track: 'brush-7', clip: clip('a', 7) })
+    await edit(live, { type: 'clip.update', track: 'brush-7', id: 'a', patch: { startSec: 6 } })
+    expect(seven.track.clips.get('a')?.startSec).toBe(6)
 
-    live.setArrangement([
-      { sampleId: 7, clips: [clip('b', 7, 12), clip('d', 7, 20)], automation: [] },
-    ])
-    expect(live.brushTracks()).toEqual([seven])
-    expect(live.engine.tracks).toHaveLength(1)
-    expect(seven.track.clips.all()).toEqual([clip('b', 7, 12), clip('d', 7, 20)])
-    expect(seven.track.clips.has('a')).toBe(false)
-    expect(seven.automation.breakpoints).toEqual([])
-  })
-
-  it('empties the track of a sample that left the arrangement but keeps it for the mixer', async () => {
-    const { live } = await build()
-    live.setArrangement([
-      { sampleId: 7, clips: [clip('a', 7)], automation: level },
-      { sampleId: 9, clips: [clip('c', 9)], automation: [] },
-    ])
-    const [seven, nine] = live.brushTracks()
-    seven.track.strip.setLevel(0.4)
-    seven.track.strip.setMute(true)
-
-    live.setArrangement([{ sampleId: 9, clips: [clip('c', 9, 6)], automation: level }])
-    expect(live.brushTracks()).toEqual([seven, nine])
+    live.document.undo()
+    await live.whenRendered()
+    expect(seven.track.clips.get('a')?.startSec).toBe(0)
+    live.document.undo()
+    await live.whenRendered()
     expect(seven.track.clips.all()).toEqual([])
-    expect(seven.automation.breakpoints).toEqual([])
-    expect(nine.track.clips.all()).toEqual([clip('c', 9, 6)])
-    expect(nine.automation.breakpoints).toHaveLength(2)
-
-    // Painting the sample again finds its fader where it was left.
-    live.setArrangement([{ sampleId: 7, clips: [clip('e', 7)], automation: [] }])
+    // The track outlives its last stroke.
     expect(live.brushTrack(7)).toBe(seven)
-    expect(seven.track.strip.level).toBe(0.4)
-    expect(seven.track.strip.mute).toBe(true)
-    expect(seven.track.clips.all()).toEqual([clip('e', 7)])
-    expect(nine.track.clips.all()).toEqual([])
+
+    live.document.redo()
+    live.document.redo()
+    await live.whenRendered()
+    expect(seven.track.clips.get('a')?.startSec).toBe(6)
   })
 
-  it('clears every track for an empty arrangement', async () => {
-    const { live } = await build()
-    live.setArrangement([{ sampleId: 7, clips: [clip('a', 7)], automation: level }])
-    live.setArrangement([])
-    const [seven] = live.brushTracks()
-    expect(seven.track.clips.all()).toEqual([])
-    expect(seven.automation.breakpoints).toEqual([])
-    // And makes none of its own.
-    expect(live.engine.tracks).toHaveLength(1)
+  it('a muted clip stays on its track and is never started', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    const { track } = await addSound(live, 7)
+    await edit(live, {
+      type: 'clip.add',
+      track: 'brush-7',
+      clip: { ...clip('a', 7, 0.1), muted: true },
+    })
+    live.engine.transport.start()
+    live.engine.scheduler.tick()
+    expect(track.clips.all()).toHaveLength(1)
+    expect(ctx.sources).toHaveLength(0)
+    await live.close()
   })
 
-  it('takes a copy of the clips it is given', async () => {
+  it('tells its listeners each time the graph has caught up', async () => {
     const { live } = await build()
-    const clips = [clip('a', 7)]
-    live.setArrangement([{ sampleId: 7, clips, automation: [] }])
-    clips.push(clip('z', 7, 10))
-    expect(live.brushTrack(7).track.clips.all().map((placed) => placed.id)).toEqual(['a'])
+    const rendered = vi.fn()
+    const stop = live.onRendered(rendered)
+    const before = live.renderCount
+    await addSound(live, 7)
+    await vi.waitFor(() => expect(rendered).toHaveBeenCalled())
+    expect(live.renderCount).toBeGreaterThan(before)
+    expect(live.brushTrack(7)).not.toBeNull()
+    stop()
+  })
+
+  it('renders a saved arrangement on start: its tracks, clips and effects', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    for (const op of soundOps(saved.score, { sampleId: 7, name: 'Rain' })) saved.apply(op)
+    saved.apply({ type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 4) })
+    saved.apply({ type: 'strip.set', owner: 'brush-7', param: 'level', value: 0.4 })
+    const restored = new ScoreDocument(JSON.parse(saved.serialize()))
+
+    const { live } = await build(undefined, restored)
+    expect(live.unplayable).toBeNull()
+    expect(live.document).toBe(restored)
+    const brush = live.brushTrack(7)
+    expect(brush?.track.clips.all().map((placed) => placed.id)).toEqual(['a'])
+    expect(brush?.track.strip.level).toBe(0.4)
+    expect(live.clips.members).toEqual([brush?.track.strip])
+  })
+
+  it('drops an effect this build no longer has and plays the rest', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    for (const op of soundOps(saved.score, { sampleId: 7, name: 'Rain' })) saved.apply(op)
+    saved.apply({ type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 4) })
+    saved.apply({
+      type: 'device.add',
+      owner: 'brush-7',
+      device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
+    })
+    saved.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'trim-1', deviceId: 'utility', params: { gainDb: -3, vanished: 2 }, bypass: false },
+    })
+
+    const { live } = await build(undefined, saved)
+    expect(live.unplayable).toBeNull()
+    const track = live.document.score.tracks[0]
+    expect(track.strip.inserts.map((device) => device.deviceId)).toEqual(['utility'])
+    expect(live.document.score.master.inserts[0].params).toEqual({ gainDb: -3 })
+    expect(live.brushTrack(7)?.track.clips.all()).toHaveLength(1)
+    // The repair is not something to undo.
+    expect(live.document.canUndo).toBe(saved.canUndo)
+  })
+
+  it('sets aside a document it cannot play and starts empty', async () => {
+    const foreign = new ScoreDocument()
+    const { live } = await build(undefined, foreign)
+    expect(live.unplayable).toContain('"format"')
+    expect(live.document.score.groups.map((group) => group.id)).toEqual(['clips'])
+    expect(live.clips.name).toBe('clips')
   })
 
   it('hands a clip to the graph once its start is inside the lookahead', async () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))
-    live.setArrangement([{ sampleId: 7, clips: [clip('a', 7, 0.1), clip('late', 7, 10)], automation: [] }])
-    const { track } = live.brushTrack(7)
+    const { track } = await addSound(live, 7)
+    await edit(
+      live,
+      { type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 0.1) },
+      { type: 'clip.add', track: 'brush-7', clip: clip('late', 7, 10) },
+    )
     expect(ctx.sources).toHaveLength(0)
     live.engine.transport.start()
     live.engine.scheduler.tick()

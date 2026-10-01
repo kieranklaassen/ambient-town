@@ -28,6 +28,26 @@ describe('local-folder helpers', () => {
     expect(samples[0]?.url.startsWith('blob:')).toBe(true)
     for (const sample of samples) URL.revokeObjectURL(sample.url)
   })
+  it('gives a file the id of a sound the arrangement already knows by that name', () => {
+    const audio = (name: string) => new File([new Uint8Array([1])], name, { type: 'audio/wav' })
+    const samples = filesToLocalSamples(
+      [audio('new.wav'), audio('drone.wav'), audio('drone.wav'), audio('pad.wav')],
+      [{ id: -2 }],
+      [
+        { id: -5, name: 'drone.wav' },
+        { id: -1, name: 'pad.wav' },
+        { id: -9, name: 'gone.wav' },
+      ],
+    )
+    // A known name takes its sound's id once; everything else gets a fresh id below every id in use.
+    expect(samples.map((sample) => [sample.name, sample.id])).toEqual([
+      ['new.wav', -10],
+      ['drone.wav', -5],
+      ['drone.wav', -11],
+      ['pad.wav', -1],
+    ])
+    for (const sample of samples) URL.revokeObjectURL(sample.url)
+  })
 })
 
 describe('directory picker fallback', () => {

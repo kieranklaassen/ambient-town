@@ -1,0 +1,539 @@
+// The arrangement: every stroke on the paint field, held in a live-mix score
+// document. The document is what the engine plays, what is saved, and what
+// undo walks back through, so the field, the audio and the saved file cannot
+// disagree.
+//
+// A stroke is a clip on its sound's brush track. The clip's own fields are
+// what the engine plays; what only the field knows rides in `clip.meta.paint`:
+//
+//   row, rows   where the stroke sits and how tall the brush was
+//   z           stacking order, so the newest stroke draws on top
+//   fadeIn/Out  the fades the user set (the clip's own fades also carry the
+//               crossfades an overlap adds)
+//   auto        level automation along the stroke
+//   fixed       painted to a length, so decoding keeps it
+//   pending     laid down before the sound was decoded
+//
+// Three clip fields and one lane are derived from the strokes: the fades
+// after crossfades, the gain from the brush size, `loop` from the source
+// length, and the level lane's breakpoints. Every edit goes through
+// `arrangementOps`, which diffs the strokes it is given against the document
+// and writes the derived parts along with the change, so the document is
+// always playable as it stands.
+
+import {
+  ScoreDocument,
+  sameJson,
+  type Breakpoint,
+  type Clip,
+  type JsonObject,
+  type JsonValue,
+  type Operation,
+  type Score,
+  type ScoreSource,
+} from '@kieranklaassen/live-mix'
+
+import {
+  brushLaneId,
+  brushTracksOf,
+  createArrangementScore,
+  sampleSourceId,
+  soundMeta,
+  soundOps,
+  type SoundSpec,
+} from '@/audio/arrangement-score'
+import { automationBreakpoints, regionToClip } from './regions-to-clips'
+import { applySourceDuration, effectiveFades, type ClipFades } from './timeline-clips'
+import {
+  DEFAULT_STROKE_ROWS,
+  clampRows,
+  type AutomationPoint,
+  type SampleRegion,
+} from './timeline-model'
+
+// Strokes out of the document ---------------------------------------------------
+
+interface Paint {
+  row: number
+  rows: number
+  z: number
+  fadeInSec: number
+  fadeOutSec: number
+  automation: readonly AutomationPoint[]
+  fixedLength: boolean
+  pending: boolean
+}
+
+function finite(value: JsonValue | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function automationOf(value: JsonValue | undefined): AutomationPoint[] {
+  if (!Array.isArray(value)) return []
+  const points: AutomationPoint[] = []
+  for (const point of value) {
+    if (!Array.isArray(point) || point.length !== 2) continue
+    const [t, level] = point
+    if (typeof t === 'number' && typeof level === 'number') points.push([t, level])
+  }
+  return points
+}
+
+/** What the field knows about a clip. One nobody painted (no `paint`) sits on the top rows at the brush's default size. */
+function paintOf(clip: Clip): Paint {
+  const raw = clip.meta?.paint
+  const paint: JsonObject =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : {}
+  const painted = raw !== undefined
+  return {
+    row: Math.max(0, Math.round(finite(paint.row, 0))),
+    rows: clampRows(finite(paint.rows, DEFAULT_STROKE_ROWS)),
+    z: finite(paint.z, 0),
+    fadeInSec: Math.max(0, finite(paint.fadeIn, painted ? 0 : clip.fadeInSec)),
+    fadeOutSec: Math.max(0, finite(paint.fadeOut, painted ? 0 : clip.fadeOutSec)),
+    automation: automationOf(paint.auto),
+    fixedLength: paint.fixed === true,
+    pending: paint.pending === true,
+  }
+}
+
+function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined): SampleRegion {
+  const paint = paintOf(clip)
+  return {
+    id: clip.id,
+    sampleId,
+    name: soundMeta(source).name ?? `Sample ${sampleId}`,
+    url: source?.url ?? '',
+    startSec: clip.startSec,
+    durationSec: clip.durationSec,
+    offsetSec: clip.offsetSec,
+    sourceDurationSec: paint.pending ? null : (source?.durationSec ?? null),
+    fadeInSec: paint.fadeInSec,
+    fadeOutSec: paint.fadeOutSec,
+    row: paint.row,
+    rows: paint.rows,
+    muted: clip.muted === true,
+    automation: paint.automation,
+    fixedLength: paint.fixedLength,
+  }
+}
+
+// A stroke is rebuilt only when its clip or its sound changed, so React keeps
+// every other stroke as it was while one is dragged.
+const strokeCache = new WeakMap<Clip, { source: ScoreSource | undefined; stroke: SampleRegion }>()
+
+function cachedStroke(
+  clip: Clip,
+  sampleId: number,
+  source: ScoreSource | undefined,
+): SampleRegion {
+  const cached = strokeCache.get(clip)
+  if (cached && cached.source === source) return cached.stroke
+  const stroke = strokeOf(clip, sampleId, source)
+  strokeCache.set(clip, { source, stroke })
+  return stroke
+}
+
+function sourceOf(score: Score, sampleId: number): ScoreSource | undefined {
+  const id = sampleSourceId(sampleId)
+  return score.sources.find((source) => source.id === id)
+}
+
+/** Every stroke in the document, in stacking order: the last one draws on top. */
+export function strokesOf(score: Score): SampleRegion[] {
+  const stacked: { z: number; stroke: SampleRegion }[] = []
+  for (const { sampleId, track } of brushTracksOf(score)) {
+    const source = sourceOf(score, sampleId)
+    for (const clip of track.clips) {
+      stacked.push({ z: paintOf(clip).z, stroke: cachedStroke(clip, sampleId, source) })
+    }
+  }
+  return stacked
+    .sort((a, b) => a.z - b.z || (a.stroke.id < b.stroke.id ? -1 : 1))
+    .map((entry) => entry.stroke)
+}
+
+/** One sound the arrangement knows: what the browser and the mixer show for it. */
+export interface ArrangementSound {
+  sampleId: number
+  name: string
+  /** Where it was fetched from when it was first used; empty for a local file. */
+  url: string
+  colour: number | null
+  /** It came from the local folder, so only opening that folder again brings its audio back. */
+  local: boolean
+  durationSec: number | null
+  strokes: number
+}
+
+/** Every sound that has a track, in the order they were first used. */
+export function soundsOf(score: Score): ArrangementSound[] {
+  return brushTracksOf(score).map(({ sampleId, track }) => {
+    const source = sourceOf(score, sampleId)
+    const meta = soundMeta(source)
+    return {
+      sampleId,
+      name: meta.name ?? track.name,
+      url: source?.url ?? '',
+      colour: meta.colour ?? null,
+      local: meta.local === true,
+      durationSec: source?.durationSec ?? null,
+      strokes: track.clips.length,
+    }
+  })
+}
+
+// Strokes into the document -------------------------------------------------------
+
+function paintMeta(stroke: SampleRegion, z: number): JsonObject {
+  const paint: JsonObject = { row: stroke.row, rows: stroke.rows, z }
+  if (stroke.fadeInSec > 0) paint.fadeIn = stroke.fadeInSec
+  if (stroke.fadeOutSec > 0) paint.fadeOut = stroke.fadeOutSec
+  if (stroke.automation.length > 0) {
+    paint.auto = stroke.automation.map(([t, value]): JsonValue => [t, value])
+  }
+  if (stroke.fixedLength) paint.fixed = true
+  if (stroke.sourceDurationSec == null) paint.pending = true
+  return paint
+}
+
+/** The clip a stroke is in the document: what it plays, and what the field knows about it. */
+export function strokeClip(stroke: SampleRegion, fades: ClipFades, z: number): Clip {
+  const clip = regionToClip(stroke, fades)
+  if (stroke.muted) clip.muted = true
+  clip.meta = { paint: paintMeta(stroke, z) }
+  return clip
+}
+
+const PLAYED_FIELDS = [
+  'startSec',
+  'offsetSec',
+  'durationSec',
+  'fadeInSec',
+  'fadeOutSec',
+  'gainDb',
+] as const
+
+/** The fields of `wanted` that differ from `current`, or null when the clip already matches. */
+function clipPatch(current: Clip, wanted: Clip): Partial<Omit<Clip, 'id'>> | null {
+  const patch: Partial<Omit<Clip, 'id'>> = {}
+  for (const field of PLAYED_FIELDS) {
+    if (current[field] !== wanted[field]) patch[field] = wanted[field]
+  }
+  if (current.fadeCurve !== wanted.fadeCurve) patch.fadeCurve = wanted.fadeCurve
+  if ((current.loop ?? false) !== (wanted.loop ?? false)) patch.loop = wanted.loop ?? false
+  if ((current.muted ?? false) !== (wanted.muted ?? false)) patch.muted = wanted.muted ?? false
+  if (!sameJson(current.meta, wanted.meta)) patch.meta = wanted.meta ?? {}
+  return Object.keys(patch).length > 0 ? patch : null
+}
+
+/** A lane keeps one breakpoint per second mark, the last one given, in time order. */
+function laneOrder(points: readonly Breakpoint[]): Breakpoint[] {
+  const byTime = new Map<number, Breakpoint>()
+  for (const point of points) byTime.set(point.timeSec, point)
+  return [...byTime.values()].sort((a, b) => a.timeSec - b.timeSec)
+}
+
+function sameBreakpoints(a: readonly Breakpoint[], b: readonly Breakpoint[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (point, index) =>
+        point.timeSec === b[index].timeSec &&
+        point.value === b[index].value &&
+        (point.curve ?? 'linear') === (b[index].curve ?? 'linear'),
+    )
+  )
+}
+
+/**
+ * The operations that make the document hold exactly `next`: strokes added,
+ * removed and changed on their sounds' tracks, with the crossfades and level
+ * lanes that follow from them. Empty when the document already does. Every
+ * sound in `next` needs its track first (`soundOps`); strokes of a sound
+ * without one are left out.
+ */
+export function arrangementOps(score: Score, next: readonly SampleRegion[]): Operation[] {
+  const ops: Operation[] = []
+  const fades = effectiveFades(next)
+
+  const stacking = new Map<string, number>()
+  let top = 0
+  for (const { track } of brushTracksOf(score)) {
+    for (const clip of track.clips) {
+      const { z } = paintOf(clip)
+      stacking.set(clip.id, z)
+      top = Math.max(top, z)
+    }
+  }
+
+  const bySample = new Map<number, SampleRegion[]>()
+  for (const stroke of next) {
+    const list = bySample.get(stroke.sampleId)
+    if (list) list.push(stroke)
+    else bySample.set(stroke.sampleId, [stroke])
+  }
+
+  for (const { sampleId, track } of brushTracksOf(score)) {
+    const strokes = bySample.get(sampleId) ?? []
+    const wanted = strokes.map((stroke) =>
+      strokeClip(stroke, fades.get(stroke.id) ?? stroke, stacking.get(stroke.id) ?? ++top),
+    )
+    const wantedIds = new Set(wanted.map((clip) => clip.id))
+    const current = new Map(track.clips.map((clip) => [clip.id, clip]))
+    for (const clip of track.clips) {
+      if (!wantedIds.has(clip.id)) ops.push({ type: 'clip.remove', track: track.id, id: clip.id })
+    }
+    for (const clip of wanted) {
+      const existing = current.get(clip.id)
+      if (!existing) {
+        ops.push({ type: 'clip.add', track: track.id, clip })
+        continue
+      }
+      const patch = clipPatch(existing, clip)
+      if (patch) ops.push({ type: 'clip.update', track: track.id, id: clip.id, patch })
+    }
+
+    const lane = score.lanes.find((candidate) => candidate.id === brushLaneId(sampleId))
+    if (!lane) continue
+    const breakpoints = laneOrder(automationBreakpoints(strokes))
+    if (!sameBreakpoints(lane.breakpoints, breakpoints)) {
+      ops.push({ type: 'lane.setBreakpoints', id: lane.id, breakpoints })
+    }
+  }
+  return ops
+}
+
+/**
+ * The strokes with everything that can be worked out, worked out: one laid
+ * down before its sound was decoded takes the sound's length now that the
+ * document knows it.
+ */
+export function settledStrokes(score: Score): SampleRegion[] {
+  return strokesOf(score).map((stroke) => {
+    if (stroke.sourceDurationSec != null) return stroke
+    const durationSec = sourceOf(score, stroke.sampleId)?.durationSec
+    return durationSec == null ? stroke : applySourceDuration(stroke, durationSec)
+  })
+}
+
+// The store ---------------------------------------------------------------------
+
+/** What the page draws from; a new object only when one of these changed. */
+export interface ArrangementSnapshot {
+  strokes: readonly SampleRegion[]
+  sounds: readonly ArrangementSound[]
+  loopEnabled: boolean
+  canUndo: boolean
+  canRedo: boolean
+}
+
+function sameList<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index])
+}
+
+function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((sound, index) => {
+      const other = b[index]
+      return (
+        sound.sampleId === other.sampleId &&
+        sound.name === other.name &&
+        sound.url === other.url &&
+        sound.colour === other.colour &&
+        sound.local === other.local &&
+        sound.durationSec === other.durationSec &&
+        sound.strokes === other.strokes
+      )
+    })
+  )
+}
+
+/**
+ * The page's handle on the arrangement. Edits hand it the strokes as they
+ * should be; it writes the difference to the document. A user's edit is an
+ * undo step (one per gesture); what the app works out for itself, such as a
+ * decoded sound's length, is written without one.
+ */
+export class Arrangement {
+  readonly document: ScoreDocument
+  private gesture: string | null = null
+  private gestureCount = 0
+  private snapshotValue: ArrangementSnapshot | null = null
+  private snapshotScore: Score | null = null
+
+  constructor(score: Score = createArrangementScore()) {
+    this.document = new ScoreDocument(score)
+    this.settle()
+  }
+
+  get score(): Score {
+    return this.document.score
+  }
+
+  get strokes(): readonly SampleRegion[] {
+    return this.snapshot.strokes
+  }
+
+  /** Stable between changes, so it can back `useSyncExternalStore`. */
+  get snapshot(): ArrangementSnapshot {
+    const score = this.document.score
+    const { canUndo, canRedo } = this.document
+    const previous = this.snapshotValue
+    if (
+      previous &&
+      this.snapshotScore === score &&
+      previous.canUndo === canUndo &&
+      previous.canRedo === canRedo
+    ) {
+      return previous
+    }
+    const strokes = strokesOf(score)
+    const sounds = soundsOf(score)
+    const next: ArrangementSnapshot = {
+      strokes: previous && sameList(previous.strokes, strokes) ? previous.strokes : strokes,
+      sounds: previous && sameSounds(previous.sounds, sounds) ? previous.sounds : sounds,
+      loopEnabled: score.transport.loop.enabled,
+      canUndo,
+      canRedo,
+    }
+    this.snapshotScore = score
+    const unchanged =
+      previous &&
+      previous.strokes === next.strokes &&
+      previous.sounds === next.sounds &&
+      previous.loopEnabled === next.loopEnabled &&
+      previous.canUndo === canUndo &&
+      previous.canRedo === canRedo
+    this.snapshotValue = unchanged ? previous : next
+    return this.snapshotValue
+  }
+
+  onChange(listener: () => void): () => void {
+    return this.document.onChange(() => listener())
+  }
+
+  // Edits -----------------------------------------------------------------------
+
+  /**
+   * Gives a sound its source, track and level lane if it has none yet. Not an
+   * undo step: the track stays once made, like the mixer row it backs.
+   */
+  ensureSound(sound: SoundSpec): void {
+    this.amend(soundOps(this.document.score, sound), 'Add sound')
+  }
+
+  /**
+   * Makes the document hold exactly `next`. Outside a gesture this is one
+   * undo step; inside one, every commit until `endGesture` is the same step.
+   */
+  commit(next: readonly SampleRegion[], label: string): void {
+    this.prepare(next)
+    const ops = arrangementOps(this.document.score, next)
+    if (ops.length === 0) return
+    const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
+    if (this.gesture) {
+      this.document.apply(op, { gesture: this.gesture, label })
+      return
+    }
+    this.document.apply(op, { label })
+    // Two quick edits stay two undo steps.
+    this.document.endGesture()
+  }
+
+  /** Everything committed until `endGesture` undoes in one go: a drag, a painted stroke, an erase. */
+  beginGesture(): void {
+    this.document.endGesture()
+    this.gestureCount += 1
+    this.gesture = `paint-${this.gestureCount}`
+  }
+
+  endGesture(): void {
+    this.gesture = null
+    this.document.endGesture()
+  }
+
+  /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
+  sourceLoaded(sampleId: number, durationSec: number): void {
+    const source = sourceOf(this.document.score, sampleId)
+    if (!source) return
+    if (source.durationSec !== durationSec) {
+      this.amend(
+        [{ type: 'source.update', id: source.id, patch: { durationSec } }],
+        'Sound decoded',
+      )
+    }
+    this.settle()
+  }
+
+  setLoopEnabled(enabled: boolean): void {
+    if (this.document.score.transport.loop.enabled === enabled) return
+    this.amend([{ type: 'transport.loop', enabled }], 'Loop')
+  }
+
+  undo(): boolean {
+    this.endGesture()
+    const undone = this.document.undo() !== null
+    if (undone) this.settle()
+    return undone
+  }
+
+  redo(): boolean {
+    this.endGesture()
+    const redone = this.document.redo() !== null
+    if (redone) this.settle()
+    return redone
+  }
+
+  /** The saved form: the whole document as text. */
+  serialize(): string {
+    return this.document.serialize()
+  }
+
+  // Internals -------------------------------------------------------------------
+
+  /** Sounds a stroke needs before it can be written: its track, and its length once a stroke knows it. */
+  private prepare(next: readonly SampleRegion[]): void {
+    const seen = new Set<number>()
+    for (const stroke of next) {
+      if (seen.has(stroke.sampleId)) continue
+      seen.add(stroke.sampleId)
+      const score = this.document.score
+      const known = next.find(
+        (candidate) =>
+          candidate.sampleId === stroke.sampleId && candidate.sourceDurationSec != null,
+      )
+      const durationSec = known?.sourceDurationSec ?? null
+      const ops = soundOps(score, {
+        sampleId: stroke.sampleId,
+        name: stroke.name,
+        url: stroke.url,
+        durationSec,
+      })
+      const source = sourceOf(score, stroke.sampleId)
+      if (source && durationSec != null && source.durationSec == null) {
+        ops.push({ type: 'source.update', id: source.id, patch: { durationSec } })
+      }
+      this.amend(ops, 'Add sound')
+    }
+  }
+
+  /**
+   * Brings the derived parts of the document back in line with its strokes.
+   * An undo or redo restores clips as they were written, which can predate
+   * what the app has learned since (a decoded length, a neighbour's
+   * crossfade); this re-derives them. It only ever updates clips and lanes
+   * that exist, so it never gets in the way of a later undo.
+   */
+  private settle(): void {
+    const score = this.document.score
+    this.amend(arrangementOps(score, settledStrokes(score)), 'Settle')
+  }
+
+  private amend(ops: Operation[], label: string): void {
+    if (ops.length === 0) return
+    const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
+    this.document.apply(op, { history: false, label })
+  }
+}

@@ -47,14 +47,39 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF' }))).toBeNull()
   })
 
-  it('maps Z/X to octave down/up and ignores Mod+Z (deferred undo)', () => {
+  it('maps Z/X to octave down/up and leaves Mod+Z to undo', () => {
     expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ' }))).toBe('keyboard.octaveDown')
     expect(resolveShortcutAction(event({ key: 'Z', code: 'KeyZ' }))).toBe('keyboard.octaveDown')
     expect(resolveShortcutAction(event({ key: 'x', code: 'KeyX' }))).toBe('keyboard.octaveUp')
     expect(resolveShortcutAction(event({ key: 'X', code: 'KeyX' }))).toBe('keyboard.octaveUp')
-    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'x', code: 'KeyX', ctrlKey: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', shiftKey: true }))).toBeNull()
+  })
+
+  it('maps Mod+Z to undo, Mod+Shift+Z and Ctrl+Y to redo, and Mod+S to save', () => {
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true }))).toBe(
+      'history.undo',
+    )
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', ctrlKey: true }))).toBe(
+      'history.undo',
+    )
+    expect(
+      resolveShortcutAction(event({ key: 'Z', code: 'KeyZ', metaKey: true, shiftKey: true })),
+    ).toBe('history.redo')
+    expect(resolveShortcutAction(event({ key: 'y', code: 'KeyY', ctrlKey: true }))).toBe(
+      'history.redo',
+    )
+    expect(resolveShortcutAction(event({ key: 's', code: 'KeyS', metaKey: true }))).toBe(
+      'session.save',
+    )
+    // Bare S and Y stay with the synth keys, and a text field keeps its own undo.
+    expect(resolveShortcutAction(event({ key: 's', code: 'KeyS' }))).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, typing: true })),
+    ).toBeNull()
+    for (const action of ['history.undo', 'history.redo', 'session.save'] as const) {
+      expect(shouldPreventDefault(action)).toBe(true)
+    }
   })
 
   it('maps Mod+F to browser.focusFilter on both Cmd and Ctrl', () => {
