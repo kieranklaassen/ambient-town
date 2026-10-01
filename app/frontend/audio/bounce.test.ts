@@ -787,6 +787,42 @@ describe('bounce with the instrument', () => {
     }
   })
 
+  it('stops when a plug-in instrument that is playing does not load for the file', async () => {
+    const { live } = await build()
+    const id = 'native:VST3-Fickle Synth-5-6'
+    registerPad(live, id)
+    try {
+      await live.setInstrument(id)
+      // The second time, for the file, the host cannot load it.
+      const pad = live.engine.devices.describe(id)
+      live.engine.devices.register(
+        {
+          ...pad,
+          name: 'Fickle Synth',
+          kind: 'native',
+          create: () => Promise.reject(new Error('live-mix: the host could not open its file.')),
+        },
+        { replace: true },
+      )
+      await expect(bounce(live, { devices, createContext, hold, notes: drone })).rejects.toThrow(
+        'The export stopped: the plug-in instrument Fickle Synth did not load: the host could not open its file.',
+      )
+
+      // The host has gone and left a stand-in, or nothing at all.
+      live.engine.devices.register({ ...pad, name: 'Fickle Synth', unavailable: true }, { replace: true })
+      await expect(bounce(live, { devices, createContext, hold, notes: drone })).rejects.toThrow(
+        'The export stopped: the plug-in instrument Fickle Synth is not available.',
+      )
+      live.engine.devices.unregister(id)
+      await expect(bounce(live, { devices, createContext, hold, notes: drone })).rejects.toThrow(
+        'The export stopped: the plug-in instrument Fickle Synth is not available.',
+      )
+    } finally {
+      live.engine.devices.unregister(id)
+      await live.close()
+    }
+  })
+
   it('refuses an instrument it cannot make again, and takes its engine down', async () => {
     const { live } = await build()
     registerPad(live)

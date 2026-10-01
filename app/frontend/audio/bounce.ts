@@ -41,7 +41,12 @@ import {
   type Score,
   type WavBitDepth,
 } from '@kieranklaassen/live-mix'
-import { NativeDevice, isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
+import {
+  NativeDevice,
+  isMissingNativeDevice,
+  isNativeDeviceId,
+  nativePluginName,
+} from '@kieranklaassen/live-mix/native'
 
 import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
 import {
@@ -336,17 +341,39 @@ function brushOf(offline: LiveEngine, sampleId: number): BrushTrack {
 }
 
 /**
+ * Makes the captured registry instrument again on `offline`. A hosted plug-in
+ * that played a moment ago can fail here (the host has gone, the plug-in does
+ * not load a second time): the export stops and says so, as it does for an
+ * effect, rather than failing on a bare id or rendering without the instrument.
+ */
+async function applyRegistryInstrument(offline: LiveEngine, state: InstrumentState): Promise<void> {
+  const descriptor = offline.engine.devices.get(state.id)
+  const hosted = isNativeDeviceId(state.id)
+  if (!descriptor || descriptor.unavailable) {
+    throw new Error(
+      hosted
+        ? `The export stopped: the plug-in instrument ${descriptor?.name ?? nativePluginName(state.id)} is not available.`
+        : `The instrument "${state.id}" cannot be rendered to a file.`,
+    )
+  }
+  try {
+    await offline.setInstrument(state.id, state.params, state.state)
+  } catch (reason) {
+    if (!hosted) throw reason
+    const why = (reason instanceof Error ? reason.message : String(reason))
+      .replace(/^live-mix: /, '')
+      .replace(/\.$/, '')
+    throw new Error(`The export stopped: the plug-in instrument ${descriptor.name} did not load: ${why}.`)
+  }
+}
+
+/**
  * Puts the captured instrument on `offline`'s keys with its effects and the
  * sound it plays. The sine core's settings go in when the engine is built.
  */
 async function applyInstrument(offline: LiveEngine, state: InstrumentState): Promise<void> {
   const { engine, context } = offline
-  if (state.id !== BUILT_IN_INSTRUMENT) {
-    if (!engine.devices.has(state.id)) {
-      throw new Error(`The instrument "${state.id}" cannot be rendered to a file.`)
-    }
-    await offline.setInstrument(state.id, state.params, state.state)
-  }
+  if (state.id !== BUILT_IN_INSTRUMENT) await applyRegistryInstrument(offline, state)
   for (const device of await createEffects(engine.devices, context, state.effects)) {
     offline.synth.strip.addInsert(device)
   }
