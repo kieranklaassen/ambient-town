@@ -81,7 +81,7 @@ describe('PaintToolbar selection', () => {
     expect(screen.queryByTestId('fade-in-field')).toBeNull()
   })
 
-  it('shows the selected stroke’s fades in seconds, stepped by half a second up to its length', () => {
+  it('shows the selected stroke’s fades in seconds, stepped by half a second up to the room it has', () => {
     toolbar({ selected: stroke({ fadeInSec: 1.5, fadeOutSec: 0.25 }) })
     const fadeIn = screen.getByTestId('fade-in-field') as HTMLInputElement
     const fadeOut = screen.getByTestId('fade-out-field') as HTMLInputElement
@@ -90,9 +90,11 @@ describe('PaintToolbar selection', () => {
     for (const field of [fadeIn, fadeOut]) {
       expect(field.type).toBe('number')
       expect(field.min).toBe('0')
-      expect(field.max).toBe('8')
       expect(field.step).toBe('0.5')
     }
+    // Each fade has the stroke's length less the other fade to grow into.
+    expect(fadeIn.max).toBe('7.75')
+    expect(fadeOut.max).toBe('6.5')
     expect(screen.getByLabelText('Fade in')).toBe(fadeIn)
     expect(screen.getByLabelText('Fade out')).toBe(fadeOut)
   })
@@ -111,6 +113,15 @@ describe('PaintToolbar selection', () => {
     fireEvent.change(screen.getByTestId('fade-out-field'), { target: { value: '0.5' } })
     expect(props.onFadeOutSelected).toHaveBeenLastCalledWith(0.5)
     expect(props.onFadeInSelected).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes a fade typed past the room left by the other one as far as it goes', () => {
+    const props = toolbar({ selected: stroke({ fadeOutSec: 3 }) })
+    const fadeIn = screen.getByTestId('fade-in-field') as HTMLInputElement
+    fireEvent.change(fadeIn, { target: { value: '7' } })
+    expect(props.onFadeInSelected).toHaveBeenLastCalledWith(5)
+    // The field goes back to what the stroke holds, not the number typed.
+    expect(fadeIn.value).toBe('0')
   })
 
   it('switches to the automate tool for the selected stroke', () => {

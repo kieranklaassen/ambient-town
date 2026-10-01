@@ -206,6 +206,16 @@ export default function Timeline({
     // Only a change of tool clears it; the callback is whatever it is by then.
   }, [tool])
 
+  // A stroke deleted or cleared under a still pointer takes its hover with it.
+  useEffect(() => {
+    const hovered = hoverRef.current
+    if (hovered === null || regions.some((region) => region.id === hovered.clipId)) return
+    hoverRef.current = null
+    setHover(null)
+    onHoverChange?.(null)
+    // Only the strokes changing can orphan a hover.
+  }, [regions])
+
   useLayoutEffect(() => {
     const lane = laneRef.current
     if (!lane) return

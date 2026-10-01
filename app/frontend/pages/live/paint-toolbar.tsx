@@ -63,9 +63,11 @@ function FadeField({ label, valueSec, maxSec, onChange, testId }: FadeFieldProps
         step={FADE_STEP_SEC}
         value={draft ?? fadeFieldValue(valueSec)}
         onChange={(event) => {
-          setDraft(event.target.value)
           const sec = event.target.valueAsNumber
-          if (Number.isFinite(sec)) onChange(sec)
+          const kept = Number.isFinite(sec) ? Math.min(Math.max(sec, 0), maxSec) : sec
+          // A value past the room the stroke has is shown as what the stroke took.
+          setDraft(kept === sec || !Number.isFinite(sec) ? event.target.value : null)
+          if (Number.isFinite(kept)) onChange(kept)
         }}
         onBlur={() => setDraft(null)}
         // No spinner: it would take half the cell. The arrow keys still step.
@@ -169,7 +171,7 @@ export default function PaintToolbar({
             key={`in-${selected.id}`}
             label="Fade in"
             valueSec={selected.fadeInSec}
-            maxSec={selected.durationSec}
+            maxSec={selected.durationSec - selected.fadeOutSec}
             onChange={onFadeInSelected}
             testId="fade-in-field"
           />
@@ -177,7 +179,7 @@ export default function PaintToolbar({
             key={`out-${selected.id}`}
             label="Fade out"
             valueSec={selected.fadeOutSec}
-            maxSec={selected.durationSec}
+            maxSec={selected.durationSec - selected.fadeInSec}
             onChange={onFadeOutSelected}
             testId="fade-out-field"
           />
