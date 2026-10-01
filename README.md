@@ -28,4 +28,4 @@ npm run standalone           # static build of the instrument in standalone/dist
 npm run standalone:preview   # serve it on localhost:4173
 ```
 
-The standalone build swaps Inertia for a stub and the server library for a few tones synthesized in the browser, so any static host can serve it. Uploads and sign-out need the Rails app; the Local tab still loads your own files.
+The standalone build swaps Inertia for a stub and the server library for a few tones synthesized in the browser, so any static host can serve it. Uploads and sign-out need the Rails app; the Local tab still loads your own files. Hosted as a Claude artifact, where the page cannot start a download itself, Export goes through the host's save prompt and arrives as a zip holding the WAV.
