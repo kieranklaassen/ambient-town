@@ -50,6 +50,7 @@ export function useFactoryPreview({ engineRef, onStart }: UseFactoryPreviewOptio
     engineRef.current?.stopPreview()
     setRenderingId(null)
     setPreviewingId(null)
+    setError(null)
   }, [engineRef])
 
   const play = useCallback(
@@ -57,7 +58,6 @@ export function useFactoryPreview({ engineRef, onStart }: UseFactoryPreviewOptio
       const engine = engineRef.current
       if (!engine) return
       stop()
-      setError(null)
       let audio = cache.get(request.cacheKey)
       if (!audio) {
         const controller = new AbortController()
