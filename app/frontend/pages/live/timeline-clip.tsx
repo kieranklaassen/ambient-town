@@ -3,7 +3,13 @@ import { useMemo, type PointerEvent as ReactPointerEvent } from 'react'
 import { slicePeaks, type SoundAnalysis, type WaveformPeaks } from '@kieranklaassen/live-mix'
 import { Stroke } from '@kieranklaassen/live-mix/react'
 
-import { clipRepeats, passLengthSec, strokeGainDb, type ClipFades } from './timeline-clips'
+import {
+  clipRepeats,
+  passLengthSec,
+  passSourceStartSec,
+  strokeGainDb,
+  type ClipFades,
+} from './timeline-clips'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
 
 /** Hit marks closer together than this blur into a band, so the rest are dropped. */
@@ -75,20 +81,22 @@ export default function TimelineClip({
   const width = Math.max(clip.durationSec * pxPerSec, 8)
   const pass = passLengthSec(clip)
   const repeats = clipRepeats(clip)
+  // Where in the source one pass lies; the stroke draws it mirrored when reversed.
+  const from = passSourceStartSec(clip) ?? clip.offsetSec
 
   // One pass of the audible slice, so a trim reveals a different part of the wave.
   const passPeaks = useMemo(() => {
     if (!peaks || clip.sourceDurationSec == null) return null
     const audible = Math.min(clip.durationSec, pass ?? clip.durationSec)
-    const sliced = slicePeaks(peaks, clip.offsetSec, audible, clip.sourceDurationSec)
+    const sliced = slicePeaks(peaks, from, audible, clip.sourceDurationSec)
     return sliced.min.length === 0 ? null : sliced
-  }, [peaks, clip.offsetSec, clip.durationSec, clip.sourceDurationSec, pass])
+  }, [peaks, from, clip.durationSec, clip.sourceDurationSec, pass])
 
   const hits = useMemo(() => {
     if (!analysis || pass == null) return undefined
     const audible = Math.min(clip.durationSec, pass)
-    return passHits(analysis.onsetsSec, clip.offsetSec, audible, audible * pxPerSec)
-  }, [analysis, clip.offsetSec, clip.durationSec, pass, pxPerSec])
+    return passHits(analysis.onsetsSec, from, audible, audible * pxPerSec)
+  }, [analysis, from, clip.durationSec, pass, pxPerSec])
 
   const tags = useMemo(() => {
     const list: string[] = []
@@ -134,6 +142,7 @@ export default function TimelineClip({
       automation={automation}
       selected={selected}
       muted={clip.muted}
+      reversed={clip.reversed}
       tags={tags}
     />
   )

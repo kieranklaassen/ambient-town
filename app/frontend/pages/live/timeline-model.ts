@@ -21,6 +21,10 @@ export type AutomationPoint = readonly [t: number, value: number]
  * which is what tells the edit helpers whether the source bounds are known.
  * A stroke longer than what is left of its source repeats it.
  *
+ * A `reversed` stroke plays the sound backwards, and its `offsetSec` counts
+ * into the sound as it plays, from the source's end: every edit (trim, erase,
+ * repeat) then means on a reversed stroke what it means on a forward one.
+ *
  * `row` and `rows` place it on the paint field: the top row and the brush
  * size, which is also how loud it plays (`strokeGainDb`).
  */
@@ -39,6 +43,8 @@ export interface SampleRegion {
   rows: number
   /** A muted stroke stays on the field and is left out of playback. */
   muted: boolean
+  /** Plays the sound backwards. */
+  reversed: boolean
   /** Level automation across the stroke, ordered by position; empty plays it flat. */
   automation: readonly AutomationPoint[]
   /** Painted to a length: decoding the sample later keeps it instead of taking the whole source. */
@@ -96,6 +102,7 @@ export function createSampleRegion(input: {
     row: Math.max(0, Math.round(input.row ?? 0)),
     rows: clampRows(input.rows ?? DEFAULT_STROKE_ROWS),
     muted: false,
+    reversed: false,
     automation: [],
     fixedLength: input.fixedLength ?? false,
   }

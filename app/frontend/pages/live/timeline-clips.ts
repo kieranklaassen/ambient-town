@@ -41,6 +41,32 @@ export function isClipLooping(clip: SampleRegion): boolean {
 }
 
 /**
+ * Where in the source the part one pass plays begins, in source seconds. A
+ * forward stroke enters there. A reversed stroke reads the same length from
+ * its far end back to it, so its part lies `offsetSec` short of the source's
+ * end. Null until the sample is decoded.
+ */
+export function passSourceStartSec(clip: SampleRegion): number | null {
+  const pass = passLengthSec(clip)
+  if (pass == null || clip.sourceDurationSec == null) return null
+  if (!clip.reversed) return clip.offsetSec
+  const audible = Math.min(clip.durationSec, pass)
+  return Math.max(0, clip.sourceDurationSec - clip.offsetSec - audible)
+}
+
+/**
+ * Turns the stroke round. One that plays its sound once keeps the same part
+ * of it and plays that the other way; one that repeats keeps its trim, so it
+ * repeats as many times as before.
+ */
+export function reverseClip(clip: SampleRegion): SampleRegion {
+  const reversed = !clip.reversed
+  if (clip.sourceDurationSec == null || isClipLooping(clip)) return { ...clip, reversed }
+  const offsetSec = Math.max(0, clip.sourceDurationSec - clip.offsetSec - clip.durationSec)
+  return { ...clip, reversed, offsetSec }
+}
+
+/**
  * The brush size as loudness: the default two rows is the sample's own level,
  * and each doubling of the height is 6 dB.
  */

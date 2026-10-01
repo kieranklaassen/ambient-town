@@ -52,7 +52,13 @@ import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import SchemeSwitch, { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
-import { applySourceDuration, duplicateClip, effectiveFades, eraseSpan } from './timeline-clips'
+import {
+  applySourceDuration,
+  duplicateClip,
+  effectiveFades,
+  eraseSpan,
+  reverseClip,
+} from './timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
   clampRows,
@@ -799,6 +805,9 @@ export default function Live({ samples }: LiveProps) {
       case 'stroke.mute':
         if (selected) changeClip({ ...selected, muted: !selected.muted })
         return
+      case 'stroke.reverse':
+        if (selected) changeClip(reverseClip(selected))
+        return
       case 'stroke.duplicate':
         duplicateSelected()
         return
@@ -1031,6 +1040,7 @@ export default function Live({ samples }: LiveProps) {
               }}
               selected={selected}
               onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}
+              onReverseSelected={() => selected && changeClip(reverseClip(selected))}
               onDuplicateSelected={duplicateSelected}
               onDeleteSelected={() => selected && removeClip(selected.id)}
               onClearAutomation={() => selected && changeClip({ ...selected, automation: [] })}

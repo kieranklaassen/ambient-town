@@ -10,6 +10,8 @@ import { sampleSourceId } from '@/audio/arrangement-score'
 import {
   clipEndSec,
   isClipLooping,
+  passLengthSec,
+  passSourceStartSec,
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
@@ -29,14 +31,24 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region): C
     id: region.id,
     sourceId: sampleSourceId(region.sampleId),
     startSec: region.startSec,
-    offsetSec: region.offsetSec,
+    // The clip names the part of the source it plays; a reversed stroke
+    // counts its offset from the other end (`passSourceStartSec`).
+    offsetSec: passSourceStartSec(region) ?? region.offsetSec,
     durationSec: region.durationSec,
     fadeInSec: fades.fadeInSec,
     fadeOutSec: fades.fadeOutSec,
     fadeCurve: 'linear',
     gainDb: strokeGainDb(region.rows),
   }
-  if (isClipLooping(region)) clip.loop = true
+  if (region.reversed) clip.reversed = true
+  const pass = passLengthSec(region)
+  if (isClipLooping(region) && pass != null) {
+    clip.loop = true
+    // The part it repeats, spelled out: forwards that is the offset to the
+    // source's end, backwards the source's start to `offsetSec` short of its end.
+    clip.loopStartSec = clip.offsetSec
+    clip.loopEndSec = clip.offsetSec + pass
+  }
   return clip
 }
 

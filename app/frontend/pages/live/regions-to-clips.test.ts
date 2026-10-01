@@ -64,6 +64,41 @@ describe('regionToClip', () => {
       'loop',
     )
   })
+
+  it('spells out the part a looping stroke repeats: its offset to the end of the source', () => {
+    expect(regionToClip(region({ durationSec: 20 }))).toMatchObject({
+      offsetSec: 1.5,
+      loop: true,
+      loopStartSec: 1.5,
+      loopEndSec: 10,
+    })
+    expect(regionToClip(region())).not.toHaveProperty('loopStartSec')
+  })
+
+  it('a reversed stroke names the part of the source it plays from the other end', () => {
+    // 1.5 s into the sound as it plays backwards, for 4 s: source seconds 4.5 to 8.5.
+    const clip = regionToClip(region({ reversed: true }))
+    expect(clip).toMatchObject({ reversed: true, offsetSec: 4.5, durationSec: 4 })
+    expect(clip).not.toHaveProperty('loop')
+    expect(regionToClip(region())).not.toHaveProperty('reversed')
+    // Untrimmed, the whole source backwards.
+    expect(regionToClip(region({ reversed: true, offsetSec: 0, durationSec: 10 })).offsetSec).toBe(0)
+  })
+
+  it('a reversed stroke that repeats cycles over the source up to its offset short of the end', () => {
+    expect(regionToClip(region({ reversed: true, durationSec: 20 }))).toMatchObject({
+      reversed: true,
+      offsetSec: 0,
+      loop: true,
+      loopStartSec: 0,
+      loopEndSec: 8.5,
+    })
+  })
+
+  it('leaves a reversed stroke of an undecoded sound where it is until the length is known', () => {
+    const clip = regionToClip(region({ reversed: true, offsetSec: 0, sourceDurationSec: null }))
+    expect(clip).toMatchObject({ reversed: true, offsetSec: 0 })
+  })
 })
 
 describe('automationDb', () => {
