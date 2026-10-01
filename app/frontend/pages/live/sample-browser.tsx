@@ -2,14 +2,36 @@ import { router, useForm } from '@inertiajs/react'
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { setSampleDragData } from './sample-drag'
+import type { SoundKind } from '@kieranklaassen/live-mix'
 import { SOUND_KIND_LABELS, SoundIcon } from '@kieranklaassen/live-mix/react'
 
 import type { SampleItem } from './sample-library'
 import type { SampleInfo } from './timeline'
 
-type BrowserTab = 'library' | 'local'
+/** What the pane lists: sounds to paint with, instrument presets, or effect chains. */
+export type BrowserMode = 'samples' | 'presets' | 'chains'
+type BrowserTab = 'factory' | 'library' | 'local'
+
+const BROWSER_MODES: { id: BrowserMode; label: string }[] = [
+  { id: 'samples', label: 'Samples' },
+  { id: 'presets', label: 'Presets' },
+  { id: 'chains', label: 'Chains' },
+]
+
+/** A factory sound in the list: it is rendered when first used, so its kind and length come from its recipe. */
+export interface FactorySampleItem extends SampleItem {
+  kind: SoundKind
+  durationSec: number
+  description: string
+}
+
 interface SampleBrowserProps {
   samples: SampleItem[]
+  /** The sounds that ship with the app; none hides the Factory tab. */
+  factorySamples?: readonly FactorySampleItem[]
+  /** The preset and chain lists, shown in place of the samples under their tabs. */
+  presets?: ReactNode
+  chains?: ReactNode
   localSamples: SampleItem[]
   localFolderName: string | null
   enabled: boolean
@@ -37,16 +59,21 @@ export function formatLength(sec: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
-export default function SampleBrowser({ samples, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, sampleInfo, className = '', style, children }: SampleBrowserProps) {
+const NO_FACTORY_SAMPLES: readonly FactorySampleItem[] = []
+
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, sampleInfo, className = '', style, children }: SampleBrowserProps) {
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
-  const [tab, setTab] = useState<BrowserTab>('library')
+  const [mode, setMode] = useState<BrowserMode>('samples')
+  // Someone with no samples of their own starts on the ones that ship.
+  const [tab, setTab] = useState<BrowserTab>(() => (samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library'))
   const [filter, setFilter] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
   const [loadingLocal, setLoadingLocal] = useState(false)
   const folderMode = localFolderMode()
   const { data, setData, post, processing, errors, reset } = useForm<{ name: string; audio_file: File | null }>({ name: '', audio_file: null })
-  const activeList = tab === 'library' ? samples : localSamples
+  const activeList: readonly SampleItem[] = tab === 'factory' ? factorySamples : tab === 'library' ? samples : localSamples
+  const factoryById = useMemo(() => new Map(factorySamples.map((sample) => [sample.id, sample])), [factorySamples])
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase()
     return q ? activeList.filter((s) => s.name.toLowerCase().includes(q)) : activeList
@@ -94,12 +121,25 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
   const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
 
   return (
-    <aside className={`workstation-region flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" aria-label="Sample browser">
+    <aside className={`workstation-region flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser">
+      {(presets || chains) && (
+        <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Browser">
+          {BROWSER_MODES.map(({ id, label }, index) => (
+            <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)} className={`${tabClass(mode === id)} ${index === BROWSER_MODES.length - 1 ? 'border-r-0' : ''}`} data-testid={`browser-mode-${id}`}>{label}</button>
+          ))}
+        </div>
+      )}
+      {mode === 'presets' && presets}
+      {mode === 'chains' && chains}
+      {mode === 'samples' && (<>
       <div className="al-bar flex h-5 shrink-0 border-b border-al-border" role="tablist" aria-label="Browser source">
+        {factorySamples.length > 0 && (
+          <button type="button" role="tab" aria-selected={tab === 'factory'} onClick={() => setTab('factory')} className={tabClass(tab === 'factory')} data-testid="browser-tab-factory">Factory</button>
+        )}
         <button type="button" role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')} className={tabClass(tab === 'library')} data-testid="browser-tab-library">Library</button>
         <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`${tabClass(tab === 'local')} border-r-0`} data-testid="browser-tab-local">Local</button>
       </div>
-      {tab === 'library' ? (
+      {tab === 'factory' ? null : tab === 'library' ? (
         <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form">
           <div className="al-bar flex h-5">
             <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" />
@@ -147,8 +187,10 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
               const isBrush = brushSampleId === sample.id
               const colour = brushColours.get(sample.id)
               const info = sampleInfo.get(sample.id)
-              const kind = info?.analysis?.kind
+              const factory = tab === 'factory' ? factoryById.get(sample.id) : undefined
+              const kind = info?.analysis?.kind ?? factory?.kind
               const bpm = info?.analysis?.tempo?.bpm
+              const durationSec = info?.durationSec ?? factory?.durationSec
               return (
                 <li
                   key={`${tab}-${sample.id}`}
@@ -156,7 +198,7 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
                   onDragStart={(event) => onDragStart(event, sample)}
                   onClick={() => onPickBrush(sample)}
                   aria-current={isBrush ? 'true' : undefined}
-                  title="Click to paint with this sample, or drag it onto the field"
+                  title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.` : 'Click to paint with this sample, or drag it onto the field'}
                   className={`group flex h-5 cursor-pointer items-center gap-1.5 border-b border-al-line pl-1.5 text-[11px] ${isBrush ? 'bg-al-accent-soft text-al-text' : 'text-al-text hover:bg-al-raised'}`}
                   data-testid="sample-row"
                 >
@@ -168,7 +210,7 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
                   {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
                   <span className="min-w-0 flex-1 truncate">{sample.name}</span>
                   {bpm != null && <span className="shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
-                  {info && <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatLength(info.durationSec)}</span>}
+                  {durationSec != null && <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatLength(durationSec)}</span>}
                   <span className="al-bar flex h-full shrink-0">
                     {tab === 'library' && (
                       <button type="button" onClick={(event) => { event.stopPropagation(); router.delete(`/samples/${sample.id}`) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger">×</button>
@@ -181,6 +223,7 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
           </ul>
         )}
       </div>
+      </>)}
       {children}
     </aside>
   )

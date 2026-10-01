@@ -22,16 +22,29 @@
 // with it, so an edit, an undo and a reload all reach the audio the same way.
 // The synth, the plate and the live input are made by hand and stay outside
 // the document.
+//
+// A preset is an instrument with its chain, loaded onto the synth track in
+// one go, and a chain replaces a channel's effects: on a sound or the master
+// that is an edit of the document, elsewhere it is done to the graph. A
+// preview of either is rendered elsewhere and played straight into the
+// master, beside the session.
 
 import {
   Arbiter,
   ScoreDocument,
   createEngine,
+  MASTER_OWNER,
+  createPatchEffects,
   findTrack,
   isNoteDevice,
   loadScore,
+  patchDeviceParams,
+  patchEffectOps,
+  replaceInserts,
   serializeScore,
+  validatePatch,
   type AudioTrack,
+  type Device,
   type Engine,
   type EngineOptions,
   type GroupTrack,
@@ -40,6 +53,10 @@ import {
   type LoadedSample,
   type NoteDevice,
   type ParamLane,
+  type Patch,
+  type PatchDevice,
+  type PatchInsertHost,
+  type PlanarAudio,
   type ScoreRenderer,
 } from '@kieranklaassen/live-mix'
 import {
@@ -108,6 +125,24 @@ export const MASTER_PINNED_INSERTS = 1
 
 /** How long the audio thread gets to answer `notesDelivered` before it counts as gone. */
 export const SYNC_TIMEOUT_MS = 5_000
+
+/** How fast a preview fades when it is stopped, so stopping does not click. */
+export const PREVIEW_STOP_FADE_SEC = 0.03
+
+/** The channels that take a chain of effects, as the device strip names them. */
+export type EffectChannel = 'instrument' | 'sound' | 'input' | 'master'
+
+/** Where a channel's effects live in the graph, and how many leading inserts the app keeps for itself. */
+export interface EffectHost {
+  host: PatchInsertHost & { onChange(listener: () => void): () => void }
+  pinned: number
+}
+
+/**
+ * How a preset landed: on a new instrument, on the one already playing, or
+ * not at all because a later pick took over while it loaded.
+ */
+export type PresetLoad = 'swapped' | 'updated' | 'superseded'
 
 /**
  * Microphone/instrument capture for monitoring: the browser's voice processing
@@ -194,6 +229,11 @@ export class LiveEngine {
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
   private readonly stopFollowing: () => void
+  // Bumped by every preset load so a slower, older load cannot land last.
+  private presetLoad = 0
+  // The same per channel, for chains put straight on the graph.
+  private readonly chainLoads = new WeakMap<PatchInsertHost, number>()
+  private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
 
   private constructor(
     context: AudioContext,
@@ -375,8 +415,9 @@ export class LiveEngine {
    * stay. The sine core is never disposed: off the track it feeds the master
    * directly so sample audition, which runs through it, keeps sounding.
    * Resolves true when this call swapped the instrument, false when it was
-   * the one already playing or a later pick took over. `params` are what a
-   * library instrument starts on (a bounce passes the live one's settings).
+   * the one already playing or a later pick took over. `params` are what the
+   * instrument starts on (a preset's settings, or the live one's in a
+   * bounce); without them it starts on its defaults.
    */
   async setInstrument(id: string, params?: Readonly<Record<string, number>>): Promise<boolean> {
     const pick = ++this.instrumentPick
@@ -397,6 +438,9 @@ export class LiveEngine {
     if (builtIn) this.reclaimSine()
     this.retire(this.synth.setDevice(next))
     this.instrumentIdValue = id
+    // The sine core is never made anew, so coming back to it sets it as a new
+    // one would be: on its defaults, or on the settings handed in.
+    if (builtIn) this.applyInstrumentParams(params ?? this.instrumentParams({ deviceId: id }))
     this.feedInstrument()
     return true
   }
@@ -458,6 +502,175 @@ export class LiveEngine {
       buffer.getChannelData(index),
     )
     device.loadSample(channels, buffer.sampleRate)
+  }
+
+  // Presets, chains and previews ------------------------------------------------
+
+  /**
+   * Load an instrument preset: its instrument with its settings on the synth
+   * track, and its effects in place of the track's. The effects are made
+   * first, so a preset that fails to load changes nothing.
+   */
+  async loadPreset(preset: Patch): Promise<PresetLoad> {
+    const settings = preset.instrument
+    if (!settings) throw new Error(`"${preset.name}" has no instrument`)
+    const load = ++this.presetLoad
+    const effects = await createPatchEffects(this.engine.devices, this.context, preset)
+    const drop = (): PresetLoad => {
+      for (const device of effects) device.dispose()
+      return 'superseded'
+    }
+    if (load !== this.presetLoad) return drop()
+    const params = this.instrumentParams(settings)
+    let swapped: boolean
+    try {
+      swapped = await this.setInstrument(settings.deviceId, params)
+    } catch (error) {
+      drop()
+      throw error
+    }
+    // Another preset, or a pick in the instrument list, landed meanwhile.
+    if (load !== this.presetLoad || this.instrumentIdValue !== settings.deviceId) return drop()
+    // An instrument already playing stays and takes the preset's settings as it is.
+    if (!swapped) this.applyInstrumentParams(params)
+    for (const device of replaceInserts(this.synth.strip, effects)) device.dispose()
+    return swapped ? 'swapped' : 'updated'
+  }
+
+  /** Every parameter of an instrument as a preset leaves it: its defaults, the named preset, then the preset's own values. */
+  private instrumentParams(settings: PatchDevice): Record<string, number> {
+    const descriptor = this.engine.devices.get(settings.deviceId)
+    if (descriptor) return patchDeviceParams(descriptor, settings)
+    // The sine core is not in the registry and has no presets of its own.
+    const params: Record<string, number> = {}
+    for (const [name, spec] of Object.entries(this.instrument.params)) params[name] = spec.default
+    return { ...params, ...settings.params }
+  }
+
+  private applyInstrumentParams(params: Readonly<Record<string, number>>): void {
+    const device = this.synth.device
+    for (const [name, value] of Object.entries(params)) {
+      if (name in device.params) device.setParam(name, value)
+    }
+  }
+
+  /**
+   * Where a channel's effects are in the graph. The Sound channel needs the
+   * sample whose strokes it is, and has no place until that sound has a track.
+   */
+  effectHost(channel: EffectChannel, sampleId: number | null = null): EffectHost | null {
+    switch (channel) {
+      case 'instrument':
+        return { host: this.synth.strip, pinned: 0 }
+      case 'sound': {
+        const brush = sampleId === null ? null : this.brushTrack(sampleId)
+        return brush ? { host: brush.track.strip, pinned: BRUSH_PINNED_INSERTS } : null
+      }
+      case 'input':
+        return { host: this.input.strip, pinned: 0 }
+      case 'master':
+        return { host: this.engine.master, pinned: MASTER_PINNED_INSERTS }
+    }
+  }
+
+  /** The registry ids of a channel's effects in signal order, after what the app pins there. */
+  effectIds(channel: EffectChannel, sampleId: number | null = null): string[] {
+    const target = this.effectHost(channel, sampleId)
+    return target ? target.host.inserts.slice(target.pinned).map((device) => device.id) : []
+  }
+
+  /**
+   * Put a chain on a channel in place of the effects it has; the inserts the
+   * app pins (a sound's level trim, the master's plate) stay. A sound's and
+   * the master's effects belong to the arrangement, so there the load is one
+   * edit of the document: saved with it, and one undo step. Resolves false
+   * when the sound has no track yet or a later load onto the channel took over.
+   */
+  async loadChain(
+    channel: EffectChannel,
+    chain: Patch,
+    sampleId: number | null = null,
+  ): Promise<boolean> {
+    // The plate is not in the document, so nothing of the master's is pinned there.
+    if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, 0, chain)
+    if (channel === 'sound') {
+      const owner = sampleId === null ? null : brushTrackName(sampleId)
+      if (owner === null || !findTrack(this.document.score, owner)) return false
+      // The trim is the track's first insert in the document too.
+      return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain)
+    }
+    const target = this.effectHost(channel)
+    if (!target) return false
+    const load = (this.chainLoads.get(target.host) ?? 0) + 1
+    this.chainLoads.set(target.host, load)
+    const effects = await createPatchEffects(this.engine.devices, this.context, chain)
+    if (this.chainLoads.get(target.host) !== load) {
+      for (const device of effects) device.dispose()
+      return false
+    }
+    const removed: Device[] = replaceInserts(target.host, effects, { pinned: target.pinned })
+    for (const device of removed) device.dispose()
+    return true
+  }
+
+  private async loadScoredChain(owner: string, pinned: number, chain: Patch): Promise<boolean> {
+    // The renderer refuses a document that names a device it cannot make.
+    const [issue] = validatePatch(chain, this.engine.devices)
+    if (issue) throw new Error(`"${chain.name}" cannot be loaded: ${issue.path} ${issue.message}`)
+    const label = `Load ${chain.name}`
+    const ops = patchEffectOps(this.document.score, owner, chain, { pinned })
+    const { outcome } = this.arbiter.apply({ type: 'batch', ops, label }, { label })
+    // The next edit is its own undo step.
+    this.arbiter.endGesture()
+    await this.whenRendered()
+    return outcome === 'applied'
+  }
+
+  /**
+   * Play rendered audio into the master, beside whatever is sounding: no
+   * track, instrument or effect of the session is touched. One preview at a
+   * time; `onEnded` is called when it has played out, not when it is stopped.
+   */
+  playPreview(audio: PlanarAudio, onEnded?: () => void): void {
+    this.stopPreview()
+    if ((audio.channels[0]?.length ?? 0) === 0) return
+    const source = this.context.createBufferSource()
+    const gain = this.context.createGain()
+    source.buffer = this.audioBuffer(audio)
+    source.connect(gain)
+    gain.connect(this.engine.master.input)
+    const playing = { source, gain }
+    source.onended = () => {
+      if (this.preview !== playing) return
+      this.preview = null
+      gain.disconnect()
+      onEnded?.()
+    }
+    this.preview = playing
+    source.start()
+  }
+
+  stopPreview(): void {
+    const playing = this.preview
+    if (!playing) return
+    this.preview = null
+    const { source, gain } = playing
+    const now = this.context.currentTime
+    source.onended = () => gain.disconnect()
+    gain.gain.setValueAtTime(1, now)
+    gain.gain.linearRampToValueAtTime(0, now + PREVIEW_STOP_FADE_SEC)
+    source.stop(now + PREVIEW_STOP_FADE_SEC)
+  }
+
+  get previewing(): boolean {
+    return this.preview !== null
+  }
+
+  private audioBuffer(audio: PlanarAudio): AudioBuffer {
+    const frames = audio.channels[0].length
+    const buffer = this.context.createBuffer(audio.channels.length, frames, audio.sampleRate)
+    audio.channels.forEach((channel, index) => buffer.getChannelData(index).set(channel))
+    return buffer
   }
 
   setReverbParam(param: ReverbParam, value: number): void {
@@ -566,6 +779,13 @@ export class LiveEngine {
     return loaded
   }
 
+  /** Keep rendered audio (a factory sound) as a sample, as if it had been decoded from a file. */
+  async adoptSample(sampleId: number, audio: PlanarAudio): Promise<LoadedSample> {
+    const loaded = await this.engine.samples.load(String(sampleId), this.audioBuffer(audio))
+    if (sampleId === this.instrumentSampleId) this.feedInstrument()
+    return loaded
+  }
+
   sample(sampleId: number): LoadedSample | undefined {
     return this.engine.samples.get(String(sampleId))
   }
@@ -609,6 +829,7 @@ export class LiveEngine {
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
     this.stopInputStream()
+    this.stopPreview()
     for (const [device, timer] of this.retiring) {
       clearTimeout(timer)
       if (device !== this.instrument) device.dispose()
