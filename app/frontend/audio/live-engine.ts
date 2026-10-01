@@ -74,6 +74,14 @@ export const BUILT_IN_INSTRUMENT = 'sine'
  */
 export const SINE_KEY_GAIN = 0.4
 export const INSTRUMENT_KEY_GAIN = 0.8
+
+/**
+ * How long a swapped-out instrument stays in the graph, so the release of the
+ * notes it was holding is heard instead of cut.
+ */
+export const INSTRUMENT_TAIL_MS = 10_000
+/** The sine core's release is 0.4 s; after this it leaves the instrument strip for the master. */
+export const SINE_TAIL_MS = 1_000
 /** A brush track's first insert is its level-automation trim; device chains start after it. */
 export const BRUSH_PINNED_INSERTS = 1
 /** The master's first insert is the plate the Reverb panel and the MIDI map drive. */
@@ -142,6 +150,10 @@ export class LiveEngine {
   // Bumped by every instrument pick so a slower, older pick cannot land last.
   private instrumentPick = 0
   private instrumentSampleId: number | null = null
+  // Swapped-out instruments still ringing through the strip, each with the timer that retires it.
+  private readonly retiring = new Map<NoteDevice, ReturnType<typeof setTimeout>>()
+  // Whether the sine core feeds the master directly, as it does while off the track.
+  private sineOnMaster = false
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
   private inputStream: MediaStream | null = null
   private readonly brushes = new Map<number, BrushChannel>()
@@ -237,13 +249,42 @@ export class LiveEngine {
       next.dispose()
       throw new Error(`"${id}" is not an instrument`)
     }
-    const master = this.engine.master.input
-    if (builtIn) this.instrument.output.disconnect(master)
-    const previous = this.synth.setDevice(next)
-    if (previous === this.instrument) this.instrument.output.connect(master)
-    else previous.dispose()
+    if (builtIn) this.reclaimSine()
+    this.retire(this.synth.setDevice(next))
     this.instrumentIdValue = id
     this.feedInstrument()
+  }
+
+  /**
+   * The track leaves a swapped-out instrument wired so its release rings out.
+   * Once the tail has gone a registry instrument is disposed; the sine core,
+   * which also plays sample audition, moves to the master instead.
+   */
+  private retire(device: NoteDevice): void {
+    const sine = device === this.instrument
+    const timer = setTimeout(
+      () => {
+        this.retiring.delete(device)
+        if (!sine) {
+          device.dispose()
+          return
+        }
+        device.output.disconnect()
+        device.output.connect(this.engine.master.input)
+        this.sineOnMaster = true
+      },
+      sine ? SINE_TAIL_MS : INSTRUMENT_TAIL_MS,
+    )
+    this.retiring.set(device, timer)
+  }
+
+  /** The sine core is going back on the track: stop its move to the master, or undo it. */
+  private reclaimSine(): void {
+    clearTimeout(this.retiring.get(this.instrument))
+    this.retiring.delete(this.instrument)
+    if (!this.sineOnMaster) return
+    this.instrument.output.disconnect(this.engine.master.input)
+    this.sineOnMaster = false
   }
 
   /** The sound a sample instrument (granular synth, sampler) plays: the app points it at the brush. */
@@ -433,6 +474,11 @@ export class LiveEngine {
 
   async close(): Promise<void> {
     this.stopInputStream()
+    for (const [device, timer] of this.retiring) {
+      clearTimeout(timer)
+      if (device !== this.instrument) device.dispose()
+    }
+    this.retiring.clear()
     this.engine.dispose()
     await this.context.close()
   }

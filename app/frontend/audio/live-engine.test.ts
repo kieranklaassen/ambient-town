@@ -7,7 +7,7 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   AMBIENT_LIVE_MIDI_MAP_FORMAT,
@@ -49,11 +49,13 @@ import {
   BRUSH_PINNED_INSERTS,
   BUILT_IN_INSTRUMENT,
   INSTRUMENT_KEY_GAIN,
+  INSTRUMENT_TAIL_MS,
   MASTER_PINNED_INSERTS,
   SCHEDULE_LOOKAHEAD_SEC,
   brushTrackName,
   type LiveEngine,
   SINE_KEY_GAIN,
+  SINE_TAIL_MS,
 } from './live-engine'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -254,7 +256,13 @@ function registerInstrument(live: LiveEngine, ctx: MockAudioContext, id: string,
   return made
 }
 
+const asNode = (node: AudioNode) => node as unknown as MockAudioNode
+
 describe('LiveEngine instruments', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('registers the library\u2019s stock devices so the strip can list and add them', async () => {
     const { live } = await build()
     // Every instrument the library says plays a loaded sound is one it ships.
@@ -269,6 +277,7 @@ describe('LiveEngine instruments', () => {
   })
 
   it('puts a registry instrument on the synth track and sends it the notes', async () => {
+    vi.useFakeTimers()
     const { ctx, live } = await build()
     const [sineNode] = ctx.workletNodes
     const log: string[] = []
@@ -281,11 +290,17 @@ describe('LiveEngine instruments', () => {
     // A library instrument reads a key press as velocity, the sine core as amplitude.
     expect(live.keyGain).toBe(INSTRUMENT_KEY_GAIN)
     expect(live.synth.device === made[0].device).toBe(true)
-    // The held note was released on the sine core, which left the track…
+    // The held note was released on the sine core, which stays wired into the
+    // strip while that release rings out…
     expect(sineNode.port.posted.calls.at(-1)?.[0]).toEqual({ type: 'note-off', noteId: 60 })
     expect(live.synth.strip.sourceNodes).toEqual([made[0].node])
     expect(live.synth.strip.level).toBe(0.5)
-    // …but still reaches the master, so sample audition keeps sounding.
+    const stripInput = asNode(live.synth.strip.inputGainNode)
+    expect(sineNode.isConnectedTo(stripInput)).toBe(true)
+    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(false)
+    // …then moves to the master, so sample audition keeps sounding.
+    vi.advanceTimersByTime(SINE_TAIL_MS)
+    expect(sineNode.isConnectedTo(stripInput)).toBe(false)
     expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(true)
 
     live.noteOn(64, 329.6, 0.3)
@@ -296,26 +311,40 @@ describe('LiveEngine instruments', () => {
     expect((sineNode.port.posted.calls.at(-1)?.[0] as { type: string }).type).toBe('play-sample')
   })
 
-  it('swaps between instruments, disposing the one that left, and back to the sine core', async () => {
+  it('swaps between instruments, disposing the one that left once its tail has gone, and back to the sine core', async () => {
+    vi.useFakeTimers()
     const { ctx, live } = await build()
     const [sineNode] = ctx.workletNodes
     const log: string[] = []
     const pads = registerInstrument(live, ctx, 'pad', log)
     const bells = registerInstrument(live, ctx, 'bells', log)
+    // With its nodes made, the strip's input is no longer the master's.
+    live.synth.strip.setLevel(0.5)
 
     await live.setInstrument('pad')
+    vi.advanceTimersByTime(SINE_TAIL_MS)
+    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(true)
+
     await live.setInstrument('bells')
-    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
     expect(live.synth.strip.sourceNodes).toEqual([bells[0].node])
+    // The pad keeps ringing until its tail has gone.
+    vi.advanceTimersByTime(INSTRUMENT_TAIL_MS - 1)
+    expect(pads[0].device.dispose).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
 
     await live.setInstrument('bells')
     expect(bells).toHaveLength(1)
 
     await live.setInstrument(BUILT_IN_INSTRUMENT)
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(bells[0].device.dispose).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(INSTRUMENT_TAIL_MS)
     expect(bells[0].device.dispose).toHaveBeenCalledTimes(1)
     expect(live.synth.device.id).toBe('ambient-instrument')
     expect(live.synth.strip.sourceNodes).toEqual([sineNode])
+    // Back on the track, the core no longer feeds the master directly.
+    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(false)
     live.noteOn(60, 440, 0.4)
     expect(sineNode.port.posted.calls.at(-1)?.[0]).toEqual({
       type: 'note-on',
@@ -323,6 +352,29 @@ describe('LiveEngine instruments', () => {
       frequency: 440,
       gain: 0.4,
     })
+  })
+
+  it('takes the sine core back before its move to the master, and retires what is left on close', async () => {
+    vi.useFakeTimers()
+    const { ctx, live } = await build()
+    const [sineNode] = ctx.workletNodes
+    const pads = registerInstrument(live, ctx, 'pad', [])
+    // With its nodes made, the strip's input is no longer the master's.
+    live.synth.strip.setLevel(0.5)
+
+    await live.setInstrument('pad')
+    await live.setInstrument(BUILT_IN_INSTRUMENT)
+    vi.advanceTimersByTime(SINE_TAIL_MS)
+    // The pending move was cancelled: the core is on the track, not on the master.
+    expect(live.synth.strip.sourceNodes).toEqual([sineNode])
+    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(false)
+
+    // The pad is still inside its tail when the engine closes.
+    expect(pads[0].device.dispose).not.toHaveBeenCalled()
+    await live.close()
+    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(INSTRUMENT_TAIL_MS)
+    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('lets the last pick win when two instruments load at once', async () => {
@@ -396,7 +448,6 @@ describe('LiveEngine instruments', () => {
   })
 })
 
-const asNode = (node: AudioNode) => node as unknown as MockAudioNode
 
 function clip(id: string, sampleId: number, startSec = 0): Clip {
   return {
