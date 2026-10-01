@@ -503,6 +503,18 @@ describe('TakeBridge', () => {
     expect(ctx.sources[0]!.stopCalls.count).toBe(0)
   })
 
+  it('takes on nothing more once it has been stopped', () => {
+    const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
+    const output = ctx.createGain()
+    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(2 * RATE), 5)
+    ctx.currentTime = 5.1
+    // The transport stopped while the layer was still being made a sound.
+    bridge.stop()
+    bridge.continueWith(layer(ctx, 30), asAudioNode(output), 30)
+    expect(ctx.sources).toHaveLength(1)
+    expect(bridge.playingAt(5.2)).toBe(false)
+  })
+
   it('stops both halves at once, without a click', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
     const output = ctx.createGain()

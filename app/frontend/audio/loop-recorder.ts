@@ -82,6 +82,7 @@ export class TakeBridge {
   private readonly headSec: number
   private tail: StandInSource | null = null
   private endsAtValue: number
+  private stopped = false
 
   constructor(context: BaseAudioContext, output: AudioNode, head: PlanarAudio, startsAt: number) {
     this.context = context
@@ -130,10 +131,12 @@ export class TakeBridge {
    * of now, already in step, and the head falls away under it at the same
    * moment and rate, so the two always sum to the layer itself. A head that
    * has not started is left out and the layer plays from its top. Nothing
-   * happens when the head already holds the whole layer.
+   * happens when the head already holds the whole layer, or once the stand-in
+   * has been stopped: the playhead has left, and the rest has nowhere to play.
    */
   continueWith(buffer: AudioBuffer, output: AudioNode, durationSec: number): void {
-    if (this.tail || durationSec <= this.headSec + 1 / this.context.sampleRate) return
+    if (this.stopped || this.tail) return
+    if (durationSec <= this.headSec + 1 / this.context.sampleRate) return
     const { context } = this
     const at = onFrame(
       Math.max(context.currentTime + HANDOVER_LEAD_SEC, this.startsAt),
@@ -165,6 +168,7 @@ export class TakeBridge {
 
   /** Stop now, without a click: the stroke is gone, or the playhead has left. */
   stop(): void {
+    this.stopped = true
     const now = this.context.currentTime
     if (this.head) this.fadeOut(this.head, now)
     if (this.tail) this.fadeOut(this.tail, now)

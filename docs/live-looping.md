@@ -117,7 +117,15 @@ compared with the stored takes:
 | Stopped 0.2 s before the loop comes round | Plays from the top of the next pass, sample for sample. |
 | Layers at −6 dB, three passes | The earlier layer plays at −6.00 dB once the next has landed; the move takes about 35 ms and has no step in it. |
 | Export | The WAV holds the takes at the level they play at. |
+| Stop while a layer is landing | Silent within 0.3 s; the layer is on the field, nothing plays on. |
 | Reload | Takes, strokes and levels come back and play. |
+
+One thing seen and not explained: in 2 of about 55 runs of "reload, then play
+within two seconds", the strokes were silent for that pass, with the transport
+running. It did not come back in 44 further tries, and stopping and playing
+again was not needed in any of them. A sound that finishes loading after its
+stroke's start has passed is skipped until the loop comes round, for any
+sample, so a slow read of a take is the likely cause; it is not confirmed.
 
 Not checked, because a cloud machine has no interface and no ears: a real
 audio interface with a piano on it, the estimate against a measured round trip
