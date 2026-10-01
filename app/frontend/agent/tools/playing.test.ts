@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { CHORD_FEELS, DEFAULT_CHORDS, chordColours } from '@/audio/chords'
+import { CHORD_FEELS, DEFAULT_CHORDS, chordColours, chordRing } from '@/audio/chords'
 import type { LiveEngine } from '@/audio/live-engine'
 
 import { runTool } from '../run'
@@ -388,6 +388,66 @@ describe('set_play_tools', () => {
   })
 })
 
+/** The four chords as the tools answer them: `{ slot, degree, name, colour }`. */
+const degreesOf = (result: Row): number[] => result.chords.map((chord: Row) => chord.degree)
+const coloursOf = (result: Row): number[] => result.chords.map((chord: Row) => chord.colour)
+// A name is the chord, its bass when it is inverted, and the notes that sound: "F/C: C3 F3 A3".
+const rootsOf = (result: Row): string[] =>
+  result.chords.map((chord: Row) => chord.name.split(':')[0].split('/')[0])
+
+describe('get_chords', () => {
+  it('reads the loop as the panel shows it', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'get_chords')
+    expect(result).toMatchObject({
+      playing: false,
+      key: 'C major',
+      feel: DEFAULT_CHORDS.feel,
+      rhythm: DEFAULT_CHORDS.rhythm,
+      length: DEFAULT_CHORDS.length,
+      octave: DEFAULT_CHORDS.octave,
+      sounding: null,
+      hold: null,
+      target: 0,
+      drift: false,
+    })
+    expect(degreesOf(result)).toEqual([...DEFAULT_CHORDS.degrees])
+    expect(coloursOf(result)).toEqual([...DEFAULT_CHORDS.colours])
+    expect(result.chords.map((chord: Row) => chord.slot)).toEqual([0, 1, 2, 3])
+    expect(result.colours).toEqual(
+      chordColours(DEFAULT_CHORDS.feel).map((colour) => ({ id: colour.value, label: colour.label })),
+    )
+    expect(result.choices).toBeUndefined()
+  })
+
+  it('with a place lists the seven chords it could take, in ring order', async () => {
+    const host = createTestHost()
+    await call(host, 'set_chords', { degrees: [0, 3, 4, 0] })
+    const { choices } = await call(host, 'get_chords', { slot: 1 })
+    expect(choices.map((choice: Row) => choice.degree)).toEqual([...chordRing(DEFAULT_CHORDS.feel)])
+    const current = choices.filter((choice: Row) => choice.current)
+    expect(current.map((choice: Row) => choice.degree)).toEqual([3])
+    expect(current[0]).toMatchObject({ name: 'F', numeral: 'IV', notes: 'F A C' })
+    // The home chord is in the first and the last place, the fifth in the third.
+    expect(choices.filter((choice: Row) => choice.usedElsewhere).map((choice: Row) => choice.degree).sort()).toEqual([0, 4])
+    // After C, the chord that shares two of its notes is Am, and G shares one.
+    const shared = Object.fromEntries(choices.map((choice: Row) => [choice.name, choice.sharedNotes]))
+    expect(shared).toMatchObject({ Am: 2, Em: 2, G: 1, C: 3 })
+  })
+
+  it('reads the sounding chord and the place edits go to while the chords play', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_chords', { playing: true })
+    host.page.chordStep = 2
+    expect(await call(host, 'get_chords')).toMatchObject({ playing: true, sounding: 2, target: 2 })
+  })
+
+  it('refuses a place that is not one of the four', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'get_chords', { slot: 4 })).toContain('slot')
+  })
+})
+
 describe('set_chords', () => {
   it('changes what it is given and keeps the rest', async () => {
     const host = createTestHost()
@@ -395,50 +455,53 @@ describe('set_chords', () => {
     expect(result).toMatchObject({
       playing: false,
       feel: DEFAULT_CHORDS.feel,
-      colour: DEFAULT_CHORDS.colour,
       rhythm: 2,
       length: 1,
       octave: 4,
-      degrees: [0, 3, 4, 0],
       key: 'C major',
     })
+    expect(degreesOf(result)).toEqual([0, 3, 4, 0])
+    expect(coloursOf(result)).toEqual([...DEFAULT_CHORDS.colours])
     expect(host.page.chords).toEqual({ ...DEFAULT_CHORDS, rhythm: 2, length: 1, octave: 4, degrees: [0, 3, 4, 0] })
   })
 
-  it('names the four chords in the key of the scale lock', async () => {
+  it('names the four chords in the key of the scale bar', async () => {
     const host = createTestHost()
-    // A name is the chord, its bass when it is inverted, and the notes that sound: "F/C: C3 F3 A3".
-    const chords = (names: string[]) => names.map((name) => name.split(':')[0].split('/')[0])
     const inC = await call(host, 'set_chords', { degrees: [0, 3, 4, 0] })
-    expect(inC.names).toHaveLength(4)
-    expect(chords(inC.names)).toEqual(['C', 'F', 'G', 'C'])
+    expect(rootsOf(inC)).toEqual(['C', 'F', 'G', 'C'])
 
     await call(host, 'set_play_tools', { root: 9, scale: 'minor' })
-    const inA = await call(host, 'set_chords', { octave: 3 })
+    const inA = await call(host, 'get_chords')
     expect(inA.key).toBe('A minor')
-    expect(chords(inA.names)).toEqual(['Am', 'Dm', 'Em', 'Am'])
+    expect(rootsOf(inA)).toEqual(['Am', 'Dm', 'Em', 'Am'])
   })
 
-  it('lists the colours the feel offers', async () => {
+  it('puts one colour on all four chords, or one on each', async () => {
     const host = createTestHost()
-    const result = await call(host, 'set_chords', { colour: 4 })
-    expect(result.colour).toBe(4)
-    expect(result.colours).toEqual(
+    const all = await call(host, 'set_chords', { colour: 4 })
+    expect(coloursOf(all)).toEqual([4, 4, 4, 4])
+    expect(all.colours).toEqual(
       chordColours(DEFAULT_CHORDS.feel).map((colour) => ({ id: colour.value, label: colour.label })),
     )
+    const each = await call(host, 'set_chords', { colours: [0, 1, 0, 2] })
+    expect(coloursOf(each)).toEqual([0, 1, 0, 2])
+    expect(host.page.chords.colours).toEqual([0, 1, 0, 2])
+    expect(await refusal(host, 'set_chords', { colour: 0, colours: [0, 0, 0, 0] })).toBe('Give colour or colours, not both.')
+    expect(await refusal(host, 'set_chords', { colours: [0, 1] })).toContain('do not fit set_chords')
   })
 
-  it('brings the rhythm and a colour of its own with another feel', async () => {
+  it('brings the rhythm and colours of its own with another feel', async () => {
     const host = createTestHost()
-    await call(host, 'set_chords', { colour: 4, rhythm: 3 })
+    await call(host, 'set_chords', { colours: [4, 0, 4, 0], rhythm: 3 })
     const other = CHORD_FEELS.find((feel) => feel.id !== DEFAULT_CHORDS.feel && !chordColours(feel.id).some((colour) => colour.value === 4))!
     const result = await call(host, 'set_chords', { feel: other.id })
     expect(result.feel).toBe(other.id)
-    // The colour it had is not one this feel offers, and the rhythm is the feel's own again.
-    expect(result.colours.map((colour: Row) => colour.id)).toContain(result.colour)
-    expect(result.colour).not.toBe(4)
+    // A colour this feel does not offer moves to its first, and the rhythm is the feel's own again.
+    const offered = result.colours.map((colour: Row) => colour.id)
+    for (const colour of coloursOf(result)) expect(offered).toContain(colour)
+    expect(coloursOf(result)).not.toContain(4)
     expect(result.rhythm).not.toBe(3)
-    expect(host.page.chords).toMatchObject({ feel: other.id, colour: result.colour, rhythm: result.rhythm })
+    expect(host.page.chords).toMatchObject({ feel: other.id, colours: coloursOf(result), rhythm: result.rhythm })
   })
 
   it('takes a rhythm and a colour given with the feel over the ones it brings', async () => {
@@ -446,7 +509,8 @@ describe('set_chords', () => {
     const other = CHORD_FEELS.find((feel) => feel.id !== DEFAULT_CHORDS.feel)!
     const colour = chordColours(other.id).slice(-1)[0].value
     const result = await call(host, 'set_chords', { feel: other.id, rhythm: 3, colour })
-    expect(result).toMatchObject({ feel: other.id, rhythm: 3, colour })
+    expect(result).toMatchObject({ feel: other.id, rhythm: 3 })
+    expect(coloursOf(result)).toEqual([colour, colour, colour, colour])
   })
 
   it('leaves the rhythm alone when the feel named is the one already set', async () => {
@@ -471,11 +535,13 @@ describe('set_chords', () => {
     expect(host.page.chords).toEqual(DEFAULT_CHORDS)
   })
 
-  it('refuses a colour the feel it is given with does not have', async () => {
+  it('changes nothing when one of several things it is given cannot be', async () => {
     const host = createTestHost()
     const narrow = CHORD_FEELS.find((feel) => !chordColours(feel.id).some((colour) => colour.value === 4))!
     expect(await refusal(host, 'set_chords', { feel: narrow.id, colour: 4 })).toContain('That feel has no colour 4')
+    expect(await refusal(host, 'set_chords', { degrees: [0, 3, 4, 0], octave: 9 })).toContain('9 is not one of them')
     expect(host.page.chords).toEqual(DEFAULT_CHORDS)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
   it('wants four degrees from 0 to 6', async () => {
@@ -489,6 +555,23 @@ describe('set_chords', () => {
   it('wants something to change', async () => {
     const host = createTestHost()
     expect(await refusal(host, 'set_chords')).toBe('Give something to change.')
+  })
+
+  it('is on the undo history, a step for each kind of change', async () => {
+    const host = createTestHost()
+    await call(host, 'set_chords', { octave: 4, degrees: [0, 3, 4, 0] })
+    expect(host.page.chords).toMatchObject({ octave: 4, degrees: [0, 3, 4, 0] })
+    await call(host, 'undo')
+    expect(host.page.chords).toMatchObject({ octave: 4, degrees: DEFAULT_CHORDS.degrees })
+    await call(host, 'undo')
+    expect(host.page.chords).toEqual(DEFAULT_CHORDS)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('makes no undo step when nothing changes', async () => {
+    const host = createTestHost()
+    await call(host, 'set_chords', { octave: DEFAULT_CHORDS.octave, degrees: [...DEFAULT_CHORDS.degrees], colour: 0 })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
   it('starts and stops the chords once there is audio', async () => {
@@ -517,6 +600,88 @@ describe('set_chords', () => {
     expect(await call(host, 'set_chords', { octave: 4, playing: false })).toMatchObject({ octave: 4, playing: false })
     expect(host.page.chords.octave).toBe(4)
   })
+
+  it('holds the loop on a place, moves the hold, and lets it run again', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_chords', { playing: true })
+    expect(await call(host, 'set_chords', { hold: 2 })).toMatchObject({ hold: 2, target: 2 })
+    expect(await call(host, 'set_chords', { hold: 2 })).toMatchObject({ hold: 2 })
+    expect(await call(host, 'set_chords', { hold: 0 })).toMatchObject({ hold: 0, target: 0 })
+    expect(await call(host, 'set_chords', { hold: null })).toMatchObject({ hold: null })
+    expect(await call(host, 'set_chords', { hold: null })).toMatchObject({ hold: null })
+    for (const hold of [4, -1, 1.5, 'first']) {
+      expect(await refusal(host, 'set_chords', { hold })).toContain('do not fit set_chords')
+    }
+  })
+
+  it('holds the place that sounds without picking another', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_chords', { playing: true })
+    host.page.chordStep = 3
+    const pick = vi.spyOn(host, 'pickChord')
+    expect(await call(host, 'set_chords', { hold: 3 })).toMatchObject({ hold: 3 })
+    expect(pick).not.toHaveBeenCalled()
+  })
+
+  it('turns drift on and off, and neither it nor hold is an undo step', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'set_chords', { drift: true })).drift).toBe(true)
+    expect((await call(host, 'set_chords', { hold: 1 })).drift).toBe(true)
+    expect((await call(host, 'set_chords', { drift: false, hold: null })).drift).toBe(false)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+})
+
+describe('swap_chord', () => {
+  it('puts another chord of the key in one place and leaves the other three', async () => {
+    const host = createTestHost()
+    const before = [...host.page.chords.degrees]
+    const result = await call(host, 'swap_chord', { slot: 2, degree: 6 })
+    expect(result.slot).toBe(2)
+    expect(degreesOf(result)).toEqual([before[0], before[1], 6, before[3]])
+    expect(host.page.chords.degrees).toEqual([before[0], before[1], 6, before[3]])
+  })
+
+  it('with no place changes the target: the held chord, else the one that sounds', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_chords', { playing: true })
+    host.page.chordStep = 1
+    expect((await call(host, 'swap_chord', { degree: 6 })).slot).toBe(1)
+    await call(host, 'set_chords', { hold: 3 })
+    host.page.chordStep = 0
+    expect((await call(host, 'swap_chord', { degree: 6 })).slot).toBe(3)
+    expect(host.page.chords.degrees[1]).toBe(6)
+    expect(host.page.chords.degrees[3]).toBe(6)
+  })
+
+  it('steps a chord one place round the ring, either way, and round its ends', async () => {
+    const host = createTestHost()
+    const ring = chordRing(DEFAULT_CHORDS.feel)
+    await call(host, 'swap_chord', { slot: 0, degree: ring[ring.length - 1] })
+    expect(degreesOf(await call(host, 'swap_chord', { slot: 0, step: 1 }))[0]).toBe(ring[0])
+    expect(degreesOf(await call(host, 'swap_chord', { slot: 0, step: 1 }))[0]).toBe(ring[1])
+    expect(degreesOf(await call(host, 'swap_chord', { slot: 0, step: -1 }))[0]).toBe(ring[0])
+    expect(degreesOf(await call(host, 'swap_chord', { slot: 0, step: -1 }))[0]).toBe(ring[ring.length - 1])
+  })
+
+  it('is one undo step, and none when the chord is already there', async () => {
+    const host = createTestHost()
+    await call(host, 'swap_chord', { slot: 1, degree: DEFAULT_CHORDS.degrees[1] })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    await call(host, 'swap_chord', { slot: 1, degree: 6 })
+    await call(host, 'undo')
+    expect(host.page.chords).toEqual(DEFAULT_CHORDS)
+  })
+
+  it('wants a degree or a step, one of them, and a real place', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'swap_chord', { slot: 1 })).toBe('Give degree or step, one of them.')
+    expect(await refusal(host, 'swap_chord', { slot: 1, degree: 2, step: 1 })).toBe('Give degree or step, one of them.')
+    for (const args of [{ slot: 4, degree: 0 }, { slot: 0, degree: 7 }, { slot: 0, step: 2 }, { slot: 0, step: 0 }]) {
+      expect(await refusal(host, 'swap_chord', args)).toContain('do not fit swap_chord')
+    }
+    expect(host.page.chords).toEqual(DEFAULT_CHORDS)
+  })
 })
 
 describe('generate_chords', () => {
@@ -534,25 +699,23 @@ describe('generate_chords', () => {
     await call(host, 'set_play_tools', { root: 2, scale: 'minor' })
     await call(host, 'set_chords', { octave: 4, rhythm: 1 })
     const result = await call(host, 'generate_chords')
-    expectDegrees(result.degrees)
+    expectDegrees(degreesOf(result))
     expect(result).toMatchObject({
       playing: false,
       feel: DEFAULT_CHORDS.feel,
-      colour: DEFAULT_CHORDS.colour,
       rhythm: 1,
       length: DEFAULT_CHORDS.length,
       octave: 4,
       key: 'D minor',
     })
-    expect(result.names).toHaveLength(4)
-    expect(host.page.chords).toEqual({ ...DEFAULT_CHORDS, octave: 4, rhythm: 1, degrees: result.degrees })
+    expect(host.page.chords).toEqual({ ...DEFAULT_CHORDS, octave: 4, rhythm: 1, degrees: degreesOf(result) })
   })
 
   it('does roll: over many tries the chords are not always the same', async () => {
     const host = createTestHost()
     const seen = new Set<string>()
     for (let roll = 0; roll < 20; roll += 1) {
-      const { degrees } = await call(host, 'generate_chords')
+      const degrees = degreesOf(await call(host, 'generate_chords'))
       expectDegrees(degrees)
       seen.add(degrees.join(' '))
     }
@@ -564,7 +727,7 @@ describe('generate_chords', () => {
     for (const replace of [0, 1, 2, 3]) {
       const before = [...host.page.chords.degrees]
       for (let roll = 0; roll < 5; roll += 1) {
-        const { degrees } = await call(host, 'generate_chords', { replace })
+        const degrees = degreesOf(await call(host, 'generate_chords', { replace }))
         expectDegrees(degrees)
         const kept = (list: readonly number[]) => list.filter((_, place) => place !== replace)
         expect(kept(degrees)).toEqual(kept(before))

@@ -7,7 +7,7 @@ outside, such as Codex.
 
 <!-- summary:start -->
 
-71 things a person can do: 66 an agent can do too, through 69 tools, and 5 only a person can.
+74 things a person can do: 69 an agent can do too, through 71 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -230,8 +230,11 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Play notes | On-screen keys; computer keys | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
 | Latch; scale lock, key and scale | Keyboard bar | `set_play_tools` |  |
-| Set up the generated chords and start or stop them | Chords panel | `set_chords` |  |
-| Roll new chords, or one of them | Chords panel | `generate_chords` |  |
+| Read the chord loop and what each place could take | Chords panel grid | `get_chords` |  |
+| Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
+| Swap one chord for another of the key; step it round the ring | Chords grid; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A click on a chord's name chooses where the keys land; the agent names the place outright. |
+| Hold the loop on one chord; let the chords drift | Chords panel, Hold and Drift | `set_chords` |  |
+| Roll four new chords, or another for one place | Chords panel, New and Another | `generate_chords` |  |
 
 ### Input, MIDI and export
 
@@ -354,7 +357,9 @@ A new control needs its tool and its row:
 | `note_off` | Release notes |  |
 | `play_notes` | Play a phrase | needs audio |
 | `set_play_tools` | Latch and scale lock |  |
+| `get_chords` | Read the chords | reads only |
 | `set_chords` | Set up the chords |  |
+| `swap_chord` | Swap one chord |  |
 | `generate_chords` | Generate new chords |  |
 
 ### Input, MIDI and export

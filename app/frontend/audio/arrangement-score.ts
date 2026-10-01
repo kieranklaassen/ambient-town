@@ -9,6 +9,7 @@
 //   track  brush-<sampleId>      that sound's strokes, as clips
 //     insert brush-<id>-trim     a utility the level lane writes to
 //   lane   brush-<id>-level      the strokes' level automation, in dB
+//   meta   key, chords           the key of the scale bar and the chord loop
 //
 // A sound's source, track and lane are made together the first time the sound
 // is used and stay for good, so a mixer setting or an effect survives taking
@@ -41,6 +42,14 @@ export const SCHEDULE_LOOKAHEAD_SEC = 0.2
 /** The registry device a brush track's level lane drives. */
 export const BRUSH_TRIM_DEVICE = 'utility'
 export const BRUSH_TRIM_PARAM = 'gainDb'
+
+/**
+ * Entries of the document's own `meta`: what the app keeps beside the
+ * strokes, saved and undone with them. `audio/play-tools.ts` and
+ * `audio/chords.ts` read and write their values.
+ */
+export const KEY_META = 'key'
+export const CHORDS_META = 'chords'
 
 const BRUSH_PREFIX = 'brush-'
 

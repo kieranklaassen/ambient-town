@@ -77,6 +77,14 @@ export interface AgentPageState {
   latched: readonly number[]
   chords: ChordSetup
   chordsPlaying: boolean
+  /** Which of the four chords sounds; -1 when none does. */
+  chordStep: number
+  /** The chord the loop stays on; null while it runs. */
+  chordHold: number | null
+  /** The chord that edits with no place named go to. */
+  chordTarget: number
+  /** One chord moves on by itself each time the loop comes round. */
+  chordDrift: boolean
   input: {
     enabled: boolean
     busy: boolean
@@ -171,9 +179,16 @@ export interface AgentHost {
   // Playing -----------------------------------------------------------------------
   setLatch(on: boolean): void
   setScaleOn(on: boolean): void
+  /** The key of the scale bar and of the chords: an undo step. */
   setScale(scale: ScaleLock): void
-  setChords(setup: ChordSetup): void
+  /** The chord loop, as an undo step named `label`. */
+  setChords(setup: ChordSetup, label: string): void
   setChordsPlaying(playing: boolean): void
+  /** A click on one of the four: edits go to it, and a held loop moves to it. */
+  pickChord(slot: number): void
+  /** Keeps the loop on the chord edits go to, or lets it run again. */
+  setChordHold(hold: boolean): void
+  setChordDrift(drift: boolean): void
 
   // Input and output ----------------------------------------------------------------
   enableLiveInput(): Promise<void>
