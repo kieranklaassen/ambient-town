@@ -503,7 +503,7 @@ describe('DeviceStrip before audio starts', () => {
     fireEvent.click(tab('input'))
     expect(screen.getByTestId('device-live-input')).toBeTruthy()
     fireEvent.click(tab('sound'))
-    expect(screen.getByTestId('device-chain').textContent).toContain('Start audio, then pick a sound')
+    expect(screen.getByTestId('device-chain').textContent).toContain('Pick a sound to give it its own effects')
     expect(screen.getByTestId('device-keyboard')).toBe(keyboard)
   })
 

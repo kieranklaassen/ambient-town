@@ -11,6 +11,7 @@ import {
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
+import type { ClipDragTarget } from './use-clip-drag'
 
 export type PaintTool = 'select' | 'paint' | 'erase' | 'automate'
 
@@ -23,6 +24,88 @@ export const PAINT_TOOLS: readonly { tool: PaintTool; label: string; key: string
 
 /** How close a press has to be to an automation node to grab it, in px. */
 export const AUTOMATION_GRAB_PX = 7
+
+/**
+ * What the pointer is over on a stroke: a part the select tool drags, or with
+ * the automate tool a level point or the stroke around it.
+ */
+export type StrokeHover = ClipDragTarget | 'point' | 'level'
+
+/** What each tool does, for the hint line in the toolbar. */
+export const TOOL_HINTS: Record<PaintTool, string> = {
+  select: 'Drag a stroke to move it. Drag an end to trim or loop it. Drag a top corner to fade.',
+  paint: 'Drag across the field to paint the brush. Bigger brush, louder stroke.',
+  erase: 'Drag across a stroke to cut a gap. Click a stroke to remove it.',
+  automate: 'Click a stroke to add a level point. Drag points to shape it. Alt-click removes one.',
+}
+
+const NO_BRUSH_HINT = 'Pick a sound in the browser to paint with, or drag one onto the field.'
+
+// Short, and the verb first: with a stroke selected the line has little room.
+const SELECT_HOVER_HINTS: Record<ClipDragTarget, string> = {
+  move: 'Drag to move. Alt leaves the grid.',
+  'trim-start': 'Drag to trim the start.',
+  'trim-end': 'Drag to trim. Pull out to loop.',
+  'fade-in': 'Drag to fade in. Double-click resets.',
+  'fade-out': 'Drag to fade out. Double-click resets.',
+}
+
+/**
+ * The toolbar's hint: what the tool does, or what a press would do to the
+ * part of a stroke under the pointer.
+ */
+export function toolHint(
+  tool: PaintTool,
+  hover: StrokeHover | null = null,
+  { hasBrush = true }: { hasBrush?: boolean } = {},
+): string {
+  if (tool === 'select' && hover !== null && hover !== 'point' && hover !== 'level') {
+    return SELECT_HOVER_HINTS[hover]
+  }
+  if (tool === 'automate' && hover === 'point') {
+    return 'Drag to set the level. Alt-click removes.'
+  }
+  if (tool === 'automate' && hover === 'level') {
+    return 'Click to add a level point.'
+  }
+  if (tool === 'paint' && !hasBrush) return NO_BRUSH_HINT
+  return TOOL_HINTS[tool]
+}
+
+/**
+ * The cursor over a stroke. With the select tool it says what a press there
+ * would drag, and a drag in flight keeps the cursor it started with.
+ */
+export function strokeCursor(
+  tool: PaintTool,
+  hover: StrokeHover | null,
+  dragTarget: ClipDragTarget | null = null,
+): string {
+  if (tool === 'erase') return 'cell'
+  if (tool === 'paint') return 'crosshair'
+  if (tool === 'automate') return hover === 'point' ? 'pointer' : 'crosshair'
+  switch (dragTarget ?? hover) {
+    case 'trim-start':
+    case 'trim-end':
+      return 'ew-resize'
+    case 'fade-in':
+      return 'nwse-resize'
+    case 'fade-out':
+      return 'nesw-resize'
+    default:
+      return dragTarget === 'move' ? 'grabbing' : 'grab'
+  }
+}
+
+/** A fade's length as the handle's readout shows it: "1.5 s". */
+export function fadeReadout(sec: number): string {
+  return `${Math.max(0, sec).toFixed(1)} s`
+}
+
+/** A fade's length as its number field shows it: hundredths at most, no trailing zeros. */
+export function fadeFieldValue(sec: number): string {
+  return String(Math.round(Math.max(0, sec) * 100) / 100)
+}
 
 /** The top row of a stroke `rows` tall painted with the pointer at `yPx`, kept inside the field. */
 export function paintRow(yPx: number, rows: number, fieldRows: number): number {
@@ -67,6 +150,25 @@ export function automationAt(
   const t = Math.min(1, Math.max(0, (xPx - pad) / span))
   const value = Math.min(1, Math.max(0, 1 - (yPx - 5) / Math.max(1, heightPx - 10)))
   return [t, value]
+}
+
+/**
+ * Where a dragged automation point goes: as far from where it stood as the
+ * pointer is from where it took hold. A node is drawn pulled in from a
+ * stroke's rounded ends, and a press lands a few px off its centre, so the
+ * pointer's own position is not the point's; a press that does not move
+ * leaves the point where it was.
+ */
+export function dragAutomationPoint(
+  origin: AutomationPoint,
+  grab: AutomationPoint,
+  pointer: AutomationPoint,
+): AutomationPoint {
+  // Exactly where it was, not a rounding error away from it.
+  if (pointer[0] === grab[0] && pointer[1] === grab[1]) return origin
+  const unit = (value: number) => Math.min(1, Math.max(0, value))
+  // The offset between the point and the press is kept, so a point pressed dead on follows the pointer.
+  return [unit(pointer[0] + (origin[0] - grab[0])), unit(pointer[1] + (origin[1] - grab[1]))]
 }
 
 /** Index of the automation node under a press, or −1. */

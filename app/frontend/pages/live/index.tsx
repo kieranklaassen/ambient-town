@@ -31,7 +31,8 @@ import {
 import {
   BUILT_IN_INSTRUMENT,
   LIVE_INPUT_CONSTRAINTS,
-  LiveEngine,
+  type LiveEngine,
+  type LiveEngineDeviceOptions,
   type LoadedSample,
 } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
@@ -43,7 +44,7 @@ import type { ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import Mixer, { type MixChannel } from './mixer'
-import type { PaintTool } from './paint-tools'
+import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import PaintToolbar from './paint-toolbar'
 import PaneSplitter from './pane-splitter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
@@ -53,7 +54,8 @@ import SampleBrowser from './sample-browser'
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
-import SchemeSwitch, { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
+import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
+import SettingsMenu from './settings-menu'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
   applySourceDuration,
@@ -61,6 +63,8 @@ import {
   effectiveFades,
   eraseSpan,
   reverseClip,
+  setFadeIn,
+  setFadeOut,
 } from './timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
@@ -70,6 +74,7 @@ import {
 } from './timeline-model'
 import Transport from './transport'
 import { useArrangement } from './use-arrangement'
+import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { useClipTransport } from './use-clip-transport'
 import { useFactory } from './use-factory'
 import { usePluginHost } from './use-plugin-host'
@@ -127,6 +132,14 @@ const SILENT_READING: MeterSnapshot = {
   hasLufs: false,
 }
 
+/** What the header's status dot says when it is pointed at. */
+const AUDIO_STATUS_TITLES: Record<AudioStatus, string> = {
+  starting: 'Audio starting',
+  held: 'Audio is waiting for a click or a key',
+  live: 'Audio live',
+  failed: 'Audio off',
+}
+
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
 const BRUSH_COLOURS = 6
 
@@ -154,9 +167,8 @@ export default function Live({ samples }: LiveProps) {
   const [surface] = useState(() =>
     createLiveControlSurface(() => engineRef.current, { storage: browserStorage() }),
   )
-  const [started, setStarted] = useState(false)
-  const [starting, setStarting] = useState(false)
-  const [startError, setStartError] = useState<string | null>(null)
+  // Set when the saved arrangement could not be played and the engine started on an empty one.
+  const [unplayableNote, setUnplayableNote] = useState<string | null>(null)
   const [controls, setControls] = useState<LiveControlValues>(defaultLiveControls)
   const controlsRef = useRef(controls)
   controlsRef.current = controls
@@ -180,11 +192,26 @@ export default function Live({ samples }: LiveProps) {
     saveState,
     saveNow,
   } = useArrangement(browserStorage())
+  // The engine starts with the page; `started` flips once it exists.
+  const {
+    started,
+    status: audioStatus,
+    error: startError,
+    retry: retryAudio,
+  } = useAudioStart({
+    engineRef,
+    document: arrangement.document,
+    devices: pluginDevices,
+    onEngine: adoptAudio,
+  })
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
   const [tool, setTool] = useState<PaintTool>('select')
+  // What the pointer is over on the field, for the toolbar's hint line.
+  const [strokeHover, setStrokeHover] = useState<StrokeHover | null>(null)
   const [brushSample, setBrushSample] = useState<SampleItem | null>(null)
   const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
   // A sound keeps the colour it was first given: the arrangement remembers
@@ -413,32 +440,24 @@ export default function Live({ samples }: LiveProps) {
     storeScheme(browserStorage(), next)
   }
 
-  async function startAudio() {
-    if (engineRef.current || starting) return
-    setStarting(true)
-    setStartError(null)
-    try {
-      // The plug-ins the host knows have to be in the registry before the
-      // arrangement is read, or the ones it uses would be taken for missing.
-      // This waits for the connection, not for a scan.
-      await pluginHost?.open()
-      const engine = await LiveEngine.start(
-        arrangement.document,
-        pluginHost ? { register: pluginHost.register } : {},
-      )
-      engineRef.current = engine
-      if (engine.unplayable !== null) {
-        backUpArrangement(browserStorage(), engine.unplayable)
-        setStartError('The saved arrangement could not be played here. A copy was kept.')
-      }
-      adoptEngine(engine)
-      setLatency(engine.latency())
-      setStarted(true)
-    } catch (error) {
-      setStartError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setStarting(false)
+  /**
+   * The plug-ins the host knows have to be in the registry before the
+   * arrangement is read, or the ones it uses would be taken for missing.
+   * This waits for the connection, not for a scan.
+   */
+  async function pluginDevices(): Promise<LiveEngineDeviceOptions> {
+    await pluginHost?.open()
+    return pluginHost ? { register: pluginHost.register } : {}
+  }
+
+  /** The engine has just been built: the page takes it up before `started` turns true. */
+  function adoptAudio(engine: LiveEngine) {
+    if (engine.unplayable !== null) {
+      backUpArrangement(browserStorage(), engine.unplayable)
+      setUnplayableNote('The saved arrangement could not be played here. A copy was kept.')
     }
+    adoptEngine(engine)
+    setLatency(engine.latency())
   }
 
   useEffect(() => {
@@ -880,6 +899,10 @@ export default function Live({ samples }: LiveProps) {
         duplicateSelected()
         return
       case 'overlay.dismiss':
+        if (settingsOpen) {
+          setSettingsOpen(false)
+          return
+        }
         if (shortcutsOpen) {
           setShortcutsOpen(false)
           return
@@ -895,7 +918,7 @@ export default function Live({ samples }: LiveProps) {
     }
   }
 
-  useLiveShortcuts({ onAction: handleShortcut, overlayOpen: shortcutsOpen })
+  useLiveShortcuts({ onAction: handleShortcut, overlayOpen: shortcutsOpen || settingsOpen })
 
   function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
     const info = sampleInfo.get(sample.sampleId)
@@ -937,9 +960,10 @@ export default function Live({ samples }: LiveProps) {
         >
           <div className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5">
             <span
-              className={`size-1.5 shrink-0 ${started ? 'bg-al-accent' : 'bg-al-dim'}`}
-              data-testid={started ? 'audio-started' : undefined}
-              title={started ? 'Audio live' : 'Audio off'}
+              className={`size-1.5 shrink-0 ${audioStatus === 'live' ? 'bg-al-accent' : 'bg-al-dim'}`}
+              data-testid={audioStatus === 'live' ? 'audio-started' : undefined}
+              data-audio-status={audioStatus}
+              title={AUDIO_STATUS_TITLES[audioStatus]}
             />
             <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Live</h1>
           </div>
@@ -953,16 +977,29 @@ export default function Live({ samples }: LiveProps) {
           <HistoryControls
             canUndo={canUndo}
             canRedo={canRedo}
-            canClear={regions.length > 0}
             saveState={saveState}
             onUndo={() => arrangement.undo()}
             onRedo={() => arrangement.redo()}
-            onClear={clearField}
           />
           <div className="flex min-w-0 flex-1 items-center justify-end">
+            {audioStatus === 'held' && (
+              <p className="truncate px-1.5 text-[10px] text-al-muted" role="status" data-testid="audio-held">
+                Click anywhere to turn sound on
+              </p>
+            )}
             {startError && (
-              <p className="truncate px-1.5 text-[10px] text-al-danger" title={startError}>
-                {startError}
+              <p
+                className="truncate px-1.5 text-[10px] text-al-danger"
+                title={startError}
+                role="alert"
+                data-testid="audio-error"
+              >
+                Audio did not start: {startError}
+              </p>
+            )}
+            {unplayableNote && (
+              <p className="truncate px-1.5 text-[10px] text-al-danger" title={unplayableNote}>
+                {unplayableNote}
               </p>
             )}
             {exportNote && (
@@ -976,6 +1013,17 @@ export default function Live({ samples }: LiveProps) {
               </p>
             )}
           </div>
+          {audioStatus === 'failed' && (
+            <button
+              type="button"
+              onClick={() => void retryAudio()}
+              className="al-cell w-10 border-l border-r-0"
+              data-testid="audio-retry"
+              title="Try starting the audio engine again"
+            >
+              Retry
+            </button>
+          )}
           <ExportButton
             enabled={
               started &&
@@ -984,27 +1032,19 @@ export default function Live({ samples }: LiveProps) {
             exporting={exporting}
             onExport={() => void exportWav()}
           />
-          {!started && (
-            <button
-              type="button"
-              onClick={() => void startAudio()}
-              disabled={starting}
-              className="al-cell al-cell--on w-20 border-l"
-            >
-              {starting ? 'Starting…' : 'Start audio'}
-            </button>
-          )}
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />
           </div>
-          <SchemeSwitch scheme={scheme} onSchemeChange={changeScheme} />
-          <button
-            type="button"
-            onClick={() => router.delete('/session')}
-            className="al-cell w-[60px] border-r-0 text-al-dim"
-          >
-            Sign out
-          </button>
+          <SettingsMenu
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            scheme={scheme}
+            onSchemeChange={changeScheme}
+            onShortcuts={() => setShortcutsOpen(true)}
+            canClear={regions.length > 0}
+            onClear={clearField}
+            onSignOut={() => router.delete('/session')}
+          />
         </header>
 
         <SampleBrowser
@@ -1118,12 +1158,15 @@ export default function Live({ samples }: LiveProps) {
           onGestureStart={beginGesture}
           onGestureEnd={endGesture}
           onSelect={setSelectedId}
+          onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
           toolbar={
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}
+              hint={toolHint(tool, strokeHover, { hasBrush: brushSample !== null })}
+              hintIsHover={strokeHover !== null}
               brushName={brushSample?.name ?? null}
               brushColour={brushSample ? (brushColours.get(brushSample.id) ?? null) : null}
               brushKind={
@@ -1142,6 +1185,9 @@ export default function Live({ samples }: LiveProps) {
               onDuplicateSelected={duplicateSelected}
               onDeleteSelected={() => selected && removeClip(selected.id)}
               onClearAutomation={() => selected && changeClip({ ...selected, automation: [] })}
+              onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
+              onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
+              onAutomateSelected={() => setTool('automate')}
               mixerOpen={mixerOpen}
               onMixerOpenChange={setMixerOpen}
             />

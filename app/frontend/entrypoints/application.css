@@ -228,6 +228,14 @@
     color: var(--lm-bg);
   }
 
+  .al-tab:disabled,
+  .al-tab:disabled:hover {
+    background: transparent;
+    color: var(--lm-muted);
+    opacity: 0.45;
+    cursor: default;
+  }
+
   .al-field {
     block-size: 100%;
     inline-size: 100%;

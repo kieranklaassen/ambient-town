@@ -284,13 +284,27 @@ export class LiveEngine {
     }
   }
 
-  // Must be called from a user gesture so the AudioContext can start.
+  /**
+   * Opens the context the engine runs on and asks it to run. A browser that
+   * holds audio until the page has been used leaves it suspended, and may
+   * never settle that first `resume`: nothing waits on it. The graph is built
+   * on a suspended context all the same, and a `resume` from a click or a key
+   * press lets it sound.
+   */
+  static openContext(): AudioContext {
+    const context = new AudioContext({ latencyHint: 'interactive' })
+    void context.resume().catch(() => {
+      // Refused or closed before it ran; a later gesture asks again.
+    })
+    return context
+  }
+
+  /** Builds the engine on a context of its own, or on one `openContext` made earlier. */
   static async start(
     document?: ScoreDocument,
     devices: LiveEngineDeviceOptions = {},
+    context: AudioContext = LiveEngine.openContext(),
   ): Promise<LiveEngine> {
-    const context = new AudioContext({ latencyHint: 'interactive' })
-    await context.resume()
     return LiveEngine.create(context, devices, document)
   }
 
