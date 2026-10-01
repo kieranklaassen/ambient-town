@@ -21,6 +21,9 @@ import {
   type MockAudioContext,
 } from '@kieranklaassen/live-mix/testing'
 
+import { ChordPlayer } from '@/audio/chord-player'
+import { DEFAULT_CHORDS, chordParameters, generateChords, type ChordSetup } from '@/audio/chords'
+import { voiceChords } from '@/audio/lilt/music'
 import { createLiveControlSurface } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
@@ -142,6 +145,7 @@ function Strip({
   onInstrumentChange = () => {},
   enabled = live !== null,
   notes = [],
+  clock = { now: 0, tick: () => {} },
 }: {
   live?: LiveEngine | null
   instrumentId?: string
@@ -153,6 +157,8 @@ function Strip({
   enabled?: boolean
   /** Collects what reaches the instrument, as the page's router sends it. */
   notes?: string[]
+  /** The chord player's clock, in seconds, and its timer: a test moves the one and calls the other. */
+  clock?: { now: number; tick: () => void }
 }) {
   const surface = createLiveControlSurface(() => live, { storage: null })
   // The page's wiring of the playing tools, with a recording sink.
@@ -174,6 +180,32 @@ function Strip({
   useEffect(() => {
     router.latch = latch
   }, [router, latch])
+  // And of the generated chords, off the timeline, on the test's clock.
+  const [chords, setChords] = useState<ChordSetup>(DEFAULT_CHORDS)
+  const [chordsPlaying, setChordsPlaying] = useState(false)
+  const [chordStep, setChordStep] = useState(-1)
+  const [player] = useState(
+    () =>
+      new ChordPlayer(chordParameters(DEFAULT_CHORDS, DEFAULT_SCALE_LOCK), {
+        now: () => clock.now,
+        timeline: () => null,
+        noteOn: (note) => router.start(note, 0.5),
+        noteOff: (note) => router.stop(note),
+        onStep: setChordStep,
+        timer: {
+          set: (callback) => {
+            clock.tick = callback
+            return clock
+          },
+          clear: () => {
+            clock.tick = () => {}
+          },
+        },
+      }),
+  )
+  useEffect(() => {
+    player.parameters = chordParameters(chords, scale)
+  }, [player, chords, scale])
   return (
     <LiveMixProvider engine={live?.engine ?? null}>
       <DeviceStrip
@@ -194,6 +226,20 @@ function Strip({
           scale,
           onScaleChange: setScale,
           latched,
+        }}
+        chords={{
+          setup: chords,
+          onSetupChange: setChords,
+          playing: chordsPlaying,
+          onPlayingChange: (playing) => {
+            if (playing) player.start()
+            else player.stop()
+            setChordsPlaying(playing)
+          },
+          onGenerate: (replace) =>
+            setChords({ ...chords, degrees: generateChords(chords, scale, replace) }),
+          step: chordStep,
+          scale,
         }}
         surface={surface}
         liveInput={liveInput}
@@ -477,3 +523,101 @@ describe('DeviceStrip with audio', () => {
     expect((screen.getByRole('button', { name: 'Move echo earlier' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
+
+describe('Chords in front of the instrument', () => {
+  const chord = (index: number) => screen.getByTestId(`chord-${index}`)
+  const labels = () => [0, 1, 2, 3].map((index) => chord(index).textContent)
+  const select = (id: string) => screen.getByTestId(id) as HTMLSelectElement
+  const options = (id: string) => [...select(id).options].map((option) => option.textContent)
+  const C_MAJOR_LOOP = voiceChords(chordParameters(DEFAULT_CHORDS, DEFAULT_SCALE_LOCK))
+
+  it('is the first device on the Instrument channel and waits for audio', () => {
+    render(<Strip />)
+    expect(headings()[0]).toBe('Chords')
+    expect(labels()).toEqual(['C', 'Em', 'Am', 'F'])
+    expect(screen.getByTestId('chords-key').textContent).toContain('C major')
+    expect((screen.getByTestId('chords-play') as HTMLButtonElement).disabled).toBe(true)
+    expect(options('chords-feel')).toEqual(['House', 'Open', 'Arvo Pärt'])
+    expect(options('chords-length')).toEqual(['2 s', '4 s', '8 s', '16 s'])
+    expect(select('chords-length').value).toBe('2')
+    // Another channel's devices take its place; the chords belong to the instrument.
+    fireEvent.click(tab('master'))
+    expect(screen.queryByTestId('device-chords')).toBeNull()
+  })
+
+  it('plays the loop on the instrument, lights the chord that sounds, and stops', () => {
+    const notes: string[] = []
+    const clock = { now: 50, tick: () => {} }
+    render(<Strip enabled notes={notes} clock={clock} />)
+    const play = screen.getByTestId('chords-play')
+    fireEvent.click(play)
+    expect(play.getAttribute('aria-pressed')).toBe('true')
+    // Open strums: the first note is there at once, the others within its 32 ms.
+    expect(notes).toEqual([`on ${C_MAJOR_LOOP[0][0]}`])
+    act(() => {
+      clock.now += 0.05
+      clock.tick()
+    })
+    expect(notes).toEqual(C_MAJOR_LOOP[0].map((note) => `on ${note}`))
+    expect(chord(0).getAttribute('aria-current')).toBe('step')
+    expect(chord(1).getAttribute('aria-current')).toBeNull()
+    // Eight seconds a chord: the second one follows the first.
+    notes.length = 0
+    act(() => {
+      clock.now += 8
+      clock.tick()
+    })
+    expect(notes.slice(0, 3)).toEqual(C_MAJOR_LOOP[0].map((note) => `off ${note}`))
+    expect(notes).toContain(`on ${C_MAJOR_LOOP[1][0]}`)
+    expect(chord(1).getAttribute('aria-current')).toBe('step')
+    act(() => {
+      clock.now += 0.05
+      clock.tick()
+    })
+    notes.length = 0
+    fireEvent.click(play)
+    expect(notes).toEqual(C_MAJOR_LOOP[1].map((note) => `off ${note}`))
+    expect(play.getAttribute('aria-pressed')).toBe('false')
+    expect(chord(1).getAttribute('aria-current')).toBeNull()
+  })
+
+  it('composes four new chords, or one where a chord is clicked', () => {
+    render(<Strip enabled />)
+    fireEvent.click(screen.getByTestId('chords-generate'))
+    const generated = labels()
+    ;['C', 'Em', 'Am', 'F'].forEach((before, index) => expect(generated[index]).not.toBe(before))
+    fireEvent.click(chord(2))
+    const replaced = labels()
+    expect(replaced[2]).not.toBe(generated[2])
+    expect([replaced[0], replaced[1], replaced[3]]).toEqual([generated[0], generated[1], generated[3]])
+    expect(chord(2).title).toContain('Click for another chord here')
+  })
+
+  it("follows the scale bar's key, whether or not the keys are locked to it", () => {
+    render(<Strip enabled />)
+    fireEvent.change(screen.getByTestId('scale-root'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('scale-name'), { target: { value: 'minor-pentatonic' } })
+    expect(screen.getByTestId('scale-toggle').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByTestId('chords-key').textContent).toContain('D minor')
+    expect(labels()).toEqual(['Dm', 'F', 'B♭', 'Gm'])
+  })
+
+  it("takes a feel's rhythm and colours with it", () => {
+    render(<Strip enabled />)
+    expect(select('chords-rhythm').value).toBe('0')
+    expect(options('chords-colour')).toEqual(['Triad', 'Sus 2', '6th', '7th', 'Add 9', '9th'])
+    fireEvent.change(select('chords-colour'), { target: { value: '2' } })
+    expect(labels()).toEqual(['Cmaj7', 'Em7', 'Am7', 'Fmaj7'])
+    fireEvent.change(select('chords-feel'), { target: { value: '0' } })
+    expect(select('chords-rhythm').value).toBe('4')
+    fireEvent.change(select('chords-feel'), { target: { value: '2' } })
+    expect(select('chords-rhythm').value).toBe('0')
+    expect(options('chords-colour')).toEqual(['Spare', 'Full', 'Bells'])
+    expect(select('chords-colour').value).toBe('2')
+    // The Pärt feel is named by its two notes: the moving one and the triad note under it.
+    expect(labels()).toEqual(['C · G', 'E · C', 'A · G', 'F · E'])
+    fireEvent.change(select('chords-octave'), { target: { value: '4' } })
+    expect(chord(0).title).toContain('C5')
+  })
+})
+

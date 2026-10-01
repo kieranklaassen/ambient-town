@@ -1,7 +1,9 @@
 // Playing tools between the inputs (computer keys, on-screen keys, MIDI) and
 // the instrument: a scale lock that snaps every note to a key and scale, and
 // a latch that holds notes until they are pressed again. Pure: no React, no
-// AudioContext. The page owns one NoteRouter and hands it the engine as sink.
+// AudioContext. The page owns one NoteRouter and hands it the engine as sink;
+// the chord player's notes go through it too, so everything that sounds on the
+// instrument is counted in one place.
 
 import { midiToFrequency } from './midi'
 
@@ -58,9 +60,14 @@ export function snapToScale(note: number, lock: ScaleLock | null): number {
   return note
 }
 
-/** Where routed notes go; `gain` null means the sink's own key level. */
+/**
+ * Where routed notes go. `gain` null means the sink's own key level, times
+ * `share`: 1 for a key, less for a softer note of the app's own. The sink
+ * works the level out when the note starts, so a note handed to another
+ * instrument takes that instrument's level.
+ */
 export interface NoteSink {
-  noteOn(noteId: number, frequency: number, gain: number | null): void
+  noteOn(noteId: number, frequency: number, gain: number | null, share: number): void
   noteOff(noteId: number): void
 }
 
@@ -79,6 +86,8 @@ export class NoteRouter {
   private readonly holders = new Map<number, number>()
   /** Latched notes and the gain each was played with. */
   private readonly latchedGains = new Map<number, number | null>()
+  /** Notes the app itself is playing (the chord player), and each one's share of the key level. */
+  private readonly started = new Map<number, number>()
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly sink: NoteSink) {}
@@ -159,24 +168,38 @@ export class NoteRouter {
   }
 
   /**
+   * A note the app plays itself, as written: past the scale lock and the
+   * latch, but sharing its voice with a key or a latch holding the same pitch.
+   * `share` is its level as a part of a key press's, on whatever instrument plays.
+   */
+  start(note: number, share: number): void {
+    if (this.started.has(note)) return
+    this.started.set(note, share)
+    this.hold(note, null, share)
+  }
+
+  /** Ends a note `start` began. */
+  stop(note: number): void {
+    if (this.started.delete(note)) this.drop(note)
+  }
+
+  /**
    * The instrument under the keys was swapped and the old one let go of its
    * notes. Keys still down are forgotten (their release has nothing to end);
-   * latched notes start again on the new instrument, so a drone can be held
-   * while trying sounds.
+   * latched notes and the app's own start again on the new instrument, so a
+   * drone or a chord can be held while trying sounds.
    */
   handOver(): void {
     this.presses.clear()
     this.holders.clear()
-    for (const [note, gain] of this.latchedGains) {
-      this.holders.set(note, 1)
-      this.sink.noteOn(note, midiToFrequency(note), gain)
-    }
+    for (const [note, gain] of this.latchedGains) this.hold(note, gain)
+    for (const [note, share] of this.started) this.hold(note, null, share)
   }
 
-  private hold(note: number, gain: number | null): void {
+  private hold(note: number, gain: number | null, share = 1): void {
     const next = (this.holders.get(note) ?? 0) + 1
     this.holders.set(note, next)
-    if (next === 1) this.sink.noteOn(note, midiToFrequency(note), gain)
+    if (next === 1) this.sink.noteOn(note, midiToFrequency(note), gain, share)
   }
 
   private drop(note: number): void {

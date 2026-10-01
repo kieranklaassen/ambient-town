@@ -1,0 +1,58 @@
+// IDs are persisted in plugin projects. Append modes; never reorder existing IDs.
+export const modes = [
+  {
+    id: 0,
+    label: "House",
+    description: "Pulsed chords and stronger harmonic movement",
+    movement: [0, 2, 3, 5, 5, 3, 2],
+    sharedToneWeight: 1,
+    linearMotion: false,
+    parameters: {
+      width: 30,
+      rhythm: 4,
+      gate: 62,
+      strum: 0,
+      swing: 0,
+      humanize: 5,
+      bars: 0,
+      velocity: 100,
+    },
+  },
+  {
+    id: 1,
+    label: "Open",
+    description: "Wide chords with shared tones",
+    movement: [0, 3, 3, 2, 2, 3, 3],
+    sharedToneWeight: 3,
+    linearMotion: false,
+    parameters: {
+      width: 80,
+      rhythm: 0,
+      gate: 94,
+      strum: 32,
+      swing: 0,
+      humanize: 12,
+      bars: 1,
+      velocity: 76,
+    },
+  },
+  {
+    id: 2,
+    label: "Arvo Pärt",
+    description:
+      "Pärt-inspired: stepwise melody, tonic bass and a tintinnabuli triad voice",
+    movement: [0, 24, 4, 1, 0.4, 0.2, 0.1],
+    sharedToneWeight: 0,
+    linearMotion: true,
+    parameters: {
+      width: 30,
+      rhythm: 0,
+      gate: 78,
+      strum: 0,
+      swing: 0,
+      humanize: 3,
+      bars: 1,
+      velocity: 68,
+    },
+  },
+];

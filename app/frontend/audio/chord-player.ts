@@ -1,0 +1,155 @@
+// Plays generated chords on the instrument, in time with the timeline while it
+// runs and on the audio clock alone while it does not. The instrument takes
+// notes as they come, with no timestamp, so this is a short timer that hands
+// over what has fallen due: a note can start a few milliseconds late, never
+// early, and a tab in the background (where browsers slow timers down) plays
+// its chord changes late. Pure but for the timer, which a test can replace.
+
+import { ChordEngine, type ChordEmit, type ChordParameters } from './chord-engine'
+import { CHORD_BEATS_PER_BAR, CHORD_BEAT_SEC } from './chords'
+
+export interface ChordTimer {
+  set(callback: () => void, ms: number): unknown
+  clear(handle: unknown): void
+}
+
+export interface ChordPlayerOptions {
+  /** The audio clock, in seconds. */
+  now: () => number
+  /**
+   * Where the timeline is at `clock`, in seconds since it began, loop passes
+   * included; null while it is not playing.
+   */
+  timeline: (clock: number) => number | null
+  noteOn: (note: number, velocity: number) => void
+  noteOff: (note: number) => void
+  /** Which of the four chords plays; -1 when none does. */
+  onStep?: (step: number) => void
+  tickMs?: number
+  timer?: ChordTimer
+}
+
+/** Short enough for a strum to keep its shape; browsers hold repeating timers to 4 ms. */
+const TICK_MS = 5
+
+/** So that what is due exactly now goes out now and not a tick later. */
+const NOW_BEATS = 1e-6
+
+/** A window this long means the page was asleep; catching up would fire a burst of stale notes. */
+const STALL_BEATS = 16
+
+/** The part of the library's transport the chords read. */
+export interface TimelineTransport {
+  readonly state: string
+  readonly loop: { readonly enabled: boolean; readonly lengthSec: number }
+  readonly anchor: { readonly iteration: number } | null
+  position(contextTime?: number): { positionSec: number; iteration: number; finished: boolean }
+}
+
+/**
+ * Where a playing timeline is at `clock`, in seconds, counting the loop
+ * passes since it last started or was moved. So the chords begin again with
+ * the timeline, and four chords longer than its loop carry over the loop's end.
+ */
+export function timelineSeconds(transport: TimelineTransport, clock: number): number | null {
+  const anchor = transport.anchor
+  if (transport.state !== 'playing' || anchor === null) return null
+  const position = transport.position(clock)
+  if (position.finished) return null
+  const passes = transport.loop.enabled ? position.iteration - anchor.iteration : 0
+  return (passes > 0 ? passes * transport.loop.lengthSec : 0) + position.positionSec
+}
+
+const BROWSER_TIMER: ChordTimer = {
+  set: (callback, ms) => setInterval(callback, ms),
+  clear: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+}
+
+export class ChordPlayer {
+  /** What to play; a change is heard on the next hit, or at once on a held chord. */
+  parameters: ChordParameters
+  private readonly engine = new ChordEngine({
+    beatsPerMinute: 60 / CHORD_BEAT_SEC,
+    beatsPerBar: CHORD_BEATS_PER_BAR,
+    join: true,
+  })
+  private readonly timer: ChordTimer
+  private handle: unknown = null
+  /** Where the last window ended, and when on the clock; null before the first. */
+  private last: { beat: number; clock: number } | null = null
+  /** Off the timeline: the clock time of beat zero. */
+  private origin: number | null = null
+  private reported = -1
+
+  constructor(
+    parameters: ChordParameters,
+    private readonly options: ChordPlayerOptions,
+  ) {
+    this.parameters = parameters
+    this.timer = options.timer ?? BROWSER_TIMER
+  }
+
+  get playing(): boolean {
+    return this.handle !== null
+  }
+
+  /** Starts with the first chord, or where the timeline is if it is playing. */
+  start(): void {
+    if (this.playing) return
+    this.last = null
+    this.origin = null
+    this.handle = this.timer.set(() => this.tick(), this.options.tickMs ?? TICK_MS)
+    this.tick()
+  }
+
+  stop(): void {
+    if (!this.playing) return
+    this.timer.clear(this.handle)
+    this.handle = null
+    this.engine.stop(this.emit, this.last?.beat ?? 0)
+    this.report()
+  }
+
+  /** Hands over what has fallen due since the last tick. The timer calls it; so may a test. */
+  tick(): void {
+    if (!this.playing) return
+    const clock = this.options.now()
+    const expected = this.last ? this.last.beat + (clock - this.last.clock) / CHORD_BEAT_SEC : 0
+    const beat = this.beatAt(clock, expected)
+    const stalled = this.last !== null && beat - this.last.beat > STALL_BEATS
+    // The timeline and the clock agree to the sample while nothing jumps.
+    const follows = this.last !== null && !stalled && Math.abs(beat - expected) < 1e-3
+    const from = this.last && follows ? this.last.beat : beat
+    const to = beat + NOW_BEATS
+    this.engine.process(this.parameters, from, to, this.emit)
+    this.last = { beat: to, clock }
+    this.report()
+  }
+
+  /**
+   * The beat at `clock`: the timeline's while it plays. When it stops, the
+   * chords carry on from where they are on the clock alone, so pausing the
+   * timeline does not restart them.
+   */
+  private beatAt(clock: number, expected: number): number {
+    const timeline = this.options.timeline(clock)
+    if (timeline !== null) {
+      this.origin = null
+      return timeline / CHORD_BEAT_SEC
+    }
+    if (this.origin === null) this.origin = clock - expected * CHORD_BEAT_SEC
+    return (clock - this.origin) / CHORD_BEAT_SEC
+  }
+
+  private readonly emit: ChordEmit = (_beat, note, velocity, on) => {
+    if (on) this.options.noteOn(note, velocity)
+    else this.options.noteOff(note)
+  }
+
+  private report(): void {
+    const step = this.playing ? this.engine.step : -1
+    if (step === this.reported) return
+    this.reported = step
+    this.options.onStep?.(step)
+  }
+}
