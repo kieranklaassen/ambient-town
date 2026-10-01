@@ -42,6 +42,7 @@ import {
   findDeviceDescriptor,
   findPatch,
   findSound,
+  isChannelOnly,
   isPlugin,
   listDevices,
 } from './shared'
@@ -231,7 +232,7 @@ export const makingTools: AgentTool[] = [
     name: 'list_devices',
     title: 'List instruments and effects',
     description:
-      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. In the desktop app, once audio runs, the list also has the VST3 and Audio Unit plug-ins found on the machine (marked plugin): they go on channels and into presets and chains, but a made sound is rendered from the app\'s own devices only.',
+      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. Once audio runs the list also has devices that go on channels only (marked channelsOnly): a few plain filters, EQs and dynamics, and in the desktop app the VST3 and Audio Unit plug-ins found on the machine (marked plugin too). A made sound is rendered offline, from the devices without that mark.',
     area: 'making',
     input: object({
       category: choice(
@@ -257,8 +258,10 @@ export const makingTools: AgentTool[] = [
           parameters: Object.keys(device.params).length,
           presets: Object.keys(device.presets ?? {}),
           ...(playsSample({ instrument: { deviceId: device.id } }) ? { playsSample: true } : {}),
-          // A hosted plug-in goes on channels; a made sound is rendered from the app's own devices.
-          ...(isPlugin(device) ? { plugin: true } : {}),
+          // A made sound is rendered from the devices the app can run offline; the rest go on channels only.
+          ...(isChannelOnly(device) ? { channelsOnly: true } : {}),
+          ...(isChannelOnly(device) ? { channelsOnly: true } : {}),
+        ...(isPlugin(device) ? { plugin: true } : {}),
           ...(device.unavailable ? { unavailable: true } : {}),
         }))
       return { total: devices.length, devices }
@@ -391,7 +394,7 @@ export const makingTools: AgentTool[] = [
         fail(`Sound ${args.soundId} is not a made sound. A library upload is removed with delete_library_sound.`)
       const used = host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === sound.sampleId)
       if (used && used.strokes > 0) {
-        fail(`"${sound.name}" has ${used.strokes} strokes on the timeline. Remove them first (remove_strokes), or they would fall silent.`)
+        fail(`"${sound.name}" has ${used.strokes} ${used.strokes === 1 ? 'stroke' : 'strokes'} on the timeline. Remove ${used.strokes === 1 ? 'it' : 'them'} first (remove_strokes), or ${used.strokes === 1 ? 'it' : 'they'} would fall silent.`)
       }
       const dependents = host.made.snapshot.sounds.filter((entry) => entry.source === sound.sampleId)
       if (dependents.length > 0) {

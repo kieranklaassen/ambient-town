@@ -155,6 +155,7 @@ describe('list_devices', () => {
       description: 'A plug-in the host found.',
       parameters: 1,
       presets: [],
+      channelsOnly: true,
       plugin: true,
     })
     // The app's own devices are still the app's own.
@@ -162,7 +163,11 @@ describe('list_devices', () => {
       const device = devices.find((entry: Result) => entry.deviceId === deviceId)
       expect(device, deviceId).toBeDefined()
       expect(device.plugin, deviceId).toBeUndefined()
+      expect(device.channelsOnly, deviceId).toBeUndefined()
     }
+    // The library's plain node devices go on channels only, and are no plug-ins.
+    const plain = devices.filter((device: Result) => device.channelsOnly && !device.plugin)
+    expect(plain.map((device: Result) => device.deviceId)).toEqual(expect.arrayContaining(['filter', 'compressor']))
     expect((await ok(host, 'list_devices', { category: 'plugin' })).devices).toHaveLength(1)
     expect((await ok(host, 'get_device', { deviceId: 'native:test-verb' })).plugin).toBe(true)
   })
@@ -818,7 +823,11 @@ describe('delete_sound', () => {
     )
     expect(host.made.sound(FIRST)).toBeDefined()
 
-    await ok(host, 'remove_strokes', { strokeIds: painted.map((stroke: Result) => stroke.strokeId) })
+    await ok(host, 'remove_strokes', { strokeIds: [painted[1].strokeId] })
+    expect(await refused(host, 'delete_sound', { soundId: FIRST })).toBe(
+      '"Two sines" has 1 stroke on the timeline. Remove it first (remove_strokes), or it would fall silent.',
+    )
+    await ok(host, 'remove_strokes', { strokeIds: [painted[0].strokeId] })
     // The sound still has its mixer row, with nothing on it: that does not hold it.
     expect(host.arrangement.snapshot.sounds).toMatchObject([{ sampleId: FIRST, strokes: 0 }])
     expect(await ok(host, 'delete_sound', { soundId: FIRST })).toEqual({ deleted: 'Two sines' })

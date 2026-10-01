@@ -176,11 +176,13 @@ export const patchTools: AgentTool[] = [
       const error = host.state().patchError
       if (error) fail(`The chain did not load: ${error}`)
       const target = engine.effectHost(args.channel, resolved.sound?.id ?? null) ?? resolved.target
-      return {
-        loaded: patch.name,
-        channel: args.channel,
-        effects: describeEffects(engine, target).map((effect) => effect.deviceId),
+      const effects = describeEffects(engine, target).map((effect) => effect.deviceId)
+      // The engine only logs a device it could not make; the chain it was to be in says so.
+      const missing = patch.effects.map((effect) => effect.deviceId).filter((deviceId) => !effects.includes(deviceId))
+      if (missing.length > 0) {
+        fail(`The chain loaded without ${missing.join(', ')}: the engine could not make ${missing.length === 1 ? 'it' : 'them'} here. The channel now has ${effects.join(', ') || 'no effects'}.`)
       }
+      return { loaded: patch.name, channel: args.channel, effects }
     },
   },
   {
@@ -244,7 +246,7 @@ export const patchTools: AgentTool[] = [
         id: saveId(host, 'preset', args.id, args.name),
         name: args.name,
         category: args.category ?? (args.id ? host.made.preset(args.id)?.category : undefined) ?? 'pad',
-        description: args.description ?? '',
+        description: args.description ?? (args.id ? host.made.preset(args.id)?.description : undefined) ?? '',
         instrument,
         effects: effects ?? [],
       })
@@ -295,7 +297,7 @@ export const patchTools: AgentTool[] = [
         id: saveId(host, 'chain', args.id, args.name),
         name: args.name,
         category: args.category ?? (args.id ? host.made.chain(args.id)?.category : undefined) ?? 'space',
-        description: args.description ?? '',
+        description: args.description ?? (args.id ? host.made.chain(args.id)?.description : undefined) ?? '',
         effects,
       })
       host.made.savePatch(patch)

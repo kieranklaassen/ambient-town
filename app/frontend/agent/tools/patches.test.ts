@@ -319,7 +319,12 @@ describe('save_preset', () => {
       deviceId: 'sine',
       params: { gain: 0.4 },
     })
-    expect((await ok(host, 'save_preset', { ...WARM_SINE, id: 'made-warm-sine', category: 'bell' })).category).toBe('bell')
+    // What a replacement does not say again stays: the description as well as the category.
+    const { description: _unsaid, ...unsaid } = WARM_SINE
+    expect(await ok(host, 'save_preset', { ...unsaid, id: 'made-warm-sine', category: 'bell' })).toMatchObject({
+      category: 'bell',
+      description: 'Now with a hall.',
+    })
   })
 
   it('refuses to replace what is not a made preset', async () => {
@@ -412,6 +417,7 @@ describe('save_chain', () => {
       effects: [{ deviceId: 'dattorro', preset: 'Long plate' }],
     })
     expect(replaced).toMatchObject({ patchId: 'made-dub-wash-2', name: 'Plate only', category: 'tape', effects: ['dattorro'] })
+    expect(replaced.description).toBe(DUB_WASH.description)
     expect(ids(await ok(host, 'list_patches', { made: true }))).toEqual(['made-dub-wash', 'made-dub-wash-2'])
     expect(await refused(host, 'save_chain', { ...DUB_WASH, category: 'pad' })).toBe(
       'Those arguments do not fit save_chain: category expected one of "space", "echo", "tape", "motion", "texture", "pitch", "master", got "pad".',

@@ -3,7 +3,7 @@
 // testing-engine.ts), so an edit goes the way it does in the page: through the
 // arrangement's document on a sound and the master, on the graph elsewhere.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LOCAL_AUTHOR } from '@kieranklaassen/live-mix'
 
@@ -899,5 +899,47 @@ describe('the plug-in tools where there is no plug-in host', () => {
     expect(await refused(host, 'scan_plugins', { fresh: 'yes' })).toBe(
       'Those arguments do not fit scan_plugins: fresh expected boolean, got string.',
     )
+  })
+})
+
+describe('a device the engine cannot make', () => {
+  /** In the registry, with a descriptor that checks out, and no way to build it here. */
+  function breakDevice(engine: LiveEngine, deviceId: string) {
+    engine.engine.devices.register(
+      {
+        ...engine.engine.devices.describe(deviceId),
+        create: () => {
+          throw new Error('The module did not load.')
+        },
+      },
+      { replace: true },
+    )
+  }
+
+  it('is not reported as added to the instrument channel, and the chain is as it was', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo' })
+    breakDevice(engine, 'chorus')
+    const error = await refused(host, 'add_effect', { channel: 'instrument', deviceId: 'chorus' })
+    expect(error).toContain('The module did not load.')
+    const { effects } = await ok(host, 'get_channel', { channel: 'instrument' })
+    expect(effects.map((effect: Result) => effect.deviceId)).toEqual(['tape-echo'])
+  })
+
+  it('is not reported as added to the master, and undo takes it out of the arrangement', async () => {
+    const { host, engine } = await audioHost()
+    const before = (await ok(host, 'get_channel', { channel: 'master' })).effects.length
+    breakDevice(engine, 'chorus')
+    // The engine says so on the console, and only there.
+    const silenced = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn')].map((spy) =>
+      spy.mockImplementation(() => {}),
+    )
+    expect(await refused(host, 'add_effect', { channel: 'master', deviceId: 'chorus' })).toBe(
+      '"chorus" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo takes it out.',
+    )
+    for (const spy of silenced) spy.mockRestore()
+    expect((await ok(host, 'get_channel', { channel: 'master' })).effects).toHaveLength(before)
+    await ok(host, 'undo')
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 })

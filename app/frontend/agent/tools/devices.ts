@@ -334,7 +334,16 @@ export const deviceTools: AgentTool[] = [
         target.host.addInsert(device)
         if (index < count) reorder(target, target.pinned + count, target.pinned + index)
       }
-      return describeChannel(host, resolved)
+      const after = await describeChannel(host, resolved)
+      // The engine only logs a device it could not make; a chain that did not grow says so.
+      if (after.effects.length <= count) {
+        fail(
+          owner !== null
+            ? `"${effect.deviceId}" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo takes it out.`
+            : `"${effect.deviceId}" could not be loaded here: the chain is as it was.`,
+        )
+      }
+      return after
     },
   },
   {

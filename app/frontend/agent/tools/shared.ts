@@ -7,6 +7,7 @@ import {
   FACTORY_PRESET_CATEGORIES,
   STOCK_WASM_DEVICES,
 } from '@kieranklaassen/live-mix/dsp'
+import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
 
 import {
   CHAINS,
@@ -17,6 +18,7 @@ import {
   type PresetPatch,
 } from '@/audio/factory'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
+import { isMadeSampleId } from '@/audio/made-sounds'
 import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
 
 import type { AgentHost, SoundEntry } from '../host'
@@ -44,7 +46,8 @@ export function findSound(host: AgentHost, soundId: number): SoundEntry {
   if (listed) return listed
   const known = host.arrangement.snapshot.sounds.find((sound) => sound.sampleId === soundId)
   if (known) {
-    return { id: soundId, name: known.name, url: known.url, source: known.local ? 'local' : 'library' }
+    const source = isMadeSampleId(soundId) ? 'made' : known.local ? 'local' : 'library'
+    return { id: soundId, name: known.name, url: known.url, source }
   }
   return fail(`There is no sound ${soundId}. Call list_sounds for the ids there are.`)
 }
@@ -73,8 +76,13 @@ export function listDevices(host: AgentHost): readonly DeviceDescriptor[] {
   return engine ? [SINE_DESCRIPTOR, ...engine.engine.devices.list()] : DEVICES
 }
 
-/** True for a hosted plug-in: a device the engine has and the app does not ship. */
+/** True for a VST3 or Audio Unit plug-in the desktop app's host found. */
 export function isPlugin(descriptor: DeviceDescriptor): boolean {
+  return isNativeDeviceId(descriptor.id)
+}
+
+/** True for a device that only runs on a channel: nothing an offline render of a made sound can use. */
+export function isChannelOnly(descriptor: DeviceDescriptor): boolean {
   return describeFactoryDevice(descriptor.id) === undefined
 }
 
