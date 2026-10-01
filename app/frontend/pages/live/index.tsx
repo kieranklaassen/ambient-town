@@ -21,9 +21,9 @@ import {
   BUILT_IN_INSTRUMENT,
   LIVE_INPUT_CONSTRAINTS,
   LiveEngine,
-  SINE_KEY_GAIN,
   type LoadedSample,
 } from '@/audio/live-engine'
+import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import DeviceStrip, { type ActiveSound } from './device-strip'
 import type { ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
@@ -159,6 +159,33 @@ export default function Live({ samples }: LiveProps) {
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
+  // Every key and MIDI note reaches the instrument through this router, which
+  // snaps it to the scale lock and holds it while the latch is on. A key's
+  // null gain becomes the level the instrument under the keys wants.
+  const [noteRouter] = useState(
+    () =>
+      new NoteRouter({
+        noteOn: (noteId, frequency, gain) => {
+          const engine = engineRef.current
+          engine?.noteOn(noteId, frequency, gain ?? engine.keyGain)
+        },
+        noteOff: (noteId) => engineRef.current?.noteOff(noteId),
+      }),
+  )
+  const [latch, setLatch] = useState(false)
+  const [scaleOn, setScaleOn] = useState(false)
+  const [scale, setScale] = useState<ScaleLock>(DEFAULT_SCALE_LOCK)
+  const [latched, setLatched] = useState<readonly number[]>([])
+  useEffect(
+    () => noteRouter.onLatchedChange(() => setLatched(noteRouter.latched)),
+    [noteRouter],
+  )
+  useEffect(() => {
+    noteRouter.lock = scaleOn ? scale : null
+  }, [noteRouter, scaleOn, scale])
+  useEffect(() => {
+    noteRouter.latch = latch
+  }, [noteRouter, latch])
 
   const {
     shellRef,
@@ -317,8 +344,9 @@ export default function Live({ samples }: LiveProps) {
     setInstrumentError(null)
     try {
       await engine.setInstrument(id)
-      // The keys' holds belong to the instrument that just left the track.
-      noteHoldCounts.current.clear()
+      // The keys' holds belong to the instrument that just left the track;
+      // what the latch holds starts again on the new one.
+      noteRouter.handOver()
     } catch (error) {
       setInstrumentError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -337,28 +365,15 @@ export default function Live({ samples }: LiveProps) {
     }
   }, [started])
 
-  // Refcount overlapping keyboard + MIDI holds so one input releasing a
-  // shared noteId does not cut a voice the other input still owns.
-  const noteHoldCounts = useRef(new Map<number, number>())
-  const acquireNote = useCallback((noteId: number, frequency: number, gain: number) => {
-    const next = (noteHoldCounts.current.get(noteId) ?? 0) + 1
-    noteHoldCounts.current.set(noteId, next)
-    if (next === 1) engineRef.current?.noteOn(noteId, frequency, gain)
-  }, [])
-  const releaseNote = useCallback((noteId: number) => {
-    const current = noteHoldCounts.current.get(noteId) ?? 0
-    if (current <= 1) {
-      noteHoldCounts.current.delete(noteId)
-      engineRef.current?.noteOff(noteId)
-      return
-    }
-    noteHoldCounts.current.set(noteId, current - 1)
-  }, [])
-  const noteOn = useCallback(
-    (noteId: number, frequency: number) => {
-      acquireNote(noteId, frequency, engineRef.current?.keyGain ?? SINE_KEY_GAIN)
-    },
-    [acquireNote],
+  const noteOn = useCallback((noteId: number) => noteRouter.press('keys', noteId, null), [noteRouter])
+  const noteOff = useCallback((noteId: number) => noteRouter.release('keys', noteId), [noteRouter])
+  const midiNoteOn = useCallback(
+    (noteId: number, _frequency: number, gain: number) => noteRouter.press('midi', noteId, gain),
+    [noteRouter],
+  )
+  const midiNoteOff = useCallback(
+    (noteId: number) => noteRouter.release('midi', noteId),
+    [noteRouter],
   )
 
   /** The one path every on-screen control takes — knobs, faders — into state and, through the surface, the engine. */
@@ -879,8 +894,18 @@ export default function Live({ samples }: LiveProps) {
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}
-          onMidiNoteOn={acquireNote}
-          onNoteOff={releaseNote}
+          onMidiNoteOn={midiNoteOn}
+          onNoteOff={noteOff}
+          onMidiNoteOff={midiNoteOff}
+          play={{
+            latch,
+            onLatchChange: setLatch,
+            scaleOn,
+            onScaleOnChange: setScaleOn,
+            scale,
+            onScaleChange: setScale,
+            latched,
+          }}
           surface={surface}
           liveInput={{
             input: liveInput,

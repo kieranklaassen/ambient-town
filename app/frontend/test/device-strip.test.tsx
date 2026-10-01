@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
@@ -22,6 +23,7 @@ import {
 
 import { createLiveControlSurface } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import DeviceStrip, {
   DEVICE_CHANNELS,
   knobRows,
@@ -138,6 +140,8 @@ function Strip({
   sound = null,
   rows = DEFAULT_DEVICE_ROWS,
   onInstrumentChange = () => {},
+  enabled = live !== null,
+  notes = [],
 }: {
   live?: LiveEngine | null
   instrumentId?: string
@@ -146,19 +150,51 @@ function Strip({
   sound?: ActiveSound | null
   rows?: number
   onInstrumentChange?: (id: string) => void
+  enabled?: boolean
+  /** Collects what reaches the instrument, as the page's router sends it. */
+  notes?: string[]
 }) {
   const surface = createLiveControlSurface(() => live, { storage: null })
+  // The page's wiring of the playing tools, with a recording sink.
+  const [router] = useState(
+    () =>
+      new NoteRouter({
+        noteOn: (noteId) => notes.push(`on ${noteId}`),
+        noteOff: (noteId) => notes.push(`off ${noteId}`),
+      }),
+  )
+  const [latch, setLatch] = useState(false)
+  const [scaleOn, setScaleOn] = useState(false)
+  const [scale, setScale] = useState<ScaleLock>(DEFAULT_SCALE_LOCK)
+  const [latched, setLatched] = useState<readonly number[]>([])
+  useEffect(() => router.onLatchedChange(() => setLatched(router.latched)), [router])
+  useEffect(() => {
+    router.lock = scaleOn ? scale : null
+  }, [router, scaleOn, scale])
+  useEffect(() => {
+    router.latch = latch
+  }, [router, latch])
   return (
     <LiveMixProvider engine={live?.engine ?? null}>
       <DeviceStrip
-        enabled={live !== null}
+        enabled={enabled}
         live={live}
         rows={rows}
         settings={DEFAULT_REVERB_SETTINGS}
         onChange={() => {}}
-        onNoteOn={() => {}}
-        onMidiNoteOn={() => {}}
-        onNoteOff={() => {}}
+        onNoteOn={(noteId) => router.press('keys', noteId, null)}
+        onMidiNoteOn={(noteId, _frequency, gain) => router.press('midi', noteId, gain)}
+        onNoteOff={(noteId) => router.release('keys', noteId)}
+        onMidiNoteOff={(noteId) => router.release('midi', noteId)}
+        play={{
+          latch,
+          onLatchChange: setLatch,
+          scaleOn,
+          onScaleOnChange: setScaleOn,
+          scale,
+          onScaleChange: setScale,
+          latched,
+        }}
         surface={surface}
         liveInput={liveInput}
         instrumentId={instrumentId}
@@ -240,6 +276,86 @@ describe('DeviceStrip before audio starts', () => {
     expect(rack.style.getPropertyValue('--lm-rack-rows')).toBe('2')
     rerender(<Strip rows={4} />)
     expect(rack.style.getPropertyValue('--lm-rack-rows')).toBe('1')
+  })
+})
+
+describe('Playing tools on the keyboard', () => {
+  const key = (letter: string) => screen.getByRole('button', { name: letter })
+  const tap = (letter: string) => {
+    fireEvent.keyDown(window, { key: letter })
+    fireEvent.keyUp(window, { key: letter })
+  }
+
+  it('plays the keys as they are until the scale lock is on', () => {
+    const notes: string[] = []
+    render(<Strip enabled notes={notes} />)
+    expect(screen.getByTestId('scale-toggle').getAttribute('aria-pressed')).toBe('false')
+    tap('w')
+    expect(notes).toEqual(['on 49', 'off 49'])
+    expect(key('w').className).not.toContain('opacity-60')
+  })
+
+  it('locks the keys to the chosen key and scale and dims the ones that move', () => {
+    const notes: string[] = []
+    render(<Strip enabled notes={notes} />)
+    fireEvent.click(screen.getByTestId('scale-toggle'))
+    expect(screen.getByTestId('scale-toggle').getAttribute('aria-pressed')).toBe('true')
+    // C major: C sharp plays C, and its key shows it.
+    tap('w')
+    expect(notes).toEqual(['on 48', 'off 48'])
+    expect(key('w').className).toContain('opacity-60')
+    expect(key('w').getAttribute('data-note')).toBe('48')
+    expect(key('a').className).not.toContain('opacity-60')
+
+    // D minor pentatonic (D F G A C): E has F one above and D two below.
+    fireEvent.change(screen.getByTestId('scale-root'), { target: { value: '2' } })
+    fireEvent.change(screen.getByTestId('scale-name'), { target: { value: 'minor-pentatonic' } })
+    notes.length = 0
+    tap('d')
+    expect(notes).toEqual(['on 53', 'off 53'])
+    expect(key('s').className).not.toContain('opacity-60')
+
+    fireEvent.click(screen.getByTestId('scale-toggle'))
+    notes.length = 0
+    tap('d')
+    expect(notes).toEqual(['on 52', 'off 52'])
+    // The key and scale stay chosen for the next time the lock goes on.
+    expect((screen.getByTestId('scale-root') as HTMLSelectElement).value).toBe('2')
+  })
+
+  it('latches: a key holds its note and lights until it is pressed again', () => {
+    const notes: string[] = []
+    render(<Strip enabled notes={notes} />)
+    fireEvent.click(screen.getByTestId('latch-toggle'))
+    tap('a')
+    tap('g')
+    expect(notes).toEqual(['on 48', 'on 55'])
+    expect(key('a').hasAttribute('data-latched')).toBe(true)
+    expect(key('g').hasAttribute('data-latched')).toBe(true)
+    expect(key('s').hasAttribute('data-latched')).toBe(false)
+    tap('a')
+    expect(notes).toEqual(['on 48', 'on 55', 'off 48'])
+    expect(key('a').hasAttribute('data-latched')).toBe(false)
+    // With the lock on, a latched note lights its own key, not the key that was moved onto it.
+    fireEvent.click(screen.getByTestId('scale-toggle'))
+    tap('w')
+    expect(notes).toEqual(['on 48', 'on 55', 'off 48', 'on 48'])
+    expect(key('a').hasAttribute('data-latched')).toBe(true)
+    expect(key('w').hasAttribute('data-latched')).toBe(false)
+    tap('w')
+    notes.length = 3
+    // Turning the latch off lets go of the rest.
+    fireEvent.click(screen.getByTestId('latch-toggle'))
+    expect(notes).toEqual(['on 48', 'on 55', 'off 48', 'off 55'])
+    expect(key('g').hasAttribute('data-latched')).toBe(false)
+  })
+
+  it('keeps the tools on screen whichever channel is shown', () => {
+    render(<Strip />)
+    for (const { id } of DEVICE_CHANNELS) {
+      fireEvent.click(tab(id))
+      expect(within(screen.getByTestId('device-keyboard')).getByTestId('play-tools')).toBeTruthy()
+    }
   })
 })
 
