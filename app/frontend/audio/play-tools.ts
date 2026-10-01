@@ -60,18 +60,16 @@ export function snapToScale(note: number, lock: ScaleLock | null): number {
   return note
 }
 
-/** Where routed notes go; `gain` null means the sink's own key level. */
+/**
+ * Where routed notes go. `gain` null means the sink's own key level, times
+ * `share`: 1 for a key, less for a softer note of the app's own. The sink
+ * works the level out when the note starts, so a note handed to another
+ * instrument takes that instrument's level.
+ */
 export interface NoteSink {
-  noteOn(noteId: number, frequency: number, gain: number | null): void
+  noteOn(noteId: number, frequency: number, gain: number | null, share: number): void
   noteOff(noteId: number): void
 }
-
-/**
- * A note's level: a number, null for the sink's own key level, or a function
- * asked at every note on, for a level that follows the instrument under the
- * keys across a swap.
- */
-export type NoteGain = number | null | (() => number)
 
 /**
  * Turns presses and releases from several inputs into notes for one
@@ -87,9 +85,9 @@ export class NoteRouter {
   /** Sounding note to the number of holders: keys down, plus one if latched. */
   private readonly holders = new Map<number, number>()
   /** Latched notes and the gain each was played with. */
-  private readonly latchedGains = new Map<number, NoteGain>()
-  /** Notes the app itself is playing (the chord player), and the gain of each. */
-  private readonly started = new Map<number, NoteGain>()
+  private readonly latchedGains = new Map<number, number | null>()
+  /** Notes the app itself is playing (the chord player), and each one's share of the key level. */
+  private readonly started = new Map<number, number>()
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly sink: NoteSink) {}
@@ -127,7 +125,7 @@ export class NoteRouter {
     }
   }
 
-  press(source: string, note: number, gain: NoteGain): void {
+  press(source: string, note: number, gain: number | null): void {
     const sounding = snapToScale(note, this.lockValue)
     const key = `${source}:${note}`
     const stack = this.presses.get(key) ?? []
@@ -172,11 +170,12 @@ export class NoteRouter {
   /**
    * A note the app plays itself, as written: past the scale lock and the
    * latch, but sharing its voice with a key or a latch holding the same pitch.
+   * `share` is its level as a part of a key press's, on whatever instrument plays.
    */
-  start(note: number, gain: NoteGain): void {
+  start(note: number, share: number): void {
     if (this.started.has(note)) return
-    this.started.set(note, gain)
-    this.hold(note, gain)
+    this.started.set(note, share)
+    this.hold(note, null, share)
   }
 
   /** Ends a note `start` began. */
@@ -194,15 +193,13 @@ export class NoteRouter {
     this.presses.clear()
     this.holders.clear()
     for (const [note, gain] of this.latchedGains) this.hold(note, gain)
-    for (const [note, gain] of this.started) this.hold(note, gain)
+    for (const [note, share] of this.started) this.hold(note, null, share)
   }
 
-  private hold(note: number, gain: NoteGain): void {
+  private hold(note: number, gain: number | null, share = 1): void {
     const next = (this.holders.get(note) ?? 0) + 1
     this.holders.set(note, next)
-    if (next === 1) {
-      this.sink.noteOn(note, midiToFrequency(note), typeof gain === 'function' ? gain() : gain)
-    }
+    if (next === 1) this.sink.noteOn(note, midiToFrequency(note), gain, share)
   }
 
   private drop(note: number): void {

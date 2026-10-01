@@ -7,7 +7,7 @@ import { LiveMixProvider, Meter, type MeterSnapshot } from '@kieranklaassen/live
 import { ChordPlayer, timelineSeconds } from '@/audio/chord-player'
 import {
   DEFAULT_CHORDS,
-  chordGain,
+  chordShare,
   chordParameters,
   generateChords,
   type ChordSetup,
@@ -168,14 +168,15 @@ export default function Live({ samples }: LiveProps) {
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
   // Every key and MIDI note reaches the instrument through this router, which
-  // snaps it to the scale lock and holds it while the latch is on. A key's
-  // null gain becomes the level the instrument under the keys wants.
+  // snaps it to the scale lock and holds it while the latch is on. A null
+  // gain becomes the level the instrument under the keys wants, or a chord
+  // note's share of it.
   const [noteRouter] = useState(
     () =>
       new NoteRouter({
-        noteOn: (noteId, frequency, gain) => {
+        noteOn: (noteId, frequency, gain, share) => {
           const engine = engineRef.current
-          engine?.noteOn(noteId, frequency, gain ?? engine.keyGain)
+          engine?.noteOn(noteId, frequency, gain ?? engine.keyGain * share)
         },
         noteOff: (noteId) => engineRef.current?.noteOff(noteId),
       }),
@@ -207,12 +208,7 @@ export default function Live({ samples }: LiveProps) {
           const engine = engineRef.current
           return engine ? timelineSeconds(engine.engine.transport, clock) : null
         },
-        noteOn: (note, velocity) => {
-          const engine = engineRef.current
-          // The level is read at every note on, so a chord held through an
-          // instrument swap comes back at the new instrument's key level.
-          if (engine) noteRouter.start(note, () => chordGain(velocity, engine.keyGain))
-        },
+        noteOn: (note, velocity) => noteRouter.start(note, chordShare(velocity)),
         noteOff: (note) => noteRouter.stop(note),
         onStep: setChordStep,
       }),

@@ -158,11 +158,12 @@ export function chordParameters(setup: ChordSetup, lock: ScaleLock): ChordParame
 }
 
 /**
- * The level of a chord note: a key press's own on this instrument at full
- * velocity, so a feel's quieter chords sit under what the keys play.
+ * The level of a chord note, as a share of what a key press gets on the
+ * instrument that is playing: all of it at full velocity, so a feel's
+ * quieter chords sit under what the keys play.
  */
-export function chordGain(velocity: number, keyGain: number): number {
-  return (keyGain * velocity) / 127
+export function chordShare(velocity: number): number {
+  return velocity / 127
 }
 
 /** Four new chords, or with `replace` (0 to 3) a new one in that place only. */
