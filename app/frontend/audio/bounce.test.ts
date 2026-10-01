@@ -11,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import {
   decodeWav,
+  holdRenderAt,
   readWavInfo,
   type Breakpoint,
   type Clip,
@@ -19,6 +20,14 @@ import {
   type PlanarAudio,
 } from '@kieranklaassen/live-mix'
 import {
+  MissingNativeDevice,
+  NativeDevice,
+  NativeHostClient,
+} from '@kieranklaassen/live-mix/native'
+import {
+  FAKE_HOST_ADDRESS,
+  FAKE_REVERB,
+  FakePluginHost,
   MockAudioBuffer,
   advance,
   asAudioContext,
@@ -39,6 +48,7 @@ import {
   arrangementEndSec,
   bounce,
   captureMix,
+  capturePluginStates,
   holdRender,
   scheduleNotes,
   trimToSound,
@@ -431,6 +441,106 @@ describe('bounce', () => {
     await expect(bounce(live, { devices, createContext })).rejects.toThrow(/hosted-plugin/)
   })
 
+  it('leaves the stand-in for a plug-in that is not there out, like a bypassed effect', async () => {
+    const { ctx, live } = await build()
+    await arrange(live)
+    live.engine.master.addInsert(
+      new MissingNativeDevice(asAudioContext(ctx), 'native:VST3-Gone-1-2', { p7: 0.3 }),
+    )
+    expect(captureMix(live).masterEffects).toEqual([])
+    await expect(bounce(live, { devices, createContext })).resolves.toBeDefined()
+  })
+
+  it('stops when a plug-in that is playing does not load for the file', async () => {
+    const { ctx, live } = await build()
+    await arrange(live)
+    const id = 'native:VST3-Fickle-3-4'
+    const node = asAudioContext(ctx).createGain()
+    live.engine.master.addInsert({
+      id,
+      input: node,
+      output: node,
+      params: {},
+      setParam: () => {},
+      getParam: () => 0,
+      bypass: false,
+      latencySec: 0,
+      dispose: () => node.disconnect(),
+    })
+    // What the library hands back when the host cannot load an effect: a stand-in that says why.
+    live.engine.devices.register(
+      {
+        id,
+        name: 'Fickle',
+        kind: 'native',
+        category: 'plugin',
+        version: 1,
+        params: {},
+        dynamicParams: true,
+        create: (context, options) =>
+          new MissingNativeDevice(context, id, options.params, 'Fickle did not load: its file is gone.'),
+      },
+      { replace: true },
+    )
+    await expect(bounce(live, { devices, createContext })).rejects.toThrow(
+      'The export stopped: Fickle did not load: its file is gone. Its sound passes through unchanged and its settings are kept.',
+    )
+  })
+
+  it('starts a hosted plug-in in the file on the state it holds, not only on its knobs', async () => {
+    const { ctx, live } = await build()
+    await arrange(live)
+    const host = new FakePluginHost()
+    const client = await NativeHostClient.connect(FAKE_HOST_ADDRESS, {
+      createSocket: host.createSocket,
+    })
+    const hosted = await NativeDevice.create(asAudioContext(ctx), client, FAKE_REVERB.id, {
+      processorUrl: 'https://app.example/worklets/native-bridge.js',
+      pumpUrl: 'https://app.example/worklets/native-pump.js',
+      createNode: mockNodeFactory,
+      createWorker: () => ({ onmessage: null, postMessage: () => {}, terminate: () => {} }),
+      params: { p7: 0.3 },
+    })
+    live.engine.master.addInsert(hosted)
+    expect([...(await capturePluginStates(live)).values()]).toEqual(['c3RhdGU='])
+
+    // The file's copy is made through the registry; this one records what it was asked for.
+    const asked: Record<string, unknown>[] = []
+    live.engine.devices.register(
+      {
+        id: hosted.id,
+        name: 'Fake Verb',
+        kind: 'native',
+        category: 'plugin',
+        version: 1,
+        params: {},
+        dynamicParams: true,
+        create: (context, options) => {
+          asked.push({ ...options })
+          const node = context.createGain()
+          return {
+            id: hosted.id,
+            input: node,
+            output: node,
+            params: {},
+            setParam: () => {},
+            getParam: () => 0,
+            bypass: false,
+            latencySec: 0,
+            dispose: () => node.disconnect(),
+          }
+        },
+      },
+      { replace: true },
+    )
+    await bounce(live, { devices, createContext })
+    expect(asked).toHaveLength(1)
+    expect(asked[0].state).toBe('c3RhdGU=')
+    expect(asked[0].params).toMatchObject({ p7: 0.3 })
+    hosted.dispose()
+    client.close()
+  })
+
   it('has nothing to render on an empty field, and waits for a sound that is still decoding', async () => {
     const { live } = await build()
     await expect(bounce(live, { devices, createContext })).rejects.toThrow(/paint a stroke/)
@@ -761,6 +871,9 @@ describe('holdRender', () => {
   function context(suspend: (timeSec: number) => Promise<void>) {
     const log: string[] = []
     const ctx = {
+      // A rate at which the times below fall on a render block: a hold rounds up to one.
+      sampleRate: 256,
+      startRendering: () => Promise.reject(new Error('not rendered here')),
       suspend: (timeSec: number) => {
         log.push(`suspend ${timeSec}`)
         return suspend(timeSec)
@@ -810,6 +923,22 @@ describe('holdRender', () => {
     await settle()
     expect(log).toEqual(['suspend 1'])
     expect(errors).toEqual([new Error('cannot suspend twice')])
+  })
+
+  it('shares a block with another hold there: one stop, both run, one resume', async () => {
+    const errors: unknown[] = []
+    const { ctx, log } = context(() => Promise.resolve())
+    const hold = holdRender((error) => errors.push(error))
+    hold(ctx, 1, async () => {
+      log.push('first')
+    })
+    // What a hosted plug-in does to pace the render: the library's own hold, same block.
+    void holdRenderAt(ctx as unknown as OfflineAudioContext, 1, () => {
+      log.push('second')
+    })
+    await settle()
+    expect(log).toEqual(['suspend 1', 'first', 'second', 'resume'])
+    expect(errors).toEqual([])
   })
 
   it('says so where a render cannot be held at all', () => {

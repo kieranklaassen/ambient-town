@@ -24,7 +24,9 @@
 
 import {
   ScoreDocument,
+  canHoldRender,
   encodeWav,
+  holdRenderAt,
   isAlignmentDelay,
   renderOffline,
   type Breakpoint,
@@ -39,6 +41,7 @@ import {
   type Score,
   type WavBitDepth,
 } from '@kieranklaassen/live-mix'
+import { NativeDevice, isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
 import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
 import {
@@ -75,6 +78,11 @@ export const RENDER_QUANTUM_FRAMES = 128
 export interface DeviceState {
   id: string
   params: Record<string, number>
+  /**
+   * A hosted plug-in's own state, as its preset file would hold it: what it
+   * keeps besides its parameters (a loaded sample, a mode with no knob).
+   */
+  state?: string
 }
 
 export interface StripState {
@@ -100,6 +108,8 @@ export interface InstrumentState {
   /** `BUILT_IN_INSTRUMENT` or a registry id. */
   id: string
   params: Record<string, number>
+  /** A hosted instrument's own state; see `DeviceState.state`. */
+  state?: string
   /** The level a note without velocity is played at. */
   keyGain: number
   strip: StripState
@@ -122,22 +132,61 @@ export interface MixState {
   instrument: InstrumentState
 }
 
-function deviceState(device: Device): DeviceState {
+/** The states of the hosted plug-ins in a mix, read before it is captured. */
+export type PluginStates = ReadonlyMap<Device, string>
+
+const NO_STATES: PluginStates = new Map()
+
+function deviceState(device: Device, states: PluginStates = NO_STATES): DeviceState {
   const params: Record<string, number> = {}
   for (const name of Object.keys(device.params)) params[name] = device.getParam(name)
-  return { id: device.id, params }
+  const state = states.get(device)
+  return state === undefined ? { id: device.id, params } : { id: device.id, params, state }
 }
 
 /**
  * The effects of a chain after its pinned inserts. A bypassed effect passes
- * its input through, so it is left out; so is the delay the library adds to
- * line tracks up, which the render works out again for itself.
+ * its input through, so it is left out; so is the stand-in for a plug-in that
+ * is not there, and the delay the library adds to line tracks up, which the
+ * render works out again for itself.
  */
-function effectsOf(inserts: readonly Device[], pinned: number): DeviceState[] {
+function effectsOf(
+  inserts: readonly Device[],
+  pinned: number,
+  states: PluginStates = NO_STATES,
+): DeviceState[] {
   return inserts
     .slice(pinned)
-    .filter((device) => !device.bypass && !isAlignmentDelay(device))
-    .map(deviceState)
+    .filter(
+      (device) => !device.bypass && !isAlignmentDelay(device) && !isMissingNativeDevice(device),
+    )
+    .map((device) => deviceState(device, states))
+}
+
+/**
+ * Asks every hosted plug-in in the mix for its state, so the render starts
+ * each on what it holds now and not only on its knobs. A plug-in that does
+ * not answer is rendered from its parameters.
+ */
+export async function capturePluginStates(live: LiveEngine): Promise<PluginStates> {
+  const hosted = [
+    live.synth.device,
+    ...live.synth.strip.inserts,
+    ...live.engine.master.inserts,
+    ...live.clips.strip.inserts,
+    ...live.brushTracks().flatMap(({ track }) => track.strip.inserts),
+  ].filter((device): device is NativeDevice => device instanceof NativeDevice)
+  const states = new Map<Device, string>()
+  await Promise.all(
+    hosted.map(async (device) => {
+      try {
+        states.set(device, await device.getState())
+      } catch {
+        // Its parameters still go across.
+      }
+    }),
+  )
+  return states
 }
 
 function stripState(strip: ChannelStrip): StripState {
@@ -150,38 +199,46 @@ function stripState(strip: ChannelStrip): StripState {
   }
 }
 
-function instrumentState(live: LiveEngine): InstrumentState {
+function instrumentState(live: LiveEngine, states: PluginStates): InstrumentState {
   const sampleId = live.instrumentSample
   const buffer = sampleId === null ? null : (live.sample(sampleId)?.buffer ?? null)
+  const device = deviceState(live.synth.device, states)
   return {
     id: live.instrumentId,
-    params: deviceState(live.synth.device).params,
+    params: device.params,
+    ...(device.state === undefined ? {} : { state: device.state }),
     keyGain: live.keyGain,
     strip: stripState(live.synth.strip),
-    effects: effectsOf(live.synth.strip.inserts, 0),
+    effects: effectsOf(live.synth.strip.inserts, 0, states),
     sample: sampleId !== null && buffer ? { id: sampleId, buffer } : null,
   }
 }
 
-/** Reads the mix off the running engine. Synchronous, so it is one moment of it. */
-export function captureMix(live: LiveEngine): MixState {
+/**
+ * Reads the mix off the running engine. Synchronous, so it is one moment of
+ * it; `states` is what `capturePluginStates` read just before.
+ */
+export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): MixState {
   const master = live.engine.master
   return {
     sampleRate: live.context.sampleRate,
     masterLevel: master.targetLevel,
     plate: deviceState(live.plate),
     plateBypass: live.plate.bypass,
-    masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS),
-    clips: { strip: stripState(live.clips.strip), effects: effectsOf(live.clips.strip.inserts, 0) },
+    masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states),
+    clips: {
+      strip: stripState(live.clips.strip),
+      effects: effectsOf(live.clips.strip.inserts, 0, states),
+    },
     brushes: live.brushTracks().map(({ sampleId, track, automation }) => ({
       sampleId,
       buffer: live.sample(sampleId)?.buffer ?? null,
       clips: track.clips.all().map((clip) => ({ ...clip })),
       automation: automation.breakpoints.map((point) => ({ ...point })),
       strip: stripState(track.strip),
-      effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS),
+      effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
     })),
-    instrument: instrumentState(live),
+    instrument: instrumentState(live, states),
   }
 }
 
@@ -225,7 +282,18 @@ async function createEffects(
       for (const device of created) device.dispose()
       throw new Error(`The effect "${effect.id}" cannot be rendered to a file.`)
     }
-    created.push(await registry.create(effect.id, context, { params: effect.params }))
+    const device = await registry.create(effect.id, context, {
+      params: effect.params,
+      ...(effect.state === undefined ? {} : { state: effect.state }),
+    })
+    created.push(device)
+    if (isMissingNativeDevice(device)) {
+      // The plug-in played a moment ago and did not load for the file: a
+      // stand-in would leave it out of the export without a word.
+      const notice = device.notice
+      for (const made of created) made.dispose()
+      throw new Error(`The export stopped: ${notice}`)
+    }
   }
   return created
 }
@@ -277,7 +345,7 @@ async function applyInstrument(offline: LiveEngine, state: InstrumentState): Pro
     if (!engine.devices.has(state.id)) {
       throw new Error(`The instrument "${state.id}" cannot be rendered to a file.`)
     }
-    await offline.setInstrument(state.id, state.params)
+    await offline.setInstrument(state.id, state.params, state.state)
   }
   for (const device of await createEffects(engine.devices, context, state.effects)) {
     offline.synth.strip.addInsert(device)
@@ -397,30 +465,21 @@ export type RenderHold = (
 ) => void
 
 /**
- * Holds the render at `timeSec` with `OfflineAudioContext.suspend`, sends,
- * and lets it carry on once what was sent has arrived: a render let go any
- * sooner leaves all but the first message waiting for the next hold.
+ * Holds the render at `timeSec`, sends, and lets it carry on once what was
+ * sent has arrived: a render let go any sooner leaves all but the first
+ * message waiting for the next hold. The hold is the library's, which shares
+ * a block's stop with whoever else wants one there: a hosted plug-in paces
+ * the render with stops of its own, and a context takes one per block.
  */
 export function holdRender(onError: (error: unknown) => void): RenderHold {
   return (context, timeSec, send) => {
-    const offline = context as OfflineAudioContext
-    if (typeof offline.suspend !== 'function') {
+    if (!canHoldRender(context)) {
       throw new Error(
         'This browser cannot put held notes or chords in a file. Let go of them and export again.',
       )
     }
-    offline
-      .suspend(timeSec)
-      .then(async () => {
-        try {
-          await send()
-        } catch (error) {
-          onError(error)
-        }
-        // Whatever happened, the render must go on or it never ends.
-        return offline.resume()
-      })
-      .catch(onError)
+    // Whatever happens in `send`, the library resumes the render.
+    holdRenderAt(context, timeSec, send).catch(onError)
   }
 }
 
@@ -505,7 +564,7 @@ function onePassScore(): Score {
  * With `notes`, the instrument plays them over the pass and lets go at its end.
  */
 export async function bounce(live: LiveEngine, options: BounceOptions = {}): Promise<Bounce> {
-  const mix = captureMix(live)
+  const mix = captureMix(live, await capturePluginStates(live))
   const notes = options.notes ?? NO_NOTES
   const playing = hasNotes(notes)
   const arrangementSec = arrangementEndSec(mix)

@@ -1,0 +1,236 @@
+// Ambient Live as a desktop app: the standalone build in an Electron window,
+// with live-mix's plug-in host running beside it, so VST3 and Audio Unit
+// plug-ins can sit in the device chains. A browser tab cannot load a plug-in;
+// this is the only place where they work.
+//
+//   npm run standalone        the page, into standalone/dist
+//   npm run desktop:host      the plug-in host, into desktop/build/host
+//   npm run desktop           this
+//
+// The page is served from app://ambient-live/ rather than file:// or a local
+// port: the address never changes, so what the page saves in the browser's
+// storage (the arrangement, MIDI mappings) is there on the next launch, and
+// every answer carries the cross-origin isolation headers the plug-in audio
+// bridge needs (it shares memory between the audio thread and a worker).
+
+import { existsSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { dirname, extname, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import {
+  BrowserWindow,
+  app,
+  dialog,
+  ipcMain,
+  protocol,
+  session,
+  shell,
+  systemPreferences,
+} from 'electron'
+
+import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/native/shell'
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+const SCHEME = 'app'
+const ORIGIN = `${SCHEME}://ambient-live`
+/** The built page; `AMBIENT_LIVE_SITE` points somewhere else. */
+const SITE = resolve(process.env.AMBIENT_LIVE_SITE ?? join(here, '..', 'standalone', 'dist'))
+/** Where `npm run desktop:host` builds; `AMBIENT_LIVE_PLUGIN_HOST` names a binary instead. */
+const HOST_BUILD = join(here, 'build', 'host')
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+// Every answer, scripts for workers and worklets included: a page is only
+// given shared memory when it and everything it loads opt in.
+const ISOLATION = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+}
+
+/** What the page may ask for: the microphone for live input, MIDI for controllers. */
+const PERMISSIONS = new Set(['media', 'midi', 'midiSysex'])
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true },
+  },
+])
+
+/** The file a request names, or null when it points outside the site. */
+function siteFile(url) {
+  const { host, pathname } = new URL(url)
+  if (host !== 'ambient-live') return null
+  let relative
+  try {
+    relative = decodeURIComponent(pathname)
+  } catch {
+    return null
+  }
+  if (relative.endsWith('/')) relative += 'index.html'
+  const file = resolve(join(SITE, relative))
+  return file === SITE || file.startsWith(SITE + sep) ? file : null
+}
+
+async function serve(request) {
+  const file = siteFile(request.url)
+  if (!file) return new Response('Not found', { status: 404, headers: ISOLATION })
+  try {
+    const body = await readFile(file)
+    return new Response(body, {
+      headers: {
+        ...ISOLATION,
+        'Content-Type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+      },
+    })
+  } catch {
+    return new Response('Not found', { status: 404, headers: ISOLATION })
+  }
+}
+
+function hostBinary() {
+  const named = process.env.AMBIENT_LIVE_PLUGIN_HOST
+  if (!named) return pluginHostBinaryPath(HOST_BUILD)
+  // A build directory or the binary itself.
+  return existsSync(named) && statSync(named).isDirectory() ? pluginHostBinaryPath(named) : named
+}
+
+/** What the page is told about its surroundings, through the preload script. */
+const desktop = { host: null, pluginHostError: null }
+let pluginHost = null
+
+async function startHost() {
+  const binary = hostBinary()
+  if (!existsSync(binary)) {
+    desktop.pluginHostError =
+      'The plug-in host has not been built. Run "npm run desktop:host" once, then start the app again.'
+    return
+  }
+  try {
+    pluginHost = await startPluginHost({
+      binary,
+      dataDir: join(app.getPath('userData'), 'plugin-host'),
+      onLog: (line) => console.error(`[plug-in host] ${line}`),
+      onExit: ({ code, signal }) => {
+        console.error(`[plug-in host] ended (${signal ?? `status ${code}`})`)
+        pluginHost = null
+      },
+    })
+    desktop.host = { url: pluginHost.url, token: pluginHost.token }
+  } catch (error) {
+    desktop.pluginHostError = `The plug-in host did not start: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+const fromApp = (url) => typeof url === 'string' && url.startsWith(`${ORIGIN}/`)
+
+function allowPermissions() {
+  const { defaultSession } = session
+  defaultSession.setPermissionCheckHandler(
+    (_contents, permission, origin) => PERMISSIONS.has(permission) && fromApp(`${origin}/`),
+  )
+  defaultSession.setPermissionRequestHandler((contents, permission, grant) => {
+    if (!PERMISSIONS.has(permission) || !fromApp(contents.getURL())) {
+      grant(false)
+      return
+    }
+    if (permission === 'media' && process.platform === 'darwin') {
+      // macOS asks the person once, in its own dialog.
+      systemPreferences.askForMediaAccess('microphone').then(grant, () => grant(false))
+      return
+    }
+    grant(true)
+  })
+}
+
+function createWindow() {
+  const window = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 960,
+    minHeight: 600,
+    title: 'Ambient Live',
+    backgroundColor: '#1d1d1f',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(here, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      // Audio keeps running while another window is in front.
+      backgroundThrottling: false,
+    },
+  })
+  // The window shows this app and nothing else; links open in the browser.
+  window.webContents.on('will-navigate', (event, url) => {
+    if (!fromApp(url)) event.preventDefault()
+  })
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  void window.loadURL(`${ORIGIN}/`)
+  return window
+}
+
+if (!app.requestSingleInstanceLock()) {
+  // Two copies would write the same storage and scan the same plug-in list.
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const [window] = BrowserWindow.getAllWindows()
+    if (!window) return
+    if (window.isMinimized()) window.restore()
+    window.focus()
+  })
+
+  ipcMain.on('ambient-live:desktop', (event) => {
+    event.returnValue = fromApp(event.senderFrame?.url) ? desktop : null
+  })
+
+  app.on('window-all-closed', () => app.quit())
+
+  let stopping = false
+  app.on('will-quit', (event) => {
+    if (!pluginHost || stopping) return
+    // Let the host close its plug-ins before the app goes.
+    stopping = true
+    event.preventDefault()
+    void pluginHost.stop().finally(() => app.quit())
+  })
+
+  void app.whenReady().then(async () => {
+    if (!existsSync(join(SITE, 'index.html'))) {
+      dialog.showErrorBox(
+        'Ambient Live',
+        `The app has not been built: ${join(SITE, 'index.html')} is missing. Run "npm run standalone" and start again.`,
+      )
+      app.exit(1)
+      return
+    }
+    protocol.handle(SCHEME, serve)
+    allowPermissions()
+    await startHost()
+    createWindow()
+  })
+}

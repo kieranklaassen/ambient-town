@@ -1,0 +1,89 @@
+# Ambient Live, the desktop app
+
+The instrument in its own window, with VST3 and Audio Unit plug-ins in the
+device chains. A browser tab cannot load a plug-in, so this is the only place
+they work; the web version and the standalone page keep the built-in devices.
+
+It is two programs. An Electron window shows the same page as
+`npm run standalone` builds. Beside it runs the plug-in host from
+`@kieranklaassen/live-mix` (`native/host` there, a JUCE 9 program), which
+scans the plug-ins on the machine, loads them and opens their own windows.
+The page streams audio to the host and back; `docs/native.md` in live-mix
+explains how.
+
+## Build and run
+
+You need Node 22, CMake and a C++ compiler: on a Mac that is Xcode's command
+line tools (`xcode-select --install`) and `brew install cmake ninja`. On
+Linux, the packages are listed in live-mix's `native/host/README.md`.
+
+From the repository root:
+
+```bash
+npm ci                    # the page's dependencies, live-mix among them
+npm run desktop:install   # Electron, into desktop/node_modules
+npm run desktop:host      # the plug-in host, into desktop/build/host
+npm run desktop           # build the page and open the app
+```
+
+`desktop:host` fetches JUCE 9.0.2 the first time (or uses `~/JUCE` when it is
+that version) and compiles for a few minutes. It only needs running again
+when the live-mix version in `package.json` changes.
+
+## Using plug-ins
+
+1. The device strip at the bottom has a **Plug-ins** tab: the host's state,
+   what it found, and **Scan**. The first launch scans by itself; **Rescan
+   all** looks again at plug-ins that failed before.
+2. **Start audio**, open **Master**, **Sound** or **Input** and choose a
+   plug-in under **Plug-ins** in **Add effect…**. Plug-in instruments are in
+   the instrument list on **Instrument**.
+3. A plug-in shows its first parameters as knobs. **Edit** opens the
+   plug-in's own window; what you change there shows on the knobs and can be
+   undone.
+4. **Export** renders through the same plug-ins.
+
+**Buffer** on the Plug-ins tab is how much sound is held between the page and
+the host. Auto follows the audio device; raise it if a plug-in crackles. It
+adds that much latency to the channel the plug-in is on, and takes effect for
+plug-ins added afterwards.
+
+## What is saved
+
+A plug-in on a sound or on the master is part of the arrangement, with its
+parameters: it is there on the next launch. A plug-in's own internal state (a
+loaded sample, a preset that is not expressed in its parameters) is not saved
+yet. The instrument and the input's effects are not in the arrangement at
+all, hosted or built in.
+
+An arrangement opened where one of its plug-ins is missing (the web version,
+another machine) keeps the plug-in's place and settings and passes the sound
+through unchanged.
+
+Two rough edges: on the very first launch, starting audio before the scan
+has finished leaves an arrangement's plug-ins as pass-through stand-ins until
+audio is started again; and if the host stops, the app has to be restarted to
+get plug-ins back.
+
+## What has been checked, and where
+
+`npm --prefix desktop test` drives the real window: scan, a plug-in on the
+master with sound through it, its editor, a plug-in instrument, export
+through both, a restart, and a launch without the host. It uses the two small
+plug-ins live-mix builds for its own tests (build the host with
+`--test-plugins` for that) and runs in CI on Linux.
+
+Not checked anywhere yet: this app on a Mac. The host's macOS build and an
+Apple Audio Unit are covered by live-mix's CI, but the Electron window,
+plug-in editor windows on a real desktop, and commercial plug-ins such as
+ValhallaVintageVerb have only been reasoned about, not run.
+
+## Settings
+
+| Variable                   | What it does                                                    |
+| -------------------------- | --------------------------------------------------------------- |
+| `AMBIENT_LIVE_PLUGIN_HOST` | A host binary or build directory other than `desktop/build/host` |
+| `AMBIENT_LIVE_SITE`        | A built page other than `standalone/dist`                       |
+
+The app runs from this checkout. There is no packaged `.app`, signing or
+notarisation yet.

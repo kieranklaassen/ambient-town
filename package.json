@@ -18,14 +18,18 @@
     "check": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "vitest run",
     "standalone": "vite build -c vite.standalone.config.ts",
-    "standalone:preview": "vite preview -c vite.standalone.config.ts"
+    "standalone:preview": "vite preview -c vite.standalone.config.ts",
+    "desktop:host": "node node_modules/@kieranklaassen/live-mix/native/host/build.mjs --out desktop/build/host",
+    "desktop:install": "npm --prefix desktop install",
+    "desktop": "npm run standalone && npm --prefix desktop start",
+    "desktop:test": "npm --prefix desktop test"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/jost": "^5.3.0",
     "@inertiajs/react": "^3.6.1",
     "@inertiajs/vite": "^3.6.1",
-    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#9a3b3c1c86436a267723cb91ddb006ac153b6a57",
+    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#d4eb79fc20262db746a3c51cc7b340a88d6d1542",
     "@kieranklaassen/swiss-grid": "github:kieranklaassen/swiss-grid",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",

@@ -18,19 +18,29 @@ const SINE: InstrumentChoice = {
   description: 'Pure tones: the built-in sine voices.',
 }
 
-/** The sine core first, then every instrument the library ships, by name. */
+/**
+ * The sine core first, then every instrument in the list, by name: the ones
+ * the library ships, and in the desktop app the plug-in instruments its host
+ * found. A plug-in that cannot be loaded here is left out.
+ */
 export function instrumentChoices(
   descriptors: readonly DeviceDescriptor[] = STOCK_WASM_DEVICES,
 ): InstrumentChoice[] {
-  const shipped = descriptors
-    .filter((descriptor) => descriptor.category === 'instrument')
+  const listed = descriptors
+    .filter((descriptor) => descriptor.category === 'instrument' && !descriptor.unavailable)
     .map(({ id, name, description }) => ({ id, name, description: description ?? name }))
     .sort((a, b) => a.name.localeCompare(b.name))
-  return [SINE, ...shipped]
+  return [SINE, ...listed]
 }
 
 /** Knob size every generated panel in the strip uses: two rows of knobs in the default height. */
 export const STRIP_KNOB_SIZE = 28
+
+/**
+ * A frame around a list longer than the strip is tall: the title keeps its
+ * row and the list scrolls inside the frame, instead of the whole strip.
+ */
+export const LIST_FRAME = '[&>:first-child]:shrink-0 [&>:last-child]:min-h-0'
 
 interface InstrumentRackProps {
   /** Null until audio has started. */
@@ -40,6 +50,8 @@ interface InstrumentRackProps {
   loadingId: string | null
   error: string | null
   onInstrumentChange: (id: string) => void
+  /** How many plug-ins the host has found: when it changes, the list is read again. */
+  pluginCount?: number
 }
 
 /** What the keys play and what it runs through: the instrument list, its panel, then its effects. */
@@ -49,15 +61,22 @@ export default function InstrumentRack({
   loadingId,
   error,
   onInstrumentChange,
+  pluginCount = 0,
 }: InstrumentRackProps) {
-  const choices = useMemo(() => instrumentChoices(), [])
+  // Once there is an engine its registry is the list: the library's
+  // instruments and whatever plug-in instruments were registered with it.
+  const registry = live?.engine.devices ?? null
+  const choices = useMemo(
+    () => instrumentChoices(registry ? registry.list() : undefined),
+    [registry, pluginCount],
+  )
   const current = choices.find((choice) => choice.id === instrumentId) ?? SINE
   // Read on every render: the page re-renders with the new id once a swap lands.
   const device = live?.synth.device ?? null
 
   return (
     <>
-      <DeviceFrame title="Instrument" className="w-[120px] shrink-0" data-testid="device-instrument">
+      <DeviceFrame title="Instrument" className={`w-[120px] shrink-0 ${LIST_FRAME}`} data-testid="device-instrument">
         <ul
           role="listbox"
           aria-label="Instrument"

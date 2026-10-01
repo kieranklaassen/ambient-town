@@ -1,0 +1,292 @@
+// VST3 and Audio Unit plug-ins, in the desktop app.
+//
+// A browser tab cannot load a plug-in. The desktop app starts the library's
+// plug-in host next to the page and tells the page where it listens; from
+// there on a plug-in is a device in the engine's registry like the built-in
+// ones, and shows up in every "Add effect…" list and, if it is an instrument,
+// in the instrument list. In a browser tab there is no host and none of this
+// runs.
+//
+// Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
+// pages, or server-derived state.
+
+import type { DeviceRegistry } from '@kieranklaassen/live-mix'
+import {
+  NativeHostClient,
+  findNativeHost,
+  registerNativeDevices,
+  type NativeHostAddress,
+  type NativeHostInfo,
+  type NativePluginInfo,
+  type NativeScanProgress,
+} from '@kieranklaassen/live-mix/native'
+
+/** Where the plug-in buffer choice is kept. */
+export const PLUGIN_BUFFER_STORAGE_KEY = 'ambient-live:plugin-buffer'
+
+/**
+ * How many frames the trip to the host and back may take. `auto` follows the
+ * audio device (its buffer plus 512 frames); a fixed size trades delay for
+ * safety by hand.
+ */
+export const PLUGIN_BUFFER_CHOICES = ['auto', 256, 512, 1024, 2048] as const
+export type PluginBuffer = (typeof PLUGIN_BUFFER_CHOICES)[number]
+
+interface StorageLike {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+export function readPluginBuffer(storage: StorageLike | null): PluginBuffer {
+  try {
+    const stored = storage?.getItem(PLUGIN_BUFFER_STORAGE_KEY)
+    const frames = Number(stored)
+    return PLUGIN_BUFFER_CHOICES.find((choice) => choice === frames) ?? 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+export function storePluginBuffer(storage: StorageLike | null, buffer: PluginBuffer): void {
+  try {
+    storage?.setItem(PLUGIN_BUFFER_STORAGE_KEY, String(buffer))
+  } catch {
+    // Storage is full or blocked: the choice lasts for the session.
+  }
+}
+
+export type PluginHostStatus =
+  /** No desktop shell around the page: plug-ins are not available. */
+  | 'absent'
+  | 'connecting'
+  | 'ready'
+  | 'scanning'
+  /** The host was there and went away (it crashed, or was quit). */
+  | 'lost'
+  /** The host could not be reached at all. */
+  | 'failed'
+
+export interface PluginHostState {
+  status: PluginHostStatus
+  /** What the host said about itself: name, version, formats. */
+  info: NativeHostInfo | null
+  plugins: readonly NativePluginInfo[]
+  /** Files the last scan could not load. */
+  failed: readonly string[]
+  /** The file being scanned, while a scan runs. */
+  scanning: string | null
+  error: string | null
+  buffer: PluginBuffer
+}
+
+export interface PluginHostOptions {
+  /** Where the host listens; default: what the desktop shell told the page. */
+  address?: NativeHostAddress | null
+  storage?: StorageLike | null
+  /** Why there is no host to connect to; shown in place of the plug-in list. */
+  problem?: string | null
+  /** Replaces `NativeHostClient.connect` in tests. */
+  connect?: (address: NativeHostAddress) => Promise<NativeHostClient>
+}
+
+/** True when the page runs in the desktop app, which has a plug-in host. */
+export function pluginHostAvailable(): boolean {
+  return findNativeHost() !== null
+}
+
+/**
+ * Why the desktop app has no plug-in host (it was never built, or it did not
+ * start), in the shell's words; null in a browser tab and when the host runs.
+ */
+export function pluginHostProblem(): string | null {
+  const desktop = (globalThis as { ambientLiveDesktop?: { pluginHostError?: unknown } })
+    .ambientLiveDesktop
+  return typeof desktop?.pluginHostError === 'string' ? desktop.pluginHostError : null
+}
+
+const ABSENT: PluginHostState = {
+  status: 'absent',
+  info: null,
+  plugins: [],
+  failed: [],
+  scanning: null,
+  error: null,
+  buffer: 'auto',
+}
+
+/**
+ * The page's connection to the plug-in host: the list of plug-ins, scanning,
+ * and putting the plug-ins in an engine's device registry. One for the page's
+ * life; the engine comes later and is handed `register`.
+ */
+export class PluginHost {
+  private client: NativeHostClient | null = null
+  private current: PluginHostState
+  private readonly listeners = new Set<() => void>()
+  private readonly registries = new Set<DeviceRegistry>()
+  private readonly storage: StorageLike | null
+  private readonly address: NativeHostAddress | null
+  private readonly connectClient: (address: NativeHostAddress) => Promise<NativeHostClient>
+  private opening: Promise<void> | null = null
+  private scanJob: Promise<void> | null = null
+  private closed = false
+
+  constructor(options: PluginHostOptions = {}) {
+    this.address = options.address === undefined ? findNativeHost() : options.address
+    this.storage = options.storage ?? null
+    this.connectClient = options.connect ?? ((address) => NativeHostClient.connect(address))
+    this.current = { ...ABSENT, buffer: readPluginBuffer(this.storage) }
+    if (!this.address && options.problem) {
+      this.current = { ...this.current, status: 'failed', error: options.problem }
+    }
+  }
+
+  /** The current state; a new object after every change, so React can compare by identity. */
+  get state(): PluginHostState {
+    return this.current
+  }
+
+  /** Whether there is a host to talk to at all. */
+  get available(): boolean {
+    return this.address !== null
+  }
+
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /**
+   * Connect and read the list of plug-ins the host already knows. The first
+   * time there is none, so the standard folders are scanned; that can take
+   * minutes with many plug-ins, and nothing waits for it: this resolves once
+   * the known list is in, and the scan's finds arrive when it is done. Safe
+   * to call more than once.
+   */
+  open(): Promise<void> {
+    if (!this.address) return Promise.resolve()
+    this.opening ??= this.connect(this.address)
+    return this.opening
+  }
+
+  /** Resolves once the connection is made and no scan is running. */
+  async whenIdle(): Promise<void> {
+    await this.opening
+    while (this.scanJob) await this.scanJob
+  }
+
+  private async connect(address: NativeHostAddress): Promise<void> {
+    this.set({ status: 'connecting', error: null })
+    try {
+      const client = await this.connectClient(address)
+      if (this.closed) {
+        client.close()
+        return
+      }
+      this.client = client
+      client.on('close', () => {
+        if (this.closed) return
+        this.set({
+          status: 'lost',
+          scanning: null,
+          error: 'The plug-in host stopped. Restart the app to use plug-ins again.',
+        })
+      })
+      client.on('scanProgress', (progress: NativeScanProgress) => {
+        this.set({ scanning: progress.file })
+      })
+      const plugins = await client.plugins()
+      this.adopt(plugins)
+      this.set({ status: 'ready', info: client.info })
+      if (plugins.length === 0) void this.scan()
+    } catch (error) {
+      this.set({
+        status: 'failed',
+        error: `The plug-in host did not answer: ${error instanceof Error ? error.message : String(error)}`,
+      })
+    }
+  }
+
+  /**
+   * Look through the standard plug-in folders again. `fresh` forgets what was
+   * found before, including plug-ins that failed, and looks at every file.
+   */
+  scan(fresh = false): Promise<void> {
+    const client = this.client
+    if (!client || this.state.status === 'lost') return Promise.resolve()
+    // One scan at a time: a second ask joins the one that is running.
+    this.scanJob ??= this.runScan(client, fresh).finally(() => {
+      this.scanJob = null
+    })
+    return this.scanJob
+  }
+
+  private async runScan(client: NativeHostClient, fresh: boolean): Promise<void> {
+    this.set({ status: 'scanning', error: null })
+    try {
+      const result = await client.scan({ rescan: fresh })
+      this.adopt(result.plugins)
+      this.set({ status: 'ready', failed: result.failed, scanning: null })
+    } catch (error) {
+      // The host went away mid-scan: the close handler has said so already.
+      if (this.state.status === 'lost') return
+      this.set({
+        status: 'ready',
+        scanning: null,
+        error: `The scan did not finish: ${error instanceof Error ? error.message : String(error)}`,
+      })
+    }
+  }
+
+  /**
+   * Put the plug-ins in `registry`, and keep it up to date after later scans.
+   * What `LiveEngine` is given as `register`; a registry no longer in use
+   * leaves with `forget`.
+   */
+  readonly register = (registry: DeviceRegistry): void => {
+    this.registries.add(registry)
+    this.fill(registry)
+  }
+
+  forget(registry: DeviceRegistry): void {
+    this.registries.delete(registry)
+  }
+
+  /** The plug-in buffer for plug-ins added from now on; ones already in a chain keep theirs. */
+  setBuffer(buffer: PluginBuffer): void {
+    if (buffer === this.current.buffer) return
+    storePluginBuffer(this.storage, buffer)
+    this.set({ buffer })
+    for (const registry of this.registries) this.fill(registry)
+  }
+
+  close(): void {
+    this.closed = true
+    this.registries.clear()
+    this.listeners.clear()
+    this.client?.close()
+    this.client = null
+  }
+
+  private adopt(plugins: readonly NativePluginInfo[]): void {
+    const sorted = [...plugins].sort((a, b) => a.name.localeCompare(b.name))
+    this.set({ plugins: sorted })
+    for (const registry of this.registries) this.fill(registry)
+  }
+
+  private fill(registry: DeviceRegistry): void {
+    if (!this.client) return
+    const { buffer, plugins } = this.current
+    registerNativeDevices(this.client, plugins, {
+      registry,
+      defaults: buffer === 'auto' ? {} : { latencyFrames: buffer },
+    })
+  }
+
+  private set(change: Partial<PluginHostState>): void {
+    this.current = { ...this.current, ...change }
+    for (const listener of [...this.listeners]) listener()
+  }
+}

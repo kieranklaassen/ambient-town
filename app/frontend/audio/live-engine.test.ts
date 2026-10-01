@@ -23,6 +23,7 @@ import {
   type ControlTarget,
   type Device,
   type DeviceDescriptor,
+  type DeviceRegistry,
   type Operation,
   type Patch,
   type PatchDevice,
@@ -96,7 +97,11 @@ beforeAll(async () => {
   )
 })
 
-async function build(sampleInstruments?: ReadonlySet<string>, document?: ScoreDocument) {
+async function build(
+  sampleInstruments?: ReadonlySet<string>,
+  document?: ScoreDocument,
+  register?: (devices: DeviceRegistry) => void,
+) {
   const { LiveEngine } = await import('./live-engine')
   const ctx = createMockContext({ sampleRate: 48000 })
   const live = await LiveEngine.create(
@@ -105,6 +110,7 @@ async function build(sampleInstruments?: ReadonlySet<string>, document?: ScoreDo
       instrument: { wasm: engineModule, createNode: mockNodeFactory },
       plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
       sampleInstruments,
+      register,
     },
     document,
   )
@@ -727,6 +733,10 @@ describe('LiveEngine brush tracks', () => {
   })
 })
 
+const VERB_ID = 'native:VST3-ValhallaVintageVerb-5a3c1f2e-a1b2c3d4'
+// The engines here share the library's registry, so each test names its own plug-in.
+const HOSTED_ID = 'native:VST3-Hosted Verb-77aa-88bb'
+
 describe('LiveEngine follows the arrangement', () => {
   const level: Breakpoint[] = [
     { timeSec: 4, value: -20 },
@@ -852,6 +862,75 @@ describe('LiveEngine follows the arrangement', () => {
     expect(live.brushTrack(7)?.track.clips.all()).toHaveLength(1)
     // The repair is not something to undo.
     expect(live.document.canUndo).toBe(saved.canUndo)
+  })
+
+  it('keeps a plug-in this machine lacks in the arrangement, settings and all, and plays around it', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    for (const op of soundOps(saved.score, { sampleId: 7, name: 'Rain' })) saved.apply(op)
+    saved.apply({
+      type: 'device.add',
+      owner: 'brush-7',
+      device: { id: 'verb-1', deviceId: VERB_ID, params: { p12: 0.3 }, bypass: false },
+    })
+    const before = saved.serialize()
+
+    // A browser tab, or the desktop app without that plug-in: nothing registers it.
+    const { live } = await build(undefined, saved)
+    expect(live.unplayable).toBeNull()
+    expect(live.document.serialize()).toBe(before)
+    expect(live.engine.devices.describe(VERB_ID)).toMatchObject({
+      name: 'ValhallaVintageVerb (not available)',
+      unavailable: true,
+    })
+    const [, standIn] = live.brushTrack(7)?.track.strip.inserts ?? []
+    expect(standIn.id).toBe(VERB_ID)
+    // A wire: what goes in comes out.
+    expect(standIn.input).toBe(standIn.output)
+    expect(standIn.getParam('p12')).toBe(0.3)
+  })
+
+  it('takes plug-ins into its registry before it reads the arrangement', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    saved.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'verb-1', deviceId: HOSTED_ID, params: { amount: 0.25 }, bypass: false },
+    })
+    const seen: string[] = []
+    const { live } = await build(undefined, saved, (registry) => {
+      seen.push(`stock devices: ${registry.has('utility')}`)
+      // Stands for what the plug-in host registers: a device by that id.
+      registry.register({
+        id: HOSTED_ID,
+        name: 'Hosted Verb',
+        kind: 'native',
+        category: 'plugin',
+        version: 1,
+        params: {},
+        dynamicParams: true,
+        create: (context, options) => {
+          const node = context.createGain()
+          const values: Record<string, number> = { ...options?.params }
+          return Promise.resolve({
+            id: HOSTED_ID,
+            input: node,
+            output: node,
+            params: {},
+            setParam: (name: string, value: number) => void (values[name] = value),
+            getParam: (name: string) => values[name] ?? 0,
+            bypass: false,
+            latencySec: 0,
+            dispose: () => {},
+          })
+        },
+      })
+    })
+    expect(seen).toEqual(['stock devices: true'])
+    expect(live.unplayable).toBeNull()
+    expect(live.engine.devices.describe(HOSTED_ID).unavailable).toBeUndefined()
+    const hosted = live.engine.master.inserts.find((device) => device.id === HOSTED_ID)
+    expect(hosted?.getParam('amount')).toBe(0.25)
+    expect(live.document.score.master.inserts.at(-1)?.params).toEqual({ amount: 0.25 })
   })
 
   it('sets aside a document it cannot play and starts empty', async () => {

@@ -36,6 +36,16 @@ npm run standalone:preview   # serve it on localhost:4173
 
 The standalone build swaps Inertia for a stub and starts with an empty server library, so any static host can serve it. The browser opens on the factory sounds, which are rendered in the page; uploads and sign-out need the Rails app, and the Local tab still loads your own files. Hosted as a Claude artifact, where the page cannot start a download itself, Export goes through the host's save prompt and arrives as a zip holding the WAV.
 
+### Desktop app: VST3 and Audio Unit plug-ins
+
+```bash
+npm run desktop:install   # Electron, once
+npm run desktop:host      # the plug-in host, once per live-mix version (needs CMake and a C++ compiler)
+npm run desktop           # build the page and open it in its own window
+```
+
+A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Electron window on the standalone page, with live-mix's plug-in host (a JUCE program) running beside it. There the device strip has a **Plug-ins** tab, scanned plug-ins are offered under **Plug-ins** when adding an effect and in the instrument list, each has an **Edit** button for its own window, and Export renders through them. A plug-in on a sound or the master is saved with the arrangement, with its parameters; opened where the plug-in is missing, the arrangement keeps its place and settings and passes the sound through. [desktop/README.md](desktop/README.md) has the steps, the limits and what has and has not been checked on a Mac.
+
 ### Factory presets, chains and sounds
 
 The browser pane has three lists. **Samples** are sounds to paint with: Factory (rendered in the page from the built-in devices the first time one is used), Library (uploaded to the Rails app) and Local (a folder on this computer). **Presets** are instruments with their effects: a click puts both on the Instrument channel. **Chains** are effects alone: a click replaces the effects of the channel shown in the device strip. Play on a preset or a chain is heard beside the session and loads nothing. A chain on a sound or on the master is part of the arrangement, so it is saved and one undo takes it off again; the instrument and the input are not in the arrangement, and what is loaded there lasts until the page is closed. A stroke painted with a factory sound is saved like any other and rendered again when the page is reopened. The bank itself lives in `@kieranklaassen/live-mix` (`docs/factory.md` there); `app/frontend/audio/factory.ts` adds the presets of the app's own sine core.
