@@ -169,7 +169,7 @@ describe('ChordPlayer', () => {
     expect(pulse.events).toEqual(ons(voiceChords(changed)[0]))
   })
 
-  it('says when the four chords came round, and only when they did by playing on', () => {
+  it('says when the four chords came round, and only when all four were played through', () => {
     const { state, steps, wraps, player, advance } = rig()
     player.start()
     expect(wraps).toEqual([])
@@ -207,9 +207,18 @@ describe('ChordPlayer', () => {
     player.parameters = parameters({ length: 2, rhythm: 2 })
     advance(0.5)
     expect(steps.at(-1)).toBe(1)
+    expect(wraps).toHaveLength(3)
+    // Short again, the loop ends a second on, with only its last chord heard: not a time round.
+    player.parameters = parameters()
+    advance(1)
+    expect(steps.at(-1)).toBe(0)
+    expect(wraps).toHaveLength(3)
+    // The time after, all four were.
+    advance(8)
+    expect(wraps).toHaveLength(4)
     player.stop()
     player.start()
-    expect(wraps).toHaveLength(3)
+    expect(wraps).toHaveLength(4)
   })
 
   it('does not replay what it missed after the page slept', () => {

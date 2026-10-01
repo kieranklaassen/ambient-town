@@ -70,8 +70,8 @@ export function useChords(options: UseChordsOptions): Chords {
         noteOn: (note, velocity) => latest.current.options.noteOn(note, chordShare(velocity)),
         noteOff: (note) => latest.current.options.noteOff(note),
         onStep: setStep,
-        // The loop came round by playing on, not by a jump back: with Drift
-        // on, one chord moves on.
+        // The four were played through, not jumped back from: with Drift on,
+        // one chord moves on.
         onWrap: () => {
           const state = latest.current
           if (!state.drift || state.hold !== null) return

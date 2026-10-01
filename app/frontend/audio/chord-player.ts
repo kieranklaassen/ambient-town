@@ -26,9 +26,10 @@ export interface ChordPlayerOptions {
   /** Which of the four chords plays; -1 when none does. */
   onStep?: (step: number) => void
   /**
-   * The four chords came round to the first by playing on. Not called when
-   * the first chord is reached any other way: a start, a move of the
-   * timeline, a change of the chords' length, a page that slept.
+   * The four chords were played through and came round to the first. Not
+   * called when the first chord is reached any other way, nor on the first
+   * time round after a start, a move of the timeline, a change of the
+   * chords' length or a page that slept, where the four were not all heard.
    */
   onWrap?: () => void
   tickMs?: number
@@ -43,6 +44,13 @@ const NOW_BEATS = 1e-6
 
 /** A window this long means the page was asleep; catching up would fire a burst of stale notes. */
 const STALL_BEATS = 16
+
+/**
+ * The four chords count as played through when no more than this of the
+ * first was missed: a timer tick finds a timeline that just started a few
+ * milliseconds in.
+ */
+const THROUGH_SLACK_BEATS = 1
 
 /** The part of the library's transport the chords read. */
 export interface TimelineTransport {
@@ -91,6 +99,9 @@ export class ChordPlayer {
   /** Off the timeline: the clock time of beat zero. */
   private origin: number | null = null
   private reported = -1
+  /** The beat since which the chords have played on without a jump, at the loop length they have. */
+  private since = 0
+  private loop = 0
 
   constructor(
     parameters: ChordParameters,
@@ -136,7 +147,12 @@ export class ChordPlayer {
     this.last = { beat: to, clock }
     this.report()
     const loop = this.engine.loopBeats(this.parameters)
-    if (follows && Math.floor(to / loop) > Math.floor(from / loop)) this.options.onWrap?.()
+    if (!follows || loop !== this.loop) {
+      this.since = from
+      this.loop = loop
+    }
+    const ended = Math.floor(to / loop) > Math.floor(from / loop)
+    if (ended && to - this.since >= loop - THROUGH_SLACK_BEATS) this.options.onWrap?.()
   }
 
   /**

@@ -28,7 +28,7 @@ What is painted lives in one live-mix score document (`app/frontend/pages/live/a
 The Chords device in front of the instrument plays a loop of four chords in the key of the Scale bar. Its grid has the loop's four places down the side and the key's seven chords across, in a ring of thirds, so the chords next to one another share two notes. A click on the grid puts that chord in that place, and the chord that sounds changes there and then; a dot in a cell is larger the more notes the chord shares with the one before its place.
 
 - **Hold** keeps the loop on one chord. The four names become pads: a click moves to that chord, and a click on the grid changes the chord being held.
-- **Drift** replaces one of chords 2 to 4 each time the loop comes round, chosen to fit its neighbours. The first chord stays as home. A drift is saved but is no undo step.
+- **Drift** replaces one of chords 2 to 4 each time the four have played through, chosen to fit its neighbours. The first chord stays as home. Moving the timeline or changing the chord length starts the count again. A drift is saved but is no undo step.
 - **Another** composes a new chord for one place, **Generate** for all four. The arrows, or **[** and **]**, move a chord to its neighbour on the ring; **Shift+1** to **Shift+7** put the first to seventh chord of the key there. They act on the chord that is held, else the one clicked by name, else the one that sounds.
 - Each chord has its own colour (triad, sus 2, 6th, 7th, add 9, 9th); the select above them sets all four.
 
