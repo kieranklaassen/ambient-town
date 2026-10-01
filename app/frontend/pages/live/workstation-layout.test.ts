@@ -15,7 +15,7 @@ describe('defaults', () => {
     expect(WORKSTATION_CELL).toBe(20)
     expect(HEADER_ROWS).toBe(1)
     expect(DEFAULT_BROWSER_COLS * WORKSTATION_CELL).toBe(240)
-    expect(DEFAULT_DEVICE_ROWS * WORKSTATION_CELL).toBe(120)
+    expect(DEFAULT_DEVICE_ROWS * WORKSTATION_CELL).toBe(140)
   })
 })
 

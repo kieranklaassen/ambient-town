@@ -29,7 +29,12 @@ import {
   type MockAudioNode,
   type MockAudioWorkletNode,
 } from '@kieranklaassen/live-mix/testing'
-import { DATTORRO_PARAMS, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import {
+  DATTORRO_PARAMS,
+  SAMPLE_DEVICE_IDS,
+  STOCK_WASM_DEVICES,
+  type WorkletNodeFactory,
+} from '@kieranklaassen/live-mix/dsp'
 
 import {
   MIDI_MAP_STORAGE_KEY,
@@ -40,7 +45,14 @@ import {
   unitFromLiveControl,
   type LiveControlId,
 } from './live-controls'
-import { SCHEDULE_LOOKAHEAD_SEC, brushTrackName, type LiveEngine } from './live-engine'
+import {
+  BRUSH_PINNED_INSERTS,
+  BUILT_IN_INSTRUMENT,
+  MASTER_PINNED_INSERTS,
+  SCHEDULE_LOOKAHEAD_SEC,
+  brushTrackName,
+  type LiveEngine,
+} from './live-engine'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -195,6 +207,185 @@ describe('LiveEngine graph', () => {
     await live.close()
     expect(ctx.state).toBe('closed')
     expect(ctx.workletNodes[0].disconnectCalls.count).toBeGreaterThanOrEqual(1)
+  })
+})
+
+/** A registry instrument that needs no module: a gain node that records its notes. */
+function fakeInstrument(ctx: MockAudioContext, id: string, log: string[]) {
+  const node = ctx.createGain()
+  const device = {
+    id,
+    input: node as unknown as AudioNode,
+    output: node as unknown as AudioNode,
+    params: {},
+    setParam: () => {},
+    getParam: () => 0,
+    bypass: false,
+    latencySec: 0,
+    dispose: vi.fn(),
+    noteOn: (noteId: number) => log.push(`${id} on ${noteId}`),
+    noteOff: (noteId: number) => log.push(`${id} off ${noteId}`),
+    loadSample: vi.fn(),
+  }
+  return { node, device }
+}
+
+function registerInstrument(live: LiveEngine, ctx: MockAudioContext, id: string, log: string[]) {
+  const made: ReturnType<typeof fakeInstrument>[] = []
+  if (live.engine.devices.has(id)) live.engine.devices.unregister(id)
+  live.engine.devices.register({
+    id,
+    name: id,
+    kind: 'wasm',
+    category: 'instrument',
+    version: 1,
+    params: {
+      volume: { id: 0, name: 'Volume', min: 0, max: 1, default: 1, taper: 'linear', unit: '' },
+    },
+    create: async () => {
+      const instrument = fakeInstrument(ctx, id, log)
+      made.push(instrument)
+      return instrument.device
+    },
+  })
+  return made
+}
+
+describe('LiveEngine instruments', () => {
+  it('registers the library\u2019s stock devices so the strip can list and add them', async () => {
+    const { live } = await build()
+    for (const descriptor of STOCK_WASM_DEVICES) {
+      expect(live.engine.devices.has(descriptor.id), descriptor.id).toBe(true)
+    }
+    const instruments = live.engine.devices.list({ category: 'instrument' }).map((d) => d.id)
+    expect(instruments).toContain('string-machine')
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+  })
+
+  it('puts a registry instrument on the synth track and sends it the notes', async () => {
+    const { ctx, live } = await build()
+    const [sineNode] = ctx.workletNodes
+    const log: string[] = []
+    const made = registerInstrument(live, ctx, 'pad', log)
+    live.synth.strip.setLevel(0.5)
+    live.noteOn(60, 261.6)
+
+    await live.setInstrument('pad')
+    expect(live.instrumentId).toBe('pad')
+    expect(live.synth.device === made[0].device).toBe(true)
+    // The held note was released on the sine core, which left the track…
+    expect(sineNode.port.posted.calls.at(-1)?.[0]).toEqual({ type: 'note-off', noteId: 60 })
+    expect(live.synth.strip.sourceNodes).toEqual([made[0].node])
+    expect(live.synth.strip.level).toBe(0.5)
+    // …but still reaches the master, so sample audition keeps sounding.
+    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(true)
+
+    live.noteOn(64, 329.6, 0.3)
+    live.noteOff(64)
+    expect(log).toEqual(['pad on 64', 'pad off 64'])
+    await live.loadSample(7, new ArrayBuffer(2))
+    live.playSample(7)
+    expect((sineNode.port.posted.calls.at(-1)?.[0] as { type: string }).type).toBe('play-sample')
+  })
+
+  it('swaps between instruments, disposing the one that left, and back to the sine core', async () => {
+    const { ctx, live } = await build()
+    const [sineNode] = ctx.workletNodes
+    const log: string[] = []
+    const pads = registerInstrument(live, ctx, 'pad', log)
+    const bells = registerInstrument(live, ctx, 'bells', log)
+
+    await live.setInstrument('pad')
+    await live.setInstrument('bells')
+    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
+    expect(live.synth.strip.sourceNodes).toEqual([bells[0].node])
+
+    await live.setInstrument('bells')
+    expect(bells).toHaveLength(1)
+
+    await live.setInstrument(BUILT_IN_INSTRUMENT)
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(bells[0].device.dispose).toHaveBeenCalledTimes(1)
+    expect(live.synth.device.id).toBe('ambient-instrument')
+    expect(live.synth.strip.sourceNodes).toEqual([sineNode])
+    live.noteOn(60, 440, 0.4)
+    expect(sineNode.port.posted.calls.at(-1)?.[0]).toEqual({
+      type: 'note-on',
+      noteId: 60,
+      frequency: 440,
+      gain: 0.4,
+    })
+  })
+
+  it('lets the last pick win when two instruments load at once', async () => {
+    const { ctx, live } = await build()
+    const log: string[] = []
+    const pads = registerInstrument(live, ctx, 'pad', log)
+    const bells = registerInstrument(live, ctx, 'bells', log)
+    await Promise.all([live.setInstrument('pad'), live.setInstrument('bells')])
+    expect(live.instrumentId).toBe('bells')
+    expect(live.synth.device === bells[0].device).toBe(true)
+    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
+    expect(bells[0].device.dispose).not.toHaveBeenCalled()
+  })
+
+  it('refuses a device that plays no notes and keeps the instrument it had', async () => {
+    const { live } = await build()
+    await expect(live.setInstrument('filter')).rejects.toThrow(/not an instrument/)
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    await expect(live.setInstrument('no-such-device')).rejects.toThrow()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+  })
+
+  it('hands a sample instrument the brush, now or once it has decoded', async () => {
+    const { ctx, live } = await build()
+    const [sampleInstrument] = SAMPLE_DEVICE_IDS
+    expect(sampleInstrument, 'the library ships a sample instrument').toBeDefined()
+    const log: string[] = []
+    const grains = registerInstrument(live, ctx, sampleInstrument, log)
+    const pads = registerInstrument(live, ctx, 'pad', log)
+
+    await live.loadSample(7, new ArrayBuffer(2))
+    live.setInstrumentSample(7)
+    await live.setInstrument(sampleInstrument)
+    const { loadSample } = grains[0].device
+    expect(loadSample).toHaveBeenCalledTimes(1)
+    const [channels, rate] = loadSample.mock.calls[0] as [Float32Array[], number]
+    expect(channels).toHaveLength(2)
+    expect(channels[0]).toHaveLength(2 * 48000)
+    expect(rate).toBe(48000)
+
+    // A brush that has not decoded yet arrives when it does.
+    live.setInstrumentSample(9)
+    expect(loadSample).toHaveBeenCalledTimes(1)
+    await live.loadSample(9, new ArrayBuffer(2))
+    expect(loadSample).toHaveBeenCalledTimes(2)
+    live.setInstrumentSample(9)
+    expect(loadSample).toHaveBeenCalledTimes(2)
+
+    // An instrument that plays no sample is left alone.
+    await live.setInstrument('pad')
+    live.setInstrumentSample(7)
+    expect(pads[0].device.loadSample).not.toHaveBeenCalled()
+  })
+
+  it('disposes a sound\u2019s effects with its brush track', async () => {
+    const { ctx, live } = await build()
+    const { track } = live.brushTrack(7)
+    const effect = fakeInstrument(ctx, 'echo', []).device
+    track.strip.addInsert(effect)
+    expect(track.strip.inserts).toHaveLength(BRUSH_PINNED_INSERTS + 1)
+    live.removeBrushTrack(7)
+    expect(effect.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the plate first on the master so added effects follow it', async () => {
+    const { ctx, live } = await build()
+    expect(live.engine.master.inserts.slice(0, MASTER_PINNED_INSERTS)).toEqual([live.plate])
+    const effect = fakeInstrument(ctx, 'echo', []).device
+    live.engine.master.addInsert(effect)
+    expect(live.engine.master.inserts).toEqual([live.plate, effect])
+    expect(asNode(live.plate.output).isConnectedTo(asNode(effect.input))).toBe(true)
   })
 })
 
