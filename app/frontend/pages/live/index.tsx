@@ -209,7 +209,9 @@ export default function Live({ samples }: LiveProps) {
         },
         noteOn: (note, velocity) => {
           const engine = engineRef.current
-          if (engine) noteRouter.start(note, chordGain(velocity, engine.keyGain))
+          // The level is read at every note on, so a chord held through an
+          // instrument swap comes back at the new instrument's key level.
+          if (engine) noteRouter.start(note, () => chordGain(velocity, engine.keyGain))
         },
         noteOff: (note) => noteRouter.stop(note),
         onStep: setChordStep,

@@ -67,6 +67,13 @@ export interface NoteSink {
 }
 
 /**
+ * A note's level: a number, null for the sink's own key level, or a function
+ * asked at every note on, for a level that follows the instrument under the
+ * keys across a swap.
+ */
+export type NoteGain = number | null | (() => number)
+
+/**
  * Turns presses and releases from several inputs into notes for one
  * instrument. Each press is remembered with the note it started, so a release
  * ends that note even if the scale changed while the key was down, and two
@@ -80,9 +87,9 @@ export class NoteRouter {
   /** Sounding note to the number of holders: keys down, plus one if latched. */
   private readonly holders = new Map<number, number>()
   /** Latched notes and the gain each was played with. */
-  private readonly latchedGains = new Map<number, number | null>()
+  private readonly latchedGains = new Map<number, NoteGain>()
   /** Notes the app itself is playing (the chord player), and the gain of each. */
-  private readonly started = new Map<number, number | null>()
+  private readonly started = new Map<number, NoteGain>()
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly sink: NoteSink) {}
@@ -120,7 +127,7 @@ export class NoteRouter {
     }
   }
 
-  press(source: string, note: number, gain: number | null): void {
+  press(source: string, note: number, gain: NoteGain): void {
     const sounding = snapToScale(note, this.lockValue)
     const key = `${source}:${note}`
     const stack = this.presses.get(key) ?? []
@@ -166,7 +173,7 @@ export class NoteRouter {
    * A note the app plays itself, as written: past the scale lock and the
    * latch, but sharing its voice with a key or a latch holding the same pitch.
    */
-  start(note: number, gain: number | null): void {
+  start(note: number, gain: NoteGain): void {
     if (this.started.has(note)) return
     this.started.set(note, gain)
     this.hold(note, gain)
@@ -190,10 +197,12 @@ export class NoteRouter {
     for (const [note, gain] of this.started) this.hold(note, gain)
   }
 
-  private hold(note: number, gain: number | null): void {
+  private hold(note: number, gain: NoteGain): void {
     const next = (this.holders.get(note) ?? 0) + 1
     this.holders.set(note, next)
-    if (next === 1) this.sink.noteOn(note, midiToFrequency(note), gain)
+    if (next === 1) {
+      this.sink.noteOn(note, midiToFrequency(note), typeof gain === 'function' ? gain() : gain)
+    }
   }
 
   private drop(note: number): void {
