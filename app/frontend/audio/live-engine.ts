@@ -25,6 +25,7 @@ import {
   type Breakpoint,
   type Clip,
   type Engine,
+  type EngineOptions,
   type GroupTrack,
   type InstrumentTrack,
   type LaneWriter,
@@ -120,6 +121,17 @@ export interface BrushArrangement {
   automation: readonly Breakpoint[]
 }
 
+/**
+ * What the library's engine is made with. A bounce makes a second engine with
+ * the same options on an offline context, so the file is the mix that plays.
+ */
+export const LIVE_ENGINE_OPTIONS = {
+  master: { gain: DEFAULT_MASTER_GAIN, meter: true },
+  samples: { peaks: true, analysis: true },
+  loop: { enabled: true, lengthSec: LOOP_LENGTH_SEC },
+  tickMs: SCHEDULE_TICK_MS,
+} as const satisfies Omit<EngineOptions, 'context'>
+
 export function brushTrackName(sampleId: number): string {
   return `brush-${sampleId}`
 }
@@ -188,13 +200,16 @@ export class LiveEngine {
     context: AudioContext,
     devices: LiveEngineDeviceOptions = {},
   ): Promise<LiveEngine> {
-    const engine = createEngine({
-      context,
-      master: { gain: DEFAULT_MASTER_GAIN, meter: true },
-      samples: { peaks: true, analysis: true },
-      loop: { enabled: true, lengthSec: LOOP_LENGTH_SEC },
-      tickMs: SCHEDULE_TICK_MS,
-    })
+    return LiveEngine.build(createEngine({ context, ...LIVE_ENGINE_OPTIONS }), devices)
+  }
+
+  /**
+   * Builds the graph on an engine that already exists. A bounce hands in one
+   * the library made on an offline context, which has no `close`; the caller
+   * disposes that engine itself.
+   */
+  static async build(engine: Engine, devices: LiveEngineDeviceOptions = {}): Promise<LiveEngine> {
+    const context = engine.context as AudioContext
     const [instrument, plate] = await Promise.all([
       createInstrument(context, devices.instrument),
       createDattorroReverb(context, devices.plate),

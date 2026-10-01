@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import type { StorageLike } from '@kieranklaassen/live-mix'
 import { LiveMixProvider, Meter, type MeterSnapshot } from '@kieranklaassen/live-mix/react'
 
+import { bounce } from '@/audio/bounce'
 import { ChordPlayer, timelineSeconds } from '@/audio/chord-player'
 import {
   DEFAULT_CHORDS,
@@ -33,6 +34,8 @@ import {
 } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import DeviceStrip, { type ActiveSound } from './device-strip'
+import ExportButton from './export-button'
+import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
 import type { ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
@@ -167,6 +170,8 @@ export default function Live({ samples }: LiveProps) {
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
@@ -383,6 +388,24 @@ export default function Live({ samples }: LiveProps) {
     } finally {
       setInstrumentId(engine.instrumentId)
       setInstrumentLoadingId(null)
+    }
+  }
+
+  /** Renders the field to a WAV file and hands it to the browser as a download. */
+  async function exportWav() {
+    const engine = engineRef.current
+    if (!engine || exporting) return
+    setExporting(true)
+    setExportNote(null)
+    try {
+      const result = await bounce(engine)
+      const name = bounceFileName(new Date())
+      saveFile(result.wav, name, 'audio/wav')
+      setExportNote(exportDoneNote(name, result))
+    } catch (error) {
+      setExportNote({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -770,7 +793,22 @@ export default function Live({ samples }: LiveProps) {
                 {startError}
               </p>
             )}
+            {exportNote && (
+              <p
+                className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}
+                title={exportNote.text}
+                role="status"
+                data-testid="export-note"
+              >
+                {exportNote.text}
+              </p>
+            )}
           </div>
+          <ExportButton
+            enabled={started && regions.some((region) => !region.muted)}
+            exporting={exporting}
+            onExport={() => void exportWav()}
+          />
           {!started && (
             <button
               type="button"
