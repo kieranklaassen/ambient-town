@@ -25,6 +25,7 @@ export type ShortcutAction =
   | 'tool.automate'
   | 'stroke.delete'
   | 'stroke.mute'
+  | 'stroke.reverse'
   | 'stroke.duplicate'
   | 'history.undo'
   | 'history.redo'
@@ -86,6 +87,10 @@ export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
   {
     keys: '0',
     description: 'Mute or unmute the selected stroke',
+  },
+  {
+    keys: '9',
+    description: 'Play the selected stroke backwards, or forwards again',
   },
   {
     keys: 'Mod+D',
@@ -242,6 +247,8 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
         return 'tool.automate'
       case 'Digit0':
         return 'stroke.mute'
+      case 'Digit9':
+        return 'stroke.reverse'
       case 'Delete':
       case 'Backspace':
         return 'stroke.delete'
@@ -336,6 +343,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'tool.automate':
     case 'stroke.delete':
     case 'stroke.mute':
+    case 'stroke.reverse':
       return false
     default: {
       const _exhaustive: never = action

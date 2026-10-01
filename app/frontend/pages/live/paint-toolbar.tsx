@@ -15,6 +15,7 @@ interface PaintToolbarProps {
   onBrushRowsChange: (rows: number) => void
   selected: SampleRegion | null
   onMuteSelected: () => void
+  onReverseSelected: () => void
   onDuplicateSelected: () => void
   onDeleteSelected: () => void
   onClearAutomation: () => void
@@ -35,6 +36,7 @@ export default function PaintToolbar({
   onBrushRowsChange,
   selected,
   onMuteSelected,
+  onReverseSelected,
   onDuplicateSelected,
   onDeleteSelected,
   onClearAutomation,
@@ -107,6 +109,16 @@ export default function PaintToolbar({
             className={`al-cell w-10 ${selected.muted ? 'al-cell--on' : ''}`}
           >
             Mute
+          </button>
+          <button
+            type="button"
+            aria-pressed={selected.reversed}
+            onClick={onReverseSelected}
+            title="Play the selected stroke backwards (9)"
+            className={`al-cell w-[52px] ${selected.reversed ? 'al-cell--on' : ''}`}
+            data-testid="reverse-stroke"
+          >
+            Reverse
           </button>
           <button
             type="button"

@@ -135,6 +135,7 @@ describe('resolveShortcutAction', () => {
 
   it('maps 0 to stroke.mute and Delete / Backspace to stroke.delete', () => {
     expect(resolveShortcutAction(event({ key: '0', code: 'Digit0' }))).toBe('stroke.mute')
+    expect(resolveShortcutAction(event({ key: '9', code: 'Digit9' }))).toBe('stroke.reverse')
     expect(resolveShortcutAction(event({ key: 'Delete', code: 'Delete' }))).toBe('stroke.delete')
     expect(resolveShortcutAction(event({ key: 'Backspace', code: 'Backspace' }))).toBe(
       'stroke.delete',
@@ -209,6 +210,7 @@ describe('shouldPreventDefault', () => {
       'tool.automate',
       'stroke.delete',
       'stroke.mute',
+      'stroke.reverse',
     ] as const) {
       expect(shouldPreventDefault(action), action).toBe(false)
     }

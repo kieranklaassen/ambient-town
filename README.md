@@ -17,6 +17,12 @@ bin/setup   # install dependencies
 bin/dev     # run Rails + Vite dev servers
 ```
 
+### The arrangement: saved, undone, reversed
+
+What is painted lives in one live-mix score document (`app/frontend/pages/live/arrangement.ts`, shape in `app/frontend/audio/arrangement-score.ts`): a stroke is a clip on its sound's track, and the engine renders from the document. The browser saves it to `localStorage` a moment after each change and loads it on the next visit, with each sound's mixer row and effects and the master's effects. Every edit on the field is one undo step (**Mod+Z**, **Mod+Shift+Z**, and the buttons in the header). Not in the document yet: the instrument and its effects, the input's effects, the master reverb and level, chords and scale.
+
+**Reverse** (or **9**) plays the selected stroke backwards. A stroke that plays its sound once keeps the same part of it; one that repeats keeps its trim.
+
 ### Export
 
 **Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: one pass of the timeline from its start through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`). The instrument is in the file for what plays it by itself: notes the latch holds sound from the start, the generated chords play from their first chord, and both are let go at the end of the pass, which is then one loop long (32 s) unless the strokes reach further. What is played by hand (keys, MIDI, the live input) is not in the file.

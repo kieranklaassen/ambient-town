@@ -12,11 +12,13 @@
 //               crossfades an overlap adds)
 //   auto        level automation along the stroke
 //   fixed       painted to a length, so decoding keeps it
+//   off         a reversed stroke's offset into the sound as it plays (the
+//               clip's own offset names the part of the source instead)
 //   pending     laid down before the sound was decoded
 //
-// Three clip fields and one lane are derived from the strokes: the fades
-// after crossfades, the gain from the brush size, `loop` from the source
-// length, and the level lane's breakpoints. Every edit goes through
+// Some clip fields and one lane are derived from the strokes: the fades
+// after crossfades, the gain from the brush size, `loop` and the part it
+// repeats from the source length, and the level lane's breakpoints. Every edit goes through
 // `arrangementOps`, which diffs the strokes it is given against the document
 // and writes the derived parts along with the change, so the document is
 // always playable as it stands.
@@ -62,6 +64,8 @@ interface Paint {
   automation: readonly AutomationPoint[]
   fixedLength: boolean
   pending: boolean
+  /** A reversed stroke's own offset; null on a clip that carries none. */
+  offsetSec: number | null
 }
 
 function finite(value: JsonValue | undefined, fallback: number): number {
@@ -94,11 +98,13 @@ function paintOf(clip: Clip): Paint {
     automation: automationOf(paint.auto),
     fixedLength: paint.fixed === true,
     pending: paint.pending === true,
+    offsetSec: typeof paint.off === 'number' ? Math.max(0, paint.off) : null,
   }
 }
 
 function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined): SampleRegion {
   const paint = paintOf(clip)
+  const reversed = clip.reversed === true
   return {
     id: clip.id,
     sampleId,
@@ -106,13 +112,14 @@ function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined)
     url: source?.url ?? '',
     startSec: clip.startSec,
     durationSec: clip.durationSec,
-    offsetSec: clip.offsetSec,
+    offsetSec: reversed ? (paint.offsetSec ?? 0) : clip.offsetSec,
     sourceDurationSec: paint.pending ? null : (source?.durationSec ?? null),
     fadeInSec: paint.fadeInSec,
     fadeOutSec: paint.fadeOutSec,
     row: paint.row,
     rows: paint.rows,
     muted: clip.muted === true,
+    reversed,
     automation: paint.automation,
     fixedLength: paint.fixedLength,
   }
@@ -193,6 +200,7 @@ function paintMeta(stroke: SampleRegion, z: number): JsonObject {
     paint.auto = stroke.automation.map(([t, value]): JsonValue => [t, value])
   }
   if (stroke.fixedLength) paint.fixed = true
+  if (stroke.reversed) paint.off = stroke.offsetSec
   if (stroke.sourceDurationSec == null) paint.pending = true
   return paint
 }
@@ -223,6 +231,15 @@ function clipPatch(current: Clip, wanted: Clip): Partial<Omit<Clip, 'id'>> | nul
   if (current.fadeCurve !== wanted.fadeCurve) patch.fadeCurve = wanted.fadeCurve
   if ((current.loop ?? false) !== (wanted.loop ?? false)) patch.loop = wanted.loop ?? false
   if ((current.muted ?? false) !== (wanted.muted ?? false)) patch.muted = wanted.muted ?? false
+  if ((current.reversed ?? false) !== (wanted.reversed ?? false)) {
+    patch.reversed = wanted.reversed ?? false
+  }
+  // The engine reads the repeated part only while the clip loops, so one left
+  // over from when it did is not worth an edit.
+  if (wanted.loop) {
+    if (current.loopStartSec !== wanted.loopStartSec) patch.loopStartSec = wanted.loopStartSec
+    if (current.loopEndSec !== wanted.loopEndSec) patch.loopEndSec = wanted.loopEndSec
+  }
   if (!sameJson(current.meta, wanted.meta)) patch.meta = wanted.meta ?? {}
   return Object.keys(patch).length > 0 ? patch : null
 }

@@ -12,7 +12,7 @@ import {
   strokesOf,
 } from './arrangement'
 import { automationBreakpoints } from './regions-to-clips'
-import { effectiveFades, eraseSpan, strokeGainDb } from './timeline-clips'
+import { effectiveFades, eraseSpan, reverseClip, strokeGainDb } from './timeline-clips'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 // 3..7 s on the timeline, entering a 10 s source at 1.5 s.
@@ -106,6 +106,27 @@ describe('strokes in the document', () => {
     const restored = new Arrangement(parseScore(arrangement.serialize()))
     expect(restored.strokes).toEqual(strokes)
     // And nothing needed fixing up on the way in.
+    expect(restored.serialize()).toBe(arrangement.serialize())
+  })
+
+  it('reads a reversed stroke back as it was written, repeating or not, through a save', () => {
+    const arrangement = new Arrangement()
+    const strokes = [
+      stroke({ reversed: true, fadeInSec: 0.5 }),
+      stroke({ id: 'b', reversed: true, startSec: 10, durationSec: 20 }),
+      stroke({ id: 'c', reversed: true, startSec: 0, offsetSec: 0, durationSec: 2 }),
+    ]
+    arrangement.commit(strokes, 'Paint')
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    expect(arrangement.strokes).toEqual(strokes)
+    const [a, b] = track(arrangement.score, 7).clips.filter((clip) => clip.id !== 'c')
+    // The clip names source seconds; the stroke's own offset rides in its meta.
+    expect(a).toMatchObject({ reversed: true, offsetSec: 4.5 })
+    expect(a.meta?.paint).toMatchObject({ off: 1.5 })
+    expect(b).toMatchObject({ reversed: true, loop: true, loopStartSec: 0, loopEndSec: 8.5 })
+
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes).toEqual(strokes)
     expect(restored.serialize()).toBe(arrangement.serialize())
   })
 
@@ -321,6 +342,47 @@ describe('Arrangement', () => {
     arrangement.redo()
     expect(arrangement.strokes.map((item) => item.id)).toEqual(['b'])
     expect(arrangement.redo()).toBe(false)
+  })
+
+  it('reversing a stroke is one undo step, and turning it back leaves the clip as it was', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 10, durationSec: 20 })], 'Paint')
+    const before = arrangement.serialize()
+    arrangement.commit(arrangement.strokes.map(reverseClip), 'Reverse')
+    expect(arrangement.strokes.map((item) => item.reversed)).toEqual([true, true])
+    const [a, b] = track(arrangement.score, 7).clips
+    // The one that plays once keeps its part of the source: seconds 1.5 to 5.5.
+    expect(a).toMatchObject({ reversed: true, offsetSec: 1.5 })
+    expect(a.meta?.paint).toMatchObject({ off: 4.5 })
+    // The one that repeats now cycles over the first 8.5 s instead of the last.
+    expect(b).toMatchObject({ reversed: true, offsetSec: 0, loopStartSec: 0, loopEndSec: 8.5 })
+
+    arrangement.undo()
+    expect(arrangement.serialize()).toBe(before)
+    arrangement.redo()
+    arrangement.commit(arrangement.strokes.map(reverseClip), 'Reverse')
+    expect(arrangement.strokes.map((item) => item.reversed)).toEqual([false, false])
+    expect(arrangement.strokes.map((item) => item.offsetSec)).toEqual([1.5, 1.5])
+    expect(track(arrangement.score, 7).clips[1]).toMatchObject({
+      offsetSec: 1.5,
+      loopStartSec: 1.5,
+      loopEndSec: 10,
+    })
+    expect(track(arrangement.score, 7).clips[0]).not.toHaveProperty('reversed')
+  })
+
+  it('a reversed stroke laid down before its sound decoded settles once the length arrives', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit(
+      [stroke({ reversed: true, offsetSec: 0, durationSec: 2, sourceDurationSec: null })],
+      'Paint',
+    )
+    arrangement.sourceLoaded(7, 10)
+    const [settled] = arrangement.strokes
+    expect(settled).toMatchObject({ reversed: true, offsetSec: 0, durationSec: 10 })
+    expect(track(arrangement.score, 7).clips[0]).toMatchObject({ reversed: true, offsetSec: 0 })
+    // Nothing is left to work out: the next look changes nothing.
+    expect(arrangementOps(arrangement.score, settledStrokes(arrangement.score))).toEqual([])
   })
 
   it('two quick edits of the same kind stay two undo steps', () => {
