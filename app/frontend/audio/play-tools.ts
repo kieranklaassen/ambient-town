@@ -127,10 +127,13 @@ export class NoteRouter {
       return
     }
     // With the latch on a press toggles its note and the release does nothing.
+    // The key's own pitch comes first: a note latched before the scale moved
+    // away from it is no key's snapped note any more, and this lets it go.
     stack.push(null)
-    if (this.latchedGains.has(sounding)) {
-      this.latchedGains.delete(sounding)
-      this.drop(sounding)
+    const held = this.latchedGains.has(note) ? note : sounding
+    if (this.latchedGains.has(held)) {
+      this.latchedGains.delete(held)
+      this.drop(held)
     } else {
       this.latchedGains.set(sounding, gain)
       this.hold(sounding, gain)

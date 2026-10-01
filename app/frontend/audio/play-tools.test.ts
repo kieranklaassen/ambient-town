@@ -131,6 +131,34 @@ describe('NoteRouter', () => {
     expect(router.latched).toEqual([])
   })
 
+  it('lets go of a note latched before the scale moved away from it, from its own key', () => {
+    const { events, router } = recorder()
+    router.lock = C_MAJOR
+    router.latch = true
+    router.press('keys', 52, null)
+    router.release('keys', 52)
+    // C minor has E flat, not E: the E key now plays 51, and 52 is no key's note.
+    router.lock = { root: 0, scale: 'minor' }
+    expect(router.latched).toEqual([52])
+    router.press('keys', 52, null)
+    router.release('keys', 52)
+    expect(events).toEqual(['on 52 key', 'off 52'])
+    expect(router.latched).toEqual([])
+    // With nothing of its own to let go, the same key latches the note it plays.
+    router.press('keys', 52, null)
+    router.release('keys', 52)
+    expect(events).toEqual(['on 52 key', 'off 52', 'on 51 key'])
+    expect(router.latched).toEqual([51])
+    // Its own pitch still comes first when both are held.
+    router.lock = null
+    router.press('midi', 52, 0.5)
+    router.lock = { root: 0, scale: 'minor' }
+    router.press('keys', 52, null)
+    expect(router.latched).toEqual([51])
+    router.press('keys', 52, null)
+    expect(router.latched).toEqual([])
+  })
+
   it('keeps a latched note sounding while a key held from before is let go', () => {
     const { events, router } = recorder()
     router.press('keys', 60, null)

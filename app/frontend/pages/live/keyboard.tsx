@@ -136,8 +136,10 @@ export default function Keyboard({
       {KEYS.map(({ note, key, black }) => {
         const sounding = applyKeyboardOctave(note, octaveOffset)
         const plays = snapToScale(sounding, lock)
-        // One lit key per latched note: the note's own key, not every key the lock moves onto it.
-        const lit = plays === sounding && latched.includes(sounding)
+        // One lit key per latched note: the note's own key, not every key the
+        // lock moves onto it. That key lets go of it even if the scale has
+        // since moved away.
+        const lit = latched.includes(sounding)
         const sourceId = `pointer:${key}`
         return (
           <button

@@ -343,10 +343,10 @@ export default function Live({ samples }: LiveProps) {
     setInstrumentLoadingId(id)
     setInstrumentError(null)
     try {
-      await engine.setInstrument(id)
-      // The keys' holds belong to the instrument that just left the track;
-      // what the latch holds starts again on the new one.
-      noteRouter.handOver()
+      // After a swap the keys' holds belong to the instrument that just left
+      // the track, and what the latch holds starts again on the new one.
+      // Picking the instrument already playing changes nothing.
+      if (await engine.setInstrument(id)) noteRouter.handOver()
     } catch (error) {
       setInstrumentError(error instanceof Error ? error.message : String(error))
     } finally {

@@ -350,6 +350,27 @@ describe('Playing tools on the keyboard', () => {
     expect(key('g').hasAttribute('data-latched')).toBe(false)
   })
 
+  it('keeps a latched note on its own key when the scale moves away, so it can be let go', () => {
+    const notes: string[] = []
+    render(<Strip enabled notes={notes} />)
+    fireEvent.click(screen.getByTestId('scale-toggle'))
+    fireEvent.click(screen.getByTestId('latch-toggle'))
+    tap('d')
+    expect(notes).toEqual(['on 52'])
+    // C minor: the E key now plays E flat, but it still holds the E.
+    fireEvent.change(screen.getByTestId('scale-name'), { target: { value: 'minor' } })
+    expect(key('d').hasAttribute('data-latched')).toBe(true)
+    expect(key('d').className).toContain('opacity-60')
+    expect(key('e').hasAttribute('data-latched')).toBe(false)
+    tap('d')
+    expect(notes).toEqual(['on 52', 'off 52'])
+    expect(key('d').hasAttribute('data-latched')).toBe(false)
+    tap('d')
+    expect(notes).toEqual(['on 52', 'off 52', 'on 51'])
+    expect(key('e').hasAttribute('data-latched')).toBe(true)
+    expect(key('d').hasAttribute('data-latched')).toBe(false)
+  })
+
   it('keeps the tools on screen whichever channel is shown', () => {
     render(<Strip />)
     for (const { id } of DEVICE_CHANNELS) {
