@@ -209,4 +209,45 @@ describe('NoteRouter', () => {
     router.latch = false
     expect(events).toEqual(['on 48 key', 'on 55 0.6', 'off 48', 'off 55'])
   })
+
+  it('plays the app\'s own notes past the lock and the latch, sharing voices with the keys', () => {
+    const { events, router } = recorder()
+    router.lock = C_MAJOR
+    router.latch = true
+    router.start(49, 0.3)
+    router.start(49, 0.9)
+    expect(events).toEqual(['on 49 0.3'])
+    expect(router.latched).toEqual([])
+    router.stop(49)
+    router.stop(49)
+    expect(events).toEqual(['on 49 0.3', 'off 49'])
+    // A latched note and a chord note on one pitch: either may go first.
+    router.press('keys', 48, null)
+    router.start(48, 0.3)
+    router.press('keys', 48, null)
+    expect(events).toEqual(['on 49 0.3', 'off 49', 'on 48 key'])
+    router.stop(48)
+    expect(events).toEqual(['on 49 0.3', 'off 49', 'on 48 key', 'off 48'])
+    // Ending a note the app never started leaves a key's note alone.
+    router.latch = false
+    router.press('keys', 52, null)
+    router.stop(52)
+    expect(events).toHaveLength(5)
+  })
+
+  it('hands the app\'s own notes to a new instrument, once each', () => {
+    const { events, router } = recorder()
+    router.latch = true
+    router.press('keys', 48, null)
+    router.start(48, 0.3)
+    router.start(55, 0.4)
+    events.length = 0
+    router.handOver()
+    expect(events).toEqual(['on 48 key', 'on 55 0.4'])
+    router.stop(55)
+    router.stop(48)
+    expect(events).toEqual(['on 48 key', 'on 55 0.4', 'off 55'])
+    router.latch = false
+    expect(events).toEqual(['on 48 key', 'on 55 0.4', 'off 55', 'off 48'])
+  })
 })

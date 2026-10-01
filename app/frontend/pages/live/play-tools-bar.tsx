@@ -6,14 +6,17 @@ export interface PlayTools {
   onLatchChange: (on: boolean) => void
   scaleOn: boolean
   onScaleOnChange: (on: boolean) => void
-  /** Kept while the lock is off, so turning it back on returns to the same key. */
+  /** Kept while the lock is off: the generated chords are in this key either way. */
   scale: ScaleLock
   onScaleChange: (scale: ScaleLock) => void
   /** The notes the latch is holding. */
   latched: readonly number[]
 }
 
-/** One bar above the keys: the latch, and the scale the keys and MIDI are locked to. */
+/**
+ * One bar above the keys: the latch, and the key and scale. The Scale button
+ * locks the keys and MIDI to it; the generated chords are always in it.
+ */
 export default function PlayToolsBar({
   latch,
   onLatchChange,
@@ -49,10 +52,10 @@ export default function PlayToolsBar({
       </button>
       <select
         aria-label="Key"
-        title="Key of the scale lock"
+        title="Key of the scale lock and of the chords"
         value={scale.root}
         onChange={(event) => onScaleChange({ ...scale, root: Number(event.target.value) })}
-        className={`al-field w-10 shrink-0 border-r border-al-border ${scaleOn ? '' : 'text-al-dim'}`}
+        className="al-field w-10 shrink-0 border-r border-al-border"
         data-testid="scale-root"
       >
         {NOTE_NAMES.map((name, root) => (
@@ -63,10 +66,10 @@ export default function PlayToolsBar({
       </select>
       <select
         aria-label="Scale"
-        title="Scale of the scale lock"
+        title="Scale of the scale lock and of the chords"
         value={scale.scale}
         onChange={(event) => onScaleChange({ ...scale, scale: event.target.value as ScaleId })}
-        className={`al-field min-w-0 flex-1 ${scaleOn ? '' : 'text-al-dim'}`}
+        className="al-field min-w-0 flex-1"
         data-testid="scale-name"
       >
         {SCALES.map(({ id, label }) => (

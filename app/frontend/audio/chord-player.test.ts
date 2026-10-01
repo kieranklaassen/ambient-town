@@ -1,0 +1,222 @@
+import { Transport } from '@kieranklaassen/live-mix'
+import { describe, expect, it } from 'vitest'
+
+import { ChordPlayer, timelineSeconds } from './chord-player'
+import { DEFAULT_CHORDS, chordParameters, type ChordSetup } from './chords'
+import { voiceChords } from './lilt/music'
+
+const C_MAJOR = { root: 0, scale: 'major' } as const
+
+// Two seconds a chord, no strum or velocity variation: easy to read off.
+function parameters(setup: Partial<ChordSetup> = {}) {
+  return { ...chordParameters({ ...DEFAULT_CHORDS, length: 0, ...setup }, C_MAJOR), strum: 0, humanize: 0, gate: 50 }
+}
+
+function rig(p = parameters()) {
+  const state = { clock: 100, timeline: null as number | null, ticking: 0 }
+  const events: string[] = []
+  const steps: number[] = []
+  let callback: (() => void) | null = null
+  const player = new ChordPlayer(p, {
+    now: () => state.clock,
+    timeline: () => state.timeline,
+    noteOn: (note, velocity) => events.push(`on ${note} ${velocity}`),
+    noteOff: (note) => events.push(`off ${note}`),
+    onStep: (step) => steps.push(step),
+    timer: {
+      set: (fn) => {
+        callback = fn
+        state.ticking += 1
+        return 'timer'
+      },
+      clear: (handle) => {
+        expect(handle).toBe('timer')
+        callback = null
+        state.ticking -= 1
+      },
+    },
+  })
+  /** Moves the clock (and the timeline, if it runs) on and lets the timer fire. */
+  const advance = (seconds: number, step = 0.005) => {
+    const end = state.clock + seconds
+    while (state.clock < end - 1e-9) {
+      const delta = Math.min(step, end - state.clock)
+      state.clock += delta
+      if (state.timeline !== null) state.timeline += delta
+      callback?.()
+    }
+  }
+  return { state, events, steps, player, advance }
+}
+
+const ons = (chord: number[], velocity = 76) => chord.map((note) => `on ${note} ${velocity}`)
+const offs = (chord: number[]) => chord.map((note) => `off ${note}`)
+
+describe('ChordPlayer', () => {
+  it('starts with the first chord at once and walks the four on the clock', () => {
+    const p = parameters()
+    const chords = voiceChords(p)
+    const { events, steps, player, advance, state } = rig(p)
+    expect(player.playing).toBe(false)
+    player.start()
+    expect(player.playing).toBe(true)
+    expect(events).toEqual(ons(chords[0]))
+    expect(steps).toEqual([0])
+    advance(0.99)
+    expect(events).toEqual(ons(chords[0]))
+    advance(0.02)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0])])
+    advance(7)
+    expect(events).toEqual(chords.flatMap((chord) => [...ons(chord), ...offs(chord)]).concat(ons(chords[0])))
+    expect(steps).toEqual([0, 1, 2, 3, 0])
+    expect(state.ticking).toBe(1)
+  })
+
+  it('stops by ending what sounds, and starts again from the first chord', () => {
+    const p = parameters()
+    const chords = voiceChords(p)
+    const { events, steps, player, advance, state } = rig(p)
+    player.start()
+    player.start()
+    advance(2.5)
+    events.length = 0
+    player.stop()
+    expect(events).toEqual(offs(chords[1]))
+    expect(steps).toEqual([0, 1, -1])
+    expect(state.ticking).toBe(0)
+    player.stop()
+    player.tick()
+    expect(events).toHaveLength(3)
+    advance(3)
+    player.start()
+    expect(events.slice(3)).toEqual(ons(chords[0]))
+    expect(steps).toEqual([0, 1, -1, 0])
+  })
+
+  it('is late by no more than a tick, however coarse the timer', () => {
+    const p = parameters()
+    const chords = voiceChords(p)
+    const { events, player, advance } = rig(p)
+    player.start()
+    // A timer firing every 0.3 s still plays every event, in order.
+    advance(8.1, 0.3)
+    expect(events).toEqual(chords.flatMap((chord) => [...ons(chord), ...offs(chord)]).concat(ons(chords[0])))
+  })
+
+  it('joins the timeline where it is, follows it, and picks a jump up where it lands', () => {
+    const p = parameters({ length: 2 })
+    const chords = voiceChords(p)
+    const { events, steps, player, advance, state } = rig({ ...p, gate: 90 })
+    // 11 s into the first pass: three seconds into the second 8-second chord.
+    state.timeline = 11
+    player.start()
+    expect(events).toEqual(ons(chords[1]))
+    expect(steps).toEqual([1])
+    advance(5.01)
+    expect(events).toEqual([...ons(chords[1]), ...offs(chords[1]), ...ons(chords[2])])
+    // A jump of one whole loop lands in the same place in the chords, and strikes that chord again.
+    events.length = 0
+    state.timeline += 32
+    advance(0.01)
+    expect(events).toEqual([...offs(chords[2]), ...ons(chords[2])])
+    expect(steps).toEqual([1, 2])
+  })
+
+  it('carries on by the clock when the timeline stops, and jumps to it when it starts', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, steps, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    advance(3)
+    // Stop on the timeline: the first chord holds, and the second arrives on time.
+    state.timeline = null
+    advance(4.5)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0])])
+    advance(0.6)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0]), ...ons(chords[1])])
+    // Play from the top: the timeline's first chord, now.
+    events.length = 0
+    state.timeline = 0
+    advance(0.005)
+    expect(events).toEqual([...offs(chords[1]), ...ons(chords[0])])
+    expect(steps).toEqual([0, 1, 0])
+  })
+
+  it('plays a change of chords: at once on a held chord, on the next hit of a pulse', () => {
+    const held = { ...parameters({ length: 2 }), gate: 90 }
+    const { events, player, advance } = rig(held)
+    player.start()
+    advance(1)
+    events.length = 0
+    const next = { ...held, degree1: 3 }
+    player.parameters = next
+    advance(0.005)
+    expect(events).toEqual([...offs(voiceChords(held)[0]), ...ons(voiceChords(next)[0])])
+
+    const pulsed = parameters({ rhythm: 2 })
+    const pulse = rig(pulsed)
+    pulse.player.start()
+    pulse.advance(0.3)
+    pulse.events.length = 0
+    const changed = { ...pulsed, degree1: 3 }
+    pulse.player.parameters = changed
+    pulse.advance(0.1)
+    expect(pulse.events).toEqual([])
+    pulse.advance(0.11)
+    expect(pulse.events).toEqual(ons(voiceChords(changed)[0]))
+  })
+
+  it('does not replay what it missed after the page slept', () => {
+    const p = parameters({ rhythm: 3 })
+    const { events, player, advance, state } = rig(p)
+    player.start()
+    advance(0.1)
+    events.length = 0
+    // A minute with no timer: 240 eighth-note hits that must not all fire now.
+    state.clock += 60
+    player.tick()
+    expect(events.length).toBeLessThanOrEqual(6)
+  })
+})
+
+describe('timelineSeconds', () => {
+  it('is null unless the timeline plays, and counts passes from where it last started', () => {
+    let now = 10
+    const transport = new Transport({ now: () => now, loop: { enabled: true, lengthSec: 32 } })
+    expect(timelineSeconds(transport, now)).toBeNull()
+    transport.start()
+    expect(timelineSeconds(transport, now)).toBe(0)
+    expect(timelineSeconds(transport, 13.5)).toBe(3.5)
+    // Round the loop: the second pass carries on at 32.
+    expect(timelineSeconds(transport, 10 + 35)).toBe(35)
+    expect(timelineSeconds(transport, 10 + 70)).toBe(70)
+    now = 45
+    transport.pause()
+    expect(timelineSeconds(transport, now)).toBeNull()
+    // Starting again, moving and stopping each begin the count anew: no pass is carried along.
+    now = 60
+    transport.start()
+    expect(timelineSeconds(transport, 61)).toBe(4)
+    now = 61
+    transport.seek(20)
+    expect(timelineSeconds(transport, 63)).toBe(22)
+    expect(timelineSeconds(transport, 63 + 32)).toBe(54)
+    transport.stop()
+    expect(timelineSeconds(transport, 64)).toBeNull()
+    transport.start()
+    expect(timelineSeconds(transport, now)).toBe(0)
+  })
+
+  it('stops counting where a timeline with its loop off ends', () => {
+    let now = 0
+    const transport = new Transport({ now: () => now, loop: { enabled: false, lengthSec: 32 } })
+    transport.start()
+    expect(timelineSeconds(transport, 31)).toBe(31)
+    expect(timelineSeconds(transport, 33)).toBeNull()
+    const endless = new Transport({ now: () => now, loop: { enabled: true, lengthSec: Infinity } })
+    endless.start()
+    now = 500
+    expect(timelineSeconds(endless, now)).toBe(500)
+  })
+})

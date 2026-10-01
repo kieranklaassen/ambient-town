@@ -6,6 +6,7 @@ import { DeviceChainView, DeviceFrame } from '@kieranklaassen/live-mix/react'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import ChordsPanel, { type ChordTools } from './chords-panel'
 import InstrumentRack, { STRIP_KNOB_SIZE } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputState } from './live-input-controls'
@@ -57,6 +58,8 @@ interface DeviceStripProps {
   onMidiNoteOff: (noteId: number) => void
   /** Latch and scale lock, between the keys and MIDI and the instrument. */
   play: PlayTools
+  /** Generated chords, a note source in front of the instrument. */
+  chords: ChordTools
   /** Where MIDI control events land; the map panel edits its table. */
   surface: ControlSurface
   liveInput: LiveInputPanelProps
@@ -127,6 +130,7 @@ export default function DeviceStrip({
   onNoteOff,
   onMidiNoteOff,
   play,
+  chords,
   surface,
   liveInput,
   instrumentId,
@@ -183,13 +187,16 @@ export default function DeviceStrip({
           data-channel={channel}
         >
           {channel === 'instrument' && (
-            <InstrumentRack
-              live={live}
-              instrumentId={instrumentId}
-              loadingId={instrumentLoadingId}
-              error={instrumentError}
-              onInstrumentChange={onInstrumentChange}
-            />
+            <>
+              <ChordsPanel enabled={enabled} {...chords} />
+              <InstrumentRack
+                live={live}
+                instrumentId={instrumentId}
+                loadingId={instrumentLoadingId}
+                error={instrumentError}
+                onInstrumentChange={onInstrumentChange}
+              />
+            </>
           )}
           {channel === 'sound' &&
             (live && sound ? (

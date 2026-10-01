@@ -1,7 +1,9 @@
 // Playing tools between the inputs (computer keys, on-screen keys, MIDI) and
 // the instrument: a scale lock that snaps every note to a key and scale, and
 // a latch that holds notes until they are pressed again. Pure: no React, no
-// AudioContext. The page owns one NoteRouter and hands it the engine as sink.
+// AudioContext. The page owns one NoteRouter and hands it the engine as sink;
+// the chord player's notes go through it too, so everything that sounds on the
+// instrument is counted in one place.
 
 import { midiToFrequency } from './midi'
 
@@ -79,6 +81,8 @@ export class NoteRouter {
   private readonly holders = new Map<number, number>()
   /** Latched notes and the gain each was played with. */
   private readonly latchedGains = new Map<number, number | null>()
+  /** Notes the app itself is playing (the chord player), and the gain of each. */
+  private readonly started = new Map<number, number | null>()
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly sink: NoteSink) {}
@@ -159,18 +163,31 @@ export class NoteRouter {
   }
 
   /**
+   * A note the app plays itself, as written: past the scale lock and the
+   * latch, but sharing its voice with a key or a latch holding the same pitch.
+   */
+  start(note: number, gain: number | null): void {
+    if (this.started.has(note)) return
+    this.started.set(note, gain)
+    this.hold(note, gain)
+  }
+
+  /** Ends a note `start` began. */
+  stop(note: number): void {
+    if (this.started.delete(note)) this.drop(note)
+  }
+
+  /**
    * The instrument under the keys was swapped and the old one let go of its
    * notes. Keys still down are forgotten (their release has nothing to end);
-   * latched notes start again on the new instrument, so a drone can be held
-   * while trying sounds.
+   * latched notes and the app's own start again on the new instrument, so a
+   * drone or a chord can be held while trying sounds.
    */
   handOver(): void {
     this.presses.clear()
     this.holders.clear()
-    for (const [note, gain] of this.latchedGains) {
-      this.holders.set(note, 1)
-      this.sink.noteOn(note, midiToFrequency(note), gain)
-    }
+    for (const [note, gain] of this.latchedGains) this.hold(note, gain)
+    for (const [note, gain] of this.started) this.hold(note, gain)
   }
 
   private hold(note: number, gain: number | null): void {

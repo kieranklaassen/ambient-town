@@ -1,0 +1,210 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  CHORD_FEELS,
+  CHORD_LENGTHS,
+  CHORD_RHYTHMS,
+  DEFAULT_CHORDS,
+  chordColours,
+  chordKeyName,
+  chordNames,
+  chordParameters,
+  generateChords,
+  withFeel,
+  type ChordSetup,
+} from './chords'
+import { modes } from './lilt/modes'
+import { scales, voiceChords } from './lilt/music'
+import { SCALES, inScale, type ScaleLock } from './play-tools'
+
+const C_MAJOR: ScaleLock = { root: 0, scale: 'major' }
+
+/** The generator of Lilt's own tests: repeatable, so a failure can be found again. */
+function seeded(seed = 42): () => number {
+  let state = seed
+  return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296
+}
+
+describe('chordParameters', () => {
+  it('takes the key from the scale bar and the rest of the feel from Lilt', () => {
+    const p = chordParameters(DEFAULT_CHORDS, { root: 2, scale: 'minor' })
+    expect(p).toMatchObject({
+      enabled: 1,
+      root: 2,
+      scale: 0,
+      style: 1,
+      octave: 3,
+      rhythm: 0,
+      bars: 2,
+      degree1: 0,
+      degree2: 2,
+      degree3: 5,
+      degree4: 3,
+      voiceLeading: 1,
+      // Open, as Lilt defines it.
+      width: 80,
+      gate: 94,
+      strum: 32,
+      humanize: 12,
+      velocity: 76,
+    })
+    // The panel's rhythm and length win over the feel's own.
+    const house = chordParameters({ ...withFeel(DEFAULT_CHORDS, 0), rhythm: 3, length: 0 }, C_MAJOR)
+    expect(house).toMatchObject({ style: 0, rhythm: 3, bars: 0, gate: 62, velocity: 100 })
+  })
+
+  it('puts the colour on all four chords, also in the feel that ignores the shared one', () => {
+    const part = chordParameters({ ...withFeel(DEFAULT_CHORDS, 2), colour: 3 }, C_MAJOR)
+    expect(voiceChords(part).map((chord) => chord.length)).toEqual([5, 5, 5, 5])
+    const ninths = chordParameters({ ...DEFAULT_CHORDS, colour: 3 }, C_MAJOR)
+    expect(voiceChords(ninths).map((chord) => chord.length)).toEqual([5, 5, 5, 5])
+    expect(voiceChords(chordParameters(DEFAULT_CHORDS, C_MAJOR)).map((chord) => chord.length)).toEqual(
+      [3, 3, 3, 3],
+    )
+  })
+
+  it('lasts 2, 4, 8 or 16 seconds a chord, the third filling the 32-second loop', () => {
+    expect(CHORD_LENGTHS.map(({ seconds }) => seconds)).toEqual([2, 4, 8, 16])
+    expect(CHORD_LENGTHS[DEFAULT_CHORDS.length].seconds * 4).toBe(32)
+    expect(CHORD_RHYTHMS.map(({ value }) => value)).toEqual([0, 1, 2, 3, 4])
+    expect(CHORD_FEELS.map(({ id, label }) => [id, label])).toEqual([
+      [0, 'House'],
+      [1, 'Open'],
+      [2, 'Arvo Pärt'],
+    ])
+  })
+})
+
+describe('chord scales', () => {
+  it("leaves Lilt's three rows where they are and appends the rest", () => {
+    expect(scales.slice(0, 3)).toEqual([
+      [0, 2, 3, 5, 7, 8, 10],
+      [0, 2, 4, 5, 7, 9, 11],
+      [0, 2, 3, 5, 7, 9, 10],
+    ])
+    expect(scales).toHaveLength(6)
+    for (const row of scales) expect(row).toHaveLength(7)
+  })
+
+  it('builds chords from a scale every locked key belongs to', () => {
+    for (const { id, steps } of SCALES) {
+      const row = scales[chordParameters(DEFAULT_CHORDS, { root: 0, scale: id }).scale]
+      const outside = steps.filter((step) => !row.includes(step))
+      // Whole tone is no mode's subset; Lydian shares four of its six notes.
+      expect(outside).toEqual(id === 'whole-tone' ? [8, 10] : [])
+    }
+    expect(chordKeyName({ root: 2, scale: 'minor-pentatonic' })).toBe('D minor')
+    expect(chordKeyName({ root: 10, scale: 'lydian' })).toBe('B♭ Lydian')
+    expect(chordKeyName({ root: 4, scale: 'in-sen' })).toBe('E Phrygian')
+  })
+})
+
+describe('generateChords', () => {
+  it('composes four playable chords in every scale and feel, changing each one', () => {
+    const random = seeded()
+    for (const { id: scale } of SCALES) {
+      for (const feel of modes) {
+        const lock: ScaleLock = { root: 7, scale }
+        let setup: ChordSetup = withFeel(DEFAULT_CHORDS, feel.id)
+        const seen = new Set<string>()
+        for (let trial = 0; trial < 15; trial += 1) {
+          const next = generateChords(setup, lock, null, random)
+          expect(next).toHaveLength(4)
+          next.forEach((degree, i) => {
+            expect(Number.isInteger(degree) && degree >= 0 && degree <= 6).toBe(true)
+            expect(degree).not.toBe(setup.degrees[i])
+            expect(degree).not.toBe(next[(i + 1) % 4])
+          })
+          const p = chordParameters({ ...setup, degrees: next }, lock)
+          for (const chord of voiceChords(p)) {
+            expect(chord.length).toBe(3)
+            chord.forEach((note, i) => {
+              expect(note).toBeGreaterThanOrEqual(0)
+              expect(note).toBeLessThanOrEqual(127)
+              if (i > 0) expect(note).toBeGreaterThan(chord[i - 1])
+              // Every note of every chord is in the scale the chords are built from.
+              expect(scales[p.scale]).toContain((((note - lock.root) % 12) + 12) % 12)
+            })
+          }
+          seen.add(next.join(','))
+          setup = { ...setup, degrees: next }
+        }
+        expect(seen.size).toBeGreaterThan(5)
+      }
+    }
+  })
+
+  it('keeps locked keys in tune with the chords: chord notes of a seven-note lock are scale notes', () => {
+    const random = seeded(7)
+    for (const scale of ['major', 'minor', 'dorian', 'lydian', 'mixolydian'] as const) {
+      const lock: ScaleLock = { root: 3, scale }
+      const degrees = generateChords(DEFAULT_CHORDS, lock, null, random)
+      for (const chord of voiceChords(chordParameters({ ...DEFAULT_CHORDS, degrees }, lock))) {
+        for (const note of chord) expect(inScale(note, lock)).toBe(true)
+      }
+    }
+  })
+
+  it('replaces one chord and leaves the other three', () => {
+    const random = seeded(3)
+    for (let index = 0; index < 4; index += 1) {
+      for (let trial = 0; trial < 50; trial += 1) {
+        const next = generateChords(DEFAULT_CHORDS, C_MAJOR, index, random)
+        next.forEach((degree, i) => {
+          if (i === index) expect(degree).not.toBe(DEFAULT_CHORDS.degrees[i])
+          else expect(degree).toBe(DEFAULT_CHORDS.degrees[i])
+        })
+        expect(next[index]).not.toBe(next[(index + 1) % 4])
+        expect(next[index]).not.toBe(next[(index + 3) % 4])
+      }
+    }
+  })
+
+  it('stays away from the diminished chord outside the Pärt feel', () => {
+    const random = seeded(11)
+    // The degree whose triad is diminished, per scale row.
+    const diminished = [1, 6, 5, 3, 2, 4]
+    for (const { id: scale } of SCALES) {
+      const lock: ScaleLock = { root: 0, scale }
+      const row = chordParameters(DEFAULT_CHORDS, lock).scale
+      let setup = DEFAULT_CHORDS
+      for (let trial = 0; trial < 60; trial += 1) {
+        const degrees = generateChords(setup, lock, null, random)
+        expect(degrees).not.toContain(diminished[row])
+        setup = { ...setup, degrees }
+      }
+    }
+  })
+})
+
+describe('chordNames', () => {
+  it('names the default loop in C major, with the notes that sound', () => {
+    const names = chordNames(DEFAULT_CHORDS, C_MAJOR)
+    expect(names.map(({ label }) => label)).toEqual(['C', 'Em', 'Am', 'F'])
+    for (const { detail } of names) expect(detail).toMatch(/^\S+: (\S+ ){2}\S+$/)
+  })
+
+  it('colours the names, and names the Pärt feel by its two notes', () => {
+    expect(chordNames({ ...DEFAULT_CHORDS, colour: 2 }, C_MAJOR).map(({ label }) => label)).toEqual([
+      'Cmaj7',
+      'Em7',
+      'Am7',
+      'Fmaj7',
+    ])
+    const part = chordNames({ ...withFeel(DEFAULT_CHORDS, 2), degrees: [0, 1, 2, 3] }, { root: 2, scale: 'minor' })
+    expect(part.map(({ label }) => label)).toEqual(['D · A', 'E · D', 'F · D', 'G · F'])
+  })
+})
+
+describe('withFeel', () => {
+  it("brings the feel's rhythm and keeps a colour the feel has", () => {
+    expect(withFeel(DEFAULT_CHORDS, 0)).toMatchObject({ feel: 0, rhythm: 4, colour: 0 })
+    expect(withFeel({ ...DEFAULT_CHORDS, colour: 2 }, 2)).toMatchObject({ feel: 2, rhythm: 0, colour: 2 })
+    // Add 9 is not one of the Pärt feel's three.
+    expect(withFeel({ ...DEFAULT_CHORDS, colour: 1 }, 2).colour).toBe(0)
+    expect(chordColours(2).map(({ label }) => label)).toEqual(['Spare', 'Full', 'Bells'])
+    expect(chordColours(1)).toHaveLength(6)
+    // An id Lilt does not know falls back to Open.
+    expect(chordParameters({ ...DEFAULT_CHORDS, feel: 9 }, C_MAJOR).style).toBe(1)
+  })
+})

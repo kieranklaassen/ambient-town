@@ -4,6 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import type { StorageLike } from '@kieranklaassen/live-mix'
 import { LiveMixProvider, Meter, type MeterSnapshot } from '@kieranklaassen/live-mix/react'
 
+import { ChordPlayer, timelineSeconds } from '@/audio/chord-player'
+import {
+  DEFAULT_CHORDS,
+  chordGain,
+  chordParameters,
+  generateChords,
+  type ChordSetup,
+} from '@/audio/chords'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import {
@@ -186,6 +194,31 @@ export default function Live({ samples }: LiveProps) {
   useEffect(() => {
     noteRouter.latch = latch
   }, [noteRouter, latch])
+  // Generated chords play the same instrument through the same router, in the
+  // scale bar's key, and in time with the timeline while it runs.
+  const [chords, setChords] = useState<ChordSetup>(DEFAULT_CHORDS)
+  const [chordsPlaying, setChordsPlaying] = useState(false)
+  const [chordStep, setChordStep] = useState(-1)
+  const [chordPlayer] = useState(
+    () =>
+      new ChordPlayer(chordParameters(DEFAULT_CHORDS, DEFAULT_SCALE_LOCK), {
+        now: () => engineRef.current?.context.currentTime ?? 0,
+        timeline: (clock) => {
+          const engine = engineRef.current
+          return engine ? timelineSeconds(engine.engine.transport, clock) : null
+        },
+        noteOn: (note, velocity) => {
+          const engine = engineRef.current
+          if (engine) noteRouter.start(note, chordGain(velocity, engine.keyGain))
+        },
+        noteOff: (note) => noteRouter.stop(note),
+        onStep: setChordStep,
+      }),
+  )
+  useEffect(() => {
+    chordPlayer.parameters = chordParameters(chords, scale)
+  }, [chordPlayer, chords, scale])
+  useEffect(() => () => chordPlayer.stop(), [chordPlayer])
 
   const {
     shellRef,
@@ -375,6 +408,13 @@ export default function Live({ samples }: LiveProps) {
     (noteId: number) => noteRouter.release('midi', noteId),
     [noteRouter],
   )
+
+  function changeChordsPlaying(playing: boolean) {
+    if (playing && !engineRef.current) return
+    if (playing) chordPlayer.start()
+    else chordPlayer.stop()
+    setChordsPlaying(playing)
+  }
 
   /** The one path every on-screen control takes — knobs, faders — into state and, through the surface, the engine. */
   const changeControl = useCallback(
@@ -905,6 +945,16 @@ export default function Live({ samples }: LiveProps) {
             scale,
             onScaleChange: setScale,
             latched,
+          }}
+          chords={{
+            setup: chords,
+            onSetupChange: setChords,
+            playing: chordsPlaying,
+            onPlayingChange: changeChordsPlaying,
+            onGenerate: (replace) =>
+              setChords({ ...chords, degrees: generateChords(chords, scale, replace) }),
+            step: chordStep,
+            scale,
           }}
           surface={surface}
           liveInput={{
