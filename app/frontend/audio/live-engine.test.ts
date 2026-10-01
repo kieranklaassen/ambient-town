@@ -325,7 +325,7 @@ describe('LiveEngine instruments', () => {
     vi.advanceTimersByTime(SINE_TAIL_MS)
     expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(true)
 
-    await live.setInstrument('bells')
+    await expect(live.setInstrument('bells')).resolves.toBe(true)
     expect(live.synth.strip.sourceNodes).toEqual([bells[0].node])
     // The pad keeps ringing until its tail has gone.
     vi.advanceTimersByTime(INSTRUMENT_TAIL_MS - 1)
@@ -333,7 +333,8 @@ describe('LiveEngine instruments', () => {
     vi.advanceTimersByTime(1)
     expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
 
-    await live.setInstrument('bells')
+    // Picking the instrument already playing swaps nothing, and says so.
+    await expect(live.setInstrument('bells')).resolves.toBe(false)
     expect(bells).toHaveLength(1)
 
     await live.setInstrument(BUILT_IN_INSTRUMENT)
@@ -382,7 +383,11 @@ describe('LiveEngine instruments', () => {
     const log: string[] = []
     const pads = registerInstrument(live, ctx, 'pad', log)
     const bells = registerInstrument(live, ctx, 'bells', log)
-    await Promise.all([live.setInstrument('pad'), live.setInstrument('bells')])
+    // Only the pick that ends up on the track reports a swap.
+    expect(await Promise.all([live.setInstrument('pad'), live.setInstrument('bells')])).toEqual([
+      false,
+      true,
+    ])
     expect(live.instrumentId).toBe('bells')
     expect(live.synth.device === bells[0].device).toBe(true)
     expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)

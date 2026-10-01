@@ -11,6 +11,7 @@ import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputState } from './live-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapPanel from './midi-map-panel'
+import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 
 export interface LiveInputPanelProps {
@@ -53,6 +54,9 @@ interface DeviceStripProps {
   onNoteOn: (noteId: number, frequency: number) => void
   onMidiNoteOn: (noteId: number, frequency: number, gain: number) => void
   onNoteOff: (noteId: number) => void
+  onMidiNoteOff: (noteId: number) => void
+  /** Latch and scale lock, between the keys and MIDI and the instrument. */
+  play: PlayTools
   /** Where MIDI control events land; the map panel edits its table. */
   surface: ControlSurface
   liveInput: LiveInputPanelProps
@@ -121,6 +125,8 @@ export default function DeviceStrip({
   onNoteOn,
   onMidiNoteOn,
   onNoteOff,
+  onMidiNoteOff,
+  play,
   surface,
   liveInput,
   instrumentId,
@@ -234,7 +240,15 @@ export default function DeviceStrip({
         </div>
         <div className="w-[280px] shrink-0 overflow-x-auto border-l border-al-border [&>*]:h-full">
           <DeviceFrame title="Keyboard" data-testid="device-keyboard">
-            <Keyboard enabled={enabled} onNoteOn={onNoteOn} onNoteOff={onNoteOff} compact />
+            <PlayToolsBar {...play} />
+            <Keyboard
+              enabled={enabled}
+              onNoteOn={onNoteOn}
+              onNoteOff={onNoteOff}
+              compact
+              lock={play.scaleOn ? play.scale : null}
+              latched={play.latched}
+            />
           </DeviceFrame>
         </div>
         <div className="w-60 shrink-0 [&>*]:h-full">
@@ -243,7 +257,7 @@ export default function DeviceStrip({
               enabled={enabled}
               surface={surface}
               onNoteOn={onMidiNoteOn}
-              onNoteOff={onNoteOff}
+              onNoteOff={onMidiNoteOff}
             >
               <MidiMapPanel enabled={enabled} surface={surface} />
             </MidiControls>

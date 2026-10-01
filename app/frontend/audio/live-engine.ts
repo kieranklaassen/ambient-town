@@ -234,16 +234,18 @@ export class LiveEngine {
    * Put another instrument on the synth track; its level, pan and effects
    * stay. The sine core is never disposed: off the track it feeds the master
    * directly so sample audition, which runs through it, keeps sounding.
+   * Resolves true when this call swapped the instrument, false when it was
+   * the one already playing or a later pick took over.
    */
-  async setInstrument(id: string): Promise<void> {
+  async setInstrument(id: string): Promise<boolean> {
     const pick = ++this.instrumentPick
-    if (id === this.instrumentIdValue) return
+    if (id === this.instrumentIdValue) return false
     const builtIn = id === BUILT_IN_INSTRUMENT
     const next = builtIn ? this.instrument : await this.engine.devices.create(id, this.context)
     // A later pick was made while this one loaded: that one decides.
     if (pick !== this.instrumentPick) {
       if (!builtIn) next.dispose()
-      return
+      return false
     }
     if (!isNoteDevice(next)) {
       next.dispose()
@@ -253,6 +255,7 @@ export class LiveEngine {
     this.retire(this.synth.setDevice(next))
     this.instrumentIdValue = id
     this.feedInstrument()
+    return true
   }
 
   /**

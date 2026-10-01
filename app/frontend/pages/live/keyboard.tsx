@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { midiToFrequency } from '@/audio/midi'
+import { snapToScale, type ScaleLock } from '@/audio/play-tools'
 
 import {
   applyKeyboardOctave,
@@ -34,20 +35,33 @@ interface KeyboardProps {
   onNoteOn: (noteId: number, frequency: number) => void
   onNoteOff: (noteId: number) => void
   compact?: boolean
+  /** The scale the keys are locked to: a key outside it is dimmed and plays its neighbour. */
+  lock?: ScaleLock | null
+  /** Notes the latch is holding; each one's own key stays lit. */
+  latched?: readonly number[]
 }
 
-function keySizeClass(black: boolean, compact: boolean): string {
+function keySizeClass(black: boolean, compact: boolean, lit: boolean): string {
   if (black) {
-    return compact
-      ? 'h-12 w-6 bg-al-key-black text-al-dim hover:bg-al-chrome active:bg-al-accent active:text-al-chrome'
-      : 'h-20 w-8 bg-al-key-black text-al-dim hover:bg-al-chrome active:bg-al-accent active:text-al-chrome'
+    const size = compact ? 'h-12 w-6' : 'h-20 w-8'
+    return lit
+      ? `${size} bg-al-accent text-al-chrome`
+      : `${size} bg-al-key-black text-al-dim hover:bg-al-chrome active:bg-al-accent active:text-al-chrome`
   }
-  return compact
-    ? 'h-18 w-8 bg-al-key-white text-al-chrome hover:brightness-110 active:bg-al-accent'
-    : 'h-28 w-10 bg-al-key-white text-al-chrome hover:brightness-110 active:bg-al-accent'
+  const size = compact ? 'h-18 w-8' : 'h-28 w-10'
+  return lit
+    ? `${size} bg-al-accent text-al-chrome`
+    : `${size} bg-al-key-white text-al-chrome hover:brightness-110 active:bg-al-accent`
 }
 
-export default function Keyboard({ enabled, onNoteOn, onNoteOff, compact = false }: KeyboardProps) {
+export default function Keyboard({
+  enabled,
+  onNoteOn,
+  onNoteOff,
+  compact = false,
+  lock = null,
+  latched = [],
+}: KeyboardProps) {
   const heldBySource = useRef<Map<string, number>>(new Map())
   const [octaveOffset, setOctaveOffset] = useState(0)
   const octaveOffsetRef = useRef(octaveOffset)
@@ -121,12 +135,20 @@ export default function Keyboard({ enabled, onNoteOn, onNoteOff, compact = false
     <div className="flex items-end gap-px p-1.5" role="group" aria-label="Playing surface">
       {KEYS.map(({ note, key, black }) => {
         const sounding = applyKeyboardOctave(note, octaveOffset)
+        const plays = snapToScale(sounding, lock)
+        // One lit key per latched note: the note's own key, not every key the
+        // lock moves onto it. That key lets go of it even if the scale has
+        // since moved away.
+        const lit = latched.includes(sounding)
         const sourceId = `pointer:${key}`
         return (
           <button
             key={key}
             type="button"
             disabled={!enabled}
+            title={keyboardNoteLabel(plays)}
+            data-note={plays}
+            data-latched={lit ? '' : undefined}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId)
               press(sourceId, sounding)
@@ -134,10 +156,10 @@ export default function Keyboard({ enabled, onNoteOn, onNoteOff, compact = false
             onPointerUp={() => release(sourceId)}
             onPointerCancel={() => release(sourceId)}
             onPointerLeave={() => release(sourceId)}
-            className={`flex flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${keySizeClass(black, compact)}`}
+            className={`flex flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${plays === sounding ? '' : 'opacity-60'} ${keySizeClass(black, compact, lit)}`}
           >
             <span>{key}</span>
-            {!compact && <span className="text-[10px] opacity-60">{keyboardNoteLabel(sounding)}</span>}
+            {!compact && <span className="text-[10px] opacity-60">{keyboardNoteLabel(plays)}</span>}
           </button>
         )
       })}
