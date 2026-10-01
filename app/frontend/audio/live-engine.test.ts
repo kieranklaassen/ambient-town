@@ -1360,6 +1360,11 @@ describe('LiveEngine recording the live input', () => {
     await standingIn(ctx, live, 85, { gainDb: -6, pan: 0.4, spaceDb: -12 })
     const room = ctx.convolvers.at(-1)!
     expect(room.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
+    // The stand-in has ended, but its room has not died away yet: the track stays.
+    ctx.currentTime = 4 + 30 + live.engine.spaceImpulse().duration / 2
+    await edit(live, { type: 'clip.add', track: 'brush-85', clip: clip('soon', 85) })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(room.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
     // Long after: the next change to the graph sweeps it up.
     ctx.currentTime = 4 + 30 + live.engine.spaceImpulse().duration + 5
     await edit(live, { type: 'clip.add', track: 'brush-85', clip: clip('later', 85) })

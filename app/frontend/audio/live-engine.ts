@@ -197,7 +197,7 @@ export function liveInputConstraints(deviceId: string | null = null): MediaStrea
 export const STROKE_LEAD_SEC = 0.25
 /** How long after a stroke's start it can be added without being started this time round. */
 export const STROKE_PASSED_SEC = 0.03
-/** How long past its last sound and its room a stand-in's track is kept. */
+/** How long past its last sound, and the room that rang in, a stand-in's track is kept. */
 const STAND_IN_TRACK_GRACE_SEC = 1
 
 /** What a recording of the live input reports back; the engine supplies the rest of `LoopRecorderOptions`. */
@@ -315,7 +315,7 @@ export class LiveEngine {
   // through the nodes a clip does. One for layers whose take has no track yet,
   // and one in front of each take's track while its stand-in sounds.
   private standInHeads: AudioTrack | null = null
-  private readonly standInTails = new Map<number, { track: AudioTrack; into: AudioNode; until: number }>()
+  private readonly standInTails = new Map<number, { track: AudioTrack; into: AudioNode; endsAt: number }>()
   private standInVoices = 0
   private readonly brushes = new Map<number, BrushTrack>()
   private readonly renderListeners = new Set<() => void>()
@@ -1072,30 +1072,31 @@ export class LiveEngine {
 
   /**
    * Where the rest of a stand-in plays: in front of its take's own track, so
-   * that track's mixer row and effects apply. Kept until `endsAt` and the room
-   * after it have passed.
+   * that track's mixer row and effects apply. Kept until the stand-in has
+   * ended (`endsAt`) and its room has died away.
    */
   private standInTailTrack(sampleId: number, endsAt: number): AudioTrack {
     this.sweepStandInTracks()
     const into = this.brushTrack(sampleId)?.track.strip.input
     if (!into) return this.standInHeadTrack()
-    const until = endsAt + this.engine.spaceImpulse().duration + STAND_IN_TRACK_GRACE_SEC
     const known = this.standInTails.get(sampleId)
     if (known && known.into === into) {
-      known.until = Math.max(known.until, until)
+      known.endsAt = Math.max(known.endsAt, endsAt)
       return known.track
     }
     known?.track.dispose()
     const track = this.standInTrack(`take-stand-in-${sampleId}`, into)
-    this.standInTails.set(sampleId, { track, into, until })
+    this.standInTails.set(sampleId, { track, into, endsAt })
     return track
   }
 
-  /** Takes down the stand-in tracks whose sound, and its room, have gone. */
+  /** Takes down the stand-in tracks whose sound, and the room it rang in, have gone. */
   private sweepStandInTracks(): void {
     const now = this.context.currentTime
-    for (const [sampleId, { track, until }] of this.standInTails) {
-      if (now < until) continue
+    for (const [sampleId, { track, endsAt }] of this.standInTails) {
+      // A track that sent nothing into the room has none to wait for.
+      const roomSec = track.space?.buffer?.duration ?? 0
+      if (now < endsAt + roomSec + STAND_IN_TRACK_GRACE_SEC) continue
       track.dispose()
       this.standInTails.delete(sampleId)
     }
