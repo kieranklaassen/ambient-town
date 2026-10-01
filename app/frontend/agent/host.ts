@@ -31,6 +31,7 @@ import type { SampleItem } from '@/pages/live/sample-library'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { SampleInfo } from '@/pages/live/timeline'
 import type { TransportState } from '@/pages/live/transport'
+import type { StripView } from '@/pages/live/workstation-layout'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { RecordingState } from '@/pages/live/use-live-recording'
@@ -54,8 +55,10 @@ export interface AgentPageState {
    */
   audio: { started: boolean; status: AudioStatus; error: string | null }
   scheme: Scheme
+  /** `deviceRows` is the height of the bottom bar's view that shows; each view keeps its own. */
   panes: { browserCols: number; deviceRows: number }
-  mixerOpen: boolean
+  /** What the bottom bar shows: one channel as a signal chain, or the mixer. */
+  stripView: StripView
   shortcutsOpen: boolean
   browser: BrowserView
   transport: TransportState
@@ -159,7 +162,7 @@ export interface AgentHost {
   startAudio(): Promise<void>
   setScheme(scheme: Scheme): void
   setPanes(panes: { browserCols?: number; deviceRows?: number }): void
-  setMixerOpen(open: boolean): void
+  setStripView(view: StripView): void
   setShortcutsOpen(open: boolean): void
   showBrowser(view: Partial<BrowserView>): void
   saveNow(): void

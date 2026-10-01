@@ -112,7 +112,7 @@ export function describeState(host: AgentHost) {
     view: {
       theme: state.scheme,
       browser: state.browser,
-      mixerOpen: state.mixerOpen,
+      stripView: state.stripView,
       shortcutsOpen: state.shortcutsOpen,
       ...state.panes,
     },
@@ -186,14 +186,14 @@ export const sessionTools: AgentTool[] = [
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
-      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width and the device strip\'s height in 20px cells (what dragging the dividers does), the mixer beside the timeline, and the keyboard-shortcut sheet. Use it to show the person where something you made is, e.g. browserTab "made".',
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, what the bottom bar shows (stripView "chain": one channel drawn as a signal chain; "mix": the mixer, an upright strip for every painted sound, the keys, the mic and the master), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), and the keyboard-shortcut sheet. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
       browserMode: choice('What the browser lists.', ['samples', 'presets', 'chains']),
       browserTab: choice('Which samples the browser lists.', ['factory', 'made', 'library', 'local', 'takes']),
       browserCols: integer('Browser width in cells.', { minimum: 6, maximum: 60 }),
-      deviceRows: integer('Device strip height in cells.', { minimum: 2, maximum: 40 }),
-      mixerOpen: boolean('Show the mixer beside the timeline.'),
+      deviceRows: integer('Height in cells of the view the bottom bar shows (after stripView, when both are given).', { minimum: 2, maximum: 40 }),
+      stripView: choice('What the bottom bar shows.', ['chain', 'mix']),
       shortcutsOpen: boolean('Show the keyboard-shortcut sheet.'),
     }),
     run: async (
@@ -202,7 +202,7 @@ export const sessionTools: AgentTool[] = [
         browserTab?: 'factory' | 'made' | 'library' | 'local' | 'takes'
         browserCols?: number
         deviceRows?: number
-        mixerOpen?: boolean
+        stripView?: 'chain' | 'mix'
         shortcutsOpen?: boolean
       },
       host,
@@ -214,6 +214,8 @@ export const sessionTools: AgentTool[] = [
           ...(args.browserTab !== undefined ? { mode: 'samples', tab: args.browserTab } : {}),
         })
       }
+      // The view first: a height given with it is that view's.
+      if (args.stripView !== undefined) host.setStripView(args.stripView)
       if (args.browserCols !== undefined || args.deviceRows !== undefined) {
         // Only the pane that was named: the other keeps the size the person gave it.
         host.setPanes({
@@ -221,7 +223,6 @@ export const sessionTools: AgentTool[] = [
           ...(args.deviceRows !== undefined ? { deviceRows: args.deviceRows } : {}),
         })
       }
-      if (args.mixerOpen !== undefined) host.setMixerOpen(args.mixerOpen)
       if (args.shortcutsOpen !== undefined) host.setShortcutsOpen(args.shortcutsOpen)
       await host.settle()
       return describeState(host).view

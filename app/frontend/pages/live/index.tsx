@@ -21,6 +21,7 @@ import {
   clampLiveControl,
   createLiveControlSurface,
   defaultLiveControls,
+  STRIP_LEVEL_MAX,
   liveControl,
   liveControlFor,
   liveControlFromUnit,
@@ -48,7 +49,7 @@ import { chordPickDegree, isChordPick, type ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
-import Mixer, { type MixChannel } from './mixer'
+import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import PaintToolbar from './paint-toolbar'
 import PaneSplitter from './pane-splitter'
@@ -218,7 +219,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const brushColoursRef = useRef(brushColours)
   brushColoursRef.current = brushColours
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [mixerOpen, setMixerOpen] = useState(true)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
@@ -277,6 +277,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const {
     shellRef,
     layout,
+    stripView,
+    setStripView,
     setPanes,
     dragging,
     startBrowserDrag,
@@ -284,7 +286,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     startDeviceDrag,
     moveDeviceDrag,
     endDrag,
-  } = useWorkstationPanes()
+  } = useWorkstationPanes(browserStorage())
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
   const selected = useMemo(
@@ -374,8 +376,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     revokeLocalSampleUrls(localSamplesRef.current)
   }, [])
 
-  // The mixer lists the sounds with strokes on the field. Their tracks are
-  // made from the document, so a row shows once the engine has caught up.
+  // The mix has a strip for each sound with strokes on the field. Their tracks
+  // are made from the document, so a strip shows once the engine has caught up.
   const mixChannels: MixChannel[] = useMemo(() => {
     const live = started ? engineRef.current : null
     if (!live) return []
@@ -1089,7 +1091,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     audio: { started, status: audioStatus, error: startError },
     scheme,
     panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows },
-    mixerOpen,
+    stripView,
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -1160,7 +1162,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     startAudio: retryAudio,
     setScheme: changeScheme,
     setPanes,
-    setMixerOpen,
+    setStripView,
     setShortcutsOpen,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
@@ -1179,7 +1181,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setTool,
     select: setSelectedId,
     ensureSound,
-    showChannel: setDeviceChannel,
+    // A channel is shown as a chain: the mix gives way to it.
+    showChannel: (channel) => {
+      setDeviceChannel(channel)
+      setStripView('chain')
+    },
     changeInstrument,
     loadPreset: factory.loadPreset,
     loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }),
@@ -1476,21 +1482,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
-              mixerOpen={mixerOpen}
-              onMixerOpenChange={setMixerOpen}
+              mixShown={stripView === 'mix'}
+              onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
             />
-          }
-          aside={
-            mixerOpen ? (
-              <Mixer
-                channels={mixChannels}
-                activeSampleId={selected?.sampleId ?? brushSample?.id ?? null}
-                onSelect={(sampleId) => {
-                  const sample = library.get(sampleId)
-                  if (sample) pickBrush(sample)
-                }}
-              />
-            ) : null
           }
         />
         <DeviceStrip
@@ -1519,6 +1513,23 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           sound={activeSound}
           channel={deviceChannel}
           onChannelChange={setDeviceChannel}
+          view={stripView}
+          onViewChange={setStripView}
+          mix={{
+            channels: mixChannels,
+            activeSampleId: selected?.sampleId ?? brushSample?.id ?? null,
+            onSelect: (sampleId) => {
+              const sample = library.get(sampleId)
+              if (sample) pickBrush(sample)
+            },
+            keys: {
+              level: controls['synth.level'],
+              pan: controls['synth.pan'],
+              onLevelChange: (value) => changeControl('synth.level', value),
+              onPanChange: (value) => changeControl('synth.pan', value),
+            },
+            maxLevel: STRIP_LEVEL_MAX,
+          }}
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}

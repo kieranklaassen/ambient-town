@@ -54,11 +54,11 @@ describe('runTool', () => {
 
   it('refuses an argument of the wrong type without running the tool', async () => {
     const host = createTestHost()
-    const outcome = await runTool(host, 'set_layout', { mixerOpen: 'yes' }, 'script')
+    const outcome = await runTool(host, 'set_layout', { shortcutsOpen: 'yes' }, 'script')
     expect(outcome.ok).toBe(false)
     if (outcome.ok) return
-    expect(outcome.error).toMatch(/^Those arguments do not fit set_layout: mixerOpen /)
-    expect(host.page.mixerOpen).toBe(true)
+    expect(outcome.error).toMatch(/^Those arguments do not fit set_layout: shortcutsOpen /)
+    expect(host.page.shortcutsOpen).toBe(false)
   })
 
   it('refuses a call that leaves a required argument out', async () => {

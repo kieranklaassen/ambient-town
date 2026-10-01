@@ -153,8 +153,6 @@ interface TimelineProps {
   recording?: readonly RecordingStroke[]
   /** The tool row above the ruler. */
   toolbar?: ReactNode
-  /** The mixer column beside the field. */
-  aside?: ReactNode
   /** Told how many rows the field shows once it is laid out, and when that changes. */
   onFieldRows?: (rows: number) => void
   className?: string
@@ -187,7 +185,6 @@ export default function Timeline({
   onPaintEnd,
   recording = NO_RECORDING,
   toolbar,
-  aside,
   onFieldRows,
   className = '',
   style,
@@ -709,7 +706,6 @@ export default function Timeline({
             />
           </PaintField>
         </div>
-        {aside}
       </div>
     </section>
   )

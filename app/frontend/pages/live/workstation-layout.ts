@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react'
 
+import type { StorageLike } from '@kieranklaassen/live-mix'
+
 /**
  * The shell's cell: one row of the design's 40 × 20 px module. Columns are
  * counted in the same cell, so a pane edge lands on every half column.
@@ -53,6 +55,44 @@ export const HEADER_ROWS = 1
 export const DEFAULT_BROWSER_COLS = 12
 /** A one-row title bar over six rows of controls: two rows of knobs, three cells each. */
 export const DEFAULT_DEVICE_ROWS = 7
+
+/**
+ * What the bottom bar shows: one channel drawn as a signal chain, or every
+ * channel side by side as an upright mixer strip.
+ */
+export const STRIP_VIEWS = ['chain', 'mix'] as const
+export type StripView = (typeof STRIP_VIEWS)[number]
+
+export const DEFAULT_STRIP_VIEW: StripView = 'chain'
+/** Six one-row lines of a mixer strip around a fader six rows long. */
+export const DEFAULT_MIX_ROWS = 12
+/** The bar's height in rows for each view, until its divider is dragged. */
+export const DEFAULT_VIEW_ROWS: Readonly<Record<StripView, number>> = {
+  chain: DEFAULT_DEVICE_ROWS,
+  mix: DEFAULT_MIX_ROWS,
+}
+export const STRIP_VIEW_STORAGE_KEY = 'ambient-live.strip-view'
+
+export function isStripView(value: unknown): value is StripView {
+  return STRIP_VIEWS.some((view) => view === value)
+}
+
+export function readStoredStripView(storage: StorageLike | null): StripView {
+  try {
+    const stored = storage?.getItem(STRIP_VIEW_STORAGE_KEY)
+    return isStripView(stored) ? stored : DEFAULT_STRIP_VIEW
+  } catch {
+    return DEFAULT_STRIP_VIEW
+  }
+}
+
+export function storeStripView(storage: StorageLike | null, view: StripView): void {
+  try {
+    storage?.setItem(STRIP_VIEW_STORAGE_KEY, view)
+  } catch {
+    // Storage full or blocked: the view holds for this visit only.
+  }
+}
 
 export function snapCount(px: number, cellPx: number): number {
   if (cellPx <= 0) return 1

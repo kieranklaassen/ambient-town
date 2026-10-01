@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+//
+// The shell's panes as the page keeps them: the bottom bar shows one of two
+// views, each with a height of its own, and the picked view is remembered in
+// the browser's storage. The hook measures the shell it is given, so the
+// test hands it one of a known size.
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { RefObject } from 'react'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import PaneSplitter from '@/pages/live/pane-splitter'
+import { useWorkstationPanes, type WorkstationPanes } from '@/pages/live/use-workstation-panes'
+import {
+  DEFAULT_DEVICE_ROWS,
+  DEFAULT_MIX_ROWS,
+  STRIP_VIEW_STORAGE_KEY,
+} from '@/pages/live/workstation-layout'
+
+const SHELL = { width: 1440, height: 900 }
+
+beforeAll(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(SHELL.width)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(SHELL.height)
+  // The shell fills the window: its bottom edge is what a drag of the divider measures from.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: SHELL.width,
+    bottom: SHELL.height,
+    width: SHELL.width,
+    height: SHELL.height,
+    toJSON: () => ({}),
+  })
+  // jsdom has no pointer capture; the divider asks for it.
+  HTMLElement.prototype.setPointerCapture = () => {}
+  HTMLElement.prototype.releasePointerCapture = () => {}
+  HTMLElement.prototype.hasPointerCapture = () => false
+})
+
+afterAll(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+afterEach(cleanup)
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const items = new Map(Object.entries(initial))
+  return {
+    items,
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
+  }
+}
+
+/** A shell with the hook on it, and the divider of the bottom bar as the page wires it. */
+function mount(storage: ReturnType<typeof memoryStorage> | null = null) {
+  const seen: { panes: WorkstationPanes | null } = { panes: null }
+  function Shell() {
+    const panes = useWorkstationPanes(storage)
+    seen.panes = panes
+    return (
+      <main ref={panes.shellRef as RefObject<HTMLElement>}>
+        <PaneSplitter
+          orientation="horizontal"
+          label="Resize devices"
+          testId="pane-splitter-devices"
+          onPointerDown={panes.startDeviceDrag}
+          onPointerMove={panes.moveDeviceDrag}
+          onPointerUp={panes.endDrag}
+        />
+      </main>
+    )
+  }
+  render(<Shell />)
+  return {
+    get panes() {
+      return seen.panes!
+    },
+    get rows() {
+      return seen.panes!.layout.deviceRows
+    },
+    /** Drags the bar's divider until the bar is this many rows tall. */
+    dragTo(rows: number) {
+      const divider = screen.getByTestId('pane-splitter-devices')
+      const at = { pointerId: 1, clientY: SHELL.height - rows * 20 }
+      fireEvent.pointerDown(divider, { pointerId: 1, clientY: 0 })
+      fireEvent.pointerMove(divider, at)
+      fireEvent.pointerUp(divider, at)
+    },
+  }
+}
+
+describe('the bottom bar’s view and its height', () => {
+  it('starts on the chain at the chain’s height', () => {
+    const shell = mount()
+    expect(shell.panes.stripView).toBe('chain')
+    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+  })
+
+  it('gives the mix its own, taller height, and the chain keeps the one it had', () => {
+    const shell = mount()
+    act(() => shell.panes.setStripView('mix'))
+    expect(shell.panes.stripView).toBe('mix')
+    expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
+    act(() => shell.panes.setStripView('chain'))
+    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+  })
+
+  it('remembers what each view was dragged to', () => {
+    const shell = mount()
+    shell.dragTo(9)
+    expect(shell.rows).toBe(9)
+    act(() => shell.panes.setStripView('mix'))
+    expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
+    shell.dragTo(16)
+    expect(shell.rows).toBe(16)
+    act(() => shell.panes.setStripView('chain'))
+    expect(shell.rows).toBe(9)
+    act(() => shell.panes.setStripView('mix'))
+    expect(shell.rows).toBe(16)
+  })
+
+  it('sets the height of the view that shows when asked in rows, as an agent does', () => {
+    const shell = mount()
+    act(() => {
+      shell.panes.setStripView('mix')
+      shell.panes.setPanes({ deviceRows: 14 })
+    })
+    expect(shell.rows).toBe(14)
+    act(() => shell.panes.setStripView('chain'))
+    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+    act(() => shell.panes.setPanes({ deviceRows: 5, browserCols: 20 }))
+    expect(shell.rows).toBe(5)
+    expect(shell.panes.layout.browserCols).toBe(20)
+    act(() => shell.panes.setStripView('mix'))
+    expect(shell.rows).toBe(14)
+  })
+
+  it('keeps a view’s height within what the window leaves the timeline', () => {
+    const shell = mount()
+    act(() => shell.panes.setStripView('mix'))
+    act(() => shell.panes.setPanes({ deviceRows: 400 }))
+    // 45 rows of window, less the header and the least the timeline keeps.
+    expect(shell.rows).toBe(38)
+  })
+
+  it('keeps the picked view in storage and comes back to it', () => {
+    const storage = memoryStorage()
+    const first = mount(storage)
+    expect(storage.items.has(STRIP_VIEW_STORAGE_KEY)).toBe(false)
+    act(() => first.panes.setStripView('mix'))
+    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
+    cleanup()
+
+    const next = mount(storage)
+    expect(next.panes.stripView).toBe('mix')
+    expect(next.rows).toBe(DEFAULT_MIX_ROWS)
+    act(() => next.panes.setStripView('chain'))
+    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('chain')
+  })
+})

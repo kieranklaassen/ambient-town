@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 
 import type { ControlSurface } from '@kieranklaassen/live-mix'
 import { DeviceChainView, DeviceFrame, type MeterSource } from '@kieranklaassen/live-mix/react'
@@ -6,16 +6,18 @@ import { DeviceChainView, DeviceFrame, type MeterSource } from '@kieranklaassen/
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
-import InstrumentRack, { LIST_FRAME, STRIP_KNOB_SIZE } from './instrument-rack'
+import InstrumentRack, { LIST_FRAME, STRIP_KNOB_SIZE, instrumentChoices } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapPanel from './midi-map-panel'
+import MixView, { MixSide, type MixProps } from './mixer'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { Flow, FlowLegend, Hint, InBlock, Level, OutBlock, useStripLevel } from './signal-flow'
 import { useRenderCount } from './use-render-count'
+import { STRIP_VIEWS, type StripView } from './workstation-layout'
 
 export type { LiveInputPanelProps }
 
@@ -33,6 +35,9 @@ export const DEVICE_CHANNELS = [
 
 /** What arrives at the Master: every channel in front of it. */
 const MASTER_SOURCES = DEVICE_CHANNELS.filter((channel) => channel.id !== 'master')
+
+/** The two views of the bar, as the switch above the channel list names them. */
+const VIEW_LABELS: Record<StripView, string> = { chain: 'Chain', mix: 'Mix' }
 
 /** The desktop app's extra tab: what its plug-in host found. Not a channel, so it sits last. */
 export const PLUGINS_TAB = { id: 'plugins', label: 'Plug-ins' } as const
@@ -87,6 +92,15 @@ interface DeviceStripProps {
    */
   channel?: DeviceChannel
   onChannelChange?: (channel: DeviceChannel) => void
+  /**
+   * What the bar shows: one channel as a signal chain, or every channel as a
+   * mixer strip. The page keeps it (and a height for each); left out, the
+   * strip keeps its own.
+   */
+  view?: StripView
+  onViewChange?: (view: StripView) => void
+  /** The painted sounds and the keys' level and pan, for the Mix view. */
+  mix: MixProps
   /** The desktop app's plug-in host; with it the strip gains a Plug-ins tab. */
   plugins?: PluginsProps | null
   /** The strip's height in cells of the shell's module, title row included. */
@@ -98,8 +112,10 @@ interface DeviceStripProps {
 
 const CHAIN_PANEL = { knobSize: STRIP_KNOB_SIZE } as const
 
-/** Rows of the module the legend under the channel list wants free. */
+/** Rows of the module the legend under the channel list wants free; with one, it lies on a single row. */
 const LEGEND_ROWS = 2
+/** The view switch is the first row of the left column. */
+const SWITCH_ROWS = 1
 
 /** A knob cell is three rows of the module; the title bar and the strip's top rule come off first. */
 export function knobRows(stripRows: number): number {
@@ -184,6 +200,9 @@ export default function DeviceStrip({
   onSoundNeeded,
   channel: shownChannel,
   onChannelChange,
+  view: shownView,
+  onViewChange,
+  mix,
   plugins = null,
   rows,
   className = '',
@@ -205,7 +224,28 @@ export default function DeviceStrip({
     setPluginsShown(id === PLUGINS_TAB.id)
     if (id !== PLUGINS_TAB.id) setChannel(id)
   }
-  const keys = shown === 'instrument'
+  const [ownView, setOwnView] = useState<StripView>('chain')
+  const view = shownView ?? ownView
+  const setView = (next: StripView) => {
+    setOwnView(next)
+    onViewChange?.(next)
+  }
+  // The rows left under the view switch and the channel list, for the legend.
+  const legendRows = rows - SWITCH_ROWS - tabs.length
+  // What the chain draws; nothing while the mix shows in its place.
+  const open = view === 'chain' ? shown : null
+  const keys = open === 'instrument'
+  // The Keys strip of the mix is named after what the keys play.
+  const registry = live?.engine.devices ?? null
+  const pluginCount = plugins?.state.plugins.length ?? 0
+  const instrumentName = useMemo(
+    () =>
+      instrumentChoices(registry ? registry.list() : undefined).find(
+        (choice) => choice.id === instrumentId,
+      )?.name ?? 'Instrument',
+    // A scan changes what the registry offers.
+    [registry, instrumentId, pluginCount],
+  )
 
   // What each channel sends on: a tap on its strip's output, read by the
   // meters in the channel list and in the Out block. A sound's track comes a
@@ -243,9 +283,38 @@ export default function DeviceStrip({
         <div className="flex w-[120px] shrink-0 flex-col border-r border-al-border">
           <div
             role="tablist"
+            aria-label="View"
+            className="flex h-5 shrink-0 border-b border-al-border"
+          >
+            {STRIP_VIEWS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`strip-view-${id}`}
+                aria-selected={view === id}
+                aria-controls={id === 'mix' ? 'device-mix' : 'device-chain'}
+                title={
+                  id === 'mix'
+                    ? 'Every channel as a mixer strip: level, pan, mute and solo'
+                    : 'One channel left to right: its source, each effect, then where it goes'
+                }
+                onClick={() => setView(id)}
+                className={`al-cell flex-1 last:border-r-0 ${view === id ? 'al-cell--on' : ''}`}
+                data-testid={`strip-view-${id}`}
+              >
+                {VIEW_LABELS[id]}
+              </button>
+            ))}
+          </div>
+          {view === 'mix' && <MixSide live={live} channels={mix.channels} rows={rows - SWITCH_ROWS} />}
+          <div
+            role="tablist"
             aria-label="Channel"
             aria-orientation="vertical"
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+            hidden={view !== 'chain'}
+            className={view === 'chain' ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}
+            data-testid="device-tabs"
           >
             {tabs.map(({ id, label }) => (
               <button
@@ -269,13 +338,40 @@ export default function DeviceStrip({
               </button>
             ))}
           </div>
-          {rows >= tabs.length + LEGEND_ROWS && <FlowLegend />}
+          {view === 'chain' && legendRows >= 1 && <FlowLegend inline={legendRows < LEGEND_ROWS} />}
         </div>
+        {view === 'mix' && (
+          <MixView
+            live={live}
+            {...mix}
+            instrument={instrumentName}
+            mic={{
+              on: liveInput.input.enabled,
+              monitor: liveInput.input.monitor,
+              level: liveInput.input.level,
+              pan: liveInput.input.pan,
+              onMonitorChange: liveInput.onMonitorChange,
+              onLevelChange: liveInput.onLevelChange,
+              onPanChange: liveInput.onPanChange,
+            }}
+            master={{
+              level: settings.masterGain,
+              onLevelChange: (level) => onChange('masterGain', level),
+            }}
+            meters={{ keys: levels.instrument, mic: levels.input }}
+            onOpenChain={(id) => {
+              show(id)
+              setView('chain')
+            }}
+          />
+        )}
+        {/* The chain stays mounted under the mix: its note sources go on playing. */}
         <div
           role="tabpanel"
           id="device-chain"
           aria-labelledby={`device-tab-${shown}`}
-          className="al-chain flex min-w-0 flex-1 overflow-x-auto"
+          hidden={view !== 'chain'}
+          className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
           style={{ '--lm-rack-rows': knobRows(rows) } as CSSProperties}
           data-testid="device-chain"
           data-channel={shown}
@@ -329,14 +425,14 @@ export default function DeviceStrip({
                 error={instrumentError}
                 onInstrumentChange={onInstrumentChange}
                 // A scan changes what the registry offers; the list is read again.
-                pluginCount={plugins?.state.plugins.length ?? 0}
+                pluginCount={pluginCount}
                 between={<Flow kind="audio" />}
               />
               <Flow kind="audio" />
               {out('instrument')}
             </>
           )}
-          {shown === 'sound' &&
+          {open === 'sound' &&
             (live && sound ? (
               <SoundChain live={live} sound={sound} onSoundNeeded={onSoundNeeded} out={out('sound')} />
             ) : (
@@ -346,7 +442,7 @@ export default function DeviceStrip({
                   : 'Pick a sound to give it its own effects.'}
               </Hint>
             ))}
-          {shown === 'input' && (
+          {open === 'input' && (
             <>
               <div className="w-[420px] shrink-0 [&>*]:h-full">
                 <LiveInputControls enabled={enabled} {...liveInput} />
@@ -367,7 +463,7 @@ export default function DeviceStrip({
               {out('input')}
             </>
           )}
-          {shown === 'master' && (
+          {open === 'master' && (
             <>
               <InBlock sources={MASTER_SOURCES} onShow={show} />
               <Flow kind="audio" />
@@ -395,7 +491,7 @@ export default function DeviceStrip({
               {out('master')}
             </>
           )}
-          {shown === 'plugins' && plugins && <PluginsPanel {...plugins} />}
+          {open === 'plugins' && plugins && <PluginsPanel {...plugins} />}
         </div>
       </div>
     </section>

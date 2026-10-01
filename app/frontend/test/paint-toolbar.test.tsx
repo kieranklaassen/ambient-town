@@ -52,13 +52,34 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onAutomateSelected: vi.fn(),
     depth: 1,
     onDepthChange: vi.fn(),
-    mixerOpen: true,
-    onMixerOpenChange: vi.fn(),
+    mixShown: false,
+    onMixShownChange: vi.fn(),
     ...overrides,
   }
   render(<PaintToolbar {...props} />)
   return props
 }
+
+describe('PaintToolbar Mix cell', () => {
+  it('asks for the mix in the bottom bar, and is not lit while the chain shows', () => {
+    const props = toolbar()
+    const cell = screen.getByTestId('mixer-toggle')
+    expect(cell.textContent).toBe('Mix')
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(cell.className).not.toContain('al-cell--on')
+    fireEvent.click(cell)
+    expect(props.onMixShownChange).toHaveBeenCalledWith(true)
+  })
+
+  it('is lit while the mix shows, and a click brings the chain back', () => {
+    const props = toolbar({ mixShown: true })
+    const cell = screen.getByTestId('mixer-toggle')
+    expect(cell.getAttribute('aria-pressed')).toBe('true')
+    expect(cell.className).toContain('al-cell--on')
+    fireEvent.click(cell)
+    expect(props.onMixShownChange).toHaveBeenCalledWith(false)
+  })
+})
 
 describe('PaintToolbar hint', () => {
   it('shows what the tool does and reads it out when it changes', () => {

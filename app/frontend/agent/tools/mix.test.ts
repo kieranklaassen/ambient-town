@@ -1,6 +1,7 @@
-// The mix tools: the mixer row of each painted sound, and the fixed controls
-// of the device strip. A sound's row is part of the arrangement, so it is
-// read from, and written to, the document the real engine follows.
+// The mix tools: the mixer strip of each painted sound, mute and solo of the
+// keys and the mic, and the fixed controls of the bottom bar. A sound's strip
+// is part of the arrangement, so it is read from, and written to, the
+// document the real engine follows.
 
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -78,6 +79,12 @@ const CONTROL_ROWS = [
   { controlId: 'input.monitor', name: 'Live input Monitor', value: 1, min: 0, max: 1, default: 1 },
 ]
 
+/** The keys' and the mic's strips before anyone touches them. */
+const FIXED_STRIPS = [
+  { channel: 'instrument', name: 'Keys', mute: false, solo: false },
+  { channel: 'input', name: 'Mic', mute: false, solo: false },
+]
+
 const CONTROL_IDS = CONTROL_ROWS.map((row) => `"${row.controlId}"`).join(', ')
 
 async function controlValues(host: AgentHost): Promise<Record<string, number>> {
@@ -92,7 +99,12 @@ describe('get_mix', () => {
 
   it('reads an empty mixer: no sound rows, every fixed control on its default, a silent meter', async () => {
     const { host } = await audioHost()
-    expect(await ok(host, 'get_mix')).toEqual({ sounds: [], controls: CONTROL_ROWS, outputPeak: 0 })
+    expect(await ok(host, 'get_mix')).toEqual({
+      sounds: [],
+      channels: FIXED_STRIPS,
+      controls: CONTROL_ROWS,
+      outputPeak: 0,
+    })
     // The list is the one the strip has.
     expect(CONTROL_ROWS.map((row) => row.controlId)).toEqual(LIVE_CONTROLS.map((spec) => spec.id))
   })
@@ -272,6 +284,67 @@ describe('set_sound_mix', () => {
     await engine.whenRendered()
     expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(RAIN, 0), level: 0.5, pan: 0.5 }])
     expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toMatchObject({ level: 0.1 })
+  })
+})
+
+describe('set_channel_mix', () => {
+  it('needs the audio engine', async () => {
+    expect(await refused(createTestHost(), 'set_channel_mix', { channel: 'instrument', mute: true })).toBe(AUDIO_OFF)
+  })
+
+  it('mutes and solos the keys on their strip, and get_mix reads it back', async () => {
+    const { host, engine } = await audioHost()
+    expect(await ok(host, 'set_channel_mix', { channel: 'instrument', mute: true })).toEqual({
+      channel: 'instrument',
+      name: 'Keys',
+      mute: true,
+      solo: false,
+    })
+    expect(engine.synth.strip.mute).toBe(true)
+    expect(await ok(host, 'set_channel_mix', { channel: 'instrument', mute: false, solo: true })).toEqual({
+      channel: 'instrument',
+      name: 'Keys',
+      mute: false,
+      solo: true,
+    })
+    expect(engine.synth.strip.mute).toBe(false)
+    expect(engine.synth.strip.solo).toBe(true)
+    expect((await ok(host, 'get_mix')).channels).toEqual([
+      { channel: 'instrument', name: 'Keys', mute: false, solo: true },
+      { channel: 'input', name: 'Mic', mute: false, solo: false },
+    ])
+  })
+
+  it('mutes the mic through its monitor switch, and solos it on its strip', async () => {
+    const { host, engine } = await audioHost()
+    expect(await ok(host, 'set_channel_mix', { channel: 'input', mute: true, solo: true })).toEqual({
+      channel: 'input',
+      name: 'Mic',
+      mute: true,
+      solo: true,
+    })
+    expect(host.state().controls['input.monitor']).toBe(0)
+    expect((await ok(host, 'get_state')).liveInput.monitor).toBe(false)
+    expect(engine.input.strip.solo).toBe(true)
+    await ok(host, 'set_channel_mix', { channel: 'input', mute: false })
+    expect(host.state().controls['input.monitor']).toBe(1)
+    // Solo was not named, so it stays.
+    expect(engine.input.strip.solo).toBe(true)
+  })
+
+  it('is not on the undo history: the keys and the mic are not in the arrangement', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'set_channel_mix', { channel: 'instrument', solo: true })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('refuses a call that sets nothing, and a strip there is not', async () => {
+    const { host, engine } = await audioHost()
+    expect(await refused(host, 'set_channel_mix', { channel: 'instrument' })).toBe('Give mute or solo.')
+    expect(await refused(host, 'set_channel_mix', { channel: 'master', mute: true })).toBe(
+      'Those arguments do not fit set_channel_mix: channel expected one of "instrument", "input", got "master".',
+    )
+    expect(engine.synth.strip.mute).toBe(false)
   })
 })
 

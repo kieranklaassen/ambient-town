@@ -203,6 +203,68 @@
   background: var(--lm-text);
 }
 
+/*
+  The kit's fader and meter inside a mixer strip (`al-strip`, below). The
+  fader is as tall as the strip leaves it, wider than the kit's, and its fill
+  is soft: the meter beside it is the level, the fill only says where the
+  fader sits. Pan is a mark on a line, so its fader has no fill at all.
+  Unlayered, like the rules above: the kit's own are.
+*/
+.al-strip .lm-fader--vertical,
+.al-strip .lm-meter--vertical {
+  min-height: 0;
+}
+
+.al-strip .lm-fader--vertical .lm-fader__track {
+  width: 14px;
+  min-height: 0;
+}
+
+.al-strip .lm-fader--vertical .lm-fader__fill {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 100%;
+  background: var(--lm-accent-soft);
+}
+
+.al-strip .lm-fader--vertical .lm-fader__thumb {
+  left: -1px;
+  right: -1px;
+  height: 5px;
+  transform: translateY(2.5px);
+}
+
+/* Too short a bar to hold a fader: the rows around it stay, the fader steps out. */
+@container (max-height: 39px) {
+  .al-strip__level > .al-strip__fader,
+  .al-strip__level > .lm-meter {
+    display: none;
+  }
+}
+
+.al-strip__pan .lm-fader--horizontal .lm-fader__track {
+  height: 8px;
+}
+
+.al-strip__pan .lm-fader__fill {
+  display: none;
+}
+
+.al-strip__pan .lm-fader--horizontal .lm-fader__thumb {
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  border: 0;
+  transform: translateX(-1px);
+}
+
+.al-strip__pan .lm-fader--horizontal .lm-fader__tick {
+  top: 0;
+  bottom: 0;
+  height: auto;
+}
+
 @layer base {
   html,
   body,
@@ -452,6 +514,232 @@
     color: var(--lm-muted);
     opacity: 0.45;
     cursor: default;
+  }
+
+  /*
+    The Mix view of the bottom bar: one upright strip per channel, 80px wide
+    (the Master 120px), split by hairlines. A strip is rows of the module
+    top to bottom (name, a dim note, pan, mute and solo) and at the foot the
+    level read out and the way to its chain; the fader and its meter take
+    the height between. The strips scroll sideways and the Master stays.
+  */
+  .al-mix {
+    display: flex;
+    flex: 1 1 0;
+    min-inline-size: 0;
+    block-size: 100%;
+    background: var(--lm-sunken);
+  }
+
+  .al-mix__strips {
+    display: flex;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .al-mix__gap {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 0;
+    padding: 0 6px;
+    overflow: hidden;
+    color: var(--lm-dim);
+    font-size: var(--lm-font-size);
+    white-space: nowrap;
+  }
+
+  .al-strip {
+    display: flex;
+    flex: 0 0 80px;
+    flex-direction: column;
+    box-sizing: border-box;
+    inline-size: 80px;
+    min-block-size: 0;
+    border-inline-end: 1px solid var(--lm-border);
+    background: var(--lm-panel);
+    font-size: var(--lm-font-size);
+  }
+
+  .al-strip--wide {
+    flex-basis: 120px;
+    inline-size: 120px;
+    border-inline-start: 1px solid var(--lm-border);
+    border-inline-end: 0;
+  }
+
+  .al-strip__row {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-inline-size: 0;
+    block-size: 20px;
+    margin: 0;
+    padding: 0 6px;
+    border: 0;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    font: inherit;
+    line-height: 1;
+    text-align: start;
+    white-space: nowrap;
+  }
+
+  .al-strip__name {
+    gap: 3px;
+    padding: 0 4px 0 5px;
+    color: var(--lm-text);
+  }
+
+  /* Switched off (the mic before it is enabled): the name steps back. */
+  .al-strip--off .al-strip__name {
+    color: var(--lm-dim);
+  }
+
+  button.al-strip__name,
+  .al-strip__chain {
+    cursor: pointer;
+    user-select: none;
+  }
+
+  button.al-strip__name:hover,
+  .al-strip__chain:hover {
+    background: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
+  .al-strip--selected .al-strip__name,
+  .al-strip--selected button.al-strip__name:hover {
+    background: var(--lm-accent-soft);
+  }
+
+  .al-strip__note {
+    color: var(--lm-dim);
+    font-size: 10px;
+  }
+
+  .al-strip__pan {
+    font-size: 10px;
+  }
+
+  .al-strip__cells {
+    gap: 0;
+    padding: 0;
+  }
+
+  .al-strip__cells > .al-cell {
+    block-size: 100%;
+  }
+
+  .al-cell--solo,
+  .al-cell--solo:hover:not(:disabled) {
+    background: var(--lm-solo);
+    color: var(--lm-bg);
+  }
+
+  .al-strip__readout {
+    justify-content: space-between;
+    font-size: 10px;
+  }
+
+  .al-strip__readout > output,
+  .al-strip__db {
+    color: var(--lm-control-value);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .al-strip__db {
+    justify-content: center;
+    border-block-start: 1px solid var(--lm-grid-line-strong);
+  }
+
+  .al-strip__chain {
+    gap: 0;
+    padding-inline-end: 0;
+    border-block-end: 0;
+    color: var(--lm-text);
+    font-size: 10px;
+  }
+
+  .al-strip__chain--none {
+    color: var(--lm-dim);
+  }
+
+  .al-strip__chain > .al-arrow {
+    color: var(--lm-accent);
+  }
+
+  /* The fader between its scale and its meter; all three as tall as the strip leaves. */
+  .al-strip__level {
+    display: flex;
+    flex: 1 1 0;
+    justify-content: center;
+    gap: 4px;
+    min-block-size: 0;
+    padding: 8px 6px 6px;
+    overflow: hidden;
+    container-type: size;
+  }
+
+  .al-strip--quiet .al-strip__level {
+    opacity: 0.45;
+  }
+
+  .al-strip__scale {
+    position: relative;
+    flex: 0 0 20px;
+    margin-inline-end: 4px;
+    color: var(--lm-dim);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  .al-strip__scale > span {
+    position: absolute;
+    inset-inline-end: 0;
+    transform: translateY(50%);
+  }
+
+  /* The marks thin out as the fader gets shorter, so two never touch. */
+  @container (max-height: 159px) {
+    .al-strip__scale > span[data-above='160'] {
+      display: none;
+    }
+  }
+
+  @container (max-height: 79px) {
+    .al-strip__scale {
+      visibility: hidden;
+    }
+  }
+
+  .al-strip__fader {
+    position: relative;
+    flex: 0 0 14px;
+  }
+
+  .al-strip__stop {
+    position: absolute;
+    inset-block-start: 1px;
+    inset-inline: 1px;
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--lm-hairline) 0 1px,
+      transparent 1px 3px
+    );
+    pointer-events: none;
   }
 
   .al-field {
