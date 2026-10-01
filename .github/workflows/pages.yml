@@ -1,0 +1,85 @@
+name: Pages
+
+# The standalone build (the instrument with no Rails server behind it) on
+# GitHub Pages. Every pull request builds it, so a change that breaks the
+# static site shows up before it merges. A push to main also publishes it, but
+# only once Pages is switched on for the repository (Settings → Pages →
+# Source: GitHub Actions). Until then the workflow builds and publishes nothing.
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a run that is already publishing is left to finish.
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.pages.outputs.publish }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Same git access as CI: @kieranklaassen/live-mix is a github: dependency.
+      - name: Authenticate git for the live-mix dependency
+        run: |
+          git config --global url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "git@github.com:"
+        env:
+          LIVE_MIX_NPM_TOKEN: ${{ secrets.LIVE_MIX_NPM_TOKEN }}
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Build the standalone site
+        run: npm run standalone
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: standalone/dist
+
+      # Publishing is the repository owner's switch, not this workflow's: with
+      # Pages off (or set to serve a branch) the deploy job is skipped.
+      - name: See whether Pages is switched on
+        id: pages
+        run: |
+          build_type=$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type 2>/dev/null || true)
+          if [ "$build_type" = "workflow" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not set to deploy from GitHub Actions, so nothing was published."
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
