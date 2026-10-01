@@ -15,4 +15,7 @@ emits for six settings, rendered by `engine-fixtures.cpp` at the same commit.
 
 What the app adds lives outside this folder: `../chords.ts` (the app's choices
 mapped onto Lilt's parameters, and three more scale rows appended to Lilt's
-table) and `../chord-player.ts` (the timer that plays the chords).
+table, the grid of chords to swap to, hold and drift) and `../chord-player.ts`
+(the timer that plays the chords). `../chord-engine.ts` departs from Lilt's
+engine in one more way than `join`: a chord that sounds is struck again only
+when its own place changes, not when a neighbour's swap would respace it.

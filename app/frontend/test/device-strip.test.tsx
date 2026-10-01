@@ -21,8 +21,7 @@ import {
   type MockAudioContext,
 } from '@kieranklaassen/live-mix/testing'
 
-import { ChordPlayer } from '@/audio/chord-player'
-import { DEFAULT_CHORDS, chordParameters, generateChords, type ChordSetup } from '@/audio/chords'
+import { DEFAULT_CHORDS, chordParameters, withChord, type ChordSetup } from '@/audio/chords'
 import { voiceChords } from '@/audio/lilt/music'
 import { soundOps } from '@/audio/arrangement-score'
 import { createLiveControlSurface } from '@/audio/live-controls'
@@ -36,6 +35,7 @@ import DeviceStrip, {
 } from '@/pages/live/device-strip'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
+import { useChords } from '@/pages/live/use-chords'
 import { DEFAULT_DEVICE_ROWS, MIN_DEVICE_ROWS } from '@/pages/live/workstation-layout'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -147,6 +147,8 @@ function Strip({
   enabled = live !== null,
   notes = [],
   clock = { now: 0, tick: () => {} },
+  edits = [],
+  random,
 }: {
   live?: LiveEngine | null
   instrumentId?: string
@@ -160,6 +162,9 @@ function Strip({
   notes?: string[]
   /** The chord player's clock, in seconds, and its timer: a test moves the one and calls the other. */
   clock?: { now: number; tick: () => void }
+  /** Collects what the chord control writes back: each change's label, and whether undo sees it. */
+  edits?: string[]
+  random?: () => number
 }) {
   const surface = createLiveControlSurface(() => live, { storage: null })
   // The page's wiring of the playing tools, with a recording sink.
@@ -181,32 +186,32 @@ function Strip({
   useEffect(() => {
     router.latch = latch
   }, [router, latch])
-  // And of the generated chords, off the timeline, on the test's clock.
-  const [chords, setChords] = useState<ChordSetup>(DEFAULT_CHORDS)
-  const [chordsPlaying, setChordsPlaying] = useState(false)
-  const [chordStep, setChordStep] = useState(-1)
-  const [player] = useState(
-    () =>
-      new ChordPlayer(chordParameters(DEFAULT_CHORDS, DEFAULT_SCALE_LOCK), {
-        now: () => clock.now,
-        timeline: () => null,
-        noteOn: (note) => router.start(note, 0.5),
-        noteOff: (note) => router.stop(note),
-        onStep: setChordStep,
-        timer: {
-          set: (callback) => {
-            clock.tick = callback
-            return clock
-          },
-          clear: () => {
-            clock.tick = () => {}
-          },
-        },
-      }),
-  )
-  useEffect(() => {
-    player.parameters = chordParameters(chords, scale)
-  }, [player, chords, scale])
+  // And of the chord control, off the timeline, on the test's clock. The
+  // page keeps the loop in the arrangement; here it is plain state.
+  const [setup, setSetup] = useState<ChordSetup>(DEFAULT_CHORDS)
+  const chords = useChords({
+    setup,
+    scale,
+    onSetupChange: (next, label, options) => {
+      edits.push(options?.history === false ? `${label} (no undo)` : label)
+      setSetup(next)
+    },
+    canPlay: () => enabled,
+    now: () => clock.now,
+    timeline: () => null,
+    noteOn: (note) => router.start(note, 0.5),
+    noteOff: (note) => router.stop(note),
+    timer: {
+      set: (callback) => {
+        clock.tick = callback
+        return clock
+      },
+      clear: () => {
+        clock.tick = () => {}
+      },
+    },
+    random,
+  })
   return (
     <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
       <DeviceStrip
@@ -237,20 +242,7 @@ function Strip({
           onScaleChange: setScale,
           latched,
         }}
-        chords={{
-          setup: chords,
-          onSetupChange: setChords,
-          playing: chordsPlaying,
-          onPlayingChange: (playing) => {
-            if (playing) player.start()
-            else player.stop()
-            setChordsPlaying(playing)
-          },
-          onGenerate: (replace) =>
-            setChords({ ...chords, degrees: generateChords(chords, scale, replace) }),
-          step: chordStep,
-          scale,
-        }}
+        chords={chords.tools}
         surface={surface}
         liveInput={liveInput}
         instrumentId={instrumentId}
@@ -546,10 +538,23 @@ describe('DeviceStrip with audio', () => {
 
 describe('Chords in front of the instrument', () => {
   const chord = (index: number) => screen.getByTestId(`chord-${index}`)
-  const labels = () => [0, 1, 2, 3].map((index) => chord(index).textContent)
+  const cell = (slot: number, degree: number) => screen.getByTestId(`chord-cell-${slot}-${degree}`)
+  const labels = () => [0, 1, 2, 3].map((index) => screen.getByTestId(`chord-name-${index}`).textContent)
   const select = (id: string) => screen.getByTestId(id) as HTMLSelectElement
   const options = (id: string) => [...select(id).options].map((option) => option.textContent)
-  const C_MAJOR_LOOP = voiceChords(chordParameters(DEFAULT_CHORDS, DEFAULT_SCALE_LOCK))
+  /** The degree lit in each of the four rows of the grid. */
+  const lit = () =>
+    [0, 1, 2, 3].map((slot) =>
+      [0, 1, 2, 3, 4, 5, 6].filter((degree) => cell(slot, degree).getAttribute('aria-pressed') === 'true'),
+    )
+  const voiced = (setup: ChordSetup, hold: number | null = null) =>
+    voiceChords(chordParameters(setup, DEFAULT_SCALE_LOCK, hold))
+  const C_MAJOR_LOOP = voiced(DEFAULT_CHORDS)
+  const advance = (clock: { now: number; tick: () => void }, seconds: number) =>
+    act(() => {
+      clock.now += seconds
+      clock.tick()
+    })
 
   it('is the first device on the Instrument channel and waits for audio', () => {
     render(<Strip />)
@@ -565,6 +570,22 @@ describe('Chords in front of the instrument', () => {
     expect(screen.queryByTestId('device-chords')).toBeNull()
   })
 
+  it('shows the loop on a grid: the key in a ring of thirds across, the four places down', () => {
+    render(<Strip />)
+    const heads = [3, 5, 0, 2, 4, 6, 1].map((degree) => screen.getByTestId(`chord-head-${degree}`))
+    expect(heads.map((head) => head.textContent)).toEqual(['F', 'Am', 'C', 'Em', 'G', 'Bdim', 'Dm'])
+    expect(heads[5].title).toBe('Bdim (vii°)')
+    expect(lit()).toEqual([[0], [2], [5], [3]])
+    // A lit cell says where its chord stands in the key; the others are empty.
+    expect(cell(0, 0).textContent).toBe('I')
+    expect(cell(2, 5).textContent).toBe('vi')
+    expect(cell(0, 5).textContent).toBe('')
+    // Each cell knows how smooth it would be after the chord before its place.
+    expect(cell(1, 5).dataset.shared).toBe('2')
+    expect(cell(1, 5).title).toBe('Am (vi): A C E. Shares 2 notes with C before it.')
+    expect(cell(1, 6).title).toBe('Bdim (vii°): B D F. Shares 0 notes with C before it.')
+  })
+
   it('plays the loop on the instrument, lights the chord that sounds, and stops', () => {
     const notes: string[] = []
     const clock = { now: 50, tick: () => {} }
@@ -574,26 +595,19 @@ describe('Chords in front of the instrument', () => {
     expect(play.getAttribute('aria-pressed')).toBe('true')
     // Open strums: the first note is there at once, the others within its 32 ms.
     expect(notes).toEqual([`on ${C_MAJOR_LOOP[0][0]}`])
-    act(() => {
-      clock.now += 0.05
-      clock.tick()
-    })
+    advance(clock, 0.05)
     expect(notes).toEqual(C_MAJOR_LOOP[0].map((note) => `on ${note}`))
     expect(chord(0).getAttribute('aria-current')).toBe('step')
     expect(chord(1).getAttribute('aria-current')).toBeNull()
+    expect(screen.getByTestId('chord-row-0').dataset.sounding).toBe('true')
     // Eight seconds a chord: the second one follows the first.
     notes.length = 0
-    act(() => {
-      clock.now += 8
-      clock.tick()
-    })
+    advance(clock, 8)
     expect(notes.slice(0, 3)).toEqual(C_MAJOR_LOOP[0].map((note) => `off ${note}`))
     expect(notes).toContain(`on ${C_MAJOR_LOOP[1][0]}`)
     expect(chord(1).getAttribute('aria-current')).toBe('step')
-    act(() => {
-      clock.now += 0.05
-      clock.tick()
-    })
+    expect(screen.getByTestId('chord-row-0').dataset.sounding).toBeUndefined()
+    advance(clock, 0.05)
     notes.length = 0
     fireEvent.click(play)
     expect(notes).toEqual(C_MAJOR_LOOP[1].map((note) => `off ${note}`))
@@ -601,16 +615,145 @@ describe('Chords in front of the instrument', () => {
     expect(chord(1).getAttribute('aria-current')).toBeNull()
   })
 
-  it('composes four new chords, or one where a chord is clicked', () => {
-    render(<Strip enabled />)
+  it('swaps a chord where the grid is clicked, heard at once on the chord that sounds', () => {
+    const notes: string[] = []
+    const edits: string[] = []
+    const clock = { now: 50, tick: () => {} }
+    render(<Strip enabled notes={notes} clock={clock} edits={edits} />)
+    fireEvent.click(screen.getByTestId('chords-play'))
+    advance(clock, 1)
+    notes.length = 0
+    // The second place, not sounding yet: nothing is struck, the loop is another.
+    fireEvent.click(cell(1, 4))
+    advance(clock, 0.05)
+    expect(labels()).toEqual(['C', 'G', 'Am', 'F'])
+    expect(lit()).toEqual([[0], [4], [5], [3]])
+    expect(notes).toEqual([])
+    // The first place, sounding now: C gives way to Am there and then.
+    const swapped = withChord(withChord(DEFAULT_CHORDS, 1, 4), 0, 5)
+    fireEvent.click(cell(0, 5))
+    advance(clock, 0.05)
+    expect(labels()[0]).toBe('Am')
+    expect(notes).toEqual([
+      ...C_MAJOR_LOOP[0].map((note) => `off ${note}`),
+      ...voiced(swapped)[0].map((note) => `on ${note}`),
+    ])
+    expect(edits).toEqual(['Swap chord', 'Swap chord'])
+    // The chord that is there already is no edit.
+    fireEvent.click(cell(0, 5))
+    expect(edits).toHaveLength(2)
+  })
+
+  it('stays on a chord while Hold is on, and moves when another is clicked', () => {
+    const notes: string[] = []
+    const clock = { now: 50, tick: () => {} }
+    render(<Strip enabled notes={notes} clock={clock} />)
+    fireEvent.click(screen.getByTestId('chords-play'))
+    advance(clock, 1)
+    const hold = screen.getByTestId('chords-hold')
+    fireEvent.click(hold)
+    expect(hold.getAttribute('aria-pressed')).toBe('true')
+    // Holding the chord that sounds already strikes nothing.
+    notes.length = 0
+    advance(clock, 0.05)
+    expect(notes).toEqual([])
+    // Where the loop would move on, the same chord is struck again.
+    advance(clock, 8)
+    advance(clock, 0.05)
+    const held = voiced(DEFAULT_CHORDS, 0)[0]
+    expect(notes.filter((note) => note.startsWith('on'))).toEqual(held.map((note) => `on ${note}`))
+    expect(chord(0).getAttribute('aria-current')).toBe('step')
+    expect(chord(1).getAttribute('aria-current')).toBeNull()
+    // The four are pads now: a click on the third moves there at once.
+    notes.length = 0
+    fireEvent.click(chord(2))
+    advance(clock, 0.05)
+    expect(notes.filter((note) => note.startsWith('on'))).toEqual(
+      voiced(DEFAULT_CHORDS, 2)[0].map((note) => `on ${note}`),
+    )
+    expect(chord(2).getAttribute('aria-current')).toBe('step')
+    // A swap on the grid lands on the chord being held.
+    notes.length = 0
+    fireEvent.click(cell(2, 3))
+    advance(clock, 0.05)
+    expect(labels()).toEqual(['C', 'Em', 'F', 'F'])
+    expect(notes.filter((note) => note.startsWith('on'))).toEqual(
+      voiced(withChord(DEFAULT_CHORDS, 2, 3), 2)[0].map((note) => `on ${note}`),
+    )
+    // Letting go picks the loop up where the bars are: nine seconds in, the second chord.
+    notes.length = 0
+    fireEvent.click(hold)
+    advance(clock, 0.05)
+    expect(hold.getAttribute('aria-pressed')).toBe('false')
+    expect(chord(1).getAttribute('aria-current')).toBe('step')
+    expect(notes.filter((note) => note.startsWith('on'))).toEqual(
+      voiced(withChord(DEFAULT_CHORDS, 2, 3))[1].map((note) => `on ${note}`),
+    )
+  })
+
+  it('points the arrows and Another at the chord that was clicked', () => {
+    const edits: string[] = []
+    render(<Strip enabled edits={edits} />)
+    // Nothing plays and nothing was clicked: the first chord is the one.
+    expect(chord(0).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(chord(1))
+    expect(chord(1).getAttribute('aria-pressed')).toBe('true')
+    expect(chord(0).getAttribute('aria-pressed')).toBe('false')
+    // Em sits between C and G on the ring.
+    fireEvent.click(screen.getByTestId('chords-nudge-up'))
+    expect(labels()).toEqual(['C', 'G', 'Am', 'F'])
+    fireEvent.click(screen.getByTestId('chords-nudge-down'))
+    fireEvent.click(screen.getByTestId('chords-nudge-down'))
+    expect(labels()).toEqual(['C', 'C', 'Am', 'F'])
+    fireEvent.click(screen.getByTestId('chords-another'))
+    const replaced = labels()
+    expect(replaced[1]).not.toBe('C')
+    expect([replaced[0], replaced[2], replaced[3]]).toEqual(['C', 'Am', 'F'])
+    expect(edits).toEqual(['Swap chord', 'Swap chord', 'Swap chord', 'Another chord'])
+    // A second click lets go of it.
+    fireEvent.click(chord(1))
+    expect(chord(0).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('composes four new chords', () => {
+    const edits: string[] = []
+    render(<Strip enabled edits={edits} />)
     fireEvent.click(screen.getByTestId('chords-generate'))
     const generated = labels()
     ;['C', 'Em', 'Am', 'F'].forEach((before, index) => expect(generated[index]).not.toBe(before))
-    fireEvent.click(chord(2))
-    const replaced = labels()
-    expect(replaced[2]).not.toBe(generated[2])
-    expect([replaced[0], replaced[1], replaced[3]]).toEqual([generated[0], generated[1], generated[3]])
-    expect(chord(2).title).toContain('Click for another chord here')
+    expect(edits).toEqual(['New chords'])
+  })
+
+  it('drifts: each time round one chord moves on, saved but not an undo step', () => {
+    const edits: string[] = []
+    const clock = { now: 50, tick: () => {} }
+    let state = 9
+    const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296
+    render(<Strip enabled clock={clock} edits={edits} random={random} />)
+    fireEvent.click(screen.getByTestId('chords-play'))
+    const drift = screen.getByTestId('chords-drift')
+    fireEvent.click(drift)
+    expect(drift.getAttribute('aria-pressed')).toBe('true')
+    for (let bar = 0; bar < 3; bar += 1) advance(clock, 8)
+    expect(labels()).toEqual(['C', 'Em', 'Am', 'F'])
+    expect(edits).toEqual([])
+    // Round to the first chord again: the third has moved, the others have not.
+    advance(clock, 8)
+    const once = labels()
+    expect(edits).toEqual(['Drift (no undo)'])
+    expect([once[0], once[1], once[3]]).toEqual(['C', 'Em', 'F'])
+    expect(once[2]).not.toBe('Am')
+    // And the fourth the time after; home stays.
+    for (let bar = 0; bar < 4; bar += 1) advance(clock, 8)
+    const twice = labels()
+    expect(edits).toEqual(['Drift (no undo)', 'Drift (no undo)'])
+    expect(twice.slice(0, 3)).toEqual(once.slice(0, 3))
+    expect(twice[3]).not.toBe('F')
+    // Off, the loop is left as it stands.
+    fireEvent.click(drift)
+    for (let bar = 0; bar < 4; bar += 1) advance(clock, 8)
+    expect(labels()).toEqual(twice)
+    expect(edits).toHaveLength(2)
   })
 
   it("follows the scale bar's key, whether or not the keys are locked to it", () => {
@@ -620,14 +763,27 @@ describe('Chords in front of the instrument', () => {
     expect(screen.getByTestId('scale-toggle').getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByTestId('chords-key').textContent).toContain('D minor')
     expect(labels()).toEqual(['Dm', 'F', 'B♭', 'Gm'])
+    expect(screen.getByTestId('chord-head-0').textContent).toBe('Dm')
+  })
+
+  it('colours one chord or all four', () => {
+    render(<Strip enabled />)
+    expect(options('chords-colour')).toEqual(['Triad', 'Sus 2', '6th', '7th', 'Add 9', '9th'])
+    fireEvent.change(select('chord-colour-1'), { target: { value: '2' } })
+    expect(labels()).toEqual(['C', 'Em7', 'Am', 'F'])
+    // The four differ: the shared choice says so until it is used.
+    expect(options('chords-colour')[0]).toBe('Mixed')
+    expect(select('chords-colour').value).toBe('')
+    fireEvent.change(select('chords-colour'), { target: { value: '2' } })
+    expect(labels()).toEqual(['Cmaj7', 'Em7', 'Am7', 'Fmaj7'])
+    expect(options('chords-colour')).toHaveLength(6)
+    expect([0, 1, 2, 3].map((slot) => select(`chord-colour-${slot}`).value)).toEqual(['2', '2', '2', '2'])
   })
 
   it("takes a feel's rhythm and colours with it", () => {
     render(<Strip enabled />)
     expect(select('chords-rhythm').value).toBe('0')
-    expect(options('chords-colour')).toEqual(['Triad', 'Sus 2', '6th', '7th', 'Add 9', '9th'])
     fireEvent.change(select('chords-colour'), { target: { value: '2' } })
-    expect(labels()).toEqual(['Cmaj7', 'Em7', 'Am7', 'Fmaj7'])
     fireEvent.change(select('chords-feel'), { target: { value: '0' } })
     expect(select('chords-rhythm').value).toBe('4')
     fireEvent.change(select('chords-feel'), { target: { value: '2' } })
@@ -636,8 +792,12 @@ describe('Chords in front of the instrument', () => {
     expect(select('chords-colour').value).toBe('2')
     // The Pärt feel is named by its two notes: the moving one and the triad note under it.
     expect(labels()).toEqual(['C · G', 'E · C', 'A · G', 'F · E'])
+    // Its grid is the scale, a column a note, and a lit cell says which step it is.
+    expect(
+      [0, 1, 2, 3, 4, 5, 6].map((degree) => screen.getByTestId(`chord-head-${degree}`).textContent),
+    ).toEqual(['C', 'D', 'E', 'F', 'G', 'A', 'B'])
+    expect(cell(2, 5).textContent).toBe('6')
     fireEvent.change(select('chords-octave'), { target: { value: '4' } })
     expect(chord(0).title).toContain('C5')
   })
 })
-

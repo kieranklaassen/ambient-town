@@ -33,6 +33,20 @@ export interface ScaleLock {
 
 export const DEFAULT_SCALE_LOCK: ScaleLock = { root: 0, scale: 'major' }
 
+/**
+ * A key read back from where it was saved: `{ root, scale }` as the
+ * arrangement document keeps it. Anything else is the default key.
+ */
+export function scaleLockFrom(value: unknown): ScaleLock {
+  if (typeof value !== 'object' || value === null) return DEFAULT_SCALE_LOCK
+  const { root, scale } = value as { root?: unknown; scale?: unknown }
+  const known = SCALES.find((entry) => entry.id === scale)
+  if (!known || typeof root !== 'number' || !Number.isInteger(root) || root < 0 || root > 11) {
+    return DEFAULT_SCALE_LOCK
+  }
+  return { root, scale: known.id }
+}
+
 const MIDI_MAX = 127
 
 function stepsOf(scale: ScaleId): readonly number[] {

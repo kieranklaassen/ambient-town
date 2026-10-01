@@ -8,8 +8,11 @@
 // One addition, off unless `join` is set: where the plugin waits for the next
 // hit, a held chord already in progress is sounded at once. A chord here can
 // last sixteen seconds, too long to answer Play or Generate with silence.
+// Only a change to the chord that sounds does that: swapping another of the
+// four can respace this one through the voice leading, and that waits for
+// its next hit, so editing ahead never restrikes what is playing.
 
-import { voiceChords } from './lilt/music'
+import { chordColor, voiceChords } from './lilt/music'
 
 /** Lilt's parameter record, in the units its WebUI uses (percentages, choice indexes). */
 export type ChordParameters = Record<string, number>
@@ -98,10 +101,27 @@ function tickTime(timing: Timing, tick: number): number {
   return tick * timing.interval + timing.offset + swung
 }
 
+function widthStage(p: ChordParameters): number {
+  return p.width < 25 ? 0 : p.width < 50 ? 1 : p.width < 80 ? 2 : 3
+}
+
 /** Voicings change with the harmony and with the width's stage, not with every width value. */
 function harmonyKey(p: ChordParameters): string {
-  const width = p.width < 25 ? 0 : p.width < 50 ? 1 : p.width < 80 ? 2 : 3
-  return `${HARMONY_KEYS.map((key) => p[key]).join(',')},${width}`
+  return `${HARMONY_KEYS.map((key) => p[key]).join(',')},${widthStage(p)}`
+}
+
+/** What makes the chord in one place the chord it is, whatever its neighbours are. */
+function placeKey(p: ChordParameters, step: number): string {
+  return [
+    p.root,
+    p.scale,
+    p.style,
+    p[`degree${step + 1}`],
+    chordColor(p, step),
+    p.octave,
+    p.voiceLeading,
+    widthStage(p),
+  ].join(',')
 }
 
 /** Repeatable velocity variation, -1 to 1, for one voice of one hit. */
@@ -123,6 +143,8 @@ export class ChordEngine {
   private nextTick = 0
   private timing: Timing | null = null
   private stepValue = -1
+  /** `placeKey` of the chord the last hit played. */
+  private cued: string | null = null
 
   constructor(options: ChordEngineOptions = {}) {
     this.beatsPerMinute = options.beatsPerMinute ?? 120
@@ -186,7 +208,11 @@ export class ChordEngine {
     this.timing = timing
   }
 
-  /** Recomputes the voicings when the harmony changed; true if the chord being held is another now. */
+  /**
+   * Recomputes the voicings when the harmony changed; true if the chord
+   * being held is another now. One that only sits differently because a
+   * neighbour changed is still the same chord.
+   */
   private voice(p: ChordParameters): boolean {
     const key = harmonyKey(p)
     if (key === this.chordsKey) return false
@@ -194,7 +220,8 @@ export class ChordEngine {
     this.chords = voiceChords(p)
     this.chordsKey = key
     const now = this.chords[this.stepValue]
-    return held !== undefined && (held.length !== now.length || held.some((note, i) => note !== now[i]))
+    if (held === undefined || this.cued === placeKey(p, this.stepValue)) return false
+    return held.length !== now.length || held.some((note, i) => note !== now[i])
   }
 
   /** Starts the hit before `nextTick`, late, if enough of its chord is left to be worth hearing. */
@@ -216,6 +243,7 @@ export class ChordEngine {
   private cue(p: ChordParameters, timing: Timing, tick: number, first: number): void {
     const beat = tickTime(timing, tick)
     this.stepValue = wrap(Math.floor((beat + 1e-8) / timing.chordLength) % 4, 4)
+    this.cued = placeKey(p, this.stepValue)
     const chord = this.chords[this.stepValue]
     const end = beat + this.duration(p, timing, tick)
     const strum = (clamp(p.strum, 0, 80) * this.beatsPerMinute) / 60000
