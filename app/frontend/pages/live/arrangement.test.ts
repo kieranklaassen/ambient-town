@@ -644,6 +644,35 @@ describe('Arrangement', () => {
     expect(arrangement.score).toBe(score)
   })
 
+  it('an edit that follows a depth change is its own undo step', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ row: 12 })], 'Paint')
+    arrangement.setDepth(0.5)
+    arrangement.commit([{ ...arrangement.strokes[0], muted: true }], 'Mute')
+    arrangement.undo()
+    expect(arrangement.snapshot.depth).toBe(0.5)
+    expect(arrangement.strokes[0].muted).toBe(false)
+    arrangement.undo()
+    expect(arrangement.snapshot.depth).toBe(1)
+    expect(arrangement.strokes).toHaveLength(1)
+
+    // The same on an empty field, where the depth change is a single operation, and across a drag.
+    arrangement.setDepth(0.4)
+    arrangement.beginGesture()
+    arrangement.commit([{ ...arrangement.strokes[0], row: 4 }], 'Move')
+    arrangement.commit([{ ...arrangement.strokes[0], row: 2 }], 'Move')
+    arrangement.endGesture()
+    arrangement.setDepth(0.3)
+    arrangement.undo()
+    expect(arrangement.snapshot.depth).toBe(0.4)
+    expect(arrangement.strokes[0].row).toBe(2)
+    arrangement.undo()
+    expect(arrangement.snapshot.depth).toBe(0.4)
+    expect(arrangement.strokes[0].row).toBe(12)
+    arrangement.undo()
+    expect(arrangement.snapshot.depth).toBe(1)
+  })
+
   it('saves the depth with the arrangement', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke({ row: 12 })], 'Paint')
