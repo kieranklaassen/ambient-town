@@ -51,6 +51,8 @@ import {
   createArrangementScore,
   soundOps,
 } from './arrangement-score'
+import { HANDOVER_LEAD_SEC, HANDOVER_TIME_CONSTANT_SEC, TakeBridge } from './loop-recorder'
+import { TAKE_RECORDER_PROCESSOR_NAME } from './take-recorder'
 import {
   MIDI_MAP_STORAGE_KEY,
   createLiveControlSurface,
@@ -70,6 +72,7 @@ import {
   SCHEDULE_LOOKAHEAD_SEC,
   brushTrackName,
   type LiveEngine,
+  liveInputConstraints,
   SINE_KEY_GAIN,
   SINE_TAIL_MS,
   SYNC_TIMEOUT_MS,
@@ -77,6 +80,7 @@ import {
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
+vi.mock('./take-recorder-processor?worker&url', () => ({ default: '/take-recorder.js' }))
 
 const here = dirname(fileURLToPath(import.meta.url))
 let engineModule: WebAssembly.Module
@@ -962,6 +966,14 @@ describe('LiveEngine follows the arrangement', () => {
   })
 })
 
+/** The library's mock has no splitter or merger; gains stand in for the input format's matrix. */
+function withChannelNodes(ctx: MockAudioContext) {
+  Object.assign(ctx, {
+    createChannelSplitter: () => ctx.createGain(),
+    createChannelMerger: () => ctx.createGain(),
+  })
+}
+
 function mockStream() {
   const stopped: string[] = []
   const track = (id: string) => ({ id, stop: () => void stopped.push(id) })
@@ -986,7 +998,9 @@ describe('LiveEngine live input', () => {
     const source = ctx.streamSources[0]
     expect(source.mediaStream).toBe(stream)
     const master = ctx.gains[0]
-    expect(source.isConnectedTo(live.input.gainNode as unknown as MockAudioNode)).toBe(true)
+    // Through the input format, which hands the track a pair whatever the device gave.
+    expect(source.isConnectedTo(live.input.gainNode as unknown as MockAudioNode)).toBe(false)
+    expect(source.reaches(live.input.gainNode as unknown as MockAudioNode)).toBe(true)
     expect(source.reaches(master)).toBe(true)
     expect(source.reaches(ctx.destination)).toBe(true)
     expect(ctx.allNodes().length).toBeGreaterThan(nodesBefore)
@@ -1031,6 +1045,187 @@ describe('LiveEngine live input', () => {
     const { live } = await build()
     expect(live.latency()).toEqual({ sampleRate: 48000, baseLatencySec: 0, outputLatencySec: 0 })
     await expect(live.measureRoundTripLatency()).rejects.toThrow(/Enable the live input/)
+  })
+
+  it('asks the device for a stereo pair with voice processing off', () => {
+    expect(liveInputConstraints()).toEqual({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: { ideal: 2 },
+      },
+      video: false,
+    })
+    expect(liveInputConstraints('usb-interface').audio).toMatchObject({
+      deviceId: { exact: 'usb-interface' },
+    })
+  })
+
+  it('remembers which channels the input plays, across devices', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    expect(live.liveInputMode).toBe('stereo')
+    // Set before there is an input: the next one opens in it.
+    live.setLiveInputMode('left')
+    live.enableLiveInput(mockStream().stream)
+    expect(live.liveInputMode).toBe('left')
+    const cells = () => ctx.gains.filter((gain) => gain.gain.lastEvent('setTargetAtTime')?.args[2] === 0.005)
+    const before = cells().length
+    live.setLiveInputMode('mono')
+    expect(live.liveInputMode).toBe('mono')
+    expect(cells().length).toBeGreaterThanOrEqual(before)
+    live.enableLiveInput(mockStream().stream)
+    expect(live.liveInputMode).toBe('mono')
+    expect(ctx.streamSources[1].reaches(ctx.destination)).toBe(true)
+    // The first device's path is gone.
+    expect(ctx.streamSources[0].reaches(ctx.destination)).toBe(false)
+  })
+
+  it('meters what the device sends, ahead of the monitor switch', async () => {
+    const { ctx, live } = await build()
+    expect(live.liveInputLevel()).toBe(0)
+    live.enableLiveInput(mockStream().stream)
+    const analysers = ctx.analysers.length
+    expect(live.liveInputLevel()).toBe(0)
+    const meter = ctx.analysers[analysers]
+    expect(ctx.streamSources[0].reaches(meter)).toBe(true)
+    meter.level = 0.4
+    live.setLiveInputMonitor(false)
+    expect(live.liveInputLevel()).toBeCloseTo(0.4, 6)
+    meter.level = 3
+    expect(live.liveInputLevel()).toBe(1)
+    // One meter, however often it is read.
+    expect(ctx.analysers).toHaveLength(analysers + 1)
+    live.disableLiveInput()
+    expect(live.liveInputLevel()).toBe(0)
+  })
+})
+
+describe('LiveEngine recording the live input', () => {
+  const handlers = { latencySec: () => 0.02, onLayer: () => {} }
+  const takeDevices = { createNode: mockNodeFactory }
+  const capture = (ctx: MockAudioContext) =>
+    ctx.workletNodes.find((node) => node.name === TAKE_RECORDER_PROCESSOR_NAME)!
+
+  it('makes one recorder, on first use', async () => {
+    const { ctx, live } = await build()
+    expect(capture(ctx)).toBeUndefined()
+    const [first, second] = await Promise.all([
+      live.loopRecorder(handlers, takeDevices),
+      live.loopRecorder(handlers, takeDevices),
+    ])
+    expect(second).toBe(first)
+    expect(await live.loopRecorder(handlers, takeDevices)).toBe(first)
+    expect(ctx.audioWorklet.modules).toContain('/take-recorder.js')
+    expect(first.state).toBe('idle')
+  })
+
+  it('records the input after its effects and level, and before the monitor switch', async () => {
+    const { ctx, live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    await live.loopRecorder(handlers, takeDevices)
+    const node = capture(ctx)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    const gate = live.input.strip.gate as unknown as MockAudioNode
+    expect(live.recordWet).toBe(true)
+    expect(fader.isConnectedTo(node)).toBe(true)
+    expect(gate.reaches(node)).toBe(false)
+    // A tap: nothing the recorder hears goes on to the mix through it.
+    expect(node.reaches(ctx.destination)).toBe(false)
+  })
+
+  it('records the input as it comes in when asked for dry', async () => {
+    const { ctx, live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    await live.loopRecorder(handlers, takeDevices)
+    const node = capture(ctx)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    live.setRecordWet(false)
+    expect(live.recordWet).toBe(false)
+    expect(fader.isConnectedTo(node)).toBe(false)
+    expect(ctx.streamSources[0].reaches(node)).toBe(true)
+    expect((live.input.gainNode as unknown as MockAudioNode).reaches(node)).toBe(false)
+  })
+
+  it('follows the input to a new device, and lets go when there is none', async () => {
+    const { ctx, live } = await build()
+    await live.loopRecorder(handlers, takeDevices)
+    const node = capture(ctx)
+    live.setRecordWet(false)
+    live.enableLiveInput(mockStream().stream)
+    expect(ctx.streamSources[0].reaches(node)).toBe(true)
+    live.enableLiveInput(mockStream().stream)
+    expect(ctx.streamSources[0].reaches(node)).toBe(false)
+    expect(ctx.streamSources[1].reaches(node)).toBe(true)
+    live.disableLiveInput()
+    expect(ctx.streamSources[1].reaches(node)).toBe(false)
+  })
+
+  it('records in time with the transport the engine plays on', async () => {
+    const { live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    const looper = await live.loopRecorder(handlers, takeDevices)
+    expect(looper.start()).toBe(false)
+    live.engine.transport.start()
+    expect(looper.start()).toBe(true)
+    live.engine.transport.stop()
+    expect(looper.state).not.toBe('recording')
+    await live.close()
+  })
+
+  it('holds the track of a take silent, then lets it in under its stand-in', async () => {
+    const { ctx, live } = await build()
+    expect(live.holdTake(77)).toBe(false)
+    const brush = await addSound(live, 77)
+    const gate = brush.track.strip.gate.gain as unknown as MockAudioNode & {
+      lastEvent(method: string): { args: unknown[] } | undefined
+    }
+    ctx.currentTime = 4
+    expect(live.holdTake(77)).toBe(true)
+    expect(gate.lastEvent('setValueAtTime')?.args).toEqual([0, 4])
+
+    // A stand-in with sound left: both ramps are set for the same moment, a little ahead.
+    const head = { sampleRate: 48000, channels: [new Float32Array(48000 * 2)] }
+    const bridge = new TakeBridge(asAudioContext(ctx), live.context.destination, head, 4)
+    const bridgeGain = ctx.gains[ctx.gains.length - 1]
+    ctx.currentTime = 4.2
+    live.releaseTake(77, bridge)
+    const at = 4.2 + HANDOVER_LEAD_SEC
+    expect(gate.lastEvent('setTargetAtTime')?.args).toEqual([1, at, HANDOVER_TIME_CONSTANT_SEC])
+    expect(bridgeGain.gain.lastEvent('setTargetAtTime')?.args).toEqual([0, at, HANDOVER_TIME_CONSTANT_SEC])
+  })
+
+  it('opens a held take at once when no stand-in is playing', async () => {
+    const { ctx, live } = await build()
+    const brush = await addSound(live, 78)
+    const gate = brush.track.strip.gate.gain
+    ctx.currentTime = 6
+    live.holdTake(78)
+    live.releaseTake(78)
+    expect(gate.lastEvent('setTargetAtTime')?.args).toEqual([1, 6, HANDOVER_TIME_CONSTANT_SEC])
+  })
+
+  it('leaves a muted take shut', async () => {
+    const { ctx, live } = await build()
+    const brush = await addSound(live, 79)
+    brush.track.strip.setMute(true)
+    const gate = brush.track.strip.gate.gain
+    ctx.currentTime = 6
+    live.holdTake(79)
+    live.releaseTake(79)
+    expect(gate.lastEvent('setTargetAtTime')?.args[0]).toBe(0)
+  })
+
+  it('close takes the recorder down with the engine', async () => {
+    const { ctx, live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    const looper = await live.loopRecorder(handlers, takeDevices)
+    live.engine.transport.start()
+    looper.start()
+    await live.close()
+    expect(looper.state).toBe('idle')
+    expect(capture(ctx).port.onmessage).toBeNull()
   })
 })
 

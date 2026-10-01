@@ -11,6 +11,12 @@
 //     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → meter → destination
 //   live input (LiveInputTrack) ──────────────────┘  (getUserMedia, monitoring through the same mix)
 //
+// The live input can be recorded in time with the loop (`loop-recorder.ts`):
+// a tap after its effects and level, or before them, feeds a capture worklet,
+// and each pass of the loop comes back as a take for the field to lay down as
+// a stroke. Its channels are shaped first (`input-format.ts`): a stereo pair
+// as it is, or one input played from both sides.
+//
 // The synth track plays the app's sine core or any instrument in the device
 // registry, and every channel (synth, each brush track, the input, the
 // master) takes a chain of registry effects after the inserts listed above.
@@ -93,13 +99,22 @@ import {
   type InstrumentDevice,
   type InstrumentParams,
 } from './instrument'
+import { InputFormat, type InputMode } from './input-format'
 import { describeContextLatency, type ContextLatency } from './latency'
 import {
   measureRoundTrip,
   type MeasureRoundTripOptions,
   type RoundTripMeasurement,
 } from './latency-probe'
+import {
+  HANDOVER_LEAD_SEC,
+  HANDOVER_TIME_CONSTANT_SEC,
+  LoopRecorder,
+  type LoopRecorderOptions,
+  type TakeBridge,
+} from './loop-recorder'
 import type { InstrumentMessage, InstrumentReply } from './messages'
+import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 
 export type { LoadedSample }
 export { LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
@@ -159,6 +174,30 @@ export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
   audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   video: false,
 }
+
+/**
+ * The same capture from one named device, asking for a stereo pair: an audio
+ * interface then hands over its first two inputs as left and right. A device
+ * with one channel still opens; `InputFormat` plays it from both sides.
+ */
+export function liveInputConstraints(deviceId: string | null = null): MediaStreamConstraints {
+  return {
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: { ideal: 2 },
+      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    },
+    video: false,
+  }
+}
+
+/** What a recording of the live input reports back; the engine supplies the rest of `LoopRecorderOptions`. */
+export type LoopRecordingHandlers = Pick<
+  LoopRecorderOptions,
+  'latencySec' | 'onLayer' | 'onProgress' | 'onEnd'
+>
 
 /**
  * What one sample's strokes play through: its own track, so it can be muted,
@@ -236,6 +275,13 @@ export class LiveEngine {
   private sineOnMaster = false
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
   private inputStream: MediaStream | null = null
+  private inputFormat: InputFormat | null = null
+  private inputModeValue: InputMode = 'stereo'
+  private inputMeter: AnalyserNode | null = null
+  private takeRecorder: TakeRecorder | null = null
+  private loopRecorderValue: LoopRecorder | null = null
+  // Takes are recorded after the input's effects and level unless asked for dry.
+  private recordWetValue = true
   private readonly brushes = new Map<number, BrushTrack>()
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
@@ -768,21 +814,39 @@ export class LiveEngine {
 
   // Live input ---------------------------------------------------------------
 
-  /** Route a captured stream into the mix; a second call replaces the first. */
-  enableLiveInput(stream: MediaStream): void {
-    this.stopInputStream()
+  /**
+   * Route a captured stream into the mix; a second call replaces the first.
+   * The stream's channels reach the track through the input format, in the
+   * mode last set.
+   */
+  enableLiveInput(stream: MediaStream, mode: InputMode = this.inputModeValue): void {
+    this.dropInput()
     this.inputStream = stream
-    this.input.attach(stream)
+    this.inputModeValue = mode
+    const source = this.context.createMediaStreamSource(stream)
+    this.inputFormat = new InputFormat(this.context, source, mode)
+    this.input.attach(this.inputFormat.output)
+    this.tapInput()
   }
 
   /** Unwire the live input and release the capture device. */
   disableLiveInput(): void {
-    this.input.detach()
-    this.stopInputStream()
+    this.dropInput()
+    this.tapInput()
   }
 
   get liveInputEnabled(): boolean {
     return this.input.source !== null
+  }
+
+  /** Which of the device's channels the input plays: the pair, their sum, or one of them from both sides. */
+  get liveInputMode(): InputMode {
+    return this.inputModeValue
+  }
+
+  setLiveInputMode(mode: InputMode): void {
+    this.inputModeValue = mode
+    this.inputFormat?.setMode(mode)
   }
 
   /** Hear the input or not; the strip's gate ramps, so no clicks. */
@@ -792,6 +856,114 @@ export class LiveEngine {
 
   get liveInputMonitor(): boolean {
     return !this.input.strip.mute
+  }
+
+  /**
+   * The highest sample coming in right now, 0..1, after the input format and
+   * before the effects, level and monitor switch: what the device is sending.
+   * 0 while there is no input.
+   */
+  liveInputLevel(): number {
+    const format = this.inputFormat
+    if (!format) return 0
+    if (!this.inputMeter) {
+      this.inputMeter = this.context.createAnalyser()
+      this.inputMeter.fftSize = 1024
+      format.output.connect(this.inputMeter)
+    }
+    const window = new Float32Array(this.inputMeter.fftSize)
+    this.inputMeter.getFloatTimeDomainData(window)
+    let peak = 0
+    for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+    return Math.min(1, peak)
+  }
+
+  // Recording the live input ---------------------------------------------------
+
+  /**
+   * The recorder that lays the live input down in time with the loop. Made on
+   * first use (its capture worklet has to load) and kept; a second call hands
+   * back the same one with the new handlers ignored.
+   */
+  async loopRecorder(
+    handlers: LoopRecordingHandlers,
+    devices: TakeRecorderOptions = {},
+  ): Promise<LoopRecorder> {
+    if (this.loopRecorderValue) return this.loopRecorderValue
+    const recorder = await TakeRecorder.create(this.context, devices)
+    // Another call got there while the worklet loaded.
+    if (this.loopRecorderValue) {
+      recorder.dispose()
+      return this.loopRecorderValue
+    }
+    this.takeRecorder = recorder
+    this.loopRecorderValue = new LoopRecorder({
+      context: this.context,
+      transport: this.engine.transport,
+      ticker: this.engine.scheduler,
+      recorder,
+      // Beside the strokes, so a stand-in takes the Clips level and pan as its stroke will.
+      bridgeOutput: this.clips.input,
+      ...handlers,
+    })
+    this.tapInput()
+    return this.loopRecorderValue
+  }
+
+  /** Whether takes are recorded after the input's effects and level (the default) or as the input comes in. */
+  get recordWet(): boolean {
+    return this.recordWetValue
+  }
+
+  setRecordWet(wet: boolean): void {
+    this.recordWetValue = wet
+    this.tapInput()
+  }
+
+  /**
+   * Keeps a take's track silent from now, so its stroke can join the loop in
+   * step while a stand-in is still playing in its place. False when the sound
+   * has no track yet. `releaseTake` lets it sound.
+   */
+  holdTake(sampleId: number): boolean {
+    const brush = this.brushTrack(sampleId)
+    if (!brush) return false
+    brush.track.strip.gate.gain.setValueAtTime(0, this.context.currentTime)
+    return true
+  }
+
+  /**
+   * Lets a held take sound, crossfading from its stand-in when one is still
+   * playing: the stand-in falls away as the track comes up, at the same
+   * moment and rate, and the two are the same signal, so nothing is heard.
+   */
+  releaseTake(sampleId: number, bridge: TakeBridge | null = null): void {
+    const brush = this.brushTrack(sampleId)
+    const now = this.context.currentTime
+    const crossfadeEnd = now + HANDOVER_LEAD_SEC + HANDOVER_TIME_CONSTANT_SEC * 12
+    const at = bridge?.playingAt(crossfadeEnd) ? now + HANDOVER_LEAD_SEC : now
+    bridge?.handOver(at)
+    // A track the mixer has muted, or another one's solo has silenced, stays shut.
+    if (!brush || !brush.track.strip.audible) return
+    brush.track.strip.gate.gain.setTargetAtTime(1, at, HANDOVER_TIME_CONSTANT_SEC)
+  }
+
+  /** Points the take recorder at the live input: after its effects and level, or straight off the input format. */
+  private tapInput(): void {
+    const recorder = this.takeRecorder
+    if (!recorder) return
+    const format = this.inputFormat
+    if (!format) recorder.disconnect()
+    else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
+  }
+
+  private dropInput(): void {
+    this.input.detach()
+    this.inputMeter?.disconnect()
+    this.inputMeter = null
+    this.inputFormat?.dispose()
+    this.inputFormat = null
+    this.stopInputStream()
   }
 
   /** What the context reports about its own buffering. */
@@ -877,7 +1049,9 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
-    this.stopInputStream()
+    this.loopRecorderValue?.dispose()
+    this.takeRecorder?.dispose()
+    this.dropInput()
     this.stopPreview()
     for (const [device, timer] of this.retiring) {
       clearTimeout(timer)
