@@ -1,4 +1,5 @@
 import { LOOP_LENGTH_SEC } from './timeline-model'
+import type { RecordingState } from './use-live-recording'
 
 export type TransportState = 'stopped' | 'playing' | 'paused'
 
@@ -8,17 +9,34 @@ interface TransportProps {
   loopEnabled: boolean
   onTransportChange: (next: TransportState) => void
   onLoopEnabledChange: (enabled: boolean) => void
+  /** Recording the live input; left out, the bar has no record button. */
+  recording?: RecordingState
+  /** Audio has started, so there is something to record with. */
+  recordEnabled?: boolean
+  onRecordToggle?: () => void
 }
 
-/** Play/stop/loop and the playhead readout; sits centered in the control bar. */
+/** What the record button says it will do, by where the recording stands. */
+export const RECORD_TITLES: Record<RecordingState, string> = {
+  idle: 'Record the live input onto the field (R)',
+  arming: 'Opening the input…',
+  recording: 'Stop recording; the loop plays on (R)',
+  finishing: 'Finishing the take…',
+}
+
+/** Play/stop/record/loop and the playhead readout; sits centered in the control bar. */
 export default function Transport({
   transport,
   playheadSec,
   loopEnabled,
   onTransportChange,
   onLoopEnabledChange,
+  recording,
+  recordEnabled = false,
+  onRecordToggle,
 }: TransportProps) {
   const playing = transport === 'playing'
+  const takingPlace = recording === 'recording' || recording === 'finishing'
   return (
     <div className="flex items-stretch" role="group" aria-label="Transport">
       <button
@@ -52,6 +70,23 @@ export default function Transport({
           <rect x="1.5" y="1.5" width="7" height="7" fill="currentColor" />
         </svg>
       </button>
+      {recording !== undefined && (
+        <button
+          type="button"
+          onClick={onRecordToggle}
+          disabled={!recordEnabled || recording === 'arming' || recording === 'finishing'}
+          className={`al-cell al-record w-10 ${takingPlace ? 'al-record--on' : ''}`}
+          aria-pressed={takingPlace}
+          aria-label="Record"
+          data-testid="transport-record"
+          data-recording={recording}
+          title={RECORD_TITLES[recording]}
+        >
+          <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+            <circle cx="5" cy="5" r="3.5" fill="currentColor" />
+          </svg>
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onLoopEnabledChange(!loopEnabled)}

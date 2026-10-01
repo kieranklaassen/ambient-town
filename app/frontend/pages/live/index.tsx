@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from 'react'
 
-import type { PlanarAudio, StorageLike } from '@kieranklaassen/live-mix'
+import { encodeWav, type PlanarAudio, type StorageLike } from '@kieranklaassen/live-mix'
 import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
@@ -17,8 +17,6 @@ import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
 import { planarFromSample, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
-import type { ContextLatency } from '@/audio/latency'
-import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import {
   clampLiveControl,
   createLiveControlSurface,
@@ -32,7 +30,6 @@ import {
 } from '@/audio/live-controls'
 import {
   BUILT_IN_INSTRUMENT,
-  LIVE_INPUT_CONSTRAINTS,
   type LiveEngine,
   type LiveEngineDeviceOptions,
   type LoadedSample,
@@ -41,6 +38,8 @@ import { renderMadeSound } from '@/audio/made-render'
 import { madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { NoteRouter } from '@/audio/play-tools'
 import AgentWindow from './agent-window'
+import type { TakeSummary } from '@/audio/take-store'
+import { isTakeSampleId, takeSampleIdFromUrl } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import ExportButton from './export-button'
 import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
@@ -86,9 +85,13 @@ import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { useChords } from './use-chords'
 import { useClipTransport } from './use-clip-transport'
 import { useFactory } from './use-factory'
+import { useLiveInput } from './use-live-input'
+import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useRenderCount } from './use-render-count'
+import { useTakes } from './use-takes'
+import { DEFAULT_FIELD_ROWS } from './take-rows'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
 
@@ -96,31 +99,6 @@ interface LiveProps {
   samples: SampleItem[]
   /** The model behind the agent window, as the Rails app has it; absent in the static build, which has no server. */
   agent?: AgentServer
-}
-
-/** The capture side of the live input; its level, pan and monitor live in `controls`. */
-interface CaptureState {
-  enabled: boolean
-  busy: boolean
-  error: string | null
-  deviceLabel: string | null
-  trackLatencySec: number | null
-}
-
-const IDLE_CAPTURE: CaptureState = {
-  enabled: false,
-  busy: false,
-  error: null,
-  deviceLabel: null,
-  trackLatencySec: null,
-}
-
-/** Chrome reports the capture buffer as `latency`; the DOM typings do not know it yet. */
-function trackLatencySec(track: MediaStreamTrack): number | null {
-  const settings = track.getSettings() as MediaTrackSettings & { latency?: number }
-  return typeof settings.latency === 'number' && Number.isFinite(settings.latency)
-    ? settings.latency
-    : null
 }
 
 function browserStorage(): StorageLike | null {
@@ -173,11 +151,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const controlsRef = useRef(controls)
   controlsRef.current = controls
   const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
-  const [capture, setCapture] = useState<CaptureState>(IDLE_CAPTURE)
-  const [latency, setLatency] = useState<ContextLatency | null>(null)
-  const [measurement, setMeasurement] = useState<RoundTripMeasurement | null>(null)
-  const [measuring, setMeasuring] = useState(false)
-  const [measureError, setMeasureError] = useState<string | null>(null)
   const [playingSampleId, setPlayingSampleId] = useState<number | null>(null)
   const [loadingSampleId, setLoadingSampleId] = useState<number | null>(null)
   // Every stroke lives in the arrangement's score document: the engine plays
@@ -220,6 +193,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     devices: pluginDevices,
     onEngine: adoptAudio,
   })
+  // The live input's capture: its device, its channels and the latency around it.
+  const input = useLiveInput({ engineRef, started, storage: browserStorage() })
+  // What has been recorded from it, kept in this browser.
+  const takes = useTakes()
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
@@ -366,12 +343,12 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const library = useMemo(
     () =>
       new Map(
-        [...FACTORY_SAMPLE_ITEMS, ...madeSamples, ...samples, ...localSamples].map((sample) => [
+        [...FACTORY_SAMPLE_ITEMS, ...madeSamples, ...samples, ...localSamples, ...takes.takes].map((sample) => [
           sample.id,
           sample,
         ]),
       ),
-    [madeSamples, samples, localSamples],
+    [madeSamples, samples, localSamples, takes.takes],
   )
   const sampleUrl = useCallback(
     (sampleId: number): string | null =>
@@ -471,31 +448,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       setUnplayableNote('The saved arrangement could not be played here. A copy was kept.')
     }
     adoptEngine(engine)
-    setLatency(engine.latency())
   }
-
-  useEffect(() => {
-    if (!started) return
-    let frame = 0
-    const poll = () => {
-      const engine = engineRef.current
-      if (engine) {
-        // Chrome fills `outputLatency` in only once audio is flowing; keep the
-        // previous object while nothing changed so React skips the re-render.
-        const next = engine.latency()
-        setLatency((previous) =>
-          previous &&
-          previous.baseLatencySec === next.baseLatencySec &&
-          previous.outputLatencySec === next.outputLatencySec
-            ? previous
-            : next,
-        )
-      }
-      frame = requestAnimationFrame(poll)
-    }
-    frame = requestAnimationFrame(poll)
-    return () => cancelAnimationFrame(frame)
-  }, [started])
 
   useEffect(
     () => () => {
@@ -611,72 +564,86 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
 
   const liveInput: LiveInputState = useMemo(
     () => ({
-      ...capture,
+      enabled: input.capture.enabled,
+      busy: input.capture.busy,
+      error: input.capture.error,
+      deviceLabel: input.capture.deviceLabel,
+      trackLatencySec: input.capture.trackLatencySec,
       monitor: controls['input.monitor'] >= 0.5,
       level: controls['input.level'],
       pan: controls['input.pan'],
     }),
-    [capture, controls],
+    [input.capture, controls],
   )
 
-  async function enableLiveInput() {
-    const engine = engineRef.current
-    if (!engine || capture.busy) return
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCapture({ ...IDLE_CAPTURE, error: 'No audio input in this browser.' })
-      return
-    }
-    setCapture((previous) => ({ ...previous, busy: true, error: null }))
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia(LIVE_INPUT_CONSTRAINTS)
-      const current = engineRef.current
-      if (!current) {
-        for (const track of stream.getTracks()) track.stop()
-        return
-      }
-      current.enableLiveInput(stream)
-      const [track] = stream.getAudioTracks()
-      track?.addEventListener('ended', () => {
-        // The device went away (unplugged, revoked): mirror that in the UI.
-        engineRef.current?.disableLiveInput()
-        setCapture(IDLE_CAPTURE)
-      })
-      setCapture({
-        enabled: true,
-        busy: false,
-        error: null,
-        deviceLabel: track?.label || 'Input',
-        trackLatencySec: track ? trackLatencySec(track) : null,
-      })
-      setLatency(current.latency())
-    } catch (error) {
-      setCapture({
-        ...IDLE_CAPTURE,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    }
+  // Recording the live input ---------------------------------------------------
+
+  // How many rows the field shows; a take is laid on the first free ones.
+  const fieldRowsRef = useRef(DEFAULT_FIELD_ROWS)
+  fieldRowsRef.current = fieldRows ?? DEFAULT_FIELD_ROWS
+
+  const recording = useLiveRecording({
+    engineRef,
+    arrangement,
+    ensureInput: async () => {
+      if (input.captureRef.current.enabled) return true
+      // Record opens the input: show it, so its level and monitor are in reach.
+      setDeviceChannel('input')
+      return input.enable()
+    },
+    latencySec: () => input.compensationRef.current.sec,
+    layerFadeDb: input.layerFadeNow,
+    transportRef,
+    changeTransport,
+    fieldRows: () => fieldRowsRef.current,
+    takeIds: takes.ids,
+    takesReady: takes.ready,
+    colourSample,
+    ensureSound,
+    onTake: keepTake,
+  })
+
+  /** A take has just been recorded: list it, keep it, and show its waveform. */
+  function keepTake(summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) {
+    void takes.add(summary, audio)
+    setSampleInfo((previous) =>
+      new Map(previous).set(summary.id, {
+        peaks: loaded.peaks,
+        analysis: loaded.analysis,
+        durationSec: loaded.durationSec,
+      }),
+    )
   }
 
-  function disableLiveInput() {
-    engineRef.current?.disableLiveInput()
-    setCapture(IDLE_CAPTURE)
-    setMeasurement(null)
+  // Takes that cannot be deleted now: on the field, or what a made sound is made from.
+  const takesInUse = useMemo(() => {
+    const used = new Set<number>()
+    for (const sound of sounds) if (sound.strokes > 0 && isTakeSampleId(sound.sampleId)) used.add(sound.sampleId)
+    for (const sound of madeLibrary.sounds) {
+      if (sound.source !== null && isTakeSampleId(sound.source)) used.add(sound.source)
+    }
+    return used
+  }, [sounds, madeLibrary.sounds])
+
+  function deleteTake(take: SampleItem) {
+    if (takesInUse.has(take.id)) return
+    if (playingSampleId === take.id) stopSample()
+    engineRef.current?.forgetSample(take.id)
+    setSampleInfo((previous) => {
+      const next = new Map(previous)
+      next.delete(take.id)
+      return next
+    })
+    if (brushSample?.id === take.id) setBrushSample(null)
+    void takes.remove(take.id)
   }
 
-  async function measureLatency() {
-    const engine = engineRef.current
-    if (!engine || measuring) return
-    setMeasuring(true)
-    setMeasureError(null)
-    try {
-      const result = await engine.measureRoundTripLatency()
-      setMeasurement(result)
-      setLatency(result.context)
-    } catch (error) {
-      setMeasureError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setMeasuring(false)
-    }
+  /** Hands a take to the browser as a WAV file, as it was recorded; false when its audio is gone. */
+  async function saveTake(take: SampleItem): Promise<boolean> {
+    const audio = await takes.audio(take.id)
+    if (!audio) return false
+    saveFile(encodeWav(audio), `${take.name}.wav`, 'audio/wav')
+    return true
   }
 
   const changeClip = useCallback(
@@ -719,14 +686,20 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     try {
       const already = engine.sample(sampleId)
       if (already) return already
-      // A factory or made sound is rendered here, at the engine's rate; anything else is fetched and decoded.
+      // A factory or made sound is rendered here, at the engine's rate, and a take is
+      // read from where this browser keeps it; anything else is fetched and decoded.
       const sound = factorySoundFromUrl(url)
+      const takeId = takeSampleIdFromUrl(url)
       let loaded: LoadedSample
       if (recipe) {
         const audio = await renderMadeSound(recipe, {
           sampleRate: engine.context.sampleRate,
           ...(source ? { source: planarFromSample(source.buffer) } : {}),
         })
+        loaded = await engine.adoptSample(sampleId, audio)
+      } else if (takeId !== null) {
+        const audio = await takes.audio(takeId)
+        if (!audio) throw new Error('This take is no longer kept in this browser.')
         loaded = await engine.adoptSample(sampleId, audio)
       } else if (sound) {
         const audio = await renderSound(sound, { sampleRate: engine.context.sampleRate })
@@ -992,6 +965,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       case 'transport.home':
         seek(0)
         return
+      case 'transport.record':
+        recording.toggle()
+        return
       case 'loop.toggle':
         arrangement.setLoopEnabled(!loopEnabled)
         return
@@ -1105,8 +1081,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       ...madeSamples.map((sample) => ({ ...sample, source: 'made' as const })),
       ...samples.map((sample) => ({ ...sample, source: 'library' as const })),
       ...localSamples.map((sample) => ({ ...sample, source: 'local' as const })),
+      ...takes.takes.map((sample) => ({ ...sample, source: 'take' as const })),
     ],
-    [madeSamples, samples, localSamples],
+    [madeSamples, samples, localSamples, takes.takes],
   )
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
@@ -1140,10 +1117,25 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     chordHold: chords.tools.hold,
     chordTarget: chords.tools.target,
     chordDrift: chords.tools.drift,
-    input: capture,
-    latency,
-    measurement,
-    measureError,
+    input: {
+      enabled: input.capture.enabled,
+      busy: input.capture.busy,
+      error: input.capture.error,
+      deviceLabel: input.capture.deviceLabel,
+      deviceId: input.deviceId,
+      devices: input.devices,
+      mode: input.mode,
+      channelCount: input.capture.channelCount,
+      recordWet: input.recordWet,
+      layerFadeDb: input.layerFadeDb,
+      takeLatency: input.compensation,
+    },
+    recording: { state: recording.state, error: recording.error },
+    takesInUse,
+    takesPersistent: takes.persistent,
+    latency: input.latency,
+    measurement: input.measurement,
+    measureError: input.measureError,
     playingSampleId,
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
     exporting,
@@ -1203,9 +1195,23 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     pickChord: chords.tools.onPick,
     setChordHold: chords.tools.onHoldChange,
     setChordDrift: chords.tools.onDriftChange,
-    enableLiveInput,
-    disableLiveInput,
-    measureLatency,
+    enableLiveInput: async () => void (await input.enable()),
+    disableLiveInput: input.disable,
+    measureLatency: input.measure,
+    setInputDevice: input.setDevice,
+    setInputMode: input.setMode,
+    setRecordWet: input.setRecordWet,
+    setLayerFade: input.setLayerFadeDb,
+    startRecording: recording.start,
+    stopRecording: recording.stop,
+    deleteTake: (sampleId) => {
+      const take = takes.takes.find((item) => item.id === sampleId)
+      if (take) deleteTake(take)
+    },
+    saveTake: async (sampleId) => {
+      const take = takes.takes.find((item) => item.id === sampleId)
+      return take ? saveTake(take) : false
+    },
     exportWav,
   }
   agent.pageRef.current = page
@@ -1242,6 +1248,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             loopEnabled={loopEnabled}
             onTransportChange={changeTransport}
             onLoopEnabledChange={(enabled) => arrangement.setLoopEnabled(enabled)}
+            recording={recording.state}
+            recordEnabled={started}
+            onRecordToggle={recording.toggle}
           />
           <HistoryControls
             canUndo={canUndo}
@@ -1264,6 +1273,16 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
                 data-testid="audio-error"
               >
                 Audio did not start: {startError}
+              </p>
+            )}
+            {recording.error && (
+              <p
+                className="truncate px-1.5 text-[10px] text-al-danger"
+                title={recording.error}
+                role="alert"
+                data-testid="record-error"
+              >
+                {recording.error}
               </p>
             )}
             {unplayableNote && (
@@ -1341,6 +1360,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}
           onViewChange={setBrowserView}
+          takes={takes.takes}
+          takesInUse={takesInUse}
+          takesPersistent={takes.persistent}
+          onDeleteTake={deleteTake}
+          onSaveTake={(take) => void saveTake(take)}
           presets={
             <PresetBrowser
               enabled={started}
@@ -1422,6 +1446,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
           onFieldRows={setFieldRows}
+          recording={recording.strokes}
           toolbar={
             <PaintToolbar
               tool={tool}
@@ -1513,18 +1538,32 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           surface={surface}
           liveInput={{
             input: liveInput,
-            latency,
-            measurement,
-            measuring,
-            measureError,
+            latency: input.latency,
+            measurement: input.measurement,
+            measuring: input.measuring,
+            measureError: input.measureError,
             onInputEnabledChange: (enabled) => {
-              if (enabled) void enableLiveInput()
-              else disableLiveInput()
+              if (enabled) void input.enable()
+              else input.disable()
             },
             onMonitorChange: (monitor) => changeControl('input.monitor', monitor ? 1 : 0),
             onLevelChange: (value) => changeControl('input.level', value),
             onPanChange: (value) => changeControl('input.pan', value),
-            onMeasure: () => void measureLatency(),
+            onMeasure: () => void input.measure(),
+            source: {
+              devices: input.devices,
+              deviceId: input.deviceId,
+              onDeviceChange: input.setDevice,
+              mode: input.mode,
+              onModeChange: input.setMode,
+              channelCount: input.capture.channelCount,
+              recordWet: input.recordWet,
+              onRecordWetChange: input.setRecordWet,
+              layerFadeDb: input.layerFadeDb,
+              onLayerFadeChange: input.setLayerFadeDb,
+              compensation: input.compensation,
+              readLevel: () => engineRef.current?.liveInputLevel() ?? 0,
+            },
           }}
         >
           <PaneSplitter

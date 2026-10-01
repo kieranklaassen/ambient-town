@@ -190,7 +190,7 @@ export const sessionTools: AgentTool[] = [
     area: 'session',
     input: object({
       browserMode: choice('What the browser lists.', ['samples', 'presets', 'chains']),
-      browserTab: choice('Which samples the browser lists.', ['factory', 'made', 'library', 'local']),
+      browserTab: choice('Which samples the browser lists.', ['factory', 'made', 'library', 'local', 'takes']),
       browserCols: integer('Browser width in cells.', { minimum: 6, maximum: 60 }),
       deviceRows: integer('Device strip height in cells.', { minimum: 2, maximum: 40 }),
       mixerOpen: boolean('Show the mixer beside the timeline.'),
@@ -199,7 +199,7 @@ export const sessionTools: AgentTool[] = [
     run: async (
       args: {
         browserMode?: 'samples' | 'presets' | 'chains'
-        browserTab?: 'factory' | 'made' | 'library' | 'local'
+        browserTab?: 'factory' | 'made' | 'library' | 'local' | 'takes'
         browserCols?: number
         deviceRows?: number
         mixerOpen?: boolean

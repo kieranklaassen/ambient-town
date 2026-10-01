@@ -56,10 +56,10 @@ export const soundTools: AgentTool[] = [
     name: 'list_sounds',
     title: 'List sounds',
     description:
-      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library and the local folder. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline. Filter to keep the list short.',
+      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline. Filter to keep the list short.',
     area: 'sounds',
     input: object({
-      source: choice('Only sounds from here.', ['factory', 'made', 'library', 'local']),
+      source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),
       kind: choice('Only sounds of this kind.', SOUND_KINDS),
       query: string('Only sounds whose name or description has every one of these words.'),
       onTimeline: boolean('Only sounds that have strokes on the timeline.'),
@@ -209,7 +209,7 @@ export const soundTools: AgentTool[] = [
       if (!host.server) fail('There is no server in this build, so there is no library to delete from.')
       const sound = findSound(host, args.soundId)
       if (sound.source !== 'library') {
-        fail(`"${sound.name}" is a ${sound.source} sound, not a library upload. A made sound is removed with delete_sound.`)
+        fail(`"${sound.name}" is a ${sound.source} sound, not a library upload. A made sound is removed with delete_sound, a take with delete_take.`)
       }
       await host.deleteLibrarySample(sound.id)
       await host.settle()

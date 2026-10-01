@@ -362,6 +362,58 @@
     color: var(--lm-bg);
   }
 
+  /* The record cell: the one control in the bar that is red, lit while a take is running. */
+  .al-record {
+    color: var(--lm-danger);
+  }
+
+  .al-record:hover:not(:disabled) {
+    color: var(--lm-danger);
+  }
+
+  .al-record--on,
+  .al-record--on:hover:not(:disabled) {
+    background: var(--lm-danger);
+    color: var(--lm-bg);
+  }
+
+  /* The live input's level: a sunken track one cell high, filled from the left. */
+  .al-input-meter {
+    position: relative;
+    flex: 1 1 0;
+    min-inline-size: 0;
+    block-size: 100%;
+    background: var(--lm-sunken);
+    overflow: hidden;
+  }
+
+  .al-input-meter__fill {
+    position: absolute;
+    inset-block: 6px;
+    inset-inline-start: 0;
+    inline-size: 100%;
+    background: var(--lm-accent);
+    transform-origin: left center;
+    transform: scaleX(0);
+  }
+
+  .al-input-meter__fill[data-hot='true'] {
+    background: var(--lm-danger);
+  }
+
+  /* A take while it is being recorded: drawn as a stroke, not yet one to take hold of. */
+  .al-recording-stroke {
+    position: absolute;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .al-recording-stroke[data-landing='false'] {
+    outline: 1px solid var(--lm-danger);
+    outline-offset: 1px;
+    border-radius: 999px;
+  }
+
   /* A row in a vertical list of tabs: one cell high, the selected one lit. */
   .al-tab {
     display: flex;

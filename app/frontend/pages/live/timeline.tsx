@@ -12,7 +12,7 @@ import {
 } from 'react'
 
 import type { SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
-import { PaintField, automationPositions } from '@kieranklaassen/live-mix/react'
+import { PaintField, Stroke, automationPositions } from '@kieranklaassen/live-mix/react'
 
 import DepthRuler from './depth-ruler'
 import {
@@ -48,6 +48,7 @@ import {
   type SampleRegion,
 } from './timeline-model'
 import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
+import type { RecordingStroke } from './use-live-recording'
 
 export type { TransportState } from './transport'
 
@@ -57,6 +58,8 @@ const RULER_MARKS = Array.from(
   { length: LOOP_LENGTH_SEC / RULER_STEP_SEC },
   (_, i) => i * RULER_STEP_SEC,
 )
+/** What a take says on itself while it is still being played. */
+const RECORDING_TAGS = ['rec'] as const
 /** A press that moves less than this is a click, not a drag. */
 const CLICK_SLOP_PX = 3
 
@@ -146,6 +149,8 @@ interface TimelineProps {
   /** Painting is playing: the brush sounds while it is held down. */
   onPaintStart: (sampleId: number) => void
   onPaintEnd: () => void
+  /** Takes being recorded: drawn where they are played, growing with the playhead. */
+  recording?: readonly RecordingStroke[]
   /** The tool row above the ruler. */
   toolbar?: ReactNode
   /** The mixer column beside the field. */
@@ -155,6 +160,8 @@ interface TimelineProps {
   className?: string
   style?: CSSProperties
 }
+
+const NO_RECORDING: readonly RecordingStroke[] = []
 
 export default function Timeline({
   regions,
@@ -178,6 +185,7 @@ export default function Timeline({
   onHoverChange,
   onPaintStart,
   onPaintEnd,
+  recording = NO_RECORDING,
   toolbar,
   aside,
   onFieldRows,
@@ -241,6 +249,7 @@ export default function Timeline({
     if (laidOut) onFieldRows?.(fieldRows)
   }, [laidOut, fieldRows, onFieldRows])
   const playheadPx = playheadSec * pxPerSec
+
   const crossfaded = useMemo(() => crossfadedEdges(regions, clipFades), [regions, clipFades])
 
   /** Where a pointer is on the field: its second, its y and the row under it. */
@@ -594,7 +603,7 @@ export default function Timeline({
             }}
             data-testid="timeline-surface"
           >
-            {regions.length === 0 && (
+            {regions.length === 0 && recording.length === 0 && (
               <p
                 className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-al-dim"
                 data-testid="timeline-empty"
@@ -660,6 +669,25 @@ export default function Timeline({
                     hotNode={hover?.clipId === region.id ? hover.node : -1}
                   />
                 ))}
+            {pxPerSec > 0 &&
+              recording.map((take) => (
+                <Stroke
+                  key={`${take.pass}-${take.sampleId}`}
+                  aria-hidden="true"
+                  className="al-recording-stroke"
+                  style={{ left: take.startSec * pxPerSec, top: take.row * ROW_PX }}
+                  // Never thinner than a hairline, so the first moment of a take shows.
+                  width={Math.max(take.durationSec * pxPerSec, 2)}
+                  height={take.rows * ROW_PX}
+                  brush={take.colour}
+                  name={take.durationSec * pxPerSec >= 72 ? take.name : undefined}
+                  peaks={take.peaks}
+                  tags={take.landing ? undefined : RECORDING_TAGS}
+                  data-testid="recording-stroke"
+                  data-landing={take.landing}
+                  data-pass={take.pass}
+                />
+              ))}
             {eraseSpan && (
               <div
                 aria-hidden="true"

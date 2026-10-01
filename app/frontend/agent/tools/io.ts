@@ -1,5 +1,5 @@
-// What goes in and out of the instrument: the live input, the MIDI map, and
-// the WAV export.
+// What goes in and out of the instrument: the live input and what is
+// recorded from it, the MIDI map, and the WAV export.
 
 import {
   MIDI_OMNI,
@@ -8,7 +8,9 @@ import {
   parseControlSource,
 } from '@kieranklaassen/live-mix'
 
+import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { LIVE_CONTROLS, liveControl, liveControlFor, type LiveControlId } from '@/audio/live-controls'
+import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
 
 import type { AgentHost } from '../host'
 import {
@@ -19,9 +21,10 @@ import {
   integer,
   object,
   round,
+  string,
   type AgentTool,
 } from '../tool'
-import { needEngine } from './shared'
+import { SOUND_ID, findSound, needEngine } from './shared'
 
 const CONTROL_ID = choice(
   'One of the fixed controls (see get_mix).',
@@ -34,10 +37,19 @@ function describeInput(host: AgentHost) {
   return {
     enabled: state.input.enabled,
     device: state.input.deviceLabel,
+    deviceId: state.input.deviceId,
+    devices: state.input.devices.map(({ id, label }) => ({ deviceId: id, name: label })),
+    channels: state.input.mode,
     monitor: state.controls['input.monitor'] >= 0.5,
     level: round(state.controls['input.level'], 3),
     pan: round(state.controls['input.pan'], 3),
     error: state.input.error,
+    takes: {
+      withEffects: state.input.recordWet,
+      layerFadeDb: state.input.layerFadeDb,
+      movedEarlierMs: round3(state.input.takeLatency.sec),
+      movedEarlierBy: state.input.takeLatency.source,
+    },
     latency: state.latency
       ? {
           baseMs: round3(state.latency.baseLatencySec),
@@ -45,6 +57,30 @@ function describeInput(host: AgentHost) {
           measuredRoundTripMs: round3(state.measurement?.roundTripSec),
         }
       : null,
+  }
+}
+
+/** Every take the Takes tab lists, with whether it is on the field. */
+function describeTakes(host: AgentHost) {
+  const state = host.state()
+  return state.sounds
+    .filter((sound) => sound.source === 'take')
+    .map((take) => ({
+      soundId: take.id,
+      name: take.name,
+      durationSec: round(take.durationSec ?? 0, 2),
+      onField: state.takesInUse.has(take.id),
+    }))
+}
+
+function describeRecording(host: AgentHost) {
+  const state = host.state()
+  return {
+    recording: state.recording.state === 'recording' || state.recording.state === 'finishing',
+    transport: state.transport,
+    playheadSec: round(state.playheadSec, 2),
+    takes: describeTakes(host),
+    ...(state.takesPersistent ? {} : { note: 'This browser is not keeping takes: they last until the page closes.' }),
   }
 }
 
@@ -86,11 +122,93 @@ export const ioTools: AgentTool[] = [
     name: 'get_live_input',
     title: 'Read the live input',
     description:
-      'The live input as its panel shows it: on or off, the device, monitoring, level and pan, and the latency figures (the audio context\'s own, and the measured round trip once measure_latency has run).',
+      'The live input as its panel shows it: on or off, the device and the devices there are to choose from, which channels are used, monitoring, level and pan, how takes are recorded (with the input\'s effects or not, how far earlier layers fade each pass, how far a take is moved earlier to sit where it was played), and the latency figures (the audio context\'s own, and the measured round trip once measure_latency has run).',
     area: 'input',
     input: NO_ARGUMENTS,
     readOnly: true,
     run: (_args, host) => describeInput(host),
+  },
+  {
+    name: 'set_input_source',
+    title: 'Choose the input device and how takes are recorded',
+    description:
+      'Sets what the live input listens to and how it is recorded; give only what should change. deviceId picks the device (from get_live_input; "default" is whatever the browser offers first, and names only show once the person has allowed the microphone). channels: stereo keeps inputs 1 and 2 left and right, mono sums them into the middle, left and right take input 1 or 2 alone, in the middle (a microphone or guitar on one socket of an interface). recordWithEffects: takes carry the input channel\'s effects and level (true), or the input as it comes in (false). layerFadeDb makes the looper a tape loop: each time the loop lays down a new layer, the earlier layers of that recording drop by this many dB on their mixer rows (0 keeps them).',
+    area: 'input',
+    input: object({
+      deviceId: string('A deviceId from get_live_input, or "default".'),
+      channels: choice('Which of the device\'s channels are used.', INPUT_MODES),
+      recordWithEffects: boolean('Record takes after the input\'s effects and level.'),
+      layerFadeDb: choice('How many dB earlier layers drop each pass; 0 keeps them.', LAYER_FADES_DB),
+    }),
+    run: async (
+      args: { deviceId?: string; channels?: InputMode; recordWithEffects?: boolean; layerFadeDb?: LayerFadeDb },
+      host,
+    ) => {
+      if (args.deviceId !== undefined) {
+        const state = host.state()
+        const known = args.deviceId === 'default' || state.input.devices.some((device) => device.id === args.deviceId)
+        if (!known) fail(`There is no input device "${args.deviceId}". get_live_input lists the ones there are; "default" always works.`)
+        host.setInputDevice(args.deviceId === 'default' ? null : args.deviceId)
+      }
+      if (args.channels !== undefined) host.setInputMode(args.channels)
+      if (args.recordWithEffects !== undefined) host.setRecordWet(args.recordWithEffects)
+      if (args.layerFadeDb !== undefined) host.setLayerFade(args.layerFadeDb)
+      await host.settle()
+      return describeInput(host)
+    },
+  },
+  {
+    name: 'set_recording',
+    title: 'Record the live input',
+    description:
+      'Starts or stops recording the live input onto the timeline: the record button (R). Starting opens the input if it is off (the first time, the browser asks the person for the microphone), runs the loop if it is not running, and records from where the playhead is. Each time the loop comes round, what was played lands as a take: a new sound (source "take" in list_sounds) with a stroke of its own on free rows, and the next pass is recorded over it. Stopping ends the take where the playhead is and leaves the loop playing; that last take lands a moment later, so read list_sounds again for it. What is recorded is what the person plays into the input: you cannot play into it. A pass with nothing played into it is not kept.',
+    area: 'input',
+    input: object({ recording: boolean('Record (true), or stop recording (false).') }, ['recording']),
+    needsAudio: true,
+    run: async (args: { recording: boolean }, host) => {
+      needEngine(host)
+      if (args.recording) await host.startRecording()
+      else await host.stopRecording()
+      await host.settle()
+      const state = host.state()
+      if (args.recording && state.recording.state !== 'recording') {
+        fail(`Recording did not start: ${state.recording.error ?? state.input.error ?? 'the live input is not on'}`)
+      }
+      return describeRecording(host)
+    },
+  },
+  {
+    name: 'save_take',
+    title: 'Save a take as a WAV file',
+    description:
+      'Hands a recorded take to the person\'s browser as a WAV file, as it was recorded: the ↓ on its row under Takes. Takes are kept in this browser only, so this is how one leaves it.',
+    area: 'input',
+    input: object({ soundId: SOUND_ID }, ['soundId']),
+    run: async (args: { soundId: number }, host) => {
+      const take = findSound(host, args.soundId)
+      if (take.source !== 'take') fail(`"${take.name}" is a ${take.source} sound, not a take.`)
+      if (!(await host.saveTake(take.id))) fail(`The audio of "${take.name}" is no longer kept in this browser.`)
+      return { saved: `${take.name}.wav`, where: "The person's downloads" }
+    },
+  },
+  {
+    name: 'delete_take',
+    title: 'Delete a take',
+    description:
+      'Deletes a recorded take from this browser: the × on its row under Takes. It cannot be undone, so ask the person first. A take with strokes on the timeline, or that a made sound is made from, cannot be deleted: remove those first (remove_strokes, delete_sound).',
+    area: 'input',
+    input: object({ soundId: SOUND_ID }, ['soundId']),
+    consequential: true,
+    run: async (args: { soundId: number }, host) => {
+      const take = findSound(host, args.soundId)
+      if (take.source !== 'take') fail(`"${take.name}" is a ${take.source} sound, not a take.`)
+      if (host.state().takesInUse.has(take.id)) {
+        fail(`"${take.name}" is in use: it has strokes on the timeline, or a made sound is made from it. Remove those first (remove_strokes, delete_sound), then delete it.`)
+      }
+      host.deleteTake(take.id)
+      await host.settle()
+      return { deleted: take.name, takes: describeTakes(host) }
+    },
   },
   {
     name: 'measure_latency',

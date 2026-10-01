@@ -9,11 +9,14 @@ import type { Patch, SoundKind } from '@kieranklaassen/live-mix'
 import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
 
 /**
- * Sample ids at and above this are made sounds, counting up as they are
- * made. Server samples count up from one, local files down from minus one and
- * factory sounds up from a thousand million, so the four never meet.
+ * Sample ids from here are made sounds, counting up as they are made. Server
+ * samples count up from one, local files down from minus one, factory sounds
+ * up from a thousand million and recorded takes up from three (takes.ts), so
+ * the five never meet.
  */
 export const MADE_SAMPLE_ID_BASE = 2_000_000_000
+/** One past the last id a made sound can have: recorded takes start here. */
+export const MADE_SAMPLE_ID_END = 3_000_000_000
 
 /** A made sound's url: nothing is fetched, the sound is rendered when first needed. */
 export const MADE_URL_SCHEME = 'made:'
@@ -45,7 +48,7 @@ export interface MadeSound {
 }
 
 export function isMadeSampleId(sampleId: number): boolean {
-  return sampleId >= MADE_SAMPLE_ID_BASE
+  return sampleId >= MADE_SAMPLE_ID_BASE && sampleId < MADE_SAMPLE_ID_END
 }
 
 export function madeSoundUrl(sampleId: number): string {

@@ -3,14 +3,12 @@ import { useEffect, useEffectEvent, useState, type CSSProperties, type ReactNode
 import type { ControlSurface } from '@kieranklaassen/live-mix'
 import { DeviceChainView, DeviceFrame, type MeterSource } from '@kieranklaassen/live-mix/react'
 
-import type { ContextLatency } from '@/audio/latency'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
-import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
 import InstrumentRack, { LIST_FRAME, STRIP_KNOB_SIZE } from './instrument-rack'
 import Keyboard from './keyboard'
-import LiveInputControls, { type LiveInputState } from './live-input-controls'
+import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapPanel from './midi-map-panel'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
@@ -19,18 +17,7 @@ import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-co
 import { Flow, FlowLegend, Hint, InBlock, Level, OutBlock, useStripLevel } from './signal-flow'
 import { useRenderCount } from './use-render-count'
 
-export interface LiveInputPanelProps {
-  input: LiveInputState
-  latency: ContextLatency | null
-  measurement: RoundTripMeasurement | null
-  measuring: boolean
-  measureError: string | null
-  onInputEnabledChange: (enabled: boolean) => void
-  onMonitorChange: (monitor: boolean) => void
-  onLevelChange: (level: number) => void
-  onPanChange: (pan: number) => void
-  onMeasure: () => void
-}
+export type { LiveInputPanelProps }
 
 /**
  * The channels whose devices the strip can show, in signal order: three that
@@ -361,7 +348,7 @@ export default function DeviceStrip({
             ))}
           {shown === 'input' && (
             <>
-              <div className="w-80 shrink-0 [&>*]:h-full">
+              <div className="w-[420px] shrink-0 [&>*]:h-full">
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
               <Flow kind="audio" />

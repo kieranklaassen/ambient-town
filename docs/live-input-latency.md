@@ -102,6 +102,14 @@ round trip (`baseLatency` ≈ 2.7 ms at 48 kHz, `outputLatency` 10–20 ms); a
 class-compliant interface at a 128-frame buffer, 10–20 ms. Safari cannot show
 `outputLatency` and its capture is demo-grade by the app's own assumptions.
 
+## What the round trip is used for
+
+Recorded takes are moved earlier by it, so an overdub sits where it was played
+(`docs/live-looping.md`). A measured round trip is kept per input device and
+used from then on; until one has been measured the takes use
+`Base + Output + Input` from the readout, with 10 ms assumed for an input the
+browser says nothing about. The readout's **Takes** line shows which.
+
 ## Limits and follow-ups
 
 - No plugin-delay compensation on the live path; the plate reports
