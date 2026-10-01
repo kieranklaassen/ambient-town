@@ -6,11 +6,9 @@ import {
   AUTOMATION_FLOOR_DB,
   AUTOMATION_RANGE_DB,
   AUTOMATION_RELEASE_SEC,
-  arrangeBySample,
   automationBreakpoints,
   automationDb,
   regionToClip,
-  regionsToClips,
   sampleSourceId,
 } from './regions-to-clips'
 import { effectiveFades } from './timeline-clips'
@@ -65,54 +63,6 @@ describe('regionToClip', () => {
     expect(regionToClip(region({ durationSec: 30, sourceDurationSec: null }))).not.toHaveProperty(
       'loop',
     )
-  })
-})
-
-describe('regionsToClips', () => {
-  it('maps every sounding stroke in order', () => {
-    const clips = regionsToClips([region(), region({ id: 'r2', startSec: 12, rows: 4 })], new Map())
-    expect(clips.map((clip) => clip.id)).toEqual(['r1', 'r2'])
-    expect(clips.map((clip) => clip.gainDb)).toEqual([0, 6])
-    expect(clips[1].startSec).toBe(12)
-  })
-
-  it('leaves muted strokes out', () => {
-    const clips = regionsToClips(
-      [region(), region({ id: 'quiet', muted: true }), region({ id: 'r3', startSec: 20 })],
-      new Map(),
-    )
-    expect(clips.map((clip) => clip.id)).toEqual(['r1', 'r3'])
-    expect(regionsToClips([region({ muted: true })], new Map())).toEqual([])
-  })
-
-  it('sets loop on the strokes that outlast their source', () => {
-    const clips = regionsToClips([region(), region({ id: 'long', durationSec: 20 })], new Map())
-    expect(clips[0]).not.toHaveProperty('loop')
-    expect(clips[1].loop).toBe(true)
-  })
-
-  it('prefers the overlap-derived fades so the drawn crossfade is the played one', () => {
-    const a = region({ id: 'a', sampleId: 1, startSec: 0, offsetSec: 0 })
-    const b = region({ id: 'b', sampleId: 2, startSec: 3, offsetSec: 0 })
-    const fades = effectiveFades([a, b])
-    const clips = regionsToClips([a, b], fades)
-    expect(clips[0].fadeOutSec).toBe(fades.get('a')?.fadeOutSec)
-    expect(clips[1].fadeInSec).toBe(fades.get('b')?.fadeInSec)
-    expect(clips[0].fadeOutSec).toBe(1)
-  })
-
-  it('plays strokes on separate rows at full length, without a crossfade', () => {
-    const a = region({ id: 'a', startSec: 0, row: 0 })
-    const b = region({ id: 'b', startSec: 3, row: 2 })
-    const clips = regionsToClips([a, b], effectiveFades([a, b]))
-    expect(clips[0].fadeOutSec).toBe(0)
-    expect(clips[1].fadeInSec).toBe(0)
-  })
-
-  it('falls back to a stroke’s own fades when the map has none for it', () => {
-    const clips = regionsToClips([region({ fadeInSec: 0.25, fadeOutSec: 0.5 })], new Map())
-    expect(clips[0].fadeInSec).toBe(0.25)
-    expect(clips[0].fadeOutSec).toBe(0.5)
   })
 })
 
@@ -234,56 +184,5 @@ describe('automationBreakpoints', () => {
     expect(lane.valueAt(22)).toBeCloseTo(-10, 5)
     expect(lane.valueAt(24.02)).toBe(0)
     expect(lane.valueAt(30)).toBe(0)
-  })
-})
-
-describe('arrangeBySample', () => {
-  const pad = region({ id: 'pad-1', sampleId: 7, startSec: 0 })
-  const bell = region({ id: 'bell-1', sampleId: 9, startSec: 2, rows: 4 })
-  const padAgain = region({
-    id: 'pad-2',
-    sampleId: 7,
-    startSec: 10,
-    automation: [
-      [0, 0.5],
-      [1, 1],
-    ],
-  })
-
-  it('groups the strokes by sample, in the order the samples first appear', () => {
-    const arrangement = arrangeBySample([pad, bell, padAgain], new Map())
-    expect(arrangement.map((part) => part.sampleId)).toEqual([7, 9])
-    expect(arrangement[0].clips.map((clip) => clip.id)).toEqual(['pad-1', 'pad-2'])
-    expect(arrangement[1].clips.map((clip) => clip.id)).toEqual(['bell-1'])
-    expect(Object.keys(arrangement[0]).sort()).toEqual(['automation', 'clips', 'sampleId'])
-  })
-
-  it('gives each sample its own clips and its own level lane', () => {
-    const [pads, bells] = arrangeBySample([pad, bell, padAgain], new Map())
-    expect(pads.clips).toEqual(regionsToClips([pad, padAgain], new Map()))
-    expect(pads.automation).toEqual(automationBreakpoints([pad, padAgain]))
-    expect(pads.automation.length).toBeGreaterThan(0)
-    expect(bells.clips).toEqual([regionToClip(bell)])
-    expect(bells.clips[0].gainDb).toBe(6)
-    // The bell has no automated stroke: its track stays at unity.
-    expect(bells.automation).toEqual([])
-  })
-
-  it('hands the crossfades through to the clips', () => {
-    const overlapping = region({ id: 'pad-3', sampleId: 7, startSec: 3 })
-    const regions = [pad, overlapping]
-    const [pads] = arrangeBySample(regions, effectiveFades(regions))
-    expect(pads.clips[0].fadeOutSec).toBe(1)
-    expect(pads.clips[1].fadeInSec).toBe(1)
-  })
-
-  it('keeps a sample whose strokes are all muted, playing nothing', () => {
-    const arrangement = arrangeBySample([{ ...pad, muted: true }, bell], new Map())
-    expect(arrangement[0]).toEqual({ sampleId: 7, clips: [], automation: [] })
-    expect(arrangement[1].clips).toHaveLength(1)
-  })
-
-  it('is empty for an empty field', () => {
-    expect(arrangeBySample([], new Map())).toEqual([])
   })
 })

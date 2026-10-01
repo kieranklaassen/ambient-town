@@ -24,6 +24,7 @@ import {
 import { ChordPlayer } from '@/audio/chord-player'
 import { DEFAULT_CHORDS, chordParameters, generateChords, type ChordSetup } from '@/audio/chords'
 import { voiceChords } from '@/audio/lilt/music'
+import { soundOps } from '@/audio/arrangement-score'
 import { createLiveControlSurface } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
@@ -207,10 +208,19 @@ function Strip({
     player.parameters = chordParameters(chords, scale)
   }, [player, chords, scale])
   return (
-    <LiveMixProvider engine={live?.engine ?? null}>
+    <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
       <DeviceStrip
         enabled={enabled}
         live={live}
+        onSoundNeeded={(needed) => {
+          // The page's wiring: the arrangement gives the sound its track.
+          if (!live) return
+          const ops = soundOps(live.document.score, {
+            sampleId: needed.sampleId,
+            name: needed.name,
+          })
+          if (ops.length > 0) live.document.apply({ type: 'batch', ops }, { history: false })
+        }}
         rows={rows}
         settings={DEFAULT_REVERB_SETTINGS}
         onChange={() => {}}
@@ -484,7 +494,9 @@ describe('DeviceStrip with audio', () => {
     fireEvent.click(tab('sound'))
     expect(screen.getByTestId('device-sound').textContent).toContain('Effects on every stroke')
     expect(within(screen.getByTestId('device-sound')).getByRole('heading').textContent).toContain('Rain on tin')
-    const { track } = live.brushTrack(7)
+    // The strip asked the arrangement for the sound's track; the chain shows once the engine has it.
+    await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+    const track = live.brushTrack(7)!.track
     expect(track.strip.inserts).toHaveLength(1)
     expect(within(screen.getByTestId('sound-chain')).queryAllByRole('heading')).toEqual([])
     await act(async () => {
@@ -492,6 +504,14 @@ describe('DeviceStrip with audio', () => {
     })
     await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'echo']))
     expect((screen.getByRole('button', { name: 'Move echo earlier' }) as HTMLButtonElement).disabled).toBe(true)
+    // The effect is in the arrangement, so it is saved and one undo takes it off again.
+    const saved = live.document.score.tracks[0]
+    expect(saved.strip.inserts.map((device) => device.deviceId)).toEqual(['utility', 'echo'])
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility'])
   })
 
   it('asks for a sound when none is active', async () => {

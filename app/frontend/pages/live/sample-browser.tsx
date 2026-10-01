@@ -1,6 +1,6 @@
 import { router, useForm } from '@inertiajs/react'
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls } from './local-folder'
+import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { setSampleDragData } from './sample-drag'
 import { SOUND_KIND_LABELS, SoundIcon } from '@kieranklaassen/live-mix/react'
 
@@ -17,6 +17,8 @@ interface SampleBrowserProps {
   onPlay: (sample: SampleItem) => void
   onStop: () => void
   onLocalSamplesChange: (samples: SampleItem[], folderName: string | null) => void
+  /** Local sounds the arrangement uses; a file of the same name picks its strokes back up. */
+  knownLocalSounds?: readonly KnownLocalSound[]
   /** The sample the paint tool lays down; clicking a row picks it. */
   brushSampleId: number | null
   onPickBrush: (sample: SampleItem) => void
@@ -35,7 +37,7 @@ export function formatLength(sec: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
-export default function SampleBrowser({ samples, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, brushSampleId, onPickBrush, brushColours, sampleInfo, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, sampleInfo, className = '', style, children }: SampleBrowserProps) {
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
   const [tab, setTab] = useState<BrowserTab>('library')
@@ -62,7 +64,7 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
     if (folderMode === 'file-input') { localFileInput.current?.click(); return }
     setLoadingLocal(true)
     try {
-      const result = await pickLocalFolderSamples(localSamples)
+      const result = await pickLocalFolderSamples(localSamples, knownLocalSounds)
       if (result.status === 'unavailable') { localFileInput.current?.click(); return }
       if (result.status === 'cancelled') return
       revokeLocalSampleUrls(localSamples)
@@ -74,7 +76,7 @@ export default function SampleBrowser({ samples, localSamples, localFolderName, 
   }
   function onLocalFilesSelected(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return
-    const next = filesToLocalSamples(Array.from(fileList), localSamples)
+    const next = filesToLocalSamples(Array.from(fileList), localSamples, knownLocalSounds)
     if (next.length === 0) { setLocalError('No audio files found in that selection.'); return }
     revokeLocalSampleUrls(localSamples)
     const first = fileList[0]

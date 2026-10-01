@@ -14,25 +14,33 @@
 // The synth track plays the app's sine core or any instrument in the device
 // registry, and every channel (synth, each brush track, the input, the
 // master) takes a chain of registry effects after the inserts listed above.
+//
+// The painted half of that graph is not built here. The clips group, the
+// brush tracks, their clips, level lanes and effects, and the effects added
+// to the master are declared in the arrangement's score document
+// (`arrangement-score.ts`); the library's renderer keeps the graph in step
+// with it, so an edit, an undo and a reload all reach the audio the same way.
+// The synth, the plate and the live input are made by hand and stay outside
+// the document.
 
 import {
-  ParamLane,
+  Arbiter,
+  ScoreDocument,
   createEngine,
-  createUtility,
+  findTrack,
   isNoteDevice,
-  nodeDeviceParam,
+  loadScore,
+  serializeScore,
   type AudioTrack,
-  type Breakpoint,
-  type Clip,
   type Engine,
   type EngineOptions,
   type GroupTrack,
   type InstrumentTrack,
-  type LaneWriter,
   type LiveInputTrack,
   type LoadedSample,
   type NoteDevice,
-  type Utility,
+  type ParamLane,
+  type ScoreRenderer,
 } from '@kieranklaassen/live-mix'
 import {
   SAMPLE_DEVICE_IDS,
@@ -42,6 +50,18 @@ import {
   type WasmDeviceOptions,
 } from '@kieranklaassen/live-mix/dsp'
 
+import {
+  CLIPS_GROUP,
+  LOOP_LENGTH_SEC,
+  SCHEDULE_LOOKAHEAD_SEC,
+  brushLaneId,
+  brushTrackName,
+  brushTracksOf,
+  createArrangementScore,
+  isArrangementScore,
+  isRenderable,
+  repairOps,
+} from './arrangement-score'
 import {
   createInstrument,
   loadSampleIntoInstrument,
@@ -58,11 +78,8 @@ import {
 } from './latency-probe'
 
 export type { LoadedSample }
+export { LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
 
-/** The loop the timeline paints onto, in seconds. */
-export const LOOP_LENGTH_SEC = 32
-/** How far ahead of the audio clock clip starts are handed to the graph. */
-export const SCHEDULE_LOOKAHEAD_SEC = 0.2
 export const SCHEDULE_TICK_MS = 40
 export const DEFAULT_MASTER_GAIN = 0.8
 /** The app's own sine core: what the keys play until another instrument is picked. */
@@ -109,18 +126,6 @@ export interface BrushTrack {
   automation: ParamLane
 }
 
-interface BrushChannel extends BrushTrack {
-  trim: Utility
-  writer: LaneWriter
-}
-
-/** One sample's part of the arrangement: its clips and its level lane in dB. */
-export interface BrushArrangement {
-  sampleId: number
-  clips: readonly Clip[]
-  automation: readonly Breakpoint[]
-}
-
 /**
  * What the library's engine is made with. A bounce makes a second engine with
  * the same options on an offline context, so the file is the mix that plays.
@@ -131,10 +136,6 @@ export const LIVE_ENGINE_OPTIONS = {
   loop: { enabled: true, lengthSec: LOOP_LENGTH_SEC },
   tickMs: SCHEDULE_TICK_MS,
 } as const satisfies Omit<EngineOptions, 'context'>
-
-export function brushTrackName(sampleId: number): string {
-  return `brush-${sampleId}`
-}
 
 export type ReverbParam = 'mix' | 'decay' | 'damping' | 'predelayMs'
 
@@ -149,9 +150,20 @@ export interface LiveEngineDeviceOptions {
 export class LiveEngine {
   readonly context: AudioContext
   readonly engine: Engine
+  /** The arrangement the engine follows: what is painted, saved and undone. */
+  readonly document: ScoreDocument
+  /** Keeps the graph in step with the document. */
+  readonly renderer: ScoreRenderer
+  /** In front of the document for the kit's faders, mutes and device chains, so they save and undo too. */
+  readonly arbiter: Arbiter
   readonly synth: InstrumentTrack
   /** The bus every brush track feeds: one level and pan for all painted sound. */
   readonly clips: GroupTrack
+  /**
+   * The saved arrangement as text, when the engine could not render it and
+   * started from an empty one instead. Null when what was handed in plays.
+   */
+  readonly unplayable: string | null
   /** Live input (mic/instrument); node-free until a stream is attached. */
   readonly input: LiveInputTrack
   readonly plate: DattorroReverb
@@ -168,47 +180,68 @@ export class LiveEngine {
   private sineOnMaster = false
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
   private inputStream: MediaStream | null = null
-  private readonly brushes = new Map<number, BrushChannel>()
+  private readonly brushes = new Map<number, BrushTrack>()
+  private readonly renderListeners = new Set<() => void>()
+  private renderCountValue = 0
+  private readonly stopFollowing: () => void
 
   private constructor(
     context: AudioContext,
     engine: Engine,
+    document: ScoreDocument,
+    renderer: ScoreRenderer,
+    unplayable: string | null,
     synth: InstrumentTrack,
-    clips: GroupTrack,
     input: LiveInputTrack,
     plate: DattorroReverb,
     instrument: InstrumentDevice,
   ) {
     this.context = context
     this.engine = engine
+    this.document = document
+    this.renderer = renderer
+    this.arbiter = new Arbiter(document, { renderer })
+    this.unplayable = unplayable
     this.synth = synth
-    this.clips = clips
+    this.clips = renderer.group(CLIPS_GROUP)
     this.input = input
     this.plate = plate
     this.instrument = instrument
+    // Registered after the renderer's own listener, so by the time this one
+    // asks, the render the change caused is already queued.
+    this.stopFollowing = document.onChange(() => void this.announceRender())
   }
 
   // Must be called from a user gesture so the AudioContext can start.
-  static async start(): Promise<LiveEngine> {
+  static async start(document?: ScoreDocument): Promise<LiveEngine> {
     const context = new AudioContext({ latencyHint: 'interactive' })
     await context.resume()
-    return LiveEngine.create(context)
-  }
-
-  /** Builds the graph on an existing context (what `start` does after creating one). */
-  static async create(
-    context: AudioContext,
-    devices: LiveEngineDeviceOptions = {},
-  ): Promise<LiveEngine> {
-    return LiveEngine.build(createEngine({ context, ...LIVE_ENGINE_OPTIONS }), devices)
+    return LiveEngine.create(context, {}, document)
   }
 
   /**
-   * Builds the graph on an engine that already exists. A bounce hands in one
-   * the library made on an offline context, which has no `close`; the caller
-   * disposes that engine itself.
+   * Builds the graph on an existing context (what `start` does after creating
+   * one) and makes it follow `document`; without one the engine starts on an
+   * empty arrangement of its own.
    */
-  static async build(engine: Engine, devices: LiveEngineDeviceOptions = {}): Promise<LiveEngine> {
+  static async create(
+    context: AudioContext,
+    devices: LiveEngineDeviceOptions = {},
+    document: ScoreDocument = new ScoreDocument(createArrangementScore()),
+  ): Promise<LiveEngine> {
+    return LiveEngine.build(createEngine({ context, ...LIVE_ENGINE_OPTIONS }), devices, document)
+  }
+
+  /**
+   * Builds the graph on an engine that already exists and makes it follow
+   * `document`. A bounce hands in an engine the library made on an offline
+   * context, which has no `close`; the caller disposes that engine itself.
+   */
+  static async build(
+    engine: Engine,
+    devices: LiveEngineDeviceOptions = {},
+    document: ScoreDocument = new ScoreDocument(createArrangementScore()),
+  ): Promise<LiveEngine> {
     const context = engine.context as AudioContext
     const [instrument, plate] = await Promise.all([
       createInstrument(context, devices.instrument),
@@ -217,12 +250,57 @@ export class LiveEngine {
     registerStockWasmDevices(engine.devices)
     const synth = engine.addInstrumentTrack('synth', { device: instrument })
     engine.master.addInsert(plate)
-    const clips = engine.addGroup('clips')
     const input = engine.addLiveInputTrack('input')
 
-    const live = new LiveEngine(context, engine, synth, clips, input, plate, instrument)
+    const unplayable = makePlayable(document, engine)
+    // The app fetches and decodes samples itself (it wants their peaks and
+    // kind for the field), so the renderer is told not to.
+    const renderer = loadScore(engine, document, {
+      resolveSource: () => undefined,
+      onError: (error) => console.error('Ambient Live: the arrangement did not render', error),
+    })
+    await renderer.whenIdle()
+
+    const live = new LiveEngine(
+      context,
+      engine,
+      document,
+      renderer,
+      unplayable,
+      synth,
+      input,
+      plate,
+      instrument,
+    )
     if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
     return live
+  }
+
+  // Following the document -----------------------------------------------------
+
+  /** Resolves once the graph reflects every change made to the document so far. */
+  async whenRendered(): Promise<void> {
+    await Promise.resolve()
+    await this.renderer.whenIdle()
+  }
+
+  /** Goes up each time the graph has caught up with the document; a change to it means tracks may have come or gone. */
+  get renderCount(): number {
+    return this.renderCountValue
+  }
+
+  /** Called each time the graph has caught up with the document. */
+  onRendered(listener: () => void): () => void {
+    this.renderListeners.add(listener)
+    return () => {
+      this.renderListeners.delete(listener)
+    }
+  }
+
+  private async announceRender(): Promise<void> {
+    await this.whenRendered()
+    this.renderCountValue += 1
+    for (const listener of [...this.renderListeners]) listener()
   }
 
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
@@ -337,59 +415,38 @@ export class LiveEngine {
 
   // Brush tracks -------------------------------------------------------------
 
-  /** The track a sample's strokes play through, made the first time it is asked for. */
-  brushTrack(sampleId: number): BrushTrack {
-    const existing = this.brushes.get(sampleId)
-    if (existing) return existing
-    const track = this.engine.addAudioTrack(brushTrackName(sampleId), {
-      lookaheadSec: SCHEDULE_LOOKAHEAD_SEC,
-    })
-    this.clips.add(track)
-    const trim = createUtility(this.context)
-    track.strip.addInsert(trim)
-    const automation = new ParamLane({ min: -60, max: 12, defaultValue: 0 })
-    const writer = this.engine.automation.add(automation, nodeDeviceParam(trim, 'gainDb'))
-    const channel: BrushChannel = { sampleId, track, automation, trim, writer }
-    this.brushes.set(sampleId, channel)
-    return channel
-  }
-
-  /** Every brush track, in the order the samples were first painted. */
-  brushTracks(): BrushTrack[] {
-    return [...this.brushes.values()]
-  }
-
-  removeBrushTrack(sampleId: number): void {
-    const channel = this.brushes.get(sampleId)
-    if (!channel) return
-    this.brushes.delete(sampleId)
-    this.engine.automation.remove(channel.writer)
-    // The effects added to the sound in the device strip go with its track.
-    const effects = channel.track.strip.inserts.filter((device) => device !== channel.trim)
-    this.clips.remove(channel.track)
-    this.engine.removeTrack(channel.track.name)
-    channel.trim.dispose()
-    for (const device of effects) device.dispose()
-  }
-
   /**
-   * Hand the engine the whole arrangement. Samples in it get a track if they
-   * have none; tracks of samples no longer in it play nothing but stay, so a
-   * mixer setting survives taking the last stroke off and painting again.
+   * The track a sample's strokes play through, once the document has given
+   * the sound one (`soundOps`) and the graph has caught up; null until then.
    */
-  setArrangement(arrangement: readonly BrushArrangement[]): void {
-    const present = new Set<number>()
-    for (const part of arrangement) {
-      present.add(part.sampleId)
-      const channel = this.brushTrack(part.sampleId)
-      channel.track.clips.set([...part.clips])
-      channel.automation.replace(part.automation)
+  brushTrack(sampleId: number): BrushTrack | null {
+    const name = brushTrackName(sampleId)
+    const rendered = this.renderer.rendered
+    if (!rendered || findTrack(rendered, name)?.kind !== 'audio') {
+      this.brushes.delete(sampleId)
+      return null
     }
-    for (const channel of this.brushes.values()) {
-      if (present.has(channel.sampleId)) continue
-      channel.track.clips.set([])
-      channel.automation.clear()
+    try {
+      const track = this.renderer.audioTrack(name)
+      const automation = this.renderer.lane(brushLaneId(sampleId))
+      const known = this.brushes.get(sampleId)
+      if (known && known.track === track && known.automation === automation) return known
+      const brush: BrushTrack = { sampleId, track, automation }
+      this.brushes.set(sampleId, brush)
+      return brush
+    } catch {
+      // Declared but not in the graph yet: the next render brings it.
+      return null
     }
+  }
+
+  /** Every brush track in the graph, in the order the sounds were first used. */
+  brushTracks(): BrushTrack[] {
+    const rendered = this.renderer.rendered
+    if (!rendered) return []
+    return brushTracksOf(rendered)
+      .map(({ sampleId }) => this.brushTrack(sampleId))
+      .filter((brush): brush is BrushTrack => brush !== null)
   }
 
   // Live input ---------------------------------------------------------------
@@ -458,8 +515,12 @@ export class LiveEngine {
     return this.engine.samples.get(String(sampleId))
   }
 
+  /**
+   * Drops a sample's decoded audio. Its strokes stay in the arrangement and
+   * fall silent until the sound is loaded again.
+   */
   forgetSample(sampleId: number): void {
-    this.removeBrushTrack(sampleId)
+    this.brushTrack(sampleId)?.track.stopAll()
     this.engine.samples.forget(String(sampleId))
     if (this.voiceSampleId === sampleId) this.voiceSampleId = null
     if (this.instrumentSampleId === sampleId) this.instrumentSampleId = null
@@ -497,8 +558,32 @@ export class LiveEngine {
       if (device !== this.instrument) device.dispose()
     }
     this.retiring.clear()
+    this.stopFollowing()
+    this.renderListeners.clear()
+    this.arbiter.dispose()
     this.engine.dispose()
     await this.context.close()
   }
 }
 
+/**
+ * Leaves `document` in a state the engine can render. Effects this build no
+ * longer has are taken out; a document that still cannot be rendered, or that
+ * this app did not write, is replaced by an empty arrangement and returned as
+ * text so the caller can keep it.
+ */
+function makePlayable(document: ScoreDocument, engine: Engine): string | null {
+  if (isArrangementScore(document.score)) {
+    const repairs = repairOps(document.score, engine.devices)
+    if (repairs.length > 0) {
+      document.apply(
+        { type: 'batch', ops: repairs, label: 'Drop effects this build lacks' },
+        { history: false },
+      )
+    }
+    if (isRenderable(document.score, engine.devices)) return null
+  }
+  const unplayable = serializeScore(document.score)
+  document.load(createArrangementScore())
+  return unplayable
+}

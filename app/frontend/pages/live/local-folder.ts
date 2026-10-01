@@ -54,13 +54,25 @@ export function nextLocalSampleId(existing: readonly Pick<SampleItem, 'id'>[]): 
   return min - 1
 }
 
-export function filesToLocalSamples(files: readonly File[], existing: readonly Pick<SampleItem, 'id'>[] = []): SampleItem[] {
-  let nextId = nextLocalSampleId(existing)
+/** A local sound the arrangement already uses: a picked file of the same name takes its id, and its strokes with it. */
+export type KnownLocalSound = Pick<SampleItem, 'id' | 'name'>
+
+export function filesToLocalSamples(
+  files: readonly File[],
+  existing: readonly Pick<SampleItem, 'id'>[] = [],
+  known: readonly KnownLocalSound[] = [],
+): SampleItem[] {
+  const knownIds = new Map<string, number>()
+  for (const sound of known) if (!knownIds.has(sound.name)) knownIds.set(sound.name, sound.id)
+  // Fresh ids start below every id in use, so a new file never lands on a known sound's strokes.
+  let nextId = nextLocalSampleId([...existing, ...known])
   const samples: SampleItem[] = []
   for (const file of files) {
     if (!isAudioFile(file)) continue
-    samples.push({ id: nextId, name: file.name, url: URL.createObjectURL(file) })
-    nextId -= 1
+    const knownId = knownIds.get(file.name)
+    knownIds.delete(file.name)
+    samples.push({ id: knownId ?? nextId, name: file.name, url: URL.createObjectURL(file) })
+    if (knownId === undefined) nextId -= 1
   }
   return samples
 }
@@ -91,13 +103,16 @@ async function collectAudioFilesFromDirectory(
   return files
 }
 
-export async function pickLocalFolderSamples(existing: readonly Pick<SampleItem, 'id'>[] = []): Promise<PickLocalFolderResult> {
+export async function pickLocalFolderSamples(
+  existing: readonly Pick<SampleItem, 'id'>[] = [],
+  known: readonly KnownLocalSound[] = [],
+): Promise<PickLocalFolderResult> {
   if (typeof window.showDirectoryPicker !== 'function') return { status: 'unavailable' }
   const started = performance.now()
   try {
     const handle = await window.showDirectoryPicker({ mode: 'read' })
     const files = await collectAudioFilesFromDirectory(handle)
-    return { status: 'picked', folderName: handle.name, samples: filesToLocalSamples(files, existing) }
+    return { status: 'picked', folderName: handle.name, samples: filesToLocalSamples(files, existing, known) }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       return { status: directoryPickerAbortReason(performance.now() - started) }

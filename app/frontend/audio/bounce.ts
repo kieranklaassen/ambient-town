@@ -4,9 +4,11 @@
 // so a bounce is a function of the arrangement alone. This module reads what
 // the running engine is playing (strokes as clips, level lanes, the mixer, the
 // effect chains, the plate) and builds the same graph a second time with
-// `LiveEngine.build`, the code that built the first. One pass of the timeline
-// is rendered without the loop, the reverb rings out after the last stroke
-// instead of being cut, and the file ends where the sound does.
+// `LiveEngine.build`, the code that built the first: the strokes and lanes go
+// into the second engine's own score document, as they do in the first. One
+// pass of the timeline is rendered without the loop, the reverb rings out
+// after the last stroke instead of being cut, and the file ends where the
+// sound does.
 //
 // Not in a bounce: what is played by hand (the keys, MIDI, the live input).
 //
@@ -14,6 +16,7 @@
 // pages, or server-derived state.
 
 import {
+  ScoreDocument,
   encodeWav,
   isAlignmentDelay,
   renderOffline,
@@ -24,16 +27,25 @@ import {
   type DeviceRegistry,
   type Engine,
   type OfflineContextFactory,
+  type Operation,
   type PlanarAudio,
+  type Score,
   type WavBitDepth,
 } from '@kieranklaassen/live-mix'
 
+import {
+  brushLaneId,
+  brushTrackName,
+  createArrangementScore,
+  soundOps,
+} from './arrangement-score'
 import {
   BRUSH_PINNED_INSERTS,
   LIVE_ENGINE_OPTIONS,
   LiveEngine,
   MASTER_PINNED_INSERTS,
   SCHEDULE_TICK_MS,
+  type BrushTrack,
   type LiveEngineDeviceOptions,
 } from './live-engine'
 
@@ -178,10 +190,50 @@ async function createEffects(
   return created
 }
 
+/**
+ * Puts the captured strokes and level lanes into the offline engine's own
+ * document, which gives each sound its track, and waits for the graph.
+ */
+async function arrange(offline: LiveEngine, brushes: readonly BrushState[]): Promise<void> {
+  const ops: Operation[] = []
+  for (const brush of brushes) {
+    // Each sound's ops are worked out against a document the ones before it
+    // have not reached yet; they only ever name their own sound, so that holds.
+    ops.push(
+      ...soundOps(offline.document.score, {
+        sampleId: brush.sampleId,
+        name: brushTrackName(brush.sampleId),
+      }),
+    )
+    for (const clip of brush.clips) {
+      ops.push({ type: 'clip.add', track: brushTrackName(brush.sampleId), clip })
+    }
+    if (brush.automation.length > 0) {
+      ops.push({
+        type: 'lane.setBreakpoints',
+        id: brushLaneId(brush.sampleId),
+        breakpoints: brush.automation,
+      })
+    }
+  }
+  if (ops.length === 0) return
+  offline.document.apply({ type: 'batch', ops, label: 'Bounce' }, { history: false })
+  await offline.whenRendered()
+}
+
+function brushOf(offline: LiveEngine, sampleId: number): BrushTrack {
+  const brush = offline.brushTrack(sampleId)
+  if (!brush) throw new Error(`The sound ${sampleId} could not be rendered to a file.`)
+  return brush
+}
+
 /** Makes `offline`, a freshly built engine, the mix that was captured; the plate's values go in when it is built. */
 export async function applyMix(offline: LiveEngine, mix: MixState): Promise<void> {
   const { engine, context } = offline
   offline.plate.bypass = mix.plateBypass
+  // The document first: nothing changes it after this, so what is added to
+  // the strips by hand below is not something a later render would take off.
+  await arrange(offline, mix.brushes)
   for (const device of await createEffects(engine.devices, context, mix.masterEffects)) {
     engine.master.addInsert(device)
   }
@@ -189,7 +241,7 @@ export async function applyMix(offline: LiveEngine, mix: MixState): Promise<void
     offline.clips.strip.addInsert(device)
   }
   for (const brush of mix.brushes) {
-    const { track } = offline.brushTrack(brush.sampleId)
+    const { track } = brushOf(offline, brush.sampleId)
     for (const device of await createEffects(engine.devices, context, brush.effects)) {
       track.strip.addInsert(device)
     }
@@ -199,11 +251,8 @@ export async function applyMix(offline: LiveEngine, mix: MixState): Promise<void
   // usual ramp, and every track exists by now.
   applyStrip(offline.clips.strip, mix.clips.strip)
   for (const brush of mix.brushes) {
-    applyStrip(offline.brushTrack(brush.sampleId).track.strip, brush.strip)
+    applyStrip(brushOf(offline, brush.sampleId).track.strip, brush.strip)
   }
-  offline.setArrangement(
-    mix.brushes.map(({ sampleId, clips, automation }) => ({ sampleId, clips, automation })),
-  )
 }
 
 /** The highest sample of any channel, as a linear level. */
@@ -286,14 +335,29 @@ export interface Bounce {
   peak: number
 }
 
+/**
+ * The document a render starts from. The engine takes its loop from the
+ * score, so the one pass is declared there: no wrap, and no end for a stroke
+ * that overhangs the loop to be cut at.
+ */
+function onePassScore(): Score {
+  const score = createArrangementScore()
+  score.transport.loop = { enabled: false, lengthSec: null }
+  return score
+}
+
 /** The mix as it will be rendered: what `captureMix` read, with the plate's start-up values. */
 function buildOffline(mix: MixState, devices: LiveEngineDeviceOptions) {
   return async (engine: Engine): Promise<void> => {
-    const offline = await LiveEngine.build(engine, {
-      ...devices,
-      // Handed over at creation, so the plate starts on them instead of gliding from its defaults.
-      plate: { ...devices.plate, params: mix.plate.params },
-    })
+    const offline = await LiveEngine.build(
+      engine,
+      {
+        ...devices,
+        // Handed over at creation, so the plate starts on them instead of gliding from its defaults.
+        plate: { ...devices.plate, params: mix.plate.params },
+      },
+      new ScoreDocument(onePassScore()),
+    )
     await applyMix(offline, mix)
   }
 }
@@ -321,7 +385,7 @@ export async function bounce(live: LiveEngine, options: BounceOptions = {}): Pro
       master: { ...LIVE_ENGINE_OPTIONS.master, gain: mix.masterLevel },
       // The buffers arrive decoded; nothing draws or classifies them here.
       samples: { peaks: false, analysis: false },
-      // One pass: no wrap, and no end for a stroke that overhangs the loop to be cut at.
+      // One pass, as `onePassScore` declares it.
       loop: { enabled: false, lengthSec: Infinity },
       devices: live.engine.devices,
     },

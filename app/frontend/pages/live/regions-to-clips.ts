@@ -1,10 +1,12 @@
 // Maps the paint field's strokes (with their overlap-derived fades) to what
-// the engine plays: per sample, the clips of its track and the automation of
-// its level. Pure, so the scheduling contract is provable without audio: what
-// the field draws is exactly what the tracks play.
+// the engine plays: a stroke's clip, and the level automation of one sample's
+// strokes. Pure, so the scheduling contract is provable without audio: what
+// the field draws is exactly what the tracks play. `arrangement.ts` writes
+// both into the score document.
 
 import type { Breakpoint, Clip } from '@kieranklaassen/live-mix'
 
+import { sampleSourceId } from '@/audio/arrangement-score'
 import {
   clipEndSec,
   isClipLooping,
@@ -20,9 +22,7 @@ export const AUTOMATION_RANGE_DB = 40
 /** How long the level takes to return to unity after an automated stroke ends. */
 export const AUTOMATION_RELEASE_SEC = 0.02
 
-export function sampleSourceId(sampleId: number): string {
-  return String(sampleId)
-}
+export { sampleSourceId }
 
 export function regionToClip(region: SampleRegion, fades: ClipFades = region): Clip {
   const clip: Clip = {
@@ -38,16 +38,6 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region): C
   }
   if (isClipLooping(region)) clip.loop = true
   return clip
-}
-
-/** Every sounding stroke as a clip; muted strokes are left out. */
-export function regionsToClips(
-  regions: readonly SampleRegion[],
-  clipFades: ReadonlyMap<string, ClipFades>,
-): Clip[] {
-  return regions
-    .filter((region) => !region.muted)
-    .map((region) => regionToClip(region, clipFades.get(region.id)))
 }
 
 /** An automation value (0..1) in dB: unity at the top, silence at the bottom. */
@@ -86,28 +76,4 @@ export function automationBreakpoints(regions: readonly SampleRegion[]): Breakpo
     breakpoints.push({ timeSec: end + AUTOMATION_RELEASE_SEC, value: 0, curve: 'step' })
   }
   return breakpoints
-}
-
-export interface SampleArrangement {
-  sampleId: number
-  clips: Clip[]
-  automation: Breakpoint[]
-}
-
-/** The arrangement split per sample, in the order the samples first appear. */
-export function arrangeBySample(
-  regions: readonly SampleRegion[],
-  clipFades: ReadonlyMap<string, ClipFades>,
-): SampleArrangement[] {
-  const bySample = new Map<number, SampleRegion[]>()
-  for (const region of regions) {
-    const list = bySample.get(region.sampleId)
-    if (list) list.push(region)
-    else bySample.set(region.sampleId, [region])
-  }
-  return [...bySample].map(([sampleId, list]) => ({
-    sampleId,
-    clips: regionsToClips(list, clipFades),
-    automation: automationBreakpoints(list),
-  }))
 }

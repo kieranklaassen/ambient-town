@@ -1,0 +1,520 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { parseScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
+
+import { brushLaneId, createArrangementScore, soundOps } from '@/audio/arrangement-score'
+import {
+  Arrangement,
+  arrangementOps,
+  settledStrokes,
+  soundsOf,
+  strokeClip,
+  strokesOf,
+} from './arrangement'
+import { automationBreakpoints } from './regions-to-clips'
+import { effectiveFades, eraseSpan, strokeGainDb } from './timeline-clips'
+import { createSampleRegion, type SampleRegion } from './timeline-model'
+
+// 3..7 s on the timeline, entering a 10 s source at 1.5 s.
+function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
+  return {
+    ...createSampleRegion({
+      sampleId: 7,
+      name: 'Rain',
+      url: '/rain.wav',
+      startSec: 3,
+      sourceDurationSec: 10,
+    }),
+    id: 'a',
+    offsetSec: 1.5,
+    durationSec: 4,
+    ...overrides,
+  }
+}
+
+function track(score: Score, sampleId: number): ScoreAudioTrack {
+  const found = score.tracks.find((candidate) => candidate.id === `brush-${sampleId}`)
+  if (!found || found.kind !== 'audio') throw new Error(`no brush track for ${sampleId}`)
+  return found
+}
+
+function lane(score: Score, sampleId: number) {
+  return score.lanes.find((candidate) => candidate.id === brushLaneId(sampleId))
+}
+
+describe('strokes in the document', () => {
+  it('keeps what the engine plays on the clip and what the field knows in its meta', () => {
+    const painted = stroke({
+      row: 3,
+      rows: 4,
+      fadeInSec: 0.25,
+      muted: true,
+      automation: [
+        [0, 1],
+        [1, 0.5],
+      ],
+      fixedLength: true,
+    })
+    const clip = strokeClip(painted, { fadeInSec: 0.25, fadeOutSec: 1 }, 5)
+    expect(clip).toEqual({
+      id: 'a',
+      sourceId: '7',
+      startSec: 3,
+      offsetSec: 1.5,
+      durationSec: 4,
+      fadeInSec: 0.25,
+      // The crossfade an overlap adds is played; the stroke's own fade is remembered.
+      fadeOutSec: 1,
+      fadeCurve: 'linear',
+      gainDb: strokeGainDb(4),
+      muted: true,
+      meta: {
+        paint: {
+          row: 3,
+          rows: 4,
+          z: 5,
+          fadeIn: 0.25,
+          auto: [
+            [0, 1],
+            [1, 0.5],
+          ],
+          fixed: true,
+        },
+      },
+    })
+  })
+
+  it('reads every stroke back exactly as it was written, through a save', () => {
+    const arrangement = new Arrangement()
+    const strokes = [
+      stroke({ fadeInSec: 0.25, fadeOutSec: 0.5, row: 2, rows: 1 }),
+      stroke({
+        id: 'b',
+        startSec: 12,
+        muted: true,
+        fixedLength: true,
+        automation: [
+          [0.2, 0.4],
+          [0.8, 1],
+        ],
+      }),
+      stroke({ id: 'c', sampleId: 9, name: 'Bell', url: '/bell.wav', startSec: 20, durationSec: 20 }),
+    ]
+    arrangement.commit(strokes, 'Paint')
+    expect(arrangement.strokes).toEqual(strokes)
+
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes).toEqual(strokes)
+    // And nothing needed fixing up on the way in.
+    expect(restored.serialize()).toBe(arrangement.serialize())
+  })
+
+  it('stacks strokes in the order they were laid down, whatever their sound or start', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ id: 'late', startSec: 20 })], 'Paint')
+    arrangement.commit(
+      [...arrangement.strokes, stroke({ id: 'bell', sampleId: 9, name: 'Bell', startSec: 10 })],
+      'Paint',
+    )
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'early', startSec: 0 })], 'Paint')
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['late', 'bell', 'early'])
+    // Moving one keeps its place in the stack: a dragged stroke is not re-ordered under the pointer.
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'late' ? { ...item, startSec: 1 } : item)),
+      'Move',
+    )
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['late', 'bell', 'early'])
+  })
+
+  it('hands back the same stroke objects until their clip or sound changes', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    const [a, b] = arrangement.strokes
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'b' ? { ...item, row: 4 } : item)),
+      'Move',
+    )
+    expect(arrangement.strokes[0]).toBe(a)
+    expect(arrangement.strokes[1]).not.toBe(b)
+    // A change that touches no stroke leaves the whole list as it was.
+    const before = arrangement.strokes
+    arrangement.setLoopEnabled(false)
+    expect(arrangement.strokes).toBe(before)
+  })
+
+  it('places a clip nobody painted on the top rows at the default size, with its own fades', () => {
+    const score = createArrangementScore()
+    const arrangement = new Arrangement(score)
+    arrangement.ensureSound({ sampleId: 7, name: 'Rain', durationSec: 10 })
+    arrangement.document.apply({
+      type: 'clip.add',
+      track: 'brush-7',
+      clip: {
+        id: 'x',
+        sourceId: '7',
+        startSec: 2,
+        offsetSec: 0,
+        durationSec: 4,
+        fadeInSec: 0.5,
+        fadeOutSec: 0,
+        fadeCurve: 'linear',
+        gainDb: 0,
+      },
+    })
+    expect(strokesOf(arrangement.score)).toEqual([
+      expect.objectContaining({ id: 'x', row: 0, rows: 2, fadeInSec: 0.5, sourceDurationSec: 10 }),
+    ])
+  })
+})
+
+describe('arrangementOps', () => {
+  function withSounds(...sampleIds: number[]): Score {
+    const arrangement = new Arrangement()
+    for (const sampleId of sampleIds) {
+      arrangement.ensureSound({ sampleId, name: `Sample ${sampleId}`, durationSec: 10 })
+    }
+    return arrangement.score
+  }
+
+  it('adds, changes and removes only what differs', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    const [a, b] = arrangement.strokes
+    expect(arrangementOps(arrangement.score, [a, b])).toEqual([])
+
+    const ops = arrangementOps(arrangement.score, [
+      { ...a, startSec: 4 },
+      stroke({ id: 'c', startSec: 20 }),
+    ])
+    expect(ops).toEqual([
+      { type: 'clip.remove', track: 'brush-7', id: 'b' },
+      { type: 'clip.update', track: 'brush-7', id: 'a', patch: { startSec: 4 } },
+      { type: 'clip.add', track: 'brush-7', clip: expect.objectContaining({ id: 'c' }) },
+    ])
+  })
+
+  it('writes the crossfade of two overlapping strokes on a shared row onto both clips', () => {
+    const score = withSounds(7)
+    const strokes = [stroke({ startSec: 0 }), stroke({ id: 'b', startSec: 3 })]
+    const fades = effectiveFades(strokes)
+    const arrangement = new Arrangement(score)
+    arrangement.commit(strokes, 'Paint')
+    const clips = track(arrangement.score, 7).clips
+    expect(clips.map((clip) => [clip.id, clip.fadeInSec, clip.fadeOutSec])).toEqual([
+      ['a', 0, fades.get('a')?.fadeOutSec],
+      ['b', fades.get('b')?.fadeInSec, 0],
+    ])
+    expect(fades.get('a')?.fadeOutSec).toBe(1)
+    // The strokes themselves still have no fade of their own.
+    expect(arrangement.strokes.map((item) => [item.fadeInSec, item.fadeOutSec])).toEqual([
+      [0, 0],
+      [0, 0],
+    ])
+
+    // Moving the second away takes the crossfade off the first as well.
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'b' ? { ...item, startSec: 12 } : item)),
+      'Move',
+    )
+    expect(track(arrangement.score, 7).clips.map((clip) => clip.fadeOutSec)).toEqual([0, 0])
+  })
+
+  it('writes each sound’s level automation to its lane and clears it with the automation', () => {
+    const arrangement = new Arrangement()
+    const automated = stroke({
+      automation: [
+        [0, 1],
+        [1, 0.5],
+      ],
+    })
+    arrangement.commit([automated, stroke({ id: 'bell', sampleId: 9, name: 'Bell' })], 'Paint')
+    const wanted = automationBreakpoints([automated])
+    expect(lane(arrangement.score, 7)?.breakpoints.map((point) => point.timeSec)).toEqual(
+      [...new Set(wanted.map((point) => point.timeSec))].sort((x, y) => x - y),
+    )
+    expect(lane(arrangement.score, 9)?.breakpoints).toEqual([])
+
+    arrangement.commit(
+      arrangement.strokes.map((item) => ({ ...item, automation: [] })),
+      'Clear automation',
+    )
+    expect(lane(arrangement.score, 7)?.breakpoints).toEqual([])
+  })
+
+  it('keeps a muted stroke as a muted clip and takes its automation off the lane', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ automation: [[0.5, 0.2]] })], 'Paint')
+    expect(lane(arrangement.score, 7)?.breakpoints.length).toBeGreaterThan(0)
+    arrangement.commit(
+      arrangement.strokes.map((item) => ({ ...item, muted: true })),
+      'Mute',
+    )
+    expect(track(arrangement.score, 7).clips[0].muted).toBe(true)
+    expect(lane(arrangement.score, 7)?.breakpoints).toEqual([])
+    expect(arrangement.strokes[0].automation).toEqual([[0.5, 0.2]])
+  })
+
+  it('sets loop on a stroke that outlasts its source, and the gain from its brush size', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ durationSec: 20, rows: 4 })], 'Paint')
+    const [clip] = track(arrangement.score, 7).clips
+    expect(clip.loop).toBe(true)
+    expect(clip.gainDb).toBe(strokeGainDb(4))
+    arrangement.commit(
+      arrangement.strokes.map((item) => ({ ...item, durationSec: 4, rows: 2 })),
+      'Trim',
+    )
+    const [trimmed] = track(arrangement.score, 7).clips
+    expect(trimmed.loop).toBeUndefined()
+    expect(trimmed.gainDb).toBe(0)
+  })
+
+  it('leaves out the strokes of a sound that has no track', () => {
+    expect(arrangementOps(withSounds(7), [stroke({ sampleId: 9 })])).toEqual([])
+  })
+})
+
+describe('Arrangement', () => {
+  it('gives a sound its source, track and lane once, with its name, colour and address', () => {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3 })
+    arrangement.ensureSound({ sampleId: 7, name: 'Other', colour: 5 })
+    arrangement.ensureSound({ sampleId: -1, name: 'kick.wav', url: 'blob:abc', colour: 1 })
+    expect(soundsOf(arrangement.score)).toEqual([
+      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0 },
+      // A local file's object URL means nothing after a reload, so it is not kept.
+      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0 },
+    ])
+    expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['brush-7', 'brush--1'])
+    // Making a sound's track is not an edit to undo.
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('makes the tracks a commit needs from the strokes themselves', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    expect(soundsOf(arrangement.score)).toEqual([
+      expect.objectContaining({ sampleId: 7, name: 'Rain', url: '/rain.wav', durationSec: 10, strokes: 1 }),
+    ])
+  })
+
+  it('undoes and redoes one edit at a time', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint')
+    arrangement.commit(
+      arrangement.strokes.filter((item) => item.id !== 'a'),
+      'Delete',
+    )
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['b'])
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b'])
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    expect(arrangement.undo()).toBe(false)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+
+    arrangement.redo()
+    arrangement.redo()
+    arrangement.redo()
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['b'])
+    expect(arrangement.redo()).toBe(false)
+  })
+
+  it('two quick edits of the same kind stay two undo steps', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ automation: [[0.5, 0.5]] })], 'Paint')
+    const set = (value: number) =>
+      arrangement.commit(
+        arrangement.strokes.map((item) => ({ ...item, automation: [[0.5, value] as const] })),
+        'Automate',
+      )
+    set(0.4)
+    set(0.3)
+    arrangement.undo()
+    expect(arrangement.strokes[0].automation).toEqual([[0.5, 0.4]])
+  })
+
+  it('a drag is one undo step however many moves it took and whatever it touched', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ startSec: 0 }), stroke({ id: 'b', startSec: 20 })], 'Paint')
+    const before = arrangement.serialize()
+
+    arrangement.beginGesture()
+    for (const startSec of [16, 12, 8, 3]) {
+      // Dragging b over a: b moves, and both pick up a crossfade on the way.
+      arrangement.commit(
+        arrangement.strokes.map((item) => (item.id === 'b' ? { ...item, startSec } : item)),
+        'Move stroke',
+      )
+    }
+    arrangement.endGesture()
+    expect(track(arrangement.score, 7).clips.map((clip) => clip.fadeOutSec)).toEqual([1, 0])
+
+    arrangement.undo()
+    expect(arrangement.serialize()).toBe(before)
+    arrangement.redo()
+    expect(arrangement.strokes.find((item) => item.id === 'b')?.startSec).toBe(3)
+    expect(track(arrangement.score, 7).clips.map((clip) => clip.fadeOutSec)).toEqual([1, 0])
+  })
+
+  it('a painted stroke is one step: laid down, stretched and let go', () => {
+    const arrangement = new Arrangement()
+    arrangement.beginGesture()
+    arrangement.commit([stroke({ durationSec: 0.5, fixedLength: true })], 'Paint stroke')
+    arrangement.commit(
+      arrangement.strokes.map((item) => ({ ...item, durationSec: 6 })),
+      'Paint stroke',
+    )
+    arrangement.endGesture()
+    // The next edit is its own step.
+    arrangement.commit(
+      arrangement.strokes.map((item) => ({ ...item, muted: true })),
+      'Mute',
+    )
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([expect.objectContaining({ durationSec: 6, muted: false })])
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+  })
+
+  it('an erase across several strokes is one step', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ startSec: 0 }), stroke({ id: 'b', startSec: 6, row: 0 })], 'Paint')
+    arrangement.beginGesture()
+    for (const id of ['a', 'b']) {
+      arrangement.commit(
+        arrangement.strokes.flatMap((item) => (item.id === id ? eraseSpan(item, 2, 8) : [item])),
+        'Erase',
+      )
+    }
+    arrangement.endGesture()
+    expect(arrangement.strokes.map((item) => [item.startSec, item.durationSec])).toEqual([
+      [0, 2],
+      [8, 2],
+    ])
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => [item.id, item.startSec, item.durationSec])).toEqual([
+      ['a', 0, 4],
+      ['b', 6, 4],
+    ])
+  })
+
+  it('a stroke laid down before its sound decoded takes the sound’s length when it arrives', () => {
+    const arrangement = new Arrangement()
+    const dropped = createSampleRegion({ sampleId: 7, name: 'Rain', url: '/rain.wav', startSec: 4 })
+    const painted = createSampleRegion({
+      sampleId: 7,
+      name: 'Rain',
+      url: '/rain.wav',
+      startSec: 20,
+      durationSec: 3,
+      fixedLength: true,
+    })
+    arrangement.commit([dropped, painted], 'Paint')
+    expect(arrangement.strokes.map((item) => item.sourceDurationSec)).toEqual([null, null])
+
+    arrangement.sourceLoaded(7, 8)
+    expect(arrangement.strokes).toEqual([
+      // Dropped whole: it becomes the whole sound.
+      expect.objectContaining({ id: dropped.id, durationSec: 8, sourceDurationSec: 8 }),
+      // Painted to a length: it keeps it.
+      expect.objectContaining({ id: painted.id, durationSec: 3, sourceDurationSec: 8 }),
+    ])
+    expect(soundsOf(arrangement.score)[0].durationSec).toBe(8)
+    // Learning the length is not an edit: one undo takes the strokes off.
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    // And bringing them back does not forget what was learned.
+    arrangement.redo()
+    expect(arrangement.strokes.map((item) => [item.durationSec, item.sourceDurationSec])).toEqual([
+      [8, 8],
+      [3, 8],
+    ])
+    expect(settledStrokes(arrangement.score)).toEqual(arrangement.strokes)
+  })
+
+  it('ignores a decoded length for a sound it does not hold', () => {
+    const arrangement = new Arrangement()
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+    arrangement.sourceLoaded(7, 8)
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it('an undo that brings a neighbour back restores the crossfade with it', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ startSec: 0 })], 'Paint')
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 3 })], 'Paint')
+    arrangement.commit(
+      arrangement.strokes.filter((item) => item.id !== 'a'),
+      'Delete',
+    )
+    expect(track(arrangement.score, 7).clips.map((clip) => clip.fadeInSec)).toEqual([0])
+    arrangement.undo()
+    expect(
+      track(arrangement.score, 7).clips.map((clip) => [clip.id, clip.fadeInSec, clip.fadeOutSec]),
+    ).toEqual([
+      ['a', 0, 1],
+      ['b', 1, 0],
+    ])
+  })
+
+  it('remembers the loop switch without making it an undo step', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.loopEnabled).toBe(true)
+    arrangement.setLoopEnabled(false)
+    expect(arrangement.snapshot.loopEnabled).toBe(false)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.loopEnabled).toBe(false)
+  })
+
+  it('keeps one snapshot until something it shows changes', () => {
+    const arrangement = new Arrangement()
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+    const empty = arrangement.snapshot
+    expect(arrangement.snapshot).toBe(empty)
+    arrangement.commit([stroke()], 'Paint')
+    expect(listener).toHaveBeenCalled()
+    const painted = arrangement.snapshot
+    expect(painted).not.toBe(empty)
+    expect(painted.canUndo).toBe(true)
+    expect(painted.sounds.map((sound) => sound.strokes)).toEqual([1])
+    // A change to the document the page does not draw from, such as a fader the mixer moved.
+    arrangement.document.apply(
+      { type: 'strip.set', owner: 'brush-7', param: 'level', value: 0.5 },
+      { history: false },
+    )
+    expect(arrangement.snapshot).toBe(painted)
+  })
+
+  it('mixer and effect edits written to the same document undo in turn with the strokes', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.document.apply({ type: 'strip.mute', owner: 'brush-7', mute: true })
+    arrangement.commit(
+      arrangement.strokes.map((item) => ({ ...item, startSec: 9 })),
+      'Move',
+    )
+    arrangement.undo()
+    expect(arrangement.strokes[0].startSec).toBe(3)
+    expect(track(arrangement.score, 7).strip.mute).toBe(true)
+    arrangement.undo()
+    expect(track(arrangement.score, 7).strip.mute).toBe(false)
+    expect(arrangement.strokes).toHaveLength(1)
+  })
+
+  it('soundOps is what ensureSound applies', () => {
+    const arrangement = new Arrangement()
+    expect(soundOps(arrangement.score, { sampleId: 7, name: 'Rain' }).map((op) => op.type)).toEqual([
+      'source.add',
+      'track.add',
+      'lane.add',
+    ])
+    arrangement.ensureSound({ sampleId: 7, name: 'Rain' })
+    expect(soundOps(arrangement.score, { sampleId: 7, name: 'Rain' })).toEqual([])
+  })
+})

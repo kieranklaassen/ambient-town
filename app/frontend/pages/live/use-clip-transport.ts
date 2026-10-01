@@ -3,25 +3,21 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
-import { arrangeBySample } from './regions-to-clips'
 import type { TransportState } from './transport'
-import type { ClipFades } from './timeline-clips'
-import type { SampleRegion } from './timeline-model'
 
 interface UseClipTransportOptions {
   engineRef: RefObject<LiveEngine | null>
   /** Flips when the engine exists; refs do not re-render, this does. */
   started: boolean
-  clips: readonly SampleRegion[]
-  clipFades: ReadonlyMap<string, ClipFades>
   loopEnabled: boolean
 }
 
 /**
- * Runs the timeline over the engine's transport: moves the drawn playhead and
- * keeps the clip track in step with the regions. Transport logic (anchor,
- * loop passes, lookahead scheduling, catch-up, re-derive on edit) lives in
- * the library; this hook is a subscription plus the React state around it.
+ * Runs the timeline over the engine's transport and moves the drawn playhead.
+ * Transport logic (anchor, loop passes, lookahead scheduling, catch-up,
+ * re-derive on edit) lives in the library, and the strokes reach the engine
+ * through the arrangement's score document; this hook is a subscription plus
+ * the React state around it.
  *
  * Before audio has started there is nothing to play, so a wall-clock
  * transport keeps the playhead moving; when the engine starts, the audio-clock
@@ -30,8 +26,6 @@ interface UseClipTransportOptions {
 export function useClipTransport({
   engineRef,
   started,
-  clips,
-  clipFades,
   loopEnabled,
 }: UseClipTransportOptions) {
   const [transport, setTransport] = useState<TransportState>('stopped')
@@ -66,15 +60,6 @@ export function useClipTransport({
     }
     return target.onChange(onChange)
   }, [activeTransport, started])
-
-  // Hand the engine the field: strokes (with overlap-derived fades) become
-  // clips and level automation on their sample's track; the library re-derives
-  // its queue in the same turn.
-  useEffect(() => {
-    const engine = engineRef.current
-    if (!engine) return
-    engine.setArrangement(arrangeBySample(clips, clipFades))
-  }, [engineRef, started, clips, clipFades])
 
   useEffect(() => {
     activeTransport().setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
@@ -116,11 +101,10 @@ export function useClipTransport({
       const target = engine.engine.transport
       target.setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
       target.seek(position.positionSec)
-      engine.setArrangement(arrangeBySample(clips, clipFades))
       if (wasPlaying) target.start()
       else if (transportRef.current === 'paused') target.pause()
     },
-    [clipFades, clips, loopEnabled],
+    [loopEnabled],
   )
 
   /** Drops every clip start still in the queue and re-derives it from the anchor. */

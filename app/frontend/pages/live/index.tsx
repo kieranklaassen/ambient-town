@@ -44,6 +44,8 @@ import type { PaintTool } from './paint-tools'
 import PaintToolbar from './paint-toolbar'
 import PaneSplitter from './pane-splitter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
+import { backUpArrangement } from './arrangement-storage'
+import HistoryControls from './history-controls'
 import SampleBrowser from './sample-browser'
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
@@ -58,8 +60,10 @@ import {
   type SampleRegion,
 } from './timeline-model'
 import Transport from './transport'
+import { useArrangement } from './use-arrangement'
 import { useClipTransport } from './use-clip-transport'
 import { useLiveShortcuts } from './use-live-shortcuts'
+import { useRenderCount } from './use-render-count'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
 
@@ -153,8 +157,18 @@ export default function Live({ samples }: LiveProps) {
   const [measureError, setMeasureError] = useState<string | null>(null)
   const [playingSampleId, setPlayingSampleId] = useState<number | null>(null)
   const [loadingSampleId, setLoadingSampleId] = useState<number | null>(null)
-  const [regions, setRegions] = useState<SampleRegion[]>([])
-  const [loopEnabled, setLoopEnabled] = useState(true)
+  // Every stroke lives in the arrangement's score document: the engine plays
+  // it, the browser saves it, and undo walks back through it.
+  const {
+    arrangement,
+    strokes: regions,
+    sounds,
+    loopEnabled,
+    canUndo,
+    canRedo,
+    saveState,
+    saveNow,
+  } = useArrangement(browserStorage())
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
@@ -162,10 +176,18 @@ export default function Live({ samples }: LiveProps) {
   const [tool, setTool] = useState<PaintTool>('select')
   const [brushSample, setBrushSample] = useState<SampleItem | null>(null)
   const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
-  const [brushColours, setBrushColours] = useState<ReadonlyMap<number, number>>(new Map())
+  // A sound keeps the colour it was first given: the arrangement remembers
+  // the ones it uses, and a brush picked but not yet painted holds its own here.
+  const [pickedColours, setPickedColours] = useState<ReadonlyMap<number, number>>(new Map())
+  const brushColours: ReadonlyMap<number, number> = useMemo(() => {
+    const colours = new Map(pickedColours)
+    for (const sound of sounds) if (sound.colour !== null) colours.set(sound.sampleId, sound.colour)
+    return colours
+  }, [pickedColours, sounds])
+  const brushColoursRef = useRef(brushColours)
+  brushColoursRef.current = brushColours
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [mixerOpen, setMixerOpen] = useState(true)
-  const [mixChannels, setMixChannels] = useState<MixChannel[]>([])
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
@@ -259,61 +281,87 @@ export default function Live({ samples }: LiveProps) {
   }, [selected, brushSample, brushColours])
 
   const sampleLoadMutexRef = useRef(Promise.resolve())
-  const regionsRef = useRef(regions)
+  const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
-  regionsRef.current = regions
   localSamplesRef.current = localSamples
 
+  // Where a sound's audio comes from now: the library as it is today, else
+  // where it was first fetched from. A local file has no address until its
+  // folder is opened again.
+  const library = useMemo(
+    () => new Map([...samples, ...localSamples].map((sample) => [sample.id, sample])),
+    [samples, localSamples],
+  )
+  const sampleUrl = useCallback(
+    (sampleId: number): string | null =>
+      library.get(sampleId)?.url ||
+      sounds.find((sound) => sound.sampleId === sampleId)?.url ||
+      null,
+    [library, sounds],
+  )
+  // Local sounds the arrangement uses: a file of the same name takes its place when a folder is opened.
+  const knownLocalSounds = useMemo(
+    () =>
+      sounds
+        .filter((sound) => sound.local)
+        .map((sound) => ({ id: sound.sampleId, name: sound.name })),
+    [sounds],
+  )
+
   const { transport, transportRef, playheadSec, changeTransport, seek, resetSchedule, adoptEngine } =
-    useClipTransport({ engineRef, started, clips: regions, clipFades, loopEnabled })
+    useClipTransport({ engineRef, started, loopEnabled })
+  const rendered = useRenderCount(started ? engineRef.current : null)
 
   useEffect(() => () => {
     revokeLocalSampleUrls(localSamplesRef.current)
   }, [])
 
-  // The mixer lists the tracks the arrangement made. They are created by the
-  // transport hook's effect above, so this one reads them after it.
-  useEffect(() => {
-    const live = engineRef.current
-    if (!live) return
-    const strokes = new Map<number, { name: string; count: number }>()
-    for (const region of regions) {
-      const entry = strokes.get(region.sampleId)
-      if (entry) entry.count += 1
-      else strokes.set(region.sampleId, { name: region.name, count: 1 })
+  // The mixer lists the sounds with strokes on the field. Their tracks are
+  // made from the document, so a row shows once the engine has caught up.
+  const mixChannels: MixChannel[] = useMemo(() => {
+    const live = started ? engineRef.current : null
+    if (!live) return []
+    const channels: MixChannel[] = []
+    for (const sound of sounds) {
+      if (sound.strokes === 0) continue
+      const brush = live.brushTrack(sound.sampleId)
+      if (!brush) continue
+      channels.push({
+        sampleId: sound.sampleId,
+        name: sound.name,
+        colour: brushColours.get(sound.sampleId) ?? 1,
+        kind: sampleInfo.get(sound.sampleId)?.analysis?.kind ?? null,
+        strokes: sound.strokes,
+        track: brush.track,
+      })
     }
-    const next: MixChannel[] = live
-      .brushTracks()
-      .filter((channel) => strokes.has(channel.sampleId))
-      .map((channel) => ({
-        sampleId: channel.sampleId,
-        name: strokes.get(channel.sampleId)?.name ?? `Sample ${channel.sampleId}`,
-        colour: brushColours.get(channel.sampleId) ?? 1,
-        kind: sampleInfo.get(channel.sampleId)?.analysis?.kind ?? null,
-        strokes: strokes.get(channel.sampleId)?.count ?? 0,
-        track: channel.track,
-      }))
-    setMixChannels((previous) =>
-      previous.length === next.length &&
-      previous.every(
-        (channel, index) =>
-          channel.track === next[index].track &&
-          channel.name === next[index].name &&
-          channel.colour === next[index].colour &&
-          channel.kind === next[index].kind,
-      )
-        ? previous
-        : next,
-    )
-  }, [started, regions, brushColours, sampleInfo])
+    return channels
+    // `rendered` stands for the engine's graph, which the ref does not show React.
+  }, [started, sounds, brushColours, sampleInfo, rendered])
 
   /** Gives a sample its colour the first time it is used; the colour then stays. */
-  const colourSample = useCallback((sampleId: number) => {
-    setBrushColours((previous) => {
-      if (previous.has(sampleId)) return previous
-      return new Map(previous).set(sampleId, (previous.size % BRUSH_COLOURS) + 1)
-    })
+  const colourSample = useCallback((sampleId: number): number => {
+    const known = brushColoursRef.current.get(sampleId)
+    if (known != null) return known
+    const colour = (brushColoursRef.current.size % BRUSH_COLOURS) + 1
+    brushColoursRef.current = new Map(brushColoursRef.current).set(sampleId, colour)
+    setPickedColours((previous) => new Map(previous).set(sampleId, colour))
+    return colour
   }, [])
+
+  /** Gives a sound its track in the arrangement, with what the field knows about it. */
+  const ensureSound = useCallback(
+    (sampleId: number, name: string, url: string) => {
+      arrangement.ensureSound({
+        sampleId,
+        name,
+        url,
+        colour: colourSample(sampleId),
+        durationSec: engineRef.current?.sample(sampleId)?.durationSec ?? null,
+      })
+    },
+    [arrangement, colourSample],
+  )
 
   function changeScheme(next: Scheme) {
     setScheme(next)
@@ -325,8 +373,12 @@ export default function Live({ samples }: LiveProps) {
     setStarting(true)
     setStartError(null)
     try {
-      const engine = await LiveEngine.start()
+      const engine = await LiveEngine.start(arrangement.document)
       engineRef.current = engine
+      if (engine.unplayable !== null) {
+        backUpArrangement(browserStorage(), engine.unplayable)
+        setStartError('The saved arrangement could not be played here. A copy was kept.')
+      }
       adoptEngine(engine)
       setLatency(engine.latency())
       setStarted(true)
@@ -409,15 +461,15 @@ export default function Live({ samples }: LiveProps) {
     }
   }
 
-  // Clips dropped before audio started have no decoded buffer. Load them once
-  // the engine exists so they can play and draw their waveform; clips dropped
-  // after that are loaded by the drop handler.
+  // Every sound with a stroke on the field gets decoded once there is an
+  // engine and somewhere to fetch it from: strokes restored from a save,
+  // dropped before audio started, or whose local folder was just opened again.
   useEffect(() => {
     if (!started) return
-    for (const region of regionsRef.current) {
-      void loadRegionSource(region)
+    for (const sound of sounds) {
+      if (sound.strokes > 0) void loadSound(sound.sampleId)
     }
-  }, [started])
+  }, [started, sounds, library])
 
   const noteOn = useCallback((noteId: number) => noteRouter.press('keys', noteId, null), [noteRouter])
   const noteOff = useCallback((noteId: number) => noteRouter.release('keys', noteId), [noteRouter])
@@ -541,17 +593,15 @@ export default function Live({ samples }: LiveProps) {
     }
   }
 
-  const setRegionDuration = useCallback((regionId: string, sourceDurationSec: number) => {
-    setRegions((previous) =>
-      previous.map((item) =>
-        item.id === regionId ? applySourceDuration(item, sourceDurationSec) : item,
-      ),
-    )
-  }, [])
-
-  const changeClip = useCallback((clip: SampleRegion) => {
-    setRegions((previous) => previous.map((item) => (item.id === clip.id ? clip : item)))
-  }, [])
+  const changeClip = useCallback(
+    (clip: SampleRegion) => {
+      arrangement.commit(
+        arrangement.strokes.map((item) => (item.id === clip.id ? clip : item)),
+        'Edit stroke',
+      )
+    },
+    [arrangement],
+  )
 
   async function ensureSampleLoaded(sampleId: number, url: string): Promise<LoadedSample | null> {
     const engine = engineRef.current
@@ -577,6 +627,8 @@ export default function Live({ samples }: LiveProps) {
         throw new Error(`Sample fetch failed (${response.status})`)
       }
       const loaded = await engine.loadSample(sampleId, await response.arrayBuffer())
+      // Strokes of this sound were skipped while it had no audio; queue them now.
+      resetSchedule()
       setSampleInfo((previous) =>
         new Map(previous).set(sampleId, {
           peaks: loaded.peaks,
@@ -610,14 +662,18 @@ export default function Live({ samples }: LiveProps) {
     setPlayingSampleId(null)
   }
 
-  /** Decodes a clip's sample and gives the clip its real length. */
-  async function loadRegionSource(region: SampleRegion) {
-    if (!engineRef.current) return
+  /** Decodes a sound and tells the arrangement its real length; its strokes then take it. */
+  async function loadSound(sampleId: number) {
+    const url = sampleUrl(sampleId)
+    if (!engineRef.current || !url) return
+    const attempt = `${sampleId} ${url}`
+    if (failedLoadsRef.current.has(attempt)) return
     try {
-      const loaded = await ensureSampleLoaded(region.sampleId, region.url)
-      if (loaded) setRegionDuration(region.id, loaded.durationSec)
+      const loaded = await ensureSampleLoaded(sampleId, url)
+      if (loaded) arrangement.sourceLoaded(sampleId, loaded.durationSec)
     } catch {
-      // Unreachable sample — the clip keeps its placeholder width.
+      // Unreachable sample: its strokes stay on the field, silent, at the length they have.
+      failedLoadsRef.current.add(attempt)
     }
   }
 
@@ -642,27 +698,47 @@ export default function Live({ samples }: LiveProps) {
   }
 
   function addClip(clip: SampleRegion) {
-    setRegions((previous) => [...previous, clip])
-    if (clip.sourceDurationSec == null) void loadRegionSource(clip)
+    ensureSound(clip.sampleId, clip.name, clip.url)
+    arrangement.commit([...arrangement.strokes, clip], 'Paint stroke')
   }
 
-  const removeClip = useCallback((clipId: string) => {
-    setRegions((previous) => previous.filter((item) => item.id !== clipId))
-    setSelectedId((previous) => (previous === clipId ? null : previous))
-  }, [])
+  const removeClip = useCallback(
+    (clipId: string) => {
+      arrangement.commit(
+        arrangement.strokes.filter((item) => item.id !== clipId),
+        'Delete stroke',
+      )
+      setSelectedId((previous) => (previous === clipId ? null : previous))
+    },
+    [arrangement],
+  )
 
-  const eraseClip = useCallback((clipId: string, fromSec: number, toSec: number) => {
-    setRegions((previous) =>
-      previous.flatMap((item) => (item.id === clipId ? eraseSpan(item, fromSec, toSec) : [item])),
-    )
-  }, [])
+  const eraseClip = useCallback(
+    (clipId: string, fromSec: number, toSec: number) => {
+      arrangement.commit(
+        arrangement.strokes.flatMap((item) =>
+          item.id === clipId ? eraseSpan(item, fromSec, toSec) : [item],
+        ),
+        'Erase',
+      )
+    },
+    [arrangement],
+  )
 
   function duplicateSelected() {
     if (!selected) return
     const copy = duplicateClip(selected)
-    setRegions((previous) => [...previous, copy])
+    arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')
     setSelectedId(copy.id)
   }
+
+  function clearField() {
+    arrangement.commit([], 'Clear field')
+    setSelectedId(null)
+  }
+
+  const beginGesture = useCallback(() => arrangement.beginGesture(), [arrangement])
+  const endGesture = useCallback(() => arrangement.endGesture(), [arrangement])
 
   function handleShortcut(action: ShortcutAction) {
     switch (action) {
@@ -683,7 +759,16 @@ export default function Live({ samples }: LiveProps) {
         seek(0)
         return
       case 'loop.toggle':
-        setLoopEnabled((previous) => !previous)
+        arrangement.setLoopEnabled(!loopEnabled)
+        return
+      case 'history.undo':
+        arrangement.undo()
+        return
+      case 'history.redo':
+        arrangement.redo()
+        return
+      case 'session.save':
+        saveNow()
         return
       case 'browser.focusFilter':
         document.querySelector<HTMLInputElement>('[data-testid="sample-filter"]')?.focus()
@@ -745,21 +830,22 @@ export default function Live({ samples }: LiveProps) {
       row,
       rows: brushRows,
     })
-    colourSample(sample.sampleId)
+    ensureSound(sample.sampleId, sample.name, sample.url)
     // A sample decoded earlier lands at its real length straight away.
-    setRegions((previous) => [
-      ...previous,
-      info ? applySourceDuration(region, info.durationSec) : region,
-    ])
+    arrangement.commit(
+      [...arrangement.strokes, info ? applySourceDuration(region, info.durationSec) : region],
+      'Drop sample',
+    )
     setSelectedId(region.id)
-    if (!info) void loadRegionSource(region)
   }
 
   // The ref does not re-render; `started` flips once the engine exists.
-  const engine = started ? engineRef.current?.engine ?? null : null
+  const live = started ? engineRef.current : null
 
   return (
-    <LiveMixProvider engine={engine}>
+    // With the arbiter the kit's faders, mutes and effect chains write to the
+    // arrangement's document too, so they are saved and undone with the strokes.
+    <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
       <main
         ref={shellRef}
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
@@ -785,7 +871,16 @@ export default function Live({ samples }: LiveProps) {
             playheadSec={playheadSec}
             loopEnabled={loopEnabled}
             onTransportChange={changeTransport}
-            onLoopEnabledChange={setLoopEnabled}
+            onLoopEnabledChange={(enabled) => arrangement.setLoopEnabled(enabled)}
+          />
+          <HistoryControls
+            canUndo={canUndo}
+            canRedo={canRedo}
+            canClear={regions.length > 0}
+            saveState={saveState}
+            onUndo={() => arrangement.undo()}
+            onRedo={() => arrangement.redo()}
+            onClear={clearField}
           />
           <div className="flex min-w-0 flex-1 items-center justify-end">
             {startError && (
@@ -851,6 +946,7 @@ export default function Live({ samples }: LiveProps) {
           onPickBrush={pickBrush}
           brushColours={brushColours}
           sampleInfo={sampleInfo}
+          knownLocalSounds={knownLocalSounds}
           onLocalSamplesChange={(next, folderName) => {
             const nextIds = new Set(next.map((sample) => sample.id))
             const removedIds = new Set(
@@ -859,18 +955,16 @@ export default function Live({ samples }: LiveProps) {
                 .map((sample) => sample.id),
             )
             if (removedIds.size > 0) {
-              // Clips for a sample that just went away must not keep sounding,
-              // and the queue is re-derived from what survives.
-              setRegions((previous) =>
-                previous.filter((region) => !removedIds.has(region.sampleId)),
-              )
+              // The strokes of a sound that just went away stay in the
+              // arrangement and fall silent; opening a folder with a file of
+              // the same name brings them back.
               if (playingSampleId != null && removedIds.has(playingSampleId)) {
                 stopSample()
               }
-              resetSchedule()
               for (const id of removedIds) {
                 engineRef.current?.forgetSample(id)
               }
+              resetSchedule()
               setSampleInfo((previous) => {
                 const next = new Map(previous)
                 for (const id of removedIds) next.delete(id)
@@ -878,6 +972,8 @@ export default function Live({ samples }: LiveProps) {
               })
               if (brushSample && removedIds.has(brushSample.id)) setBrushSample(null)
             }
+            // A file picked again may have changed; let it be fetched afresh.
+            failedLoadsRef.current.clear()
             setLocalSamples(next)
             setLocalFolderName(folderName)
           }}
@@ -912,6 +1008,8 @@ export default function Live({ samples }: LiveProps) {
           onClipChange={changeClip}
           onClipRemove={removeClip}
           onErase={eraseClip}
+          onGestureStart={beginGesture}
+          onGestureEnd={endGesture}
           onSelect={setSelectedId}
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
@@ -961,7 +1059,11 @@ export default function Live({ samples }: LiveProps) {
           })}
           rows={layout.deviceRows}
           enabled={started}
-          live={started ? engineRef.current : null}
+          live={live}
+          onSoundNeeded={(sound) => {
+            const url = sampleUrl(sound.sampleId)
+            ensureSound(sound.sampleId, sound.name, url ?? '')
+          }}
           instrumentId={instrumentId}
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}

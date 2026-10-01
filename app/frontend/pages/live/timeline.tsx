@@ -71,7 +71,7 @@ type Gesture =
   | { kind: 'automate'; pointerId: number; clipId: string; index: number; bounds: DOMRect }
 
 interface TimelineProps {
-  regions: SampleRegion[]
+  regions: readonly SampleRegion[]
   /** Fades after overlap crossfades, keyed by clip id. */
   clipFades: ReadonlyMap<string, ClipFades>
   sampleInfo: ReadonlyMap<number, SampleInfo>
@@ -87,6 +87,9 @@ interface TimelineProps {
   onClipChange: (clip: SampleRegion) => void
   onClipRemove: (clipId: string) => void
   onErase: (clipId: string, fromSec: number, toSec: number) => void
+  /** Everything changed between these two is one edit: a painted stroke, a drag, an erase. */
+  onGestureStart: () => void
+  onGestureEnd: () => void
   onSelect: (clipId: string | null) => void
   /** Painting is playing: the brush sounds while it is held down. */
   onPaintStart: (sampleId: number) => void
@@ -114,6 +117,8 @@ export default function Timeline({
   onClipChange,
   onClipRemove,
   onErase,
+  onGestureStart,
+  onGestureEnd,
   onSelect,
   onPaintStart,
   onPaintEnd,
@@ -130,7 +135,7 @@ export default function Timeline({
   const [eraseSpan, setEraseSpan] = useState<{ fromSec: number; toSec: number; row: number } | null>(
     null,
   )
-  const clipDrag = useClipDrag({ laneRef, onClipChange })
+  const clipDrag = useClipDrag({ laneRef, onClipChange, onGestureStart, onGestureEnd })
 
   useLayoutEffect(() => {
     const lane = laneRef.current
@@ -217,6 +222,8 @@ export default function Timeline({
         onClipChange(removeAutomationPoint(clip, existing))
         return
       }
+      // A node added and then dragged into place is one edit.
+      onGestureStart()
       let index = existing
       if (index < 0) {
         const [t, value] = automationAt(x, y, bounds.width, bounds.height)
@@ -259,6 +266,7 @@ export default function Timeline({
         originX: event.clientX,
         moved: false,
       }
+      onGestureStart()
       onClipAdd(region)
       onSelect(region.id)
       onPaintStart(brush.sampleId)
@@ -313,16 +321,24 @@ export default function Timeline({
 
     if (gesture.kind === 'paint') {
       onPaintEnd()
-      if (gesture.moved) return
       // A click lays the whole sound down from that point, as far as the loop has room.
-      const clip = regionsRef.current.find((region) => region.id === gesture.id)
-      if (!clip) return
-      const room = LOOP_LENGTH_SEC - clip.startSec
-      if (clip.sourceDurationSec == null) {
-        onClipChange({ ...clip, fixedLength: false })
-      } else {
-        onClipChange({ ...clip, durationSec: Math.min(clip.sourceDurationSec, room) })
+      const clip = gesture.moved
+        ? undefined
+        : regionsRef.current.find((region) => region.id === gesture.id)
+      if (clip) {
+        const room = LOOP_LENGTH_SEC - clip.startSec
+        if (clip.sourceDurationSec == null) {
+          onClipChange({ ...clip, fixedLength: false })
+        } else {
+          onClipChange({ ...clip, durationSec: Math.min(clip.sourceDurationSec, room) })
+        }
       }
+      onGestureEnd()
+      return
+    }
+
+    if (gesture.kind === 'automate') {
+      onGestureEnd()
       return
     }
 
@@ -338,9 +354,12 @@ export default function Timeline({
       const step = event.altKey ? 0 : SNAP_SEC
       const from = snapSec(Math.min(gesture.fromSec, at.sec), step)
       const to = snapSec(Math.max(gesture.fromSec, at.sec), step)
+      // One drag of the eraser is one edit, however many strokes it crosses.
+      onGestureStart()
       for (const region of strokesUnderErase(regionsRef.current, gesture.row, from, to)) {
         onErase(region.id, from, to)
       }
+      onGestureEnd()
     }
   }
 

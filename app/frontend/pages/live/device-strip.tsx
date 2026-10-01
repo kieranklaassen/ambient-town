@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useState, type CSSProperties, type ReactNode } from 'react'
 
 import type { ControlSurface } from '@kieranklaassen/live-mix'
 import { DeviceChainView, DeviceFrame } from '@kieranklaassen/live-mix/react'
@@ -14,6 +14,7 @@ import MidiControls from './midi-controls'
 import MidiMapPanel from './midi-map-panel'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
+import { useRenderCount } from './use-render-count'
 
 export interface LiveInputPanelProps {
   input: LiveInputState
@@ -68,6 +69,11 @@ interface DeviceStripProps {
   instrumentError: string | null
   onInstrumentChange: (id: string) => void
   sound: ActiveSound | null
+  /**
+   * The Sound channel is showing a sound that has no track yet (a brush not
+   * painted with so far): give it one, so effects can be set up first.
+   */
+  onSoundNeeded?: (sound: ActiveSound) => void
   /** The strip's height in cells of the shell's module, title row included. */
   rows: number
   className?: string
@@ -87,10 +93,23 @@ function Hint({ children }: { children: ReactNode }) {
 }
 
 /** Every stroke of one sound runs through this chain, after the stroke's own level. */
-function SoundChain({ live, sound }: { live: LiveEngine; sound: ActiveSound }) {
-  // The track exists from the first stroke; asking for it earlier makes it, so
-  // effects can be set up before anything is painted.
-  const { track } = live.brushTrack(sound.sampleId)
+function SoundChain({
+  live,
+  sound,
+  onSoundNeeded,
+}: {
+  live: LiveEngine
+  sound: ActiveSound
+  onSoundNeeded?: (sound: ActiveSound) => void
+}) {
+  // The track exists from the first stroke. Before that the arrangement is
+  // asked for one, and the chain shows once the engine has made it.
+  useRenderCount(live)
+  const track = live.brushTrack(sound.sampleId)?.track ?? null
+  const askForTrack = useEffectEvent(() => onSoundNeeded?.(sound))
+  useEffect(() => {
+    if (!track) askForTrack()
+  }, [track, sound.sampleId])
   return (
     <>
       <DeviceFrame title={sound.name} className="w-[120px] shrink-0" data-testid="device-sound">
@@ -107,15 +126,17 @@ function SoundChain({ live, sound }: { live: LiveEngine; sound: ActiveSound }) {
           Effects on every stroke of this sound.
         </div>
       </DeviceFrame>
-      <DeviceChainView
-        key={sound.sampleId}
-        strip={track}
-        pinned={BRUSH_PINNED_INSERTS}
-        panelProps={CHAIN_PANEL}
-        addLabel="Add effect…"
-        className="shrink-0"
-        data-testid="sound-chain"
-      />
+      {track && (
+        <DeviceChainView
+          key={sound.sampleId}
+          strip={track}
+          pinned={BRUSH_PINNED_INSERTS}
+          panelProps={CHAIN_PANEL}
+          addLabel="Add effect…"
+          className="shrink-0"
+          data-testid="sound-chain"
+        />
+      )}
     </>
   )
 }
@@ -138,6 +159,7 @@ export default function DeviceStrip({
   instrumentError,
   onInstrumentChange,
   sound,
+  onSoundNeeded,
   rows,
   className = '',
   style,
@@ -200,7 +222,7 @@ export default function DeviceStrip({
           )}
           {channel === 'sound' &&
             (live && sound ? (
-              <SoundChain live={live} sound={sound} />
+              <SoundChain live={live} sound={sound} onSoundNeeded={onSoundNeeded} />
             ) : (
               <Hint>
                 {live

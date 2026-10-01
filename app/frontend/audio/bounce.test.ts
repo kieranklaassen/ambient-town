@@ -1,7 +1,8 @@
 // The bounce on the library's recording mocks: what it reads off the running
 // engine, that the offline engine is told exactly what the live one is for
 // the same arrangement, how the mixer and effects reach it, and where the
-// file ends.
+// file ends. The arrangement is put into the engine's score document, as the
+// page does it.
 
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -14,6 +15,7 @@ import {
   type Breakpoint,
   type Clip,
   type OfflineContextFactory,
+  type Operation,
   type PlanarAudio,
 } from '@kieranklaassen/live-mix'
 import {
@@ -29,6 +31,7 @@ import {
 } from '@kieranklaassen/live-mix/testing'
 import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 
+import { brushLaneId, brushTrackName, soundOps } from './arrangement-score'
 import {
   BOUNCE_SILENCE_FLOOR,
   BOUNCE_TAIL_MAX_SEC,
@@ -120,21 +123,40 @@ const level: Breakpoint[] = [
   { timeSec: 3, value: 0, curve: 'step' },
 ]
 
+async function edit(live: LiveEngine, ...ops: Operation[]): Promise<void> {
+  for (const op of ops) live.document.apply(op)
+  await live.whenRendered()
+}
+
+/** Gives each sound its place in the document, then lays its strokes down. */
+async function paint(live: LiveEngine, ...clips: Clip[]): Promise<void> {
+  for (const placed of clips) {
+    const sampleId = Number(placed.sourceId)
+    await edit(
+      live,
+      ...soundOps(live.document.score, { sampleId, name: `Sample ${sampleId}` }),
+      { type: 'clip.add', track: brushTrackName(sampleId), clip: placed },
+    )
+  }
+}
+
+function brush(live: LiveEngine, sampleId: number) {
+  const found = live.brushTrack(sampleId)
+  if (!found) throw new Error(`no brush track for ${sampleId}`)
+  return found
+}
+
 /** Two sounds, a crossfade, a loudness trim and a level lane. */
 async function arrange(live: LiveEngine): Promise<void> {
   await live.loadSample(7, new ArrayBuffer(4))
   await live.loadSample(9, new ArrayBuffer(4))
-  live.setArrangement([
-    {
-      sampleId: 7,
-      clips: [
-        clip('a', 7, 0, { fadeOutSec: 0.5 }),
-        clip('b', 7, 1.5, { fadeInSec: 0.5, gainDb: -6 }),
-      ],
-      automation: level,
-    },
-    { sampleId: 9, clips: [clip('c', 9, 2.5, { durationSec: 1.5 })], automation: [] },
-  ])
+  await paint(
+    live,
+    clip('a', 7, 0, { fadeOutSec: 0.5 }),
+    clip('b', 7, 1.5, { fadeInSec: 0.5, gainDb: -6 }),
+    clip('c', 9, 2.5, { durationSec: 1.5 }),
+  )
+  await edit(live, { type: 'lane.setBreakpoints', id: brushLaneId(7), breakpoints: level })
 }
 
 function tone(frames: number, amplitude: (frame: number) => number): Float32Array {
@@ -188,8 +210,13 @@ describe('captureMix', () => {
     const { live } = await build()
     await arrange(live)
     const mix = captureMix(live)
-    live.setArrangement([])
-    live.brushTrack(7).track.strip.setLevel(0.1)
+    await edit(
+      live,
+      { type: 'clip.remove', track: brushTrackName(7), id: 'a' },
+      { type: 'clip.remove', track: brushTrackName(7), id: 'b' },
+      { type: 'lane.setBreakpoints', id: brushLaneId(7), breakpoints: [] },
+    )
+    brush(live, 7).track.strip.setLevel(0.1)
     expect(mix.brushes[0].clips).toHaveLength(2)
     expect(mix.brushes[0].automation).toHaveLength(2)
     expect(mix.brushes[0].strip.level).toBe(1)
@@ -199,7 +226,7 @@ describe('captureMix', () => {
     const { ctx, live } = await build()
     await arrange(live)
     const context = asAudioContext(ctx)
-    const { track } = live.brushTrack(7)
+    const { track } = brush(live, 7)
     const filter = await live.engine.devices.create('filter', context, {
       params: { frequency: 400 },
     })
@@ -219,7 +246,7 @@ describe('captureMix', () => {
 
   it('names the sounds that are painted but not decoded', async () => {
     const { live } = await build()
-    live.setArrangement([{ sampleId: 7, clips: [clip('a', 7)], automation: [] }])
+    await paint(live, clip('a', 7))
     const mix = captureMix(live)
     expect(mix.brushes[0].buffer).toBeNull()
     expect(undecodedSamples(mix)).toEqual([7])
@@ -334,11 +361,9 @@ describe('bounce', () => {
     const { ctx, live } = await build()
     await arrange(live)
     const context = asAudioContext(ctx)
-    live
-      .brushTrack(7)
-      .track.strip.addInsert(
-        await live.engine.devices.create('filter', context, { params: { frequency: 400, q: 2 } }),
-      )
+    brush(live, 7).track.strip.addInsert(
+      await live.engine.devices.create('filter', context, { params: { frequency: 400, q: 2 } }),
+    )
     const bypassed = await live.engine.devices.create('delay', context)
     bypassed.bypass = true
     live.engine.master.addInsert(bypassed)
@@ -375,7 +400,7 @@ describe('bounce', () => {
   it('has nothing to render on an empty field, and waits for a sound that is still decoding', async () => {
     const { live } = await build()
     await expect(bounce(live, { devices, createContext })).rejects.toThrow(/paint a stroke/)
-    live.setArrangement([{ sampleId: 7, clips: [clip('a', 7)], automation: [] }])
+    await paint(live, clip('a', 7))
     await expect(bounce(live, { devices, createContext })).rejects.toThrow(/still loading/)
     expect(offline).toHaveLength(0)
   })
