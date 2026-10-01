@@ -48,10 +48,12 @@ import {
 import {
   BRUSH_PINNED_INSERTS,
   BUILT_IN_INSTRUMENT,
+  INSTRUMENT_KEY_GAIN,
   MASTER_PINNED_INSERTS,
   SCHEDULE_LOOKAHEAD_SEC,
   brushTrackName,
   type LiveEngine,
+  SINE_KEY_GAIN,
 } from './live-engine'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -263,6 +265,7 @@ describe('LiveEngine instruments', () => {
     const instruments = live.engine.devices.list({ category: 'instrument' }).map((d) => d.id)
     expect(instruments).toContain('string-machine')
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.keyGain).toBe(SINE_KEY_GAIN)
   })
 
   it('puts a registry instrument on the synth track and sends it the notes', async () => {
@@ -275,6 +278,8 @@ describe('LiveEngine instruments', () => {
 
     await live.setInstrument('pad')
     expect(live.instrumentId).toBe('pad')
+    // A library instrument reads a key press as velocity, the sine core as amplitude.
+    expect(live.keyGain).toBe(INSTRUMENT_KEY_GAIN)
     expect(live.synth.device === made[0].device).toBe(true)
     // The held note was released on the sine core, which left the track…
     expect(sineNode.port.posted.calls.at(-1)?.[0]).toEqual({ type: 'note-off', noteId: 60 })

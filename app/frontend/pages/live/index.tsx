@@ -21,6 +21,7 @@ import {
   BUILT_IN_INSTRUMENT,
   LIVE_INPUT_CONSTRAINTS,
   LiveEngine,
+  SINE_KEY_GAIN,
   type LoadedSample,
 } from '@/audio/live-engine'
 import DeviceStrip, { type ActiveSound } from './device-strip'
@@ -355,7 +356,7 @@ export default function Live({ samples }: LiveProps) {
   }, [])
   const noteOn = useCallback(
     (noteId: number, frequency: number) => {
-      acquireNote(noteId, frequency, 0.4)
+      acquireNote(noteId, frequency, engineRef.current?.keyGain ?? SINE_KEY_GAIN)
     },
     [acquireNote],
   )

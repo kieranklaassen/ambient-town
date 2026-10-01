@@ -66,6 +66,14 @@ export const SCHEDULE_TICK_MS = 40
 export const DEFAULT_MASTER_GAIN = 0.8
 /** The app's own sine core: what the keys play until another instrument is picked. */
 export const BUILT_IN_INSTRUMENT = 'sine'
+
+/**
+ * What a key press plays at when it carries no velocity (computer keys, the
+ * on-screen keyboard). The sine core takes the gain as amplitude; a library
+ * instrument takes it as velocity and leaves headroom for chords.
+ */
+export const SINE_KEY_GAIN = 0.4
+export const INSTRUMENT_KEY_GAIN = 0.8
 /** A brush track's first insert is its level-automation trim; device chains start after it. */
 export const BRUSH_PINNED_INSERTS = 1
 /** The master's first insert is the plate the Reverb panel and the MIDI map drive. */
@@ -203,6 +211,11 @@ export class LiveEngine {
   /** What the keys play: `BUILT_IN_INSTRUMENT` or a registry device id. */
   get instrumentId(): string {
     return this.instrumentIdValue
+  }
+
+  /** The gain for a key press without velocity, for the current instrument. */
+  get keyGain(): number {
+    return this.instrumentIdValue === BUILT_IN_INSTRUMENT ? SINE_KEY_GAIN : INSTRUMENT_KEY_GAIN
   }
 
   /**
