@@ -171,7 +171,7 @@ export const playingTools: AgentTool[] = [
     input: object({ notes: list('The notes to release (default: all of yours).', MIDI_NOTE, { maxItems: 128 }) }),
     run: async (args: { notes?: number[] }, host) => {
       const released = args.notes
-        ? args.notes.filter((note) => handsOn(host.noteRouter).down.has(note)).length
+        ? new Set(args.notes.filter((note) => handsOn(host.noteRouter).down.has(note))).size
         : releaseAgentNotes(host.noteRouter)
       if (args.notes) for (const note of args.notes) release(host.noteRouter, note)
       await host.settle()
@@ -350,6 +350,7 @@ export const playingTools: AgentTool[] = [
           'Swap chord',
         )
       }
+      // Asked before anything is changed: a call that cannot play the chords does not set them up either.
       if (args.playing) needEngine(host)
 
       for (const [setup, label] of steps) host.setChords(setup, label)

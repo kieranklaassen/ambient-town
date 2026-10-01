@@ -134,7 +134,7 @@ describe('AgentChat', () => {
     expect(requests[0].messages).toEqual([{ role: 'user', content: 'Hello' }])
   })
 
-  it('runs the tool the model asks for, sends its result back under the call’s id, and takes the answer', async () => {
+  it('runs the tool the model asks for and sends its result back under the call’s id', async () => {
     const host = createTestHost()
     const seen = toolCalls()
     const { send, requests } = fakeSend(asks(call('call_1', 'get_state')), says('Nothing is painted yet.'))
@@ -263,8 +263,9 @@ describe('AgentChat', () => {
     const whole = JSON.stringify(outcome.ok ? outcome.result : null)
     expect(whole.length).toBeGreaterThan(MAX_RESULT_CHARS)
     const [result] = toolResults(requests[1].messages)
+    const advice = 'Ask for less at a time: filter, or name what you need.'
     expect(result.content).toBe(
-      `${whole.slice(0, MAX_RESULT_CHARS)}\n[The result was cut here: it was ${whole.length} characters. Ask for less at a time: filter, or name what you need.]`,
+      `${whole.slice(0, MAX_RESULT_CHARS)}\n[The result was cut here: it was ${whole.length} characters. ${advice}]`,
     )
   })
 
