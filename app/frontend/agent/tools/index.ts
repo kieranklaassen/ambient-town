@@ -1,0 +1,46 @@
+// Every tool the app gives an agent, in the order a person would learn the
+// app: look around, make sounds, paint, mix, shape, play, record.
+
+import type { AgentTool, ToolArea } from '../tool'
+import { deviceTools } from './devices'
+import { ioTools } from './io'
+import { makingTools } from './making'
+import { mixTools } from './mix'
+import { patchTools } from './patches'
+import { playingTools } from './playing'
+import { sessionTools } from './session'
+import { soundTools } from './sounds'
+import { strokeTools } from './strokes'
+import { transportTools } from './transport'
+
+export const AGENT_TOOLS: readonly AgentTool[] = [
+  ...sessionTools,
+  ...transportTools,
+  ...soundTools,
+  ...makingTools,
+  ...patchTools,
+  ...strokeTools,
+  ...mixTools,
+  ...deviceTools,
+  ...playingTools,
+  ...ioTools,
+]
+
+const byName = new Map(AGENT_TOOLS.map((tool) => [tool.name, tool]))
+
+export function agentTool(name: string): AgentTool | undefined {
+  return byName.get(name)
+}
+
+export const TOOL_AREAS: readonly { id: ToolArea; label: string }[] = [
+  { id: 'session', label: 'Session' },
+  { id: 'transport', label: 'Transport and history' },
+  { id: 'sounds', label: 'Sounds' },
+  { id: 'making', label: 'Making sounds' },
+  { id: 'patches', label: 'Presets and chains' },
+  { id: 'strokes', label: 'Painting' },
+  { id: 'mix', label: 'Mixing' },
+  { id: 'devices', label: 'Instrument and effects' },
+  { id: 'playing', label: 'Playing' },
+  { id: 'input', label: 'Input, MIDI and export' },
+]

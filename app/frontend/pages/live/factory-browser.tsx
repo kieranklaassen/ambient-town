@@ -1,11 +1,17 @@
+import { useMemo } from 'react'
+
 import {
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
-  type FactoryChain,
-  type FactoryPreset,
 } from '@kieranklaassen/live-mix/dsp'
 
-import { CHAINS, PRESETS, instrumentName } from '@/audio/factory'
+import {
+  CHAINS,
+  PRESETS,
+  instrumentName,
+  type ChainPatch,
+  type PresetPatch,
+} from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import PatchBrowser, { type PatchRow } from './patch-browser'
@@ -24,12 +30,15 @@ export const FACTORY_SAMPLE_ITEMS: readonly FactorySampleItem[] = FACTORY_SAMPLE
   }),
 )
 
-const PRESET_ROWS: PatchRow<FactoryPreset>[] = PRESETS.map((patch) => ({
-  patch,
-  detail: instrumentName(patch.instrument.deviceId),
-}))
+function presetRow(patch: PresetPatch): PatchRow<PresetPatch> {
+  return { patch, detail: instrumentName(patch.instrument.deviceId) }
+}
 
-const CHAIN_ROWS: PatchRow<FactoryChain>[] = CHAINS.map((patch) => ({ patch }))
+const PRESET_ROWS: PatchRow<PresetPatch>[] = PRESETS.map(presetRow)
+
+const CHAIN_ROWS: PatchRow<ChainPatch>[] = CHAINS.map((patch) => ({ patch }))
+
+const NONE_MADE: readonly never[] = []
 
 interface PresetBrowserProps {
   enabled: boolean
@@ -40,8 +49,11 @@ interface PresetBrowserProps {
   loadingId: string | null
   preview: FactoryPreview
   error: string | null
-  onLoad: (preset: FactoryPreset) => void
-  onPreview: (preset: FactoryPreset) => void
+  onLoad: (preset: PresetPatch) => void
+  onPreview: (preset: PresetPatch) => void
+  /** Presets made in the app, listed first; `onDelete` is the × on their rows. */
+  made?: readonly PresetPatch[]
+  onDelete?: (preset: PresetPatch) => void
 }
 
 /** Instrument presets: a click puts the instrument and its effects on the Instrument channel. */
@@ -54,11 +66,16 @@ export function PresetBrowser({
   error,
   onLoad,
   onPreview,
+  made = NONE_MADE,
+  onDelete,
 }: PresetBrowserProps) {
+  const madeRows = useMemo(() => made.map(presetRow), [made])
   return (
     <PatchBrowser
       noun="preset"
       rows={PRESET_ROWS}
+      made={madeRows}
+      onDelete={onDelete}
       categories={FACTORY_PRESET_CATEGORIES}
       enabled={enabled}
       canLoad={canLoad}
@@ -87,8 +104,11 @@ interface ChainBrowserProps {
   loadingId: string | null
   preview: FactoryPreview
   error: string | null
-  onLoad: (chain: FactoryChain) => void
-  onPreview: (chain: FactoryChain) => void
+  onLoad: (chain: ChainPatch) => void
+  onPreview: (chain: ChainPatch) => void
+  /** Chains made in the app, listed first; `onDelete` is the × on their rows. */
+  made?: readonly ChainPatch[]
+  onDelete?: (chain: ChainPatch) => void
 }
 
 /** Effect chains: a click replaces the effects of the channel named in the bar. */
@@ -103,12 +123,17 @@ export function ChainBrowser({
   error,
   onLoad,
   onPreview,
+  made = NONE_MADE,
+  onDelete,
 }: ChainBrowserProps) {
   const needsSound = channel === 'sound' && !sound
+  const madeRows = useMemo(() => made.map((patch) => ({ patch })), [made])
   return (
     <PatchBrowser
       noun="chain"
       rows={CHAIN_ROWS}
+      made={madeRows}
+      onDelete={onDelete}
       categories={FACTORY_CHAIN_CATEGORIES}
       enabled={enabled}
       canLoad={!needsSound}

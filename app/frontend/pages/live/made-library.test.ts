@@ -1,0 +1,464 @@
+// The made library: what is made in the app, kept as recipes in the browser's
+// storage. Ids, order, what survives a reload and what a broken store does.
+
+import { describe, expect, it, vi } from 'vitest'
+
+import type { StorageLike } from '@kieranklaassen/live-mix'
+
+import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
+
+import {
+  MADE_LIBRARY_KEY,
+  MADE_LIBRARY_VERSION,
+  MadeLibrary,
+  isMadeSound,
+  madePatchId,
+  madeSampleItem,
+  readMadeLibrary,
+  type MadeChain,
+  type MadePreset,
+} from './made-library'
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const items = new Map(Object.entries(initial))
+  const storage: StorageLike = {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => void items.set(key, value),
+    removeItem: (key) => void items.delete(key),
+  }
+  return { storage, items }
+}
+
+function sound(sampleId: number, name = `Sound ${sampleId - MADE_SAMPLE_ID_BASE}`): MadeSound {
+  return {
+    sampleId,
+    name,
+    kind: 'pad',
+    description: 'A held sine.',
+    patch: {
+      id: 'sound',
+      name,
+      category: 'made',
+      description: '',
+      instrument: { deviceId: 'sine' },
+      effects: [{ deviceId: 'tape-echo', preset: 'Three heads', params: { mix: 0.3 } }],
+    },
+    notes: [{ note: 60, atSec: 0, durSec: 2, gain: 0.7 }],
+    source: null,
+    durationSec: 4,
+    skipSec: 0,
+    loopCrossfadeSec: 1,
+    fadeOutSec: 0.05,
+    peakDb: -6,
+  }
+}
+
+function preset(id: string, name = id): MadePreset {
+  return {
+    id,
+    name,
+    category: 'pad',
+    description: 'Strings in a hall.',
+    instrument: { deviceId: 'string-machine' },
+    effects: [{ deviceId: 'zita-rev1', preset: 'Hall' }],
+  }
+}
+
+function chain(id: string, name = id): MadeChain {
+  return {
+    id,
+    name,
+    category: 'space',
+    description: 'An echo into a plate.',
+    effects: [{ deviceId: 'tape-echo' }, { deviceId: 'dattorro', params: { mix: 0.4 } }],
+  }
+}
+
+const stored = (items: Map<string, string>) =>
+  JSON.parse(items.get(MADE_LIBRARY_KEY) ?? 'null') as Record<string, unknown> | null
+
+describe('made sounds', () => {
+  it('starts empty, with the first id at two thousand million', () => {
+    const library = new MadeLibrary()
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(MADE_SAMPLE_ID_BASE).toBe(2_000_000_000)
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
+    expect(library.saved).toBe(true)
+    expect(library.sound(MADE_SAMPLE_ID_BASE)).toBeUndefined()
+  })
+
+  it('adds sounds in the order they were made and counts the ids up', () => {
+    const library = new MadeLibrary()
+    // Asking for the next id does not take it.
+    expect(library.nextSampleId()).toBe(library.nextSampleId())
+    const first = sound(library.nextSampleId())
+    library.saveSound(first)
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 1)
+    const second = sound(library.nextSampleId())
+    library.saveSound(second)
+    expect(library.snapshot.sounds).toEqual([first, second])
+    expect(library.sound(first.sampleId)).toBe(first)
+    expect(library.sound(second.sampleId)).toBe(second)
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
+  })
+
+  it('replaces a sound saved again under its id, in its place in the list', () => {
+    const library = new MadeLibrary()
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE, 'One'))
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE + 1, 'Two'))
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE + 2, 'Three'))
+    const renamed = { ...sound(MADE_SAMPLE_ID_BASE + 1, 'Two again'), durationSec: 9 }
+    library.saveSound(renamed)
+    expect(library.snapshot.sounds.map((entry) => entry.name)).toEqual(['One', 'Two again', 'Three'])
+    expect(library.sound(MADE_SAMPLE_ID_BASE + 1)).toBe(renamed)
+    // Saving an old sound again gives out no id twice.
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 3)
+  })
+
+  it('removes a sound and says whether there was one', () => {
+    const library = new MadeLibrary()
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE))
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE + 1))
+    expect(library.removeSound(MADE_SAMPLE_ID_BASE)).toBe(true)
+    expect(library.snapshot.sounds.map((entry) => entry.sampleId)).toEqual([MADE_SAMPLE_ID_BASE + 1])
+    expect(library.sound(MADE_SAMPLE_ID_BASE)).toBeUndefined()
+    expect(library.removeSound(MADE_SAMPLE_ID_BASE)).toBe(false)
+    expect(library.removeSound(7)).toBe(false)
+  })
+
+  it('never gives a deleted sound’s id to the next one', () => {
+    const library = new MadeLibrary()
+    library.saveSound(sound(library.nextSampleId()))
+    library.saveSound(sound(library.nextSampleId()))
+    library.removeSound(MADE_SAMPLE_ID_BASE + 1)
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
+    library.removeSound(MADE_SAMPLE_ID_BASE)
+    expect(library.snapshot.sounds).toEqual([])
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
+  })
+
+  it('keeps the ids counting up across a reload, after the newest sound was deleted', () => {
+    const { storage, items } = memoryStorage()
+    const library = new MadeLibrary(storage)
+    library.saveSound(sound(library.nextSampleId()))
+    library.saveSound(sound(library.nextSampleId()))
+    library.saveSound(sound(library.nextSampleId()))
+    library.removeSound(MADE_SAMPLE_ID_BASE + 2)
+    library.removeSound(MADE_SAMPLE_ID_BASE + 1)
+    expect(stored(items)?.nextSampleId).toBe(MADE_SAMPLE_ID_BASE + 3)
+
+    const reloaded = new MadeLibrary(storage)
+    expect(reloaded.snapshot.sounds.map((entry) => entry.sampleId)).toEqual([MADE_SAMPLE_ID_BASE])
+    expect(reloaded.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 3)
+
+    // With every sound gone the count still holds.
+    reloaded.removeSound(MADE_SAMPLE_ID_BASE)
+    const empty = new MadeLibrary(storage)
+    expect(empty.snapshot.sounds).toEqual([])
+    expect(empty.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 3)
+  })
+
+  it('counts on from the highest sound it holds when the stored count is missing or wrong', () => {
+    const write = (nextSampleId: unknown) =>
+      memoryStorage({
+        [MADE_LIBRARY_KEY]: JSON.stringify({
+          version: MADE_LIBRARY_VERSION,
+          nextSampleId,
+          sounds: [sound(MADE_SAMPLE_ID_BASE + 4)],
+          presets: [],
+          chains: [],
+        }),
+      }).storage
+    expect(new MadeLibrary(write(undefined)).nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 5)
+    expect(new MadeLibrary(write('soon')).nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 5)
+    // A count below the made range, or behind the sounds there are, is not believed.
+    expect(new MadeLibrary(write(12)).nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 5)
+    expect(new MadeLibrary(write(MADE_SAMPLE_ID_BASE + 2)).nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 5)
+    expect(new MadeLibrary(write(MADE_SAMPLE_ID_BASE + 9)).nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 9)
+  })
+
+  it('lists a made sound in the browser under a made: url that names its id', () => {
+    const made = { ...sound(MADE_SAMPLE_ID_BASE + 12, 'Glass pad'), kind: 'drone' as const }
+    expect(madeSampleItem(made)).toEqual({
+      id: MADE_SAMPLE_ID_BASE + 12,
+      name: 'Glass pad',
+      url: 'made:2000000012',
+      kind: 'drone',
+      durationSec: 4,
+      description: 'A held sine.',
+    })
+  })
+})
+
+describe('made presets and chains', () => {
+  it('keeps a patch with an instrument as a preset and one without as a chain', () => {
+    const library = new MadeLibrary()
+    const strings = preset('made-strings')
+    const wash = chain('made-wash')
+    library.savePatch(strings)
+    library.savePatch(wash)
+    expect(library.snapshot.presets).toEqual([strings])
+    expect(library.snapshot.chains).toEqual([wash])
+    expect(library.preset('made-strings')).toBe(strings)
+    expect(library.chain('made-wash')).toBe(wash)
+    // Each is looked up in its own list.
+    expect(library.preset('made-wash')).toBeUndefined()
+    expect(library.chain('made-strings')).toBeUndefined()
+  })
+
+  it('replaces a patch saved again under its id, in its place in the list', () => {
+    const library = new MadeLibrary()
+    library.savePatch(preset('made-a'))
+    library.savePatch(preset('made-b'))
+    library.savePatch(preset('made-c'))
+    const renamed = { ...preset('made-b', 'B, darker'), category: 'drone' }
+    library.savePatch(renamed)
+    expect(library.snapshot.presets.map((entry) => entry.name)).toEqual(['made-a', 'B, darker', 'made-c'])
+    expect(library.preset('made-b')).toBe(renamed)
+
+    library.savePatch(chain('made-x'))
+    library.savePatch(chain('made-y'))
+    const shorter = { ...chain('made-x', 'X, shorter'), effects: [{ deviceId: 'tape-echo' }] }
+    library.savePatch(shorter)
+    expect(library.snapshot.chains.map((entry) => entry.name)).toEqual(['X, shorter', 'made-y'])
+    expect(library.chain('made-x')?.effects).toEqual([{ deviceId: 'tape-echo' }])
+    // Sounds are not touched by any of it.
+    expect(library.snapshot.sounds).toEqual([])
+  })
+
+  it('removes a preset or a chain by id and says whether there was one', () => {
+    const library = new MadeLibrary()
+    library.savePatch(preset('made-strings'))
+    library.savePatch(chain('made-wash'))
+    library.savePatch(chain('made-dub'))
+    expect(library.removePatch('made-strings')).toBe(true)
+    expect(library.snapshot.presets).toEqual([])
+    expect(library.snapshot.chains.map((entry) => entry.id)).toEqual(['made-wash', 'made-dub'])
+    expect(library.removePatch('made-wash')).toBe(true)
+    expect(library.snapshot.chains.map((entry) => entry.id)).toEqual(['made-dub'])
+    expect(library.removePatch('made-wash')).toBe(false)
+    expect(library.removePatch('sine-halo')).toBe(false)
+  })
+
+  it('makes a patch id from its name, numbered when that is taken', () => {
+    expect(madePatchId('Warm Tape Pad', new Set())).toBe('made-warm-tape-pad')
+    expect(madePatchId('  Über-wide: 100% wet!  ', new Set())).toBe('made-ber-wide-100-wet')
+    expect(madePatchId('Warm tape pad', new Set(['made-warm-tape-pad']))).toBe('made-warm-tape-pad-2')
+    expect(
+      madePatchId('Warm tape pad', new Set(['made-warm-tape-pad', 'made-warm-tape-pad-2'])),
+    ).toBe('made-warm-tape-pad-3')
+    // A name with nothing to make an id from still gets one, and a long one is cut.
+    expect(madePatchId('!!!', new Set())).toBe('made-patch')
+    expect(madePatchId('a'.repeat(80), new Set())).toBe(`made-${'a'.repeat(40)}`)
+  })
+})
+
+describe('change listeners', () => {
+  it('tells its listeners of every change, with a new snapshot each time', () => {
+    const library = new MadeLibrary()
+    const changed = vi.fn()
+    const stop = library.onChange(changed)
+    const before = library.snapshot
+
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE))
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(library.snapshot).not.toBe(before)
+    // Between changes the snapshot is the same object, so a store can hand it to React.
+    expect(library.snapshot).toBe(library.snapshot)
+
+    library.savePatch(preset('made-strings'))
+    library.savePatch(chain('made-wash'))
+    library.removePatch('made-wash')
+    library.removeSound(MADE_SAMPLE_ID_BASE)
+    expect(changed).toHaveBeenCalledTimes(5)
+
+    // Removing what is not there changes nothing.
+    const settled = library.snapshot
+    library.removeSound(MADE_SAMPLE_ID_BASE)
+    library.removePatch('made-wash')
+    expect(changed).toHaveBeenCalledTimes(5)
+    expect(library.snapshot).toBe(settled)
+
+    stop()
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE + 1))
+    expect(changed).toHaveBeenCalledTimes(5)
+  })
+
+  it('has already made the change when a listener hears of it', () => {
+    const library = new MadeLibrary()
+    const seen: number[] = []
+    library.onChange(() => seen.push(library.snapshot.sounds.length))
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE))
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE + 1))
+    library.removeSound(MADE_SAMPLE_ID_BASE)
+    expect(seen).toEqual([1, 2, 1])
+  })
+})
+
+describe('storage', () => {
+  it('writes every change under its key and reads it all back', () => {
+    const { storage, items } = memoryStorage()
+    const library = new MadeLibrary(storage)
+    expect(items.has(MADE_LIBRARY_KEY)).toBe(false)
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE, 'Glass pad'))
+    library.savePatch(preset('made-strings'))
+    library.savePatch(chain('made-wash'))
+    expect(MADE_LIBRARY_KEY).toBe('ambient-live.made')
+    expect(stored(items)).toEqual({
+      version: 1,
+      nextSampleId: MADE_SAMPLE_ID_BASE + 1,
+      sounds: [sound(MADE_SAMPLE_ID_BASE, 'Glass pad')],
+      presets: [preset('made-strings')],
+      chains: [chain('made-wash')],
+    })
+
+    const reloaded = new MadeLibrary(storage)
+    expect(reloaded.snapshot).toEqual(library.snapshot)
+    expect(readMadeLibrary(storage)).toEqual(library.snapshot)
+    expect(reloaded.saved).toBe(true)
+
+    reloaded.removePatch('made-strings')
+    expect(new MadeLibrary(storage).snapshot.presets).toEqual([])
+  })
+
+  it('goes on working when storage refuses a write, and says nothing was saved', () => {
+    let full = true
+    const { storage, items } = memoryStorage()
+    const refusing: StorageLike = {
+      ...storage,
+      setItem: (key, value) => {
+        if (full) throw new Error('QuotaExceededError')
+        storage.setItem(key, value)
+      },
+    }
+    const library = new MadeLibrary(refusing)
+    const changed = vi.fn()
+    library.onChange(changed)
+    expect(library.saved).toBe(true)
+
+    library.saveSound(sound(library.nextSampleId()))
+    expect(library.saved).toBe(false)
+    expect(items.has(MADE_LIBRARY_KEY)).toBe(false)
+    // What was made is there for this visit, and listeners still hear of it.
+    expect(library.snapshot.sounds).toHaveLength(1)
+    expect(changed).toHaveBeenCalledTimes(1)
+    library.savePatch(chain('made-wash'))
+    library.saveSound(sound(library.nextSampleId()))
+    library.removeSound(MADE_SAMPLE_ID_BASE)
+    expect(library.snapshot.sounds.map((entry) => entry.sampleId)).toEqual([MADE_SAMPLE_ID_BASE + 1])
+    expect(library.chain('made-wash')).toBeDefined()
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
+    expect(library.saved).toBe(false)
+
+    // Once storage takes a write again, everything made meanwhile is in it.
+    full = false
+    library.savePatch(preset('made-strings'))
+    expect(library.saved).toBe(true)
+    expect(new MadeLibrary(storage).snapshot).toEqual(library.snapshot)
+    expect(new MadeLibrary(storage).nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 2)
+  })
+
+  it('starts empty on a store that cannot be read', () => {
+    const blocked: StorageLike = {
+      getItem: () => {
+        throw new Error('SecurityError')
+      },
+      setItem: () => {
+        throw new Error('SecurityError')
+      },
+      removeItem: () => {},
+    }
+    const library = new MadeLibrary(blocked)
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE))
+    expect(library.snapshot.sounds).toHaveLength(1)
+    expect(library.saved).toBe(false)
+  })
+
+  const everything = {
+    nextSampleId: MADE_SAMPLE_ID_BASE + 7,
+    sounds: [sound(MADE_SAMPLE_ID_BASE)],
+    presets: [preset('made-strings')],
+    chains: [chain('made-wash')],
+  }
+
+  it.each([
+    ['text that is not JSON', '{"version":1,"sounds":['],
+    ['JSON that is not an object', '"made"'],
+    ['null', 'null'],
+    ['an empty string', ''],
+    ['an older version', JSON.stringify({ version: MADE_LIBRARY_VERSION - 1, ...everything })],
+    ['a newer version', JSON.stringify({ version: MADE_LIBRARY_VERSION + 1, ...everything })],
+    ['no version', JSON.stringify(everything)],
+  ])('starts empty on %s', (_what, text) => {
+    const { storage } = memoryStorage({ [MADE_LIBRARY_KEY]: text })
+    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [] })
+    const library = new MadeLibrary(storage)
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
+    // The next change writes a store this build reads.
+    library.saveSound(sound(MADE_SAMPLE_ID_BASE))
+    expect(new MadeLibrary(storage).snapshot.sounds).toHaveLength(1)
+  })
+
+  it('leaves out the stored entries it cannot read and keeps the rest', () => {
+    const good = sound(MADE_SAMPLE_ID_BASE + 3, 'Good')
+    const { storage } = memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({
+        version: MADE_LIBRARY_VERSION,
+        sounds: [
+          good,
+          { ...sound(MADE_SAMPLE_ID_BASE + 4), sampleId: 12 },
+          { ...sound(MADE_SAMPLE_ID_BASE + 5), kind: 'noise' },
+          { ...sound(MADE_SAMPLE_ID_BASE + 6), notes: [{ note: 'C4', atSec: 0, durSec: 1 }] },
+          { ...sound(MADE_SAMPLE_ID_BASE + 7), patch: { id: 'sound' } },
+          { ...sound(MADE_SAMPLE_ID_BASE + 8), durationSec: null },
+          'a sound',
+          null,
+        ],
+        // A chain among the presets and a preset among the chains are not what the lists hold.
+        presets: [preset('made-strings'), chain('made-stray'), { id: 'made-broken' }],
+        chains: [chain('made-wash'), preset('made-lost'), 7],
+      }),
+    })
+    const library = new MadeLibrary(storage)
+    expect(library.snapshot.sounds).toEqual([good])
+    expect(library.snapshot.presets).toEqual([preset('made-strings')])
+    expect(library.snapshot.chains).toEqual([chain('made-wash')])
+    expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE + 4)
+  })
+
+  it('reads lists that are missing or not lists as empty', () => {
+    const { storage } = memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({ version: MADE_LIBRARY_VERSION, sounds: 'none', chains: {} }),
+    })
+    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [] })
+    expect(readMadeLibrary(null)).toEqual({ sounds: [], presets: [], chains: [] })
+  })
+})
+
+describe('isMadeSound', () => {
+  it('takes a whole recipe and nothing less', () => {
+    const whole = sound(MADE_SAMPLE_ID_BASE)
+    expect(isMadeSound(whole)).toBe(true)
+    // An effect chain over another sound has no instrument and no notes.
+    const { instrument: _instrument, ...effectsOnly } = whole.patch
+    expect(isMadeSound({ ...whole, patch: effectsOnly, notes: [], source: 1_000_000_001 })).toBe(true)
+    expect(isMadeSound({ ...whole, notes: [{ note: 60, atSec: 0, durSec: 1 }] })).toBe(true)
+
+    expect(isMadeSound(null)).toBe(false)
+    expect(isMadeSound('made:2000000000')).toBe(false)
+    expect(isMadeSound({ ...whole, sampleId: MADE_SAMPLE_ID_BASE - 1 })).toBe(false)
+    expect(isMadeSound({ ...whole, sampleId: Number.NaN })).toBe(false)
+    expect(isMadeSound({ ...whole, name: 7 })).toBe(false)
+    expect(isMadeSound({ ...whole, kind: 'loud' })).toBe(false)
+    expect(isMadeSound({ ...whole, description: undefined })).toBe(false)
+    expect(isMadeSound({ ...whole, source: '7' })).toBe(false)
+    expect(isMadeSound({ ...whole, notes: [{ note: 60, atSec: 0, durSec: 1, gain: 'loud' }] })).toBe(false)
+    for (const field of ['durationSec', 'skipSec', 'loopCrossfadeSec', 'fadeOutSec', 'peakDb'] as const) {
+      expect(isMadeSound({ ...whole, [field]: undefined }), field).toBe(false)
+      expect(isMadeSound({ ...whole, [field]: Number.POSITIVE_INFINITY }), field).toBe(false)
+    }
+  })
+})

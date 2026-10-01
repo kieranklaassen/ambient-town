@@ -6,3 +6,6 @@
 Rails.application.config.filter_parameters += [
   :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv, :cvc
 ]
+
+# A turn of the agent carries the whole conversation: private, and far too long for a log line.
+Rails.application.config.filter_parameters += [ :context, :messages, :tools ]

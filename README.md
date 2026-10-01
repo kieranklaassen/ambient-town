@@ -50,6 +50,32 @@ A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Ele
 
 Nothing is deployed yet. `.github/workflows/pages.yml` builds the standalone site on every pull request and, on main, publishes it to GitHub Pages once Pages is switched on for the repository (Settings → Pages → Source: GitHub Actions); until then it publishes nothing. Pages serves it from a subpath with no COOP/COEP headers, which the build is made for: its asset paths are relative and the engine never needs `SharedArrayBuffer`. The Rails app, which adds the login and the uploaded library, has no host: `config/deploy.yml` is still the Kamal scaffold `rails new` wrote, and the stock `Dockerfile` has no Node for the Vite build.
 
+### The agent
+
+Everything a person can do in the app, an agent can do through the same code paths: 69 tools over the page, listed against the app's controls in [`docs/agent-native.md`](docs/agent-native.md), where a test keeps the list honest. There are three ways in. The **Agent** button in the header opens a window to ask for things in words: a sound made from the app's instruments and effects, a chain, strokes on the field, a mix. A browser with WebMCP sees the same tools on `navigator.modelContext` with no set-up. And an agent that drives the page by script, such as Codex, finds them on `window.ambientLive` (`guide()`, `tools()`, `call(name, args)`, `state()`). Every call from any of the three shows as a row in the agent window, and what it paints or mixes is on the same undo history as the person's own edits.
+
+The window's chat needs the Rails app and a key (next section). The static build and the desktop app have no server to reach a model through, so there the window says so; WebMCP and `window.ambientLive` work everywhere.
+
+### The agent's model and key
+
+The agent's tools live in the browser and run there. The Rails app's part is one endpoint, `POST /agent/turns` (`app/models/agent/turn.rb`): it takes the conversation so far and the browser's tool definitions, asks a language model for the next message through [RubyLLM](https://rubyllm.com), and hands back that message with the tool calls it wants run. It runs no tool and stores nothing.
+
+The key is yours to supply and is never committed. Without one the app works as before and the endpoint answers 503, naming the variable to set.
+
+| Variable | What it sets |
+|---|---|
+| `ANTHROPIC_API_KEY` | The key for the default model. `anthropic: { api_key: }` in the Rails credentials works too. |
+| `AMBIENT_LIVE_AGENT_MODEL` | The model, `claude-sonnet-5-5` unless set. A model from OpenAI or Gemini switches provider and needs `OPENAI_API_KEY` or `GEMINI_API_KEY` instead. |
+| `AMBIENT_LIVE_AGENT_PROVIDER` | The provider, only for a model whose name does not start with `claude`, `gpt` or `gemini` and that RubyLLM's registry does not list. |
+| `ANTHROPIC_API_BASE` | Another host that speaks Anthropic's API, such as the fake below. |
+
+To try the agent with no key, `test/support/fake_anthropic.rb` plays the provider. It answers what you say by calling `get_state`, then says "Done."; if what you say has the word "sound", it makes one and paints it in between (`create_sound`, `add_strokes`):
+
+```bash
+ruby test/support/fake_anthropic.rb 4010
+ANTHROPIC_API_KEY=fake ANTHROPIC_API_BASE=http://127.0.0.1:4010 bin/dev
+```
+
 ### Factory presets, chains and sounds
 
-The browser pane has three lists. **Samples** are sounds to paint with: Factory (rendered in the page from the built-in devices the first time one is used), Library (uploaded to the Rails app) and Local (a folder on this computer). **Presets** are instruments with their effects: a click puts both on the Instrument channel. **Chains** are effects alone: a click replaces the effects of the channel shown in the device strip. Play on a preset or a chain is heard beside the session and loads nothing. A chain on a sound or on the master is part of the arrangement, so it is saved and one undo takes it off again; the instrument and the input are not in the arrangement, and what is loaded there lasts until the page is closed. A stroke painted with a factory sound is saved like any other and rendered again when the page is reopened. The bank itself lives in `@kieranklaassen/live-mix` (`docs/factory.md` there); `app/frontend/audio/factory.ts` adds the presets of the app's own sine core.
+The browser pane has three lists. **Samples** are sounds to paint with: Factory (rendered in the page from the built-in devices the first time one is used), Made (what the agent made here, kept in the browser as recipes and rendered the same way), Library (uploaded to the Rails app) and Local (a folder on this computer). **Presets** are instruments with their effects: a click puts both on the Instrument channel. **Chains** are effects alone: a click replaces the effects of the channel shown in the device strip. Play on a preset or a chain is heard beside the session and loads nothing. A chain on a sound or on the master is part of the arrangement, so it is saved and one undo takes it off again; the instrument and the input are not in the arrangement, and what is loaded there lasts until the page is closed. A stroke painted with a factory sound is saved like any other and rendered again when the page is reopened. Presets and chains the agent saved are listed first in their lists, under Made, and can be deleted there. The bank itself lives in `@kieranklaassen/live-mix` (`docs/factory.md` there); `app/frontend/audio/factory.ts` adds the presets of the app's own sine core.

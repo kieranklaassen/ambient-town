@@ -1,0 +1,192 @@
+// The parity matrix: everything a person can do in the app, where they do it,
+// and the tool that lets an agent do the same. A row an agent cannot do says
+// why. `coverage.test.ts` holds this to the tools: a tool no row names, or a
+// row naming a tool that is gone, fails the build, and so does a matrix in
+// docs/agent-native.md that no longer matches. Adding a control to the app
+// means adding its row here, and the tool with it.
+
+import { AGENT_TOOLS, TOOL_AREAS } from './tools'
+
+export interface CoverageRow {
+  /** What the person does, in the app's words. */
+  action: string
+  /** Where in the app they do it. */
+  where: string
+  /** The tools that do it for an agent; empty when only the person can. */
+  tools: readonly string[]
+  /** Why only the person can do it, or what to know about how the agent does. */
+  note?: string
+}
+
+export interface CoverageGroup {
+  title: string
+  rows: readonly CoverageRow[]
+}
+
+/** Only the person can do this; `why` says what stands in the way. */
+function person(action: string, where: string, why: string, tools: readonly string[] = []): CoverageRow {
+  return { action, where, tools, note: why }
+}
+
+export const COVERAGE: readonly CoverageGroup[] = [
+  {
+    title: 'Session and layout',
+    rows: [
+      { action: 'See the whole session', where: 'The page', tools: ['get_state', 'get_guide'] },
+      { action: 'Have audio running; try again when it failed to start', where: 'Starts with the page; header, Retry', tools: ['start_audio'] },
+      person('Click or press a key once so the browser lets sound through', 'Anywhere on the page', 'A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held.'),
+      { action: 'Change the colour scheme', where: 'Settings menu', tools: ['set_theme'] },
+      { action: 'Switch the browser between samples, presets and chains, and between its tabs', where: 'Browser tabs', tools: ['set_layout'] },
+      { action: 'Resize the browser and the device strip', where: 'Pane dividers', tools: ['set_layout'] },
+      { action: 'Show or hide the mixer', where: 'Paint toolbar, Mix', tools: ['set_layout'] },
+      { action: 'Open the keyboard-shortcut sheet', where: '? key; Settings menu', tools: ['set_layout'], note: 'Every shortcut is one of the tools in this table.' },
+      { action: 'Save now', where: 'Mod+S (it also saves by itself)', tools: ['save_now'] },
+      person('Sign in and out', 'Login page; Settings menu, Sign out', 'Signing in is the person proving who they are.'),
+      person('Open and close the agent window and the settings menu', 'Header, Agent; header, gear', 'They are the person\'s view; nothing in them is out of the agent\'s reach.'),
+    ],
+  },
+  {
+    title: 'Transport and history',
+    rows: [
+      { action: 'Play, pause, stop', where: 'Header transport; Space, Shift+Space', tools: ['set_transport'] },
+      { action: 'Move the playhead', where: 'Timeline ruler; Home', tools: ['seek'] },
+      { action: 'Loop on or off', where: 'Header transport; L', tools: ['set_loop'] },
+      { action: 'Undo and redo', where: 'Header; Mod+Z, Mod+Shift+Z', tools: ['undo', 'redo'], note: 'One history, shared with the person.' },
+    ],
+  },
+  {
+    title: 'Sounds',
+    rows: [
+      { action: 'Browse factory, made, library and local sounds, with kind, tempo and length', where: 'Browser, Samples', tools: ['list_sounds', 'get_sound'] },
+      { action: 'Filter the list', where: 'Browser filter box', tools: ['list_sounds'], note: 'The agent filters with query, source and kind.' },
+      { action: 'Play and stop a sound', where: 'Sample row, Play', tools: ['audition_sound', 'stop_audition'], note: 'The agent cannot hear; get_sound with analyze measures instead.' },
+      { action: 'Upload a sound to the library', where: 'Browser, Library, Upload', tools: ['save_sound_to_library'], note: 'The agent uploads any sound already in the app. Choosing a file from disk is the person\'s: the browser shows its file picker only to them. Rails app only.' },
+      { action: 'Delete a library sound', where: 'Library row, ×', tools: ['delete_library_sound'], note: 'Cannot be undone; the agent is told to ask first.' },
+      person('Open a folder or files from disk', 'Browser, Local, Open folder', 'The browser shows its file picker only to a person.'),
+      { action: 'Close the local folder', where: 'Browser, Local, Clear', tools: ['clear_local_sounds'] },
+    ],
+  },
+  {
+    title: 'Making sounds, presets and chains',
+    rows: [
+      { action: 'Make a sound from instruments, notes and effects, or from another sound', where: 'Agent window (shows under Browser, Samples, Made)', tools: ['create_sound', 'list_devices', 'get_device'], note: 'New with the agent: there is no form for this by hand yet.' },
+      { action: 'Change a made sound', where: 'Agent window', tools: ['update_sound'] },
+      { action: 'Delete a made sound', where: 'Made row, ×', tools: ['delete_sound'] },
+      { action: 'Browse presets and chains', where: 'Browser, Presets and Chains', tools: ['list_patches', 'get_patch'] },
+      { action: 'Hear a preset or chain before loading it', where: 'Preset or chain row, Play', tools: ['audition_patch', 'stop_audition'] },
+      { action: 'Load a preset onto the instrument', where: 'Preset row', tools: ['load_preset'] },
+      { action: 'Load a chain onto a channel', where: 'Chain row, with Onto', tools: ['load_chain'] },
+      { action: 'Save an instrument preset or an effect chain', where: 'Agent window (shows under Presets and Chains, Made)', tools: ['save_preset', 'save_chain'], note: 'Described outright, or captured from a channel as the person has set it.' },
+      { action: 'Delete a made preset or chain', where: 'Made row, ×', tools: ['delete_patch'] },
+    ],
+  },
+  {
+    title: 'Painting',
+    rows: [
+      { action: 'Read the field', where: 'Timeline', tools: ['list_strokes'] },
+      { action: 'Pick the tool: select, paint, erase, automate', where: 'Paint toolbar; 1 2 3 4', tools: ['set_paint_tool'] },
+      { action: 'Pick the brush and its size', where: 'Sample row; mixer row; toolbar size', tools: ['set_brush'] },
+      { action: 'Paint a stroke; drop a sound on the field', where: 'Timeline drag; drag from browser', tools: ['add_strokes'] },
+      { action: 'Select a stroke', where: 'Timeline click', tools: ['select_stroke'] },
+      { action: 'Move, resize, repeat, trim a stroke; on or off the grid', where: 'Stroke body and edges; Alt+drag', tools: ['update_strokes'] },
+      { action: 'Fade in and out; crossfade two strokes of a sound', where: 'Stroke top corners; toolbar Fade in and Fade out', tools: ['update_strokes'], note: 'A crossfade is what overlapping strokes of one sound on shared rows do.' },
+      { action: 'Mute, reverse', where: 'Toolbar; 0, 9', tools: ['update_strokes'] },
+      { action: 'Draw, move and clear level automation', where: 'Automate tool; toolbar Automate and Clear', tools: ['update_strokes'] },
+      { action: 'Duplicate', where: 'Toolbar; Mod+D', tools: ['duplicate_strokes'] },
+      { action: 'Delete', where: 'Toolbar; Delete', tools: ['remove_strokes'] },
+      { action: 'Erase part of a stroke', where: 'Erase tool', tools: ['erase_span'] },
+      { action: 'Clear the field', where: 'Settings menu, Clear', tools: ['clear_strokes'] },
+    ],
+  },
+  {
+    title: 'Mixing',
+    rows: [
+      { action: 'Read the mixer and the output meter', where: 'Mixer; header meter', tools: ['get_mix'] },
+      { action: 'Level, pan, mute and solo a sound', where: 'Mixer row', tools: ['set_sound_mix'] },
+      { action: 'Master gain; reverb mix, decay, damping, predelay', where: 'Device strip, Master', tools: ['set_control'] },
+      { action: 'Synth, clips and input level and pan', where: 'MIDI-mapped controls', tools: ['set_control'] },
+    ],
+  },
+  {
+    title: 'Instrument and effects',
+    rows: [
+      { action: 'Switch the device strip between channels', where: 'Device strip tabs', tools: ['show_channel'] },
+      { action: 'Read a channel\'s instrument and effects', where: 'Device strip', tools: ['get_channel'] },
+      { action: 'Choose the instrument', where: 'Instrument list', tools: ['set_instrument'] },
+      { action: 'Turn the instrument\'s knobs', where: 'Instrument panel', tools: ['set_instrument_params'] },
+      { action: 'Add an effect to the instrument, a sound, the input or the master', where: 'Add effect…', tools: ['add_effect'] },
+      { action: 'Turn an effect\'s knobs, pick its preset, bypass it', where: 'Effect panel', tools: ['update_effect'] },
+      { action: 'Reorder effects', where: 'Effect panel ◂ ▸; drag', tools: ['move_effect'] },
+      { action: 'Remove an effect', where: 'Effect panel ×', tools: ['remove_effect'] },
+    ],
+  },
+  {
+    title: 'Plug-ins (desktop app)',
+    rows: [
+      { action: 'See the plug-in host, the plug-ins it found and the files that failed', where: 'Device strip, Plug-ins', tools: ['get_plugins'] },
+      { action: 'Scan for plug-ins, or scan again from nothing', where: 'Plug-ins, Scan and Rescan all', tools: ['scan_plugins'] },
+      { action: 'Set the buffer plug-ins run at', where: 'Plug-ins, Buffer', tools: ['set_plugin_buffer'] },
+      { action: 'Use a plug-in as the instrument or as an effect', where: 'Instrument list; Add effect…', tools: ['set_instrument', 'add_effect', 'list_devices'], note: 'A plug-in is a device like the app\'s own once the host has found it.' },
+      { action: 'Open and close a plug-in\'s own window', where: 'Device panel, Edit', tools: ['open_device_window'], note: 'The window is the plug-in maker\'s and only the person can see into it; the agent turns the same parameters with update_effect and set_instrument_params.' },
+    ],
+  },
+  {
+    title: 'Playing',
+    rows: [
+      { action: 'Play notes', where: 'On-screen keys; computer keys', tools: ['note_on', 'note_off', 'play_notes'], note: 'The agent names MIDI notes outright, so the keyboard\'s octave shift (Z, X) has no use for it.' },
+      { action: 'Latch; scale lock, key and scale', where: 'Keyboard bar', tools: ['set_play_tools'] },
+      { action: 'Set up the generated chords and start or stop them', where: 'Chords panel', tools: ['set_chords'] },
+      { action: 'Roll new chords, or one of them', where: 'Chords panel', tools: ['generate_chords'] },
+    ],
+  },
+  {
+    title: 'Input, MIDI and export',
+    rows: [
+      { action: 'Turn the live input on and off', where: 'Device strip, Input', tools: ['set_live_input', 'get_live_input'], note: 'The first time, the browser asks the person for the microphone.' },
+      { action: 'Monitor, level and pan of the input', where: 'Device strip, Input', tools: ['set_control'] },
+      { action: 'Measure round-trip latency', where: 'Device strip, Input, Measure', tools: ['measure_latency'] },
+      person('Connect a MIDI device and choose its port', 'Device strip, MIDI', 'The browser asks the person for MIDI access, and the controller is in their hands.'),
+      { action: 'Map a controller to a control: learn, unmap, clear all', where: 'MIDI, Map', tools: ['get_midi_map', 'map_midi_control', 'unmap_midi_control'], note: 'The agent can also bind a message outright, without learn.' },
+      { action: 'Export a WAV file', where: 'Header, Export', tools: ['export_wav'], note: 'The file lands in the person\'s downloads.' },
+    ],
+  },
+]
+
+// The matrix as a document ---------------------------------------------------------
+
+function cell(text: string): string {
+  return text.replace(/\|/g, '\\|')
+}
+
+/** The matrix as markdown tables, one per part of the app. */
+export function coverageMarkdown(): string {
+  const groups = COVERAGE.map((group) => {
+    const rows = group.rows.map((row) => {
+      const tools = row.tools.length > 0 ? row.tools.map((tool) => `\`${tool}\``).join(', ') : 'Person only'
+      return `| ${cell(row.action)} | ${cell(row.where)} | ${tools} | ${cell(row.note ?? '')} |`
+    })
+    return `### ${group.title}\n\n| What a person can do | Where | Agent tool | Note |\n| --- | --- | --- | --- |\n${rows.join('\n')}`
+  })
+  return groups.join('\n\n')
+}
+
+/** Every tool with what it does, by area: the reference half of the document. */
+export function toolsMarkdown(): string {
+  return TOOL_AREAS.map(({ id, label }) => {
+    const rows = AGENT_TOOLS.filter((tool) => tool.area === id).map((tool) => {
+      const marks = [
+        tool.readOnly ? 'reads only' : '',
+        tool.needsAudio ? 'needs audio' : '',
+        tool.consequential ? 'cannot be undone' : '',
+      ].filter(Boolean)
+      return `| \`${tool.name}\` | ${cell(tool.title)} | ${marks.join(', ')} |`
+    })
+    return `### ${label}\n\n| Tool | What it does | |\n| --- | --- | --- |\n${rows.join('\n')}`
+  }).join('\n\n')
+}
+
+export function coverageCounts(): { actions: number; byAgent: number; personOnly: number; tools: number } {
+  const rows = COVERAGE.flatMap((group) => group.rows)
+  const byAgent = rows.filter((row) => row.tools.length > 0).length
+  return { actions: rows.length, byAgent, personOnly: rows.length - byAgent, tools: AGENT_TOOLS.length }
+}

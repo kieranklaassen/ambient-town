@@ -10,7 +10,14 @@ import type { SampleInfo } from './timeline'
 
 /** What the pane lists: sounds to paint with, instrument presets, or effect chains. */
 export type BrowserMode = 'samples' | 'presets' | 'chains'
-type BrowserTab = 'factory' | 'library' | 'local'
+/** Where the samples listed come from. */
+export type BrowserTab = 'factory' | 'made' | 'library' | 'local'
+
+/** What the pane shows: which list, and under Samples which tab. */
+export interface BrowserView {
+  mode: BrowserMode
+  tab: BrowserTab
+}
 
 const BROWSER_MODES: { id: BrowserMode; label: string }[] = [
   { id: 'samples', label: 'Samples' },
@@ -29,6 +36,15 @@ interface SampleBrowserProps {
   samples: SampleItem[]
   /** The sounds that ship with the app; none hides the Factory tab. */
   factorySamples?: readonly FactorySampleItem[]
+  /** The sounds made in the app (by the agent); leaving it out hides the Made tab. */
+  madeSamples?: readonly FactorySampleItem[]
+  /** Deletes a made sound: the × on its row. */
+  onDeleteMade?: (sample: SampleItem) => void
+  /** Made sounds that cannot be deleted now: on the timeline, or the source of another made sound. */
+  madeInUse?: ReadonlySet<number>
+  /** The list and tab shown, when the page holds them (the agent can show the person a tab); the pane holds its own otherwise. */
+  view?: BrowserView
+  onViewChange?: (view: BrowserView) => void
   /** The preset and chain lists, shown in place of the samples under their tabs. */
   presets?: ReactNode
   chains?: ReactNode
@@ -61,19 +77,31 @@ export function formatLength(sec: number): string {
 
 const NO_FACTORY_SAMPLES: readonly FactorySampleItem[] = []
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, sampleInfo, className = '', style, children }: SampleBrowserProps) {
+/** The tab the pane opens on: someone with no samples of their own starts on the ones that ship. */
+export function initialBrowserView(samples: readonly SampleItem[], factorySamples: readonly SampleItem[]): BrowserView {
+  return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
+}
+
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, onDeleteMade, madeInUse, view, onViewChange, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, sampleInfo, className = '', style, children }: SampleBrowserProps) {
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
-  const [mode, setMode] = useState<BrowserMode>('samples')
-  // Someone with no samples of their own starts on the ones that ship.
-  const [tab, setTab] = useState<BrowserTab>(() => (samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library'))
+  const [ownView, setOwnView] = useState<BrowserView>(() => initialBrowserView(samples, factorySamples))
+  const { mode, tab } = view ?? ownView
+  const show = (next: Partial<BrowserView>) => {
+    const shown = { mode, tab, ...next }
+    setOwnView(shown)
+    onViewChange?.(shown)
+  }
+  const setMode = (next: BrowserMode) => show({ mode: next })
+  const setTab = (next: BrowserTab) => show({ tab: next })
   const [filter, setFilter] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
   const [loadingLocal, setLoadingLocal] = useState(false)
   const folderMode = localFolderMode()
   const { data, setData, post, processing, errors, reset } = useForm<{ name: string; audio_file: File | null }>({ name: '', audio_file: null })
-  const activeList: readonly SampleItem[] = tab === 'factory' ? factorySamples : tab === 'library' ? samples : localSamples
-  const factoryById = useMemo(() => new Map(factorySamples.map((sample) => [sample.id, sample])), [factorySamples])
+  const activeList: readonly SampleItem[] = tab === 'factory' ? factorySamples : tab === 'made' ? (madeSamples ?? NO_FACTORY_SAMPLES) : tab === 'library' ? samples : localSamples
+  // Factory and made sounds are rendered when first used: until then their kind and length come from the recipe.
+  const describedById = useMemo(() => new Map([...factorySamples, ...(madeSamples ?? [])].map((sample) => [sample.id, sample])), [factorySamples, madeSamples])
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase()
     return q ? activeList.filter((s) => s.name.toLowerCase().includes(q)) : activeList
@@ -136,10 +164,13 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         {factorySamples.length > 0 && (
           <button type="button" role="tab" aria-selected={tab === 'factory'} onClick={() => setTab('factory')} className={tabClass(tab === 'factory')} data-testid="browser-tab-factory">Factory</button>
         )}
+        {madeSamples && (
+          <button type="button" role="tab" aria-selected={tab === 'made'} onClick={() => setTab('made')} className={tabClass(tab === 'made')} data-testid="browser-tab-made">Made</button>
+        )}
         <button type="button" role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')} className={tabClass(tab === 'library')} data-testid="browser-tab-library">Library</button>
         <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`${tabClass(tab === 'local')} border-r-0`} data-testid="browser-tab-local">Local</button>
       </div>
-      {tab === 'factory' ? null : tab === 'library' ? (
+      {tab === 'factory' || tab === 'made' ? null : tab === 'library' ? (
         <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form">
           <div className="al-bar flex h-5">
             <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" />
@@ -179,7 +210,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto bg-al-sunken">
         {visible.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">{activeList.length === 0 ? (tab === 'library' ? 'No samples yet. Upload one above, or open a folder under Local.' : 'Open a folder of audio files to browse them here.') : 'No match.'}</p>
+          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">{activeList.length === 0 ? (tab === 'library' ? 'No samples yet. Upload one above, or open a folder under Local.' : tab === 'made' ? 'Nothing made yet. Ask the agent for a sound: “a slow glassy pad in D”.' : 'Open a folder of audio files to browse them here.') : 'No match.'}</p>
         ) : (
           <ul role="list" data-testid="sample-list">
             {visible.map((sample) => {
@@ -187,7 +218,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
               const isBrush = brushSampleId === sample.id
               const colour = brushColours.get(sample.id)
               const info = sampleInfo.get(sample.id)
-              const factory = tab === 'factory' ? factoryById.get(sample.id) : undefined
+              const factory = tab === 'factory' || tab === 'made' ? describedById.get(sample.id) : undefined
               const kind = info?.analysis?.kind ?? factory?.kind
               const bpm = info?.analysis?.tempo?.bpm
               const durationSec = info?.durationSec ?? factory?.durationSec
@@ -198,7 +229,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
                   onDragStart={(event) => onDragStart(event, sample)}
                   onClick={() => onPickBrush(sample)}
                   aria-current={isBrush ? 'true' : undefined}
-                  title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.` : 'Click to paint with this sample, or drag it onto the field'}
+                  title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field'}
                   className={`group flex h-5 cursor-pointer items-center gap-1.5 border-b border-al-line pl-1.5 text-[11px] ${isBrush ? 'bg-al-accent-soft text-al-text' : 'text-al-text hover:bg-al-raised'}`}
                   data-testid="sample-row"
                 >
@@ -212,6 +243,9 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
                   {bpm != null && <span className="shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
                   {durationSec != null && <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatLength(durationSec)}</span>}
                   <span className="al-bar flex h-full shrink-0">
+                    {tab === 'made' && onDeleteMade && (
+                      <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); onDeleteMade(sample) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="made-delete">×</button>
+                    )}
                     {tab === 'library' && (
                       <button type="button" onClick={(event) => { event.stopPropagation(); router.delete(`/samples/${sample.id}`) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger">×</button>
                     )}

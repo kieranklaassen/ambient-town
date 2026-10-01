@@ -13,6 +13,8 @@ export interface PatchGroup<T extends Patch> {
   id: string
   label: string
   rows: PatchRow<T>[]
+  /** The group of patches made in the app: its rows can be deleted. */
+  made?: boolean
 }
 
 /** Rows under their category in the bank's order; a category nothing is in is left out. */
@@ -74,9 +76,15 @@ interface PatchBrowserProps<T extends Patch> {
   /** What a click on a row does, for its tooltip, e.g. "Click to load". */
   loadHint: string
   error?: string | null
+  /** Patches made in the app (by the agent, or saved from a channel): listed first, under "Made". */
+  made?: readonly PatchRow<T>[]
+  /** Deletes a made patch: the × on its row. */
+  onDelete?: (patch: T) => void
   /** A bar between the filter and the list (where a chain goes). */
   children?: ReactNode
 }
+
+const NOTHING_MADE: readonly PatchRow<never>[] = []
 
 /**
  * A list of patches by category. A click on a row loads it; Play sounds it
@@ -97,10 +105,17 @@ export default function PatchBrowser<T extends Patch>({
   onStopPreview,
   loadHint,
   error,
+  made = NOTHING_MADE,
+  onDelete,
   children,
 }: PatchBrowserProps<T>) {
   const [filter, setFilter] = useState('')
-  const groups = useMemo(() => groupPatches(rows, categories), [rows, categories])
+  const groups = useMemo((): PatchGroup<T>[] => {
+    const factory = groupPatches(rows, categories)
+    return made.length > 0
+      ? [{ id: 'made', label: 'Made', rows: [...made], made: true }, ...factory]
+      : factory
+  }, [rows, categories, made])
   const visible = useMemo(
     () =>
       groups
@@ -137,11 +152,15 @@ export default function PatchBrowser<T extends Patch>({
       <div className="min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid={`${noun}-list`}>
         {visible.length === 0 ? (
           <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">
-            {rows.length === 0 ? `No ${noun}s.` : 'No match.'}
+            {rows.length + made.length === 0 ? `No ${noun}s.` : 'No match.'}
           </p>
         ) : (
           visible.map((group) => (
-            <section key={group.id} aria-label={group.label}>
+            <section
+              key={group.made ? 'made' : `bank-${group.id}`}
+              aria-label={group.label}
+              data-testid={group.made ? `${noun}-made` : undefined}
+            >
               <h3 className="sticky top-0 z-10 flex h-5 items-center border-b border-al-line bg-al-panel px-1.5 text-[10px] font-normal uppercase tracking-wide text-al-muted">
                 {group.label}
               </h3>
@@ -155,7 +174,7 @@ export default function PatchBrowser<T extends Patch>({
                     <li
                       key={patch.id}
                       aria-current={loaded ? 'true' : undefined}
-                      className={`flex h-5 items-stretch border-b border-al-line text-[11px] ${
+                      className={`group flex h-5 items-stretch border-b border-al-line text-[11px] ${
                         loaded ? 'bg-al-accent-soft' : 'hover:bg-al-raised'
                       }`}
                       data-testid={`${noun}-row`}
@@ -181,6 +200,18 @@ export default function PatchBrowser<T extends Patch>({
                         )}
                       </button>
                       <span className="al-bar flex shrink-0">
+                        {group.made && onDelete && (
+                          <button
+                            type="button"
+                            onClick={() => onDelete(patch)}
+                            aria-label={`Delete ${patch.name}`}
+                            title={`Delete this ${noun}`}
+                            className="al-cell w-5 border-l border-r-0 opacity-0 hover:text-al-danger focus-visible:opacity-100 group-hover:opacity-100"
+                            data-testid={`${noun}-delete`}
+                          >
+                            ×
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={!enabled}

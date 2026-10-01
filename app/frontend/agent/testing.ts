@@ -1,0 +1,277 @@
+// A page for the tools' tests: the same AgentHost the live page hands them,
+// over a real arrangement, a real made library, and state kept in a plain
+// object. There is no audio engine unless a test brings one; the tools that
+// need none (reading, painting, making sounds, which are rendered offline)
+// run as they do in a browser before Start audio.
+
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import type { StorageLike } from '@kieranklaassen/live-mix'
+import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
+
+import { DEFAULT_CHORDS } from '@/audio/chords'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
+import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { DEFAULT_SCALE_LOCK, NoteRouter } from '@/audio/play-tools'
+import { Arrangement } from '@/pages/live/arrangement'
+import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
+import type { SampleItem } from '@/pages/live/sample-library'
+import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
+
+import type { AgentHost, AgentPageState, SoundEntry } from './host'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const libraryWasm = join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm')
+
+/** Node cannot fetch the device modules' urls, so they are read from where they are committed. */
+export const compileFromDisk: NonNullable<RenderPatchOptions['compile']> = async (_source, descriptor) =>
+  WebAssembly.compile(
+    await readFile(
+      descriptor.id === BUILT_IN_INSTRUMENT
+        ? join(here, '../audio/engine.wasm')
+        : join(libraryWasm, `${descriptor.id}.wasm`),
+    ),
+  )
+
+export function memoryStorage(): StorageLike & { data: Map<string, string> } {
+  const data = new Map<string, string>()
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => void data.set(key, value),
+    removeItem: (key) => void data.delete(key),
+  }
+}
+
+export interface TestHostOptions {
+  /** Uploaded library samples: with any, the host says it has a server. */
+  library?: SampleItem[]
+  server?: boolean
+  engine?: LiveEngine | null
+  storage?: StorageLike | null
+}
+
+export interface TestHost extends AgentHost {
+  /** The state behind `state()`: a test sets what it needs. */
+  page: AgentPageState
+  /** What the host was asked to do that a test host has no page for, in order. */
+  log: string[]
+  /** Audio starts: from here the host has an engine. */
+  attach(engine: LiveEngine): void
+}
+
+export function createTestHost(options: TestHostOptions = {}): TestHost {
+  const arrangement = new Arrangement()
+  const made = new MadeLibrary(options.storage ?? null)
+  const log: string[] = []
+  let engine = options.engine ?? null
+  const library = options.library ?? []
+
+  const sounds = (): SoundEntry[] => [
+    ...FACTORY_SAMPLES.map(({ id, name, url, sound }) => ({
+      id,
+      name,
+      url,
+      source: 'factory' as const,
+      kind: sound.kind,
+      durationSec: sound.durationSec,
+      description: sound.description,
+    })),
+    ...made.snapshot.sounds.map((sound) => ({ ...madeSampleItem(sound), source: 'made' as const })),
+    ...library.map((sample) => ({ ...sample, source: 'library' as const })),
+  ]
+
+  const page: AgentPageState = {
+    audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
+    scheme: 'graphite',
+    panes: { browserCols: 12, deviceRows: 7 },
+    mixerOpen: true,
+    shortcutsOpen: false,
+    browser: { mode: 'samples', tab: 'factory' },
+    transport: 'stopped',
+    playheadSec: 0,
+    fieldRows: 20,
+    saveState: 'saved',
+    unplayable: null,
+    tool: 'select',
+    brush: null,
+    brushRows: DEFAULT_STROKE_ROWS,
+    selectedId: null,
+    deviceChannel: 'instrument',
+    activeSound: null,
+    instrumentId: BUILT_IN_INSTRUMENT,
+    instrumentLoadingId: null,
+    instrumentError: null,
+    controls: defaultLiveControls(),
+    latch: false,
+    scaleOn: false,
+    scale: DEFAULT_SCALE_LOCK,
+    latched: [],
+    chords: DEFAULT_CHORDS,
+    chordsPlaying: false,
+    input: { enabled: false, busy: false, error: null, deviceLabel: null },
+    latency: null,
+    measurement: null,
+    measureError: null,
+    playingSampleId: null,
+    previewingId: null,
+    exporting: false,
+    exportNote: null,
+    sounds: [],
+    localFolderName: null,
+    sampleInfo: new Map(),
+    brushColours: new Map(),
+    patchError: null,
+  }
+
+  const noteRouter = new NoteRouter({
+    noteOn: (noteId) => log.push(`note on ${noteId}`),
+    noteOff: (noteId) => log.push(`note off ${noteId}`),
+  })
+  noteRouter.onLatchedChange(() => {
+    page.latched = noteRouter.latched
+  })
+
+  return {
+    page,
+    log,
+    server: options.server ?? library.length > 0,
+    arrangement,
+    made,
+    surface: createLiveControlSurface(() => engine),
+    noteRouter,
+    plugins: null,
+    engine: () => engine,
+    state: () => ({ ...page, sounds: sounds() }),
+    settle: () => Promise.resolve(),
+    renderContext: () => ({
+      sampleRate: engine?.context.sampleRate ?? 48_000,
+      compile: compileFromDisk,
+    }),
+    startAudio: async () => {
+      log.push('start audio')
+      page.audio = engine
+        ? { started: true, status: 'live', error: null }
+        : { started: false, status: 'failed', error: 'No audio here.' }
+    },
+    setScheme: (scheme) => {
+      page.scheme = scheme
+    },
+    setPanes: (panes) => {
+      page.panes = { ...page.panes, ...panes }
+    },
+    setMixerOpen: (open) => {
+      page.mixerOpen = open
+    },
+    setShortcutsOpen: (open) => {
+      page.shortcutsOpen = open
+    },
+    showBrowser: (view) => {
+      page.browser = { ...page.browser, ...view }
+    },
+    saveNow: () => void log.push('save'),
+    setTransport: (next) => {
+      page.transport = next
+      if (next === 'stopped') page.playheadSec = 0
+    },
+    seek: (sec) => {
+      page.playheadSec = sec
+    },
+    loadSample: async (sampleId) => engine?.sample(sampleId) ?? null,
+    adoptSample: async (sampleId, audio, replacing) => {
+      if (!engine) return null
+      if (replacing) engine.forgetSample(sampleId)
+      return engine.adoptSample(sampleId, audio)
+    },
+    removeMadeSound: (sampleId) => {
+      made.removeSound(sampleId)
+      if (page.brush?.id === sampleId) page.brush = null
+    },
+    playSample: async (sample) => {
+      page.playingSampleId = sample.id
+    },
+    stopSample: () => {
+      page.playingSampleId = null
+    },
+    clearLocalSamples: () => void log.push('clear local'),
+    uploadSample: async (name) => {
+      log.push(`upload ${name}`)
+      library.push({ id: library.length + 1, name, url: `/samples/${library.length + 1}.wav` })
+    },
+    deleteLibrarySample: async (sampleId) => {
+      log.push(`delete ${sampleId}`)
+      const at = library.findIndex((sample) => sample.id === sampleId)
+      if (at >= 0) library.splice(at, 1)
+    },
+    pickBrush: (sample) => {
+      page.brush = { id: sample.id, name: sample.name, url: sample.url }
+      page.selectedId = null
+      page.tool = 'paint'
+    },
+    setBrushRows: (rows) => {
+      page.brushRows = rows
+    },
+    setTool: (tool) => {
+      page.tool = tool
+    },
+    select: (strokeId) => {
+      page.selectedId = strokeId
+    },
+    ensureSound: (sampleId, name, url) =>
+      arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),
+    showChannel: (channel) => {
+      page.deviceChannel = channel
+    },
+    changeInstrument: async (deviceId) => {
+      if (await engine?.setInstrument(deviceId)) page.instrumentId = deviceId
+    },
+    loadPreset: async (preset) => {
+      await engine?.loadPreset(preset)
+      if (engine) page.instrumentId = engine.instrumentId
+    },
+    loadChain: async (chain, channel, sound) => {
+      await engine?.loadChain(channel, chain, sound?.sampleId ?? null)
+    },
+    previewPreset: (preset) => {
+      page.previewingId = preset.id
+    },
+    previewChain: (chain) => {
+      page.previewingId = chain.id
+    },
+    stopPreview: () => {
+      page.previewingId = null
+    },
+    setControl: (id, value) => {
+      page.controls = { ...page.controls, [id]: value }
+    },
+    setLatch: (on) => {
+      page.latch = on
+      noteRouter.latch = on
+    },
+    setScaleOn: (on) => {
+      page.scaleOn = on
+      noteRouter.lock = on ? page.scale : null
+    },
+    setScale: (scale) => {
+      page.scale = scale
+      if (page.scaleOn) noteRouter.lock = scale
+    },
+    setChords: (setup) => {
+      page.chords = setup
+    },
+    setChordsPlaying: (playing) => {
+      page.chordsPlaying = playing && engine !== null
+    },
+    enableLiveInput: async () => void log.push('input on'),
+    disableLiveInput: () => void log.push('input off'),
+    measureLatency: async () => void log.push('measure'),
+    exportWav: async () => void log.push('export'),
+    attach(next) {
+      engine = next
+      page.audio = { started: true, status: 'live', error: null }
+    },
+  }
+}

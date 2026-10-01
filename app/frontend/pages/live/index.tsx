@@ -1,9 +1,18 @@
 import { Head, router } from '@inertiajs/react'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from 'react'
 
-import type { StorageLike } from '@kieranklaassen/live-mix'
+import type { PlanarAudio, StorageLike } from '@kieranklaassen/live-mix'
 import { LiveMixProvider, Meter, type MeterSnapshot } from '@kieranklaassen/live-mix/react'
 
+import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { bounce } from '@/audio/bounce'
 import { ChordPlayer, timelineSeconds } from '@/audio/chord-player'
 import {
@@ -13,7 +22,7 @@ import {
   generateChords,
   type ChordSetup,
 } from '@/audio/chords'
-import { renderSound } from '@/audio/factory'
+import { planarFromSample, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
@@ -35,7 +44,10 @@ import {
   type LiveEngineDeviceOptions,
   type LoadedSample,
 } from '@/audio/live-engine'
+import { renderMadeSound } from '@/audio/made-render'
+import { madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
+import AgentWindow from './agent-window'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import ExportButton from './export-button'
 import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
@@ -43,6 +55,7 @@ import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-bro
 import type { ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
+import { MadeLibrary, madeSampleItem } from './made-library'
 import Mixer, { type MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import PaintToolbar from './paint-toolbar'
@@ -50,7 +63,7 @@ import PaneSplitter from './pane-splitter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
-import SampleBrowser from './sample-browser'
+import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
@@ -73,6 +86,7 @@ import {
   type SampleRegion,
 } from './timeline-model'
 import Transport from './transport'
+import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { useClipTransport } from './use-clip-transport'
@@ -85,6 +99,8 @@ import { paneVars } from './workstation-layout'
 
 interface LiveProps {
   samples: SampleItem[]
+  /** The model behind the agent window, as the Rails app has it; absent in the static build, which has no server. */
+  agent?: AgentServer
 }
 
 /** The capture side of the live input; its level, pan and monitor live in `controls`. */
@@ -159,7 +175,7 @@ function OutputMeter({ live }: { live: boolean }) {
   )
 }
 
-export default function Live({ samples }: LiveProps) {
+export default function Live({ samples, agent: agentServer }: LiveProps) {
   const engineRef = useRef<LiveEngine | null>(null)
   // One surface for the page's life: it holds the stored mapping table (U27's
   // format-1 table included) before audio starts and binds to the engine once
@@ -192,6 +208,19 @@ export default function Live({ samples }: LiveProps) {
     saveState,
     saveNow,
   } = useArrangement(browserStorage())
+  // What has been made in the app (by the agent's tools): sounds, presets and
+  // chains, kept as recipes beside the arrangement and listed in the browser.
+  const [made] = useState(() => new MadeLibrary(browserStorage()))
+  const madeLibrary = useSyncExternalStore(
+    useCallback((listener: () => void) => made.onChange(listener), [made]),
+    () => made.snapshot,
+  )
+  const madeSamples = useMemo(() => madeLibrary.sounds.map(madeSampleItem), [madeLibrary.sounds])
+  const [browserView, setBrowserView] = useState<BrowserView>(() =>
+    initialBrowserView(samples, FACTORY_SAMPLE_ITEMS),
+  )
+  const [fieldRows, setFieldRows] = useState<number | null>(null)
+  const agent = useAgent({ server: agentServer ?? null, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
   const {
     started,
@@ -290,6 +319,7 @@ export default function Live({ samples }: LiveProps) {
   const {
     shellRef,
     layout,
+    setPanes,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,
@@ -355,9 +385,12 @@ export default function Live({ samples }: LiveProps) {
   const library = useMemo(
     () =>
       new Map(
-        [...FACTORY_SAMPLE_ITEMS, ...samples, ...localSamples].map((sample) => [sample.id, sample]),
+        [...FACTORY_SAMPLE_ITEMS, ...madeSamples, ...samples, ...localSamples].map((sample) => [
+          sample.id,
+          sample,
+        ]),
       ),
-    [samples, localSamples],
+    [madeSamples, samples, localSamples],
   )
   const sampleUrl = useCallback(
     (sampleId: number): string | null =>
@@ -690,6 +723,17 @@ export default function Live({ samples }: LiveProps) {
     const cached = engine.sample(sampleId)
     if (cached) return cached
 
+    // A made sound may be made from another sound: that one is decoded first,
+    // before this load takes its turn below.
+    const madeId = madeSampleIdFromUrl(url)
+    const recipe = madeId === null ? undefined : made.sound(madeId)
+    if (madeId !== null && !recipe) return null
+    const sourceUrl = recipe && recipe.source !== null ? sampleUrl(recipe.source) : null
+    const source =
+      recipe && recipe.source !== null && sourceUrl
+        ? await ensureSampleLoaded(recipe.source, sourceUrl)
+        : null
+
     // Serialize fetch+decode so two drops of the same sample decode once.
     const previous = sampleLoadMutexRef.current
     let releaseMutex = () => {}
@@ -701,10 +745,16 @@ export default function Live({ samples }: LiveProps) {
     try {
       const already = engine.sample(sampleId)
       if (already) return already
-      // A factory sound is rendered here, at the engine's rate; anything else is fetched and decoded.
+      // A factory or made sound is rendered here, at the engine's rate; anything else is fetched and decoded.
       const sound = factorySoundFromUrl(url)
       let loaded: LoadedSample
-      if (sound) {
+      if (recipe) {
+        const audio = await renderMadeSound(recipe, {
+          sampleRate: engine.context.sampleRate,
+          ...(source ? { source: planarFromSample(source.buffer) } : {}),
+        })
+        loaded = await engine.adoptSample(sampleId, audio)
+      } else if (sound) {
         const audio = await renderSound(sound, { sampleRate: engine.context.sampleRate })
         loaded = await engine.adoptSample(sampleId, audio)
       } else {
@@ -749,6 +799,123 @@ export default function Live({ samples }: LiveProps) {
   function stopSample() {
     engineRef.current?.stopSample()
     setPlayingSampleId(null)
+  }
+
+  function forgetSampleInfo(sampleId: number) {
+    setSampleInfo((previous) => {
+      if (!previous.has(sampleId)) return previous
+      const next = new Map(previous)
+      next.delete(sampleId)
+      return next
+    })
+  }
+
+  /** Takes audio rendered in the page as a made sound's audio; `replacing` swaps what its strokes play. */
+  async function adoptMadeSample(
+    sampleId: number,
+    audio: PlanarAudio,
+    replacing: boolean,
+  ): Promise<LoadedSample | null> {
+    const engine = engineRef.current
+    if (!engine) return null
+    if (replacing) {
+      if (playingSampleId === sampleId) stopSample()
+      engine.forgetSample(sampleId)
+    }
+    const loaded = await engine.adoptSample(sampleId, audio)
+    // A sample instrument that was playing the old audio plays the new.
+    if (brushSample?.id === sampleId) engine.setInstrumentSample(sampleId)
+    resetSchedule()
+    setSampleInfo((previous) =>
+      new Map(previous).set(sampleId, {
+        peaks: loaded.peaks,
+        analysis: loaded.analysis,
+        durationSec: loaded.durationSec,
+      }),
+    )
+    arrangement.sourceLoaded(sampleId, loaded.durationSec)
+    return loaded
+  }
+
+  /** Made sounds that cannot be deleted now: on the timeline, or what another made sound is made from. */
+  const madeInUse = useMemo(() => {
+    const used = new Set<number>()
+    for (const sound of sounds) if (sound.strokes > 0) used.add(sound.sampleId)
+    for (const sound of madeLibrary.sounds) if (sound.source !== null) used.add(sound.source)
+    return used
+  }, [sounds, madeLibrary.sounds])
+
+  function removeMadeSound(sampleId: number) {
+    if (playingSampleId === sampleId) stopSample()
+    if (!made.removeSound(sampleId)) return
+    engineRef.current?.forgetSample(sampleId)
+    resetSchedule()
+    forgetSampleInfo(sampleId)
+    if (brushSample?.id === sampleId) setBrushSample(null)
+  }
+
+  /** The local folder's files changed: opened, opened again, or cleared. */
+  function changeLocalSamples(next: SampleItem[], folderName: string | null) {
+    const nextIds = new Set(next.map((sample) => sample.id))
+    const removedIds = new Set(
+      localSamples
+        .filter((sample) => !nextIds.has(sample.id))
+        .map((sample) => sample.id),
+    )
+    if (removedIds.size > 0) {
+      // The strokes of a sound that just went away stay in the
+      // arrangement and fall silent; opening a folder with a file of
+      // the same name brings them back.
+      if (playingSampleId != null && removedIds.has(playingSampleId)) {
+        stopSample()
+      }
+      for (const id of removedIds) {
+        engineRef.current?.forgetSample(id)
+      }
+      resetSchedule()
+      setSampleInfo((previous) => {
+        const next = new Map(previous)
+        for (const id of removedIds) next.delete(id)
+        return next
+      })
+      if (brushSample && removedIds.has(brushSample.id)) setBrushSample(null)
+    }
+    // A file picked again may have changed; let it be fetched afresh.
+    failedLoadsRef.current.clear()
+    setLocalSamples(next)
+    setLocalFolderName(folderName)
+  }
+
+  function clearLocalSamples() {
+    revokeLocalSampleUrls(localSamples)
+    changeLocalSamples([], null)
+  }
+
+  /** Sends audio to the server's library, as the Library tab's Upload does with a file. */
+  function uploadSample(name: string, wav: ArrayBuffer): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const form = new FormData()
+      form.append('name', name)
+      form.append('audio_file', new File([wav], `${name}.wav`, { type: 'audio/wav' }))
+      router.post('/samples', form, {
+        // The page stays as it is: the engine and the session are not the server's to reset.
+        preserveState: true,
+        preserveScroll: true,
+        onSuccess: () => resolve(),
+        onError: (errors) => reject(new Error(Object.values(errors).join(' '))),
+      })
+    })
+  }
+
+  function deleteLibrarySample(sampleId: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      router.delete(`/samples/${sampleId}`, {
+        preserveState: true,
+        preserveScroll: true,
+        onSuccess: () => resolve(),
+        onError: (errors) => reject(new Error(Object.values(errors).join(' '))),
+      })
+    })
   }
 
   /** Decodes a sound and tells the arrangement its real length; its strokes then take it. */
@@ -942,6 +1109,116 @@ export default function Live({ samples }: LiveProps) {
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
 
+  // The agent ---------------------------------------------------------------------
+  //
+  // What an agent's tools see and reach: the state on screen and the same
+  // functions the controls below call. Set on every render, so a tool always
+  // acts on the page as it is now.
+
+  const soundEntries: readonly SoundEntry[] = useMemo(
+    () => [
+      ...FACTORY_SAMPLE_ITEMS.map((sample) => ({ ...sample, source: 'factory' as const })),
+      ...madeSamples.map((sample) => ({ ...sample, source: 'made' as const })),
+      ...samples.map((sample) => ({ ...sample, source: 'library' as const })),
+      ...localSamples.map((sample) => ({ ...sample, source: 'local' as const })),
+    ],
+    [madeSamples, samples, localSamples],
+  )
+  const pageState: AgentPageState = {
+    audio: { started, status: audioStatus, error: startError },
+    scheme,
+    panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows },
+    mixerOpen,
+    shortcutsOpen,
+    browser: browserView,
+    transport,
+    playheadSec,
+    fieldRows,
+    saveState,
+    unplayable: unplayableNote,
+    tool,
+    brush: brushSample,
+    brushRows,
+    selectedId,
+    deviceChannel,
+    activeSound,
+    instrumentId,
+    instrumentLoadingId,
+    instrumentError,
+    controls,
+    latch,
+    scaleOn,
+    scale,
+    latched,
+    chords,
+    chordsPlaying,
+    input: capture,
+    latency,
+    measurement,
+    measureError,
+    playingSampleId,
+    previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
+    exporting,
+    exportNote,
+    sounds: soundEntries,
+    localFolderName,
+    sampleInfo,
+    brushColours,
+    patchError: factory.error ?? factory.preview.error,
+  }
+  const page: AgentHost = {
+    server: agentServer !== undefined,
+    arrangement,
+    made,
+    surface,
+    noteRouter,
+    plugins: pluginHost,
+    engine: () => engineRef.current,
+    state: () => pageState,
+    settle: agent.settle,
+    renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
+    startAudio: retryAudio,
+    setScheme: changeScheme,
+    setPanes,
+    setMixerOpen,
+    setShortcutsOpen,
+    showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
+    saveNow,
+    setTransport: changeTransport,
+    seek,
+    loadSample: ensureSampleLoaded,
+    adoptSample: adoptMadeSample,
+    removeMadeSound,
+    playSample,
+    stopSample,
+    clearLocalSamples,
+    uploadSample,
+    deleteLibrarySample,
+    pickBrush,
+    setBrushRows: (rows) => setBrushRows(clampRows(rows)),
+    setTool,
+    select: setSelectedId,
+    ensureSound,
+    showChannel: setDeviceChannel,
+    changeInstrument,
+    loadPreset: factory.loadPreset,
+    loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }),
+    previewPreset: factory.previewPreset,
+    previewChain: factory.previewChain,
+    stopPreview: factory.preview.stop,
+    setControl: changeControl,
+    setLatch,
+    setScaleOn,
+    setScale,
+    setChords,
+    setChordsPlaying: changeChordsPlaying,
+    enableLiveInput,
+    disableLiveInput,
+    measureLatency,
+    exportWav,
+  }
+  agent.pageRef.current = page
+
   return (
     // With the arbiter the kit's faders, mutes and effect chains write to the
     // arrangement's document too, so they are saved and undone with the strokes.
@@ -954,6 +1231,7 @@ export default function Live({ samples }: LiveProps) {
       >
         <Head title="Ambient Live" />
         <ShortcutOverlay open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <AgentWindow model={agent.window} storage={browserStorage()} />
         <header
           className="workstation-region al-bar sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-stretch border-b border-al-rule bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
@@ -1035,6 +1313,16 @@ export default function Live({ samples }: LiveProps) {
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />
           </div>
+          <button
+            type="button"
+            onClick={() => agent.window.setOpen(!agent.window.open)}
+            aria-pressed={agent.window.open}
+            title="The agent window: ask for sounds and changes in words"
+            className={`al-cell w-[60px] border-l ${agent.window.open ? 'al-cell--on' : ''}`}
+            data-testid="agent-toggle"
+          >
+            Agent
+          </button>
           <SettingsMenu
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
@@ -1057,6 +1345,11 @@ export default function Live({ samples }: LiveProps) {
           })}
           samples={samples}
           factorySamples={FACTORY_SAMPLE_ITEMS}
+          madeSamples={madeSamples}
+          madeInUse={madeInUse}
+          onDeleteMade={(sample) => removeMadeSound(sample.id)}
+          view={browserView}
+          onViewChange={setBrowserView}
           presets={
             <PresetBrowser
               enabled={started}
@@ -1067,6 +1360,8 @@ export default function Live({ samples }: LiveProps) {
               error={factory.error}
               onLoad={(preset) => void factory.loadPreset(preset)}
               onPreview={factory.previewPreset}
+              made={madeLibrary.presets}
+              onDelete={(preset) => made.removePatch(preset.id)}
             />
           }
           chains={
@@ -1081,6 +1376,8 @@ export default function Live({ samples }: LiveProps) {
               error={factory.error}
               onLoad={(chain) => void factory.loadChain(chain)}
               onPreview={factory.previewChain}
+              made={madeLibrary.chains}
+              onDelete={(chain) => made.removePatch(chain.id)}
             />
           }
           localSamples={localSamples}
@@ -1094,36 +1391,7 @@ export default function Live({ samples }: LiveProps) {
           brushColours={brushColours}
           sampleInfo={sampleInfo}
           knownLocalSounds={knownLocalSounds}
-          onLocalSamplesChange={(next, folderName) => {
-            const nextIds = new Set(next.map((sample) => sample.id))
-            const removedIds = new Set(
-              localSamples
-                .filter((sample) => !nextIds.has(sample.id))
-                .map((sample) => sample.id),
-            )
-            if (removedIds.size > 0) {
-              // The strokes of a sound that just went away stay in the
-              // arrangement and fall silent; opening a folder with a file of
-              // the same name brings them back.
-              if (playingSampleId != null && removedIds.has(playingSampleId)) {
-                stopSample()
-              }
-              for (const id of removedIds) {
-                engineRef.current?.forgetSample(id)
-              }
-              resetSchedule()
-              setSampleInfo((previous) => {
-                const next = new Map(previous)
-                for (const id of removedIds) next.delete(id)
-                return next
-              })
-              if (brushSample && removedIds.has(brushSample.id)) setBrushSample(null)
-            }
-            // A file picked again may have changed; let it be fetched afresh.
-            failedLoadsRef.current.clear()
-            setLocalSamples(next)
-            setLocalFolderName(folderName)
-          }}
+          onLocalSamplesChange={changeLocalSamples}
         >
           <PaneSplitter
             orientation="vertical"
@@ -1161,6 +1429,7 @@ export default function Live({ samples }: LiveProps) {
           onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
+          onFieldRows={setFieldRows}
           toolbar={
             <PaintToolbar
               tool={tool}

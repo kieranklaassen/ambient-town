@@ -1,0 +1,481 @@
+// The paint field: strokes of sound on the timeline. Every edit here is a
+// commit to the arrangement, one undo step per call, exactly as a drag or a
+// key press is.
+
+import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
+import {
+  MIN_CLIP_SEC,
+  clipEndSec,
+  duplicateClip,
+  eraseSpan,
+  isClipLooping,
+  moveClip,
+  reverseClip,
+  setFadeIn,
+  setFadeOut,
+} from '@/pages/live/timeline-clips'
+import {
+  DEFAULT_STROKE_ROWS,
+  MAX_STROKE_ROWS,
+  SNAP_SEC,
+  clampRows,
+  createRegionId,
+  createSampleRegion,
+  snapSec,
+  type AutomationPoint,
+  type SampleRegion,
+} from '@/pages/live/timeline-model'
+
+import type { AgentHost, SoundEntry } from '../host'
+import {
+  NO_ARGUMENTS,
+  boolean,
+  choice,
+  fail,
+  integer,
+  list,
+  number,
+  object,
+  round,
+  string,
+  type AgentTool,
+} from '../tool'
+import { SOUND_ID, findSound } from './shared'
+
+const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
+
+const AUTOMATION = list(
+  'Level automation across the stroke: points of [position, level], position 0 (its start) to 1 (its end) in ascending order, level 0 (silent) to 1 (full). Empty plays it flat.',
+  { type: 'array', items: { type: 'number', minimum: 0, maximum: 1 }, minItems: 2, maxItems: 2 },
+  { maxItems: 64 },
+)
+
+const STROKE_FIELDS = {
+  startSec: number(`Where it starts on the timeline, 0 to ${LOOP_LENGTH_SEC} seconds.`, {
+    minimum: 0,
+    maximum: LOOP_LENGTH_SEC,
+  }),
+  durationSec: number(
+    'How long it sounds. Longer than the sound and it repeats; shorter and it is cut. Left out, a new stroke is one pass of the sound.',
+    { minimum: MIN_CLIP_SEC, maximum: LOOP_LENGTH_SEC },
+  ),
+  row: integer('The top row it sits on, 0 at the top. Rows only place it on the field; they do not change the sound.', {
+    minimum: 0,
+  }),
+  rows: integer(`Brush size, 1 to ${MAX_STROKE_ROWS} rows: a thicker stroke plays louder (default ${DEFAULT_STROKE_ROWS}).`, {
+    minimum: 1,
+    maximum: MAX_STROKE_ROWS,
+  }),
+  offsetSec: number('Where in the sound playback enters, in seconds (default 0).', { minimum: 0 }),
+  fadeInSec: number('Fade in, in seconds.', { minimum: 0 }),
+  fadeOutSec: number('Fade out, in seconds.', { minimum: 0 }),
+  muted: boolean('A muted stroke stays on the field and is left out of playback.'),
+  reversed: boolean('Play the sound backwards.'),
+  automation: AUTOMATION,
+}
+
+type StrokeFields = Partial<{
+  startSec: number
+  durationSec: number
+  row: number
+  rows: number
+  offsetSec: number
+  fadeInSec: number
+  fadeOutSec: number
+  muted: boolean
+  reversed: boolean
+  automation: [number, number][]
+}>
+
+export function describeStroke(stroke: SampleRegion) {
+  return {
+    strokeId: stroke.id,
+    soundId: stroke.sampleId,
+    name: stroke.name,
+    startSec: round(stroke.startSec),
+    durationSec: round(stroke.durationSec),
+    endSec: round(clipEndSec(stroke)),
+    row: stroke.row,
+    rows: stroke.rows,
+    ...(stroke.offsetSec > 0 ? { offsetSec: round(stroke.offsetSec) } : {}),
+    ...(stroke.fadeInSec > 0 ? { fadeInSec: round(stroke.fadeInSec) } : {}),
+    ...(stroke.fadeOutSec > 0 ? { fadeOutSec: round(stroke.fadeOutSec) } : {}),
+    ...(stroke.muted ? { muted: true } : {}),
+    ...(stroke.reversed ? { reversed: true } : {}),
+    ...(stroke.automation.length > 0
+      ? { automation: stroke.automation.map(([t, value]) => [round(t), round(value)]) }
+      : {}),
+    ...(isClipLooping(stroke) ? { repeats: true } : {}),
+    ...(stroke.sourceDurationSec == null ? { soundNotDecodedYet: true } : {}),
+  }
+}
+
+function findStroke(host: AgentHost, strokeId: string): SampleRegion {
+  return (
+    host.arrangement.strokes.find((stroke) => stroke.id === strokeId) ??
+    fail(`There is no stroke "${strokeId}". Call list_strokes for the ids there are.`)
+  )
+}
+
+function checkedAutomation(points: [number, number][]): AutomationPoint[] {
+  for (let i = 1; i < points.length; i += 1) {
+    if (points[i][0] < points[i - 1][0]) {
+      fail('Automation points have to be in ascending order of position.')
+    }
+  }
+  return points.map(([t, value]): AutomationPoint => [t, value])
+}
+
+function rowLimit(host: AgentHost, rows: number): number {
+  const fieldRows = host.state().fieldRows
+  return fieldRows === null ? Infinity : Math.max(0, fieldRows - rows)
+}
+
+/** The first row where a stroke of this span overlaps nothing; the top when the field is full there. */
+function freeRow(strokes: readonly SampleRegion[], startSec: number, endSec: number, rows: number, limit: number): number {
+  const busy = strokes.filter((stroke) => stroke.startSec < endSec && clipEndSec(stroke) > startSec)
+  const last = Number.isFinite(limit) ? limit : 64
+  for (let row = 0; row <= last; row += 1) {
+    if (busy.every((stroke) => stroke.row + stroke.rows <= row || stroke.row >= row + rows)) return row
+  }
+  return 0
+}
+
+/** Applies what a call gave to a stroke, through the same limits the handles on the field keep. */
+function withFields(host: AgentHost, stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
+  let next = stroke
+  if (fields.durationSec !== undefined) {
+    const durationSec = snap ? Math.max(SNAP_SEC, snapSec(fields.durationSec)) : fields.durationSec
+    next = { ...next, durationSec, fixedLength: true }
+  }
+  if (fields.startSec !== undefined) {
+    next = { ...next, startSec: snap ? snapSec(fields.startSec) : fields.startSec }
+  }
+  // Whole and inside the loop, as a dragged stroke stays: there is always room for the shortest stroke.
+  next = { ...next, startSec: Math.min(next.startSec, LOOP_LENGTH_SEC - (snap ? SNAP_SEC : MIN_CLIP_SEC)) }
+  if (clipEndSec(next) > LOOP_LENGTH_SEC) {
+    next = { ...next, durationSec: LOOP_LENGTH_SEC - next.startSec, fixedLength: true }
+  }
+  if (fields.rows !== undefined) next = { ...next, rows: clampRows(fields.rows) }
+  if (fields.row !== undefined || fields.rows !== undefined) {
+    next = { ...next, row: Math.min(fields.row ?? next.row, rowLimit(host, next.rows)) }
+  }
+  if (fields.reversed !== undefined && fields.reversed !== next.reversed) next = reverseClip(next)
+  if (fields.offsetSec !== undefined) {
+    const source = next.sourceDurationSec
+    if (source != null && fields.offsetSec >= source) {
+      fail(`offsetSec ${fields.offsetSec} is past the end of "${next.name}" (${round(source, 2)} s).`)
+    }
+    next = { ...next, offsetSec: fields.offsetSec }
+  }
+  // Fades cannot overlap: set to zero first so a swap of the two is not clamped by the old values.
+  if (fields.fadeInSec !== undefined || fields.fadeOutSec !== undefined) {
+    const fadeIn = fields.fadeInSec ?? next.fadeInSec
+    const fadeOut = fields.fadeOutSec ?? next.fadeOutSec
+    next = setFadeOut(setFadeIn({ ...next, fadeInSec: 0, fadeOutSec: 0 }, fadeIn), fadeOut)
+  } else {
+    next = setFadeOut(setFadeIn(next, next.fadeInSec), next.fadeOutSec)
+  }
+  if (fields.muted !== undefined) next = { ...next, muted: fields.muted }
+  if (fields.automation !== undefined) next = { ...next, automation: checkedAutomation(fields.automation) }
+  return next
+}
+
+/** How long one pass of a sound is, decoding it when there is an engine to do it. */
+async function sourceDuration(host: AgentHost, sound: SoundEntry): Promise<number | undefined> {
+  const known = host.state().sampleInfo.get(sound.id)?.durationSec
+  if (known !== undefined) return known
+  if (host.engine()) {
+    const loaded = await host.loadSample(sound.id, sound.url).catch(() => null)
+    if (loaded) return loaded.durationSec
+  }
+  // A factory or made sound's length is in its recipe.
+  return sound.durationSec
+}
+
+function fieldOf(host: AgentHost) {
+  return { loopLengthSec: LOOP_LENGTH_SEC, snapSec: SNAP_SEC, fieldRows: host.state().fieldRows }
+}
+
+export const strokeTools: AgentTool[] = [
+  {
+    name: 'list_strokes',
+    title: 'List strokes',
+    description:
+      'The strokes on the timeline: each with its id, sound, start, length, row and brush size, fades, mute, reverse and level automation. Also the size of the field. Filter by sound or time span.',
+    area: 'strokes',
+    input: object({
+      soundId: SOUND_ID,
+      fromSec: number('Only strokes that sound at or after this time.', { minimum: 0 }),
+      toSec: number('Only strokes that sound before this time.', { minimum: 0 }),
+    }),
+    readOnly: true,
+    run: (args: { soundId?: number; fromSec?: number; toSec?: number }, host) => {
+      const strokes = host.arrangement.strokes
+        .filter((stroke) => args.soundId === undefined || stroke.sampleId === args.soundId)
+        .filter((stroke) => args.fromSec === undefined || clipEndSec(stroke) > args.fromSec)
+        .filter((stroke) => args.toSec === undefined || stroke.startSec < args.toSec)
+        .map(describeStroke)
+      return { ...fieldOf(host), total: strokes.length, selectedStrokeId: host.state().selectedId, strokes }
+    },
+  },
+  {
+    name: 'add_strokes',
+    title: 'Paint strokes',
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a ${LOOP_LENGTH_SEC}-second loop; starts and lengths snap to ${SNAP_SEC} s unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer row with its first stroke.`,
+    area: 'strokes',
+    input: object(
+      {
+        strokes: list(
+          'The strokes to paint.',
+          object({ soundId: SOUND_ID, ...STROKE_FIELDS }, ['soundId', 'startSec']),
+          { minItems: 1, maxItems: 64 },
+        ),
+        snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
+        select: boolean('Select the last stroke painted, so the toolbar and the Sound channel show it.'),
+      },
+      ['strokes'],
+    ),
+    run: async (
+      args: { strokes: (StrokeFields & { soundId: number; startSec: number })[]; snap?: boolean; select?: boolean },
+      host,
+    ) => {
+      const snap = args.snap !== false
+      const painted: SampleRegion[] = []
+      const sounds = new Map<number, SoundEntry>()
+      for (const fields of args.strokes) {
+        const sound = findSound(host, fields.soundId)
+        const base = createSampleRegion({
+          sampleId: sound.id,
+          name: sound.name,
+          url: sound.url,
+          startSec: fields.startSec,
+          sourceDurationSec: await sourceDuration(host, sound),
+          rows: fields.rows,
+        })
+        let stroke = withFields(host, base, { ...fields, row: undefined }, snap)
+        const row =
+          fields.row ??
+          freeRow(
+            [...host.arrangement.strokes, ...painted],
+            stroke.startSec,
+            clipEndSec(stroke),
+            stroke.rows,
+            rowLimit(host, stroke.rows),
+          )
+        stroke = { ...stroke, row: Math.min(row, rowLimit(host, stroke.rows)) }
+        sounds.set(sound.id, sound)
+        painted.push(stroke)
+      }
+      // Only once every stroke is good: a call that is refused leaves no mixer row behind.
+      for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
+      host.arrangement.commit([...host.arrangement.strokes, ...painted], painted.length === 1 ? 'Paint stroke' : 'Paint strokes')
+      if (args.select) host.select(painted[painted.length - 1].id)
+      await host.settle()
+      const ids = new Set(painted.map((stroke) => stroke.id))
+      return {
+        painted: host.arrangement.strokes.filter((stroke) => ids.has(stroke.id)).map(describeStroke),
+        total: host.arrangement.strokes.length,
+        ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+      }
+    },
+  },
+  {
+    name: 'update_strokes',
+    title: 'Edit strokes',
+    description:
+      'Changes strokes that are on the timeline: move (startSec, row), resize (durationSec, rows), enter the sound later (offsetSec), fade in and out, mute, reverse, and draw level automation. Give only what should change. All edits of one call are one undo step.',
+    area: 'strokes',
+    input: object(
+      {
+        updates: list(
+          'One entry per stroke to change.',
+          object({ strokeId: STROKE_ID, ...STROKE_FIELDS }, ['strokeId']),
+          { minItems: 1, maxItems: 64 },
+        ),
+        snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
+      },
+      ['updates'],
+    ),
+    run: async (args: { updates: (StrokeFields & { strokeId: string })[]; snap?: boolean }, host) => {
+      const snap = args.snap !== false
+      const changed = new Map<string, SampleRegion>()
+      for (const { strokeId, ...fields } of args.updates) {
+        const stroke = changed.get(strokeId) ?? findStroke(host, strokeId)
+        changed.set(strokeId, withFields(host, stroke, fields, snap))
+      }
+      host.arrangement.commit(
+        host.arrangement.strokes.map((stroke) => changed.get(stroke.id) ?? stroke),
+        changed.size === 1 ? 'Edit stroke' : 'Edit strokes',
+      )
+      await host.settle()
+      return {
+        strokes: host.arrangement.strokes.filter((stroke) => changed.has(stroke.id)).map(describeStroke),
+      }
+    },
+  },
+  {
+    name: 'remove_strokes',
+    title: 'Delete strokes',
+    description: 'Takes strokes off the timeline: Delete on a selected stroke. One undo step; undo brings them back.',
+    area: 'strokes',
+    input: object(
+      { strokeIds: list('The strokes to remove.', STROKE_ID, { minItems: 1, maxItems: 256 }) },
+      ['strokeIds'],
+    ),
+    run: async (args: { strokeIds: string[] }, host) => {
+      const ids = new Set(args.strokeIds.map((id) => findStroke(host, id).id))
+      host.arrangement.commit(
+        host.arrangement.strokes.filter((stroke) => !ids.has(stroke.id)),
+        ids.size === 1 ? 'Delete stroke' : 'Delete strokes',
+      )
+      const selected = host.state().selectedId
+      if (selected !== null && ids.has(selected)) host.select(null)
+      await host.settle()
+      return { removed: ids.size, total: host.arrangement.strokes.length }
+    },
+  },
+  {
+    name: 'duplicate_strokes',
+    title: 'Duplicate strokes',
+    description:
+      'Copies strokes: each copy lands right after its original (or at the start of its rows when there is no room), as Duplicate does; with shiftSec every copy is placed that many seconds after its original instead. One undo step.',
+    area: 'strokes',
+    input: object(
+      {
+        strokeIds: list('The strokes to copy.', STROKE_ID, { minItems: 1, maxItems: 64 }),
+        shiftSec: number('Place each copy this many seconds after (or, negative, before) its original.', {
+          minimum: -LOOP_LENGTH_SEC,
+          maximum: LOOP_LENGTH_SEC,
+        }),
+      },
+      ['strokeIds'],
+    ),
+    run: async (args: { strokeIds: string[]; shiftSec?: number }, host) => {
+      const copies = args.strokeIds.map((id) => {
+        const stroke = findStroke(host, id)
+        return args.shiftSec === undefined
+          ? duplicateClip(stroke)
+          : moveClip({ ...stroke, id: createRegionId() }, args.shiftSec)
+      })
+      host.arrangement.commit(
+        [...host.arrangement.strokes, ...copies],
+        copies.length === 1 ? 'Duplicate stroke' : 'Duplicate strokes',
+      )
+      host.select(copies[copies.length - 1].id)
+      await host.settle()
+      return { copies: copies.map(describeStroke), total: host.arrangement.strokes.length }
+    },
+  },
+  {
+    name: 'erase_span',
+    title: 'Erase part of the field',
+    description:
+      'Takes the paint between two times off strokes, as the eraser does: a stroke inside the span goes, one that crosses an edge is shortened, one that spans it is split in two. Limit it to some strokes or one sound, else every stroke in the span is erased. One undo step.',
+    area: 'strokes',
+    input: object(
+      {
+        fromSec: number('Start of the span.', { minimum: 0, maximum: LOOP_LENGTH_SEC }),
+        toSec: number('End of the span.', { minimum: 0, maximum: LOOP_LENGTH_SEC }),
+        strokeIds: list('Only these strokes.', STROKE_ID, { maxItems: 256 }),
+        soundId: { ...SOUND_ID, description: 'Only strokes of this sound.' },
+      },
+      ['fromSec', 'toSec'],
+    ),
+    run: async (args: { fromSec: number; toSec: number; strokeIds?: string[]; soundId?: number }, host) => {
+      if (args.toSec <= args.fromSec) fail('toSec has to be after fromSec.')
+      const only = args.strokeIds ? new Set(args.strokeIds.map((id) => findStroke(host, id).id)) : null
+      const before = host.arrangement.strokes
+      const next = before.flatMap((stroke) =>
+        (only === null || only.has(stroke.id)) &&
+        (args.soundId === undefined || stroke.sampleId === args.soundId)
+          ? eraseSpan(stroke, args.fromSec, args.toSec)
+          : [stroke],
+      )
+      host.arrangement.commit(next, 'Erase')
+      const selected = host.state().selectedId
+      if (selected !== null && !next.some((stroke) => stroke.id === selected)) host.select(null)
+      await host.settle()
+      const beforeIds = new Set(before.map((stroke) => stroke.id))
+      const after = host.arrangement.strokes
+      return {
+        erased: `${args.fromSec} to ${args.toSec} s`,
+        removed: before.filter((stroke) => !after.some((entry) => entry.id === stroke.id)).length,
+        changed: after
+          .filter((stroke) => {
+            const was = before.find((entry) => entry.id === stroke.id)
+            return was !== undefined && (was.startSec !== stroke.startSec || was.durationSec !== stroke.durationSec)
+          })
+          .map(describeStroke),
+        split: after.filter((stroke) => !beforeIds.has(stroke.id)).map(describeStroke),
+        total: after.length,
+      }
+    },
+  },
+  {
+    name: 'clear_strokes',
+    title: 'Clear the field',
+    description:
+      'Takes every stroke off the timeline: the Clear button. The sounds keep their mixer rows and effects. One undo step, so undo brings everything back; still, ask the person before clearing work they made.',
+    area: 'strokes',
+    input: NO_ARGUMENTS,
+    run: async (_args, host) => {
+      const removed = host.arrangement.strokes.length
+      host.arrangement.commit([], 'Clear field')
+      host.select(null)
+      await host.settle()
+      return { removed, total: host.arrangement.strokes.length }
+    },
+  },
+  {
+    name: 'select_stroke',
+    title: 'Select a stroke',
+    description:
+      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Sound channel shows its sound\'s effects. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
+    area: 'strokes',
+    input: object({ strokeId: { type: ['string', 'null'], description: 'The stroke to select, or null to select nothing.' } }, [
+      'strokeId',
+    ]),
+    run: async (args: { strokeId: string | null }, host) => {
+      host.select(args.strokeId === null ? null : findStroke(host, args.strokeId).id)
+      await host.settle()
+      return { selectedStrokeId: host.state().selectedId }
+    },
+  },
+  {
+    name: 'set_paint_tool',
+    title: 'Pick the paint tool',
+    description:
+      'Sets the tool the person\'s pointer has on the field: select (move, resize, fade), paint (lay down the brush), erase, or automate (draw level). It changes what their next drag does, not what your tools do.',
+    area: 'strokes',
+    input: object({ tool: choice('The tool.', PAINT_TOOLS.map((entry) => entry.tool)) }, ['tool']),
+    run: async (args: { tool: PaintTool }, host) => {
+      host.setTool(args.tool)
+      await host.settle()
+      return { tool: host.state().tool }
+    },
+  },
+  {
+    name: 'set_brush',
+    title: 'Pick the brush',
+    description: `Makes a sound the brush, as a click on its row in the browser does: the person's next stroke paints it, the paint tool is picked, and a sample instrument (granular synth, sampler) plays it. rows sets the brush size, 1 to ${MAX_STROKE_ROWS}.`,
+    area: 'strokes',
+    input: object({
+      soundId: SOUND_ID,
+      rows: integer('Brush size in rows; thicker is louder.', { minimum: 1, maximum: MAX_STROKE_ROWS }),
+    }),
+    run: async (args: { soundId?: number; rows?: number }, host) => {
+      if (args.soundId === undefined && args.rows === undefined) fail('Give a soundId, rows, or both.')
+      if (args.soundId !== undefined) host.pickBrush(findSound(host, args.soundId))
+      if (args.rows !== undefined) host.setBrushRows(args.rows)
+      await host.settle()
+      const state = host.state()
+      return {
+        brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
+        brushRows: state.brushRows,
+        tool: state.tool,
+      }
+    },
+  },
+]

@@ -6,11 +6,12 @@
 // factory-sounds.ts. Boundary rule (plan KTD-8 / R16): this module imports
 // nothing from Inertia, pages, or server state.
 
-import type { DeviceDescriptor, PlanarAudio } from '@kieranklaassen/live-mix'
+import type { DeviceDescriptor, Patch, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
 import {
   FACTORY_CHAINS,
   FACTORY_PEAK_DB,
   FACTORY_PRESETS,
+  FACTORY_PRESET_CATEGORIES,
   PREVIEW_SECONDS,
   STOCK_WASM_DEVICES,
   previewPhrase,
@@ -21,6 +22,7 @@ import {
   wasmDeviceDescriptor,
   type FactoryChain,
   type FactoryPreset,
+  type FactoryPresetCategory,
   type FactorySound,
   type Phrase,
   type RenderPatchOptions,
@@ -150,7 +152,7 @@ export interface FactoryRenderContext {
 }
 
 /** The sine takes a note's gain as amplitude, so its phrase is played as softly as the keys play it. */
-function sinePhrase(phrase: Phrase): Phrase {
+export function sinePhrase(phrase: Phrase): Phrase {
   const scale = SINE_KEY_GAIN / INSTRUMENT_KEY_GAIN
   return {
     notes: phrase.notes.map((note) => ({
@@ -160,16 +162,45 @@ function sinePhrase(phrase: Phrase): Phrase {
   }
 }
 
+/** An instrument with its effects: a factory preset, or one made in the app (made-library.ts). */
+export type PresetPatch = Patch & { instrument: PatchDevice }
+/** Effects alone: a factory chain, or one made in the app. */
+export type ChainPatch = Patch & { instrument?: undefined }
+
+const PRESET_CATEGORIES = new Set<string>(FACTORY_PRESET_CATEGORIES.map((category) => category.id))
+
+/** The phrase a preset is heard on goes by its category; one the bank does not name plays the pad's. */
+function previewCategory(preset: PresetPatch): FactoryPreset {
+  const category = PRESET_CATEGORIES.has(preset.category)
+    ? (preset.category as FactoryPresetCategory)
+    : 'pad'
+  return { ...preset, category }
+}
+
+/**
+ * Tells a patch from an edited one of the same id, for the preview cache: a
+ * made preset saved again must not play what it sounded like before.
+ */
+export function patchStamp(patch: Patch): string {
+  const text = JSON.stringify(patch)
+  let hash = 5381
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0
+  }
+  return `${patch.id}:${(hash >>> 0).toString(36)}`
+}
+
 /**
  * Eight seconds of a preset playing its phrase: what Play in the preset list
  * sounds. A sample instrument (granular synth, sampler) plays `sample`, the
  * way it plays the brush once loaded.
  */
 export function renderPreset(
-  preset: FactoryPreset,
+  patch: PresetPatch,
   context: FactoryRenderContext,
   sample?: PlanarAudio,
 ): Promise<PlanarAudio> {
+  const preset = previewCategory(patch)
   const options = { ...context, describe: describeFactoryDevice }
   if (preset.instrument.deviceId !== BUILT_IN_INSTRUMENT) {
     return renderPresetPreview(preset, { ...options, sample })
@@ -188,11 +219,16 @@ export function renderPreset(
  * to run through it, else on the library's dry electric piano.
  */
 export function renderChain(
-  chain: FactoryChain,
+  chain: ChainPatch,
   context: FactoryRenderContext,
   input?: PlanarAudio,
 ): Promise<PlanarAudio> {
-  return renderChainPreview(chain, { ...context, describe: describeFactoryDevice, input })
+  // A chain's category only says where a list puts it; the render does not read it.
+  return renderChainPreview(chain as FactoryChain, {
+    ...context,
+    describe: describeFactoryDevice,
+    input,
+  })
 }
 
 /** A factory sound in full, ready to be kept as a sample. */
