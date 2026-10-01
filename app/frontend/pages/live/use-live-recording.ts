@@ -3,13 +3,19 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
-import type { LoopRecorder, RecordedLayer, RecordingProgress } from '@/audio/loop-recorder'
+import type {
+  LoopRecorder,
+  RecordedLayer,
+  RecordingProgress,
+  StandInPlace,
+} from '@/audio/loop-recorder'
 import { compactTake, type TakeSummary } from '@/audio/take-store'
 import { nextTakeSampleId, takeName, takeUrl } from '@/audio/takes'
 import type { Arrangement } from './arrangement'
 import { layerFadeOps } from './layer-fade'
+import { regionToClip } from './regions-to-clips'
 import { TAKE_ROWS, takeRow } from './take-rows'
-import { LOOP_LENGTH_SEC, createSampleRegion } from './timeline-model'
+import { LOOP_LENGTH_SEC, createSampleRegion, type SampleRegion } from './timeline-model'
 import type { TransportState } from './transport'
 
 /**
@@ -38,6 +44,15 @@ export interface RecordingStroke {
 export const MIN_TAKE_SEC = 0.05
 /** A layer that never gets louder than this (−60 dB) had nothing played into it. */
 export const SILENT_TAKE_PEAK = 0.001
+
+/**
+ * How a take's stroke sounds where it lies: the level and place its clip
+ * names at this depth of the field. Its stand-in is played with the same.
+ */
+export function takePlace(stroke: SampleRegion, depth: number): StandInPlace {
+  const { gainDb, pan, lowpassHz, spaceDb } = regionToClip(stroke, stroke, depth)
+  return { gainDb, pan, lowpassHz, spaceDb }
+}
 
 /** The loudest sample of a take, either side. */
 export function takePeak(audio: PlanarAudio): number {
@@ -198,13 +213,6 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           loaded,
         )
         ensureSound(sampleId, name, takeUrl(sampleId))
-        if (bridge) {
-          // A stroke laid down after its start has passed is silent until the
-          // loop next brings it round: the stand-in plays this repetition,
-          // through the take's own track.
-          await engine.whenRendered()
-          await engine.standInFor(sampleId, bridge, layer.durationSec)
-        }
         const region = createSampleRegion({
           sampleId,
           name,
@@ -216,13 +224,25 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           rows: stroke.rows,
           fixedLength: true,
         })
+        if (bridge) {
+          // A stroke laid down after its start has passed is silent until the
+          // loop next brings it round: the stand-in plays this repetition,
+          // through the take's own track and from the stroke's place.
+          await engine.whenRendered()
+          await engine.standInFor(
+            sampleId,
+            bridge,
+            layer.durationSec,
+            takePlace(region, arrangement.snapshot.depth),
+          )
+        }
         // One step: the new layer on the field, and the ones under it a little further off.
         const fade = layerFadeOps(arrangement, layersRef.current, optionsRef.current.layerFadeDb())
         arrangement.commit([...arrangement.strokes, region], 'Record take', fade)
         layersRef.current.add(sampleId)
         if (bridge) {
           await engine.whenRendered()
-          engine.takeLaid(sampleId)
+          engine.takeLaid(sampleId, region.id)
         }
       } catch (failure) {
         bridge?.stop()
@@ -237,10 +257,32 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [begin, show],
   )
 
+  /**
+   * Where the layer a pass is recording will sound: on the rows its stroke is
+   * being drawn on, which it is given here if it has none yet.
+   */
+  const placeOf = useCallback((pass: number, startSec: number): StandInPlace => {
+    const { arrangement } = optionsRef.current
+    const known = passesRef.current.get(pass)
+    const stroke = known && !known.landing ? known : begin(pass, startSec)
+    const region = createSampleRegion({
+      sampleId: stroke.sampleId,
+      name: stroke.name,
+      url: takeUrl(stroke.sampleId),
+      startSec: stroke.startSec,
+      durationSec: LOOP_LENGTH_SEC - stroke.startSec,
+      sourceDurationSec: LOOP_LENGTH_SEC - stroke.startSec,
+      row: stroke.row,
+      rows: stroke.rows,
+      fixedLength: true,
+    })
+    return takePlace(region, arrangement.snapshot.depth)
+  }, [begin])
+
   // The recorder is made once and keeps the handlers it was given, so they
   // reach the current ones through refs.
-  const handlersRef = useRef({ onProgress, land })
-  handlersRef.current = { onProgress, land }
+  const handlersRef = useRef({ onProgress, land, placeOf })
+  handlersRef.current = { onProgress, land, placeOf }
 
   const start = useCallback(async () => {
     const { engineRef, ensureInput, takesReady, transportRef, changeTransport } = optionsRef.current
@@ -267,6 +309,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         latencySec: () => optionsRef.current.latencySec(),
         onLayer: (layer) => void handlersRef.current.land(layer),
         onProgress: (progress) => handlersRef.current.onProgress(progress),
+        placeOf: (pass, startSec) => handlersRef.current.placeOf(pass, startSec),
         onEnd: (failure) => {
           if (failure) setError(failure.message)
           stateRef.current = 'idle'

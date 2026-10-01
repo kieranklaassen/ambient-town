@@ -20,9 +20,14 @@
 // stand-in plays the layer's first repetition. The stroke plays every one
 // after that.
 //
+// The stand-in plays through whatever its `StandInOutput` starts it in. The
+// engine starts it as a voice of a track, with the level and place its
+// stroke's clip will have, so on a field with depth the first repetition
+// sounds where every later one does.
+//
 // Boundary rule (plan KTD-8 / R16): no Inertia, pages, or server state here.
 
-import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
+import type { PlanarAudio, VoicePlace, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { TakeChunk, TakeRecorder } from './take-recorder'
 import {
@@ -43,6 +48,8 @@ export const BRIDGE_NEEDED_SEC = 1
 export const BRIDGE_MAX_SEC = 8
 /** A stand-in that has to start late fades in over this, so it does not click. */
 export const BRIDGE_FADE_IN_SEC = 0.003
+/** How far ahead a late stand-in is set to join, so its fade is in place before its first frame. */
+export const BRIDGE_LATE_LEAD_SEC = 0.01
 /** The crossfade from a stand-in's head to the rest of its layer: `setTargetAtTime`'s time constant. */
 export const HANDOVER_TIME_CONSTANT_SEC = 0.004
 /** How far ahead of the audio clock that crossfade is set, so both sides are scheduled, not late. */
@@ -63,9 +70,41 @@ export interface LoopTicker {
   onTick(listener: () => void): () => void
 }
 
-interface StandInSource {
-  source: AudioBufferSourceNode
-  gain: GainNode
+/** The level and place of a stroke's clip, as far as the clip names them. */
+export type StandInPlace = Partial<VoicePlace>
+
+/** One half of a stand-in as it plays: what it is faded on and stopped by. A track's voice is one. */
+export interface StandInVoice {
+  readonly source: Pick<AudioScheduledSourceNode, 'stop'>
+  readonly gain: Pick<GainNode, 'gain'>
+  /** Moves it to another place while it sounds, when it plays somewhere that has places. */
+  place?(to: StandInPlace): void
+}
+
+/**
+ * Where a stand-in plays. Starts `buffer` at `when` on the audio clock (now
+ * or later), `offsetSec` in, for `durationSec`, at full level; null when
+ * nothing could be started.
+ */
+export type StandInOutput = (
+  buffer: AudioBuffer,
+  when: number,
+  offsetSec: number,
+  durationSec: number,
+) => StandInVoice | null
+
+/** A stand-in played straight into `destination`, with nothing in between. */
+export function plainStandIn(context: BaseAudioContext, destination: AudioNode): StandInOutput {
+  return (buffer, when, offsetSec, durationSec) => {
+    const source = context.createBufferSource()
+    const gain = context.createGain()
+    source.buffer = buffer
+    source.connect(gain)
+    gain.connect(destination)
+    source.onended = () => gain.disconnect()
+    source.start(when, offsetSec, durationSec)
+    return { source, gain }
+  }
 }
 
 /**
@@ -78,20 +117,24 @@ export class TakeBridge {
   /** Audio-clock time the layer's first frame belongs at, on a whole frame. */
   readonly startsAt: number
   private readonly context: BaseAudioContext
-  private readonly head: StandInSource | null
+  private readonly head: StandInVoice | null
   private readonly headSec: number
-  private tail: StandInSource | null = null
+  private tail: StandInVoice | null = null
   private endsAtValue: number
   private stopped = false
 
-  constructor(context: BaseAudioContext, output: AudioNode, head: PlanarAudio, startsAt: number) {
+  constructor(context: BaseAudioContext, output: StandInOutput, head: PlanarAudio, startsAt: number) {
     this.context = context
     // Both halves of the stand-in start on whole frames, so they stay in step to the sample.
     this.startsAt = onFrame(startsAt, context.sampleRate)
     const frames = head.channels[0]?.length ?? 0
     this.headSec = frames / head.sampleRate
     this.endsAtValue = this.startsAt + this.headSec
-    const when = Math.max(this.startsAt, context.currentTime)
+    const now = context.currentTime
+    // On time it starts on its own frame. Late, it joins a moment from now, so
+    // the fade below is in place before the first frame it plays.
+    const when =
+      this.startsAt >= now ? this.startsAt : onFrame(now + BRIDGE_LATE_LEAD_SEC, context.sampleRate)
     const late = when - this.startsAt
     if (frames === 0 || late >= this.headSec) {
       this.head = null
@@ -99,20 +142,15 @@ export class TakeBridge {
     }
     const buffer = context.createBuffer(head.channels.length, frames, head.sampleRate)
     head.channels.forEach((channel, index) => buffer.getChannelData(index).set(channel))
-    const source = context.createBufferSource()
-    const gain = context.createGain()
-    source.buffer = buffer
-    source.connect(gain)
-    gain.connect(output)
-    if (late > 0) {
-      // Silent from the outset: an event at `when` alone can take hold a frame after the source does.
-      gain.gain.value = 0
-      gain.gain.setValueAtTime(0, when)
-      gain.gain.linearRampToValueAtTime(1, when + BRIDGE_FADE_IN_SEC)
+    const voice = output(buffer, when, late, this.headSec - late)
+    if (voice && late > 0) {
+      const level = voice.gain.gain
+      level.cancelScheduledValues(0)
+      level.value = 0
+      level.setValueAtTime(0, when)
+      level.linearRampToValueAtTime(1, when + BRIDGE_FADE_IN_SEC)
     }
-    source.onended = () => gain.disconnect()
-    source.start(when, late)
-    this.head = { source, gain }
+    this.head = voice
   }
 
   /** Audio-clock time the stand-in runs out. */
@@ -134,7 +172,7 @@ export class TakeBridge {
    * happens when the head already holds the whole layer, or once the stand-in
    * has been stopped: the playhead has left, and the rest has nowhere to play.
    */
-  continueWith(buffer: AudioBuffer, output: AudioNode, durationSec: number): void {
+  continueWith(buffer: AudioBuffer, output: StandInOutput, durationSec: number): void {
     if (this.stopped || this.tail) return
     if (durationSec <= this.headSec + 1 / this.context.sampleRate) return
     const { context } = this
@@ -144,26 +182,29 @@ export class TakeBridge {
     )
     const into = at - this.startsAt
     if (into >= durationSec) return
-    const source = context.createBufferSource()
-    const gain = context.createGain()
-    source.buffer = buffer
-    source.connect(gain)
-    gain.connect(output)
+    const rest = output(buffer, at, into, durationSec - into)
+    if (!rest) return
     const head = this.head
     if (head && into > 0 && at < this.startsAt + this.headSec) {
       // Silent from the outset, not from an event at `at`: that can take hold
       // a frame after the source starts, and one frame at full level is a click.
-      gain.gain.value = 0
-      gain.gain.setTargetAtTime(1, at, HANDOVER_TIME_CONSTANT_SEC)
+      const level = rest.gain.gain
+      level.cancelScheduledValues(0)
+      level.value = 0
+      level.setTargetAtTime(1, at, HANDOVER_TIME_CONSTANT_SEC)
       this.fadeOut(head, at)
     } else if (head) {
       // Not begun, or already run out: the rest plays alone.
       this.fadeOut(head, context.currentTime)
     }
-    source.onended = () => gain.disconnect()
-    source.start(at, into, durationSec - into)
-    this.tail = { source, gain }
+    this.tail = rest
     this.endsAtValue = this.startsAt + durationSec
+  }
+
+  /** Moves what is sounding to where its stroke now sits: the stroke was dragged, or the depth changed. */
+  place(to: StandInPlace): void {
+    this.head?.place?.(to)
+    this.tail?.place?.(to)
   }
 
   /** Stop now, without a click: the stroke is gone, or the playhead has left. */
@@ -176,7 +217,7 @@ export class TakeBridge {
   }
 
   /** Approaches silence from `at`, then stops the source. */
-  private fadeOut({ source, gain }: StandInSource, at: number): void {
+  private fadeOut({ source, gain }: StandInVoice, at: number): void {
     gain.gain.cancelScheduledValues(at)
     gain.gain.setTargetAtTime(0, at, HANDOVER_TIME_CONSTANT_SEC)
     source.stop(at + HANDOVER_TIME_CONSTANT_SEC * 12)
@@ -213,8 +254,12 @@ export interface LoopRecorderOptions {
   recorder: TakeRecorder
   /** The round trip takes are moved earlier by, read when a recording starts. */
   latencySec: () => number
-  /** Where a stand-in plays: beside the strokes, ahead of the master. */
-  bridgeOutput: AudioNode
+  /**
+   * Where the stand-in for the layer a pass records plays: beside the
+   * strokes, as that layer's stroke will sound. `startSec` is where the layer
+   * starts on the timeline.
+   */
+  bridgeOutput: (pass: number, startSec: number) => StandInOutput
   onLayer: (layer: RecordedLayer) => void
   onProgress?: (progress: RecordingProgress | null) => void
   /** The recording ended; `error` when it ended because something failed. */
@@ -387,7 +432,7 @@ export class LoopRecorder {
       if (session.bridgedPass !== session.pass && context.currentTime >= wrapAt - BRIDGE_LEAD_SEC) {
         session.bridgedPass = session.pass
         const startSec = this.layerStartSec(session)
-        if (startSec < BRIDGE_NEEDED_SEC) session.bridge = this.bridge(session, wrapAt + startSec)
+        if (startSec < BRIDGE_NEEDED_SEC) session.bridge = this.bridge(session, startSec, wrapAt + startSec)
       }
       if (!session.cutting && context.currentTime * this.sampleRate >= passEnd) {
         session.cutting = true
@@ -410,8 +455,8 @@ export class LoopRecorder {
     )
   }
 
-  /** The head of the layer being recorded, set to play from `startsAt` on the audio clock. */
-  private bridge(session: Session, startsAt: number): TakeBridge | null {
+  /** The head of the layer being recorded, which starts `startSec` into the loop, set to play from `startsAt` on the audio clock. */
+  private bridge(session: Session, startSec: number, startsAt: number): TakeBridge | null {
     const { context, recorder, bridgeOutput } = this.options
     const to = Math.min(
       recorder.endFrame,
@@ -419,7 +464,7 @@ export class LoopRecorder {
     )
     if (to <= session.cutFrame) return null
     const head = { sampleRate: this.sampleRate, channels: recorder.slice(session.cutFrame, to) }
-    return new TakeBridge(context, bridgeOutput, head, startsAt)
+    return new TakeBridge(context, bridgeOutput(session.pass, startSec), head, startsAt)
   }
 
   /** Hands over every layer whose pass has ended and whose audio is all in hand. */
@@ -529,7 +574,7 @@ export class LoopRecorder {
       sampleRate: this.sampleRate,
       channels: this.options.recorder.slice(layer.fromFrame, to),
     }
-    return new TakeBridge(context, bridgeOutput, head, nextStart)
+    return new TakeBridge(context, bridgeOutput(layer.pass, layer.startSec), head, nextStart)
   }
 
   private fail(error: unknown): void {

@@ -9,18 +9,21 @@ import {
   asAudioNode,
   createMockContext,
   type MockAudioContext,
+  type MockAudioNode,
   type MockAudioWorkletNode,
 } from '@kieranklaassen/live-mix/testing'
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 
 import {
   BRIDGE_FADE_IN_SEC,
+  BRIDGE_LATE_LEAD_SEC,
   BRIDGE_LEAD_SEC,
   BRIDGE_MAX_SEC,
   HANDOVER_LEAD_SEC,
   HANDOVER_TIME_CONSTANT_SEC,
   LoopRecorder,
   TakeBridge,
+  plainStandIn,
   type LoopTransport,
   type RecordedLayer,
   type RecordingProgress,
@@ -100,6 +103,9 @@ function fakeTransport(positionSec = 0, loop = { enabled: true, lengthSec: LOOP 
   }
 }
 
+/** A stand-in played straight into `node`. */
+const plain = (ctx: MockAudioContext, node: MockAudioNode) => plainStandIn(asAudioContext(ctx), asAudioNode(node))
+
 async function build(options: { positionSec?: number; loop?: { enabled: boolean; lengthSec: number } } = {}) {
   const ctx = createMockContext({ sampleRate: RATE, currentTime: STARTED_AT })
   const recorder = await TakeRecorder.create(asAudioContext(ctx), { createNode })
@@ -110,6 +116,8 @@ async function build(options: { positionSec?: number; loop?: { enabled: boolean;
   const layers: RecordedLayer[] = []
   const progress: (RecordingProgress | null)[] = []
   const ended: (Error | null)[] = []
+  // The pass each stand-in was made for, in order.
+  const bridged: number[] = []
   const looper = new LoopRecorder({
     context: asAudioContext(ctx),
     transport,
@@ -121,7 +129,10 @@ async function build(options: { positionSec?: number; loop?: { enabled: boolean;
     },
     recorder,
     latencySec: () => LATENCY,
-    bridgeOutput: asAudioNode(output),
+    bridgeOutput: (pass) => {
+      bridged.push(pass)
+      return plain(ctx, output)
+    },
     onLayer: (layer) => layers.push(layer),
     onProgress: (now) => progress.push(now),
     onEnd: (error) => ended.push(error),
@@ -139,7 +150,7 @@ async function build(options: { positionSec?: number; loop?: { enabled: boolean;
       await settle()
     }
   }
-  return { ctx, recorder, pump, transport, change, looper, layers, progress, ended, output, runTo }
+  return { ctx, recorder, pump, transport, change, looper, layers, progress, ended, output, bridged, runTo }
 }
 
 const frameOf = (contextTime: number) => Math.round((contextTime + LATENCY) * RATE)
@@ -243,7 +254,7 @@ describe('LoopRecorder', () => {
   })
 
   it('plays the head of a layer that starts at the top the moment the loop comes round', async () => {
-    const { ctx, looper, layers, runTo, output } = await build()
+    const { ctx, looper, layers, runTo, output, bridged } = await build()
     looper.start()
     await runTo(STARTED_AT + LOOP - BRIDGE_LEAD_SEC - 0.05)
     expect(ctx.sources).toHaveLength(0)
@@ -252,7 +263,7 @@ describe('LoopRecorder', () => {
     // Set ahead of time, for exactly when the stroke would have started.
     expect(ctx.sources).toHaveLength(1)
     const source = ctx.sources[0]!
-    expect(source.startCalls.calls[0]).toEqual([STARTED_AT + LOOP, 0])
+    expect(source.startCalls.calls[0]!.slice(0, 2)).toEqual([STARTED_AT + LOOP, 0])
     expect(source.reaches(output)).toBe(true)
     // The same frames the layer will start with.
     expect(source.buffer!.getChannelData(0)[0]).toBe(frameOf(STARTED_AT))
@@ -265,9 +276,11 @@ describe('LoopRecorder', () => {
     // Each pass decides for itself: the second layer gets its own.
     await runTo(STARTED_AT + 2 * LOOP + 0.3)
     expect(ctx.sources).toHaveLength(2)
-    expect(ctx.sources[1]!.startCalls.calls[0]).toEqual([STARTED_AT + 2 * LOOP, 0])
+    expect(ctx.sources[1]!.startCalls.calls[0]!.slice(0, 2)).toEqual([STARTED_AT + 2 * LOOP, 0])
     expect(ctx.sources[1]!.buffer!.getChannelData(0)[0]).toBe(frameOf(STARTED_AT + LOOP))
     expect(layers[1]!.bridge).not.toBe(bridge)
+    // Each was asked for by the pass it stands in for, so it can sit where that pass's stroke will.
+    expect(bridged).toEqual([0, 1])
   })
 
   it('plays no more of a long layer than the stroke needs to take over', async () => {
@@ -309,7 +322,7 @@ describe('LoopRecorder', () => {
     expect(ctx.sources).toHaveLength(0)
     await looper.stop()
     expect(ctx.sources).toHaveLength(1)
-    expect(ctx.sources[0]!.startCalls.calls[0]).toEqual([STARTED_AT + LOOP, 0])
+    expect(ctx.sources[0]!.startCalls.calls[0]!.slice(0, 2)).toEqual([STARTED_AT + LOOP, 0])
     expect(layers[0]!.bridge?.startsAt).toBe(STARTED_AT + LOOP)
   })
 
@@ -377,7 +390,7 @@ describe('LoopRecorder', () => {
         ticker: { onTick: () => () => {} },
         recorder,
         latencySec: () => 0,
-        bridgeOutput: asAudioNode(ctx.createGain()),
+        bridgeOutput: () => plain(ctx, ctx.createGain()),
         onLayer: () => {},
         onEnd: (error) => ended.push(error),
         wait: async () => {},
@@ -415,9 +428,9 @@ describe('TakeBridge', () => {
   it('plays from its first frame when set ahead of time', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
     const output = ctx.createGain()
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(RATE), 5.4)
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, output), head(RATE), 5.4)
     const source = ctx.sources[0]!
-    expect(source.startCalls.calls[0]).toEqual([5.4, 0])
+    expect(source.startCalls.calls[0]).toEqual([5.4, 0, 1])
     expect(bridge.endsAt).toBeCloseTo(6.4, 9)
     expect(bridge.playingAt(6)).toBe(true)
     expect(bridge.playingAt(6.4)).toBe(false)
@@ -427,7 +440,7 @@ describe('TakeBridge', () => {
 
   it('starts on a whole frame, so the rest of the layer can follow it to the sample', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(ctx.createGain()), head(RATE), 5.40000791)
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, ctx.createGain()), head(RATE), 5.40000791)
     expect(bridge.startsAt * RATE).toBeCloseTo(Math.round(5.40000791 * RATE), 6)
     expect(ctx.sources[0]!.startCalls.calls[0]![0]).toBe(bridge.startsAt)
   })
@@ -435,17 +448,23 @@ describe('TakeBridge', () => {
   it('joins in step with a short fade when it is set late', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5.25 })
     const output = ctx.createGain()
-    new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(RATE), 5)
-    expect(ctx.sources[0]!.startCalls.calls[0]).toEqual([5.25, 0.25])
+    new TakeBridge(asAudioContext(ctx), plain(ctx, output), head(RATE), 5)
+    // A moment from now, on a whole frame, as far into the head as that is late.
+    const joins = 5.25 + BRIDGE_LATE_LEAD_SEC
+    const [when, offset, duration] = ctx.sources[0]!.startCalls.calls[0]!
+    expect(when).toBeCloseTo(joins, 9)
+    expect(when * RATE).toBeCloseTo(Math.round(when * RATE), 6)
+    expect(offset).toBeCloseTo(joins - 5, 9)
+    expect(duration).toBeCloseTo(1 - (joins - 5), 9)
     const gain = ctx.gains[1]!
     expect(gain.gain.value).toBe(0)
-    expect(gain.gain.eventsFor('setValueAtTime')[0]?.args).toEqual([0, 5.25])
-    expect(gain.gain.eventsFor('linearRampToValueAtTime')[0]?.args).toEqual([1, 5.25 + BRIDGE_FADE_IN_SEC])
+    expect(gain.gain.eventsFor('setValueAtTime')[0]?.args).toEqual([0, when])
+    expect(gain.gain.eventsFor('linearRampToValueAtTime')[0]?.args).toEqual([1, when + BRIDGE_FADE_IN_SEC])
   })
 
   it('plays nothing once its head has run out', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 9 })
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(ctx.createGain()), head(RATE), 5)
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, ctx.createGain()), head(RATE), 5)
     expect(ctx.sources).toHaveLength(0)
     expect(bridge.playingAt(9)).toBe(false)
     bridge.stop()
@@ -455,9 +474,9 @@ describe('TakeBridge', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
     const clips = ctx.createGain()
     const track = ctx.createGain()
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(clips), head(2 * RATE), 5)
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, clips), head(2 * RATE), 5)
     ctx.currentTime = 5.3
-    bridge.continueWith(layer(ctx, 30), asAudioNode(track), 30)
+    bridge.continueWith(layer(ctx, 30), plain(ctx, track), 30)
 
     const [first, rest] = ctx.sources
     const at = 5.3 + HANDOVER_LEAD_SEC
@@ -486,8 +505,8 @@ describe('TakeBridge', () => {
   it('plays the layer from its top when the head has not begun', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
     const output = ctx.createGain()
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(2 * RATE), 5.2)
-    bridge.continueWith(layer(ctx, 10), asAudioNode(output), 10)
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, output), head(2 * RATE), 5.2)
+    bridge.continueWith(layer(ctx, 10), plain(ctx, output), 10)
     const [first, rest] = ctx.sources
     expect(rest!.startCalls.calls[0]).toEqual([5.2, 0, 10])
     // The head is stopped before it would have started.
@@ -497,8 +516,8 @@ describe('TakeBridge', () => {
 
   it('leaves a layer its head holds whole alone', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(ctx.createGain()), head(2 * RATE), 5)
-    bridge.continueWith(layer(ctx, 2), asAudioNode(ctx.createGain()), 2)
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, ctx.createGain()), head(2 * RATE), 5)
+    bridge.continueWith(layer(ctx, 2), plain(ctx, ctx.createGain()), 2)
     expect(ctx.sources).toHaveLength(1)
     expect(ctx.sources[0]!.stopCalls.count).toBe(0)
   })
@@ -506,21 +525,56 @@ describe('TakeBridge', () => {
   it('takes on nothing more once it has been stopped', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
     const output = ctx.createGain()
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(2 * RATE), 5)
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, output), head(2 * RATE), 5)
     ctx.currentTime = 5.1
     // The transport stopped while the layer was still being made a sound.
     bridge.stop()
-    bridge.continueWith(layer(ctx, 30), asAudioNode(output), 30)
+    bridge.continueWith(layer(ctx, 30), plain(ctx, output), 30)
     expect(ctx.sources).toHaveLength(1)
     expect(bridge.playingAt(5.2)).toBe(false)
+  })
+
+  it('moves both halves to where the stroke now sits, when they play somewhere that has places', () => {
+    const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
+    const moved: unknown[] = []
+    const placed = (name: string) => {
+      const play = plain(ctx, ctx.createGain())
+      return (...args: Parameters<typeof play>) => {
+        const voice = play(...args)
+        return voice && { ...voice, place: (to: unknown) => void moved.push([name, to]) }
+      }
+    }
+    const bridge = new TakeBridge(asAudioContext(ctx), placed('head'), head(2 * RATE), 5)
+    bridge.place({ gainDb: -3 })
+    ctx.currentTime = 5.3
+    bridge.continueWith(layer(ctx, 30), placed('rest'), 30)
+    bridge.place({ gainDb: -6, pan: 0.2 })
+    expect(moved).toEqual([
+      ['head', { gainDb: -3 }],
+      ['head', { gainDb: -6, pan: 0.2 }],
+      ['rest', { gainDb: -6, pan: 0.2 }],
+    ])
+    // A stand-in played straight into a node has no place to move to.
+    const flat = new TakeBridge(asAudioContext(ctx), plain(ctx, ctx.createGain()), head(RATE), 6)
+    expect(() => flat.place({ pan: 1 })).not.toThrow()
+  })
+
+  it('leaves the head playing when the rest could not be started', () => {
+    const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, ctx.createGain()), head(2 * RATE), 5)
+    ctx.currentTime = 5.3
+    bridge.continueWith(layer(ctx, 30), () => null, 30)
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0]!.stopCalls.count).toBe(0)
+    expect(bridge.endsAt).toBeCloseTo(7, 9)
   })
 
   it('stops both halves at once, without a click', () => {
     const ctx = createMockContext({ sampleRate: RATE, currentTime: 5 })
     const output = ctx.createGain()
-    const bridge = new TakeBridge(asAudioContext(ctx), asAudioNode(output), head(2 * RATE), 5)
+    const bridge = new TakeBridge(asAudioContext(ctx), plain(ctx, output), head(2 * RATE), 5)
     ctx.currentTime = 5.3
-    bridge.continueWith(layer(ctx, 30), asAudioNode(output), 30)
+    bridge.continueWith(layer(ctx, 30), plain(ctx, output), 30)
     ctx.currentTime = 9
     bridge.stop()
     for (const source of ctx.sources) {

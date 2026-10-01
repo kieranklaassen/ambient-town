@@ -41,6 +41,7 @@
 
 import {
   Arbiter,
+  AudioTrack,
   ScoreDocument,
   createEngine,
   MASTER_OWNER,
@@ -53,7 +54,6 @@ import {
   replaceInserts,
   serializeScore,
   validatePatch,
-  type AudioTrack,
   type Device,
   type DeviceRegistry,
   type Engine,
@@ -106,7 +106,13 @@ import {
   type MeasureRoundTripOptions,
   type RoundTripMeasurement,
 } from './latency-probe'
-import { LoopRecorder, type LoopRecorderOptions, type TakeBridge } from './loop-recorder'
+import {
+  LoopRecorder,
+  type LoopRecorderOptions,
+  type StandInOutput,
+  type StandInPlace,
+  type TakeBridge,
+} from './loop-recorder'
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 
@@ -191,12 +197,33 @@ export function liveInputConstraints(deviceId: string | null = null): MediaStrea
 export const STROKE_LEAD_SEC = 0.25
 /** How long after a stroke's start it can be added without being started this time round. */
 export const STROKE_PASSED_SEC = 0.03
+/** How long past its last sound and its room a stand-in's track is kept. */
+const STAND_IN_TRACK_GRACE_SEC = 1
 
 /** What a recording of the live input reports back; the engine supplies the rest of `LoopRecorderOptions`. */
 export type LoopRecordingHandlers = Pick<
   LoopRecorderOptions,
   'latencySec' | 'onLayer' | 'onProgress' | 'onEnd'
->
+> & {
+  /**
+   * The level and place the stroke of the layer a pass records will have, as
+   * its clip will say them, so its stand-in sounds where the stroke will.
+   * `startSec` is where the layer starts on the timeline. Left out, a
+   * stand-in plays as a clip that names none.
+   */
+  placeOf?: (pass: number, startSec: number) => StandInPlace
+}
+
+/** A stand-in's place is its stroke's clip's: only these four fields are read. */
+function standInPlace(place: StandInPlace): StandInPlace {
+  const { gainDb, pan, lowpassHz, spaceDb } = place
+  return {
+    ...(gainDb !== undefined ? { gainDb } : {}),
+    ...(pan !== undefined ? { pan } : {}),
+    ...(lowpassHz !== undefined ? { lowpassHz } : {}),
+    ...(spaceDb !== undefined ? { spaceDb } : {}),
+  }
+}
 
 /**
  * What one sample's strokes play through: its own track, so it can be muted,
@@ -281,8 +308,15 @@ export class LiveEngine {
   private loopRecorderValue: LoopRecorder | null = null
   // Takes are recorded after the input's effects and level unless asked for dry.
   private recordWetValue = true
-  // Layers playing their first repetition in place of their strokes, by take.
-  private readonly standIns = new Map<number, { bridge: TakeBridge; laid: boolean }>()
+  // Layers playing their first repetition in place of their strokes, by take;
+  // `strokeId` once the stroke is on the field.
+  private readonly standIns = new Map<number, { bridge: TakeBridge; strokeId: string | null }>()
+  // Where stand-ins play: tracks of the engine's own, so a stand-in goes
+  // through the nodes a clip does. One for layers whose take has no track yet,
+  // and one in front of each take's track while its stand-in sounds.
+  private standInHeads: AudioTrack | null = null
+  private readonly standInTails = new Map<number, { track: AudioTrack; into: AudioNode; until: number }>()
+  private standInVoices = 0
   private readonly brushes = new Map<number, BrushTrack>()
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
@@ -909,9 +943,11 @@ export class LiveEngine {
       transport: this.engine.transport,
       ticker: this.engine.scheduler,
       recorder,
-      // Beside the strokes, so a stand-in takes the Clips level and pan as its stroke will.
-      bridgeOutput: this.clips.input,
       ...handlers,
+      // Beside the strokes, so a stand-in takes the Clips level and pan as its
+      // stroke will, and placed as that stroke's clip will be.
+      bridgeOutput: (pass, startSec) =>
+        this.standInOutput(this.standInHeadTrack(), handlers.placeOf?.(pass, startSec) ?? {}),
     })
     this.tapInput()
     return this.loopRecorderValue
@@ -933,20 +969,26 @@ export class LiveEngine {
    * played by the scheduler itself, so the stand-in is dropped. Otherwise the
    * stand-in is given the rest of the layer, through the take's own track so
    * its mixer row and effects apply, and plays this repetition; the stroke
-   * plays from the next one. Resolves once the stroke can be added without
-   * the scheduler also starting it this time round.
+   * plays from the next one. `place` is the level and place the stroke's clip
+   * will have, so the two sound alike. Resolves once the stroke can be added
+   * without the scheduler also starting it this time round.
    */
-  async standInFor(sampleId: number, bridge: TakeBridge, durationSec: number): Promise<void> {
+  async standInFor(
+    sampleId: number,
+    bridge: TakeBridge,
+    durationSec: number,
+    place: StandInPlace = {},
+  ): Promise<void> {
     if (bridge.startsAt - this.context.currentTime > STROKE_LEAD_SEC) {
       bridge.stop()
       return
     }
     const loaded = this.sample(sampleId)
-    const brush = this.brushTrack(sampleId)
     if (loaded) {
-      bridge.continueWith(loaded.buffer, brush?.track.strip.input ?? this.clips.input, durationSec)
+      const track = this.standInTailTrack(sampleId, bridge.startsAt + durationSec)
+      bridge.continueWith(loaded.buffer, this.standInOutput(track, place), durationSec)
     }
-    this.standIns.set(sampleId, { bridge, laid: false })
+    this.standIns.set(sampleId, { bridge, strokeId: null })
     while (this.context.currentTime < bridge.startsAt + STROKE_PASSED_SEC) {
       const waitSec = bridge.startsAt + STROKE_PASSED_SEC - this.context.currentTime
       await new Promise<void>((resolve) => setTimeout(resolve, Math.max(10, waitSec * 1000)))
@@ -955,24 +997,107 @@ export class LiveEngine {
   }
 
   /**
-   * The stroke a stand-in is playing for is on the field. From here on, if
-   * that stroke is taken off again the stand-in stops with it.
+   * The stroke a stand-in is playing for is on the field. From here on the
+   * stand-in follows it: moved down the field it moves back with it, and
+   * taken off again it stops.
    */
-  takeLaid(sampleId: number): void {
+  takeLaid(sampleId: number, strokeId: string): void {
     const standIn = this.standIns.get(sampleId)
-    if (standIn) standIn.laid = true
+    if (standIn) standIn.strokeId = strokeId
   }
 
-  /** Stops stand-ins whose strokes have left the field, and forgets the ones that have played out. */
+  /**
+   * Stops stand-ins whose strokes have left the field, moves the others to
+   * where their strokes now sit, and forgets the ones that have played out.
+   */
   private settleStandIns(): void {
     const now = this.context.currentTime
-    for (const [sampleId, { bridge, laid }] of this.standIns) {
+    for (const [sampleId, { bridge, strokeId }] of this.standIns) {
       if (!bridge.playingAt(now)) {
         this.standIns.delete(sampleId)
-      } else if (laid && (this.brushTrack(sampleId)?.track.clips.audible().length ?? 0) === 0) {
+        continue
+      }
+      if (strokeId === null) continue
+      const clips = this.brushTrack(sampleId)?.track.clips
+      const stroke = clips?.audible().find((clip) => clip.id === strokeId)
+      if (stroke) {
+        bridge.place(standInPlace(stroke))
+      } else if ((clips?.audible().length ?? 0) === 0) {
         bridge.stop()
         this.standIns.delete(sampleId)
       }
+    }
+    this.sweepStandInTracks()
+  }
+
+  /**
+   * Starts a stand-in as a voice of `track` with the level and place of its
+   * stroke's clip: through the same nodes the clip will play through, so
+   * nothing tells the first repetition from the ones after it.
+   */
+  private standInOutput(track: AudioTrack, place: StandInPlace): StandInOutput {
+    const placed = standInPlace(place)
+    return (buffer, when, offsetSec, durationSec) => {
+      const key = `stand-in-${(this.standInVoices += 1)}`
+      const voice = track.play(
+        key,
+        { buffer, offsetSec, durationSec, fadeInSec: 0, fadeOutSec: 0, fadeCurve: 'linear', ...placed },
+        when,
+      )
+      if (!voice) return null
+      return { source: voice.source, gain: voice.gain, place: (to) => void track.place(key, { gainDb: 0, ...to }) }
+    }
+  }
+
+  /**
+   * A track of the engine's own, outside the document and the scheduler: an
+   * edit elsewhere cannot cancel what it has set to play, and it sends into
+   * the room every track shares.
+   */
+  private standInTrack(name: string, destination: AudioNode): AudioTrack {
+    return new AudioTrack(this.context, {
+      name,
+      destination,
+      samples: this.engine.samples,
+      now: () => this.context.currentTime,
+      spaceImpulse: () => this.engine.spaceImpulse(),
+    })
+  }
+
+  /** Where a stand-in plays before its take has a track: beside the strokes. */
+  private standInHeadTrack(): AudioTrack {
+    this.standInHeads ??= this.standInTrack('take-stand-in', this.clips.input)
+    return this.standInHeads
+  }
+
+  /**
+   * Where the rest of a stand-in plays: in front of its take's own track, so
+   * that track's mixer row and effects apply. Kept until `endsAt` and the room
+   * after it have passed.
+   */
+  private standInTailTrack(sampleId: number, endsAt: number): AudioTrack {
+    this.sweepStandInTracks()
+    const into = this.brushTrack(sampleId)?.track.strip.input
+    if (!into) return this.standInHeadTrack()
+    const until = endsAt + this.engine.spaceImpulse().duration + STAND_IN_TRACK_GRACE_SEC
+    const known = this.standInTails.get(sampleId)
+    if (known && known.into === into) {
+      known.until = Math.max(known.until, until)
+      return known.track
+    }
+    known?.track.dispose()
+    const track = this.standInTrack(`take-stand-in-${sampleId}`, into)
+    this.standInTails.set(sampleId, { track, into, until })
+    return track
+  }
+
+  /** Takes down the stand-in tracks whose sound, and its room, have gone. */
+  private sweepStandInTracks(): void {
+    const now = this.context.currentTime
+    for (const [sampleId, { track, until }] of this.standInTails) {
+      if (now < until) continue
+      track.dispose()
+      this.standInTails.delete(sampleId)
     }
   }
 
@@ -1081,6 +1206,10 @@ export class LiveEngine {
     this.takeRecorder?.dispose()
     for (const { bridge } of this.standIns.values()) bridge.stop()
     this.standIns.clear()
+    this.standInHeads?.dispose()
+    this.standInHeads = null
+    for (const { track } of this.standInTails.values()) track.dispose()
+    this.standInTails.clear()
     this.dropInput()
     this.stopPreview()
     for (const [device, timer] of this.retiring) {

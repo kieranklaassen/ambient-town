@@ -32,6 +32,13 @@ of rows, the next pass as `Take 2` on the rows below, and so on. Layers never
 share rows, because strokes that share rows crossfade where they overlap. A
 pass with nothing played into it (never above −60 dB) is not kept.
 
+The field has depth, and a take is a stroke like any other: on the top rows it
+comes back as it was played, and each pair of rows further down it comes back
+a little further off (quieter, duller, to one side, more in the room). So the
+layers of a recording that runs on stack away from the listener, and dragging
+a take down the field pushes it back. Depth at 0 in the paint toolbar makes
+every row sound the same.
+
 **Browser → Takes.** Every take, as a brush. `↓` saves one as a WAV file, `×`
 deletes one once its strokes are off the field.
 
@@ -63,7 +70,7 @@ each layer lands, so it can be changed while recording.
   timeline position the transport had at `c − latency`. A recording is cut
   where a pass of the loop ends, to the frame.
 - `loop-recorder.ts`: follows the transport and hands over one layer per pass.
-- `takes.ts` and `take-store.ts`: a take's sample id (two billion and up), its
+- `takes.ts` and `take-store.ts`: a take's sample id (three billion and up), its
   `take:<n>` url, and its audio in IndexedDB (`ambient-live-takes`). Takes are
   kept in this browser only. If the browser refuses the store, the Takes tab
   says they last until the page closes.
@@ -99,6 +106,27 @@ layer joins behind it through the take's own track, crossfaded on a shared
 frame. The stroke is committed once its start has passed, so the scheduler
 does not play it twice, and takes over from the next pass. The same stand-in
 covers a recording stopped just before the loop comes round.
+
+The stand-in has to sound where the stroke will, or a take some rows down the
+field would come back in front and jump back a pass later. So both halves are
+played as voices of a library `AudioTrack`, with the level, pan, low-pass and
+room send the stroke's clip names (`takePlace` reads them off the same
+`regionToClip` the arrangement writes): the nodes are the library's own, not a
+copy of them. The rows are known from the moment a pass starts being drawn, so
+the head is in place from its first frame. The tracks are the engine's own and
+are not registered with the scheduler, because an edit anywhere makes the
+scheduler take back every voice that has not started yet, and the rest of a
+stand-in is set a tenth of a second ahead while its own stroke is being
+committed. A stroke moved while its stand-in sounds takes the stand-in with it.
+
+## For agents
+
+Everything above is a tool as well (`docs/agent-native.md`): `get_live_input`
+and `set_input_source` for the device, channels, `with FX` and Layers;
+`set_recording` for the record button; `list_sounds` with `source: "take"`,
+`save_take` and `delete_take` for the Takes tab. A take is a sound like any
+other to `add_strokes`, `set_brush`, `add_effect` and `create_sound`. An agent
+can start and stop a recording; what is recorded is what the person plays.
 
 ## What was checked, and how
 

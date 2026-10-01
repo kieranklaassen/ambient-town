@@ -10,7 +10,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { Operation } from '@kieranklaassen/live-mix'
+import { EMPTY_PEAKS, type Operation } from '@kieranklaassen/live-mix'
 
 import { brushTrackName } from '@/audio/arrangement-score'
 import type { LiveEngine } from '@/audio/live-engine'
@@ -25,6 +25,8 @@ import LiveInputControls, {
   type LiveInputSource,
   type LiveInputState,
 } from '@/pages/live/live-input-controls'
+import { strokePlace } from '@/pages/live/paint-depth'
+import { regionToClip } from '@/pages/live/regions-to-clips'
 import SampleBrowser from '@/pages/live/sample-browser'
 import { TAKE_ROWS } from '@/pages/live/take-rows'
 import type { SampleRegion } from '@/pages/live/timeline-model'
@@ -347,9 +349,22 @@ describe('worthKeeping', () => {
   })
 })
 
+/** What the depth of the field does to a stroke on these rows, as its clip names it. */
+function strokePlaceOf(rows: { row: number; rows: number }) {
+  const place = strokePlace(rows, 1)
+  return {
+    gainDb: place.levelDb,
+    pan: place.pan,
+    lowpassHz: place.lowpassHz ?? undefined,
+    spaceDb: place.spaceDb ?? undefined,
+  }
+}
+
 describe('useLiveRecording', () => {
   /** A stand-in for the engine and the arrangement: what the hook asks of each. */
-  function setup(options: { layerFadeDb?: number; input?: boolean; transport?: TransportState } = {}) {
+  function setup(
+    options: { layerFadeDb?: number; input?: boolean; transport?: TransportState; depth?: number } = {},
+  ) {
     const order: string[] = []
     let handlers: LoopRecordingHandlers | null = null
     const looper = {
@@ -376,6 +391,8 @@ describe('useLiveRecording', () => {
     const levels = new Map<string, number>()
     const arrangement = {
       strokes: [] as readonly SampleRegion[],
+      // The field is flat unless a test gives it depth.
+      snapshot: { depth: options.depth ?? 0 },
       soundLevel: (sampleId: number) =>
         arrangement.strokes.some((stroke) => stroke.sampleId === sampleId)
           ? (levels.get(brushTrackName(sampleId)) ?? 1)
@@ -428,7 +445,10 @@ describe('useLiveRecording', () => {
         for (let turn = 0; turn < 12; turn += 1) await Promise.resolve()
       })
     }
-    return { hook, engine, looper, arrangement, changeTransport, ensureInput, ensureSound, onTake, takeIds, order, layer, land, fade }
+    const placeOf = (pass: number, startSec = 0) => handlers!.placeOf!(pass, startSec)
+    const progress = (pass: number, startSec: number, durationSec: number) =>
+      act(() => handlers!.onProgress!({ pass, startSec, durationSec, peaks: EMPTY_PEAKS }))
+    return { hook, engine, looper, arrangement, changeTransport, ensureInput, ensureSound, onTake, takeIds, order, layer, land, fade, placeOf, progress }
   }
 
   it('opens the input, runs the loop and records; stopping leaves the loop playing', async () => {
@@ -549,13 +569,54 @@ describe('useLiveRecording', () => {
   })
 
   it('hands a layer that is already playing to its stand-in before the stroke goes down', async () => {
-    const { hook, engine, order, layer, land } = setup()
+    const { hook, engine, arrangement, order, layer, land } = setup()
     await act(() => hook.result.current.start())
     const bridge = { stop: vi.fn() } as unknown as TakeBridge
     await land(layer(0, 0, 32, 0.5, bridge))
-    expect(engine.standInFor).toHaveBeenCalledWith(takeSampleId(1), bridge, 32)
+    // On a flat field the stroke's clip names its level and no place, and so does the stand-in.
+    expect(engine.standInFor).toHaveBeenCalledWith(takeSampleId(1), bridge, 32, { gainDb: 0 })
     expect(order).toEqual(['stand-in', 'commit:Record take', 'laid'])
-    expect(engine.takeLaid).toHaveBeenCalledWith(takeSampleId(1))
+    expect(engine.takeLaid).toHaveBeenCalledWith(takeSampleId(1), arrangement.strokes[0].id)
+  })
+
+  it('plays a stand-in from where its stroke lies on a field with depth', async () => {
+    const { hook, engine, arrangement, layer, land, placeOf, progress } = setup({ depth: 1 })
+    await act(() => hook.result.current.start())
+    // The first layer takes the top rows: in front, at its own level, in the middle.
+    await progress(0, 0, 1)
+    const front = placeOf(0)
+    expect(front).toEqual({ gainDb: 0, pan: 0 })
+    const first = { stop: vi.fn() } as unknown as TakeBridge
+    await land(layer(0, 0, 32, 0.5, first))
+    expect(engine.standInFor.mock.calls[0]).toEqual([takeSampleId(1), first, 32, front])
+
+    // The next one lies under it, so a little further back: what its head is
+    // played with while it is still being recorded is what the rest gets, and
+    // what the stroke's clip will say.
+    await progress(1, 0, 1)
+    const back = placeOf(1)
+    expect(back).toEqual(strokePlaceOf({ row: TAKE_ROWS, rows: TAKE_ROWS }))
+    expect(back.gainDb).toBeLessThan(0)
+    expect(back.lowpassHz).toBeLessThan(24_000)
+    const second = { stop: vi.fn() } as unknown as TakeBridge
+    await land(layer(1, 0, 32, 0.5, second))
+    expect(engine.standInFor.mock.calls[1]).toEqual([takeSampleId(2), second, 32, back])
+    expect(regionToClip(arrangement.strokes[1], arrangement.strokes[1], 1)).toMatchObject(back)
+  })
+
+  it('gives a pass its rows when its stand-in asks before anything of it was drawn', async () => {
+    const { hook, arrangement, layer, land, placeOf } = setup({ depth: 1 })
+    await act(() => hook.result.current.start())
+    await land(layer(0, 0, 32))
+    // No progress has come for the next pass yet: it gets the rows under the first here.
+    let back = {}
+    act(() => {
+      back = placeOf(1, 0)
+    })
+    expect(back).toEqual(strokePlaceOf({ row: TAKE_ROWS, rows: TAKE_ROWS }))
+    expect(hook.result.current.strokes).toEqual([])
+    await land(layer(1, 0, 32))
+    expect(arrangement.strokes[1]).toMatchObject({ row: TAKE_ROWS, sampleId: takeSampleId(2) })
   })
 
   it('stops the stand-in and says what went wrong when a take cannot be made', async () => {
