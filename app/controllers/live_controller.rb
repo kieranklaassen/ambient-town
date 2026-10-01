@@ -9,7 +9,8 @@ class LiveController < InertiaController
           name: sample.name,
           url: url_for(sample.audio_file)
         }
-      end
+      end,
+      agent: { available: Agent.available?, model: Agent.model }
     }
   end
 end

@@ -1,0 +1,442 @@
+// Playing the instrument: notes through the same router the keys and MIDI
+// use (so the scale lock and the latch apply to the agent too), and the
+// chord loop, which is the arrangement's: a chord swapped here is saved and
+// undone like a stroke moved.
+
+import {
+  CHORD_FEELS,
+  CHORD_LENGTHS,
+  CHORD_OCTAVES,
+  CHORD_RHYTHMS,
+  CHORD_SLOTS,
+  chordColours,
+  chordKeyName,
+  chordNames,
+  chordPalette,
+  generateChords,
+  nudgeChord,
+  withChord,
+  withColour,
+  withFeel,
+  type ChordSetup,
+} from '@/audio/chords'
+import { NOTE_NAMES, SCALES, type NoteRouter, type ScaleId } from '@/audio/play-tools'
+
+import type { AgentHost } from '../host'
+import {
+  boolean,
+  choice,
+  fail,
+  integer,
+  list,
+  number,
+  object,
+  type AgentTool,
+} from '../tool'
+import { needEngine } from './shared'
+
+/** The router keeps each input's presses apart by this name, as it does for the keys and MIDI. */
+const AGENT_INPUT = 'agent'
+const PHRASE_MAX_SEC = 120
+
+const MIDI_NOTE = integer('MIDI note number: 60 is middle C.', { minimum: 0, maximum: 127 })
+
+/**
+ * What the agent has down on one router, and the phrase it still has to play. A note is down for
+ * as long as any press of it lasts: a phrase can repeat a note before its last one has ended, or
+ * play one the agent is holding, and the earlier press ending must not cut the later one short.
+ */
+interface Hands {
+  down: Map<number, Set<symbol>>
+  timers: Set<ReturnType<typeof setTimeout>>
+}
+
+const hands = new WeakMap<NoteRouter, Hands>()
+
+function handsOn(router: NoteRouter): Hands {
+  let own = hands.get(router)
+  if (!own) {
+    own = { down: new Map(), timers: new Set() }
+    hands.set(router, own)
+  }
+  return own
+}
+
+/** Strikes the note, again if it is already down, and answers with this press of it. */
+function press(router: NoteRouter, note: number, gain: number | null): symbol {
+  const own = handsOn(router)
+  const presses = own.down.get(note) ?? new Set()
+  if (presses.size > 0) router.release(AGENT_INPUT, note)
+  const pressed = Symbol(note)
+  own.down.set(note, presses.add(pressed))
+  router.press(AGENT_INPUT, note, gain)
+  return pressed
+}
+
+/** Ends one press of the note, which sounds on while another lasts; with no press named, ends them all. */
+function release(router: NoteRouter, note: number, pressed?: symbol): void {
+  const own = handsOn(router)
+  const presses = own.down.get(note)
+  if (!presses) return
+  if (pressed && (!presses.delete(pressed) || presses.size > 0)) return
+  own.down.delete(note)
+  router.release(AGENT_INPUT, note)
+}
+
+/** Lets go of everything the agent holds and forgets the rest of its phrase. */
+export function releaseAgentNotes(router: NoteRouter): number {
+  const own = handsOn(router)
+  for (const timer of own.timers) clearTimeout(timer)
+  own.timers.clear()
+  const held = own.down.size
+  for (const note of [...own.down.keys()]) release(router, note)
+  return held
+}
+
+function describePlayTools(host: AgentHost) {
+  const state = host.state()
+  return {
+    latch: state.latch,
+    heldNotes: state.latched,
+    scaleLock: {
+      on: state.scaleOn,
+      root: state.scale.root,
+      rootName: NOTE_NAMES[state.scale.root],
+      scale: state.scale.scale,
+    },
+  }
+}
+
+const SLOT = integer('A place in the loop: 0 is the first chord, 3 the fourth.', { minimum: 0, maximum: 3 })
+const DEGREE = integer('A chord of the key as a scale degree: 0 is the home chord, 6 the seventh.', {
+  minimum: 0,
+  maximum: 6,
+})
+
+function describeChords(host: AgentHost) {
+  const state = host.state()
+  const { chords, scale } = state
+  const names = chordNames(chords, scale)
+  return {
+    playing: state.chordsPlaying,
+    key: chordKeyName(scale),
+    feel: chords.feel,
+    rhythm: chords.rhythm,
+    length: chords.length,
+    octave: chords.octave,
+    chords: CHORD_SLOTS.map((slot) => ({
+      slot,
+      degree: chords.degrees[slot],
+      name: names[slot].detail,
+      colour: chords.colours[slot],
+    })),
+    /** The place that sounds now; null while the chords do not play. */
+    sounding: state.chordStep >= 0 ? state.chordStep : null,
+    hold: state.chordHold,
+    target: state.chordTarget,
+    drift: state.chordDrift,
+    colours: chordColours(chords.feel).map((colour) => ({ id: colour.value, label: colour.label })),
+  }
+}
+
+/** The seven chords a place could take, nearest relatives side by side, as the panel's grid lays them out. */
+function describePalette(host: AgentHost, slot: number) {
+  const state = host.state()
+  const after = state.chordHold === slot ? slot : undefined
+  return chordPalette(state.chords, state.scale, slot, after).map((choice) => ({
+    degree: choice.degree,
+    name: choice.label,
+    numeral: choice.numeral,
+    notes: choice.notes,
+    ...(choice.shared !== null ? { sharedNotes: choice.shared } : {}),
+    ...(choice.current ? { current: true } : {}),
+    ...(choice.used ? { usedElsewhere: true } : {}),
+  }))
+}
+
+export const playingTools: AgentTool[] = [
+  {
+    name: 'note_on',
+    title: 'Hold notes',
+    description:
+      'Presses notes on the instrument and holds them until note_off: what keys held down do. With the scale lock on a note outside the scale plays its neighbour; with the latch on, notes keep sounding after note_off until the latch is turned off. Good for a drone under the timeline.',
+    area: 'playing',
+    input: object(
+      {
+        notes: list('The notes to hold.', MIDI_NOTE, { minItems: 1, maxItems: 16 }),
+        gain: number('Velocity, 0 to 1 (default: the instrument\'s own key level).', { minimum: 0, maximum: 1 }),
+      },
+      ['notes'],
+    ),
+    needsAudio: true,
+    run: async (args: { notes: number[]; gain?: number }, host) => {
+      needEngine(host)
+      for (const note of args.notes) press(host.noteRouter, note, args.gain ?? null)
+      await host.settle()
+      return { holding: [...handsOn(host.noteRouter).down.keys()].sort((a, b) => a - b), ...describePlayTools(host) }
+    },
+  },
+  {
+    name: 'note_off',
+    title: 'Release notes',
+    description:
+      'Lets go of notes held with note_on, or with no notes of everything you hold, and stops a phrase play_notes is still playing. Notes the latch holds stay until set_play_tools turns the latch off.',
+    area: 'playing',
+    input: object({ notes: list('The notes to release (default: all of yours).', MIDI_NOTE, { maxItems: 128 }) }),
+    run: async (args: { notes?: number[] }, host) => {
+      const released = args.notes
+        ? new Set(args.notes.filter((note) => handsOn(host.noteRouter).down.has(note))).size
+        : releaseAgentNotes(host.noteRouter)
+      if (args.notes) for (const note of args.notes) release(host.noteRouter, note)
+      await host.settle()
+      return { released, holding: [...handsOn(host.noteRouter).down.keys()].sort((a, b) => a - b), ...describePlayTools(host) }
+    },
+  },
+  {
+    name: 'play_notes',
+    title: 'Play a phrase',
+    description: `Plays a phrase on the instrument in real time: each note starts atSec seconds from now and is held for durSec. Returns at once, while the phrase plays; note_off stops it. Up to ${PHRASE_MAX_SEC} seconds. It is a live performance: heard now, in an export only if still held, and not on the timeline. To keep a phrase, make it a sound with create_sound and paint it.`,
+    area: 'playing',
+    input: object(
+      {
+        notes: list(
+          'The phrase.',
+          object(
+            {
+              note: MIDI_NOTE,
+              atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
+              durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
+              gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
+            },
+            ['note', 'durSec'],
+          ),
+          { minItems: 1, maxItems: 256 },
+        ),
+      },
+      ['notes'],
+    ),
+    needsAudio: true,
+    run: (args: { notes: { note: number; atSec?: number; durSec: number; gain?: number }[] }, host) => {
+      needEngine(host)
+      const router = host.noteRouter
+      const own = handsOn(router)
+      let lengthSec = 0
+      for (const { note, atSec = 0, durSec, gain } of args.notes) {
+        const endSec = Math.min(PHRASE_MAX_SEC, atSec + durSec)
+        lengthSec = Math.max(lengthSec, endSec)
+        const at = (seconds: number, act: () => void) => {
+          const timer = setTimeout(() => {
+            own.timers.delete(timer)
+            act()
+          }, seconds * 1000)
+          own.timers.add(timer)
+        }
+        let pressed: symbol | undefined
+        const start = () => {
+          pressed = press(router, note, gain ?? null)
+        }
+        if (atSec === 0) start()
+        else at(atSec, start)
+        at(endSec, () => {
+          if (pressed) release(router, note, pressed)
+        })
+      }
+      return { playing: args.notes.length, lengthSec }
+    },
+  },
+  {
+    name: 'set_play_tools',
+    title: 'Latch and scale lock',
+    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, it is saved with the arrangement, and changing it is an undo step.`,
+    area: 'playing',
+    input: object({
+      latch: boolean('Hold notes after release.'),
+      scaleLock: boolean('Snap played notes to the scale.'),
+      root: integer('The key: 0 (C) to 11 (B).', { minimum: 0, maximum: 11 }),
+      scale: choice('The scale.', SCALES.map((scale) => scale.id)),
+    }),
+    run: async (args: { latch?: boolean; scaleLock?: boolean; root?: number; scale?: ScaleId }, host) => {
+      if (Object.keys(args).length === 0) fail('Give latch, scaleLock, root or scale.')
+      const state = host.state()
+      if (args.root !== undefined || args.scale !== undefined) {
+        host.setScale({ root: args.root ?? state.scale.root, scale: args.scale ?? state.scale.scale })
+      }
+      if (args.scaleLock !== undefined) host.setScaleOn(args.scaleLock)
+      if (args.latch !== undefined) host.setLatch(args.latch)
+      await host.settle()
+      return describePlayTools(host)
+    },
+  },
+  {
+    name: 'get_chords',
+    title: 'Read the chords',
+    description:
+      'The Chords panel as it stands: the four chords of the loop with their names and notes, the feel, rhythm, length and octave, which chord sounds, whether the loop is held on one chord or drifting, and the place edits go to (target). With slot, also the seven chords of the key that place could take, in the order of the panel\'s grid: a ring of thirds, so neighbours share two notes and a step sideways is the gentlest change; sharedNotes counts the notes a choice shares with the chord heard before it.',
+    area: 'playing',
+    input: object({ slot: { ...SLOT, description: 'Also list what this place could take.' } }),
+    readOnly: true,
+    run: (args: { slot?: number }, host) => ({
+      ...describeChords(host),
+      ...(args.slot !== undefined ? { choices: describePalette(host, args.slot) } : {}),
+    }),
+  },
+  {
+    name: 'set_chords',
+    title: 'Set up the chords',
+    description: `The Chords panel: a loop of four chords that plays the instrument in the scale bar's key, in time with the timeline. It is saved with the arrangement and each change is an undo step. feel: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label}`).join(', ')} (choosing one brings its own rhythm, and colours the feel lacks move to its first). rhythm: ${CHORD_RHYTHMS.map((rhythm) => `${rhythm.value} ${rhythm.label}`).join(', ')}. length: ${CHORD_LENGTHS.map((length) => `${length.value} = ${length.seconds} s per chord`).join(', ')}. octave: ${CHORD_OCTAVES.join(', ')}. degrees: the four chords as scale degrees 0 to 6 (0 is the home chord). colour puts one colour on all four chords, colours one on each; the result lists the colours the feel offers. playing starts or stops the loop. hold keeps the loop on the chord in that place (null lets it run again). drift lets one chord move on by itself each time the loop comes round.`,
+    area: 'playing',
+    input: object({
+      feel: integer('A feel id.', { minimum: 0 }),
+      colour: integer('A colour id of the feel, for all four chords.', { minimum: 0 }),
+      colours: list('A colour id of the feel for each of the four chords.', integer('A colour id.', { minimum: 0 }), {
+        minItems: 4,
+        maxItems: 4,
+      }),
+      rhythm: integer('A rhythm id.', { minimum: 0 }),
+      length: integer('A length id.', { minimum: 0 }),
+      octave: integer('The octave the chords sit in.'),
+      degrees: list('Four scale degrees, 0 to 6.', DEGREE, { minItems: 4, maxItems: 4 }),
+      playing: boolean('Play the chords (needs audio running), or stop them.'),
+      hold: {
+        type: ['integer', 'null'],
+        minimum: 0,
+        maximum: 3,
+        description: 'Keep the loop on the chord in this place, 0 to 3; null lets it run again.',
+      },
+      drift: boolean('One chord moves on by itself each time the loop comes round.'),
+    }),
+    run: async (
+      args: {
+        feel?: number
+        colour?: number
+        colours?: number[]
+        rhythm?: number
+        length?: number
+        octave?: number
+        degrees?: number[]
+        playing?: boolean
+        hold?: number | null
+        drift?: boolean
+      },
+      host,
+    ) => {
+      if (Object.keys(args).length === 0) fail('Give something to change.')
+      if (args.colour !== undefined && args.colours !== undefined) fail('Give colour or colours, not both.')
+      const current = host.state().chords
+      if (args.feel !== undefined && !CHORD_FEELS.some((feel) => feel.id === args.feel)) {
+        fail(`There is no feel ${args.feel}. The feels are ${CHORD_FEELS.map((feel) => `${feel.id} (${feel.label})`).join(', ')}.`)
+      }
+      // One step at a time, each named as the panel names it, so undo walks back the same way.
+      const steps: [ChordSetup, string][] = []
+      let next = current
+      const step = (changed: ChordSetup, label: string) => {
+        if (changed === next) return
+        next = changed
+        steps.push([changed, label])
+      }
+      if (args.feel !== undefined && args.feel !== next.feel) step(withFeel(next, args.feel), 'Chord feel')
+      const offered = chordColours(next.feel)
+      const wanted = args.colours ?? (args.colour !== undefined ? CHORD_SLOTS.map(() => args.colour as number) : null)
+      if (wanted) {
+        const missing = wanted.find((colour) => !offered.some((entry) => entry.value === colour))
+        if (missing !== undefined) {
+          fail(`That feel has no colour ${missing}. It has ${offered.map((colour) => `${colour.value} (${colour.label})`).join(', ')}.`)
+        }
+        if (wanted.some((colour, slot) => colour !== next.colours[slot])) {
+          step(
+            wanted.reduce((setup, colour, slot) => withColour(setup, slot, colour), next),
+            'Chord colour',
+          )
+        }
+      }
+      if (args.rhythm !== undefined && !CHORD_RHYTHMS.some((rhythm) => rhythm.value === args.rhythm)) {
+        fail(`There is no rhythm ${args.rhythm}.`)
+      }
+      if (args.length !== undefined && !CHORD_LENGTHS.some((length) => length.value === args.length)) {
+        fail(`There is no length ${args.length}.`)
+      }
+      if (args.octave !== undefined && !CHORD_OCTAVES.some((octave) => octave === args.octave)) {
+        fail(`The chords sit in octave ${CHORD_OCTAVES.join(', ')}; ${args.octave} is not one of them.`)
+      }
+      const settings = {
+        ...(args.rhythm !== undefined && args.rhythm !== next.rhythm ? { rhythm: args.rhythm } : {}),
+        ...(args.length !== undefined && args.length !== next.length ? { length: args.length } : {}),
+        ...(args.octave !== undefined && args.octave !== next.octave ? { octave: args.octave } : {}),
+      }
+      if (Object.keys(settings).length > 0) step({ ...next, ...settings }, 'Chord settings')
+      if (args.degrees && args.degrees.some((degree, slot) => degree !== next.degrees[slot])) {
+        step(
+          args.degrees.reduce((setup, degree, slot) => withChord(setup, slot, degree), next),
+          'Swap chord',
+        )
+      }
+      // Asked before anything is changed: a call that cannot play the chords does not set them up either.
+      if (args.playing) needEngine(host)
+
+      for (const [setup, label] of steps) host.setChords(setup, label)
+      if (args.drift !== undefined) host.setChordDrift(args.drift)
+      if (args.playing !== undefined) host.setChordsPlaying(args.playing)
+      if (args.hold !== undefined) {
+        await host.settle()
+        const state = host.state()
+        if (args.hold === null) {
+          if (state.chordHold !== null) host.setChordHold(false)
+        } else if (state.chordHold !== null) {
+          // While the loop stays on a chord the four places are pads: a pick moves it there.
+          if (state.chordHold !== args.hold) host.pickChord(args.hold)
+        } else {
+          // Hold takes the place edits go to, so that place is picked first.
+          if (state.chordTarget !== args.hold) {
+            host.pickChord(args.hold)
+            await host.settle()
+          }
+          host.setChordHold(true)
+        }
+      }
+      await host.settle()
+      return describeChords(host)
+    },
+  },
+  {
+    name: 'swap_chord',
+    title: 'Swap one chord',
+    description:
+      'Puts another chord of the key in one place of the loop while the other three stay: a click on the panel\'s grid, the [ and ] keys, or Shift+1 to Shift+7. Give degree (0 to 6) to name the chord, or step (-1 or 1) to move it one place round the ring to its nearest relative. Without slot it changes the target: the chord the loop is held on, else the one that sounds. get_chords with slot lists the choices and how many notes each shares with the chord before it. One undo step.',
+    area: 'playing',
+    input: object({
+      slot: SLOT,
+      degree: DEGREE,
+      step: choice('Move one step round the ring instead: -1 or 1.', [-1, 1]),
+    }),
+    run: async (args: { slot?: number; degree?: number; step?: -1 | 1 }, host) => {
+      if ((args.degree === undefined) === (args.step === undefined)) fail('Give degree or step, one of them.')
+      const state = host.state()
+      const slot = args.slot ?? state.chordTarget
+      const next =
+        args.degree !== undefined
+          ? withChord(state.chords, slot, args.degree)
+          : nudgeChord(state.chords, slot, args.step as number)
+      if (next !== state.chords) host.setChords(next, 'Swap chord')
+      await host.settle()
+      return { slot, ...describeChords(host) }
+    },
+  },
+  {
+    name: 'generate_chords',
+    title: 'Generate new chords',
+    description:
+      'Rolls four new chords in the current feel and key (the panel\'s New button), or with replace only the chord in that place, 0 to 3 (the Another button). Returns their names. One undo step.',
+    area: 'playing',
+    input: object({ replace: { ...SLOT, description: 'Replace only the chord in this place.' } }),
+    run: async (args: { replace?: number }, host) => {
+      const state = host.state()
+      const replace = args.replace ?? null
+      host.setChords(
+        { ...state.chords, degrees: generateChords(state.chords, state.scale, replace) },
+        replace === null ? 'New chords' : 'Another chord',
+      )
+      await host.settle()
+      return describeChords(host)
+    },
+  },
+]

@@ -1,0 +1,188 @@
+// What several tool groups need: finding the sound, patch or channel a call
+// names, and saying no in words the caller can act on.
+
+import type { DeviceDescriptor, JsonSchema } from '@kieranklaassen/live-mix'
+import {
+  FACTORY_CHAIN_CATEGORIES,
+  FACTORY_PRESET_CATEGORIES,
+  STOCK_WASM_DEVICES,
+} from '@kieranklaassen/live-mix/dsp'
+import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
+
+import {
+  CHAINS,
+  PRESETS,
+  SINE_DESCRIPTOR,
+  describeFactoryDevice,
+  type ChainPatch,
+  type PresetPatch,
+} from '@/audio/factory'
+import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
+import { isMadeSampleId } from '@/audio/made-sounds'
+import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
+
+import type { AgentHost, SoundEntry } from '../host'
+import { boolean, choice, fail, integer, object, string } from '../tool'
+
+export const AUDIO_OFF =
+  'The audio engine is not there yet: it starts by itself when the page opens. Call start_audio to wait for it, or to try again if it failed.'
+
+export const AUDIO_HELD =
+  'The browser is holding sound back until the person clicks or presses a key anywhere in Ambient Live. Everything works meanwhile, but nothing is heard: ask them to click once.'
+
+export function needEngine(host: AgentHost): LiveEngine {
+  return host.engine() ?? fail(AUDIO_OFF)
+}
+
+// Sounds --------------------------------------------------------------------------
+
+export const SOUND_ID = integer(
+  'A sound id from list_sounds (factory sounds are 1000000000 and up, made sounds 2000000000 and up, library samples small positive numbers, local files negative).',
+)
+
+/** A sound the browser lists, or one the arrangement still names though its audio is gone. */
+export function findSound(host: AgentHost, soundId: number): SoundEntry {
+  const listed = host.state().sounds.find((sound) => sound.id === soundId)
+  if (listed) return listed
+  const known = host.arrangement.snapshot.sounds.find((sound) => sound.sampleId === soundId)
+  if (known) {
+    const source = isMadeSampleId(soundId) ? 'made' : known.local ? 'local' : 'library'
+    return { id: soundId, name: known.name, url: known.url, source }
+  }
+  return fail(`There is no sound ${soundId}. Call list_sounds for the ids there are.`)
+}
+
+/** The sound as the device strip's Sound channel names it. */
+export function activeSoundOf(host: AgentHost, sound: SoundEntry): ActiveSound {
+  return {
+    sampleId: sound.id,
+    name: sound.name,
+    colour: host.state().brushColours.get(sound.id) ?? null,
+  }
+}
+
+// Devices -------------------------------------------------------------------------
+
+/** Every device the app ships: the library's, then the app's own sine. What a made sound's recipe can name. */
+export const DEVICES: readonly DeviceDescriptor[] = [SINE_DESCRIPTOR, ...STOCK_WASM_DEVICES]
+
+/**
+ * Every device a channel can take. Once audio runs that is the engine's own
+ * list, which in the desktop app also holds the VST3 and Audio Unit plug-ins
+ * its host found.
+ */
+export function listDevices(host: AgentHost): readonly DeviceDescriptor[] {
+  const engine = host.engine()
+  return engine ? [SINE_DESCRIPTOR, ...engine.engine.devices.list()] : DEVICES
+}
+
+/** True for a VST3 or Audio Unit plug-in the desktop app's host found. */
+export function isPlugin(descriptor: DeviceDescriptor): boolean {
+  return isNativeDeviceId(descriptor.id)
+}
+
+/** True for a device that only runs on a channel: nothing an offline render of a made sound can use. */
+export function isChannelOnly(descriptor: DeviceDescriptor): boolean {
+  return describeFactoryDevice(descriptor.id) === undefined
+}
+
+/** How a channel's devices are looked up: the shipped ones, then whatever else the engine has. */
+export function describeDevice(host: AgentHost): (deviceId: string) => DeviceDescriptor | undefined {
+  return (deviceId) => describeFactoryDevice(deviceId) ?? host.engine()?.engine.devices.get(deviceId)
+}
+
+export function findDeviceDescriptor(host: AgentHost, deviceId: string): DeviceDescriptor {
+  return (
+    describeDevice(host)(deviceId) ??
+    fail(`There is no device "${deviceId}". Call list_devices for the ids there are.`)
+  )
+}
+
+export const PATCH_DEVICE: JsonSchema = object(
+  {
+    deviceId: string('A device id from list_devices, e.g. "tape-echo".'),
+    preset: string("One of the device's own presets by name (see get_device); params overlay it."),
+    params: {
+      type: 'object',
+      description:
+        "Parameter values by name, in the parameter's own units and range (see get_device). Anything left out follows the preset, else the default.",
+      additionalProperties: { type: 'number' },
+    },
+    bypass: boolean('Loaded switched off.'),
+  },
+  ['deviceId'],
+)
+
+// Channels ------------------------------------------------------------------------
+
+export const CHANNEL = choice(
+  'Which channel: "instrument" (what the keys, MIDI and chords play), "sound" (every stroke of one sound; needs soundId), "input" (the live input) or "master" (everything).',
+  DEVICE_CHANNELS.map((channel) => channel.id),
+)
+
+export const CHANNEL_ARGUMENTS = {
+  channel: CHANNEL,
+  soundId: integer('For the "sound" channel: the sound whose strokes the effects are on.'),
+}
+
+export interface ChannelTarget {
+  channel: EffectChannel
+  sound: SoundEntry | null
+  target: EffectHost
+}
+
+/**
+ * Where a channel's effects are. A sound that has no track yet (nothing
+ * painted with it so far) is given one first, as the device strip does when
+ * its Sound channel shows a brush.
+ */
+export async function resolveChannel(
+  host: AgentHost,
+  args: { channel: EffectChannel; soundId?: number },
+): Promise<ChannelTarget> {
+  const engine = needEngine(host)
+  // An undo, a redo or the person's own edit may still be on its way into the
+  // graph, and an effect is found by its place there.
+  await engine.whenRendered()
+  if (args.channel !== 'sound') {
+    return { channel: args.channel, sound: null, target: engine.effectHost(args.channel)! }
+  }
+  if (args.soundId == null) fail('The "sound" channel needs a soundId: which sound\'s strokes?')
+  const sound = findSound(host, args.soundId)
+  if (!engine.brushTrack(sound.id)) {
+    host.ensureSound(sound.id, sound.name, sound.url)
+    await engine.whenRendered()
+  }
+  const target =
+    engine.effectHost('sound', sound.id) ??
+    fail(`"${sound.name}" has no track yet. Add a stroke of it first.`)
+  return { channel: 'sound', sound, target }
+}
+
+// Patches -------------------------------------------------------------------------
+
+export type PatchType = 'preset' | 'chain'
+
+export type PatchEntry =
+  | { patch: PresetPatch; type: 'preset'; made: boolean }
+  | { patch: ChainPatch; type: 'chain'; made: boolean }
+
+export function allPatches(host: AgentHost): PatchEntry[] {
+  const { presets, chains } = host.made.snapshot
+  return [
+    ...presets.map((patch): PatchEntry => ({ patch, type: 'preset', made: true })),
+    ...PRESETS.map((patch): PatchEntry => ({ patch, type: 'preset', made: false })),
+    ...chains.map((patch): PatchEntry => ({ patch, type: 'chain', made: true })),
+    ...CHAINS.map((patch): PatchEntry => ({ patch, type: 'chain', made: false })),
+  ]
+}
+
+export function findPatch(host: AgentHost, patchId: string): PatchEntry {
+  return (
+    allPatches(host).find((entry) => entry.patch.id === patchId) ??
+    fail(`There is no preset or chain "${patchId}". Call list_patches for the ids there are.`)
+  )
+}
+
+export const PRESET_CATEGORY_IDS = FACTORY_PRESET_CATEGORIES.map((category) => category.id)
+export const CHAIN_CATEGORY_IDS = FACTORY_CHAIN_CATEGORIES.map((category) => category.id)

@@ -1,0 +1,408 @@
+// Making sounds: an instrument playing notes through effects, or an existing
+// sound run through effects, rendered in the page and kept as a recipe. What
+// is made shows in the browser's Made tab, where the person plays, paints
+// with and deletes it like any other sound.
+
+import { analyzeSound, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
+import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
+
+import { planarFromSample } from '@/audio/factory'
+import {
+  MADE_DEFAULT_PEAK_DB,
+  checkPatch,
+  measureLevel,
+  playsSample,
+  renderMadeSound,
+} from '@/audio/made-render'
+import {
+  MADE_SOUND_MAX_NOTES,
+  MADE_SOUND_MAX_SEC,
+  madeSoundUrl,
+  type MadeSound,
+} from '@/audio/made-sounds'
+
+import type { AgentHost } from '../host'
+import {
+  boolean,
+  choice,
+  fail,
+  list,
+  number,
+  object,
+  round,
+  string,
+  type AgentTool,
+} from '../tool'
+import { describeSound } from './sounds'
+import {
+  AUDIO_OFF,
+  PATCH_DEVICE,
+  SOUND_ID,
+  findDeviceDescriptor,
+  findPatch,
+  findSound,
+  isChannelOnly,
+  isPlugin,
+  listDevices,
+} from './shared'
+
+/** A render quieter than this is treated as silence: nothing is kept. */
+const SILENCE_DB = -70
+
+const NOTE = object(
+  {
+    note: number('MIDI note number: 60 is middle C, 48 the C below. Fractions detune.', {
+      minimum: 0,
+      maximum: 127,
+    }),
+    atSec: number('When the note starts, in seconds from the start of the render.', { minimum: 0 }),
+    durSec: number('How long it is held; its release rings on after.', { exclusiveMinimum: 0 }),
+    gain: number('Velocity, 0 to 1 (default 0.8).', { minimum: 0, maximum: 1 }),
+  },
+  ['note', 'atSec', 'durSec'],
+)
+
+const RECIPE = {
+  description: string('One sentence: what it sounds like and what it is for.', { maxLength: 240 }),
+  presetId: string(
+    'Play the notes on this instrument preset (from list_patches), with its effects. Instead of instrument.',
+  ),
+  instrument: {
+    ...PATCH_DEVICE,
+    description:
+      'The instrument that plays the notes. Leave out both this and presetId to make an effect-processed version of sourceSoundId instead.',
+  },
+  effects: list(
+    'Effects in signal order: after the instrument (after the preset\'s own, with presetId), or the whole chain when processing sourceSoundId.',
+    PATCH_DEVICE,
+    { maxItems: 12 },
+  ),
+  notes: list('What the instrument plays.', NOTE, { maxItems: MADE_SOUND_MAX_NOTES }),
+  sourceSoundId: {
+    ...SOUND_ID,
+    description:
+      'The existing sound an effect chain processes, or the one a sample instrument (granular, sampler: see list_devices) plays. Needs audio running.',
+  },
+  durationSec: number('Length of the sound in seconds, tail included.', {
+    minimum: 0.25,
+    maximum: MADE_SOUND_MAX_SEC,
+  }),
+  loop: boolean(
+    'Make it repeat without a seam (for pads, drones, textures): a stroke longer than the sound then loops cleanly.',
+  ),
+  loopCrossfadeSec: number('With loop: seconds of crossfade over the seam (default a quarter of the length, at most 2).', {
+    minimum: 0.05,
+    maximum: 10,
+  }),
+  skipSec: number('Seconds rendered and dropped before the sound starts, so it begins with the attack over and the reverb full.', {
+    minimum: 0,
+    maximum: 30,
+  }),
+  fadeOutSec: number('Fade at the end of a sound that does not loop (default 0.05).', { minimum: 0, maximum: 30 }),
+  peakDb: number('Peak level the render is brought to, in dBFS (default -6).', { minimum: -30, maximum: 0 }),
+}
+
+interface RecipeArguments {
+  name?: string
+  description?: string
+  presetId?: string
+  instrument?: PatchDevice
+  effects?: readonly PatchDevice[]
+  notes?: readonly PhraseNote[]
+  sourceSoundId?: number
+  durationSec?: number
+  loop?: boolean
+  loopCrossfadeSec?: number
+  skipSec?: number
+  fadeOutSec?: number
+  peakDb?: number
+}
+
+/** The patch a call describes: a preset with more effects after it, an instrument with effects, or effects alone. */
+function patchFrom(host: AgentHost, args: RecipeArguments, name: string): Patch {
+  if (args.presetId !== undefined && args.instrument !== undefined) {
+    fail('Give presetId or instrument, not both.')
+  }
+  const shell = { id: 'sound', name, category: 'made', description: '' }
+  if (args.presetId !== undefined) {
+    const { patch, type } = findPatch(host, args.presetId)
+    if (type !== 'preset') fail(`"${args.presetId}" is an effect chain. Put its effects in "effects", or name an instrument preset.`)
+    return { ...shell, instrument: patch.instrument, effects: [...patch.effects, ...(args.effects ?? [])] }
+  }
+  return {
+    ...shell,
+    ...(args.instrument ? { instrument: args.instrument } : {}),
+    effects: args.effects ?? [],
+  }
+}
+
+/** Checks a recipe the way a person would before pressing render: complete, and made of devices that exist. */
+function checkRecipe(recipe: MadeSound): void {
+  const problems = checkPatch(recipe.patch)
+  if (problems.length > 0) {
+    fail(`The patch will not load: ${problems.map((problem) => `${problem.path} ${problem.message}`).join('; ')}. See get_device for a device's parameters and presets.`)
+  }
+  if (recipe.patch.instrument) {
+    if (recipe.notes.length === 0) fail('An instrument needs notes to play: give "notes".')
+    const late = recipe.notes.find((note) => note.atSec >= recipe.skipSec + recipe.durationSec)
+    if (late) {
+      fail(`A note starts at ${late.atSec} s, after the sound has ended (${recipe.skipSec + recipe.durationSec} s with skipSec). Move it earlier or make the sound longer.`)
+    }
+    if (playsSample(recipe.patch) && recipe.source === null) {
+      fail(`"${recipe.patch.instrument.deviceId}" plays a sample: give sourceSoundId, the sound it plays.`)
+    }
+  } else {
+    if (recipe.patch.effects.length === 0) {
+      fail('Nothing to render: give an instrument (or presetId) with notes, or effects with a sourceSoundId to process.')
+    }
+    if (recipe.source === null) fail('Effects alone need a sound to process: give sourceSoundId.')
+  }
+  if (recipe.loopCrossfadeSec >= recipe.durationSec) {
+    fail('loopCrossfadeSec has to be shorter than the sound.')
+  }
+}
+
+/** The audio a recipe's source is: decoded by the engine, at its rate. */
+async function sourceAudio(host: AgentHost, recipe: MadeSound): Promise<PlanarAudio | undefined> {
+  if (recipe.source === null) return undefined
+  if (recipe.source === recipe.sampleId) fail('A sound cannot be its own source.')
+  const source = findSound(host, recipe.source)
+  // A made source has a source of its own, and so on down: none of them may be
+  // this sound, or loading either one would wait on the other for ever.
+  const seen = new Set<number>()
+  let above = host.made.sound(recipe.source)
+  while (above && above.source !== null && !seen.has(above.sampleId)) {
+    if (above.source === recipe.sampleId) {
+      fail(`"${source.name}" is made from "${recipe.name}", so it cannot be its source.`)
+    }
+    seen.add(above.sampleId)
+    above = host.made.sound(above.source)
+  }
+  if (!host.engine()) fail(`Using "${source.name}" as a source needs it decoded. ${AUDIO_OFF}`)
+  const loaded =
+    (await host.loadSample(source.id, source.url)) ??
+    fail(`The source "${source.name}" could not be loaded.`)
+  return planarFromSample(loaded.buffer)
+}
+
+/** Renders a recipe, measures it, and keeps it (and its audio, once there is an engine). */
+async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacing: boolean) {
+  checkRecipe(recipe)
+  const source = await sourceAudio(host, recipe)
+  let audio: PlanarAudio
+  try {
+    audio = await renderMadeSound(recipe, { ...host.renderContext(), source })
+  } catch (error) {
+    fail(`The render failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  const level = measureLevel(audio)
+  if (level.peakDb < SILENCE_DB) {
+    fail(
+      'The render is silent, so nothing was kept. Usual causes: notes outside the range the instrument sounds in, a gain of 0, an effect with mix at 1 and nothing coming out of it, or skipSec past the end of the notes.',
+    )
+  }
+  const analysis = analyzeSound(audio.channels, audio.sampleRate)
+  const kept: MadeSound = { ...recipe, kind: analysis.kind }
+  host.made.saveSound(kept)
+  if (host.engine()) await host.adoptSample(kept.sampleId, audio, replacing)
+  await host.settle()
+  return {
+    ...describeSound(host, findSound(host, kept.sampleId)),
+    analysis: {
+      kind: analysis.kind,
+      hits: analysis.onsetsSec.length,
+      bpm: analysis.tempo ? round(analysis.tempo.bpm, 1) : null,
+      loopsCleanly: analysis.loop,
+    },
+    level: { peakDb: round(level.peakDb, 1), averageDb: round(level.rmsDb, 1) },
+    loops: kept.loopCrossfadeSec > 0,
+  }
+}
+
+function loopCrossfade(args: RecipeArguments, durationSec: number, current: number): number {
+  if (args.loop === false) return 0
+  if (args.loopCrossfadeSec !== undefined) return args.loopCrossfadeSec
+  if (args.loop === true) return current > 0 ? current : Math.min(2, durationSec / 4)
+  return current
+}
+
+export const makingTools: AgentTool[] = [
+  {
+    name: 'list_devices',
+    title: 'List instruments and effects',
+    description:
+      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. Once audio runs the list also has devices that go on channels only (marked channelsOnly): a few plain filters, EQs and dynamics, and in the desktop app the VST3 and Audio Unit plug-ins found on the machine (marked plugin too). A made sound is rendered offline, from the devices without that mark.',
+    area: 'making',
+    input: object({
+      category: choice(
+        'Only this kind of device.',
+        DEVICE_CATEGORIES.map((category) => category.id),
+      ),
+      query: string('Only devices whose name or description has every one of these words.'),
+    }),
+    readOnly: true,
+    run: (args: { category?: string; query?: string }, host) => {
+      const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+      const devices = listDevices(host)
+        .filter((device) => !args.category || device.category === args.category)
+        .filter((device) => {
+          const text = `${device.id} ${device.name} ${device.description ?? ''}`.toLowerCase()
+          return words.every((word) => text.includes(word))
+        })
+        .map((device) => ({
+          deviceId: device.id,
+          name: device.name,
+          category: device.category,
+          description: device.description ?? '',
+          parameters: Object.keys(device.params).length,
+          presets: Object.keys(device.presets ?? {}),
+          ...(playsSample({ instrument: { deviceId: device.id } }) ? { playsSample: true } : {}),
+          // A made sound is rendered from the devices the app can run offline; the rest go on channels only.
+          ...(isChannelOnly(device) ? { channelsOnly: true } : {}),
+          ...(isChannelOnly(device) ? { channelsOnly: true } : {}),
+        ...(isPlugin(device) ? { plugin: true } : {}),
+          ...(device.unavailable ? { unavailable: true } : {}),
+        }))
+      return { total: devices.length, devices }
+    },
+  },
+  {
+    name: 'get_device',
+    title: 'Read a device',
+    description:
+      'One instrument or effect in full: every parameter with its range, default, unit and (for a choice) its labels, and every preset with the values it sets. Read it before writing params for a device you have not used.',
+    area: 'making',
+    input: object({ deviceId: string('A device id from list_devices.') }, ['deviceId']),
+    readOnly: true,
+    run: (args: { deviceId: string }, host) => {
+      const device = findDeviceDescriptor(host, args.deviceId)
+      return {
+        deviceId: device.id,
+        name: device.name,
+        category: device.category,
+        description: device.description ?? '',
+        parameters: Object.entries(device.params).map(([name, spec]) => ({
+          name,
+          min: spec.min,
+          max: spec.max,
+          default: spec.default,
+          ...(spec.unit ? { unit: spec.unit } : {}),
+          ...(spec.taper === 'log' ? { taper: 'log' } : {}),
+          ...(spec.choices ? { choices: spec.choices } : {}),
+        })),
+        presets: device.presets ?? {},
+        ...(isPlugin(device) ? { plugin: true } : {}),
+      }
+    },
+  },
+  {
+    name: 'create_sound',
+    title: 'Make a sound',
+    description:
+      'Makes a new sound to paint with, rendered here from the app\'s own instruments and effects, and puts it in the browser\'s Made tab. Two ways: (1) an instrument (or presetId) playing "notes" through "effects": a pad, a drone, a bell line, a texture; (2) "effects" alone over "sourceSoundId": a processed version of an existing sound (frozen, shimmered, reversed-sounding, degraded). A sample instrument such as the granular synth plays sourceSoundId. For anything sustained set loop so strokes of any length repeat cleanly, and skipSec of a few seconds so it starts with the reverb already full. The result says what was rendered: detected kind, hits, level, length. A silent render is refused. Paint it with add_strokes; nothing is on the timeline until you do.',
+    area: 'making',
+    input: object(
+      {
+        name: string('What the browser calls it.', { minLength: 1, maxLength: 60 }),
+        ...RECIPE,
+        audition: boolean('Play it once when it is ready (needs audio running).'),
+        brush: boolean('Make it the brush, so the person can paint with it straight away.'),
+      },
+      ['name', 'durationSec'],
+    ),
+    run: async (args: RecipeArguments & { name: string; durationSec: number; audition?: boolean; brush?: boolean }, host) => {
+      const sampleId = host.made.nextSampleId()
+      const recipe: MadeSound = {
+        sampleId,
+        name: args.name,
+        kind: 'texture',
+        description: args.description ?? '',
+        patch: patchFrom(host, args, args.name),
+        notes: args.notes ?? [],
+        source: args.sourceSoundId ?? null,
+        durationSec: args.durationSec,
+        skipSec: args.skipSec ?? 0,
+        loopCrossfadeSec: loopCrossfade(args, args.durationSec, 0),
+        fadeOutSec: args.fadeOutSec ?? 0.05,
+        peakDb: args.peakDb ?? MADE_DEFAULT_PEAK_DB,
+      }
+      const made = await renderAndKeep(host, recipe, false)
+      const entry = findSound(host, sampleId)
+      host.showBrowser({ mode: 'samples', tab: 'made' })
+      if (args.brush) host.pickBrush(entry)
+      if (args.audition && host.engine()) await host.playSample(entry)
+      await host.settle()
+      return { ...made, url: madeSoundUrl(sampleId), where: 'Browser, Samples, Made tab' }
+    },
+  },
+  {
+    name: 'update_sound',
+    title: 'Change a made sound',
+    description:
+      'Changes a made sound\'s recipe and renders it again: give only what should change (see its recipe with get_sound). Every stroke of the sound plays the new version. Giving instrument or effects replaces that part of the patch; presetId replaces both (the preset\'s effects, then any given); "notes" replaces all notes.',
+    area: 'making',
+    input: object(
+      {
+        soundId: SOUND_ID,
+        name: string('A new name.', { minLength: 1, maxLength: 60 }),
+        ...RECIPE,
+      },
+      ['soundId'],
+    ),
+    run: async (args: RecipeArguments & { soundId: number }, host) => {
+      const current =
+        host.made.sound(args.soundId) ??
+        fail(`Sound ${args.soundId} is not a made sound, so it has no recipe to change. Make a new one from it with create_sound and sourceSoundId.`)
+      const name = args.name ?? current.name
+      const repatched =
+        args.presetId !== undefined || args.instrument !== undefined || args.effects !== undefined
+      // Effects alone keep the instrument that is there.
+      const patch = !repatched
+        ? { ...current.patch, name }
+        : args.presetId === undefined && args.instrument === undefined
+          ? { ...current.patch, name, effects: args.effects ?? [] }
+          : patchFrom(host, args.presetId !== undefined ? args : { ...args, effects: args.effects ?? current.patch.effects }, name)
+      const durationSec = args.durationSec ?? current.durationSec
+      const recipe: MadeSound = {
+        ...current,
+        name,
+        description: args.description ?? current.description,
+        patch,
+        notes: args.notes ?? current.notes,
+        source: args.sourceSoundId ?? current.source,
+        durationSec,
+        skipSec: args.skipSec ?? current.skipSec,
+        loopCrossfadeSec: loopCrossfade(args, durationSec, current.loopCrossfadeSec),
+        fadeOutSec: args.fadeOutSec ?? current.fadeOutSec,
+        peakDb: args.peakDb ?? current.peakDb,
+      }
+      return renderAndKeep(host, recipe, true)
+    },
+  },
+  {
+    name: 'delete_sound',
+    title: 'Delete a made sound',
+    description:
+      'Removes a made sound from the Made tab: the × on its row. It is refused while the sound has strokes on the timeline (remove them first, or they would fall silent). A deleted recipe is gone, so ask the person before deleting a sound you did not make in this conversation.',
+    area: 'making',
+    input: object({ soundId: SOUND_ID }, ['soundId']),
+    consequential: true,
+    run: async (args: { soundId: number }, host) => {
+      const sound =
+        host.made.sound(args.soundId) ??
+        fail(`Sound ${args.soundId} is not a made sound. A library upload is removed with delete_library_sound.`)
+      const used = host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === sound.sampleId)
+      if (used && used.strokes > 0) {
+        fail(`"${sound.name}" has ${used.strokes} ${used.strokes === 1 ? 'stroke' : 'strokes'} on the timeline. Remove ${used.strokes === 1 ? 'it' : 'them'} first (remove_strokes), or ${used.strokes === 1 ? 'it' : 'they'} would fall silent.`)
+      }
+      const dependents = host.made.snapshot.sounds.filter((entry) => entry.source === sound.sampleId)
+      if (dependents.length > 0) {
+        fail(`"${sound.name}" is the source of ${dependents.map((entry) => `"${entry.name}"`).join(', ')}. Delete those first.`)
+      }
+      host.removeMadeSound(sound.sampleId)
+      await host.settle()
+      return { deleted: sound.name }
+    },
+  },
+]

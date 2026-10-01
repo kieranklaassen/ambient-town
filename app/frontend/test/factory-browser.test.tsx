@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Patch, PlanarAudio } from '@kieranklaassen/live-mix'
 import { FACTORY_CHAIN_CATEGORIES, FACTORY_PRESET_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 
-import { CHAINS, PRESETS, SINE_PRESETS, instrumentName } from '@/audio/factory'
+import { CHAINS, PRESETS, SINE_PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
@@ -186,6 +186,132 @@ describe('PatchBrowser', () => {
     expect(screen.queryAllByTestId('preset-row')).toHaveLength(0)
     expect(screen.getByTestId('preset-list').textContent).toBe('No match.')
   })
+
+  const MADE: PatchRow<Patch>[] = [
+    { patch: patch('made-tape-pad', 'pad', 'Tape pad', 'A pad through worn tape.'), detail: 'Ember' },
+    { patch: patch('made-night-bell', 'user', 'Night bell') },
+  ]
+
+  const headings = () => screen.getAllByRole('heading').map((heading) => heading.textContent)
+  const rowIds = (list: HTMLElement = screen.getByTestId('preset-list')) =>
+    within(list)
+      .queryAllByTestId('preset-row')
+      .map((item) => item.dataset.patchId)
+
+  it('has no Made group until something has been made', () => {
+    setup({ onDelete: vi.fn() })
+    expect(screen.queryByTestId('preset-made')).toBeNull()
+    expect(headings()).toEqual(['Pads', 'Keys'])
+    expect(screen.queryAllByTestId('preset-delete')).toHaveLength(0)
+  })
+
+  it('lists what was made first, under Made, apart from the bank\u2019s categories', () => {
+    setup({ made: MADE, onDelete: vi.fn() })
+    expect(headings()).toEqual(['Made', 'Pads', 'Keys'])
+    const made = screen.getByTestId('preset-made')
+    expect(made.getAttribute('aria-label')).toBe('Made')
+    // A made patch is listed once, under Made, whatever category it names.
+    expect(rowIds(made)).toEqual(['made-tape-pad', 'made-night-bell'])
+    expect(rowIds()).toEqual(['made-tape-pad', 'made-night-bell', 'warm', 'glass', 'felt'])
+    expect(made.textContent).toContain('Tape pad')
+    expect(made.textContent).toContain('Ember')
+  })
+
+  it('deletes a made row with its \u00d7, which the bank\u2019s rows do not have', () => {
+    const onDelete = vi.fn()
+    const { onLoad, onPreview, row } = setup({ made: MADE, onDelete })
+    expect(screen.getAllByTestId('preset-delete')).toHaveLength(MADE.length)
+    expect(within(row('warm')).queryByTestId('preset-delete')).toBeNull()
+
+    const remove = within(row('made-night-bell')).getByTestId('preset-delete')
+    expect(remove.getAttribute('aria-label')).toBe('Delete Night bell')
+    expect(remove.title).toBe('Delete this preset')
+    fireEvent.click(remove)
+    expect(onDelete).toHaveBeenCalledTimes(1)
+    expect(onDelete).toHaveBeenCalledWith(MADE[1].patch)
+    // Deleting is its own gesture: nothing loads or sounds.
+    expect(onLoad).not.toHaveBeenCalled()
+    expect(onPreview).not.toHaveBeenCalled()
+  })
+
+  it('offers no \u00d7 where made rows cannot be deleted, and keeps it before audio starts', () => {
+    const listed = setup({ made: MADE })
+    expect(screen.getByTestId('preset-made')).toBeTruthy()
+    expect(screen.queryAllByTestId('preset-delete')).toHaveLength(0)
+    listed.unmount()
+
+    const onDelete = vi.fn()
+    const { row } = setup({ made: MADE, onDelete, enabled: false })
+    expect((within(row('made-tape-pad')).getByTestId('preset-load') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(row('made-tape-pad')).getByTestId('preset-delete'))
+    expect(onDelete).toHaveBeenCalledWith(MADE[0].patch)
+  })
+
+  it('loads and previews a made row like any other, and marks it the same way', () => {
+    const { onLoad, onPreview, row, rerender } = setup({ made: MADE, onDelete: vi.fn() })
+    const made = row('made-tape-pad')
+    expect(within(made).getByTestId('preset-load').title).toBe('Click to load. A pad through worn tape.')
+    fireEvent.click(within(made).getByTestId('preset-play'))
+    expect(onPreview).toHaveBeenCalledWith(MADE[0].patch)
+    expect(onLoad).not.toHaveBeenCalled()
+    fireEvent.click(within(made).getByTestId('preset-load'))
+    expect(onLoad).toHaveBeenCalledWith(MADE[0].patch)
+    expect(onPreview).toHaveBeenCalledTimes(1)
+
+    const onStopPreview = vi.fn()
+    rerender(
+      <PatchBrowser
+        noun="preset"
+        rows={ROWS}
+        made={MADE}
+        categories={CATEGORIES}
+        enabled
+        loadedId="made-tape-pad"
+        loadingId={null}
+        previewingId="made-tape-pad"
+        renderingId={null}
+        onLoad={onLoad}
+        onPreview={onPreview}
+        onStopPreview={onStopPreview}
+        loadHint="Click to load"
+      />,
+    )
+    expect(row('made-tape-pad').getAttribute('aria-current')).toBe('true')
+    const play = within(row('made-tape-pad')).getByTestId('preset-play')
+    expect(play.textContent).toBe('Stop')
+    fireEvent.click(play)
+    expect(onStopPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it('filters made rows with the rest, and finds them all by the word Made', () => {
+    setup({ made: MADE, onDelete: vi.fn() })
+    const filter = (value: string) =>
+      fireEvent.change(screen.getByTestId('patch-filter'), { target: { value } })
+
+    filter('made')
+    expect(headings()).toEqual(['Made'])
+    expect(rowIds()).toEqual(['made-tape-pad', 'made-night-bell'])
+    filter('worn tape')
+    expect(rowIds()).toEqual(['made-tape-pad'])
+    // Nothing made matches: the group goes, as an empty category does.
+    filter('glass')
+    expect(screen.queryByTestId('preset-made')).toBeNull()
+    expect(headings()).toEqual(['Pads'])
+    filter('pad')
+    expect(rowIds()).toEqual(['made-tape-pad', 'warm', 'glass'])
+  })
+
+  it('says there are none only when neither the bank nor Made has any', () => {
+    const empty = setup({ rows: [] })
+    expect(screen.getByTestId('preset-list').textContent).toBe('No presets.')
+    empty.unmount()
+
+    setup({ rows: [], made: MADE })
+    expect(headings()).toEqual(['Made'])
+    expect(rowIds()).toEqual(['made-tape-pad', 'made-night-bell'])
+    fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'tuba' } })
+    expect(screen.getByTestId('preset-list').textContent).toBe('No match.')
+  })
 })
 
 describe('PresetBrowser and ChainBrowser', () => {
@@ -270,6 +396,112 @@ describe('PresetBrowser and ChainBrowser', () => {
     fireEvent.click(load)
     expect(onLoad).not.toHaveBeenCalled()
     expect((screen.getAllByTestId('chain-play')[0] as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('lists made presets first with their instrument, and loads, previews and deletes them', () => {
+    const source = PRESETS[SINE_PRESETS.length]
+    const made: PresetPatch = { ...source, id: 'made-warm-tape-pad', name: 'Warm tape pad' }
+    const onLoad = vi.fn()
+    const onPreview = vi.fn()
+    const onDelete = vi.fn()
+    render(
+      <PresetBrowser
+        enabled
+        loadedId={made.id}
+        loadingId={null}
+        preview={IDLE_PREVIEW}
+        error={null}
+        onLoad={onLoad}
+        onPreview={onPreview}
+        made={[made]}
+        onDelete={onDelete}
+      />,
+    )
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(PRESETS.length + 1)
+    expect(screen.getAllByRole('heading')[0].textContent).toBe('Made')
+    expect(screen.getAllByTestId('preset-row')[0].dataset.patchId).toBe(made.id)
+
+    const row = within(screen.getByTestId('preset-made')).getByTestId('preset-row')
+    expect(row.dataset.patchId).toBe(made.id)
+    expect(row.getAttribute('aria-current')).toBe('true')
+    expect(row.textContent).toContain('Warm tape pad')
+    expect(row.textContent).toContain(instrumentName(made.instrument.deviceId))
+    // Only what was made can be deleted.
+    expect(screen.getAllByTestId('preset-delete')).toHaveLength(1)
+
+    fireEvent.click(within(row).getByTestId('preset-load'))
+    expect(onLoad).toHaveBeenCalledWith(made)
+    fireEvent.click(within(row).getByTestId('preset-play'))
+    expect(onPreview).toHaveBeenCalledWith(made)
+    expect(onDelete).not.toHaveBeenCalled()
+    fireEvent.click(within(row).getByTestId('preset-delete'))
+    expect(onDelete).toHaveBeenCalledTimes(1)
+    expect(onDelete).toHaveBeenCalledWith(made)
+  })
+
+  it('lists made chains first, and deletes one even while there is nowhere to load it', () => {
+    const made: ChainPatch = { ...CHAINS[0], id: 'made-long-wash', name: 'Long wash' }
+    const onLoad = vi.fn()
+    const onPreview = vi.fn()
+    const onDelete = vi.fn()
+    const browser = (sound: ActiveSound | null) => (
+      <ChainBrowser
+        enabled
+        channel="sound"
+        onChannelChange={() => {}}
+        sound={sound}
+        loadedId={null}
+        loadingId={null}
+        preview={IDLE_PREVIEW}
+        error={null}
+        onLoad={onLoad}
+        onPreview={onPreview}
+        made={[made]}
+        onDelete={onDelete}
+      />
+    )
+    const view = render(browser(null))
+    expect(screen.getAllByTestId('chain-row')).toHaveLength(CHAINS.length + 1)
+    expect(screen.getAllByRole('heading')[0].textContent).toBe('Made')
+    const row = () => within(screen.getByTestId('chain-made')).getByTestId('chain-row')
+    expect(row().dataset.patchId).toBe(made.id)
+    expect(row().textContent).toContain('Long wash')
+    expect(screen.getAllByTestId('chain-delete')).toHaveLength(1)
+
+    // No sound picked: the made chain waits like the others, but can be heard and deleted.
+    expect((within(row()).getByTestId('chain-load') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(row()).getByTestId('chain-play'))
+    expect(onPreview).toHaveBeenCalledWith(made)
+    fireEvent.click(within(row()).getByTestId('chain-delete'))
+    expect(onDelete).toHaveBeenCalledWith(made)
+    expect(within(row()).getByTestId('chain-delete').title).toBe('Delete this chain')
+
+    view.rerender(browser({ sampleId: 7, name: 'Rain', colour: 2 }))
+    fireEvent.click(within(row()).getByTestId('chain-load'))
+    expect(onLoad).toHaveBeenCalledWith(made)
+  })
+
+  it('has no Made group in either list when nothing was made', () => {
+    const presets = render(
+      <PresetBrowser
+        enabled
+        loadedId={null}
+        loadingId={null}
+        preview={IDLE_PREVIEW}
+        error={null}
+        onLoad={() => {}}
+        onPreview={() => {}}
+        onDelete={() => {}}
+      />,
+    )
+    expect(screen.queryByTestId('preset-made')).toBeNull()
+    expect(screen.queryAllByTestId('preset-delete')).toHaveLength(0)
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(PRESETS.length)
+    presets.unmount()
+
+    chains({ sampleId: 7, name: 'Rain', colour: 2 })
+    expect(screen.queryByTestId('chain-made')).toBeNull()
+    expect(screen.queryAllByTestId('chain-delete')).toHaveLength(0)
   })
 
   it('remembers a chain per channel, and per sound on the Sound channel', () => {

@@ -1,0 +1,198 @@
+// What the live page hands the agent's tools: the state the person sees and
+// the functions their controls call. A tool never reaches past this, so an
+// agent's edit takes the path a click takes: it shows on screen, it is saved
+// with the arrangement, and what is on the timeline can be undone.
+//
+// The page rebuilds the host on every render, so `state()` is what is on
+// screen now. A tool that changes something waits for `settle()` before it
+// reads the state back.
+
+import type { ControlSurface, LoadedSample, PlanarAudio, SoundKind } from '@kieranklaassen/live-mix'
+
+import type { ChordSetup } from '@/audio/chords'
+import type { ChainPatch, FactoryRenderContext, PresetPatch } from '@/audio/factory'
+import type { ContextLatency } from '@/audio/latency'
+import type { RoundTripMeasurement } from '@/audio/latency-probe'
+import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
+import type { LiveEngine } from '@/audio/live-engine'
+import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
+import type { PluginHost } from '@/audio/plugin-host'
+import type { Arrangement } from '@/pages/live/arrangement'
+import type { SaveState } from '@/pages/live/arrangement-storage'
+import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
+import type { ExportNote } from '@/pages/live/export-file'
+import type { MadeLibrary } from '@/pages/live/made-library'
+import type { PaintTool } from '@/pages/live/paint-tools'
+import type { BrowserView } from '@/pages/live/sample-browser'
+import type { SampleItem } from '@/pages/live/sample-library'
+import type { Scheme } from '@/pages/live/scheme-switch'
+import type { SampleInfo } from '@/pages/live/timeline'
+import type { TransportState } from '@/pages/live/transport'
+import type { AudioStatus } from '@/pages/live/use-audio-start'
+
+/** Where a sound in the browser comes from. */
+export type SoundSource = 'factory' | 'made' | 'library' | 'local'
+
+/** One row of the browser's sample lists, whichever tab it is under. */
+export interface SoundEntry extends SampleItem {
+  source: SoundSource
+  /** Known before the sound is decoded for a factory or made sound. */
+  kind?: SoundKind
+  durationSec?: number
+  description?: string
+}
+
+export interface AgentPageState {
+  /**
+   * `started` once the engine exists. `status` adds what the header's dot
+   * shows: `held` is an engine the browser keeps silent until the page is used.
+   */
+  audio: { started: boolean; status: AudioStatus; error: string | null }
+  scheme: Scheme
+  panes: { browserCols: number; deviceRows: number }
+  mixerOpen: boolean
+  shortcutsOpen: boolean
+  browser: BrowserView
+  transport: TransportState
+  playheadSec: number
+  /** How many rows the paint field shows; null until it has been laid out. */
+  fieldRows: number | null
+  saveState: SaveState
+  /** Set when the saved arrangement could not be played here and the engine started on an empty one. */
+  unplayable: string | null
+  tool: PaintTool
+  brush: SampleItem | null
+  brushRows: number
+  selectedId: string | null
+  /** The channel the device strip shows, and the sound its Sound channel edits. */
+  deviceChannel: DeviceChannel
+  activeSound: ActiveSound | null
+  instrumentId: string
+  instrumentLoadingId: string | null
+  instrumentError: string | null
+  controls: LiveControlValues
+  latch: boolean
+  scaleOn: boolean
+  scale: ScaleLock
+  latched: readonly number[]
+  chords: ChordSetup
+  chordsPlaying: boolean
+  /** Which of the four chords sounds; -1 when none does. */
+  chordStep: number
+  /** The chord the loop stays on; null while it runs. */
+  chordHold: number | null
+  /** The chord that edits with no place named go to. */
+  chordTarget: number
+  /** One chord moves on by itself each time the loop comes round. */
+  chordDrift: boolean
+  input: {
+    enabled: boolean
+    busy: boolean
+    error: string | null
+    deviceLabel: string | null
+  }
+  latency: ContextLatency | null
+  measurement: RoundTripMeasurement | null
+  measureError: string | null
+  /** The sample sounding from the browser's Play, if one is. */
+  playingSampleId: number | null
+  /** The preset or chain sounding from its Play, if one is. */
+  previewingId: string | null
+  exporting: boolean
+  exportNote: ExportNote | null
+  /** Every sound the browser lists, across its tabs. */
+  sounds: readonly SoundEntry[]
+  localFolderName: string | null
+  /** Kind, tempo and length of the samples decoded so far. */
+  sampleInfo: ReadonlyMap<number, SampleInfo>
+  brushColours: ReadonlyMap<number, number>
+  /** The last error the preset and chain lists showed. */
+  patchError: string | null
+}
+
+export interface AgentHost {
+  /** True in the Rails app: there is a server behind the library and uploads. False in the static build. */
+  readonly server: boolean
+  readonly arrangement: Arrangement
+  readonly made: MadeLibrary
+  /** Where MIDI control events land; its table is the MIDI map. */
+  readonly surface: ControlSurface
+  /** Every key and MIDI note reaches the instrument through this, and so does the agent's. */
+  readonly noteRouter: NoteRouter
+  /** The desktop app's plug-in host; null in a browser tab. */
+  readonly plugins: PluginHost | null
+  /** Null until audio has started. */
+  engine(): LiveEngine | null
+  state(): AgentPageState
+  /** Resolves once the page shows what was just changed. */
+  settle(): Promise<void>
+  /** How to render a preview or a made sound here: at the engine's rate once there is one. */
+  renderContext(): FactoryRenderContext
+
+  // Session ---------------------------------------------------------------------
+  /** Audio starts with the page; this tries again after a start that failed. */
+  startAudio(): Promise<void>
+  setScheme(scheme: Scheme): void
+  setPanes(panes: { browserCols?: number; deviceRows?: number }): void
+  setMixerOpen(open: boolean): void
+  setShortcutsOpen(open: boolean): void
+  showBrowser(view: Partial<BrowserView>): void
+  saveNow(): void
+
+  // Transport ---------------------------------------------------------------------
+  setTransport(next: TransportState): void
+  seek(sec: number): void
+
+  // Sounds ------------------------------------------------------------------------
+  /** Decodes (or renders) a sound and keeps it; null before audio has started. */
+  loadSample(sampleId: number, url: string): Promise<LoadedSample | null>
+  /** Takes audio rendered here as a sound's audio; `replacing` swaps what its strokes play. Null before audio has started. */
+  adoptSample(sampleId: number, audio: PlanarAudio, replacing: boolean): Promise<LoadedSample | null>
+  /** Takes a made sound out of the Made tab and drops its audio. */
+  removeMadeSound(sampleId: number): void
+  playSample(sample: SampleItem): Promise<void>
+  stopSample(): void
+  /** Forgets the files of the local folder. */
+  clearLocalSamples(): void
+  /** Sends audio to the server's library; rejects in the static build. */
+  uploadSample(name: string, wav: ArrayBuffer): Promise<void>
+  deleteLibrarySample(sampleId: number): Promise<void>
+
+  // Painting ----------------------------------------------------------------------
+  pickBrush(sample: SampleItem): void
+  setBrushRows(rows: number): void
+  setTool(tool: PaintTool): void
+  select(strokeId: string | null): void
+  /** Gives a sound its track in the arrangement, so strokes and effects have somewhere to go. */
+  ensureSound(sampleId: number, name: string, url: string): void
+
+  // Devices -----------------------------------------------------------------------
+  showChannel(channel: DeviceChannel): void
+  changeInstrument(deviceId: string): Promise<void>
+  loadPreset(preset: PresetPatch): Promise<void>
+  loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<void>
+  previewPreset(preset: PresetPatch): void
+  previewChain(chain: ChainPatch): void
+  stopPreview(): void
+  setControl(id: LiveControlId, value: number): void
+
+  // Playing -----------------------------------------------------------------------
+  setLatch(on: boolean): void
+  setScaleOn(on: boolean): void
+  /** The key of the scale bar and of the chords: an undo step. */
+  setScale(scale: ScaleLock): void
+  /** The chord loop, as an undo step named `label`. */
+  setChords(setup: ChordSetup, label: string): void
+  setChordsPlaying(playing: boolean): void
+  /** A click on one of the four: edits go to it, and a held loop moves to it. */
+  pickChord(slot: number): void
+  /** Keeps the loop on the chord edits go to, or lets it run again. */
+  setChordHold(hold: boolean): void
+  setChordDrift(drift: boolean): void
+
+  // Input and output ----------------------------------------------------------------
+  enableLiveInput(): Promise<void>
+  disableLiveInput(): void
+  measureLatency(): Promise<void>
+  exportWav(): Promise<void>
+}

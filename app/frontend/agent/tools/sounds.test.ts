@@ -1,0 +1,563 @@
+import { describe, expect, it } from 'vitest'
+
+import type { SoundAnalysis } from '@kieranklaassen/live-mix'
+
+import { PRESETS } from '@/audio/factory'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
+import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
+
+import type { SoundEntry } from '../host'
+import { runTool } from '../run'
+import { createTestHost, type TestHost } from '../testing'
+import { AUDIO_OFF } from './shared'
+
+type Row = Record<string, any>
+
+const FERRY = { id: 7, name: 'Quay ferry horn', url: '/samples/7.wav' }
+const GULLS = { id: 8, name: 'Quay gulls', url: '/samples/8.wav' }
+
+const MADE: MadeSound = {
+  sampleId: MADE_SAMPLE_ID_BASE + 3,
+  name: 'Quay pad',
+  kind: 'pad',
+  description: 'Four held notes, slow as the tide at the quayside.',
+  patch: PRESETS[0],
+  notes: [
+    { note: 57, atSec: 0, durSec: 10, gain: 0.7 },
+    { note: 64, atSec: 0.5, durSec: 9.5 },
+  ],
+  source: null,
+  durationSec: 12,
+  skipSec: 2,
+  loopCrossfadeSec: 1.5,
+  fadeOutSec: 0,
+  peakDb: -3,
+}
+
+async function call(host: TestHost, name: string, args: unknown = {}) {
+  const outcome = await runTool(host, name, args, 'script')
+  if (!outcome.ok) throw new Error(`${name} was refused: ${outcome.error}`)
+  return outcome.result as Row
+}
+
+async function refusal(host: TestHost, name: string, args: unknown = {}): Promise<string> {
+  const outcome = await runTool(host, name, args, 'script')
+  if (outcome.ok) throw new Error(`${name} was not refused`)
+  return outcome.error
+}
+
+/** A decoded sample as the engine keeps one: half a second of a quiet ramp, in mono. */
+function decoded(sampleId: number): LoadedSample {
+  const data = Float32Array.from({ length: 24_000 }, (_, frame) => (frame / 24_000) * 0.5)
+  const buffer = {
+    length: data.length,
+    sampleRate: 48_000,
+    numberOfChannels: 1,
+    duration: 0.5,
+    getChannelData: () => data,
+  }
+  return {
+    kind: 'buffer',
+    id: String(sampleId),
+    buffer: buffer as unknown as AudioBuffer,
+    durationSec: 0.5,
+    bytes: data.byteLength,
+    peaks: null,
+    analysis: null,
+  }
+}
+
+/** An engine that has decoded the sounds named, and nothing else: all these tools ask of one. */
+function engineWith(...sampleIds: number[]): LiveEngine {
+  const samples = new Map(sampleIds.map((id) => [id, decoded(id)]))
+  return { sample: (id: number) => samples.get(id) } as unknown as LiveEngine
+}
+
+/** Adds files of the local folder to what the browser lists; the test host has no folder of its own. */
+function withLocalFiles(host: TestHost, ...names: string[]): SoundEntry[] {
+  const files = names.map((name, index): SoundEntry => ({ id: -(index + 1), name, url: `blob:${name}`, source: 'local' }))
+  const state = host.state
+  host.state = () => {
+    const now = state()
+    return { ...now, sounds: [...now.sounds, ...files] }
+  }
+  return files
+}
+
+function ids(result: Row): number[] {
+  return result.sounds.map((sound: Row) => sound.soundId)
+}
+
+describe('list_sounds', () => {
+  it('lists the factory sounds with id, kind, length and how many strokes each has', async () => {
+    const result = await call(createTestHost(), 'list_sounds')
+    expect(result.total).toBe(FACTORY_SAMPLES.length)
+    expect(ids(result)).toEqual(FACTORY_SAMPLES.map((sample) => sample.id))
+    const [first] = FACTORY_SAMPLES
+    expect(result.sounds[0]).toEqual({
+      soundId: first.id,
+      name: first.name,
+      source: 'factory',
+      kind: first.sound.kind,
+      durationSec: first.sound.durationSec,
+      description: first.sound.description,
+      strokes: 0,
+    })
+  })
+
+  it('lists made sounds, library uploads and local files after them, each with where it is from', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    host.made.saveSound(MADE)
+    const [file] = withLocalFiles(host, 'field-recording.wav')
+    const result = await call(host, 'list_sounds', { limit: 200 })
+    expect(result.total).toBe(FACTORY_SAMPLES.length + 3)
+    expect(result.sounds.slice(-3)).toEqual([
+      {
+        soundId: MADE.sampleId,
+        name: 'Quay pad',
+        source: 'made',
+        kind: 'pad',
+        durationSec: 12,
+        description: MADE.description,
+        strokes: 0,
+      },
+      // Nothing is known of an upload or a file until it has been decoded.
+      { soundId: FERRY.id, name: FERRY.name, source: 'library', kind: null, durationSec: null, strokes: 0 },
+      { soundId: file.id, name: file.name, source: 'local', kind: null, durationSec: null, strokes: 0 },
+    ])
+  })
+
+  it('filters by where a sound is from', async () => {
+    const host = createTestHost({ library: [FERRY, GULLS] })
+    host.made.saveSound(MADE)
+    const [file] = withLocalFiles(host, 'field-recording.wav')
+
+    const factory = await call(host, 'list_sounds', { source: 'factory' })
+    expect(factory.total).toBe(FACTORY_SAMPLES.length)
+    expect(factory.sounds.every((sound: Row) => sound.source === 'factory')).toBe(true)
+
+    expect(ids(await call(host, 'list_sounds', { source: 'made' }))).toEqual([MADE.sampleId])
+    expect(ids(await call(host, 'list_sounds', { source: 'library' }))).toEqual([FERRY.id, GULLS.id])
+    expect(ids(await call(host, 'list_sounds', { source: 'local' }))).toEqual([file.id])
+  })
+
+  it('has nothing under a source that is empty', async () => {
+    const host = createTestHost()
+    for (const source of ['made', 'library', 'local']) {
+      expect(await call(host, 'list_sounds', { source })).toEqual({ total: 0, sounds: [] })
+    }
+  })
+
+  it('filters by kind', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    host.made.saveSound(MADE)
+    for (const kind of ['drone', 'pad', 'oneshot']) {
+      const result = await call(host, 'list_sounds', { kind, limit: 200 })
+      const expected = FACTORY_SAMPLES.filter((sample) => sample.sound.kind === kind).length + (kind === MADE.kind ? 1 : 0)
+      expect(expected).toBeGreaterThan(0)
+      expect(result.total).toBe(expected)
+      expect(result.sounds.every((sound: Row) => sound.kind === kind)).toBe(true)
+    }
+  })
+
+  it('goes by the kind the page measured over the one a recipe names', async () => {
+    const host = createTestHost()
+    const [first] = FACTORY_SAMPLES
+    const analysis: SoundAnalysis = {
+      kind: 'beat',
+      onsetsSec: [0, 0.5, 1, 1.5],
+      tempo: { bpm: 120.04, confidence: 0.9, beatSec: 0.5 },
+      loop: true,
+    }
+    host.page.sampleInfo = new Map([[first.id, { peaks: null, durationSec: 9.5, analysis }]])
+    const result = await call(host, 'list_sounds', { kind: 'beat' })
+    expect(result.total).toBe(1)
+    expect(result.sounds[0]).toMatchObject({ soundId: first.id, kind: 'beat', durationSec: 9.5, bpm: 120 })
+  })
+
+  it('filters by words in the name or the description, whatever their case or order', async () => {
+    const host = createTestHost({ library: [FERRY, GULLS] })
+    host.made.saveSound(MADE)
+
+    expect(ids(await call(host, 'list_sounds', { query: 'ferry' }))).toEqual([FERRY.id])
+    expect(ids(await call(host, 'list_sounds', { query: 'HORN quay' }))).toEqual([FERRY.id])
+    expect(ids(await call(host, 'list_sounds', { query: 'quay' }))).toEqual([MADE.sampleId, FERRY.id, GULLS.id])
+    // "tide" is only in the made sound's description.
+    expect(ids(await call(host, 'list_sounds', { query: 'tide' }))).toEqual([MADE.sampleId])
+  })
+
+  it('wants every word of the query, not any of them', async () => {
+    const host = createTestHost({ library: [FERRY, GULLS] })
+    expect(await call(host, 'list_sounds', { query: 'ferry gulls' })).toEqual({ total: 0, sounds: [] })
+    expect(await call(host, 'list_sounds', { query: 'no-such-sound-anywhere' })).toEqual({ total: 0, sounds: [] })
+  })
+
+  it('takes a blank query as none', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'list_sounds', { query: '   ' })).total).toBe(FACTORY_SAMPLES.length)
+  })
+
+  it('cuts the list at the limit and still counts everything that matched', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'list_sounds', { limit: 3 })
+    expect(result.total).toBe(FACTORY_SAMPLES.length)
+    expect(ids(result)).toEqual(FACTORY_SAMPLES.slice(0, 3).map((sample) => sample.id))
+  })
+
+  it('lists sixty at most unless told otherwise', async () => {
+    const many = Array.from({ length: 70 }, (_, index) => ({ id: index + 1, name: `Take ${index + 1}`, url: `/samples/${index + 1}.wav` }))
+    const host = createTestHost({ library: many })
+    const byDefault = await call(host, 'list_sounds', { source: 'library' })
+    expect(byDefault.total).toBe(70)
+    expect(byDefault.sounds).toHaveLength(60)
+    expect((await call(host, 'list_sounds', { source: 'library', limit: 200 })).sounds).toHaveLength(70)
+  })
+
+  it('refuses a limit outside 1 to 200, and a source or kind there is none of', async () => {
+    const host = createTestHost()
+    for (const args of [{ limit: 0 }, { limit: 201 }, { limit: 2.5 }, { source: 'cloud' }, { kind: 'noise' }, { onTimeline: 'yes' }]) {
+      expect(await refusal(host, 'list_sounds', args)).toContain('do not fit list_sounds')
+    }
+  })
+
+  it('counts the strokes of each sound and filters to the ones on the timeline', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    const [first, second] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: second.id, startSec: 0 },
+        { soundId: FERRY.id, startSec: 4 },
+        { soundId: second.id, startSec: 16 },
+      ],
+    })
+    const painted = await call(host, 'list_sounds', { onTimeline: true })
+    expect(painted.total).toBe(2)
+    expect(painted.sounds.map((sound: Row) => [sound.soundId, sound.strokes])).toEqual([
+      [second.id, 2],
+      [FERRY.id, 1],
+    ])
+
+    const all = await call(host, 'list_sounds', { onTimeline: false })
+    expect(all.total).toBe(FACTORY_SAMPLES.length + 1)
+    expect(all.sounds.find((sound: Row) => sound.soundId === first.id).strokes).toBe(0)
+  })
+
+  it('combines the filters', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    const drone = FACTORY_SAMPLES.find((sample) => sample.sound.kind === 'drone')!
+    const pad = FACTORY_SAMPLES.find((sample) => sample.sound.kind === 'pad')!
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: drone.id, startSec: 0 },
+        { soundId: pad.id, startSec: 0 },
+        { soundId: FERRY.id, startSec: 0 },
+      ],
+    })
+    expect(ids(await call(host, 'list_sounds', { source: 'factory', kind: 'pad', onTimeline: true }))).toEqual([pad.id])
+  })
+
+  it('still lists a sound the timeline names after the browser has lost it', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    await call(host, 'add_strokes', { strokes: [{ soundId: FERRY.id, startSec: 0 }] })
+    await call(host, 'delete_library_sound', { soundId: FERRY.id })
+    const result = await call(host, 'list_sounds', { onTimeline: true })
+    expect(result.sounds).toEqual([
+      expect.objectContaining({ soundId: FERRY.id, name: FERRY.name, source: 'library', strokes: 1 }),
+    ])
+  })
+
+  it('changes nothing', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    const before = JSON.stringify(host.page)
+    await call(host, 'list_sounds', { query: 'ferry' })
+    expect(JSON.stringify(host.page)).toBe(before)
+    expect(host.log).toEqual([])
+  })
+})
+
+describe('get_sound', () => {
+  it('describes a factory sound as its list row, without a recipe', async () => {
+    const host = createTestHost()
+    const [first] = FACTORY_SAMPLES
+    const sound = await call(host, 'get_sound', { soundId: first.id })
+    expect(sound).toEqual((await call(host, 'list_sounds', { limit: 1 })).sounds[0])
+    expect(sound.recipe).toBeUndefined()
+    expect(sound.analysis).toBeUndefined()
+    expect(sound.level).toBeUndefined()
+  })
+
+  it('gives the recipe a made sound is rendered from', async () => {
+    const host = createTestHost()
+    host.made.saveSound(MADE)
+    const sound = await call(host, 'get_sound', { soundId: MADE.sampleId })
+    expect(sound).toMatchObject({ soundId: MADE.sampleId, name: 'Quay pad', source: 'made', kind: 'pad', durationSec: 12 })
+    expect(sound.recipe).toEqual({
+      patch: { instrument: PRESETS[0].instrument, effects: PRESETS[0].effects },
+      notes: MADE.notes,
+      sourceSoundId: null,
+      durationSec: 12,
+      skipSec: 2,
+      loopCrossfadeSec: 1.5,
+      fadeOutSec: 0,
+      peakDb: -3,
+    })
+  })
+
+  it('describes an upload nothing is known of yet', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    expect(await call(host, 'get_sound', { soundId: FERRY.id })).toEqual({
+      soundId: FERRY.id,
+      name: FERRY.name,
+      source: 'library',
+      kind: null,
+      durationSec: null,
+      strokes: 0,
+    })
+  })
+
+  it('counts its strokes and says when it is the brush', async () => {
+    const host = createTestHost()
+    const [first] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: first.id, startSec: 0, durationSec: 2 },
+        { soundId: first.id, startSec: 4, durationSec: 2 },
+      ],
+    })
+    await call(host, 'set_brush', { soundId: first.id })
+    expect(await call(host, 'get_sound', { soundId: first.id })).toMatchObject({ strokes: 2, brush: true })
+  })
+
+  it('refuses a sound that is not there', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'get_sound', { soundId: 12345 })).toBe(
+      'There is no sound 12345. Call list_sounds for the ids there are.',
+    )
+    expect(await refusal(host, 'get_sound', {})).toContain('soundId is required')
+    expect(await refusal(host, 'get_sound', { soundId: '7' })).toContain('soundId')
+  })
+
+  it('cannot measure a sound until audio has started', async () => {
+    const host = createTestHost()
+    const [first] = FACTORY_SAMPLES
+    expect(await refusal(host, 'get_sound', { soundId: first.id, analyze: true })).toBe(AUDIO_OFF)
+    // Without the measurement it answers all the same.
+    expect((await call(host, 'get_sound', { soundId: first.id, analyze: false })).soundId).toBe(first.id)
+  })
+})
+
+describe('audition_sound', () => {
+  it('is refused until audio has started', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'audition_sound', { soundId: FACTORY_SAMPLES[0].id })).toBe(AUDIO_OFF)
+    expect(host.page.playingSampleId).toBeNull()
+  })
+
+  it('plays the sound the way the browser does once there is audio', async () => {
+    const host = createTestHost({ engine: engineWith() })
+    const [first, second] = FACTORY_SAMPLES
+    expect(await call(host, 'audition_sound', { soundId: first.id })).toEqual({ playing: first.name, soundId: first.id })
+    expect(host.page.playingSampleId).toBe(first.id)
+
+    // One thing is auditioned at a time.
+    await call(host, 'audition_sound', { soundId: second.id })
+    expect(host.page.playingSampleId).toBe(second.id)
+  })
+
+  it('refuses a sound that is not there', async () => {
+    const host = createTestHost({ engine: engineWith() })
+    expect(await refusal(host, 'audition_sound', { soundId: 12345 })).toContain('There is no sound 12345')
+    expect(host.page.playingSampleId).toBeNull()
+  })
+
+  it('fails when the sound did not start', async () => {
+    const host = createTestHost({ engine: engineWith(), library: [FERRY] })
+    host.playSample = async () => {}
+    expect(await refusal(host, 'audition_sound', { soundId: FERRY.id })).toBe(`"${FERRY.name}" could not be loaded to play.`)
+  })
+
+  it('leaves the timeline alone', async () => {
+    const host = createTestHost({ engine: engineWith() })
+    await call(host, 'audition_sound', { soundId: FACTORY_SAMPLES[0].id })
+    expect(host.arrangement.snapshot.strokes).toEqual([])
+    expect(host.arrangement.snapshot.sounds).toEqual([])
+    expect(host.page.transport).toBe('stopped')
+  })
+})
+
+describe('stop_audition', () => {
+  it('stops a sound that is playing', async () => {
+    const host = createTestHost({ engine: engineWith() })
+    await call(host, 'audition_sound', { soundId: FACTORY_SAMPLES[0].id })
+    expect(await call(host, 'stop_audition')).toEqual({ stopped: true })
+    expect(host.page.playingSampleId).toBeNull()
+  })
+
+  it('stops a preset or chain preview too', async () => {
+    const host = createTestHost()
+    host.page.previewingId = 'some-preset'
+    await call(host, 'stop_audition')
+    expect(host.page.previewingId).toBeNull()
+    expect((await call(host, 'get_state')).auditioning).toEqual({ soundId: null, patchId: null })
+  })
+
+  it('needs no audio and is fine with nothing playing', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'stop_audition')).toEqual({ stopped: true })
+  })
+
+  it('leaves the transport running', async () => {
+    const host = createTestHost({ engine: engineWith() })
+    host.page.transport = 'playing'
+    host.page.playheadSec = 9
+    await call(host, 'stop_audition')
+    expect(host.page.transport).toBe('playing')
+    expect(host.page.playheadSec).toBe(9)
+  })
+})
+
+describe('save_sound_to_library', () => {
+  const [factory] = FACTORY_SAMPLES
+
+  it('is refused in the static build, where there is no server', async () => {
+    const host = createTestHost({ engine: engineWith(factory.id) })
+    expect(host.server).toBe(false)
+    expect(await refusal(host, 'save_sound_to_library', { soundId: factory.id })).toBe(
+      'There is no server in this build, so there is no library to upload to.',
+    )
+    expect(host.log).toEqual([])
+  })
+
+  it('is refused until audio has started', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    expect(await refusal(host, 'save_sound_to_library', { soundId: factory.id })).toBe(AUDIO_OFF)
+    expect(host.log).toEqual([])
+  })
+
+  it('uploads the sound as a WAV under its own name and answers with its new id', async () => {
+    const host = createTestHost({ library: [FERRY], engine: engineWith(factory.id) })
+    let uploaded: ArrayBuffer | null = null
+    const upload = host.uploadSample
+    host.uploadSample = async (name, wav) => {
+      uploaded = wav
+      await upload(name, wav)
+    }
+
+    const result = await call(host, 'save_sound_to_library', { soundId: factory.id })
+    expect(host.log).toEqual([`upload ${factory.name}`])
+    expect(result.uploaded).toBe(factory.name)
+
+    const library = await call(host, 'list_sounds', { source: 'library' })
+    expect(library.total).toBe(2)
+    const added = library.sounds.find((sound: Row) => sound.soundId !== FERRY.id)
+    expect(added.name).toBe(factory.name)
+    expect(result.soundId).toBe(added.soundId)
+
+    // A RIFF/WAVE file holding the half second the engine decoded, in 24 bits.
+    const bytes = new Uint8Array(uploaded!)
+    const text = (from: number) => String.fromCharCode(...bytes.slice(from, from + 4))
+    expect(text(0)).toBe('RIFF')
+    expect(text(8)).toBe('WAVE')
+    expect(bytes.byteLength).toBeGreaterThanOrEqual(24_000 * 3)
+  })
+
+  it('uploads under another name when given one', async () => {
+    const host = createTestHost({ library: [FERRY], engine: engineWith(factory.id) })
+    const result = await call(host, 'save_sound_to_library', { soundId: factory.id, name: 'Kept drone' })
+    expect(result.uploaded).toBe('Kept drone')
+    expect(host.log).toEqual(['upload Kept drone'])
+    expect((await call(host, 'get_sound', { soundId: result.soundId })).name).toBe('Kept drone')
+  })
+
+  it('works on a server whose library is still empty', async () => {
+    const host = createTestHost({ server: true, engine: engineWith(factory.id) })
+    const result = await call(host, 'save_sound_to_library', { soundId: factory.id })
+    expect(ids(await call(host, 'list_sounds', { source: 'library' }))).toEqual([result.soundId])
+  })
+
+  it('fails when the sound cannot be loaded, and uploads nothing', async () => {
+    const host = createTestHost({ library: [FERRY], engine: engineWith() })
+    expect(await refusal(host, 'save_sound_to_library', { soundId: factory.id })).toBe(
+      `"${factory.name}" could not be loaded.`,
+    )
+    expect(host.log).toEqual([])
+  })
+
+  it('refuses a sound that is not there, and a name that is empty or too long', async () => {
+    const host = createTestHost({ library: [FERRY], engine: engineWith(factory.id) })
+    expect(await refusal(host, 'save_sound_to_library', { soundId: 12345 })).toContain('There is no sound 12345')
+    expect(await refusal(host, 'save_sound_to_library', { soundId: factory.id, name: '' })).toContain('name')
+    expect(await refusal(host, 'save_sound_to_library', { soundId: factory.id, name: 'x'.repeat(81) })).toContain('name')
+    expect(host.log).toEqual([])
+  })
+})
+
+describe('delete_library_sound', () => {
+  it('is refused in the static build, where there is no server', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'delete_library_sound', { soundId: 7 })).toBe(
+      'There is no server in this build, so there is no library to delete from.',
+    )
+    expect(host.log).toEqual([])
+  })
+
+  it('deletes an upload from the library, before audio has started too', async () => {
+    const host = createTestHost({ library: [FERRY, GULLS] })
+    expect(await call(host, 'delete_library_sound', { soundId: FERRY.id })).toEqual({ deleted: FERRY.name })
+    expect(host.log).toEqual([`delete ${FERRY.id}`])
+    expect(ids(await call(host, 'list_sounds', { source: 'library' }))).toEqual([GULLS.id])
+  })
+
+  it('leaves the strokes of the deleted sound on the timeline', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    await call(host, 'add_strokes', { strokes: [{ soundId: FERRY.id, startSec: 0 }] })
+    await call(host, 'delete_library_sound', { soundId: FERRY.id })
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    expect(host.arrangement.snapshot.strokes[0].sampleId).toBe(FERRY.id)
+  })
+
+  it('deletes only uploads: a factory or made sound is refused', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    host.made.saveSound(MADE)
+    const [factory] = FACTORY_SAMPLES
+    const error = await refusal(host, 'delete_library_sound', { soundId: factory.id })
+    expect(error).toContain(`"${factory.name}" is a factory sound, not a library upload`)
+    expect(await refusal(host, 'delete_library_sound', { soundId: MADE.sampleId })).toContain(
+      `"${MADE.name}" is a made sound, not a library upload`,
+    )
+    expect(host.log).toEqual([])
+    expect(host.made.sound(MADE.sampleId)).toBeDefined()
+  })
+
+  it('refuses a sound that is not there', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    expect(await refusal(host, 'delete_library_sound', { soundId: 99 })).toContain('There is no sound 99')
+    expect(await refusal(host, 'delete_library_sound', {})).toContain('soundId is required')
+    expect(host.log).toEqual([])
+  })
+})
+
+describe('clear_local_sounds', () => {
+  it('forgets the files of the local folder and says how many there were', async () => {
+    const host = createTestHost()
+    withLocalFiles(host, 'a.wav', 'b.wav', 'c.wav')
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 3 })
+    expect(host.log).toEqual(['clear local'])
+  })
+
+  it('with no folder open clears nothing', async () => {
+    const host = createTestHost({ library: [FERRY] })
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 0 })
+    expect(ids(await call(host, 'list_sounds', { source: 'library' }))).toEqual([FERRY.id])
+  })
+
+  it('leaves the strokes of local files on the timeline', async () => {
+    const host = createTestHost()
+    const [file] = withLocalFiles(host, 'a.wav')
+    await call(host, 'add_strokes', { strokes: [{ soundId: file.id, startSec: 0 }] })
+    await call(host, 'clear_local_sounds')
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    expect(host.arrangement.snapshot.strokes[0].sampleId).toBe(file.id)
+  })
+})

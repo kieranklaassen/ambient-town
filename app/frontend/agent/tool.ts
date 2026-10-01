@@ -1,0 +1,97 @@
+// What an agent tool is. A tool does one thing the person can do in the app,
+// through the same function the control for it calls, so the effect shows on
+// screen, is saved and (on the timeline) undone like the person's own. The
+// same tools serve the agent window, WebMCP and `window.ambientLive`.
+
+import type { JsonSchema } from '@kieranklaassen/live-mix'
+
+import type { AgentHost } from './host'
+
+/** The part of the app a tool works on; the coverage matrix groups by it. */
+export type ToolArea =
+  | 'session'
+  | 'transport'
+  | 'sounds'
+  | 'making'
+  | 'patches'
+  | 'strokes'
+  | 'mix'
+  | 'devices'
+  | 'playing'
+  | 'input'
+
+export interface AgentTool {
+  /** snake_case, unique: what the model and WebMCP call. */
+  name: string
+  /** A few words, for lists a person reads. */
+  title: string
+  /** What it does, when to use it and what comes back, for the model. */
+  description: string
+  area: ToolArea
+  /** JSON Schema of the arguments: always an object. */
+  input: JsonSchema
+  /** Changes nothing: safe to call at any time. */
+  readOnly?: boolean
+  /** Cannot be taken back with undo (deleting from the library, clearing the field is undoable and is not this). */
+  consequential?: boolean
+  /** Needs the audio engine: until audio has started the call fails and says so. */
+  needsAudio?: boolean
+  // Arguments are checked against `input` before `run` sees them, so each tool types its own.
+  run: (args: any, host: AgentHost) => unknown
+}
+
+/** A failure the caller can act on: the message says what was wrong and what to do instead. */
+export class ToolError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ToolError'
+  }
+}
+
+export function fail(message: string): never {
+  throw new ToolError(message)
+}
+
+/** What a tool call came to. Results are plain JSON. */
+export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string }
+
+// Schema shorthand ----------------------------------------------------------------
+
+export function object(
+  properties: Record<string, JsonSchema>,
+  required: readonly string[] = [],
+): JsonSchema {
+  return { type: 'object', properties, required, additionalProperties: false }
+}
+
+export const NO_ARGUMENTS: JsonSchema = object({})
+
+export function string(description: string, extra: Partial<JsonSchema> = {}): JsonSchema {
+  return { type: 'string', description, ...extra }
+}
+
+export function number(description: string, extra: Partial<JsonSchema> = {}): JsonSchema {
+  return { type: 'number', description, ...extra }
+}
+
+export function integer(description: string, extra: Partial<JsonSchema> = {}): JsonSchema {
+  return { type: 'integer', description, ...extra }
+}
+
+export function boolean(description: string): JsonSchema {
+  return { type: 'boolean', description }
+}
+
+export function choice(description: string, values: readonly (string | number)[]): JsonSchema {
+  return { type: typeof values[0] === 'number' ? 'number' : 'string', description, enum: values }
+}
+
+export function list(description: string, items: JsonSchema, extra: Partial<JsonSchema> = {}): JsonSchema {
+  return { type: 'array', description, items, ...extra }
+}
+
+/** Two decimals: what a result carries for seconds and levels, so a model is not handed float noise. */
+export function round(value: number, places = 3): number {
+  const scale = 10 ** places
+  return Math.round(value * scale) / scale
+}

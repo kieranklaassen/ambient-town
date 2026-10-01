@@ -1,0 +1,240 @@
+// The agent window's conversation with the model.
+//
+// The model lives behind the Rails app (`POST /agent/turns`, RubyLLM); the
+// tools live here. One request is one completion: the server returns the
+// model's next message, the tool calls in it are run in the page through
+// `runTool`, and their results go back with the next request, until the model
+// answers in words alone. The server keeps nothing, so the conversation is
+// held here and sent whole each time.
+//
+// The system prompt is the guide, which does not change while the page is
+// open, so the provider can cache it with the tools. What does change, the
+// session, rides on each of the person's messages as it stood when they sent
+// it; the tools report every change after that.
+
+import { agentGuide } from './guide'
+import type { AgentHost } from './host'
+import { runTool, toolDefinitions, type ToolDefinition } from './run'
+import { describeState } from './tools/session'
+
+/** A tool call as the model made it; whatever else the provider put on it is sent back untouched. */
+export interface WireToolCall {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
+  [extra: string]: unknown
+}
+
+/** The model's message, kept exactly as the server gave it: a replay has to carry its reasoning back. */
+export interface AssistantMessage {
+  role: 'assistant'
+  content?: string
+  tool_calls?: WireToolCall[]
+  [extra: string]: unknown
+}
+
+export type WireMessage =
+  | { role: 'user'; content: string }
+  | AssistantMessage
+  | { role: 'tool'; tool_call_id: string; content: string }
+
+export interface TurnRequest {
+  context: string
+  tools: ToolDefinition[]
+  messages: WireMessage[]
+}
+
+export interface TurnReply {
+  message: AssistantMessage
+  usage?: { input: number; output: number }
+  model?: string
+  /** `max_tokens` when the answer was cut short. */
+  finish_reason?: string
+}
+
+/** Asks the server for the model's next message. */
+export type SendTurn = (request: TurnRequest, signal: AbortSignal) => Promise<TurnReply>
+
+/** The server said no, in words fit to show: no key, signed out, the provider failed. */
+export class ChatError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+    this.name = 'ChatError'
+  }
+}
+
+export const AGENT_TURNS_PATH = '/agent/turns'
+
+function csrfToken(): string {
+  return document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''
+}
+
+/** The Rails endpoint, as the signed-in person. */
+export const sendTurn: SendTurn = async (request, signal) => {
+  let response: Response
+  try {
+    response = await fetch(AGENT_TURNS_PATH, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-CSRF-Token': csrfToken(),
+      },
+      credentials: 'same-origin',
+      body: JSON.stringify(request),
+      signal,
+    })
+  } catch (error) {
+    if (signal.aborted) throw error
+    throw new ChatError('The server could not be reached. Check the connection and try again.', 0)
+  }
+  const body = (await response.json().catch(() => null)) as (TurnReply & { error?: string }) | null
+  if (!response.ok || !body?.message) {
+    throw new ChatError(
+      body?.error ?? `The server answered ${response.status} and no message.`,
+      response.status,
+    )
+  }
+  return body
+}
+
+/** How many times the model may come back for more tool calls on one message. */
+export const MAX_STEPS = 40
+/** The server takes 200 messages and a megabyte; older exchanges are let go before that. */
+export const MAX_MESSAGES = 160
+export const MAX_REQUEST_CHARS = 600_000
+/** One tool result; a longer one is cut and says so. */
+export const MAX_RESULT_CHARS = 48_000
+
+export type ChatEvent =
+  /** Words from the model, with or without tool calls after them. */
+  | { type: 'text'; text: string }
+  /** The model asked for these tools; each then shows up through `onToolActivity`. */
+  | { type: 'calls'; calls: readonly WireToolCall[] }
+  | { type: 'usage'; input: number; output: number; model: string | null }
+
+/** How one message from the person ended. */
+export type AskOutcome =
+  | 'answered'
+  /** The person pressed Stop. */
+  | 'stopped'
+  /** The model was still calling tools after `MAX_STEPS` rounds. */
+  | 'out-of-steps'
+  /** The model's answer was cut off at its length limit. */
+  | 'cut-short'
+
+export interface AgentChatOptions {
+  /** The page as it is now; null while it is still opening. */
+  host: () => AgentHost | null
+  send?: SendTurn
+  maxSteps?: number
+}
+
+function resultText(outcome: Awaited<ReturnType<typeof runTool>>): string {
+  const text = JSON.stringify(outcome.ok ? (outcome.result ?? null) : { error: outcome.error })
+  if (text.length <= MAX_RESULT_CHARS) return text
+  return `${text.slice(0, MAX_RESULT_CHARS)}\n[The result was cut here: it was ${text.length} characters. Ask for less at a time: filter, or name what you need.]`
+}
+
+/** What the person said, with the session as it stood when they said it. */
+function userMessage(text: string, host: AgentHost | null): string {
+  if (!host) return text
+  return `${text}\n\n<session>\n${JSON.stringify(describeState(host))}\n</session>`
+}
+
+export class AgentChat {
+  private history: WireMessage[] = []
+  /** Counts the resets: what a request or a tool of an earlier conversation brings back is not put into this one. */
+  private conversation = 0
+  private readonly host: () => AgentHost | null
+  private readonly send: SendTurn
+  private readonly maxSteps: number
+
+  constructor(options: AgentChatOptions) {
+    this.host = options.host
+    this.send = options.send ?? sendTurn
+    this.maxSteps = options.maxSteps ?? MAX_STEPS
+  }
+
+  /** The conversation as it is sent. */
+  get messages(): readonly WireMessage[] {
+    return this.history
+  }
+
+  /** True when the last exchange stopped short of an answer, so `resume` has something to pick up. */
+  get unanswered(): boolean {
+    const last = this.history[this.history.length - 1]
+    return last !== undefined && last.role !== 'assistant'
+  }
+
+  reset(): void {
+    this.history = []
+    this.conversation += 1
+  }
+
+  /** Sends what the person said and works until the model has answered. Rejects with what went wrong. */
+  ask(text: string, signal: AbortSignal, onEvent: (event: ChatEvent) => void): Promise<AskOutcome> {
+    this.history.push({ role: 'user', content: userMessage(text, this.host()) })
+    return this.run(signal, onEvent)
+  }
+
+  /** Picks up after an error or a stop, without the person saying it again. */
+  resume(signal: AbortSignal, onEvent: (event: ChatEvent) => void): Promise<AskOutcome> {
+    return this.run(signal, onEvent)
+  }
+
+  private async run(signal: AbortSignal, onEvent: (event: ChatEvent) => void): Promise<AskOutcome> {
+    const context = agentGuide()
+    const tools = toolDefinitions()
+    const conversation = this.conversation
+    const stopped = () => signal.aborted || conversation !== this.conversation
+    for (let step = 0; step < this.maxSteps; step += 1) {
+      if (stopped()) return 'stopped'
+      this.letGoOfOldExchanges()
+      let reply: TurnReply
+      try {
+        reply = await this.send({ context, tools, messages: this.history }, signal)
+      } catch (error) {
+        if (signal.aborted) return 'stopped'
+        throw error
+      }
+      if (stopped()) return 'stopped'
+      this.history.push(reply.message)
+      if (reply.usage) {
+        onEvent({ type: 'usage', ...reply.usage, model: reply.model ?? null })
+      }
+      const text = reply.message.content?.trim()
+      if (text) onEvent({ type: 'text', text })
+      const calls = reply.message.tool_calls ?? []
+      if (calls.length === 0) return reply.finish_reason === 'max_tokens' ? 'cut-short' : 'answered'
+      onEvent({ type: 'calls', calls })
+      // Every call gets a result, or the next request is one the provider refuses.
+      for (const call of calls) {
+        const content = signal.aborted
+          ? JSON.stringify({ error: 'Not run: the person pressed Stop.' })
+          : resultText(await runTool(this.host(), call.name, call.arguments, 'window'))
+        if (conversation !== this.conversation) return 'stopped'
+        this.history.push({ role: 'tool', tool_call_id: call.id, content })
+      }
+    }
+    return signal.aborted ? 'stopped' : 'out-of-steps'
+  }
+
+  /**
+   * Drops the oldest whole exchanges (a message from the person and all that
+   * followed it) while the conversation is larger than the server takes. The
+   * one in progress is never cut.
+   */
+  private letGoOfOldExchanges(): void {
+    const tooLarge = () =>
+      this.history.length > MAX_MESSAGES || JSON.stringify(this.history).length > MAX_REQUEST_CHARS
+    while (tooLarge()) {
+      const next = this.history.findIndex((message, index) => index > 0 && message.role === 'user')
+      if (next < 0) return
+      this.history = this.history.slice(next)
+    }
+  }
+}

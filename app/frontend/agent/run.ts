@@ -1,0 +1,109 @@
+// Running a tool, whoever asked: the agent window's model, an outside agent
+// through WebMCP, or a script through `window.ambientLive`. One path checks
+// the arguments, runs the tool against the page, and tells the listeners, so
+// nothing an agent does is silent: every call shows in the agent window.
+
+import { validateSchema } from '@kieranklaassen/live-mix'
+
+import type { AgentHost } from './host'
+import { ToolError, type AgentTool, type ToolOutcome } from './tool'
+import { AGENT_TOOLS, agentTool } from './tools'
+import { AUDIO_OFF } from './tools/shared'
+
+/** Who asked for a tool call. */
+export type ToolCaller = 'window' | 'webmcp' | 'script'
+
+export interface ToolActivity {
+  id: number
+  caller: ToolCaller
+  tool: string
+  title: string
+  arguments: unknown
+  outcome: ToolOutcome
+  at: number
+}
+
+type ActivityListener = (activity: ToolActivity) => void
+
+const listeners = new Set<ActivityListener>()
+let nextActivity = 1
+
+/** Called after every tool call, from any caller. */
+export function onToolActivity(listener: ActivityListener): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/** Results are plain JSON: what a model reads and what crosses to an outside agent. */
+function plain(value: unknown): unknown {
+  if (value === undefined) return null
+  return JSON.parse(
+    JSON.stringify(value, (_key, entry: unknown) =>
+      typeof entry === 'number' && !Number.isFinite(entry) ? null : entry,
+    ),
+  )
+}
+
+async function attempt(host: AgentHost | null, tool: AgentTool | undefined, name: string, args: unknown): Promise<ToolOutcome> {
+  if (!tool) {
+    return { ok: false, error: `There is no tool "${name}". The tools are: ${AGENT_TOOLS.map((entry) => entry.name).join(', ')}.` }
+  }
+  if (!host) return { ok: false, error: 'Ambient Live is still opening. Try again in a moment.' }
+  const input = args ?? {}
+  const issues = validateSchema(tool.input, input)
+  if (issues.length > 0) {
+    const detail = issues
+      .slice(0, 6)
+      .map((issue) => `${issue.path || 'arguments'} ${issue.message}`)
+      .join('; ')
+    return { ok: false, error: `Those arguments do not fit ${name}: ${detail}.` }
+  }
+  if (tool.needsAudio && !host.engine()) return { ok: false, error: AUDIO_OFF }
+  try {
+    return { ok: true, result: plain(await tool.run(input, host)) }
+  } catch (error) {
+    if (error instanceof ToolError) return { ok: false, error: error.message }
+    // Not a refusal but a fault: say what broke, and keep it in the console for whoever debugs it.
+    console.error(`Ambient Live: tool ${name} failed`, error)
+    return { ok: false, error: `${name} failed: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/** Runs one tool call against the page and reports it to the listeners. Never throws. */
+export async function runTool(
+  host: AgentHost | null,
+  name: string,
+  args: unknown,
+  caller: ToolCaller,
+): Promise<ToolOutcome> {
+  const tool = agentTool(name)
+  const outcome = await attempt(host, tool, name, args)
+  const activity: ToolActivity = {
+    id: nextActivity++,
+    caller,
+    tool: name,
+    title: tool?.title ?? name,
+    arguments: args ?? {},
+    outcome,
+    at: Date.now(),
+  }
+  for (const listener of [...listeners]) listener(activity)
+  return outcome
+}
+
+/** A tool as a model's tool-use API takes it. */
+export interface ToolDefinition {
+  name: string
+  description: string
+  input_schema: AgentTool['input']
+}
+
+export function toolDefinitions(): ToolDefinition[] {
+  return AGENT_TOOLS.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    input_schema: tool.input,
+  }))
+}

@@ -1,18 +1,14 @@
 import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 
-import {
-  CHAIN_PREVIEW_INPUT_SECONDS,
-  SAMPLE_DEVICE_IDS,
-  type FactoryChain,
-  type FactoryPreset,
-} from '@kieranklaassen/live-mix/dsp'
+import { CHAIN_PREVIEW_INPUT_SECONDS, SAMPLE_DEVICE_IDS } from '@kieranklaassen/live-mix/dsp'
 
 import {
-  chainById,
+  patchStamp,
   planarFromSample,
-  presetById,
   renderChain,
   renderPreset,
+  type ChainPatch,
+  type PresetPatch,
 } from '@/audio/factory'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 import type { ActiveSound, DeviceChannel } from './device-strip'
@@ -51,12 +47,25 @@ export interface Factory {
   chainId: string | null
   chainLoadingId: string | null
   error: string | null
-  loadPreset: (preset: FactoryPreset) => Promise<void>
-  loadChain: (chain: FactoryChain) => Promise<void>
-  previewPreset: (preset: FactoryPreset) => void
-  previewChain: (chain: FactoryChain) => void
+  loadPreset: (preset: PresetPatch) => Promise<void>
+  /** Onto the channel shown, unless `target` names another (an agent loads onto a channel without showing it). */
+  loadChain: (chain: ChainPatch, target?: ChainTarget) => Promise<void>
+  previewPreset: (preset: PresetPatch) => void
+  previewChain: (chain: ChainPatch) => void
   /** The instrument was changed by hand: no preset is the loaded one any more. */
   clearPreset: () => void
+}
+
+/** Where a chain goes: a channel, and for the Sound channel the sound. */
+export interface ChainTarget {
+  channel: DeviceChannel
+  sound: ActiveSound | null
+}
+
+/** A patch that was loaded, with the effects it put there: what a row's mark is checked against. */
+interface Loaded {
+  id: string
+  effects: string
 }
 
 /** The channel a chain was loaded onto, for remembering which one it has. */
@@ -87,14 +96,14 @@ function useEffectIds(
   return useSyncExternalStore(subscribe, read, read)
 }
 
-function effectIdsOf(patch: { effects: readonly { deviceId: string }[] } | undefined): string | null {
-  return patch ? patch.effects.map((effect) => effect.deviceId).join(' ') : null
+function effectIdsOf(patch: { effects: readonly { deviceId: string }[] }): string {
+  return patch.effects.map((effect) => effect.deviceId).join(' ')
 }
 
 /**
- * The factory bank against the running engine: load a preset onto the
- * instrument channel or a chain onto the channel shown, and hear either
- * first without loading it.
+ * The presets and chains (the factory bank's, and the ones made here) against
+ * the running engine: load a preset onto the instrument channel or a chain
+ * onto the channel shown, and hear either first without loading it.
  */
 export function useFactory({
   engineRef,
@@ -110,9 +119,9 @@ export function useFactory({
   onPreviewStart,
 }: UseFactoryOptions): Factory {
   const preview = useFactoryPreview({ engineRef, onStart: onPreviewStart })
-  const [presetId, setPresetId] = useState<string | null>(null)
+  const [preset, setPreset] = useState<Loaded | null>(null)
   const [presetLoadingId, setPresetLoadingId] = useState<string | null>(null)
-  const [chains, setChains] = useState<ReadonlyMap<string, string>>(new Map())
+  const [chains, setChains] = useState<ReadonlyMap<string, Loaded>>(new Map())
   const [chainLoadingId, setChainLoadingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const chainBusy = useRef(false)
@@ -122,7 +131,7 @@ export function useFactory({
   const instrumentEffects = useEffectIds(live, 'instrument', null)
   const channelEffects = useEffectIds(live, channel, sound?.sampleId ?? null)
 
-  async function loadPreset(preset: FactoryPreset) {
+  async function loadPreset(preset: PresetPatch) {
     const engine = engineRef.current
     if (!engine || instrumentBusy) return
     preview.stop()
@@ -132,7 +141,7 @@ export function useFactory({
     try {
       const landed = await engine.loadPreset(preset)
       if (landed === 'superseded') return
-      setPresetId(preset.id)
+      setPreset({ id: preset.id, effects: effectIdsOf(preset) })
       onPresetLoaded(landed === 'swapped')
       // Show what just loaded.
       onChannelChange('instrument')
@@ -144,18 +153,21 @@ export function useFactory({
     }
   }
 
-  async function loadChain(chain: FactoryChain) {
+  async function loadChain(chain: ChainPatch, target: ChainTarget = { channel, sound }) {
     const engine = engineRef.current
-    if (!engine || chainBusy.current || (channel === 'sound' && !sound)) return
+    if (!engine || chainBusy.current || (target.channel === 'sound' && !target.sound)) return
     chainBusy.current = true
     preview.stop()
     setError(null)
     setChainLoadingId(chain.id)
     try {
       // A brush not painted with yet has no track for its effects to sit on.
-      if (channel === 'sound' && sound) onSoundNeeded(sound)
-      if (await engine.loadChain(channel, chain, sound?.sampleId ?? null)) {
-        setChains((previous) => new Map(previous).set(targetKey, chain.id))
+      if (target.channel === 'sound' && target.sound) onSoundNeeded(target.sound)
+      if (await engine.loadChain(target.channel, chain, target.sound?.sampleId ?? null)) {
+        const loaded = { id: chain.id, effects: effectIdsOf(chain) }
+        setChains((previous) =>
+          new Map(previous).set(chainTargetKey(target.channel, target.sound), loaded),
+        )
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
@@ -165,7 +177,7 @@ export function useFactory({
     }
   }
 
-  function previewPreset(preset: FactoryPreset) {
+  function previewPreset(preset: PresetPatch) {
     const engine = engineRef.current
     if (!engine) return
     setError(null)
@@ -177,12 +189,12 @@ export function useFactory({
     const sample = loaded ? planarFromSample(loaded.buffer) : undefined
     void preview.play({
       id: preset.id,
-      cacheKey: `preset:${preset.id}:${loaded ? brushSampleId : 'none'}`,
+      cacheKey: `preset:${patchStamp(preset)}:${loaded ? brushSampleId : 'none'}`,
       render: (context) => renderPreset(preset, context, sample),
     })
   }
 
-  function previewChain(chain: FactoryChain) {
+  function previewChain(chain: ChainPatch) {
     const engine = engineRef.current
     if (!engine) return
     setError(null)
@@ -193,23 +205,22 @@ export function useFactory({
       : undefined
     void preview.play({
       id: chain.id,
-      cacheKey: `chain:${chain.id}:${loaded && sound ? sound.sampleId : 'piano'}`,
+      cacheKey: `chain:${patchStamp(chain)}:${loaded && sound ? sound.sampleId : 'piano'}`,
       render: (context) => renderChain(chain, context, input),
     })
   }
 
-  const clearPreset = useCallback(() => setPresetId(null), [])
+  const clearPreset = useCallback(() => setPreset(null), [])
 
   // A row stays marked only while what it loaded is still there: taking an
   // effect out by hand, or undoing the load, unmarks it.
-  const chainId = chains.get(targetKey) ?? null
-  const preset = presetId === null ? undefined : presetById(presetId)
+  const chain = chains.get(targetKey)
 
   return {
     preview,
-    presetId: preset && effectIdsOf(preset) === instrumentEffects ? preset.id : null,
+    presetId: preset && preset.effects === instrumentEffects ? preset.id : null,
     presetLoadingId,
-    chainId: chainId !== null && effectIdsOf(chainById(chainId)) === channelEffects ? chainId : null,
+    chainId: chain && chain.effects === channelEffects ? chain.id : null,
     chainLoadingId,
     error,
     loadPreset,
