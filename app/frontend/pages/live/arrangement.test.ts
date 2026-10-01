@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 
 import { brushLaneId, createArrangementScore, soundOps } from '@/audio/arrangement-score'
+import { DEFAULT_CHORDS, driftChords, withChord } from '@/audio/chords'
+import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import {
   Arrangement,
   arrangementOps,
@@ -699,6 +701,92 @@ describe('Arrangement', () => {
       { history: false },
     )
     expect(arrangement.snapshot).toBe(painted)
+  })
+
+  it('keeps the key and the chord loop: saved with the strokes, undone in turn with them', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
+    expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
+    expect('meta' in arrangement.score).toBe(false)
+
+    arrangement.setKey({ root: 2, scale: 'dorian' })
+    arrangement.commit([stroke()], 'Paint')
+    const swapped = withChord(DEFAULT_CHORDS, 1, 4)
+    arrangement.setChords(swapped, 'Swap chord')
+    arrangement.setChords(withChord(swapped, 3, 6), 'Swap chord')
+    expect(arrangement.snapshot.chords.degrees).toEqual([0, 4, 5, 6])
+
+    // A reload reads back what was there.
+    const reloaded = new Arrangement(parseScore(arrangement.serialize())).snapshot
+    expect(reloaded.key).toEqual({ root: 2, scale: 'dorian' })
+    expect(reloaded.chords.degrees).toEqual([0, 4, 5, 6])
+    expect(reloaded.strokes).toHaveLength(1)
+
+    // Two quick swaps are two steps; the stroke and the key come off after them.
+    arrangement.undo()
+    expect(arrangement.snapshot.chords).toEqual(swapped)
+    arrangement.undo()
+    expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
+    expect(arrangement.strokes).toHaveLength(1)
+    arrangement.undo()
+    expect(arrangement.strokes).toHaveLength(0)
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'dorian' })
+    arrangement.undo()
+    expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    arrangement.redo()
+    arrangement.redo()
+    arrangement.redo()
+    expect(arrangement.snapshot.chords.degrees).toEqual([0, 4, 5, 6])
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'dorian' })
+  })
+
+  it('saves a chord that drifted without making it an undo step', () => {
+    const arrangement = new Arrangement()
+    const swapped = withChord(DEFAULT_CHORDS, 1, 4)
+    arrangement.setChords(swapped, 'Swap chord')
+    const drifted = driftChords(swapped, DEFAULT_SCALE_LOCK, 1, () => 0.5)
+    expect(drifted.degrees).not.toEqual(swapped.degrees)
+    arrangement.setChords(drifted, 'Drift', { history: false })
+    expect(arrangement.snapshot.chords).toEqual(drifted)
+    expect(arrangement.document.history.undoStack).toHaveLength(1)
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.chords).toEqual(drifted)
+    // A swap right after is its own step, and undo takes only that swap back.
+    const again = withChord(drifted, 3, 1)
+    arrangement.setChords(again, 'Swap chord')
+    expect(arrangement.document.history.undoStack).toHaveLength(2)
+    arrangement.undo()
+    expect(arrangement.snapshot.chords).toEqual(drifted)
+    // The step before the drift goes back to how the loop was before that step.
+    arrangement.undo()
+    expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
+  })
+
+  it('writes nothing when the key or the chords are what they already were', () => {
+    const arrangement = new Arrangement()
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+    arrangement.setKey({ ...DEFAULT_SCALE_LOCK })
+    arrangement.setChords({ ...DEFAULT_CHORDS, degrees: [...DEFAULT_CHORDS.degrees] }, 'Swap chord')
+    expect(listener).not.toHaveBeenCalled()
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    // The chords keep their identity while only the key changes, and the other way round.
+    const before = arrangement.snapshot
+    arrangement.setKey({ root: 7, scale: 'lydian' })
+    expect(arrangement.snapshot.chords).toBe(before.chords)
+    const keyed = arrangement.snapshot
+    arrangement.setChords(withChord(DEFAULT_CHORDS, 0, 5), 'Swap chord')
+    expect(arrangement.snapshot.key).toBe(keyed.key)
+    expect(arrangement.snapshot.chords).not.toBe(keyed.chords)
+  })
+
+  it('reads a key or chords it cannot make sense of as the defaults', () => {
+    const score = createArrangementScore()
+    score.meta = { key: { root: 14, scale: 'blues' }, chords: 'four of them' }
+    const { key, chords } = new Arrangement(score).snapshot
+    expect(key).toEqual(DEFAULT_SCALE_LOCK)
+    expect(chords).toEqual(DEFAULT_CHORDS)
   })
 
   it('mixer and effect edits written to the same document undo in turn with the strokes', () => {

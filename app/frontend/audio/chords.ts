@@ -1,8 +1,13 @@
 // Generative chords for the selected instrument: the chord generator of
 // kkfonie's Lilt, as this app sets it up. The three files under ./lilt are
 // Lilt's own TypeScript, copied unchanged (lilt/README.md says from where);
-// this module maps the app's few choices onto Lilt's parameter record. Pure:
-// no React, no AudioContext. ChordPlayer (chord-player.ts) does the playing.
+// this module maps the app's few choices onto Lilt's parameter record, and
+// adds what the app's chord control needs on top: one chord swapped for
+// another by hand, the ring the seven chords of a key are picked from, a
+// chord the loop stays on, and chords that move on by themselves. Pure: no
+// React, no AudioContext. ChordPlayer (chord-player.ts) does the playing.
+
+import type { JsonObject, JsonValue } from '@kieranklaassen/live-mix'
 
 import type { ChordParameters } from './chord-engine'
 import { modes } from './lilt/modes'
@@ -18,6 +23,9 @@ import {
 } from './lilt/music'
 import { NOTE_NAMES, type ScaleId, type ScaleLock } from './play-tools'
 
+/** The loop is four chords, as in Lilt. */
+export const CHORD_SLOTS = [0, 1, 2, 3] as const
+
 /** The timeline has no tempo; its grid does: strokes snap to half seconds, and that is one beat. */
 export const CHORD_BEAT_SEC = 0.5
 export const CHORD_BEATS_PER_BAR = 4
@@ -28,7 +36,8 @@ const PART_FEEL = 2
 export const CHORD_FEELS = modes.map(({ id, label, description }) => ({ id, label, description }))
 
 export const CHORD_RHYTHMS = [
-  { value: 0, label: 'Held' },
+  // Not "Held": Hold is the button that keeps the loop on one chord.
+  { value: 0, label: 'Sustain' },
   { value: 1, label: 'Halves' },
   { value: 2, label: 'Quarters' },
   { value: 3, label: 'Eighths' },
@@ -52,8 +61,8 @@ export function chordColours(feel: number): readonly { value: number; label: str
 export interface ChordSetup {
   /** A Lilt feel id. */
   feel: number
-  /** One of `chordColours(feel)`, on all four chords. */
-  colour: number
+  /** One of `chordColours(feel)` for each of the four chords. */
+  colours: readonly number[]
   /** One of `CHORD_RHYTHMS`; choosing a feel sets it to the feel's own. */
   rhythm: number
   /** One of `CHORD_LENGTHS`. */
@@ -69,7 +78,7 @@ export interface ChordSetup {
  */
 export const DEFAULT_CHORDS: ChordSetup = {
   feel: 1,
-  colour: 0,
+  colours: [0, 0, 0, 0],
   rhythm: 0,
   length: 2,
   octave: 3,
@@ -80,14 +89,30 @@ function feelOf(id: number) {
   return modes.find((mode) => mode.id === id) ?? modes[1]
 }
 
-/** Another feel: its rhythm comes with it, and the colour moves to one the feel has. */
+/** Another feel: its rhythm comes with it, and each colour moves to one the feel has. */
 export function withFeel(setup: ChordSetup, feel: number): ChordSetup {
-  const colours = chordColours(feel)
+  const offered = chordColours(feel)
   return {
     ...setup,
     feel,
     rhythm: feelOf(feel).parameters.rhythm,
-    colour: colours.some(({ value }) => value === setup.colour) ? setup.colour : colours[0].value,
+    colours: setup.colours.map((colour) =>
+      offered.some(({ value }) => value === colour) ? colour : offered[0].value,
+    ),
+  }
+}
+
+/** Another chord in one place of the loop; the other three stay. */
+export function withChord(setup: ChordSetup, slot: number, degree: number): ChordSetup {
+  if (setup.degrees[slot] === degree) return setup
+  return { ...setup, degrees: setup.degrees.map((kept, i) => (i === slot ? degree : kept)) }
+}
+
+/** Another colour on one chord, or with `slot` null on all four. */
+export function withColour(setup: ChordSetup, slot: number | null, colour: number): ChordSetup {
+  return {
+    ...setup,
+    colours: setup.colours.map((kept, i) => (slot === null || i === slot ? colour : kept)),
   }
 }
 
@@ -131,10 +156,22 @@ export function chordKeyName(lock: ScaleLock): string {
   return `${NOTE_NAMES[lock.root]} ${CHORD_SCALES[lock.scale].name}`
 }
 
-/** Lilt's full parameter record for a setup in the scale bar's key. */
-export function chordParameters(setup: ChordSetup, lock: ScaleLock): ChordParameters {
+/**
+ * Lilt's full parameter record for a setup in the scale bar's key. With
+ * `hold` (0 to 3) the loop stays on that chord: all four places play it, so
+ * nothing changes as the bars go by.
+ */
+export function chordParameters(
+  setup: ChordSetup,
+  lock: ScaleLock,
+  hold: number | null = null,
+): ChordParameters {
   const feel = feelOf(setup.feel)
-  const [degree1, degree2, degree3, degree4] = setup.degrees
+  const places = CHORD_SLOTS.map((slot) => hold ?? slot)
+  const [degree1, degree2, degree3, degree4] = places.map((slot) => setup.degrees[slot])
+  const [chordColor1, chordColor2, chordColor3, chordColor4] = places.map(
+    (slot) => setup.colours[slot],
+  )
   return {
     ...defaults,
     ...feel.parameters,
@@ -142,11 +179,11 @@ export function chordParameters(setup: ChordSetup, lock: ScaleLock): ChordParame
     root: lock.root,
     scale: CHORD_SCALES[lock.scale].row,
     style: feel.id,
-    color: setup.colour,
-    chordColor1: setup.colour,
-    chordColor2: setup.colour,
-    chordColor3: setup.colour,
-    chordColor4: setup.colour,
+    color: chordColor1,
+    chordColor1,
+    chordColor2,
+    chordColor3,
+    chordColor4,
     octave: setup.octave,
     rhythm: setup.rhythm,
     bars: setup.length,
@@ -193,4 +230,175 @@ export function chordNames(setup: ChordSetup, lock: ScaleLock): ChordName[] {
       detail: `${voiced}: ${notes.map(noteName).join(' ')}`,
     }
   })
+}
+
+// --- Swapping by hand ------------------------------------------------------------------
+
+/**
+ * The seven chords of a key in the order the control lays them out: a ring
+ * of thirds with the home chord in the middle, so each chord sits between
+ * the two that share two of its three notes. A step sideways is the gentlest
+ * change there is; the far ends share nothing with the middle. The Pärt feel
+ * moves by step, so its ring is the scale.
+ */
+export function chordRing(feel: number): readonly number[] {
+  return feel === PART_FEEL ? [0, 1, 2, 3, 4, 5, 6] : [3, 5, 0, 2, 4, 6, 1]
+}
+
+/** The chord in a place moves one step round the ring: `direction` -1 or 1. */
+export function nudgeChord(setup: ChordSetup, slot: number, direction: number): ChordSetup {
+  const ring = chordRing(setup.feel)
+  const at = ring.indexOf(setup.degrees[slot])
+  const next = (((at < 0 ? 0 : at + direction) % ring.length) + ring.length) % ring.length
+  return withChord(setup, slot, ring[next])
+}
+
+/** One chord of the key, as the ring offers it for a place in the loop. */
+export interface ChordChoice {
+  degree: number
+  /** "Am", "F"; in the Pärt feel the note that moves, "E". */
+  label: string
+  /** Where it stands in the key: "vi", "IV", "vii°"; in the Pärt feel the scale step, "3". */
+  numeral: string
+  /** The notes it has in this place, lowest first: "A C E". */
+  notes: string
+  /**
+   * How many of its notes the chord it follows already has; the more, the
+   * smoother the change. Null in the Pärt feel, where every chord rests on
+   * the home triad.
+   */
+  shared: number | null
+  /** It is the chord in this place now. */
+  current: boolean
+  /** One of the other three places plays it. */
+  used: boolean
+}
+
+const NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII']
+
+function numeralOf(row: readonly number[], degree: number): string {
+  const above = (offset: number) =>
+    row[(degree + offset) % 7] + (degree + offset >= 7 ? 12 : 0) - row[degree]
+  const numeral = above(2) === 3 ? NUMERALS[degree].toLowerCase() : NUMERALS[degree]
+  return above(4) === 6 ? `${numeral}°` : numeral
+}
+
+function pitchClass(note: number): number {
+  return ((note % 12) + 12) % 12
+}
+
+/**
+ * The seven chords a place could hold, in ring order, each with the colour
+ * that place has. `after` is the place whose chord it will be heard after:
+ * the one before it in the loop, or itself while the loop stays on it.
+ */
+export function chordPalette(
+  setup: ChordSetup,
+  lock: ScaleLock,
+  slot: number,
+  after: number = (slot + 3) % 4,
+): ChordChoice[] {
+  const p = chordParameters(setup, lock)
+  const row = scales[p.scale]
+  const part = setup.feel === PART_FEEL
+  const colour = setup.colours[slot]
+  // Lilt's own notes for a chord, as written: no voice leading, no spread.
+  const written = (degrees: readonly number[], colours: readonly number[]) =>
+    voiceChords({
+      ...p,
+      voiceLeading: 0,
+      width: 0,
+      ...Object.fromEntries(degrees.map((degree, i) => [`degree${i + 1}`, degree])),
+      ...Object.fromEntries(colours.map((value, i) => [`chordColor${i + 1}`, value])),
+    })
+  const before = new Set(written(setup.degrees, setup.colours)[after].map(pitchClass))
+  const all = [0, 1, 2, 3, 4, 5, 6]
+  const chords = [
+    ...written(all.slice(0, 4), [colour, colour, colour, colour]),
+    ...written([4, 5, 6, 6], [colour, colour, colour, colour]).slice(0, 3),
+  ]
+  return chordRing(setup.feel).map((degree) => {
+    const classes = [...new Set(chords[degree].map(pitchClass))]
+    return {
+      degree,
+      label: part
+        ? NOTE_NAMES[(lock.root + row[degree]) % 12]
+        : chordLabel({ ...p, chordColor1: 0 }, degree, 0),
+      numeral: part ? String(degree + 1) : numeralOf(row, degree),
+      notes: chords[degree].map((note) => NOTE_NAMES[pitchClass(note)]).join(' '),
+      shared: part ? null : classes.filter((note) => before.has(note)).length,
+      current: setup.degrees[slot] === degree,
+      used: setup.degrees.some((other, i) => i !== slot && other === degree),
+    }
+  })
+}
+
+/**
+ * Drift: each time the loop comes round, one chord moves on. The second,
+ * third and fourth take turns and the first stays as home, so the loop
+ * keeps its shape while it never quite repeats. The new chord is Lilt's
+ * choice for that place, with its neighbours in mind.
+ */
+export function driftChords(
+  setup: ChordSetup,
+  lock: ScaleLock,
+  pass: number,
+  random: () => number = Math.random,
+): ChordSetup {
+  const slot = 1 + (((pass % 3) + 3) % 3)
+  return { ...setup, degrees: generateChords(setup, lock, slot, random) }
+}
+
+// --- Saved with the arrangement -----------------------------------------------------------
+
+/** The setup as the arrangement document keeps it. */
+export function chordsToJson(setup: ChordSetup): JsonObject {
+  return {
+    feel: setup.feel,
+    colours: [...setup.colours],
+    rhythm: setup.rhythm,
+    length: setup.length,
+    octave: setup.octave,
+    degrees: [...setup.degrees],
+  }
+}
+
+function oneOf(value: JsonValue | undefined, allowed: readonly number[], fallback: number): number {
+  return typeof value === 'number' && allowed.includes(value) ? value : fallback
+}
+
+function fourOf(
+  value: JsonValue | undefined,
+  allowed: readonly number[],
+  fallback: readonly number[],
+): number[] {
+  const list = Array.isArray(value) ? value : []
+  return CHORD_SLOTS.map((slot) => oneOf(list[slot], allowed, fallback[slot]))
+}
+
+/** A setup read back from the document; whatever is missing or out of range takes the default. */
+export function chordsFromJson(value: JsonValue | undefined): ChordSetup {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return DEFAULT_CHORDS
+  const feel = oneOf(
+    value.feel,
+    modes.map(({ id }) => id),
+    DEFAULT_CHORDS.feel,
+  )
+  const colours = chordColours(feel).map((colour) => colour.value)
+  return {
+    feel,
+    colours: fourOf(value.colours, colours, [colours[0], colours[0], colours[0], colours[0]]),
+    rhythm: oneOf(
+      value.rhythm,
+      CHORD_RHYTHMS.map((rhythm) => rhythm.value),
+      feelOf(feel).parameters.rhythm,
+    ),
+    length: oneOf(
+      value.length,
+      CHORD_LENGTHS.map((length) => length.value),
+      DEFAULT_CHORDS.length,
+    ),
+    octave: oneOf(value.octave, CHORD_OCTAVES, DEFAULT_CHORDS.octave),
+    degrees: fourOf(value.degrees, [0, 1, 2, 3, 4, 5, 6], DEFAULT_CHORDS.degrees),
+  }
 }

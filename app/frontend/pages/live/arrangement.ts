@@ -16,9 +16,10 @@
 //               clip's own offset names the part of the source instead)
 //   pending     laid down before the sound was decoded
 //
-// How much a stroke's height on the field does to its sound (the depth,
-// `paint-depth.ts`) is in the document too, as an entry of its own `meta`,
-// so turning it down is saved and undone like a stroke moved.
+// The key of the scale bar and the chord loop are in the document too, as
+// entries of its own `meta`, so a chord swapped is saved and undone like a
+// stroke moved. So is how much a stroke's height on the field does to its
+// sound (the depth, `paint-depth.ts`).
 //
 // Some clip fields and one lane are derived from the strokes: the fades
 // after crossfades, the gain from the brush size and the depth, the stroke's
@@ -43,7 +44,9 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import {
+  CHORDS_META,
   DEPTH_META,
+  KEY_META,
   brushLaneId,
   brushTracksOf,
   createArrangementScore,
@@ -52,6 +55,8 @@ import {
   soundOps,
   type SoundSpec,
 } from '@/audio/arrangement-score'
+import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
+import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { applySourceDuration, effectiveFades, type ClipFades } from './timeline-clips'
@@ -368,10 +373,34 @@ export interface ArrangementSnapshot {
   strokes: readonly SampleRegion[]
   sounds: readonly ArrangementSound[]
   loopEnabled: boolean
+  /** The key of the scale bar: the chords are in it, and the scale lock snaps to it. */
+  key: ScaleLock
+  /** The chord loop. */
+  chords: ChordSetup
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
   canUndo: boolean
   canRedo: boolean
+}
+
+/** A value read from a `meta` entry, rebuilt only when the entry's JSON changed. */
+class MetaEntry<T> {
+  private json: JsonValue | undefined
+  private value: T | null = null
+
+  constructor(
+    private readonly entry: string,
+    private readonly read: (json: JsonValue | undefined) => T,
+  ) {}
+
+  of(score: Score): T {
+    const json = score.meta?.[this.entry]
+    if (this.value === null || !(json === this.json || sameJson(json, this.json))) {
+      this.value = this.read(json)
+    }
+    this.json = json
+    return this.value
+  }
 }
 
 function sameList<T>(a: readonly T[], b: readonly T[]): boolean {
@@ -411,6 +440,8 @@ export class Arrangement {
   private gestureCount = 0
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
+  private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
+  private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
 
   constructor(score: Score = createArrangementScore()) {
     this.document = new ScoreDocument(score)
@@ -444,6 +475,8 @@ export class Arrangement {
       strokes: previous && sameList(previous.strokes, strokes) ? previous.strokes : strokes,
       sounds: previous && sameSounds(previous.sounds, sounds) ? previous.sounds : sounds,
       loopEnabled: score.transport.loop.enabled,
+      key: this.keyEntry.of(score),
+      chords: this.chordsEntry.of(score),
       depth: depthAmountOf(score),
       canUndo,
       canRedo,
@@ -454,6 +487,8 @@ export class Arrangement {
       previous.strokes === next.strokes &&
       previous.sounds === next.sounds &&
       previous.loopEnabled === next.loopEnabled &&
+      previous.key === next.key &&
+      previous.chords === next.chords &&
       previous.depth === next.depth &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
@@ -521,6 +556,23 @@ export class Arrangement {
   setLoopEnabled(enabled: boolean): void {
     if (this.document.score.transport.loop.enabled === enabled) return
     this.amend([{ type: 'transport.loop', enabled }], 'Loop')
+  }
+
+  /** The key of the scale bar, and with it of the chords: an undo step. */
+  setKey(key: ScaleLock): void {
+    const current = this.keyEntry.of(this.document.score)
+    if (current.root === key.root && current.scale === key.scale) return
+    this.setMeta(KEY_META, { root: key.root, scale: key.scale }, 'Change key', true)
+  }
+
+  /**
+   * The chord loop. A change the user made is an undo step; one the app made
+   * by itself (the chords drifting) passes `history: false` and is not.
+   */
+  setChords(chords: ChordSetup, label: string, options: { history?: boolean } = {}): void {
+    const next = chordsToJson(chords)
+    if (sameJson(chordsToJson(this.chordsEntry.of(this.document.score)), next)) return
+    this.setMeta(CHORDS_META, next, label, options.history !== false)
   }
 
   /**
@@ -599,6 +651,21 @@ export class Arrangement {
   private settle(): void {
     const score = this.document.score
     this.amend(arrangementOps(score, settledStrokes(score)), 'Settle')
+  }
+
+  private setMeta(entry: string, value: JsonObject, label: string, history: boolean): void {
+    const op: Operation = { type: 'score.setMeta', patch: { [entry]: value } }
+    if (!history) {
+      this.amend([op], label)
+    } else if (this.gesture) {
+      this.document.apply(op, { gesture: this.gesture, label })
+    } else {
+      // Sealed on both sides: two quick swaps are two steps, and a swap right
+      // after a drift is not folded into it.
+      this.document.endGesture()
+      this.document.apply(op, { label })
+      this.document.endGesture()
+    }
   }
 
   private amend(ops: Operation[], label: string): void {
