@@ -135,8 +135,11 @@ export const COVERAGE: readonly CoverageGroup[] = [
     rows: [
       { action: 'Play notes', where: 'On-screen keys; computer keys', tools: ['note_on', 'note_off', 'play_notes'], note: 'The agent names MIDI notes outright, so the keyboard\'s octave shift (Z, X) has no use for it.' },
       { action: 'Latch; scale lock, key and scale', where: 'Keyboard bar', tools: ['set_play_tools'] },
-      { action: 'Set up the generated chords and start or stop them', where: 'Chords panel', tools: ['set_chords'] },
-      { action: 'Roll new chords, or one of them', where: 'Chords panel', tools: ['generate_chords'] },
+      { action: 'Read the chord loop and what each place could take', where: 'Chords panel grid', tools: ['get_chords'] },
+      { action: 'Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all', where: 'Chords panel', tools: ['set_chords'] },
+      { action: 'Swap one chord for another of the key; step it round the ring', where: 'Chords grid; [ and ]; Shift+1 to Shift+7', tools: ['swap_chord'], note: 'A click on a chord\'s name chooses where the keys land; the agent names the place outright.' },
+      { action: 'Hold the loop on one chord; let the chords drift', where: 'Chords panel, Hold and Drift', tools: ['set_chords'] },
+      { action: 'Roll four new chords, or another for one place', where: 'Chords panel, New and Another', tools: ['generate_chords'] },
     ],
   },
   {

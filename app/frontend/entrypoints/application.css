@@ -196,6 +196,69 @@
     color: var(--lm-bg);
   }
 
+  /* The cell edits land on: a ring in the accent, under whatever else it shows. */
+  .al-cell--target:not(.al-cell--on) {
+    box-shadow: inset 0 0 0 1px var(--lm-accent);
+    color: var(--lm-text);
+  }
+
+  /*
+    The chord control's grid: the key's seven chords across, the loop's four
+    places down. A cell is lit where a place plays that chord, in the accent
+    on the row that sounds; an empty cell carries a dot the heavier the more
+    notes that chord shares with the one before it.
+  */
+  .al-chord-head {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--lm-muted);
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .al-chord {
+    position: relative;
+    padding: 0;
+    font-size: 9px;
+  }
+
+  .al-chord::after {
+    content: '';
+    inline-size: 2px;
+    block-size: 2px;
+    background: currentColor;
+    opacity: 0;
+  }
+
+  .al-chord[data-shared='1']::after {
+    opacity: 0.25;
+  }
+
+  .al-chord[data-shared='2']::after,
+  .al-chord[data-shared='3']::after,
+  .al-chord[data-shared='4']::after,
+  .al-chord[data-shared='5']::after {
+    opacity: 0.7;
+  }
+
+  .al-chord--on,
+  .al-chord--on:hover:not(:disabled) {
+    background: var(--lm-accent-soft);
+    color: var(--lm-text);
+  }
+
+  .al-chord--on::after {
+    content: none;
+  }
+
+  [data-sounding] > .al-chord--on,
+  [data-sounding] > .al-chord--on:hover:not(:disabled) {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
   /* A row in a vertical list of tabs: one cell high, the selected one lit. */
   .al-tab {
     display: flex;

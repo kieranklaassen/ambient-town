@@ -19,13 +19,24 @@ bin/dev     # run Rails + Vite dev servers
 
 ### The arrangement: saved, undone, reversed
 
-What is painted lives in one live-mix score document (`app/frontend/pages/live/arrangement.ts`, shape in `app/frontend/audio/arrangement-score.ts`): a stroke is a clip on its sound's track, and the engine renders from the document. The browser saves it to `localStorage` a moment after each change and loads it on the next visit, with each sound's mixer row and effects and the master's effects. Every edit on the field is one undo step (**Mod+Z**, **Mod+Shift+Z**, and the buttons in the header). Not in the document yet: the instrument and its effects, the input's effects, the master reverb and level, chords and scale.
+What is painted lives in one live-mix score document (`app/frontend/pages/live/arrangement.ts`, shape in `app/frontend/audio/arrangement-score.ts`): a stroke is a clip on its sound's track, and the engine renders from the document. The browser saves it to `localStorage` a moment after each change and loads it on the next visit, with each sound's mixer row and effects and the master's effects. Every edit on the field is one undo step (**Mod+Z**, **Mod+Shift+Z**, and the buttons in the header). The key and the chord loop are in the document too (its `meta`), so a chord swap is saved and undone like a stroke. Not in the document yet: the instrument and its effects, the input's effects, the master reverb and level.
 
 **Reverse** (or **9**) plays the selected stroke backwards. A stroke that plays its sound once keeps the same part of it; one that repeats keeps its trim.
 
+### Chords
+
+The Chords device in front of the instrument plays a loop of four chords in the key of the Scale bar. Its grid has the loop's four places down the side and the key's seven chords across, in a ring of thirds, so the chords next to one another share two notes. A click on the grid puts that chord in that place, and the chord that sounds changes there and then; a dot in a cell is larger the more notes the chord shares with the one before its place.
+
+- **Hold** keeps the loop on one chord. The four names become pads: a click moves to that chord, and a click on the grid changes the chord being held.
+- **Drift** replaces one of chords 2 to 4 each time the four have played through, chosen to fit its neighbours. The first chord stays as home. Moving the timeline or changing the chord length starts the count again. A drift is saved but is no undo step.
+- **Another** composes a new chord for one place, **Generate** for all four. The arrows, or **[** and **]**, move a chord to its neighbour on the ring; **Shift+1** to **Shift+7** put the first to seventh chord of the key there. They act on the chord that is held, else the one clicked by name, else the one that sounds.
+- Each chord has its own colour (triad, sus 2, 6th, 7th, add 9, 9th); the select above them sets all four.
+
+The wiring is `app/frontend/pages/live/use-chords.ts`, the panel `chords-panel.tsx`, the choices `app/frontend/audio/chords.ts`.
+
 ### Export
 
-**Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: one pass of the timeline from its start through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`). The instrument is in the file for what plays it by itself: notes the latch holds sound from the start, the generated chords play from their first chord, and both are let go at the end of the pass, which is then one loop long (32 s) unless the strokes reach further. What is played by hand (keys, MIDI, the live input) is not in the file.
+**Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: one pass of the timeline from its start through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`). The instrument is in the file for what plays it by itself: notes the latch holds sound from the start, the generated chords play from their first chord (or the one chord Hold keeps them on), and both are let go at the end of the pass, which is then one loop long (32 s) unless the strokes reach further. What is played by hand (keys, MIDI, the live input) is not in the file.
 
 ### Without the Rails server
 
@@ -52,7 +63,7 @@ Nothing is deployed yet. `.github/workflows/pages.yml` builds the standalone sit
 
 ### The agent
 
-Everything a person can do in the app, an agent can do through the same code paths: 69 tools over the page, listed against the app's controls in [`docs/agent-native.md`](docs/agent-native.md), where a test keeps the list honest. There are three ways in. The **Agent** button in the header opens a window to ask for things in words: a sound made from the app's instruments and effects, a chain, strokes on the field, a mix. A browser with WebMCP sees the same tools on `navigator.modelContext` with no set-up. And an agent that drives the page by script, such as Codex, finds them on `window.ambientLive` (`guide()`, `tools()`, `call(name, args)`, `state()`). Every call from any of the three shows as a row in the agent window, and what it paints or mixes is on the same undo history as the person's own edits.
+Everything a person can do in the app, an agent can do through the same code paths: a tool for each control, listed against the app's controls in [`docs/agent-native.md`](docs/agent-native.md), where a test keeps the list honest. There are three ways in. The **Agent** button in the header opens a window to ask for things in words: a sound made from the app's instruments and effects, a chain, strokes on the field, a mix. A browser with WebMCP sees the same tools on `navigator.modelContext` with no set-up. And an agent that drives the page by script, such as Codex, finds them on `window.ambientLive` (`guide()`, `tools()`, `call(name, args)`, `state()`). Every call from any of the three shows as a row in the agent window, and what it paints or mixes is on the same undo history as the person's own edits.
 
 The window's chat needs the Rails app and a key (next section). The static build and the desktop app have no server to reach a model through, so there the window says so; WebMCP and `window.ambientLive` work everywhere.
 

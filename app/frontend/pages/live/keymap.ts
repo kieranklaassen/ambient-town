@@ -7,6 +7,8 @@
  * Z/X shift octave (Ableton computer-keyboard convention) and are not note keys.
  * Transport shortcuts therefore never bind those bare letters.
  * Focus-filter uses Mod+F (not bare F) so F3 remains playable.
+ * The chord control sits on the brackets and the shifted digits, which
+ * neither the synth nor the tools use.
  */
 
 export type ShortcutAction =
@@ -30,6 +32,31 @@ export type ShortcutAction =
   | 'history.undo'
   | 'history.redo'
   | 'session.save'
+  | 'chord.nudgeDown'
+  | 'chord.nudgeUp'
+  | ChordPickAction
+
+/** The chord control's target becomes this chord of the key: scale degrees 0 to 6. */
+export type ChordPickAction = `chord.pick.${0 | 1 | 2 | 3 | 4 | 5 | 6}`
+
+const CHORD_PICKS: readonly ChordPickAction[] = [
+  'chord.pick.0',
+  'chord.pick.1',
+  'chord.pick.2',
+  'chord.pick.3',
+  'chord.pick.4',
+  'chord.pick.5',
+  'chord.pick.6',
+]
+
+export function isChordPick(action: ShortcutAction): action is ChordPickAction {
+  return (CHORD_PICKS as readonly ShortcutAction[]).includes(action)
+}
+
+/** The scale degree a pick action names. */
+export function chordPickDegree(action: ChordPickAction): number {
+  return CHORD_PICKS.indexOf(action)
+}
 
 /** Offset 0 is the default C3–C4 computer-keyboard range (MIDI 48–60). */
 export const KEYBOARD_OCTAVE_MIN = -4
@@ -119,6 +146,14 @@ export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
   {
     keys: 'Esc',
     description: 'Dismiss overlays / blur active control',
+  },
+  {
+    keys: '[ / ]',
+    description: 'Move the chord that plays one step round the ring, to its nearest relative',
+  },
+  {
+    keys: 'Shift+1 … Shift+7',
+    description: 'Swap the chord that plays for chord 1 to 7 of the key',
   },
   {
     keys: 'Mod+Z',
@@ -255,6 +290,16 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     }
   }
 
+  // The chord control: brackets step round the ring, shifted digits name a chord of the key.
+  if (bareKey(event) && !event.shiftKey) {
+    if (event.code === 'BracketLeft') return 'chord.nudgeDown'
+    if (event.code === 'BracketRight') return 'chord.nudgeUp'
+  }
+  if (bareKey(event) && event.shiftKey) {
+    const digit = /^Digit([1-7])$/.exec(event.code)
+    if (digit) return CHORD_PICKS[Number(digit[1]) - 1]
+  }
+
   // Mod+D only: bare D is a synth key.
   if (hasMod(event) && !event.altKey && !event.shiftKey && event.code === 'KeyD') {
     return 'stroke.duplicate'
@@ -322,6 +367,7 @@ export function keyboardNoteLabel(midiNote: number): string {
 
 /** Whether the resolved action should call preventDefault (Space scroll, etc.). */
 export function shouldPreventDefault(action: ShortcutAction): boolean {
+  if (isChordPick(action)) return true
   switch (action) {
     case 'transport.spaceStop':
     case 'transport.continue':
@@ -336,6 +382,8 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'history.undo':
     case 'history.redo':
     case 'session.save':
+    case 'chord.nudgeDown':
+    case 'chord.nudgeUp':
       return true
     case 'tool.select':
     case 'tool.paint':

@@ -11,11 +11,10 @@ import { fileURLToPath } from 'node:url'
 import type { StorageLike } from '@kieranklaassen/live-mix'
 import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
-import { DEFAULT_CHORDS } from '@/audio/chords'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
-import { DEFAULT_SCALE_LOCK, NoteRouter } from '@/audio/play-tools'
+import { NoteRouter } from '@/audio/play-tools'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import type { SampleItem } from '@/pages/live/sample-library'
@@ -69,6 +68,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const log: string[] = []
   let engine = options.engine ?? null
   const library = options.library ?? []
+  // The chord a click on the panel chose for edits, as `useChords` keeps it.
+  let picked: number | null = null
 
   const sounds = (): SoundEntry[] => [
     ...FACTORY_SAMPLES.map(({ id, name, url, sound }) => ({
@@ -108,10 +109,21 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     controls: defaultLiveControls(),
     latch: false,
     scaleOn: false,
-    scale: DEFAULT_SCALE_LOCK,
+    // The key and the chord loop are the arrangement's, as on the page.
+    get scale() {
+      return arrangement.snapshot.key
+    },
     latched: [],
-    chords: DEFAULT_CHORDS,
+    get chords() {
+      return arrangement.snapshot.chords
+    },
     chordsPlaying: false,
+    chordStep: -1,
+    chordHold: null,
+    get chordTarget() {
+      return page.chordHold ?? picked ?? Math.max(0, page.chordStep)
+    },
+    chordDrift: false,
     input: { enabled: false, busy: false, error: null, deviceLabel: null },
     latency: null,
     measurement: null,
@@ -256,14 +268,24 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       noteRouter.lock = on ? page.scale : null
     },
     setScale: (scale) => {
-      page.scale = scale
+      arrangement.setKey(scale)
       if (page.scaleOn) noteRouter.lock = scale
     },
-    setChords: (setup) => {
-      page.chords = setup
-    },
+    setChords: (setup, label) => arrangement.setChords(setup, label),
     setChordsPlaying: (playing) => {
       page.chordsPlaying = playing && engine !== null
+      page.chordStep = page.chordsPlaying ? 0 : -1
+    },
+    pickChord: (slot) => {
+      if (page.chordHold !== null) page.chordHold = slot
+      else picked = picked === slot ? null : slot
+    },
+    setChordHold: (hold) => {
+      page.chordHold = hold ? page.chordTarget : null
+      picked = null
+    },
+    setChordDrift: (drift) => {
+      page.chordDrift = drift
     },
     enableLiveInput: async () => void log.push('input on'),
     disableLiveInput: () => void log.push('input off'),
