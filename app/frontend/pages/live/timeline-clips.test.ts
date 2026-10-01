@@ -414,6 +414,34 @@ describe('applySourceDuration', () => {
     expect(resolved.durationSec).toBe(10)
     expect(clipRepeats(resolved)).toBeCloseTo(2.5, 5)
   })
+
+  it('a painted stroke reversed before its sample decoded keeps the part it was painted over', () => {
+    const painted = clip({ sourceDurationSec: null, durationSec: 1.5, fixedLength: true })
+    const resolved = applySourceDuration(reverseClip(painted), 7.5)
+    expect(resolved.reversed).toBe(true)
+    expect(resolved.durationSec).toBe(1.5)
+    // Source seconds [0, 1.5), read backwards: the same slice the forward stroke plays.
+    expect(passSourceStartSec(resolved)).toBeCloseTo(0, 5)
+    expect(resolved.offsetSec).toBeCloseTo(6, 5)
+    // And Reverse again gives back the stroke as it would have landed forwards.
+    expect(reverseClip(resolved)).toEqual(applySourceDuration(painted, 7.5))
+  })
+
+  it('a reversed stroke that takes a source too long for the loop keeps its start, like a forward one', () => {
+    const late = clip({ sourceDurationSec: null, durationSec: 2, startSec: LOOP_LENGTH_SEC - 5 })
+    const resolved = applySourceDuration(reverseClip(late), 60)
+    expect(resolved.reversed).toBe(true)
+    expect(resolved.durationSec).toBeCloseTo(5, 5)
+    expect(passSourceStartSec(resolved)).toBeCloseTo(0, 5)
+  })
+
+  it('a reversed stroke painted longer than its source repeats it from the trim it had', () => {
+    const painted = clip({ sourceDurationSec: null, durationSec: 10, fixedLength: true })
+    const resolved = applySourceDuration(reverseClip(painted), 4)
+    expect(resolved.reversed).toBe(true)
+    expect(resolved.offsetSec).toBe(0)
+    expect(clipRepeats(resolved)).toBeCloseTo(2.5, 5)
+  })
 })
 
 describe('automation', () => {

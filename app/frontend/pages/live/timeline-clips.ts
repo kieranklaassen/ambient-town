@@ -179,17 +179,21 @@ export function applySourceDuration(
   sourceDurationSec: number,
   loopLengthSec: number = LOOP_LENGTH_SEC,
 ): SampleRegion {
-  if (clip.sourceDurationSec != null || clip.fixedLength) {
-    return withClampedFades({ ...clip, sourceDurationSec })
-  }
+  if (clip.sourceDurationSec != null) return withClampedFades({ ...clip, sourceDurationSec })
   // A source longer than the room left in the loop lands trimmed to fit.
   const room = Math.max(MIN_CLIP_SEC, loopLengthSec - clip.startSec)
-  return withClampedFades({
-    ...clip,
-    sourceDurationSec,
-    offsetSec: 0,
-    durationSec: Math.max(MIN_CLIP_SEC, Math.min(sourceDurationSec, room)),
-  })
+  const forwards: SampleRegion = clip.fixedLength
+    ? { ...clip, reversed: false, sourceDurationSec }
+    : {
+        ...clip,
+        reversed: false,
+        sourceDurationSec,
+        offsetSec: 0,
+        durationSec: Math.max(MIN_CLIP_SEC, Math.min(sourceDurationSec, room)),
+      }
+  // A stroke turned round while its sound was still decoding could only take
+  // the flag. It turns round now, so it keeps the part it was painted over.
+  return withClampedFades(clip.reversed ? reverseClip(forwards) : forwards)
 }
 
 /**
