@@ -19,6 +19,7 @@ import {
 } from '@/audio/factory'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
+import { isTakeSampleId } from '@/audio/takes'
 import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
 
 import type { AgentHost, SoundEntry } from '../host'
@@ -37,7 +38,7 @@ export function needEngine(host: AgentHost): LiveEngine {
 // Sounds --------------------------------------------------------------------------
 
 export const SOUND_ID = integer(
-  'A sound id from list_sounds (factory sounds are 1000000000 and up, made sounds 2000000000 and up, library samples small positive numbers, local files negative).',
+  'A sound id from list_sounds (factory sounds are 1000000000 and up, made sounds 2000000000 and up, recorded takes 3000000000 and up, library samples small positive numbers, local files negative).',
 )
 
 /** A sound the browser lists, or one the arrangement still names though its audio is gone. */
@@ -46,7 +47,7 @@ export function findSound(host: AgentHost, soundId: number): SoundEntry {
   if (listed) return listed
   const known = host.arrangement.snapshot.sounds.find((sound) => sound.sampleId === soundId)
   if (known) {
-    const source = isMadeSampleId(soundId) ? 'made' : known.local ? 'local' : 'library'
+    const source = isTakeSampleId(soundId) ? 'take' : isMadeSampleId(soundId) ? 'made' : known.local ? 'local' : 'library'
     return { id: soundId, name: known.name, url: known.url, source }
   }
   return fail(`There is no sound ${soundId}. Call list_sounds for the ids there are.`)

@@ -11,6 +11,12 @@
 //     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → meter → destination
 //   live input (LiveInputTrack) ──────────────────┘  (getUserMedia, monitoring through the same mix)
 //
+// The live input can be recorded in time with the loop (`loop-recorder.ts`):
+// a tap after its effects and level, or before them, feeds a capture worklet,
+// and each pass of the loop comes back as a take for the field to lay down as
+// a stroke. Its channels are shaped first (`input-format.ts`): a stereo pair
+// as it is, or one input played from both sides.
+//
 // The synth track plays the app's sine core or any instrument in the device
 // registry, and every channel (synth, each brush track, the input, the
 // master) takes a chain of registry effects after the inserts listed above.
@@ -35,6 +41,7 @@
 
 import {
   Arbiter,
+  AudioTrack,
   ScoreDocument,
   createEngine,
   MASTER_OWNER,
@@ -47,7 +54,6 @@ import {
   replaceInserts,
   serializeScore,
   validatePatch,
-  type AudioTrack,
   type Device,
   type DeviceRegistry,
   type Engine,
@@ -93,13 +99,22 @@ import {
   type InstrumentDevice,
   type InstrumentParams,
 } from './instrument'
+import { InputFormat, type InputMode } from './input-format'
 import { describeContextLatency, type ContextLatency } from './latency'
 import {
   measureRoundTrip,
   type MeasureRoundTripOptions,
   type RoundTripMeasurement,
 } from './latency-probe'
+import {
+  LoopRecorder,
+  type LoopRecorderOptions,
+  type StandInOutput,
+  type StandInPlace,
+  type TakeBridge,
+} from './loop-recorder'
 import type { InstrumentMessage, InstrumentReply } from './messages'
+import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 
 export type { LoadedSample }
 export { LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
@@ -158,6 +173,56 @@ export type PresetLoad = 'swapped' | 'updated' | 'superseded'
 export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
   audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   video: false,
+}
+
+/**
+ * The same capture from one named device, asking for a stereo pair: an audio
+ * interface then hands over its first two inputs as left and right. A device
+ * with one channel still opens; `InputFormat` plays it from both sides.
+ */
+export function liveInputConstraints(deviceId: string | null = null): MediaStreamConstraints {
+  return {
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: { ideal: 2 },
+      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    },
+    video: false,
+  }
+}
+
+/** A stroke whose start is at least this far ahead is played by the scheduler without help. */
+export const STROKE_LEAD_SEC = 0.25
+/** How long after a stroke's start it can be added without being started this time round. */
+export const STROKE_PASSED_SEC = 0.03
+/** How long past its last sound, and the room that rang in, a stand-in's track is kept. */
+const STAND_IN_TRACK_GRACE_SEC = 1
+
+/** What a recording of the live input reports back; the engine supplies the rest of `LoopRecorderOptions`. */
+export type LoopRecordingHandlers = Pick<
+  LoopRecorderOptions,
+  'latencySec' | 'onLayer' | 'onProgress' | 'onEnd'
+> & {
+  /**
+   * The level and place the stroke of the layer a pass records will have, as
+   * its clip will say them, so its stand-in sounds where the stroke will.
+   * `startSec` is where the layer starts on the timeline. Left out, a
+   * stand-in plays as a clip that names none.
+   */
+  placeOf?: (pass: number, startSec: number) => StandInPlace
+}
+
+/** A stand-in's place is its stroke's clip's: only these four fields are read. */
+function standInPlace(place: StandInPlace): StandInPlace {
+  const { gainDb, pan, lowpassHz, spaceDb } = place
+  return {
+    ...(gainDb !== undefined ? { gainDb } : {}),
+    ...(pan !== undefined ? { pan } : {}),
+    ...(lowpassHz !== undefined ? { lowpassHz } : {}),
+    ...(spaceDb !== undefined ? { spaceDb } : {}),
+  }
 }
 
 /**
@@ -236,6 +301,22 @@ export class LiveEngine {
   private sineOnMaster = false
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
   private inputStream: MediaStream | null = null
+  private inputFormat: InputFormat | null = null
+  private inputModeValue: InputMode = 'stereo'
+  private inputMeter: AnalyserNode | null = null
+  private takeRecorder: TakeRecorder | null = null
+  private loopRecorderValue: LoopRecorder | null = null
+  // Takes are recorded after the input's effects and level unless asked for dry.
+  private recordWetValue = true
+  // Layers playing their first repetition in place of their strokes, by take;
+  // `strokeId` once the stroke is on the field.
+  private readonly standIns = new Map<number, { bridge: TakeBridge; strokeId: string | null }>()
+  // Where stand-ins play: tracks of the engine's own, so a stand-in goes
+  // through the nodes a clip does. One for layers whose take has no track yet,
+  // and one in front of each take's track while its stand-in sounds.
+  private standInHeads: AudioTrack | null = null
+  private readonly standInTails = new Map<number, { track: AudioTrack; into: AudioNode; endsAt: number }>()
+  private standInVoices = 0
   private readonly brushes = new Map<number, BrushTrack>()
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
@@ -392,6 +473,7 @@ export class LiveEngine {
 
   private async announceRender(): Promise<void> {
     await this.whenRendered()
+    this.settleStandIns()
     this.renderCountValue += 1
     for (const listener of [...this.renderListeners]) listener()
   }
@@ -768,21 +850,44 @@ export class LiveEngine {
 
   // Live input ---------------------------------------------------------------
 
-  /** Route a captured stream into the mix; a second call replaces the first. */
-  enableLiveInput(stream: MediaStream): void {
-    this.stopInputStream()
+  /**
+   * Route a captured stream into the mix; a second call replaces the first.
+   * The stream's channels reach the track through the input format, in the
+   * mode last set.
+   */
+  enableLiveInput(stream: MediaStream, mode: InputMode = this.inputModeValue): void {
+    this.dropInput()
     this.inputStream = stream
-    this.input.attach(stream)
+    this.inputModeValue = mode
+    const source = this.context.createMediaStreamSource(stream)
+    this.inputFormat = new InputFormat(this.context, source, mode)
+    this.input.attach(this.inputFormat.output)
+    this.tapInput()
   }
 
   /** Unwire the live input and release the capture device. */
   disableLiveInput(): void {
-    this.input.detach()
-    this.stopInputStream()
+    this.dropInput()
+    this.tapInput()
   }
 
   get liveInputEnabled(): boolean {
     return this.input.source !== null
+  }
+
+  /** The stream being captured, or null: tells a device that went away from one that was replaced. */
+  get liveInputStream(): MediaStream | null {
+    return this.inputStream
+  }
+
+  /** Which of the device's channels the input plays: the pair, their sum, or one of them from both sides. */
+  get liveInputMode(): InputMode {
+    return this.inputModeValue
+  }
+
+  setLiveInputMode(mode: InputMode): void {
+    this.inputModeValue = mode
+    this.inputFormat?.setMode(mode)
   }
 
   /** Hear the input or not; the strip's gate ramps, so no clicks. */
@@ -792,6 +897,235 @@ export class LiveEngine {
 
   get liveInputMonitor(): boolean {
     return !this.input.strip.mute
+  }
+
+  /**
+   * The highest sample coming in right now, 0..1, after the input format and
+   * before the effects, level and monitor switch: what the device is sending.
+   * 0 while there is no input.
+   */
+  liveInputLevel(): number {
+    const format = this.inputFormat
+    if (!format) return 0
+    if (!this.inputMeter) {
+      this.inputMeter = this.context.createAnalyser()
+      this.inputMeter.fftSize = 1024
+      format.output.connect(this.inputMeter)
+    }
+    const window = new Float32Array(this.inputMeter.fftSize)
+    this.inputMeter.getFloatTimeDomainData(window)
+    let peak = 0
+    for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+    return Math.min(1, peak)
+  }
+
+  // Recording the live input ---------------------------------------------------
+
+  /**
+   * The recorder that lays the live input down in time with the loop. Made on
+   * first use (its capture worklet has to load) and kept; a second call hands
+   * back the same one with the new handlers ignored.
+   */
+  async loopRecorder(
+    handlers: LoopRecordingHandlers,
+    devices: TakeRecorderOptions = {},
+  ): Promise<LoopRecorder> {
+    if (this.loopRecorderValue) return this.loopRecorderValue
+    const recorder = await TakeRecorder.create(this.context, devices)
+    // Another call got there while the worklet loaded.
+    if (this.loopRecorderValue) {
+      recorder.dispose()
+      return this.loopRecorderValue
+    }
+    this.takeRecorder = recorder
+    this.loopRecorderValue = new LoopRecorder({
+      context: this.context,
+      transport: this.engine.transport,
+      ticker: this.engine.scheduler,
+      recorder,
+      ...handlers,
+      // Beside the strokes, so a stand-in takes the Clips level and pan as its
+      // stroke will, and placed as that stroke's clip will be.
+      bridgeOutput: (pass, startSec) =>
+        this.standInOutput(this.standInHeadTrack(), handlers.placeOf?.(pass, startSec) ?? {}),
+    })
+    this.tapInput()
+    return this.loopRecorderValue
+  }
+
+  /** Whether takes are recorded after the input's effects and level (the default) or as the input comes in. */
+  get recordWet(): boolean {
+    return this.recordWetValue
+  }
+
+  setRecordWet(wet: boolean): void {
+    this.recordWetValue = wet
+    this.tapInput()
+  }
+
+  /**
+   * A take's stroke is about to be laid on the field while its layer has a
+   * stand-in playing. A stroke whose start is still comfortably ahead will be
+   * played by the scheduler itself, so the stand-in is dropped. Otherwise the
+   * stand-in is given the rest of the layer, through the take's own track so
+   * its mixer row and effects apply, and plays this repetition; the stroke
+   * plays from the next one. `place` is the level and place the stroke's clip
+   * will have, so the two sound alike. Resolves once the stroke can be added
+   * without the scheduler also starting it this time round.
+   */
+  async standInFor(
+    sampleId: number,
+    bridge: TakeBridge,
+    durationSec: number,
+    place: StandInPlace = {},
+  ): Promise<void> {
+    if (bridge.startsAt - this.context.currentTime > STROKE_LEAD_SEC) {
+      bridge.stop()
+      return
+    }
+    const loaded = this.sample(sampleId)
+    if (loaded) {
+      const track = this.standInTailTrack(sampleId, bridge.startsAt + durationSec)
+      bridge.continueWith(loaded.buffer, this.standInOutput(track, place), durationSec)
+    }
+    this.standIns.set(sampleId, { bridge, strokeId: null })
+    while (this.context.currentTime < bridge.startsAt + STROKE_PASSED_SEC) {
+      const waitSec = bridge.startsAt + STROKE_PASSED_SEC - this.context.currentTime
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.max(10, waitSec * 1000)))
+      if (this.standIns.get(sampleId)?.bridge !== bridge) return
+    }
+  }
+
+  /**
+   * The stroke a stand-in is playing for has been written to the document.
+   * Once the graph has caught up with that, the stand-in follows the stroke:
+   * moved down the field it moves back with it, and taken off again (deleted,
+   * undone, muted) it stops, whatever other strokes the take has by then.
+   * Until the graph has caught up, the stroke not being there means nothing.
+   */
+  takeLaid(sampleId: number, strokeId: string): void {
+    const standIn = this.standIns.get(sampleId)
+    if (!standIn) return
+    void this.whenRendered().then(() => {
+      if (this.standIns.get(sampleId) !== standIn) return
+      standIn.strokeId = strokeId
+      this.settleStandIns()
+    })
+  }
+
+  /**
+   * Stops stand-ins whose strokes have left the field, moves the others to
+   * where their strokes now sit, and forgets the ones that have played out.
+   */
+  private settleStandIns(): void {
+    const now = this.context.currentTime
+    for (const [sampleId, { bridge, strokeId }] of this.standIns) {
+      if (!bridge.playingAt(now)) {
+        this.standIns.delete(sampleId)
+        continue
+      }
+      if (strokeId === null) continue
+      const stroke = this.brushTrack(sampleId)
+        ?.track.clips.audible()
+        .find((clip) => clip.id === strokeId)
+      if (stroke) {
+        bridge.place(standInPlace(stroke))
+      } else {
+        bridge.stop()
+        this.standIns.delete(sampleId)
+      }
+    }
+    this.sweepStandInTracks()
+  }
+
+  /**
+   * Starts a stand-in as a voice of `track` with the level and place of its
+   * stroke's clip: through the same nodes the clip will play through, so
+   * nothing tells the first repetition from the ones after it.
+   */
+  private standInOutput(track: AudioTrack, place: StandInPlace): StandInOutput {
+    const placed = standInPlace(place)
+    return (buffer, when, offsetSec, durationSec) => {
+      const key = `stand-in-${(this.standInVoices += 1)}`
+      const voice = track.play(
+        key,
+        { buffer, offsetSec, durationSec, fadeInSec: 0, fadeOutSec: 0, fadeCurve: 'linear', ...placed },
+        when,
+      )
+      if (!voice) return null
+      return { source: voice.source, gain: voice.gain, place: (to) => void track.place(key, { gainDb: 0, ...to }) }
+    }
+  }
+
+  /**
+   * A track of the engine's own, outside the document and the scheduler: an
+   * edit elsewhere cannot cancel what it has set to play, and it sends into
+   * the room every track shares.
+   */
+  private standInTrack(name: string, destination: AudioNode): AudioTrack {
+    return new AudioTrack(this.context, {
+      name,
+      destination,
+      samples: this.engine.samples,
+      now: () => this.context.currentTime,
+      spaceImpulse: () => this.engine.spaceImpulse(),
+    })
+  }
+
+  /** Where a stand-in plays before its take has a track: beside the strokes. */
+  private standInHeadTrack(): AudioTrack {
+    this.standInHeads ??= this.standInTrack('take-stand-in', this.clips.input)
+    return this.standInHeads
+  }
+
+  /**
+   * Where the rest of a stand-in plays: in front of its take's own track, so
+   * that track's mixer row and effects apply. Kept until the stand-in has
+   * ended (`endsAt`) and its room has died away.
+   */
+  private standInTailTrack(sampleId: number, endsAt: number): AudioTrack {
+    this.sweepStandInTracks()
+    const into = this.brushTrack(sampleId)?.track.strip.input
+    if (!into) return this.standInHeadTrack()
+    const known = this.standInTails.get(sampleId)
+    if (known && known.into === into) {
+      known.endsAt = Math.max(known.endsAt, endsAt)
+      return known.track
+    }
+    known?.track.dispose()
+    const track = this.standInTrack(`take-stand-in-${sampleId}`, into)
+    this.standInTails.set(sampleId, { track, into, endsAt })
+    return track
+  }
+
+  /** Takes down the stand-in tracks whose sound, and the room it rang in, have gone. */
+  private sweepStandInTracks(): void {
+    const now = this.context.currentTime
+    for (const [sampleId, { track, endsAt }] of this.standInTails) {
+      // A track that sent nothing into the room has none to wait for.
+      const roomSec = track.space?.buffer?.duration ?? 0
+      if (now < endsAt + roomSec + STAND_IN_TRACK_GRACE_SEC) continue
+      track.dispose()
+      this.standInTails.delete(sampleId)
+    }
+  }
+
+  /** Points the take recorder at the live input: after its effects and level, or straight off the input format. */
+  private tapInput(): void {
+    const recorder = this.takeRecorder
+    if (!recorder) return
+    const format = this.inputFormat
+    if (!format) recorder.disconnect()
+    else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
+  }
+
+  private dropInput(): void {
+    this.input.detach()
+    this.inputMeter?.disconnect()
+    this.inputMeter = null
+    this.inputFormat?.dispose()
+    this.inputFormat = null
+    this.stopInputStream()
   }
 
   /** What the context reports about its own buffering. */
@@ -877,7 +1211,15 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
-    this.stopInputStream()
+    this.loopRecorderValue?.dispose()
+    this.takeRecorder?.dispose()
+    for (const { bridge } of this.standIns.values()) bridge.stop()
+    this.standIns.clear()
+    this.standInHeads?.dispose()
+    this.standInHeads = null
+    for (const { track } of this.standInTails.values()) track.dispose()
+    this.standInTails.clear()
+    this.dropInput()
     this.stopPreview()
     for (const [device, timer] of this.retiring) {
       clearTimeout(timer)

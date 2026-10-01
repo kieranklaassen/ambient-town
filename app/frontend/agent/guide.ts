@@ -26,7 +26,7 @@ import { DEVICES } from './tools/shared'
 const WORDS = `Ambient Live is a workstation for ambient music. The person paints sound onto a timeline, plays an instrument over it, shapes both with effects, and exports the result.
 
 Words the app uses, and you should use with the person:
-- Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours or earlier ones); the library holds uploads; the local folder holds files from the person's disk. Every sound has a numeric id (soundId).
+- Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours or earlier ones); the library holds uploads; the local folder holds files from the person's disk; takes are what the person recorded from the live input. Every sound has a numeric id (soundId).
 - Stroke: one painted piece of a sound on the timeline, from a start time for a length, on some rows. Longer than its sound, it repeats it. A stroke has fades, a mute, a reverse switch and a level automation line.
 - Field: the timeline, a ${LOOP_LENGTH_SEC}-second loop. Time runs left to right and snaps to ${SNAP_SEC} s. Rows run top to bottom and are the depth of the field: a stroke on the top row is in front, and each row down plays it further away (quieter, duller, off to a side, deeper in a room), fully back ${DEPTH_ROWS} rows down. set_depth scales that, and 0 makes every row sound the same. A stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
 - Brush: the sound the person's pointer paints with, and the sound a sample instrument plays.
@@ -34,6 +34,7 @@ Words the app uses, and you should use with the person:
 - Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.
 - Preset: an instrument with its settings and effects, loaded onto the instrument channel. Chain: effects only, loaded onto any channel.
 - Mix: each painted sound has a row with level, pan, mute and solo.
+- Take: a recording of the live input. Recording (set_recording) runs with the loop: each time it comes round, what the person played lands as a take with a stroke of its own, and the next pass is recorded over it. With a layer fade set (set_input_source), each new layer turns the earlier ones down, like a tape loop.
 - Chords: a loop of four chords of the key that plays the instrument (get_chords). Each place holds one of the key's seven chords; swap_chord changes one while the rest play on.
 
 How it behaves:

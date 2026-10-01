@@ -51,6 +51,8 @@ import {
   createArrangementScore,
   soundOps,
 } from './arrangement-score'
+import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
+import { TAKE_RECORDER_PROCESSOR_NAME } from './take-recorder'
 import {
   MIDI_MAP_STORAGE_KEY,
   createLiveControlSurface,
@@ -70,13 +72,17 @@ import {
   SCHEDULE_LOOKAHEAD_SEC,
   brushTrackName,
   type LiveEngine,
+  liveInputConstraints,
   SINE_KEY_GAIN,
   SINE_TAIL_MS,
+  STROKE_LEAD_SEC,
+  STROKE_PASSED_SEC,
   SYNC_TIMEOUT_MS,
 } from './live-engine'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
+vi.mock('./take-recorder-processor?worker&url', () => ({ default: '/take-recorder.js' }))
 
 const here = dirname(fileURLToPath(import.meta.url))
 let engineModule: WebAssembly.Module
@@ -962,6 +968,14 @@ describe('LiveEngine follows the arrangement', () => {
   })
 })
 
+/** The library's mock has no splitter or merger; gains stand in for the input format's matrix. */
+function withChannelNodes(ctx: MockAudioContext) {
+  Object.assign(ctx, {
+    createChannelSplitter: () => ctx.createGain(),
+    createChannelMerger: () => ctx.createGain(),
+  })
+}
+
 function mockStream() {
   const stopped: string[] = []
   const track = (id: string) => ({ id, stop: () => void stopped.push(id) })
@@ -986,7 +1000,9 @@ describe('LiveEngine live input', () => {
     const source = ctx.streamSources[0]
     expect(source.mediaStream).toBe(stream)
     const master = ctx.gains[0]
-    expect(source.isConnectedTo(live.input.gainNode as unknown as MockAudioNode)).toBe(true)
+    // Through the input format, which hands the track a pair whatever the device gave.
+    expect(source.isConnectedTo(live.input.gainNode as unknown as MockAudioNode)).toBe(false)
+    expect(source.reaches(live.input.gainNode as unknown as MockAudioNode)).toBe(true)
     expect(source.reaches(master)).toBe(true)
     expect(source.reaches(ctx.destination)).toBe(true)
     expect(ctx.allNodes().length).toBeGreaterThan(nodesBefore)
@@ -1031,6 +1047,377 @@ describe('LiveEngine live input', () => {
     const { live } = await build()
     expect(live.latency()).toEqual({ sampleRate: 48000, baseLatencySec: 0, outputLatencySec: 0 })
     await expect(live.measureRoundTripLatency()).rejects.toThrow(/Enable the live input/)
+  })
+
+  it('asks the device for a stereo pair with voice processing off', () => {
+    expect(liveInputConstraints()).toEqual({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: { ideal: 2 },
+      },
+      video: false,
+    })
+    expect(liveInputConstraints('usb-interface').audio).toMatchObject({
+      deviceId: { exact: 'usb-interface' },
+    })
+  })
+
+  it('remembers which channels the input plays, across devices', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    expect(live.liveInputMode).toBe('stereo')
+    // Set before there is an input: the next one opens in it.
+    live.setLiveInputMode('left')
+    live.enableLiveInput(mockStream().stream)
+    expect(live.liveInputMode).toBe('left')
+    const cells = () => ctx.gains.filter((gain) => gain.gain.lastEvent('setTargetAtTime')?.args[2] === 0.005)
+    const before = cells().length
+    live.setLiveInputMode('mono')
+    expect(live.liveInputMode).toBe('mono')
+    expect(cells().length).toBeGreaterThanOrEqual(before)
+    live.enableLiveInput(mockStream().stream)
+    expect(live.liveInputMode).toBe('mono')
+    expect(ctx.streamSources[1].reaches(ctx.destination)).toBe(true)
+    // The first device's path is gone.
+    expect(ctx.streamSources[0].reaches(ctx.destination)).toBe(false)
+  })
+
+  it('meters what the device sends, ahead of the monitor switch', async () => {
+    const { ctx, live } = await build()
+    expect(live.liveInputLevel()).toBe(0)
+    live.enableLiveInput(mockStream().stream)
+    const analysers = ctx.analysers.length
+    expect(live.liveInputLevel()).toBe(0)
+    const meter = ctx.analysers[analysers]
+    expect(ctx.streamSources[0].reaches(meter)).toBe(true)
+    meter.level = 0.4
+    live.setLiveInputMonitor(false)
+    expect(live.liveInputLevel()).toBeCloseTo(0.4, 6)
+    meter.level = 3
+    expect(live.liveInputLevel()).toBe(1)
+    // One meter, however often it is read.
+    expect(ctx.analysers).toHaveLength(analysers + 1)
+    live.disableLiveInput()
+    expect(live.liveInputLevel()).toBe(0)
+  })
+})
+
+describe('LiveEngine recording the live input', () => {
+  const handlers = { latencySec: () => 0.02, onLayer: () => {} }
+  const takeDevices = { createNode: mockNodeFactory }
+  const capture = (ctx: MockAudioContext) =>
+    ctx.workletNodes.find((node) => node.name === TAKE_RECORDER_PROCESSOR_NAME)!
+
+  it('makes one recorder, on first use', async () => {
+    const { ctx, live } = await build()
+    expect(capture(ctx)).toBeUndefined()
+    const [first, second] = await Promise.all([
+      live.loopRecorder(handlers, takeDevices),
+      live.loopRecorder(handlers, takeDevices),
+    ])
+    expect(second).toBe(first)
+    expect(await live.loopRecorder(handlers, takeDevices)).toBe(first)
+    expect(ctx.audioWorklet.modules).toContain('/take-recorder.js')
+    expect(first.state).toBe('idle')
+  })
+
+  it('records the input after its effects and level, and before the monitor switch', async () => {
+    const { ctx, live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    await live.loopRecorder(handlers, takeDevices)
+    const node = capture(ctx)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    const gate = live.input.strip.gate as unknown as MockAudioNode
+    expect(live.recordWet).toBe(true)
+    expect(fader.isConnectedTo(node)).toBe(true)
+    expect(gate.reaches(node)).toBe(false)
+    // A tap: nothing the recorder hears goes on to the mix through it.
+    expect(node.reaches(ctx.destination)).toBe(false)
+  })
+
+  it('records the input as it comes in when asked for dry', async () => {
+    const { ctx, live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    await live.loopRecorder(handlers, takeDevices)
+    const node = capture(ctx)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    live.setRecordWet(false)
+    expect(live.recordWet).toBe(false)
+    expect(fader.isConnectedTo(node)).toBe(false)
+    expect(ctx.streamSources[0].reaches(node)).toBe(true)
+    expect((live.input.gainNode as unknown as MockAudioNode).reaches(node)).toBe(false)
+  })
+
+  it('follows the input to a new device, and lets go when there is none', async () => {
+    const { ctx, live } = await build()
+    await live.loopRecorder(handlers, takeDevices)
+    const node = capture(ctx)
+    live.setRecordWet(false)
+    live.enableLiveInput(mockStream().stream)
+    expect(ctx.streamSources[0].reaches(node)).toBe(true)
+    live.enableLiveInput(mockStream().stream)
+    expect(ctx.streamSources[0].reaches(node)).toBe(false)
+    expect(ctx.streamSources[1].reaches(node)).toBe(true)
+    live.disableLiveInput()
+    expect(ctx.streamSources[1].reaches(node)).toBe(false)
+  })
+
+  it('records in time with the transport the engine plays on', async () => {
+    const { live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    const looper = await live.loopRecorder(handlers, takeDevices)
+    expect(looper.start()).toBe(false)
+    live.engine.transport.start()
+    expect(looper.start()).toBe(true)
+    live.engine.transport.stop()
+    expect(looper.state).not.toBe('recording')
+    await live.close()
+  })
+
+  /** A take with its sound loaded and its track made, as the page has it when a layer lands. */
+  async function take(live: LiveEngine, sampleId: number, seconds: number) {
+    await live.adoptSample(sampleId, {
+      sampleRate: 48000,
+      channels: [new Float32Array(48000 * seconds)],
+    })
+    return addSound(live, sampleId)
+  }
+  const head = { sampleRate: 48000, channels: [new Float32Array(48000 * 2)] }
+  /** Where a stand-in's head plays in these tests: straight out, as before its take has a track. */
+  const beside = (ctx: MockAudioContext, live: LiveEngine) =>
+    plainStandIn(asAudioContext(ctx), live.context.destination)
+
+  it('gives a stand-in the rest of its layer, through the track of the take', async () => {
+    vi.useFakeTimers()
+    const { ctx, live } = await build()
+    const brush = await take(live, 77, 30)
+    ctx.currentTime = 4
+    const bridge = new TakeBridge(asAudioContext(ctx), beside(ctx, live), head, 4)
+    ctx.currentTime = 4.2
+    const sources = ctx.sources.length
+    let ready = false
+    void live.standInFor(77, bridge, 30).then(() => {
+      ready = true
+    })
+    await vi.advanceTimersByTimeAsync(50)
+    const rest = ctx.sources[sources]
+    expect(rest.buffer).toBe(live.sample(77)?.buffer)
+    expect(rest.startCalls.calls[0]![0]).toBeCloseTo(4.2 + HANDOVER_LEAD_SEC, 9)
+    expect(rest.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
+    expect(bridge.endsAt).toBeCloseTo(34, 9)
+    // The start has long passed: the stroke can go on the field at once.
+    expect(ready).toBe(true)
+  })
+
+  it('waits for the start of the stroke to pass before it is laid down', async () => {
+    vi.useFakeTimers()
+    const { ctx, live } = await build()
+    await take(live, 78, 30)
+    ctx.currentTime = 6
+    // Set for a moment from now: too soon for the scheduler, so the stand-in plays it.
+    const bridge = new TakeBridge(asAudioContext(ctx), beside(ctx, live), head, 6.1)
+    let ready = false
+    void live.standInFor(78, bridge, 30).then(() => {
+      ready = true
+    })
+    await vi.advanceTimersByTimeAsync(60)
+    expect(ready).toBe(false)
+    ctx.currentTime = 6.1 + STROKE_PASSED_SEC + 0.001
+    await vi.advanceTimersByTimeAsync(200)
+    expect(ready).toBe(true)
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+  })
+
+  it('leaves a stroke whose start is well ahead to the scheduler', async () => {
+    const { ctx, live } = await build()
+    await take(live, 79, 30)
+    ctx.currentTime = 6
+    const bridge = new TakeBridge(asAudioContext(ctx), beside(ctx, live), head, 6 + STROKE_LEAD_SEC + 0.1)
+    const sources = ctx.sources.length
+    await live.standInFor(79, bridge, 30)
+    expect(ctx.sources).toHaveLength(sources)
+    expect(bridge.playingAt(ctx.currentTime)).toBe(false)
+    expect(ctx.sources[sources - 1].stopCalls.count).toBe(1)
+  })
+
+  it('stops a stand-in when its stroke is taken off the field again', async () => {
+    vi.useFakeTimers()
+    const { ctx, live } = await build()
+    const brush = await take(live, 80, 30)
+    const stroke = { ...clip('take-stroke', 80), durationSec: 30 }
+    ctx.currentTime = 4
+    const bridge = new TakeBridge(asAudioContext(ctx), beside(ctx, live), head, 4)
+    ctx.currentTime = 4.2
+    const waiting = live.standInFor(80, bridge, 30)
+    await vi.advanceTimersByTimeAsync(50)
+    await waiting
+    vi.useRealTimers()
+    // Edits before the stroke is on the field leave the stand-in playing.
+    await edit(live, { type: 'clip.add', track: 'brush-80', clip: stroke })
+    await edit(live, { type: 'clip.remove', track: 'brush-80', id: stroke.id })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+
+    await edit(live, { type: 'clip.add', track: 'brush-80', clip: stroke })
+    live.takeLaid(80, stroke.id)
+    await edit(live, { type: 'clip.remove', track: 'brush-80', id: stroke.id })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(false)
+  })
+
+  it('stops a stand-in when its stroke is taken off, though another stroke of the take stays', async () => {
+    const { ctx, live } = await build()
+    await take(live, 86, 30)
+    const { bridge } = await standingIn(ctx, live, 86)
+    const stroke = { ...clip('take-stroke', 86), durationSec: 30 }
+    await edit(live, { type: 'clip.add', track: 'brush-86', clip: stroke })
+    live.takeLaid(86, stroke.id)
+    // The take is painted a second time, further along.
+    await edit(live, {
+      type: 'clip.add',
+      track: 'brush-86',
+      clip: { ...clip('painted-again', 86), startSec: 20, durationSec: 5 },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+
+    await edit(live, { type: 'clip.remove', track: 'brush-86', id: stroke.id })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(false)
+    await live.close()
+  })
+
+  it('does not take a stroke for gone before the graph has caught up with it', async () => {
+    const { ctx, live } = await build()
+    await take(live, 87, 30)
+    const { bridge } = await standingIn(ctx, live, 87)
+    const stroke = { ...clip('take-stroke', 87), durationSec: 30 }
+    // Written to the document and reported laid in the same turn, as the page does.
+    const added = edit(live, { type: 'clip.add', track: 'brush-87', clip: stroke })
+    live.takeLaid(87, stroke.id)
+    await added
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+    await live.close()
+  })
+
+  /** A stand-in for take `sampleId` with the rest of its layer set to play, as when the layer has just landed. */
+  async function standingIn(
+    ctx: MockAudioContext,
+    live: LiveEngine,
+    sampleId: number,
+    place?: Parameters<LiveEngine['standInFor']>[3],
+  ) {
+    vi.useFakeTimers()
+    ctx.currentTime = 4
+    const bridge = new TakeBridge(asAudioContext(ctx), beside(ctx, live), head, 4)
+    ctx.currentTime = 4.2
+    const sources = ctx.sources.length
+    const waiting = live.standInFor(sampleId, bridge, 30, place)
+    await vi.advanceTimersByTimeAsync(50)
+    await waiting
+    vi.useRealTimers()
+    return { bridge, rest: ctx.sources[sources]! }
+  }
+
+  it('plays the rest of a stand-in as its stroke will sound: its level, its side, its top end, its room', async () => {
+    const { ctx, live } = await build()
+    const brush = await take(live, 81, 30)
+    const [panners, filters, convolvers] = [ctx.panners.length, ctx.filters.length, ctx.convolvers.length]
+    const { rest } = await standingIn(ctx, live, 81, { gainDb: -6, pan: 0.4, lowpassHz: 6000, spaceDb: -12 })
+
+    // The nodes a placed clip plays through, in front of the take's own track.
+    expect(ctx.panners).toHaveLength(panners + 1)
+    expect(ctx.panners.at(-1)!.pan.value).toBeCloseTo(0.4, 6)
+    expect(ctx.filters).toHaveLength(filters + 1)
+    expect(ctx.filters.at(-1)!.frequency.value).toBe(6000)
+    expect(ctx.convolvers).toHaveLength(convolvers + 1)
+    expect(ctx.convolvers.at(-1)!.buffer).toBe(live.engine.spaceImpulse())
+    expect(rest.reaches(ctx.panners.at(-1)!)).toBe(true)
+    expect(rest.reaches(ctx.convolvers.at(-1)!)).toBe(true)
+    expect(ctx.panners.at(-1)!.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
+    expect(ctx.convolvers.at(-1)!.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
+    await live.close()
+  })
+
+  it('plays a stand-in straight into the track where the field is flat', async () => {
+    const { ctx, live } = await build()
+    await take(live, 82, 30)
+    const [panners, filters] = [ctx.panners.length, ctx.filters.length]
+    await standingIn(ctx, live, 82, { gainDb: 0 })
+    expect(ctx.panners).toHaveLength(panners)
+    expect(ctx.filters).toHaveLength(filters)
+    await live.close()
+  })
+
+  it('keeps the rest of a stand-in set to play through an edit made before it starts', async () => {
+    const { ctx, live } = await build()
+    const brush = await take(live, 83, 30)
+    live.engine.transport.start()
+    const { bridge, rest } = await standingIn(ctx, live, 83)
+    // The layer's own stroke goes on the field before the rest has begun:
+    // the scheduler takes back what it had set to play, and this is not its.
+    expect(rest.startCalls.calls[0]![0]).toBeGreaterThan(ctx.currentTime)
+    await edit(live, { type: 'clip.add', track: 'brush-83', clip: { ...clip('take-stroke', 83), durationSec: 30 } })
+    expect(rest.stopCalls.count).toBe(0)
+    expect(rest.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+    await live.close()
+  })
+
+  it('moves a stand-in with its stroke when that is dragged down the field', async () => {
+    const { ctx, live } = await build()
+    await take(live, 84, 30)
+    const { bridge } = await standingIn(ctx, live, 84, { gainDb: 0, pan: 0 })
+    const stroke = { ...clip('take-stroke', 84), durationSec: 30, pan: 0 }
+    await edit(live, { type: 'clip.add', track: 'brush-84', clip: stroke })
+    live.takeLaid(84, stroke.id)
+    const panner = ctx.panners.at(-1)!
+    expect(panner.pan.eventsFor('setTargetAtTime')).toHaveLength(0)
+
+    await edit(live, {
+      type: 'clip.update',
+      track: 'brush-84',
+      id: stroke.id,
+      patch: { gainDb: -4, pan: -0.5, lowpassHz: 9000 },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(panner.pan.lastEvent('setTargetAtTime')?.args[0]).toBeCloseTo(-0.5, 6)
+    expect(ctx.filters.at(-1)!.frequency.lastEvent('setTargetAtTime')?.args[0]).toBe(9000)
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+    await live.close()
+  })
+
+  it('takes a stand-in\'s track down once its sound and its room have gone', async () => {
+    const { ctx, live } = await build()
+    const brush = await take(live, 85, 30)
+    await standingIn(ctx, live, 85, { gainDb: -6, pan: 0.4, spaceDb: -12 })
+    const room = ctx.convolvers.at(-1)!
+    expect(room.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
+    // The stand-in has ended, but its room has not died away yet: the track stays.
+    ctx.currentTime = 4 + 30 + live.engine.spaceImpulse().duration / 2
+    await edit(live, { type: 'clip.add', track: 'brush-85', clip: clip('soon', 85) })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(room.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
+    // Long after: the next change to the graph sweeps it up.
+    ctx.currentTime = 4 + 30 + live.engine.spaceImpulse().duration + 5
+    await edit(live, { type: 'clip.add', track: 'brush-85', clip: clip('later', 85) })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(room.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(false)
+    await live.close()
+  })
+
+  it('close takes the recorder down with the engine', async () => {
+    const { ctx, live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    const looper = await live.loopRecorder(handlers, takeDevices)
+    live.engine.transport.start()
+    looper.start()
+    await live.close()
+    expect(looper.state).toBe('idle')
+    expect(capture(ctx).port.onmessage).toBeNull()
   })
 })
 

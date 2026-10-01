@@ -5,7 +5,7 @@
  * Synth collision policy (see `keyboard.tsx` KEYS):
  * bare letter keys a/w/s/e/d/f/t/g/y/h/u/j/k drive the sine keyboard.
  * Z/X shift octave (Ableton computer-keyboard convention) and are not note keys.
- * Transport shortcuts therefore never bind those bare letters.
+ * Transport shortcuts therefore never bind those bare letters (L loops, R records).
  * Focus-filter uses Mod+F (not bare F) so F3 remains playable.
  * The chord control sits on the brackets and the shifted digits, which
  * neither the synth nor the tools use.
@@ -15,6 +15,7 @@ export type ShortcutAction =
   | 'transport.spaceStop'
   | 'transport.continue'
   | 'transport.home'
+  | 'transport.record'
   | 'loop.toggle'
   | 'browser.focusFilter'
   | 'keyboard.octaveDown'
@@ -102,6 +103,10 @@ export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
   {
     keys: 'L',
     description: 'Toggle arrangement loop',
+  },
+  {
+    keys: 'R',
+    description: 'Record the live input onto the field / stop recording',
   },
   {
     keys: '1 / 2 / 3 / 4',
@@ -269,6 +274,15 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     return 'loop.toggle'
   }
 
+  // R is no synth key (the row above the notes stops at W, E, T, Y, U).
+  if (
+    bareKey(event) &&
+    !event.shiftKey &&
+    (event.key === 'r' || event.key === 'R' || event.code === 'KeyR')
+  ) {
+    return 'transport.record'
+  }
+
   // Tools sit on the digits, which no synth key uses.
   if (bareKey(event) && !event.shiftKey) {
     switch (event.code) {
@@ -372,6 +386,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'transport.spaceStop':
     case 'transport.continue':
     case 'transport.home':
+    case 'transport.record':
     case 'loop.toggle':
     case 'browser.focusFilter':
     case 'keyboard.octaveDown':

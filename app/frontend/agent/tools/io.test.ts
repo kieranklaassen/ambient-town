@@ -4,6 +4,7 @@ import { MIDI_OMNI, MidiDecoder, type ControlEvent } from '@kieranklaassen/live-
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { liveControl, type LiveControlId } from '@/audio/live-controls'
+import { takeSampleId, takeUrl } from '@/audio/takes'
 import type { LiveEngine } from '@/audio/live-engine'
 
 import { runTool } from '../run'
@@ -47,16 +48,20 @@ function mapped(result: Row): string[] {
   return result.mappings.map((mapping: Row) => mapping.controlId)
 }
 
+const TAKE = takeSampleId(1)
+const OTHER_TAKE = takeSampleId(2)
+const take = (id: number, name: string, durationSec = 32) => ({ id, name, url: takeUrl(id), durationSec })
+
 /** A page whose live input comes on when asked, as it does once the person has allowed the microphone. */
 function hostWithMicrophone(): TestHost {
   const host = createTestHost({ engine })
   host.enableLiveInput = async () => {
     host.log.push('input on')
-    host.page.input = { enabled: true, busy: false, error: null, deviceLabel: 'Built-in Microphone' }
+    host.page.input = { ...host.page.input, enabled: true, error: null, deviceLabel: 'Built-in Microphone' }
   }
   host.disableLiveInput = () => {
     host.log.push('input off')
-    host.page.input = { enabled: false, busy: false, error: null, deviceLabel: null }
+    host.page.input = { ...host.page.input, enabled: false, error: null, deviceLabel: null }
   }
   return host
 }
@@ -273,17 +278,46 @@ describe('get_live_input', () => {
     expect(await call(createTestHost(), 'get_live_input')).toEqual({
       enabled: false,
       device: null,
+      deviceId: null,
+      devices: [],
+      channels: 'stereo',
       monitor: true,
       level: 1,
       pan: 0,
       error: null,
+      takes: { withEffects: true, layerFadeDb: 0, movedEarlierMs: 50, movedEarlierBy: 'estimated' },
       latency: null,
+    })
+  })
+
+  it('lists the devices there are to choose from, the one asked for and the channels in use', async () => {
+    const host = createTestHost()
+    host.page.input = {
+      ...host.page.input,
+      deviceId: 'b',
+      devices: [
+        { id: 'a', label: 'Built-in Microphone' },
+        { id: 'b', label: 'Scarlett 2i2' },
+      ],
+      mode: 'left',
+      recordWet: false,
+      layerFadeDb: 3,
+      takeLatency: { sec: 0.0234, source: 'measured' },
+    }
+    expect(await call(host, 'get_live_input')).toMatchObject({
+      deviceId: 'b',
+      devices: [
+        { deviceId: 'a', name: 'Built-in Microphone' },
+        { deviceId: 'b', name: 'Scarlett 2i2' },
+      ],
+      channels: 'left',
+      takes: { withEffects: false, layerFadeDb: 3, movedEarlierMs: 23.4, movedEarlierBy: 'measured' },
     })
   })
 
   it('follows the panel: the device, monitoring, level and pan', async () => {
     const host = createTestHost()
-    host.page.input = { enabled: true, busy: false, error: null, deviceLabel: 'Scarlett 2i2' }
+    host.page.input = { ...host.page.input, enabled: true, error: null, deviceLabel: 'Scarlett 2i2' }
     host.page.controls = { ...host.page.controls, 'input.monitor': 0, 'input.level': 0.6254, 'input.pan': -0.5 }
     expect(await call(host, 'get_live_input')).toMatchObject({
       enabled: true,
@@ -309,7 +343,7 @@ describe('get_live_input', () => {
 
   it('carries the error the panel shows', async () => {
     const host = createTestHost()
-    host.page.input = { enabled: false, busy: false, error: 'Permission denied', deviceLabel: null }
+    host.page.input = { ...host.page.input, enabled: false, error: 'Permission denied', deviceLabel: null }
     expect((await call(host, 'get_live_input')).error).toBe('Permission denied')
   })
 })
@@ -327,10 +361,14 @@ describe('set_live_input', () => {
     expect(await call(host, 'set_live_input', { enabled: true })).toEqual({
       enabled: true,
       device: 'Built-in Microphone',
+      deviceId: null,
+      devices: [],
+      channels: 'stereo',
       monitor: true,
       level: 1,
       pan: 0,
       error: null,
+      takes: { withEffects: true, layerFadeDb: 0, movedEarlierMs: 50, movedEarlierBy: 'estimated' },
       latency: null,
     })
     expect(host.log).toEqual(['input on'])
@@ -347,7 +385,7 @@ describe('set_live_input', () => {
     const host = createTestHost({ engine })
     host.enableLiveInput = async () => {
       host.log.push('input on')
-      host.page.input = { enabled: false, busy: false, error: 'Permission denied', deviceLabel: null }
+      host.page.input = { ...host.page.input, enabled: false, error: 'Permission denied', deviceLabel: null }
     }
     const error = await refusal(host, 'set_live_input', { enabled: true })
     expect(host.log).toEqual(['input on'])
@@ -367,6 +405,167 @@ describe('set_live_input', () => {
     const host = hostWithMicrophone()
     expect(await refusal(host, 'set_live_input', {})).toContain('enabled is required')
     expect(await refusal(host, 'set_live_input', { enabled: 'on' })).toContain('enabled')
+    expect(host.log).toEqual([])
+  })
+})
+
+describe('set_input_source', () => {
+  const devices = [
+    { id: 'a', label: 'Built-in Microphone' },
+    { id: 'b', label: 'Scarlett 2i2' },
+  ]
+
+  it('picks the device, the channels and how takes are recorded, and answers with the input as it then is', async () => {
+    const host = createTestHost()
+    host.page.input = { ...host.page.input, devices }
+    expect(
+      await call(host, 'set_input_source', { deviceId: 'b', channels: 'mono', recordWithEffects: false, layerFadeDb: 1.5 }),
+    ).toMatchObject({
+      deviceId: 'b',
+      channels: 'mono',
+      takes: { withEffects: false, layerFadeDb: 1.5 },
+    })
+  })
+
+  it('changes only what is given', async () => {
+    const host = createTestHost()
+    host.page.input = { ...host.page.input, devices, deviceId: 'b', mode: 'left', recordWet: false, layerFadeDb: 6 }
+    expect(await call(host, 'set_input_source', { channels: 'right' })).toMatchObject({
+      deviceId: 'b',
+      channels: 'right',
+      takes: { withEffects: false, layerFadeDb: 6 },
+    })
+    expect(await call(host, 'set_input_source', {})).toMatchObject({ deviceId: 'b', channels: 'right' })
+  })
+
+  it('goes back to whatever the browser offers first with "default"', async () => {
+    const host = createTestHost()
+    host.page.input = { ...host.page.input, devices, deviceId: 'b' }
+    expect((await call(host, 'set_input_source', { deviceId: 'default' })).deviceId).toBeNull()
+  })
+
+  it('refuses a device the browser does not list, and changes nothing', async () => {
+    const host = createTestHost()
+    host.page.input = { ...host.page.input, devices }
+    const error = await refusal(host, 'set_input_source', { deviceId: 'c', channels: 'mono' })
+    expect(error).toContain('There is no input device "c"')
+    expect(host.page.input).toMatchObject({ deviceId: null, mode: 'stereo' })
+  })
+
+  it('refuses channels and fades the panel does not have', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_input_source', { channels: 'both' })).toContain('channels')
+    expect(await refusal(host, 'set_input_source', { layerFadeDb: 2 })).toContain('layerFadeDb')
+    expect(host.page.input).toMatchObject({ mode: 'stereo', layerFadeDb: 0 })
+  })
+})
+
+describe('set_recording', () => {
+  it('is refused until audio has started, and asks the page for nothing', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_recording', { recording: true })).toBe(AUDIO_OFF)
+    expect(host.log).toEqual([])
+  })
+
+  it('starts recording with the loop running, and lists the takes there are', async () => {
+    const host = createTestHost({ engine, takes: [take(TAKE, 'Take 1')] })
+    host.page.input = { ...host.page.input, enabled: true }
+    expect(await call(host, 'set_recording', { recording: true })).toEqual({
+      recording: true,
+      transport: 'playing',
+      playheadSec: 0,
+      takes: [{ soundId: TAKE, name: 'Take 1', durationSec: 32, onField: false }],
+    })
+    expect(host.log).toEqual(['record'])
+  })
+
+  it('stops recording and leaves the loop playing', async () => {
+    const host = createTestHost({ engine })
+    host.page.input = { ...host.page.input, enabled: true }
+    await call(host, 'set_recording', { recording: true })
+    expect(await call(host, 'set_recording', { recording: false })).toMatchObject({
+      recording: false,
+      transport: 'playing',
+    })
+    expect(host.log).toEqual(['record', 'stop recording'])
+  })
+
+  it('counts a last take still being cut as recording', async () => {
+    const host = createTestHost({ engine })
+    host.stopRecording = async () => {
+      host.page.recording = { state: 'finishing', error: null }
+    }
+    expect((await call(host, 'set_recording', { recording: false })).recording).toBe(true)
+  })
+
+  it('fails with the reason when recording did not start', async () => {
+    // The test host has no microphone: the input stays off, and so does recording.
+    const host = createTestHost({ engine })
+    const error = await refusal(host, 'set_recording', { recording: true })
+    expect(error).toBe('Recording did not start: The live input could not be opened. The Input tab says why.')
+    expect(host.page.transport).toBe('stopped')
+  })
+
+  it('says when this browser keeps takes only until the page closes', async () => {
+    const host = createTestHost({ engine })
+    host.page.takesPersistent = false
+    expect((await call(host, 'set_recording', { recording: false })).note).toContain('until the page closes')
+  })
+
+  it('wants to be told which', async () => {
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'set_recording', {})).toContain('recording is required')
+  })
+})
+
+describe('takes', () => {
+  const twoTakes = () => createTestHost({ takes: [take(TAKE, 'Take 1'), take(OTHER_TAKE, 'Take 2', 12.345)] })
+
+  it('are sounds like any other: listed, and painted with', async () => {
+    const host = twoTakes()
+    const listed = await call(host, 'list_sounds', { source: 'take' })
+    expect(listed.total).toBe(2)
+    expect(listed.sounds.map((sound: Row) => sound.soundId)).toEqual([TAKE, OTHER_TAKE])
+    const { painted } = await call(host, 'add_strokes', { strokes: [{ soundId: TAKE, startSec: 4 }] })
+    expect(painted).toHaveLength(1)
+    expect((await call(host, 'list_sounds', { source: 'take', onTimeline: true })).total).toBe(1)
+  })
+
+  it('are saved as a WAV file through the page', async () => {
+    const host = twoTakes()
+    expect(await call(host, 'save_take', { soundId: OTHER_TAKE })).toEqual({
+      saved: 'Take 2.wav',
+      where: "The person's downloads",
+    })
+    expect(host.log).toEqual([`save take ${OTHER_TAKE}`])
+  })
+
+  it('cannot be saved once the audio is gone', async () => {
+    const host = twoTakes()
+    host.saveTake = async () => false
+    expect(await refusal(host, 'save_take', { soundId: TAKE })).toContain('no longer kept in this browser')
+  })
+
+  it('are deleted from the list', async () => {
+    const host = twoTakes()
+    expect(await call(host, 'delete_take', { soundId: TAKE })).toEqual({
+      deleted: 'Take 1',
+      takes: [{ soundId: OTHER_TAKE, name: 'Take 2', durationSec: 12.35, onField: false }],
+    })
+  })
+
+  it('stay while they have strokes on the timeline', async () => {
+    const host = twoTakes()
+    await call(host, 'add_strokes', { strokes: [{ soundId: TAKE, startSec: 0 }] })
+    expect(await refusal(host, 'delete_take', { soundId: TAKE })).toContain('"Take 1" is in use')
+    expect((await call(host, 'list_sounds', { source: 'take' })).total).toBe(2)
+  })
+
+  it('only a take is saved or deleted as one', async () => {
+    const host = twoTakes()
+    expect(await refusal(host, 'save_take', { soundId: SOUND })).toContain('is a factory sound, not a take')
+    expect(await refusal(host, 'delete_take', { soundId: SOUND })).toContain('is a factory sound, not a take')
+    expect(await refusal(host, 'delete_take', { soundId: takeSampleId(9) })).toContain('There is no sound')
     expect(host.log).toEqual([])
   })
 })
