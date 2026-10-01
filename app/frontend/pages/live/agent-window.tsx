@@ -46,8 +46,10 @@ interface Place {
 /** Kept on the grid and on screen. */
 function placeWithin(place: Place): Place {
   const snap = (px: number) => Math.round(px / WORKSTATION_CELL) * WORKSTATION_CELL
-  const maxLeft = Math.max(0, window.innerWidth - WIDTH)
-  const maxTop = Math.max(WORKSTATION_CELL, window.innerHeight - 2 * WORKSTATION_CELL)
+  // The last grid line the whole window still fits before.
+  const within = (px: number) => Math.floor(px / WORKSTATION_CELL) * WORKSTATION_CELL
+  const maxLeft = Math.max(0, within(window.innerWidth - WIDTH))
+  const maxTop = Math.max(WORKSTATION_CELL, within(window.innerHeight - 2 * WORKSTATION_CELL))
   return {
     left: Math.min(maxLeft, Math.max(0, snap(place.left))),
     top: Math.min(maxTop, Math.max(WORKSTATION_CELL, snap(place.top))),

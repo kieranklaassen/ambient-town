@@ -147,6 +147,8 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
   const [usage, setUsage] = useState({ input: 0, output: 0 })
   const nextEntry = useRef(1)
   const running = useRef<AbortController | null>(null)
+  // Counts the conversations: work that outlives New has nothing to say in the next one.
+  const conversation = useRef(0)
   const [chat] = useState(() => new AgentChat({ host: currentHost, send }))
 
   const add = useCallback((entry: EntryContent) => {
@@ -160,6 +162,8 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
   const work = useCallback(
     async (start: (signal: AbortSignal, onEvent: (event: ChatEvent) => void) => Promise<AskOutcome>) => {
       const controller = new AbortController()
+      const started = conversation.current
+      const current = () => conversation.current === started
       running.current = controller
       setBusy(true)
       setCanResume(false)
@@ -173,10 +177,12 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
             }))
           }
         })
+        if (!current()) return
         const note = OUTCOME_NOTES[outcome]
         if (note) add({ kind: 'note', text: note, tone: 'plain' })
         setCanResume(outcome === 'stopped' && chat.unanswered)
       } catch (error) {
+        if (!current()) return
         const text =
           error instanceof ChatError
             ? error.message
@@ -184,8 +190,10 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
         add({ kind: 'note', text, tone: 'error' })
         setCanResume(chat.unanswered)
       } finally {
-        if (running.current === controller) running.current = null
-        setBusy(false)
+        if (running.current === controller) {
+          running.current = null
+          setBusy(false)
+        }
       }
     },
     [add, chat],
@@ -209,7 +217,10 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
   const stop = useCallback(() => running.current?.abort(), [])
 
   const clear = useCallback(() => {
+    conversation.current += 1
     running.current?.abort()
+    running.current = null
+    setBusy(false)
     chat.reset()
     setEntries([])
     setCanResume(false)

@@ -175,7 +175,10 @@ function withFields(host: AgentHost, stroke: SampleRegion, fields: StrokeFields,
     const fadeOut = fields.fadeOutSec ?? next.fadeOutSec
     next = setFadeOut(setFadeIn({ ...next, fadeInSec: 0, fadeOutSec: 0 }, fadeIn), fadeOut)
   } else {
-    next = setFadeOut(setFadeIn(next, next.fadeInSec), next.fadeOutSec)
+    // A stroke made shorter keeps its fade in first, as one trimmed on the field does.
+    const fadeInSec = Math.min(next.fadeInSec, next.durationSec)
+    const fadeOutSec = Math.min(next.fadeOutSec, next.durationSec - fadeInSec)
+    if (fadeInSec !== next.fadeInSec || fadeOutSec !== next.fadeOutSec) next = { ...next, fadeInSec, fadeOutSec }
   }
   if (fields.muted !== undefined) next = { ...next, muted: fields.muted }
   if (fields.automation !== undefined) next = { ...next, automation: checkedAutomation(fields.automation) }
@@ -273,9 +276,10 @@ export const strokeTools: AgentTool[] = [
       host.arrangement.commit([...host.arrangement.strokes, ...painted], painted.length === 1 ? 'Paint stroke' : 'Paint strokes')
       if (args.select) host.select(painted[painted.length - 1].id)
       await host.settle()
-      const ids = new Set(painted.map((stroke) => stroke.id))
+      // In the order they were asked for, each as the arrangement now holds it.
+      const held = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
       return {
-        painted: host.arrangement.strokes.filter((stroke) => ids.has(stroke.id)).map(describeStroke),
+        painted: painted.map((stroke) => describeStroke(held.get(stroke.id) ?? stroke)),
         total: host.arrangement.strokes.length,
         ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
       }
@@ -310,8 +314,13 @@ export const strokeTools: AgentTool[] = [
         changed.size === 1 ? 'Edit stroke' : 'Edit strokes',
       )
       await host.settle()
+      // In the order they were named, so the answer lines up with the call.
+      const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
       return {
-        strokes: host.arrangement.strokes.filter((stroke) => changed.has(stroke.id)).map(describeStroke),
+        strokes: [...changed.keys()].flatMap((id) => {
+          const stroke = now.get(id)
+          return stroke ? [describeStroke(stroke)] : []
+        }),
       }
     },
   },

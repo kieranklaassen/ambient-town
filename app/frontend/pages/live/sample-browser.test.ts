@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatLength } from './sample-browser'
+import { formatLength, initialBrowserView } from './sample-browser'
 
 describe('formatLength', () => {
   it('reads seconds as m:ss', () => {
@@ -27,5 +27,23 @@ describe('formatLength', () => {
 
   it('never reads below zero', () => {
     expect(formatLength(-3)).toBe('0:00')
+  })
+})
+
+describe('initialBrowserView', () => {
+  const mine = [{ id: 1, name: 'Mine', url: '/samples/1.wav' }]
+  const shipped = [{ id: 1_000_000_000, name: 'Shipped drone', url: 'factory:shipped-drone' }]
+
+  it('opens on the sounds that ship for someone with no samples of their own', () => {
+    expect(initialBrowserView([], shipped)).toEqual({ mode: 'samples', tab: 'factory' })
+  })
+
+  it('opens on the library once it has samples', () => {
+    expect(initialBrowserView(mine, shipped)).toEqual({ mode: 'samples', tab: 'library' })
+    expect(initialBrowserView(mine, [])).toEqual({ mode: 'samples', tab: 'library' })
+  })
+
+  it('opens on the library, which says how to fill it, when there is no bank either', () => {
+    expect(initialBrowserView([], [])).toEqual({ mode: 'samples', tab: 'library' })
   })
 })

@@ -127,7 +127,7 @@ export const playingTools: AgentTool[] = [
     input: object({ notes: list('The notes to release (default: all of yours).', MIDI_NOTE, { maxItems: 128 }) }),
     run: async (args: { notes?: number[] }, host) => {
       const released = args.notes
-        ? args.notes.filter((note) => handsOn(host.noteRouter).down.has(note)).length
+        ? new Set(args.notes.filter((note) => handsOn(host.noteRouter).down.has(note))).size
         : releaseAgentNotes(host.noteRouter)
       if (args.notes) for (const note of args.notes) release(host.noteRouter, note)
       await host.settle()
@@ -248,11 +248,10 @@ export const playingTools: AgentTool[] = [
       if (!CHORD_OCTAVES.some((octave) => octave === next.octave)) {
         fail(`The chords sit in octave ${CHORD_OCTAVES.join(', ')}; ${next.octave} is not one of them.`)
       }
+      // Asked before anything is changed: a call that cannot play the chords does not set them up either.
+      if (playing) needEngine(host)
       if (next !== current) host.setChords(next)
-      if (playing !== undefined) {
-        if (playing) needEngine(host)
-        host.setChordsPlaying(playing)
-      }
+      if (playing !== undefined) host.setChordsPlaying(playing)
       await host.settle()
       return { ...describeChords(host), colours: colours.map((colour) => ({ id: colour.value, label: colour.label })) }
     },

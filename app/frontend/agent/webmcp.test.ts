@@ -261,9 +261,8 @@ describe('window.ambientLive without WebMCP', () => {
     expose(() => createTestHost())
     const api = window.ambientLive!
     expect(Object.keys(api).sort()).toEqual(['about', 'call', 'guide', 'state', 'tools'])
-    for (const word of ['guide()', 'tools()', 'call(name, args)', 'state()', '{ ok: true, result }', '{ ok: false, error }']) {
-      expect(api.about, word).toContain(word)
-    }
+    const named = ['guide()', 'tools()', 'call(name, args)', 'state()', '{ ok: true, result }', '{ ok: false, error }']
+    for (const word of named) expect(api.about, word).toContain(word)
   })
 
   it('lists every tool with its description and the schema of its arguments', () => {
@@ -315,7 +314,7 @@ describe('window.ambientLive without WebMCP', () => {
     // A tool that needs the audio engine says how to get one.
     const silent = await api.call('get_mix')
     expect(silent.ok).toBe(false)
-    expect(unknown.ok ? '' : (silent as { error: string }).error).toContain('start_audio')
+    expect(silent.ok ? '' : silent.error).toContain('start_audio')
   })
 
   it('reads the guide and the session', () => {
