@@ -114,6 +114,8 @@ export type ReverbParam = 'mix' | 'decay' | 'damping' | 'predelayMs'
 export interface LiveEngineDeviceOptions {
   instrument?: WasmDeviceOptions<InstrumentParams>
   plate?: Parameters<typeof createDattorroReverb>[1]
+  /** Registry ids of the instruments that play the brush (default: the library's sample devices). */
+  sampleInstruments?: ReadonlySet<string>
 }
 
 export class LiveEngine {
@@ -132,6 +134,7 @@ export class LiveEngine {
   // Bumped by every instrument pick so a slower, older pick cannot land last.
   private instrumentPick = 0
   private instrumentSampleId: number | null = null
+  private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
   private inputStream: MediaStream | null = null
   private readonly brushes = new Map<number, BrushChannel>()
 
@@ -182,7 +185,9 @@ export class LiveEngine {
     const clips = engine.addGroup('clips')
     const input = engine.addLiveInputTrack('input')
 
-    return new LiveEngine(context, engine, synth, clips, input, plate, instrument)
+    const live = new LiveEngine(context, engine, synth, clips, input, plate, instrument)
+    if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
+    return live
   }
 
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
@@ -237,7 +242,7 @@ export class LiveEngine {
 
   /** Call when a sample finishes decoding: the instrument may have been waiting for it. */
   private feedInstrument(): void {
-    if (this.instrumentSampleId === null || !SAMPLE_DEVICE_IDS.has(this.instrumentIdValue)) return
+    if (this.instrumentSampleId === null || !this.sampleInstruments.has(this.instrumentIdValue)) return
     const loaded = this.sample(this.instrumentSampleId)
     const device = this.synth.device as NoteDevice & {
       loadSample?: (channels: readonly Float32Array[], sampleRate: number) => void

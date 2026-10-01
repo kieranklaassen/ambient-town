@@ -76,12 +76,13 @@ beforeAll(async () => {
   )
 })
 
-async function build() {
+async function build(sampleInstruments?: ReadonlySet<string>) {
   const { LiveEngine } = await import('./live-engine')
   const ctx = createMockContext({ sampleRate: 48000 })
   const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, {
     instrument: { wasm: engineModule, createNode: mockNodeFactory },
     plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+    sampleInstruments,
   })
   return { ctx, live }
 }
@@ -254,6 +255,8 @@ function registerInstrument(live: LiveEngine, ctx: MockAudioContext, id: string,
 describe('LiveEngine instruments', () => {
   it('registers the library\u2019s stock devices so the strip can list and add them', async () => {
     const { live } = await build()
+    // Every instrument the library says plays a loaded sound is one it ships.
+    for (const id of SAMPLE_DEVICE_IDS) expect(live.engine.devices.has(id), id).toBe(true)
     for (const descriptor of STOCK_WASM_DEVICES) {
       expect(live.engine.devices.has(descriptor.id), descriptor.id).toBe(true)
     }
@@ -338,9 +341,8 @@ describe('LiveEngine instruments', () => {
   })
 
   it('hands a sample instrument the brush, now or once it has decoded', async () => {
-    const { ctx, live } = await build()
-    const [sampleInstrument] = SAMPLE_DEVICE_IDS
-    expect(sampleInstrument, 'the library ships a sample instrument').toBeDefined()
+    const sampleInstrument = 'grains'
+    const { ctx, live } = await build(new Set([sampleInstrument]))
     const log: string[] = []
     const grains = registerInstrument(live, ctx, sampleInstrument, log)
     const pads = registerInstrument(live, ctx, 'pad', log)
