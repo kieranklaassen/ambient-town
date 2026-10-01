@@ -1,12 +1,18 @@
+import { useState } from 'react'
+
 import type { SoundKind } from '@kieranklaassen/live-mix'
 import { SOUND_KIND_LABELS, SoundIcon } from '@kieranklaassen/live-mix/react'
 
-import { PAINT_TOOLS, type PaintTool } from './paint-tools'
+import { PAINT_TOOLS, fadeFieldValue, type PaintTool } from './paint-tools'
 import { MAX_STROKE_ROWS, type SampleRegion } from './timeline-model'
 
 interface PaintToolbarProps {
   tool: PaintTool
   onToolChange: (tool: PaintTool) => void
+  /** One line on what the tool does, or on the part of a stroke under the pointer. */
+  hint: string
+  /** The hint is about what the pointer is over: it changes too often to be read out. */
+  hintIsHover: boolean
   /** The brush: the sample the paint tool lays down. */
   brushName: string | null
   brushColour: number | null
@@ -19,11 +25,56 @@ interface PaintToolbarProps {
   onDuplicateSelected: () => void
   onDeleteSelected: () => void
   onClearAutomation: () => void
+  /** Fade lengths of the selected stroke, in seconds. */
+  onFadeInSelected: (sec: number) => void
+  onFadeOutSelected: (sec: number) => void
+  /** Switches to the automate tool with the stroke still selected. */
+  onAutomateSelected: () => void
   mixerOpen: boolean
   onMixerOpenChange: (open: boolean) => void
 }
 
 const SIZES = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1)
+/** What one press of a fade field's arrows adds, in seconds. */
+const FADE_STEP_SEC = 0.5
+
+interface FadeFieldProps {
+  label: string
+  valueSec: number
+  maxSec: number
+  onChange: (sec: number) => void
+  testId: string
+}
+
+/** A fade length in seconds: a label and a number that share one cell. */
+function FadeField({ label, valueSec, maxSec, onChange, testId }: FadeFieldProps) {
+  // What is being typed, so "1." is not rewritten to "1" under the caret.
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <label
+      className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
+      title={`${label} length of the selected stroke, in seconds`}
+    >
+      <span className="pr-1 whitespace-nowrap">{label}</span>
+      <input
+        type="number"
+        min={0}
+        max={fadeFieldValue(maxSec)}
+        step={FADE_STEP_SEC}
+        value={draft ?? fadeFieldValue(valueSec)}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          const sec = event.target.valueAsNumber
+          if (Number.isFinite(sec)) onChange(sec)
+        }}
+        onBlur={() => setDraft(null)}
+        // No spinner: it would take half the cell. The arrow keys still step.
+        className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
+        data-testid={testId}
+      />
+    </label>
+  )
+}
 
 /** One row above the ruler: the tools, the brush and its size, and what can be done to the selection. */
 export default function PaintToolbar({
@@ -40,8 +91,13 @@ export default function PaintToolbar({
   onDuplicateSelected,
   onDeleteSelected,
   onClearAutomation,
+  onFadeInSelected,
+  onFadeOutSelected,
+  onAutomateSelected,
   mixerOpen,
   onMixerOpenChange,
+  hint,
+  hintIsHover,
 }: PaintToolbarProps) {
   return (
     <div
@@ -98,9 +154,43 @@ export default function PaintToolbar({
           </button>
         ))}
       </div>
-      <div className="min-w-0 flex-1" />
+      {/* The hint takes what room is left and gives it up first when the bar is narrow. */}
+      <p
+        className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted"
+        title={hint}
+        aria-live={hintIsHover ? 'off' : 'polite'}
+        data-testid="tool-hint"
+      >
+        {hint}
+      </p>
       {selected && (
-        <div className="flex border-l border-al-border" data-testid="selection-actions">
+        <div className="flex shrink-0 border-l border-al-border" data-testid="selection-actions">
+          <FadeField
+            key={`in-${selected.id}`}
+            label="Fade in"
+            valueSec={selected.fadeInSec}
+            maxSec={selected.durationSec}
+            onChange={onFadeInSelected}
+            testId="fade-in-field"
+          />
+          <FadeField
+            key={`out-${selected.id}`}
+            label="Fade out"
+            valueSec={selected.fadeOutSec}
+            maxSec={selected.durationSec}
+            onChange={onFadeOutSelected}
+            testId="fade-out-field"
+          />
+          <button
+            type="button"
+            aria-pressed={tool === 'automate'}
+            onClick={onAutomateSelected}
+            title="Draw the selected stroke's level with the automate tool (4)"
+            className={`al-cell w-[60px] ${tool === 'automate' ? 'al-cell--on' : ''}`}
+            data-testid="automate-stroke"
+          >
+            Automate
+          </button>
           <button
             type="button"
             aria-pressed={selected.muted}
@@ -133,7 +223,7 @@ export default function PaintToolbar({
               type="button"
               onClick={onClearAutomation}
               title="Remove the selected stroke's automation"
-              className="al-cell w-20"
+              className="al-cell w-[60px]"
             >
               Clear auto
             </button>

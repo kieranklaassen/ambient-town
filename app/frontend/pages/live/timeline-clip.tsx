@@ -1,4 +1,8 @@
-import { useMemo, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  useMemo,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 
 import { slicePeaks, type SoundAnalysis, type WaveformPeaks } from '@kieranklaassen/live-mix'
 import { Stroke } from '@kieranklaassen/live-mix/react'
@@ -33,8 +37,18 @@ interface TimelineClipProps {
     clip: SampleRegion,
     fades: ClipFades,
   ) => void
-  onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void
+  onPointerMove: (
+    event: ReactPointerEvent<HTMLElement>,
+    clip: SampleRegion,
+    fades: ClipFades,
+  ) => void
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void
+  onDoubleClick: (event: ReactMouseEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades) => void
+}
+
+/** A stroke's drawn size: its length is time, its height the brush size; never too thin to see. */
+export function strokeSize(clip: SampleRegion, pxPerSec: number): { width: number; height: number } {
+  return { width: Math.max(clip.durationSec * pxPerSec, 8), height: clip.rows * ROW_PX }
 }
 
 /** Hits of one pass of the source as fractions of that pass, thinned to what the width can show. */
@@ -76,9 +90,9 @@ export default function TimelineClip({
   onPointerDown,
   onPointerMove,
   onPointerUp,
+  onDoubleClick,
 }: TimelineClipProps) {
-  const height = clip.rows * ROW_PX
-  const width = Math.max(clip.durationSec * pxPerSec, 8)
+  const { width, height } = strokeSize(clip, pxPerSec)
   const pass = passLengthSec(clip)
   const repeats = clipRepeats(clip)
   // Where in the source one pass lies; the stroke draws it mirrored when reversed.
@@ -117,9 +131,10 @@ export default function TimelineClip({
       data-testid="timeline-clip"
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
-      onPointerMove={onPointerMove}
+      onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onDoubleClick={(event) => onDoubleClick(event, clip, fades)}
       className="touch-none"
       style={{
         position: 'absolute',

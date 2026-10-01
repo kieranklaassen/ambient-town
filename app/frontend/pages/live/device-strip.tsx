@@ -240,7 +240,7 @@ export default function DeviceStrip({
               <Hint>
                 {live
                   ? 'Pick a sound in the browser or the mix to give it its own effects.'
-                  : 'Start audio, then pick a sound to give it its own effects.'}
+                  : 'Pick a sound to give it its own effects.'}
               </Hint>
             ))}
           {channel === 'input' && (
