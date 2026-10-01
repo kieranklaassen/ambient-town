@@ -33,6 +33,8 @@ const CHAIN_ROWS: PatchRow<FactoryChain>[] = CHAINS.map((patch) => ({ patch }))
 
 interface PresetBrowserProps {
   enabled: boolean
+  /** False while an instrument is loading: a preset waits its turn. */
+  canLoad?: boolean
   /** The preset on the instrument channel, until the instrument is changed by hand. */
   loadedId: string | null
   loadingId: string | null
@@ -45,6 +47,7 @@ interface PresetBrowserProps {
 /** Instrument presets: a click puts the instrument and its effects on the Instrument channel. */
 export function PresetBrowser({
   enabled,
+  canLoad,
   loadedId,
   loadingId,
   preview,
@@ -58,6 +61,7 @@ export function PresetBrowser({
       rows={PRESET_ROWS}
       categories={FACTORY_PRESET_CATEGORIES}
       enabled={enabled}
+      canLoad={canLoad}
       loadedId={loadedId}
       loadingId={loadingId}
       previewingId={preview.previewingId}

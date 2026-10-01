@@ -1010,6 +1010,7 @@ export default function Live({ samples }: LiveProps) {
           presets={
             <PresetBrowser
               enabled={started}
+              canLoad={instrumentLoadingId === null}
               loadedId={factory.presetId}
               loadingId={factory.presetLoadingId}
               preview={factory.preview}
