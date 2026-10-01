@@ -14,6 +14,7 @@ import {
 import type { SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
 import { PaintField, automationPositions } from '@kieranklaassen/live-mix/react'
 
+import DepthRuler from './depth-ruler'
 import {
   automationAt,
   automationNodeAt,
@@ -127,6 +128,8 @@ interface TimelineProps {
   tool: PaintTool
   brush: Brush | null
   selectedId: string | null
+  /** How much a stroke's height on the field does to its sound, 0..1. */
+  depth: number
   playheadSec: number
   onSeek: (timeSec: number) => void
   onDropSample: (sample: SampleDragPayload, startSec: number, row: number) => void
@@ -159,6 +162,7 @@ export default function Timeline({
   tool,
   brush,
   selectedId,
+  depth,
   playheadSec,
   onSeek,
   onDropSample,
@@ -531,6 +535,11 @@ export default function Timeline({
     >
       {toolbar}
       <div className="flex min-h-0 flex-1">
+        <DepthRuler
+          amount={depth}
+          heightPx={size.height}
+          marked={regions.find((region) => region.id === selectedId) ?? null}
+        />
         <div className="flex min-w-0 flex-1 flex-col">
           <div
             className="relative h-5 shrink-0 cursor-pointer border-b border-al-border bg-al-panel"

@@ -187,6 +187,7 @@ export default function Live({ samples }: LiveProps) {
     strokes: regions,
     sounds,
     loopEnabled,
+    depth,
     canUndo,
     canRedo,
     saveState,
@@ -1148,6 +1149,7 @@ export default function Live({ samples }: LiveProps) {
           tool={tool}
           brush={brush}
           selectedId={selectedId}
+          depth={depth}
           playheadSec={playheadSec}
           onSeek={seek}
           onDropSample={handleDropSample}
@@ -1188,6 +1190,8 @@ export default function Live({ samples }: LiveProps) {
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
               onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
               onAutomateSelected={() => setTool('automate')}
+              depth={depth}
+              onDepthChange={(amount) => arrangement.setDepth(amount)}
               mixerOpen={mixerOpen}
               onMixerOpenChange={setMixerOpen}
             />

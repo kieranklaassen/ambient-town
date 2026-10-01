@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ParamLane } from '@kieranklaassen/live-mix'
 
+import { strokePlace } from './paint-depth'
 import {
   AUTOMATION_FLOOR_DB,
   AUTOMATION_RANGE_DB,
@@ -11,7 +12,7 @@ import {
   regionToClip,
   sampleSourceId,
 } from './regions-to-clips'
-import { effectiveFades } from './timeline-clips'
+import { effectiveFades, strokeGainDb } from './timeline-clips'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 // 3..7 s on the timeline, entering a 10 s source at 1.5 s.
@@ -45,6 +46,37 @@ describe('regionToClip', () => {
     const clip = regionToClip(region({ fadeInSec: 0.25 }), { fadeInSec: 1, fadeOutSec: 2 })
     expect(clip.fadeInSec).toBe(1)
     expect(clip.fadeOutSec).toBe(2)
+  })
+
+  it('names no place on a flat field, so the clip plays straight into its track', () => {
+    const clip = regionToClip(region({ row: 12 }))
+    expect(clip.gainDb).toBe(0)
+    expect(clip).not.toHaveProperty('pan')
+    expect(clip).not.toHaveProperty('lowpassHz')
+    expect(clip).not.toHaveProperty('spaceDb')
+    expect(regionToClip(region({ row: 12 }), undefined, 0)).toEqual(clip)
+  })
+
+  it('writes where the stroke sits in depth onto the clip, on top of its brush size', () => {
+    const stroke = region({ row: 12, rows: 4 })
+    const place = strokePlace(stroke)
+    const clip = regionToClip(stroke, undefined, 1)
+    expect(clip.gainDb).toBe(strokeGainDb(4) + place.levelDb)
+    expect(clip.pan).toBe(place.pan)
+    expect(clip.lowpassHz).toBe(place.lowpassHz)
+    expect(clip.spaceDb).toBe(place.spaceDb)
+    // Half the depth is the place of a stroke half as far down.
+    expect(regionToClip(stroke, undefined, 0.5).gainDb).toBe(
+      strokeGainDb(4) + strokePlace(stroke, 0.5).levelDb,
+    )
+  })
+
+  it('places a stroke in front too, in the middle with nothing taken off, so it can be moved back as it sounds', () => {
+    const clip = regionToClip(region({ row: 0 }), undefined, 1)
+    expect(clip.gainDb).toBe(0)
+    expect(clip.pan).toBe(0)
+    expect(clip).not.toHaveProperty('lowpassHz')
+    expect(clip).not.toHaveProperty('spaceDb')
   })
 
   it('turns the brush size into the clip gain', () => {

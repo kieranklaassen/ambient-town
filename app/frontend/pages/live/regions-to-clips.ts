@@ -3,10 +3,14 @@
 // strokes. Pure, so the scheduling contract is provable without audio: what
 // the field draws is exactly what the tracks play. `arrangement.ts` writes
 // both into the score document.
+//
+// Where the stroke sits on the field is in the clip too (`paint-depth.ts`):
+// further down it plays quieter, duller, to a side and into the room.
 
 import type { Breakpoint, Clip } from '@kieranklaassen/live-mix'
 
 import { sampleSourceId } from '@/audio/arrangement-score'
+import { strokePlace } from './paint-depth'
 import {
   automationValueAt,
   clipEndSec,
@@ -27,7 +31,13 @@ export const AUTOMATION_RELEASE_SEC = 0.02
 
 export { sampleSourceId }
 
-export function regionToClip(region: SampleRegion, fades: ClipFades = region): Clip {
+/**
+ * The clip a stroke plays. `depth` is how much its place on the field does to
+ * its sound (0..1); at 0 the field is flat and the clip names no place, so it
+ * plays straight into its track.
+ */
+export function regionToClip(region: SampleRegion, fades: ClipFades = region, depth = 0): Clip {
+  const place = depth > 0 ? strokePlace(region, depth) : null
   const clip: Clip = {
     id: region.id,
     sourceId: sampleSourceId(region.sampleId),
@@ -39,7 +49,14 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region): C
     fadeInSec: fades.fadeInSec,
     fadeOutSec: fades.fadeOutSec,
     fadeCurve: 'linear',
-    gainDb: strokeGainDb(region.rows),
+    gainDb: strokeGainDb(region.rows) + (place?.levelDb ?? 0),
+  }
+  if (place) {
+    // A stroke in front names its place as well (the middle, nothing taken
+    // off), so the engine can move it back while it sounds.
+    clip.pan = place.pan
+    if (place.lowpassHz !== null) clip.lowpassHz = place.lowpassHz
+    if (place.spaceDb !== null) clip.spaceDb = place.spaceDb
   }
   if (region.reversed) clip.reversed = true
   const pass = passLengthSec(region)

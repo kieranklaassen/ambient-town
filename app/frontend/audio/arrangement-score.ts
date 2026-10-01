@@ -9,6 +9,7 @@
 //   track  brush-<sampleId>      that sound's strokes, as clips
 //     insert brush-<id>-trim     a utility the level lane writes to
 //   lane   brush-<id>-level      the strokes' level automation, in dB
+//   meta   depth                 how much a stroke's height on the field does to its sound
 //
 // A sound's source, track and lane are made together the first time the sound
 // is used and stay for good, so a mixer setting or an effect survives taking
@@ -41,6 +42,12 @@ export const SCHEDULE_LOOKAHEAD_SEC = 0.2
 /** The registry device a brush track's level lane drives. */
 export const BRUSH_TRIM_DEVICE = 'utility'
 export const BRUSH_TRIM_PARAM = 'gainDb'
+
+/**
+ * The entry of the document's own `meta` that holds the field's depth:
+ * `{ amount }`, 0..1. `pages/live/paint-depth.ts` says what it does.
+ */
+export const DEPTH_META = 'depth'
 
 const BRUSH_PREFIX = 'brush-'
 

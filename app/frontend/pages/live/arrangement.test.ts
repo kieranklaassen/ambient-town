@@ -6,11 +6,13 @@ import { brushLaneId, createArrangementScore, soundOps } from '@/audio/arrangeme
 import {
   Arrangement,
   arrangementOps,
+  depthAmountOf,
   settledStrokes,
   soundsOf,
   strokeClip,
   strokesOf,
 } from './arrangement'
+import { strokePlace } from './paint-depth'
 import { automationBreakpoints } from './regions-to-clips'
 import { effectiveFades, eraseSpan, reverseClip, strokeGainDb } from './timeline-clips'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
@@ -280,7 +282,8 @@ describe('arrangementOps', () => {
     arrangement.commit([stroke({ durationSec: 20, rows: 4 })], 'Paint')
     const [clip] = track(arrangement.score, 7).clips
     expect(clip.loop).toBe(true)
-    expect(clip.gainDb).toBe(strokeGainDb(4))
+    // Four rows tall, its middle is a row under where a default stroke's is.
+    expect(clip.gainDb).toBe(strokeGainDb(4) + strokePlace({ row: 0, rows: 4 }).levelDb)
     arrangement.commit(
       arrangement.strokes.map((item) => ({ ...item, durationSec: 4, rows: 2 })),
       'Trim',
@@ -288,6 +291,46 @@ describe('arrangementOps', () => {
     const [trimmed] = track(arrangement.score, 7).clips
     expect(trimmed.loop).toBeUndefined()
     expect(trimmed.gainDb).toBe(0)
+  })
+
+  it('writes where each stroke sits in depth, and moves the clip with the stroke', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ id: 'top' }), stroke({ id: 'low', startSec: 12, row: 10 })], 'Paint')
+    const clips = () => new Map(track(arrangement.score, 7).clips.map((clip) => [clip.id, clip]))
+    const place = strokePlace({ row: 10, rows: 2 })
+    expect(place.pan).toBeGreaterThan(0.4)
+    expect(clips().get('top')).toMatchObject({ gainDb: 0, pan: 0 })
+    expect(clips().get('top')).not.toHaveProperty('lowpassHz')
+    expect(clips().get('top')).not.toHaveProperty('spaceDb')
+    expect(clips().get('low')).toMatchObject({
+      gainDb: place.levelDb,
+      pan: place.pan,
+      lowpassHz: place.lowpassHz,
+      spaceDb: place.spaceDb,
+    })
+
+    // Dragged to the top, the low stroke comes forward: what set it back is taken off the clip.
+    const moved = arrangement.strokes.map((item) => (item.id === 'low' ? { ...item, row: 0 } : item))
+    expect(arrangementOps(arrangement.score, moved)).toEqual([
+      {
+        type: 'clip.update',
+        track: 'brush-7',
+        id: 'low',
+        patch: {
+          gainDb: 0,
+          pan: 0,
+          lowpassHz: null,
+          spaceDb: null,
+          meta: { paint: { row: 0, rows: 2, z: 2 } },
+        },
+      },
+    ])
+    arrangement.commit(moved, 'Move')
+    expect(clips().get('low')).toMatchObject({ gainDb: 0, pan: 0 })
+    expect(clips().get('low')).not.toHaveProperty('lowpassHz')
+    expect(clips().get('low')).not.toHaveProperty('spaceDb')
+    arrangement.undo()
+    expect(clips().get('low')).toMatchObject({ lowpassHz: place.lowpassHz, spaceDb: place.spaceDb })
   })
 
   it('leaves out the strokes of a sound that has no track', () => {
@@ -531,6 +574,111 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.loopEnabled).toBe(false)
     expect(arrangement.snapshot.canUndo).toBe(false)
     expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.loopEnabled).toBe(false)
+  })
+
+  it('starts with all of the depth, and turning it down is one undo step that rewrites every stroke', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.depth).toBe(1)
+    arrangement.commit([stroke({ row: 12 })], 'Paint')
+    const clip = () => track(arrangement.score, 7).clips[0]
+    const full = clip()
+    expect(full.gainDb).toBe(strokePlace({ row: 12, rows: 2 }).levelDb)
+
+    arrangement.setDepth(0.5)
+    expect(arrangement.snapshot.depth).toBe(0.5)
+    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 } })
+    const half = strokePlace({ row: 12, rows: 2 }, 0.5)
+    expect(clip()).toMatchObject({
+      gainDb: half.levelDb,
+      pan: half.pan,
+      lowpassHz: half.lowpassHz,
+      spaceDb: half.spaceDb,
+    })
+    // The stroke itself has not moved.
+    expect(arrangement.strokes[0].row).toBe(12)
+
+    arrangement.undo()
+    expect(arrangement.snapshot.depth).toBe(1)
+    expect(clip()).toEqual(full)
+    arrangement.redo()
+    expect(arrangement.snapshot.depth).toBe(0.5)
+    expect(clip().gainDb).toBe(half.levelDb)
+  })
+
+  it('a flat field takes every stroke’s place off its clip', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ row: 12 })], 'Paint')
+    arrangement.setDepth(0)
+    const [clip] = track(arrangement.score, 7).clips
+    expect(clip.gainDb).toBe(0)
+    expect(clip).not.toHaveProperty('pan')
+    expect(clip).not.toHaveProperty('lowpassHz')
+    expect(clip).not.toHaveProperty('spaceDb')
+    // A stroke painted onto the flat field has none either.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12, row: 20 })], 'Paint')
+    expect(track(arrangement.score, 7).clips[1]).not.toHaveProperty('pan')
+  })
+
+  it('depth changes that follow one another are one undo step, until another edit comes between', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ row: 12 })], 'Paint')
+    arrangement.setDepth(0.9)
+    arrangement.setDepth(0.8)
+    arrangement.setDepth(0.7)
+    arrangement.undo()
+    expect(arrangement.snapshot.depth).toBe(1)
+    expect(arrangement.strokes).toHaveLength(1)
+    arrangement.redo()
+    expect(arrangement.snapshot.depth).toBe(0.7)
+
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint')
+    arrangement.setDepth(0.6)
+    arrangement.undo()
+    expect(arrangement.snapshot.depth).toBe(0.7)
+    expect(arrangement.strokes).toHaveLength(2)
+    // Setting it to what it already is writes nothing.
+    const { score } = arrangement
+    arrangement.setDepth(0.7)
+    expect(arrangement.score).toBe(score)
+  })
+
+  it('saves the depth with the arrangement', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ row: 12 })], 'Paint')
+    arrangement.setDepth(0.25)
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.snapshot.depth).toBe(0.25)
+    expect(reopened.snapshot.canUndo).toBe(false)
+    expect(track(reopened.score, 7).clips).toEqual(track(arrangement.score, 7).clips)
+  })
+
+  it('gives an arrangement saved before the field had depth its depth when it is opened', () => {
+    const flat = new Arrangement()
+    flat.setDepth(0)
+    flat.commit([stroke({ row: 12 })], 'Paint')
+    // As it was saved then: no depth entry, and clips that name no place.
+    const saved = parseScore(flat.serialize())
+    delete saved.meta
+    const opened = new Arrangement(saved)
+    expect(opened.snapshot.depth).toBe(1)
+    expect(opened.snapshot.canUndo).toBe(false)
+    const place = strokePlace({ row: 12, rows: 2 })
+    expect(track(opened.score, 7).clips[0]).toMatchObject({
+      gainDb: place.levelDb,
+      pan: place.pan,
+      lowpassHz: place.lowpassHz,
+      spaceDb: place.spaceDb,
+    })
+  })
+
+  it('reads a depth entry it cannot make sense of as all of the depth', () => {
+    const score = createArrangementScore()
+    score.meta = { depth: 'deep' }
+    expect(depthAmountOf(score)).toBe(1)
+    score.meta = { depth: { amount: 4 } }
+    expect(depthAmountOf(score)).toBe(1)
+    score.meta = { depth: { amount: 0.3 } }
+    expect(depthAmountOf(score)).toBe(0.3)
   })
 
   it('keeps one snapshot until something it shows changes', () => {

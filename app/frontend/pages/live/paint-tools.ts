@@ -34,7 +34,7 @@ export type StrokeHover = ClipDragTarget | 'point' | 'level'
 /** What each tool does, for the hint line in the toolbar. */
 export const TOOL_HINTS: Record<PaintTool, string> = {
   select: 'Drag a stroke to move it. Drag an end to trim or loop it. Drag a top corner to fade.',
-  paint: 'Drag across the field to paint the brush. Bigger brush, louder stroke.',
+  paint: 'Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.',
   erase: 'Drag across a stroke to cut a gap. Click a stroke to remove it.',
   automate: 'Click a stroke to add a level point. Drag points to shape it. Alt-click removes one.',
 }
