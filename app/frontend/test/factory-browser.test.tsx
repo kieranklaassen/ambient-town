@@ -464,6 +464,22 @@ describe('useFactoryPreview', () => {
     expect(hook.result.current.error).toBeNull()
   })
 
+  it('drops the message of a failed render on Stop, which is how a load begins', async () => {
+    const { hook } = setup()
+    await act(() =>
+      hook.result.current.play({
+        id: 'broken',
+        cacheKey: 'b',
+        render: async () => {
+          throw new Error('No such device')
+        },
+      }),
+    )
+    expect(hook.result.current.error).toBe('No such device')
+    act(() => hook.result.current.stop())
+    expect(hook.result.current.error).toBeNull()
+  })
+
   it('does nothing before audio has started', async () => {
     const engineRef = { current: null }
     const hook = renderHook(() => useFactoryPreview({ engineRef }))
@@ -584,6 +600,29 @@ describe('useFactory', () => {
     expect(hook.result.current.error).toBe('"Wash" cannot be loaded')
     expect(hook.result.current.chainId).toBeNull()
     expect(hook.result.current.chainLoadingId).toBeNull()
+  })
+
+  it('drops the message of a failed load when a preview is asked for', async () => {
+    const { engine, hook } = setup()
+    engine.loadChain.mockRejectedValueOnce(new Error('"Wash" cannot be loaded'))
+    await act(() => hook.result.current.loadChain(chain))
+    expect(hook.result.current.error).toBe('"Wash" cannot be loaded')
+
+    // Stopped at once: the message goes with the click, not with the render.
+    act(() => {
+      hook.result.current.previewChain(otherChain)
+      hook.result.current.preview.stop()
+    })
+    expect(hook.result.current.error).toBeNull()
+
+    engine.loadPreset.mockRejectedValueOnce(new Error('No such instrument'))
+    await act(() => hook.result.current.loadPreset(preset))
+    expect(hook.result.current.error).toBe('No such instrument')
+    act(() => {
+      hook.result.current.previewPreset(preset)
+      hook.result.current.preview.stop()
+    })
+    expect(hook.result.current.error).toBeNull()
   })
 
   it('loads a preset, shows the Instrument channel, and unmarks it when the instrument changes', async () => {
