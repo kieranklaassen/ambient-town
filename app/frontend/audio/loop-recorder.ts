@@ -362,14 +362,15 @@ export class LoopRecorder {
         if (change.reason === 'start') return
         for (const bridge of this.bridges) bridge.stop()
         this.bridges.clear()
-        if (this.stateValue === 'recording') void this.finish(false)
-        else if (this.session) {
-          // Already ending, with the transport meant to play on: it has not.
-          // The stand-in of the pass in hand is not among the ones above yet.
-          this.session.left = true
-          this.session.bridge?.stop()
-          this.session.bridge = null
+        // Including the one this pass set, which has not been handed over yet.
+        const session = this.session
+        if (session) {
+          session.bridge?.stop()
+          session.bridge = null
+          // A recording already ending was told the transport plays on: it has not.
+          session.left = true
         }
+        if (this.stateValue === 'recording') void this.finish(false)
       }),
     ]
   }

@@ -178,7 +178,7 @@ after Play or a seek starts at the pin. With the clock made to move between
 two reads every time, 4 of 6 plays were silent before the fix and 0 of 8
 after it; a further 80 plain runs after it had none.
 
-And one thing seen once and not chased: in one of ten runs of the mid-loop
+And one thing seen once and not chased: in one of about ten runs of the mid-loop
 check, the first take's stroke came in 12 ms into its audio on the pass after
 it was recorded, in time but without its first 512 frames, and was whole on
 the pass after that. That is what the scheduler does when its timer has been
