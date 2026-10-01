@@ -5,14 +5,7 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 import { LiveMixProvider, Meter, type MeterSnapshot } from '@kieranklaassen/live-mix/react'
 
 import { bounce } from '@/audio/bounce'
-import { ChordPlayer, timelineSeconds } from '@/audio/chord-player'
-import {
-  DEFAULT_CHORDS,
-  chordShare,
-  chordParameters,
-  generateChords,
-  type ChordSetup,
-} from '@/audio/chords'
+import { timelineSeconds } from '@/audio/chord-player'
 import { renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import type { ContextLatency } from '@/audio/latency'
@@ -35,12 +28,12 @@ import {
   type LiveEngineDeviceOptions,
   type LoadedSample,
 } from '@/audio/live-engine'
-import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
+import { NoteRouter } from '@/audio/play-tools'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import ExportButton from './export-button'
 import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
 import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
-import type { ShortcutAction } from './keymap'
+import { chordPickDegree, isChordPick, type ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import Mixer, { type MixChannel } from './mixer'
@@ -75,6 +68,7 @@ import {
 import Transport from './transport'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
+import { useChords } from './use-chords'
 import { useClipTransport } from './use-clip-transport'
 import { useFactory } from './use-factory'
 import { usePluginHost } from './use-plugin-host'
@@ -187,6 +181,8 @@ export default function Live({ samples }: LiveProps) {
     strokes: regions,
     sounds,
     loopEnabled,
+    key: scale,
+    chords: chordSetup,
     canUndo,
     canRedo,
     saveState,
@@ -251,8 +247,8 @@ export default function Live({ samples }: LiveProps) {
       }),
   )
   const [latch, setLatch] = useState(false)
+  // The key itself is the arrangement's: saved with it, and the chords are in it.
   const [scaleOn, setScaleOn] = useState(false)
-  const [scale, setScale] = useState<ScaleLock>(DEFAULT_SCALE_LOCK)
   const [latched, setLatched] = useState<readonly number[]>([])
   useEffect(
     () => noteRouter.onLatchedChange(() => setLatched(noteRouter.latched)),
@@ -265,27 +261,21 @@ export default function Live({ samples }: LiveProps) {
     noteRouter.latch = latch
   }, [noteRouter, latch])
   // Generated chords play the same instrument through the same router, in the
-  // scale bar's key, and in time with the timeline while it runs.
-  const [chords, setChords] = useState<ChordSetup>(DEFAULT_CHORDS)
-  const [chordsPlaying, setChordsPlaying] = useState(false)
-  const [chordStep, setChordStep] = useState(-1)
-  const [chordPlayer] = useState(
-    () =>
-      new ChordPlayer(chordParameters(DEFAULT_CHORDS, DEFAULT_SCALE_LOCK), {
-        now: () => engineRef.current?.context.currentTime ?? 0,
-        timeline: (clock) => {
-          const engine = engineRef.current
-          return engine ? timelineSeconds(engine.engine.transport, clock) : null
-        },
-        noteOn: (note, velocity) => noteRouter.start(note, chordShare(velocity)),
-        noteOff: (note) => noteRouter.stop(note),
-        onStep: setChordStep,
-      }),
-  )
-  useEffect(() => {
-    chordPlayer.parameters = chordParameters(chords, scale)
-  }, [chordPlayer, chords, scale])
-  useEffect(() => () => chordPlayer.stop(), [chordPlayer])
+  // scale bar's key, and in time with the timeline while it runs. The loop is
+  // the arrangement's, so a chord swapped is saved and undone like a stroke.
+  const chords = useChords({
+    setup: chordSetup,
+    scale,
+    onSetupChange: (next, label, options) => arrangement.setChords(next, label, options),
+    canPlay: () => engineRef.current !== null,
+    now: () => engineRef.current?.context.currentTime ?? 0,
+    timeline: (clock) => {
+      const engine = engineRef.current
+      return engine ? timelineSeconds(engine.engine.transport, clock) : null
+    },
+    noteOn: (note, share) => noteRouter.start(note, share),
+    noteOff: (note) => noteRouter.stop(note),
+  })
 
   const {
     shellRef,
@@ -527,7 +517,7 @@ export default function Live({ samples }: LiveProps) {
       const result = await bounce(engine, {
         notes: {
           held: noteRouter.latchedNotes,
-          chords: chordsPlaying ? chordParameters(chords, scale) : null,
+          chords: chords.playingParameters,
         },
       })
       const name = bounceFileName(new Date())
@@ -560,13 +550,6 @@ export default function Live({ samples }: LiveProps) {
     (noteId: number) => noteRouter.release('midi', noteId),
     [noteRouter],
   )
-
-  function changeChordsPlaying(playing: boolean) {
-    if (playing && !engineRef.current) return
-    if (playing) chordPlayer.start()
-    else chordPlayer.stop()
-    setChordsPlaying(playing)
-  }
 
   /** The one path every on-screen control takes — knobs, faders — into state and, through the surface, the engine. */
   const changeControl = useCallback(
@@ -830,6 +813,10 @@ export default function Live({ samples }: LiveProps) {
   const endGesture = useCallback(() => arrangement.endGesture(), [arrangement])
 
   function handleShortcut(action: ShortcutAction) {
+    if (isChordPick(action)) {
+      chords.tools.onSwap(chordPickDegree(action))
+      return
+    }
     switch (action) {
       case 'transport.spaceStop':
         // Ableton Space: stop returns to start; play always starts from 0.
@@ -897,6 +884,12 @@ export default function Live({ samples }: LiveProps) {
         return
       case 'stroke.duplicate':
         duplicateSelected()
+        return
+      case 'chord.nudgeDown':
+        chords.tools.onNudge(-1)
+        return
+      case 'chord.nudgeUp':
+        chords.tools.onNudge(1)
         return
       case 'overlay.dismiss':
         if (settingsOpen) {
@@ -1027,7 +1020,7 @@ export default function Live({ samples }: LiveProps) {
           <ExportButton
             enabled={
               started &&
-              (regions.some((region) => !region.muted) || latched.length > 0 || chordsPlaying)
+              (regions.some((region) => !region.muted) || latched.length > 0 || chords.tools.playing)
             }
             exporting={exporting}
             onExport={() => void exportWav()}
@@ -1243,19 +1236,10 @@ export default function Live({ samples }: LiveProps) {
             scaleOn,
             onScaleOnChange: setScaleOn,
             scale,
-            onScaleChange: setScale,
+            onScaleChange: (next) => arrangement.setKey(next),
             latched,
           }}
-          chords={{
-            setup: chords,
-            onSetupChange: setChords,
-            playing: chordsPlaying,
-            onPlayingChange: changeChordsPlaying,
-            onGenerate: (replace) =>
-              setChords({ ...chords, degrees: generateChords(chords, scale, replace) }),
-            step: chordStep,
-            scale,
-          }}
+          chords={chords.tools}
           surface={surface}
           liveInput={{
             input: liveInput,

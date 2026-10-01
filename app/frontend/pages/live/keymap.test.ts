@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   applyKeyboardOctave,
+  chordPickDegree,
+  isChordPick,
   formatShortcutKeys,
   isTypingTarget,
   keyboardNoteLabel,
@@ -142,8 +144,34 @@ describe('resolveShortcutAction', () => {
     )
   })
 
+  it('swaps the chord that plays with the brackets and the shifted digits', () => {
+    expect(resolveShortcutAction(event({ key: '[', code: 'BracketLeft' }))).toBe('chord.nudgeDown')
+    expect(resolveShortcutAction(event({ key: ']', code: 'BracketRight' }))).toBe('chord.nudgeUp')
+    expect(resolveShortcutAction(event({ key: '{', code: 'BracketLeft', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '[', code: 'BracketLeft', metaKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '[', code: 'BracketLeft', typing: true }))).toBeNull()
+    // Whatever the layout prints on a shifted digit, the key's place names the chord.
+    const picks = ['!', '@', '#', '$', '%', '^', '&'].map((key, index) =>
+      resolveShortcutAction(event({ key, code: `Digit${index + 1}`, shiftKey: true })),
+    )
+    expect(picks).toEqual([0, 1, 2, 3, 4, 5, 6].map((degree) => `chord.pick.${degree}`))
+    for (const [degree, action] of picks.entries()) {
+      if (!action || !isChordPick(action)) throw new Error(`no pick for ${degree}`)
+      expect(chordPickDegree(action)).toBe(degree)
+      expect(shouldPreventDefault(action)).toBe(true)
+    }
+    expect(isChordPick('chord.nudgeUp')).toBe(false)
+    expect(shouldPreventDefault('chord.nudgeUp')).toBe(true)
+    expect(resolveShortcutAction(event({ key: '*', code: 'Digit8', shiftKey: true }))).toBeNull()
+    // The tools keep the bare digits.
+    expect(resolveShortcutAction(event({ key: '1', code: 'Digit1' }))).toBe('tool.select')
+  })
+
   it('leaves modified digits and delete keys to the browser', () => {
-    expect(resolveShortcutAction(event({ key: '!', code: 'Digit1', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '(', code: 'Digit9', shiftKey: true }))).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: '!', code: 'Digit1', shiftKey: true, altKey: true })),
+    ).toBeNull()
     expect(resolveShortcutAction(event({ key: '1', code: 'Digit1', metaKey: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: '2', code: 'Digit2', ctrlKey: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: '3', code: 'Digit3', altKey: true }))).toBeNull()

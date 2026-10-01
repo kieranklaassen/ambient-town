@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { midiToFrequency } from './midi'
 import {
+  DEFAULT_SCALE_LOCK,
   NoteRouter,
   SCALES,
   inScale,
+  scaleLockFrom,
   snapToScale,
   type NoteSink,
   type ScaleLock,
@@ -263,5 +265,27 @@ describe('NoteRouter', () => {
     expect(events).toEqual(['on 48 key', 'on 55 key*0.4', 'off 55'])
     router.latch = false
     expect(events).toEqual(['on 48 key', 'on 55 key*0.4', 'off 55', 'off 48'])
+  })
+})
+
+describe('scaleLockFrom', () => {
+  it('reads a saved key, and takes the default for anything else', () => {
+    expect(scaleLockFrom({ root: 9, scale: 'minor-pentatonic' })).toEqual(A_MINOR_PENTATONIC)
+    expect(scaleLockFrom({ root: 11, scale: 'whole-tone', extra: true })).toEqual({
+      root: 11,
+      scale: 'whole-tone',
+    })
+    for (const broken of [
+      undefined,
+      null,
+      'C major',
+      {},
+      { root: 12, scale: 'major' },
+      { root: -1, scale: 'major' },
+      { root: 1.5, scale: 'major' },
+      { root: 0, scale: 'blues' },
+    ]) {
+      expect(scaleLockFrom(broken)).toBe(DEFAULT_SCALE_LOCK)
+    }
   })
 })

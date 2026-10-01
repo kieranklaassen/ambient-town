@@ -184,4 +184,32 @@ describe('ChordEngine joining a held chord', () => {
     const next = run(engine, now, 4, 9).filter(([, , , on]) => on)
     expect(next.map(([beat, note]) => [beat, note])).toEqual(revoiced[1].map((note) => [8, note]))
   })
+
+  it('lets a held chord ring on when a neighbour changes how it would be spaced', () => {
+    // A swap elsewhere in the loop that makes the voice leading respace the first chord.
+    const swap = [1, 2, 3, 4, 5, 6]
+      .flatMap((degree) => [
+        { ...p, degree2: degree },
+        { ...p, degree4: degree },
+      ])
+      .find((candidate) => voiceChords(candidate)[0].some((note, i) => note !== chords[0][i]))
+    if (!swap) throw new Error('no neighbour respaces the first chord')
+    const engine = new ChordEngine({ join: true })
+    run(engine, p, 0, 2)
+    // Still the same chord in the same place: it is not struck again.
+    expect(run(engine, swap, 2, 7)).toEqual([])
+    // Its own end is the old spacing's; the next chord is the new loop's.
+    const rest = run(engine, swap, 7, 9).map(([beat, note, , on]) => [beat, note, on])
+    expect(rest).toEqual([
+      ...chords[0].map((note) => [7.2, note, 0]),
+      ...voiceChords(swap)[1].map((note) => [8, note, 1]),
+    ])
+    // The chord itself moving, here by an octave, is heard at once.
+    const higher = { ...swap, octave: swap.octave + 1 }
+    const moved = run(engine, higher, 9, 10).map(([beat, note, , on]) => [beat, note, on])
+    expect(moved).toEqual([
+      ...voiceChords(swap)[1].map((note) => [9, note, 0]),
+      ...voiceChords(higher)[1].map((note) => [9, note, 1]),
+    ])
+  })
 })
