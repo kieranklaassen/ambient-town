@@ -11,8 +11,17 @@ export function Head({ title }: { title?: string; children?: ReactNode }) {
   return null
 }
 
+interface VisitOptions {
+  onError?: (errors: Record<string, string>) => void
+}
+
 export const router = {
-  delete(_url: string) {},
+  post(_url: string, _data?: unknown, options?: VisitOptions) {
+    options?.onError?.({ server: SERVER_ONLY })
+  },
+  delete(_url: string, options?: VisitOptions) {
+    options?.onError?.({ server: SERVER_ONLY })
+  },
 }
 
 export function useForm<T extends Record<string, unknown>>(initial: T) {

@@ -1,0 +1,235 @@
+// What has been made in the app and kept: sounds, instrument presets and
+// effect chains, as recipes in the browser's storage beside the arrangement.
+// The agent's tools write here and the browser pane lists what is here, so
+// what the agent makes is a row the person can play, paint with, load and
+// delete like any other.
+
+import { isPatch, type Patch, type StorageLike } from '@kieranklaassen/live-mix'
+
+import type { ChainPatch, PresetPatch } from '@/audio/factory'
+import {
+  MADE_SAMPLE_ID_BASE,
+  isMadeSampleId,
+  madeSoundUrl,
+  type MadeSound,
+} from '@/audio/made-sounds'
+
+import type { FactorySampleItem } from './sample-browser'
+
+export const MADE_LIBRARY_KEY = 'ambient-live.made'
+export const MADE_LIBRARY_VERSION = 1
+
+/** A made instrument preset: an instrument with its effects. */
+export type MadePreset = PresetPatch
+/** A made effect chain: effects only. */
+export type MadeChain = ChainPatch
+
+/** What the page draws from; a new object on every change. */
+export interface MadeLibrarySnapshot {
+  sounds: readonly MadeSound[]
+  presets: readonly MadePreset[]
+  chains: readonly MadeChain[]
+}
+
+const EMPTY: MadeLibrarySnapshot = { sounds: [], presets: [], chains: [] }
+
+const SOUND_KINDS = new Set(['texture', 'pad', 'drone', 'oneshot', 'melodic', 'beat'])
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isNote(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  const note = value as Record<string, unknown>
+  return (
+    isNumber(note.atSec) &&
+    isNumber(note.durSec) &&
+    isNumber(note.note) &&
+    (note.gain === undefined || isNumber(note.gain))
+  )
+}
+
+/** Structural check for a sound read back from storage. */
+export function isMadeSound(value: unknown): value is MadeSound {
+  if (typeof value !== 'object' || value === null) return false
+  const sound = value as Record<string, unknown>
+  return (
+    isNumber(sound.sampleId) &&
+    isMadeSampleId(sound.sampleId) &&
+    typeof sound.name === 'string' &&
+    typeof sound.kind === 'string' &&
+    SOUND_KINDS.has(sound.kind) &&
+    typeof sound.description === 'string' &&
+    isPatch(sound.patch) &&
+    Array.isArray(sound.notes) &&
+    sound.notes.every(isNote) &&
+    (sound.source === null || isNumber(sound.source)) &&
+    isNumber(sound.durationSec) &&
+    isNumber(sound.skipSec) &&
+    isNumber(sound.loopCrossfadeSec) &&
+    isNumber(sound.fadeOutSec) &&
+    isNumber(sound.peakDb)
+  )
+}
+
+function readList<T>(value: unknown, keep: (entry: unknown) => entry is T): T[] {
+  return Array.isArray(value) ? value.filter(keep) : []
+}
+
+function readSaved(storage: StorageLike | null): Record<string, unknown> | null {
+  try {
+    const text = storage?.getItem(MADE_LIBRARY_KEY)
+    if (!text) return null
+    const saved = JSON.parse(text) as Record<string, unknown>
+    return saved?.version === MADE_LIBRARY_VERSION ? saved : null
+  } catch {
+    // Unreadable or blocked storage: start with nothing made.
+    return null
+  }
+}
+
+/** What storage holds, with anything this build cannot read left out. */
+export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapshot {
+  try {
+    const saved = readSaved(storage)
+    if (!saved) return EMPTY
+    return {
+      sounds: readList(saved.sounds, isMadeSound),
+      presets: readList(
+        saved.presets,
+        (entry): entry is MadePreset => isPatch(entry) && entry.instrument !== undefined,
+      ),
+      chains: readList(
+        saved.chains,
+        (entry): entry is MadeChain => isPatch(entry) && entry.instrument === undefined,
+      ),
+    }
+  } catch {
+    return EMPTY
+  }
+}
+
+/** A made sound as the browser's Made tab lists it: kind and length come from its recipe until it is rendered. */
+export function madeSampleItem(sound: MadeSound): FactorySampleItem {
+  return {
+    id: sound.sampleId,
+    name: sound.name,
+    url: madeSoundUrl(sound.sampleId),
+    kind: sound.kind,
+    durationSec: sound.durationSec,
+    description: sound.description,
+  }
+}
+
+/** A patch id from a name: `made-warm-tape-pad`, with a number when that is taken. */
+export function madePatchId(name: string, taken: ReadonlySet<string>): string {
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'patch'
+  let id = `made-${slug}`
+  for (let n = 2; taken.has(id); n += 1) id = `made-${slug}-${n}`
+  return id
+}
+
+export class MadeLibrary {
+  private value: MadeLibrarySnapshot
+  // An id is never given twice, so a stroke that an undo brings back cannot
+  // come to name a sound made after the one it was painted with was deleted.
+  private nextId: number
+  private readonly listeners = new Set<() => void>()
+  /** False once a write to storage failed: what is made then lasts for this visit only. */
+  saved = true
+
+  constructor(private readonly storage: StorageLike | null = null) {
+    this.value = readMadeLibrary(storage)
+    const stored = readSaved(storage)?.nextSampleId
+    this.nextId = this.value.sounds.reduce(
+      (next, sound) => Math.max(next, sound.sampleId + 1),
+      isNumber(stored) && isMadeSampleId(stored) ? stored : MADE_SAMPLE_ID_BASE,
+    )
+  }
+
+  get snapshot(): MadeLibrarySnapshot {
+    return this.value
+  }
+
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  sound(sampleId: number): MadeSound | undefined {
+    return this.value.sounds.find((sound) => sound.sampleId === sampleId)
+  }
+
+  preset(id: string): MadePreset | undefined {
+    return this.value.presets.find((preset) => preset.id === id)
+  }
+
+  chain(id: string): MadeChain | undefined {
+    return this.value.chains.find((chain) => chain.id === id)
+  }
+
+  /** The id the next made sound takes: one past the highest ever given here. */
+  nextSampleId(): number {
+    return this.nextId
+  }
+
+  /** Adds a sound, or replaces the one with the same sample id. */
+  saveSound(sound: MadeSound): void {
+    const others = this.value.sounds.filter((entry) => entry.sampleId !== sound.sampleId)
+    const at = this.value.sounds.findIndex((entry) => entry.sampleId === sound.sampleId)
+    const sounds = at < 0 ? [...others, sound] : [...others.slice(0, at), sound, ...others.slice(at)]
+    this.nextId = Math.max(this.nextId, sound.sampleId + 1)
+    this.commit({ ...this.value, sounds })
+  }
+
+  removeSound(sampleId: number): boolean {
+    if (!this.sound(sampleId)) return false
+    this.commit({
+      ...this.value,
+      sounds: this.value.sounds.filter((sound) => sound.sampleId !== sampleId),
+    })
+    return true
+  }
+
+  /** Adds a preset or a chain, or replaces the one with the same id. */
+  savePatch(patch: Patch): void {
+    const list = patch.instrument ? 'presets' : 'chains'
+    const current: readonly Patch[] = this.value[list]
+    const at = current.findIndex((entry) => entry.id === patch.id)
+    const next = at < 0 ? [...current, patch] : current.map((entry, index) => (index === at ? patch : entry))
+    this.commit({ ...this.value, [list]: next })
+  }
+
+  removePatch(id: string): boolean {
+    if (!this.preset(id) && !this.chain(id)) return false
+    this.commit({
+      ...this.value,
+      presets: this.value.presets.filter((preset) => preset.id !== id),
+      chains: this.value.chains.filter((chain) => chain.id !== id),
+    })
+    return true
+  }
+
+  private commit(next: MadeLibrarySnapshot): void {
+    this.value = next
+    try {
+      this.storage?.setItem(
+        MADE_LIBRARY_KEY,
+        JSON.stringify({ version: MADE_LIBRARY_VERSION, nextSampleId: this.nextId, ...next }),
+      )
+      this.saved = true
+    } catch {
+      // Storage full or blocked: what was made holds for this visit only.
+      this.saved = false
+    }
+    for (const listener of [...this.listeners]) listener()
+  }
+}

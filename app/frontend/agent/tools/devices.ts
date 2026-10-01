@@ -1,0 +1,551 @@
+// The device strip: the instrument and its settings, and the chain of
+// effects on each channel. Effects on a sound or the master belong to the
+// arrangement, so there an edit is an operation on its document (saved,
+// undoable), as it is when the person uses the strip; the instrument's and
+// the input's chains are changed on the graph, as the strip does too.
+
+import {
+  AGENT_AUTHOR,
+  MASTER_OWNER,
+  allDevices,
+  createPatchDevice,
+  findDevice,
+  findStripHost,
+  isEditorDevice,
+  patchDeviceParams,
+  scoreDeviceFromPatch,
+  type Arbiter,
+  type Device,
+  type Operation,
+  type PatchDevice,
+} from '@kieranklaassen/live-mix'
+
+import { describeFactoryDevice } from '@/audio/factory'
+import { checkPatch } from '@/audio/made-render'
+import { PLUGIN_BUFFER_CHOICES, type PluginBuffer } from '@/audio/plugin-host'
+import type { EffectHost, LiveEngine } from '@/audio/live-engine'
+import { instrumentChoices } from '@/pages/live/instrument-rack'
+
+import type { AgentHost } from '../host'
+import {
+  NO_ARGUMENTS,
+  boolean,
+  fail,
+  integer,
+  object,
+  round,
+  string,
+  type AgentTool,
+} from '../tool'
+import {
+  CHANNEL,
+  CHANNEL_ARGUMENTS,
+  PATCH_DEVICE,
+  describeDevice,
+  findDeviceDescriptor,
+  findSound,
+  needEngine,
+  resolveChannel,
+  type ChannelTarget,
+} from './shared'
+
+const EFFECT_INDEX = integer('Which effect: its place in the chain, 0 first (see get_channel).', {
+  minimum: 0,
+})
+
+const PARAMS = {
+  type: 'object',
+  description: "Parameter values by name, in the parameter's own units and range (see get_device or get_channel).",
+  additionalProperties: { type: 'number' },
+} as const
+
+function paramValues(device: Device): Record<string, number> {
+  return Object.fromEntries(
+    Object.keys(device.params).map((name) => [name, round(device.getParam(name), 4)]),
+  )
+}
+
+/** The id the arrangement's document knows this chain's owner by, or null when the chain is not in it. */
+function scoreOwner(engine: LiveEngine, target: EffectHost): string | null {
+  if (target.host === engine.engine.master) return MASTER_OWNER
+  const name = (target.host as { name?: string }).name
+  return name !== undefined && findStripHost(engine.arbiter.score, name) ? name : null
+}
+
+/** The effects of a chain as the strip shows them: after what the app pins, in signal order. */
+function effectsOf(target: EffectHost): readonly Device[] {
+  return target.host.inserts.slice(target.pinned)
+}
+
+export function describeEffects(engine: LiveEngine, target: EffectHost) {
+  return effectsOf(target).map((device, index) => {
+    const id = engine.arbiter.deviceIdFor(device)
+    const scored = id === undefined ? undefined : findDevice(engine.arbiter.score, id)?.device
+    return {
+      index,
+      deviceId: device.id,
+      name: describeFactoryDevice(device.id)?.name ?? engine.engine.devices.get(device.id)?.name ?? device.id,
+      bypass: scored?.bypass ?? device.bypass,
+      params: paramValues(device),
+      ...(isEditorDevice(device) ? { hasOwnWindow: true } : {}),
+    }
+  })
+}
+
+async function describeChannel(host: AgentHost, { channel, sound, target }: ChannelTarget) {
+  const engine = needEngine(host)
+  await engine.whenRendered()
+  // A sound's track may have been made anew by the render.
+  const current = engine.effectHost(channel, sound?.id ?? null) ?? target
+  return {
+    channel,
+    ...(sound ? { sound: { soundId: sound.id, name: sound.name } } : {}),
+    ...(channel === 'instrument'
+      ? { instrument: { deviceId: engine.instrumentId, params: paramValues(engine.synth.device) } }
+      : {}),
+    effects: describeEffects(engine, current),
+    undoable: scoreOwner(engine, current) !== null,
+  }
+}
+
+/** One edit of the document, in the agent's name, as its own undo step. */
+function applyScored(arbiter: Arbiter, op: Operation, label: string): void {
+  const { outcome, ticket } = arbiter.apply(op, { author: AGENT_AUTHOR, label })
+  arbiter.endGesture()
+  if (outcome !== 'applied') {
+    // A deferred write would land when the person lets go, after the caller was told it was not made.
+    if (ticket !== undefined) arbiter.cancel(ticket)
+    fail('The person is holding that control right now, so the change was not made. Try again in a moment.')
+  }
+}
+
+function effectAt(target: EffectHost, index: number): Device {
+  const effects = effectsOf(target)
+  return (
+    effects[index] ??
+    fail(
+      effects.length === 0
+        ? 'That channel has no effects.'
+        : `There is no effect ${index}: the chain has ${effects.length} (0 to ${effects.length - 1}).`,
+    )
+  )
+}
+
+function checkEffect(host: AgentHost, device: PatchDevice): void {
+  const problems = checkPatch({ effects: [device] }, describeDevice(host))
+  if (problems.length > 0) {
+    fail(`${problems.map((problem) => `${problem.path.replace('effects[0].', '')} ${problem.message}`).join('; ')}. See get_device.`)
+  }
+}
+
+function checkInstrument(host: AgentHost, device: PatchDevice): void {
+  const problems = checkPatch({ instrument: device, effects: [] }, describeDevice(host))
+  if (problems.length > 0) {
+    fail(`${problems.map((problem) => `${problem.path.replace('instrument.', '')} ${problem.message}`).join('; ')}. See get_device.`)
+  }
+}
+
+/** Move the insert at `from` to `to` on a chain that is not in the document: the tail is re-added in order. */
+function reorder(target: EffectHost, from: number, to: number): void {
+  const current = [...target.host.inserts]
+  const next = [...current]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved)
+  let first = 0
+  while (first < current.length && current[first] === next[first]) first += 1
+  for (const device of current.slice(first)) target.host.removeInsert(device)
+  for (const device of next.slice(first)) target.host.addInsert(device)
+}
+
+/** How many of the app's pinned inserts the document holds: a sound's trim is in it, the master's plate is not. */
+function pinnedInScore(engine: LiveEngine, target: EffectHost): number {
+  return target.host.inserts
+    .slice(0, target.pinned)
+    .filter((device) => engine.arbiter.deviceIdFor(device) !== undefined).length
+}
+
+function freshDeviceId(arbiter: Arbiter, deviceId: string): string {
+  const taken = new Set(allDevices(arbiter.score).map((location) => location.device.id))
+  let n = 1
+  while (taken.has(`${deviceId}-${n}`)) n += 1
+  return `${deviceId}-${n}`
+}
+
+const NO_PLUGIN_HOST =
+  'There is no plug-in host here: VST3 and Audio Unit plug-ins need the desktop app. In a browser tab the app\'s own instruments and effects are what there is (list_devices).'
+
+function describePlugins(host: AgentHost) {
+  if (!host.plugins) return { available: false, note: NO_PLUGIN_HOST }
+  const { status, plugins, failed, scanning, error, info, buffer } = host.plugins.state
+  return {
+    available: true,
+    status,
+    ...(info ? { formats: info.formats } : {}),
+    ...(error ? { error } : {}),
+    ...(scanning ? { scanning } : {}),
+    buffer,
+    plugins: plugins.map((plugin) => ({
+      deviceId: plugin.id,
+      name: plugin.name,
+      vendor: plugin.vendor,
+      format: plugin.format,
+      kind: plugin.isInstrument ? 'instrument' : 'effect',
+    })),
+    couldNotLoad: failed,
+  }
+}
+
+export const deviceTools: AgentTool[] = [
+  {
+    name: 'get_channel',
+    title: 'Read a channel',
+    description:
+      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. "undoable" says whether edits to this chain are on the undo history (a sound\'s and the master\'s are).',
+    area: 'devices',
+    input: object(CHANNEL_ARGUMENTS, ['channel']),
+    readOnly: true,
+    needsAudio: true,
+    run: async (args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number }, host) =>
+      describeChannel(host, await resolveChannel(host, args)),
+  },
+  {
+    name: 'show_channel',
+    title: 'Show a channel',
+    description:
+      'Brings a channel up in the device strip so the person sees its devices: the Instrument, Sound, Input and Master tabs. For "sound" with a soundId the strip shows that sound (by selecting one of its strokes, or making it the brush when it has none).',
+    area: 'devices',
+    input: object({ channel: CHANNEL, soundId: CHANNEL_ARGUMENTS.soundId }, ['channel']),
+    run: async (args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number }, host) => {
+      if (args.channel === 'sound' && args.soundId != null) {
+        const sound = findSound(host, args.soundId)
+        if (host.state().activeSound?.sampleId !== sound.id) {
+          const stroke = host.arrangement.strokes.find((entry) => entry.sampleId === sound.id)
+          if (stroke) host.select(stroke.id)
+          else host.pickBrush(sound)
+        }
+      }
+      host.showChannel(args.channel)
+      await host.settle()
+      const state = host.state()
+      return {
+        channelShown: state.deviceChannel,
+        soundShown: state.activeSound
+          ? { soundId: state.activeSound.sampleId, name: state.activeSound.name }
+          : null,
+      }
+    },
+  },
+  {
+    name: 'set_instrument',
+    title: 'Choose the instrument',
+    description:
+      'Puts another instrument under the keys, MIDI and the chords: a click in the Instrument list. Its level, pan and effects stay. "sine" is the built-in one; list_devices with category "instrument" gives the rest. A sample instrument (granular synth, sampler) plays the brush, so pick a brush with set_brush.',
+    area: 'devices',
+    input: object({ deviceId: string('An instrument id, e.g. "sine".') }, ['deviceId']),
+    needsAudio: true,
+    run: async (args: { deviceId: string }, host) => {
+      const engine = needEngine(host)
+      // The list the strip shows: in the desktop app that includes plug-in instruments.
+      const choices = instrumentChoices(engine.engine.devices.list())
+      const choice = choices.find((entry) => entry.id === args.deviceId)
+      if (!choice) {
+        fail(`"${args.deviceId}" is not an instrument. The instruments are: ${choices.map((entry) => entry.id).join(', ')}.`)
+      }
+      if (host.state().instrumentLoadingId !== null) fail('Another instrument is still loading. Try again in a moment.')
+      await host.changeInstrument(args.deviceId)
+      await host.settle()
+      const error = host.state().instrumentError
+      if (error) fail(`The instrument did not load: ${error}`)
+      return { instrument: { deviceId: engine.instrumentId, name: choice.name, params: paramValues(engine.synth.device) } }
+    },
+  },
+  {
+    name: 'set_instrument_params',
+    title: 'Turn the instrument\'s knobs',
+    description:
+      "Sets parameters of the instrument that is playing: its panel's knobs. With preset, one of the instrument's own presets is applied first and params go on top. Not on the undo history.",
+    area: 'devices',
+    input: object({
+      preset: string("One of the instrument's own presets by name (see get_device)."),
+      params: PARAMS,
+    }),
+    needsAudio: true,
+    run: async (args: { preset?: string; params?: Record<string, number> }, host) => {
+      const engine = needEngine(host)
+      const device = engine.synth.device
+      const settings: PatchDevice = { deviceId: engine.instrumentId, preset: args.preset, params: args.params }
+      checkInstrument(host, settings)
+      const descriptor = findDeviceDescriptor(host, engine.instrumentId)
+      // A preset names every value it sets; without one only what was given changes.
+      const values = args.preset !== undefined ? patchDeviceParams(descriptor, settings) : (args.params ?? {})
+      if (Object.keys(values).length === 0) fail('Give params, a preset, or both.')
+      for (const [name, value] of Object.entries(values)) {
+        if (name in device.params) device.setParam(name, value)
+      }
+      await host.settle()
+      return { instrument: { deviceId: engine.instrumentId, params: paramValues(device) } }
+    },
+  },
+  {
+    name: 'add_effect',
+    title: 'Add an effect',
+    description:
+      'Adds an effect to a channel\'s chain: the strip\'s "Add effect…" picker. It goes last unless index says where. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        ...PATCH_DEVICE.properties,
+        index: integer('Where in the chain it goes, 0 first (default: last).', { minimum: 0 }),
+      },
+      ['channel', 'deviceId'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: PatchDevice & { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number; index?: number },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const { target } = resolved
+      const effect: PatchDevice = {
+        deviceId: args.deviceId,
+        ...(args.preset !== undefined ? { preset: args.preset } : {}),
+        ...(args.params !== undefined ? { params: args.params } : {}),
+        ...(args.bypass ? { bypass: true } : {}),
+      }
+      checkEffect(host, effect)
+      const count = effectsOf(target).length
+      const index = Math.min(args.index ?? count, count)
+      const owner = scoreOwner(engine, target)
+      if (owner !== null) {
+        applyScored(
+          engine.arbiter,
+          {
+            type: 'device.add',
+            owner,
+            device: scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect),
+            index: pinnedInScore(engine, target) + index,
+          },
+          `Add ${effect.deviceId}`,
+        )
+      } else {
+        const device = await createPatchDevice(engine.engine.devices, engine.context, effect)
+        target.host.addInsert(device)
+        if (index < count) reorder(target, target.pinned + count, target.pinned + index)
+      }
+      const after = await describeChannel(host, resolved)
+      // The engine only logs a device it could not make; a chain that did not grow says so.
+      if (after.effects.length <= count) {
+        fail(
+          owner !== null
+            ? `"${effect.deviceId}" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo takes it out.`
+            : `"${effect.deviceId}" could not be loaded here: the chain is as it was.`,
+        )
+      }
+      return after
+    },
+  },
+  {
+    name: 'update_effect',
+    title: 'Turn an effect\'s knobs',
+    description:
+      "Changes an effect that is on a channel: its parameters, one of its own presets (applied first, params on top), and whether it is bypassed. Give only what should change. Returns the chain as it is now.",
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        preset: string("One of the effect's own presets by name (see get_device)."),
+        params: PARAMS,
+        bypass: boolean('Switch the effect off (true) or back on (false) without removing it.'),
+      },
+      ['channel', 'index'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: {
+        channel: 'instrument' | 'sound' | 'input' | 'master'
+        soundId?: number
+        index: number
+        preset?: string
+        params?: Record<string, number>
+        bypass?: boolean
+      },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const device = effectAt(resolved.target, args.index)
+      const settings: PatchDevice = { deviceId: device.id, preset: args.preset, params: args.params }
+      checkEffect(host, settings)
+      const values =
+        args.preset !== undefined
+          ? patchDeviceParams(findDeviceDescriptor(host, device.id), settings)
+          : (args.params ?? {})
+      if (Object.keys(values).length === 0 && args.bypass === undefined) {
+        fail('Give params, a preset or bypass.')
+      }
+      const id = engine.arbiter.deviceIdFor(device)
+      if (id !== undefined) {
+        const ops: Operation[] = []
+        if (Object.keys(values).length > 0) ops.push({ type: 'device.setParams', device: id, params: values })
+        if (args.bypass !== undefined) ops.push({ type: 'device.bypass', device: id, bypass: args.bypass })
+        const label = `Edit ${device.id}`
+        applyScored(engine.arbiter, ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, label)
+      } else {
+        for (const [name, value] of Object.entries(values)) {
+          if (name in device.params) device.setParam(name, value)
+        }
+        if (args.bypass !== undefined) device.bypass = args.bypass
+      }
+      return describeChannel(host, resolved)
+    },
+  },
+  {
+    name: 'move_effect',
+    title: 'Reorder an effect',
+    description:
+      'Moves an effect to another place in its chain: the strip\'s ◂ ▸ buttons and drag handle. Order is signal order: a reverb before a delay is not a delay before a reverb.',
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        toIndex: integer('Where it should end up, 0 first.', { minimum: 0 }),
+      },
+      ['channel', 'index', 'toIndex'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number; index: number; toIndex: number },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const { target } = resolved
+      const device = effectAt(target, args.index)
+      const last = effectsOf(target).length - 1
+      const to = Math.min(args.toIndex, last)
+      if (to !== args.index) {
+        const id = engine.arbiter.deviceIdFor(device)
+        if (id !== undefined) {
+          applyScored(
+            engine.arbiter,
+            { type: 'device.move', id, index: pinnedInScore(engine, target) + to },
+            `Move ${device.id}`,
+          )
+        } else {
+          reorder(target, target.pinned + args.index, target.pinned + to)
+        }
+      }
+      return describeChannel(host, resolved)
+    },
+  },
+  {
+    name: 'remove_effect',
+    title: 'Remove an effect',
+    description: 'Takes an effect off a channel: the × on its panel. On a sound or the master, undo brings it back.',
+    area: 'devices',
+    input: object({ ...CHANNEL_ARGUMENTS, index: EFFECT_INDEX }, ['channel', 'index']),
+    needsAudio: true,
+    run: async (
+      args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number; index: number },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const device = effectAt(resolved.target, args.index)
+      const id = engine.arbiter.deviceIdFor(device)
+      if (id !== undefined) {
+        applyScored(engine.arbiter, { type: 'device.remove', id }, `Remove ${device.id}`)
+      } else {
+        resolved.target.host.removeInsert(device)
+        device.dispose()
+      }
+      return { removed: device.id, ...(await describeChannel(host, resolved)) }
+    },
+  },
+  {
+    name: 'open_device_window',
+    title: 'Open a plug-in\'s own window',
+    description:
+      'Opens (or with open false, closes) the window a hosted plug-in draws for itself: Edit on its panel, in the desktop app. It appears on the person\'s screen, outside the page, for them to use; you set the plug-in\'s parameters with update_effect or set_instrument_params. Without index it is the instrument\'s window. The app\'s own devices have no window of their own.',
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        open: boolean('Open the window (default) or close it.'),
+      },
+      ['channel'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number; index?: number; open?: boolean },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      let device: Device
+      if (args.index === undefined) {
+        if (args.channel !== 'instrument') fail('Give index: which effect of the chain (see get_channel).')
+        device = engine.synth.device
+      } else {
+        device = effectAt((await resolveChannel(host, args)).target, args.index)
+      }
+      if (!isEditorDevice(device)) {
+        // The sine core goes by the app's id for it, not the module's.
+        const deviceId = args.index === undefined ? engine.instrumentId : device.id
+        fail(`"${deviceId}" has no window of its own: its knobs are on its panel in the device strip. Only hosted plug-ins (desktop app) have one.`)
+      }
+      if (args.open === false) await device.closeEditor()
+      else await device.openEditor()
+      return { deviceId: device.id, window: args.open === false ? 'closed' : 'open' }
+    },
+  },
+  {
+    name: 'get_plugins',
+    title: 'Read the plug-in host',
+    description:
+      'The desktop app\'s plug-in host as its Plug-ins tab shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could not load, and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
+    area: 'devices',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: (_args, host) => describePlugins(host),
+  },
+  {
+    name: 'scan_plugins',
+    title: 'Scan for plug-ins',
+    description:
+      'Looks through the standard plug-in folders for new plug-ins: the Plug-ins tab\'s Scan. With fresh, forgets what was found before (failures included) and looks at every file again: Rescan all. A scan of many plug-ins takes minutes; this returns when it is done.',
+    area: 'devices',
+    input: object({ fresh: boolean('Forget what was found and look at every file again.') }),
+    run: async (args: { fresh?: boolean }, host) => {
+      const plugins = host.plugins ?? fail(NO_PLUGIN_HOST)
+      const { status, error } = plugins.state
+      if (status !== 'ready' && status !== 'scanning') {
+        fail(`The plug-in host is not running${error ? `: ${error}` : '.'}`)
+      }
+      await plugins.scan(args.fresh === true)
+      await host.settle()
+      return describePlugins(host)
+    },
+  },
+  {
+    name: 'set_plugin_buffer',
+    title: 'Set the plug-in buffer',
+    description:
+      'How many frames the trip to the plug-in host and back may take: the Plug-ins tab\'s Buffer. Larger is safer against dropouts and adds delay; "auto" follows the audio device. Applies to plug-ins added from now on.',
+    area: 'devices',
+    input: object(
+      { buffer: { description: '"auto", or a frame count.', enum: [...PLUGIN_BUFFER_CHOICES] } },
+      ['buffer'],
+    ),
+    run: async (args: { buffer: PluginBuffer }, host) => {
+      const plugins = host.plugins ?? fail(NO_PLUGIN_HOST)
+      plugins.setBuffer(args.buffer)
+      await host.settle()
+      return { buffer: plugins.state.buffer }
+    },
+  },
+]

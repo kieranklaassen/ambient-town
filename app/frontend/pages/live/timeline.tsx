@@ -150,6 +150,8 @@ interface TimelineProps {
   toolbar?: ReactNode
   /** The mixer column beside the field. */
   aside?: ReactNode
+  /** Told how many rows the field shows once it is laid out, and when that changes. */
+  onFieldRows?: (rows: number) => void
   className?: string
   style?: CSSProperties
 }
@@ -178,6 +180,7 @@ export default function Timeline({
   onPaintEnd,
   toolbar,
   aside,
+  onFieldRows,
   className = '',
   style,
 }: TimelineProps) {
@@ -233,6 +236,10 @@ export default function Timeline({
 
   const pxPerSec = size.width > 0 ? size.width / LOOP_LENGTH_SEC : 0
   const fieldRows = Math.max(1, Math.floor(size.height / ROW_PX))
+  const laidOut = size.height > 0
+  useEffect(() => {
+    if (laidOut) onFieldRows?.(fieldRows)
+  }, [laidOut, fieldRows, onFieldRows])
   const playheadPx = playheadSec * pxPerSec
   const crossfaded = useMemo(() => crossfadedEdges(regions, clipFades), [regions, clipFades])
 

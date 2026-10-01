@@ -17,6 +17,8 @@ interface DragState {
 export interface WorkstationPanes {
   shellRef: RefObject<HTMLElement | null>
   layout: WorkstationLayout
+  /** Sets a pane's size in cells, as a drag of its divider does; the layout keeps it within what fits. */
+  setPanes: (panes: { browserCols?: number; deviceRows?: number }) => void
   dragging: boolean
   startBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
   moveBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
@@ -111,9 +113,15 @@ export function useWorkstationPanes(): WorkstationPanes {
     setDragging(false)
   }, [])
 
+  const setPanes = useCallback((panes: { browserCols?: number; deviceRows?: number }) => {
+    if (panes.browserCols !== undefined) setBrowserCols(Math.round(panes.browserCols))
+    if (panes.deviceRows !== undefined) setDeviceRows(Math.round(panes.deviceRows))
+  }, [])
+
   return {
     shellRef,
     layout,
+    setPanes,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,

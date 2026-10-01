@@ -1,4 +1,5 @@
 import { factorySoundFromUrl, isFactoryUrl } from '@/audio/factory-sounds'
+import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
 
 export const SAMPLE_DRAG_MIME = 'application/x-ambient-sample'
 
@@ -9,13 +10,16 @@ export interface SampleDragPayload {
 }
 
 /**
- * Same-origin http(s)/relative paths, blob: URLs and the factory sounds the
- * bank really has — rejects cross-origin drag forgery. A `factory:` url is
- * never fetched: it names a sound that is rendered in the page.
+ * Same-origin http(s)/relative paths, blob: URLs, the factory sounds the
+ * bank really has and made sounds — rejects cross-origin drag forgery. A
+ * `factory:` or `made:` url is never fetched: it names a sound that is
+ * rendered in the page.
  */
 export function isAllowedSampleUrl(url: string, origin: string = defaultOrigin()): boolean {
   if (url.startsWith('blob:')) return true
   if (isFactoryUrl(url)) return factorySoundFromUrl(url) !== undefined
+  // A made sound is rendered from its recipe; a url that names none simply loads nothing.
+  if (isMadeUrl(url)) return madeSampleIdFromUrl(url) !== null
   // Root-relative same-origin path (reject protocol-relative //evil.example)
   if (url.startsWith('/') && !url.startsWith('//')) return true
   try {

@@ -37,6 +37,9 @@ gem "image_processing", "~> 2.0"
 # variant processor requires image_processing/vips at boot.
 gem "ruby-vips", "~> 2.0"
 
+# One API for the LLM providers behind the agent window [https://rubyllm.com]
+gem "ruby_llm", "~> 2.0"
+
 group :development, :test do
   # See https://guides.rubyonrails.org/debugging_rails_applications.html#debugging-with-the-debug-gem
   gem "debug", platforms: %i[ mri windows ], require: "debug/prelude"

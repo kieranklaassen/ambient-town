@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 
 import {
   SAMPLE_DRAG_MIME,
@@ -55,6 +56,25 @@ describe('serializeSampleDrag / parseSampleDrag', () => {
     expect(isAllowedSampleUrl('factory:no-such-sound')).toBe(false)
     expect(isAllowedSampleUrl('factory:')).toBe(false)
     expect(isAllowedSampleUrl(`factory://evil.example/${sample.sound.id}`)).toBe(false)
+  })
+
+  it('allows a made sound by its id, and no other made url', () => {
+    const sampleId = MADE_SAMPLE_ID_BASE + 3
+    const url = madeSoundUrl(sampleId)
+    expect(url).toBe('made:2000000003')
+    expect(isAllowedSampleUrl(url)).toBe(true)
+    expect(isAllowedSampleUrl(madeSoundUrl(MADE_SAMPLE_ID_BASE))).toBe(true)
+    const payload = { sampleId, name: 'Glass pad', url }
+    expect(parseSampleDrag(serializeSampleDrag(payload))).toEqual(payload)
+
+    // Below the made range, or not a whole number: it names no made sound.
+    expect(isAllowedSampleUrl('made:')).toBe(false)
+    expect(isAllowedSampleUrl('made:7')).toBe(false)
+    expect(isAllowedSampleUrl(`made:${MADE_SAMPLE_ID_BASE - 1}`)).toBe(false)
+    expect(isAllowedSampleUrl(`made:${MADE_SAMPLE_ID_BASE}.5`)).toBe(false)
+    expect(isAllowedSampleUrl('made:glass-pad')).toBe(false)
+    expect(isAllowedSampleUrl(`made://evil.example/${sampleId}`)).toBe(false)
+    expect(parseSampleDrag(serializeSampleDrag({ sampleId, name: 'x', url: 'made:7' }))).toBeNull()
   })
 })
 

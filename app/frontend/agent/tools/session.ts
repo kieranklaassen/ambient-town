@@ -1,0 +1,244 @@
+// The session as a whole: what is on screen, starting audio, the look and
+// layout of the page, saving.
+
+import { chordNames } from '@/audio/chords'
+import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { NOTE_NAMES } from '@/audio/play-tools'
+import { SCHEMES } from '@/pages/live/scheme-switch'
+import { SNAP_SEC } from '@/pages/live/timeline-model'
+
+import { agentGuide } from '../guide'
+import type { AgentHost } from '../host'
+import {
+  NO_ARGUMENTS,
+  boolean,
+  choice,
+  fail,
+  integer,
+  object,
+  round,
+  type AgentTool,
+} from '../tool'
+import { AUDIO_HELD, AUDIO_OFF, describeDevice } from './shared'
+
+/** How long `start_audio` waits for the engine to be built. */
+export const START_AUDIO_TIMEOUT_MS = 6_000
+const START_AUDIO_POLL_MS = 50
+
+/** The whole session in one object: what a person takes in at a glance. */
+export function describeState(host: AgentHost) {
+  const state = host.state()
+  const engine = host.engine()
+  const { strokes, sounds, loopEnabled, canUndo, canRedo } = host.arrangement.snapshot
+  const instrument = describeDevice(host)(state.instrumentId)
+  const made = host.made.snapshot
+  const hints: string[] = []
+  if (!state.audio.started) hints.push(AUDIO_OFF)
+  if (state.audio.status === 'held') hints.push(AUDIO_HELD)
+  if (state.audio.error) hints.push(`Audio: ${state.audio.error}`)
+  if (state.unplayable) hints.push(state.unplayable)
+  if (!host.server) {
+    hints.push(
+      'This is the static build: there is no server, so the uploaded library is empty and nothing can be uploaded. Factory and made sounds, presets and chains all work.',
+    )
+  }
+  if (!host.made.saved) hints.push('The browser refused to store what was made: it lasts for this visit only.')
+  return {
+    audio: state.audio.status,
+    transport: {
+      state: state.transport,
+      positionSec: round(state.playheadSec, 2),
+      loop: loopEnabled,
+      loopLengthSec: LOOP_LENGTH_SEC,
+      snapSec: SNAP_SEC,
+    },
+    timeline: {
+      strokes: strokes.length,
+      fieldRows: state.fieldRows,
+      sounds: sounds.map((sound) => ({ soundId: sound.sampleId, name: sound.name, strokes: sound.strokes })),
+      canUndo,
+      canRedo,
+      save: state.saveState,
+    },
+    painting: {
+      tool: state.tool,
+      brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
+      brushRows: state.brushRows,
+      selectedStrokeId: state.selectedId,
+    },
+    devices: {
+      channelShown: state.deviceChannel,
+      soundShown: state.activeSound
+        ? { soundId: state.activeSound.sampleId, name: state.activeSound.name }
+        : null,
+      instrument: {
+        deviceId: state.instrumentId,
+        name: instrument?.name ?? state.instrumentId,
+        loading: state.instrumentLoadingId,
+        error: state.instrumentError,
+      },
+      effects: engine
+        ? {
+            instrument: engine.effectIds('instrument'),
+            input: engine.effectIds('input'),
+            master: engine.effectIds('master'),
+          }
+        : null,
+    },
+    playing: {
+      latch: state.latch,
+      heldNotes: state.latched,
+      scaleLock: {
+        on: state.scaleOn,
+        root: state.scale.root,
+        rootName: NOTE_NAMES[state.scale.root],
+        scale: state.scale.scale,
+      },
+      chords: {
+        playing: state.chordsPlaying,
+        ...state.chords,
+        names: chordNames(state.chords, state.scale).map((name) => name.label),
+      },
+    },
+    liveInput: {
+      enabled: state.input.enabled,
+      device: state.input.deviceLabel,
+      monitor: state.controls['input.monitor'] >= 0.5,
+      error: state.input.error,
+    },
+    auditioning: { soundId: state.playingSampleId, patchId: state.previewingId },
+    made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
+    view: {
+      theme: state.scheme,
+      browser: state.browser,
+      mixerOpen: state.mixerOpen,
+      shortcutsOpen: state.shortcutsOpen,
+      ...state.panes,
+    },
+    server: host.server,
+    hints,
+  }
+}
+
+export const sessionTools: AgentTool[] = [
+  {
+    name: 'get_state',
+    title: 'Read the session',
+    description:
+      'The whole session at a glance: whether audio runs, the transport, how much is on the timeline, the tool and brush, the instrument and effects, scale lock and chords, the live input, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+    area: 'session',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: (_args, host) => describeState(host),
+  },
+  {
+    name: 'get_guide',
+    title: 'Read the guide',
+    description:
+      "How Ambient Live works and what its words mean (stroke, sound, brush, row, channel, preset, chain), the size of the field, every instrument and effect with a line on each, and every tool by area. The agent window's own agent already has it; an outside agent should read it once.",
+    area: 'session',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: () => ({ guide: agentGuide() }),
+  },
+  {
+    name: 'start_audio',
+    title: 'Wait for audio',
+    description:
+      'Audio starts by itself when the page opens; this waits until the engine is there, and tries again if it failed (the "Retry" button). The answer says whether sound is live or held: a browser keeps a page silent until the person has clicked or pressed a key on it, and only they can do that. Everything else works while it is held.',
+    area: 'session',
+    input: NO_ARGUMENTS,
+    run: async (_args, host) => {
+      if (host.state().audio.status === 'failed') await host.startAudio()
+      const deadline = Date.now() + START_AUDIO_TIMEOUT_MS
+      while (!host.engine() && host.state().audio.status !== 'failed' && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, START_AUDIO_POLL_MS))
+      }
+      await host.settle()
+      const { audio } = host.state()
+      const engine = host.engine()
+      if (audio.status === 'failed') fail(`Audio did not start: ${audio.error ?? 'no reason was given'}`)
+      if (!engine) fail('The audio engine is still starting. Try again in a moment.')
+      return {
+        audio: audio.status,
+        sampleRate: engine.context.sampleRate,
+        ...(audio.status === 'held' ? { note: AUDIO_HELD } : {}),
+      }
+    },
+  },
+  {
+    name: 'set_theme',
+    title: 'Change the colour scheme',
+    description: 'Switches the colour scheme of the whole app: graphite (dark), paper (light) or water.',
+    area: 'session',
+    input: object(
+      { theme: choice('The scheme.', SCHEMES.map((entry) => entry.scheme)) },
+      ['theme'],
+    ),
+    run: async (args: { theme: (typeof SCHEMES)[number]['scheme'] }, host) => {
+      host.setScheme(args.theme)
+      await host.settle()
+      return { theme: host.state().scheme }
+    },
+  },
+  {
+    name: 'set_layout',
+    title: 'Arrange the panes',
+    description:
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width and the device strip\'s height in 20px cells (what dragging the dividers does), the mixer beside the timeline, and the keyboard-shortcut sheet. Use it to show the person where something you made is, e.g. browserTab "made".',
+    area: 'session',
+    input: object({
+      browserMode: choice('What the browser lists.', ['samples', 'presets', 'chains']),
+      browserTab: choice('Which samples the browser lists.', ['factory', 'made', 'library', 'local']),
+      browserCols: integer('Browser width in cells.', { minimum: 6, maximum: 60 }),
+      deviceRows: integer('Device strip height in cells.', { minimum: 2, maximum: 40 }),
+      mixerOpen: boolean('Show the mixer beside the timeline.'),
+      shortcutsOpen: boolean('Show the keyboard-shortcut sheet.'),
+    }),
+    run: async (
+      args: {
+        browserMode?: 'samples' | 'presets' | 'chains'
+        browserTab?: 'factory' | 'made' | 'library' | 'local'
+        browserCols?: number
+        deviceRows?: number
+        mixerOpen?: boolean
+        shortcutsOpen?: boolean
+      },
+      host,
+    ) => {
+      if (args.browserMode !== undefined || args.browserTab !== undefined) {
+        host.showBrowser({
+          ...(args.browserMode !== undefined ? { mode: args.browserMode } : {}),
+          // Naming a tab means the samples list.
+          ...(args.browserTab !== undefined ? { mode: 'samples', tab: args.browserTab } : {}),
+        })
+      }
+      if (args.browserCols !== undefined || args.deviceRows !== undefined) {
+        // Only the pane that was named: the other keeps the size the person gave it.
+        host.setPanes({
+          ...(args.browserCols !== undefined ? { browserCols: args.browserCols } : {}),
+          ...(args.deviceRows !== undefined ? { deviceRows: args.deviceRows } : {}),
+        })
+      }
+      if (args.mixerOpen !== undefined) host.setMixerOpen(args.mixerOpen)
+      if (args.shortcutsOpen !== undefined) host.setShortcutsOpen(args.shortcutsOpen)
+      await host.settle()
+      return describeState(host).view
+    },
+  },
+  {
+    name: 'save_now',
+    title: 'Save now',
+    description:
+      'Writes the arrangement to the browser\'s storage now. It also saves by itself a moment after every change, so this is only for "make sure it is saved".',
+    area: 'session',
+    input: NO_ARGUMENTS,
+    run: async (_args, host) => {
+      host.saveNow()
+      await host.settle()
+      const save = host.state().saveState
+      if (save === 'failed') fail('The browser refused to store the arrangement (storage full or blocked).')
+      return { save }
+    },
+  },
+]

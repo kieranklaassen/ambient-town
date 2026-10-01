@@ -1,0 +1,86 @@
+// What an agent is told about the app before it acts: the words the app
+// uses, how the field is laid out, what there is to build with, and what
+// every tool is for. Built from the same tables the app runs on, so it cannot
+// drift from them. The agent window sends it with every turn, followed by the
+// session as it stands; an outside agent reads it with `get_guide`.
+
+import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
+import {
+  FACTORY_CHAIN_CATEGORIES,
+  FACTORY_PRESET_CATEGORIES,
+  SAMPLE_DEVICE_IDS,
+} from '@kieranklaassen/live-mix/dsp'
+
+import { CHORD_FEELS } from '@/audio/chords'
+import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { MADE_SOUND_MAX_SEC } from '@/audio/made-sounds'
+import { SCALES } from '@/audio/play-tools'
+import { MAX_STROKE_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
+
+import type { AgentHost } from './host'
+import { AGENT_TOOLS, TOOL_AREAS } from './tools'
+import { describeState } from './tools/session'
+import { DEVICES } from './tools/shared'
+
+const WORDS = `Ambient Live is a workstation for ambient music. The person paints sound onto a timeline, plays an instrument over it, shapes both with effects, and exports the result.
+
+Words the app uses, and you should use with the person:
+- Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours or earlier ones); the library holds uploads; the local folder holds files from the person's disk. Every sound has a numeric id (soundId).
+- Stroke: one painted piece of a sound on the timeline, from a start time for a length, on some rows. Longer than its sound, it repeats it. A stroke has fades, a mute, a reverse switch and a level automation line.
+- Field: the timeline, a ${LOOP_LENGTH_SEC}-second loop. Time runs left to right and snaps to ${SNAP_SEC} s. Rows run top to bottom and only place strokes; a stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
+- Brush: the sound the person's pointer paints with, and the sound a sample instrument plays.
+- Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument. "master" is everything, and ends in a plate reverb.
+- Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.
+- Preset: an instrument with its settings and effects, loaded onto the instrument channel. Chain: effects only, loaded onto any channel.
+- Mix: each painted sound has a row with level, pan, mute and solo.
+- Chords: a loop of four chords of the key that plays the instrument (get_chords). Each place holds one of the key's seven chords; swap_chord changes one while the rest play on.
+
+How it behaves:
+- Audio starts by itself when the page opens; start_audio waits for it. Reading, making sounds and painting work before it is there; hearing, loading devices and exporting need it. A browser keeps the page silent until the person has clicked or pressed a key on it once (audio is "held" in get_state): only they can do that, so ask them.
+- What you do is what the person would do by hand, and they see it happen. The timeline, the mixer rows, the effects on sounds and the master, the key and the chord loop are saved by themselves and are on one undo history shared with the person. The instrument channel, the live input and the lists of made things are not on that history.
+- You cannot hear. Check your work by measurement: create_sound and get_sound report kind, hits, tempo, level and length; get_mix reports the output peak.
+- In the desktop app, VST3 and Audio Unit plug-ins the machine has are devices too (get_plugins): they go on channels like the app's own, but a made sound is rendered from the app's own devices.
+- Things only the person can do: sign in or out, answer the browser's microphone and MIDI permission prompts, pick files or a folder from their disk, and (once, in a fresh browser) click the page so its sound is let through.`
+
+const MAKING = `Making a sound (create_sound) is the creative core. A recipe is a patch plus what drives it:
+- An instrument (or an instrument preset) playing notes through effects. Notes are MIDI numbers (60 = middle C) with a start, a length and a velocity. Ambient material is usually few, long, overlapping notes: a pad is 3 to 5 notes held for most of the length; a drone is 1 or 2 low notes; a bell line is short notes far apart with a long reverb after them.
+- Or effects alone over an existing sound (sourceSoundId), to make a new sound out of one: wash it out, shimmer it, degrade it, freeze it.
+- A sample instrument (${[...SAMPLE_DEVICE_IDS].join(', ')}) plays sourceSoundId instead of oscillators.
+- Up to ${MADE_SOUND_MAX_SEC} s long. For anything sustained set loop: true (seamless repeat) and a skipSec of a few seconds (starts with the attack over and the reverb full). For one-shots leave loop off and give a fadeOutSec.
+- Look at a factory preset or chain (get_patch) for settings that are known to sound good, and at get_device before setting parameters of a device you have not used.
+- After making: add_strokes to put it on the timeline, set_sound_mix and add_effect (channel "sound") to place it in the mix. save_preset and save_chain keep an instrument setup or an effect chain for the person to reuse.`
+
+function deviceLines(): string {
+  return DEVICE_CATEGORIES.map(({ id, label }) => {
+    const devices = DEVICES.filter((device) => device.category === id)
+    if (devices.length === 0) return ''
+    const rows = devices.map((device) => `  - ${device.id}: ${device.description ?? device.name}`)
+    return `${label}:\n${rows.join('\n')}`
+  })
+    .filter(Boolean)
+    .join('\n')
+}
+
+function toolLines(): string {
+  return TOOL_AREAS.map(({ id, label }) => {
+    const tools = AGENT_TOOLS.filter((tool) => tool.area === id)
+    return `${label}: ${tools.map((tool) => `${tool.name} (${tool.title.toLowerCase()})`).join(', ')}`
+  }).join('\n')
+}
+
+/** Everything that is true of the app whatever the session holds. */
+export function agentGuide(): string {
+  return [
+    WORDS,
+    MAKING,
+    `Devices (id: what it is). Instruments make sound from notes; everything else is an effect.\n${deviceLines()}`,
+    `Preset categories: ${FACTORY_PRESET_CATEGORIES.map((category) => category.id).join(', ')}. Chain categories: ${FACTORY_CHAIN_CATEGORIES.map((category) => category.id).join(', ')}.`,
+    `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
+    `Your tools, by area. Each does one thing the person can do; combine them.\n${toolLines()}`,
+  ].join('\n\n')
+}
+
+/** The guide followed by the session as it stands: what the agent window sends with every turn. */
+export function agentContext(host: AgentHost): string {
+  return `${agentGuide()}\n\nThe session right now (get_state gives this again later):\n${JSON.stringify(describeState(host), null, 1)}`
+}

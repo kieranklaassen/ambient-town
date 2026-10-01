@@ -31,6 +31,16 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes names, other_sample.name
   end
 
+  test "index says whether the agent has a key to answer with, and which model would" do
+    sign_in_as(@user)
+
+    get root_path
+    assert_equal({ "available" => false, "model" => "claude-sonnet-5-5" }, inertia_props["props"]["agent"])
+
+    with_ruby_llm(anthropic_api_key: "test-key") { get root_path }
+    assert_equal({ "available" => true, "model" => "claude-sonnet-5-5" }, inertia_props["props"]["agent"])
+  end
+
   test "index requires authentication" do
     get root_path
     assert_redirected_to new_session_path

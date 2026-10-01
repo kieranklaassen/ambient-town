@@ -1,0 +1,390 @@
+# Agent native
+
+Everything a person can do in Ambient Live, an agent can do too, through the
+same code paths. There is an agent window in the app to ask for things in
+words, and the same tools are open to an agent that drives the page from
+outside, such as Codex.
+
+<!-- summary:start -->
+
+74 things a person can do: 69 an agent can do too, through 71 tools, and 5 only a person can.
+
+<!-- summary:end -->
+
+The matrix further down lists them all. A test holds it to the code: a tool
+no row names, a row naming a tool that is gone, or a table here that no longer
+matches fails `npm test`.
+
+## Three ways in, one set of tools
+
+| Way in | Who it is for | What it needs |
+|---|---|---|
+| The agent window (header, **Agent**) | The person, asking in words | The Rails app and a model key (below) |
+| WebMCP (`navigator.modelContext`) | An agent built into the browser, or one that speaks WebMCP | A browser that has WebMCP; nothing to set up in the app |
+| `window.ambientLive` | An agent that drives the page by script: Codex, Playwright, a devtools console | Nothing |
+
+All three call `runTool` (`app/frontend/agent/run.ts`). A call is checked
+against the tool's JSON Schema, run, and shown as a row in the agent window
+with who made it, so nothing an agent does is silent.
+
+```js
+// In any page that has Ambient Live open:
+window.ambientLive.guide()                    // what the app is and how to work in it
+window.ambientLive.tools()                    // every tool, with the schema of its arguments
+window.ambientLive.state()                    // the session now
+await window.ambientLive.call('create_sound', {
+  name: 'Glass pad',
+  instrument: { deviceId: 'sine' },
+  notes: [{ note: 57, atSec: 0, durSec: 6 }, { note: 64, atSec: 0, durSec: 6 }],
+  effects: [{ deviceId: 'zita-reverb' }],
+  durationSec: 8,
+  loop: true,
+})                                            // { ok: true, result: { soundId, kind, level, … } }
+```
+
+`call` never rejects: a refusal comes back as `{ ok: false, error }` with a
+sentence that says what to do instead.
+
+## Where it runs
+
+| | Agent window chat | WebMCP and `window.ambientLive` |
+|---|---|---|
+| The Rails app (`bin/dev`) | Yes, once a key is set | Yes |
+| The static build (`npm run standalone`, GitHub Pages, the try-it page) | No: there is no server to reach a model through. The window says so. | Yes |
+| The desktop app (`npm run desktop`) | No: it shows the static build | Yes, plug-in tools included |
+
+## Setting up the model
+
+The agent window talks to a model through the Rails app, with
+[RubyLLM](https://rubyllm.com). The key is server configuration and is never
+committed.
+
+| Variable | What it sets |
+|---|---|
+| `ANTHROPIC_API_KEY` | The key. `anthropic: { api_key: }` in the Rails credentials works too. |
+| `AMBIENT_LIVE_AGENT_MODEL` | The model; `claude-sonnet-5-5` unless set. A `gpt-…` or `gemini-…` model switches provider and needs `OPENAI_API_KEY` or `GEMINI_API_KEY` instead. |
+| `AMBIENT_LIVE_AGENT_PROVIDER` | Only for a model RubyLLM cannot place by its name. |
+
+Without a key the app works as before, the window says which variable to set,
+and `POST /agent/turns` answers 503. The README has the same table and a
+stand-in provider (`test/support/fake_anthropic.rb`) for trying the window
+with no key.
+
+## How it is built
+
+**The tools are in the browser.** Audio, the arrangement and the devices all
+live in the page, so that is where an agent has to act. Each tool
+(`app/frontend/agent/tools/`) is a name, a description, a JSON Schema and a
+function over an `AgentHost` (`agent/host.ts`): the state the person sees and
+the functions their controls call. A tool never reaches past the host, so an
+agent's edit takes the path a click takes. It shows on screen as it happens,
+it is saved with the arrangement, and what lands on the timeline, the mixer
+rows and the effects of sounds and the master is on the one undo history the
+person has. Mod+Z takes back what the agent did.
+
+**The server is one endpoint.** `POST /agent/turns` (`app/models/agent/turn.rb`)
+takes the conversation and the browser's tool definitions, asks the model for
+its next message, and returns it with the tool calls it wants. The browser
+runs them (`agent/chat.ts`) and asks again until the model answers in words.
+The server runs no tool and stores nothing.
+
+**The agent knows what the person sees.** The guide (`agent/guide.ts`: the
+app's words, the size of the field, every device, every tool) is the system
+prompt. The session as it stands (`get_state`) rides on each message the
+person sends.
+
+**Sounds are made from the devices the app already has.** `create_sound`
+renders a recipe offline: an instrument or preset, notes, an effect chain, or
+another sound sent through effects, with a length, a loop point and a level.
+The result is measured (kind, hits, tempo, peak) because an agent cannot
+listen. What is made is kept as its recipe in the browser
+(`pages/live/made-library.ts`) and rendered again when it is needed, so a made
+sound costs a few hundred bytes. Made sounds, presets and chains show under
+**Made** in the browser lists, where the person can use and delete them like
+any other.
+
+**Tools are primitives.** There is no "make me an ambient track" tool. The
+agent composes: list the devices, make a sound, paint strokes, add a chain,
+read the mix. New behaviour is a matter of what is asked, not of new code.
+
+## Adding to the app
+
+A new control needs its tool and its row:
+
+1. Put what the control calls on the `AgentHost` (the live page builds it in
+   `pages/live/index.tsx`, just before it renders).
+2. Add the tool to the right file under `agent/tools/`, with a description
+   written for a reader who has never seen the app.
+3. Add a row to `agent/coverage.ts`.
+4. `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites
+   the tables below.
+
+## The matrix
+
+<!-- matrix:start -->
+
+### Session and layout
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| See the whole session | The page | `get_state`, `get_guide` |  |
+| Have audio running; try again when it failed to start | Starts with the page; header, Retry | `start_audio` |  |
+| Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
+| Change the colour scheme | Settings menu | `set_theme` |  |
+| Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
+| Resize the browser and the device strip | Pane dividers | `set_layout` |  |
+| Show or hide the mixer | Paint toolbar, Mix | `set_layout` |  |
+| Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | Every shortcut is one of the tools in this table. |
+| Save now | Mod+S (it also saves by itself) | `save_now` |  |
+| Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
+| Open and close the agent window and the settings menu | Header, Agent; header, gear | Person only | They are the person's view; nothing in them is out of the agent's reach. |
+
+### Transport and history
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Play, pause, stop | Header transport; Space, Shift+Space | `set_transport` |  |
+| Move the playhead | Timeline ruler; Home | `seek` |  |
+| Loop on or off | Header transport; L | `set_loop` |  |
+| Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
+
+### Sounds
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` |  |
+| Filter the list | Browser filter box | `list_sounds` | The agent filters with query, source and kind. |
+| Play and stop a sound | Sample row, Play | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
+| Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
+| Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
+| Open a folder or files from disk | Browser, Local, Open folder | Person only | The browser shows its file picker only to a person. |
+| Close the local folder | Browser, Local, Clear | `clear_local_sounds` |  |
+
+### Making sounds, presets and chains
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Make a sound from instruments, notes and effects, or from another sound | Agent window (shows under Browser, Samples, Made) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
+| Change a made sound | Agent window | `update_sound` |  |
+| Delete a made sound | Made row, × | `delete_sound` |  |
+| Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` |  |
+| Hear a preset or chain before loading it | Preset or chain row, Play | `audition_patch`, `stop_audition` |  |
+| Load a preset onto the instrument | Preset row | `load_preset` |  |
+| Load a chain onto a channel | Chain row, with Onto | `load_chain` |  |
+| Save an instrument preset or an effect chain | Agent window (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. |
+| Delete a made preset or chain | Made row, × | `delete_patch` |  |
+
+### Painting
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Read the field | Timeline | `list_strokes` |  |
+| Pick the tool: select, paint, erase, automate | Paint toolbar; 1 2 3 4 | `set_paint_tool` |  |
+| Pick the brush and its size | Sample row; mixer row; toolbar size | `set_brush` |  |
+| Paint a stroke; drop a sound on the field | Timeline drag; drag from browser | `add_strokes` |  |
+| Select a stroke | Timeline click | `select_stroke` |  |
+| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag | `update_strokes` |  |
+| Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
+| Mute, reverse | Toolbar; 0, 9 | `update_strokes` |  |
+| Draw, move and clear level automation | Automate tool; toolbar Automate and Clear | `update_strokes` |  |
+| Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
+| Delete | Toolbar; Delete | `remove_strokes` |  |
+| Erase part of a stroke | Erase tool | `erase_span` |  |
+| Clear the field | Settings menu, Clear | `clear_strokes` |  |
+
+### Mixing
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Read the mixer and the output meter | Mixer; header meter | `get_mix` |  |
+| Level, pan, mute and solo a sound | Mixer row | `set_sound_mix` |  |
+| Master gain; reverb mix, decay, damping, predelay | Device strip, Master | `set_control` |  |
+| Synth, clips and input level and pan | MIDI-mapped controls | `set_control` |  |
+
+### Instrument and effects
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Switch the device strip between channels | Device strip tabs | `show_channel` |  |
+| Read a channel's instrument and effects | Device strip | `get_channel` |  |
+| Choose the instrument | Instrument list | `set_instrument` |  |
+| Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
+| Add an effect to the instrument, a sound, the input or the master | Add effect… | `add_effect` |  |
+| Turn an effect's knobs, pick its preset, bypass it | Effect panel | `update_effect` |  |
+| Reorder effects | Effect panel ◂ ▸; drag | `move_effect` |  |
+| Remove an effect | Effect panel × | `remove_effect` |  |
+
+### Plug-ins (desktop app)
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| See the plug-in host, the plug-ins it found and the files that failed | Device strip, Plug-ins | `get_plugins` |  |
+| Scan for plug-ins, or scan again from nothing | Plug-ins, Scan and Rescan all | `scan_plugins` |  |
+| Set the buffer plug-ins run at | Plug-ins, Buffer | `set_plugin_buffer` |  |
+| Use a plug-in as the instrument or as an effect | Instrument list; Add effect… | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
+| Open and close a plug-in's own window | Device panel, Edit | `open_device_window` | The window is the plug-in maker's and only the person can see into it; the agent turns the same parameters with update_effect and set_instrument_params. |
+
+### Playing
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Play notes | On-screen keys; computer keys | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
+| Latch; scale lock, key and scale | Keyboard bar | `set_play_tools` |  |
+| Read the chord loop and what each place could take | Chords panel grid | `get_chords` |  |
+| Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
+| Swap one chord for another of the key; step it round the ring | Chords grid; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A click on a chord's name chooses where the keys land; the agent names the place outright. |
+| Hold the loop on one chord; let the chords drift | Chords panel, Hold and Drift | `set_chords` |  |
+| Roll four new chords, or another for one place | Chords panel, New and Another | `generate_chords` |  |
+
+### Input, MIDI and export
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Turn the live input on and off | Device strip, Input | `set_live_input`, `get_live_input` | The first time, the browser asks the person for the microphone. |
+| Monitor, level and pan of the input | Device strip, Input | `set_control` |  |
+| Measure round-trip latency | Device strip, Input, Measure | `measure_latency` |  |
+| Connect a MIDI device and choose its port | Device strip, MIDI | Person only | The browser asks the person for MIDI access, and the controller is in their hands. |
+| Map a controller to a control: learn, unmap, clear all | MIDI, Map | `get_midi_map`, `map_midi_control`, `unmap_midi_control` | The agent can also bind a message outright, without learn. |
+| Export a WAV file | Header, Export | `export_wav` | The file lands in the person's downloads. |
+
+<!-- matrix:end -->
+
+## The tools
+
+<!-- tools:start -->
+
+### Session
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `get_state` | Read the session | reads only |
+| `get_guide` | Read the guide | reads only |
+| `start_audio` | Wait for audio |  |
+| `set_theme` | Change the colour scheme |  |
+| `set_layout` | Arrange the panes |  |
+| `save_now` | Save now |  |
+
+### Transport and history
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `set_transport` | Play, pause or stop | needs audio |
+| `seek` | Move the playhead | needs audio |
+| `set_loop` | Loop on or off |  |
+| `undo` | Undo |  |
+| `redo` | Redo |  |
+
+### Sounds
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `list_sounds` | List sounds | reads only |
+| `get_sound` | Read a sound | reads only |
+| `audition_sound` | Play a sound | needs audio |
+| `stop_audition` | Stop the audition |  |
+| `save_sound_to_library` | Keep a sound in the library | needs audio |
+| `delete_library_sound` | Delete from the library | cannot be undone |
+| `clear_local_sounds` | Close the local folder |  |
+
+### Making sounds
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `list_devices` | List instruments and effects | reads only |
+| `get_device` | Read a device | reads only |
+| `create_sound` | Make a sound |  |
+| `update_sound` | Change a made sound |  |
+| `delete_sound` | Delete a made sound | cannot be undone |
+
+### Presets and chains
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `list_patches` | List presets and chains | reads only |
+| `get_patch` | Read a preset or chain | reads only |
+| `load_preset` | Load a preset | needs audio |
+| `load_chain` | Load a chain | needs audio |
+| `audition_patch` | Preview a preset or chain | needs audio |
+| `save_preset` | Save an instrument preset |  |
+| `save_chain` | Save an effect chain |  |
+| `delete_patch` | Delete a made preset or chain | cannot be undone |
+
+### Painting
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `list_strokes` | List strokes | reads only |
+| `add_strokes` | Paint strokes |  |
+| `update_strokes` | Edit strokes |  |
+| `remove_strokes` | Delete strokes |  |
+| `duplicate_strokes` | Duplicate strokes |  |
+| `erase_span` | Erase part of the field |  |
+| `clear_strokes` | Clear the field |  |
+| `select_stroke` | Select a stroke |  |
+| `set_paint_tool` | Pick the paint tool |  |
+| `set_brush` | Pick the brush |  |
+
+### Mixing
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `get_mix` | Read the mix | reads only, needs audio |
+| `set_sound_mix` | Mix a sound | needs audio |
+| `set_control` | Turn a fixed control | needs audio |
+
+### Instrument and effects
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `get_channel` | Read a channel | reads only, needs audio |
+| `show_channel` | Show a channel |  |
+| `set_instrument` | Choose the instrument | needs audio |
+| `set_instrument_params` | Turn the instrument's knobs | needs audio |
+| `add_effect` | Add an effect | needs audio |
+| `update_effect` | Turn an effect's knobs | needs audio |
+| `move_effect` | Reorder an effect | needs audio |
+| `remove_effect` | Remove an effect | needs audio |
+| `open_device_window` | Open a plug-in's own window | needs audio |
+| `get_plugins` | Read the plug-in host | reads only |
+| `scan_plugins` | Scan for plug-ins |  |
+| `set_plugin_buffer` | Set the plug-in buffer |  |
+
+### Playing
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `note_on` | Hold notes | needs audio |
+| `note_off` | Release notes |  |
+| `play_notes` | Play a phrase | needs audio |
+| `set_play_tools` | Latch and scale lock |  |
+| `get_chords` | Read the chords | reads only |
+| `set_chords` | Set up the chords |  |
+| `swap_chord` | Swap one chord |  |
+| `generate_chords` | Generate new chords |  |
+
+### Input, MIDI and export
+
+| Tool | What it does | |
+| --- | --- | --- |
+| `set_live_input` | Live input on or off | needs audio |
+| `get_live_input` | Read the live input | reads only |
+| `measure_latency` | Measure round-trip latency | needs audio |
+| `get_midi_map` | Read the MIDI map | reads only |
+| `map_midi_control` | Map a MIDI control |  |
+| `unmap_midi_control` | Remove a MIDI mapping |  |
+| `export_wav` | Export a WAV file | needs audio |
+
+<!-- tools:end -->
+
+## What has not been checked
+
+- No real model has answered in the window: the work was done without a key.
+  The chat loop is tested against a stand-in provider that speaks Anthropic's
+  wire format, in the test suite and in a browser.
+- WebMCP is registered through the draft API and tested against a stand-in
+  `navigator.modelContext`. It has not been run in a browser that ships
+  WebMCP, nor from Codex itself. `window.ambientLive` was driven from a
+  headless Chromium.
+- The plug-in tools have not been run against a real plug-in host.
+- Nothing was listened to. Made sounds are checked by measurement.
+- The agent window had no design round on the canvas.
