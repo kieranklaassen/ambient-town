@@ -8,6 +8,9 @@ import './standalone.css'
 import Live from '@/pages/live/index'
 
 import { demoSamples } from './demo-samples'
+import { installHostedDownloads } from './hosted-downloads'
+
+installHostedDownloads()
 
 createRoot(document.getElementById('app')!).render(
   <StrictMode>
