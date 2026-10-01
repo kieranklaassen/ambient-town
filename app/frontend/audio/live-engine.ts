@@ -1022,7 +1022,7 @@ export class LiveEngine {
       const stroke = clips?.audible().find((clip) => clip.id === strokeId)
       if (stroke) {
         bridge.place(standInPlace(stroke))
-      } else if ((clips?.audible().length ?? 0) === 0) {
+      } else {
         bridge.stop()
         this.standIns.delete(sampleId)
       }

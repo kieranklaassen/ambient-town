@@ -1267,6 +1267,27 @@ describe('LiveEngine recording the live input', () => {
     expect(bridge.playingAt(ctx.currentTime)).toBe(false)
   })
 
+  it('stops a stand-in whose stroke is gone while another stroke of the take stays', async () => {
+    vi.useFakeTimers()
+    const { ctx, live } = await build()
+    await take(live, 86, 30)
+    const stroke = { ...clip('take-stroke', 86), durationSec: 30 }
+    ctx.currentTime = 4
+    const bridge = new TakeBridge(asAudioContext(ctx), beside(ctx, live), head, 4)
+    ctx.currentTime = 4.2
+    const waiting = live.standInFor(86, bridge, 30)
+    await vi.advanceTimersByTimeAsync(50)
+    await waiting
+    vi.useRealTimers()
+    await edit(live, { type: 'clip.add', track: 'brush-86', clip: stroke })
+    live.takeLaid(86, stroke.id)
+    // Another pass of the same take: the track is not empty once this stroke goes.
+    await edit(live, { type: 'clip.add', track: 'brush-86', clip: clip('other-stroke', 86, 10) })
+    await edit(live, { type: 'clip.remove', track: 'brush-86', id: stroke.id })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(false)
+  })
+
   /** A stand-in for take `sampleId` with the rest of its layer set to play, as when the layer has just landed. */
   async function standingIn(
     ctx: MockAudioContext,

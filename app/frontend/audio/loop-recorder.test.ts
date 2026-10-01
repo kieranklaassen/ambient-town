@@ -362,6 +362,20 @@ describe('LoopRecorder', () => {
     expect(ctx.sources[0]!.stopCalls.count).toBe(1)
   })
 
+  it('silences the stand-in when the transport stops while the recording is finishing', async () => {
+    const { ctx, looper, layers, runTo, change } = await build()
+    looper.start()
+    await runTo(STARTED_AT + LOOP - 0.3)
+    expect(ctx.sources).toHaveLength(1)
+    // The stop comes while the tail of the last layer is still on its way in.
+    const stopping = looper.stop()
+    change('stop')
+    await stopping
+    expect(layers).toHaveLength(1)
+    expect(layers[0]!.bridge).toBeNull()
+    expect(ctx.sources[0]!.stopCalls.count).toBe(1)
+  })
+
   it('records one layer with the loop off, ending where the timeline does', async () => {
     const { ctx, looper, layers, runTo } = await build({
       positionSec: 3,

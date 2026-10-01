@@ -353,6 +353,12 @@ export class LoopRecorder {
         if (change.reason === 'start') return
         for (const bridge of this.bridges) bridge.stop()
         this.bridges.clear()
+        // Including the one this pass set, whether or not it has been handed over yet.
+        const session = this.session
+        if (session) {
+          session.bridge?.stop()
+          session.bridge = null
+        }
         if (this.stateValue === 'recording') void this.finish(false)
       }),
     ]
