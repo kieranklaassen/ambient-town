@@ -88,7 +88,7 @@ plus the output buffer.
 The acceptance line for U27 is "monitoring playable, ~50 ms or better".
 Steps:
 
-1. `bin/dev`, open the workstation, **Start audio**.
+1. `bin/dev`, open the workstation. Audio starts by itself; click once if the header asks.
 2. Power on **Live input**, allow the microphone (pick the interface, not a
    webcam mic, in the browser's picker). The readout shows Base / Output / Input.
 3. Either put the speakers within reach of the microphone, or on an audio

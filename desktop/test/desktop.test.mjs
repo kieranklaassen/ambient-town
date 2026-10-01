@@ -245,7 +245,8 @@ describe('Ambient Live desktop', { skip }, () => {
   })
 
   it('loads a plug-in on the master and runs the sound through it', async () => {
-    await page.getByRole('button', { name: 'Start audio' }).click()
+    // Audio starts with the app; the header's dot says when it is running.
+    await page.getByTestId('audio-started').waitFor()
     await tab(page, 'master').click()
     const picker = page.getByTestId('master-chain-add')
     await picker.selectOption(await pluginOption(page, picker, 'LiveMix Test Gain'))
@@ -342,7 +343,8 @@ describe('Ambient Live desktop', { skip }, () => {
     await app.close()
     ;({ app, page, problems } = await launch(home))
     await waitForPlugins(page)
-    await page.getByRole('button', { name: 'Start audio' }).click()
+    // Audio starts with the app; the header's dot says when it is running.
+    await page.getByTestId('audio-started').waitFor()
     await tab(page, 'master').click()
     const chain = page.getByTestId('device-chain')
     await chain.getByRole('heading', { name: 'LiveMix Test Gain' }).waitFor()
@@ -375,7 +377,8 @@ describe('Ambient Live desktop without its plug-in host', { skip }, () => {
       )
       assert.equal(await page.getByTestId('plugin-host-scan').isDisabled(), true)
       // The rest of the app is as in a browser tab.
-      await page.getByRole('button', { name: 'Start audio' }).click()
+      // Audio starts with the app; the header's dot says when it is running.
+      await page.getByTestId('audio-started').waitFor()
       await tab(page, 'master').click()
       await page.getByTestId('master-chain-add').waitFor()
     } finally {

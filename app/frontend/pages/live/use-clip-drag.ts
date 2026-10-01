@@ -1,4 +1,11 @@
-import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import {
+  useCallback,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react'
 
 import {
   clipEndSec,
@@ -15,8 +22,8 @@ import { LOOP_LENGTH_SEC, ROW_PX, SNAP_SEC, snapSec, type SampleRegion } from '.
 
 export type ClipDragTarget = 'move' | 'trim-start' | 'trim-end' | 'fade-in' | 'fade-out'
 
-/** Width of the trim strip on each edge of a clip. */
-export const EDGE_ZONE_PX = 6
+/** Width of the trim strip on each edge of a clip: it reaches as far in as the grip drawn there. */
+export const EDGE_ZONE_PX = 10
 /** Grab radius of a fade handle, and the height of the band it lives in. */
 export const FADE_HANDLE_PX = 10
 
@@ -31,27 +38,72 @@ export interface ClipHit {
   capPx?: number
 }
 
+/** A stroke as it is drawn, as far as its handles go: everything of a `ClipHit` but the pointer. */
+export type ClipShape = Omit<ClipHit, 'offsetXPx' | 'offsetYPx'>
+
+/** Where a stroke's handles are, in px from its left edge. */
+export interface ClipHandles {
+  /** Where along the top edge each fade is grabbed. */
+  fadeInX: number
+  fadeOutX: number
+  /** Width of the trim strip at each end. */
+  edgePx: number
+}
+
+/**
+ * The one place that says where a stroke's handles are: a press is tested
+ * against these numbers and the handles are drawn at them. A fade shorter
+ * than the rounded end is grabbed where the end meets the top edge, so one
+ * dragged to zero can still be picked up. A narrow clip shrinks its trim
+ * strips so there is always an interior to grab.
+ */
+export function clipHandles(
+  shape: Pick<ClipShape, 'widthPx' | 'fadeInPx' | 'fadeOutPx' | 'capPx'>,
+): ClipHandles {
+  const cap = Math.min(shape.capPx ?? 0, shape.widthPx / 2)
+  return {
+    fadeInX: Math.max(shape.fadeInPx, cap),
+    fadeOutX: shape.widthPx - Math.max(shape.fadeOutPx, cap),
+    edgePx: Math.min(EDGE_ZONE_PX, shape.widthPx / 3),
+  }
+}
+
+/**
+ * The shape of a stroke `widthPx` by `heightPx` on a field of `secondsPerPixel`.
+ * `fades` are the ones the stroke draws, crossfades included, so a handle an
+ * overlap moved inward is still where the press lands.
+ */
+export function clipShape(
+  clip: SampleRegion,
+  fades: ClipFades,
+  widthPx: number,
+  heightPx: number,
+  secondsPerPixel: number,
+): ClipShape {
+  return {
+    widthPx,
+    fadeInPx: secondsPerPixel > 0 ? fades.fadeInSec / secondsPerPixel : 0,
+    fadeOutPx: secondsPerPixel > 0 ? fades.fadeOutSec / secondsPerPixel : 0,
+    trimmable: isClipTrimmable(clip),
+    capPx: heightPx / 2,
+  }
+}
+
 /**
  * Which part of a clip a press landed on. Fade handles sit in the top band and
- * win over the trim strip they overlap. A fade shorter than the rounded end is
- * grabbed where the end meets the top edge, so one dragged to zero can still
- * be picked up.
+ * win over the trim strip they overlap.
  */
 export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
   if (!hit.trimmable) return 'move'
 
+  const handles = clipHandles(hit)
   if (hit.offsetYPx <= FADE_HANDLE_PX) {
-    const cap = Math.min(hit.capPx ?? 0, hit.widthPx / 2)
-    const fadeInX = Math.max(hit.fadeInPx, cap)
-    const fadeOutX = hit.widthPx - Math.max(hit.fadeOutPx, cap)
-    if (Math.abs(hit.offsetXPx - fadeInX) <= FADE_HANDLE_PX) return 'fade-in'
-    if (Math.abs(hit.offsetXPx - fadeOutX) <= FADE_HANDLE_PX) return 'fade-out'
+    if (Math.abs(hit.offsetXPx - handles.fadeInX) <= FADE_HANDLE_PX) return 'fade-in'
+    if (Math.abs(hit.offsetXPx - handles.fadeOutX) <= FADE_HANDLE_PX) return 'fade-out'
   }
 
-  // A narrow clip shrinks its trim strips so there is always an interior to grab.
-  const edge = Math.min(EDGE_ZONE_PX, hit.widthPx / 3)
-  if (hit.offsetXPx <= edge) return 'trim-start'
-  if (hit.offsetXPx >= hit.widthPx - edge) return 'trim-end'
+  if (hit.offsetXPx <= handles.edgePx) return 'trim-start'
+  if (hit.offsetXPx >= hit.widthPx - handles.edgePx) return 'trim-end'
   return 'move'
 }
 
@@ -147,16 +199,10 @@ export function useClipDrag({
       if (laneWidth <= 0 || bounds.width <= 0) return
 
       const perPixel = secondsPerPixel(laneWidth, loopLengthSec)
-      // Hit-test against the fades the clip draws, crossfades included, so a
-      // handle an overlap moved inward is still where the press lands.
       const target = resolveClipDragTarget({
         offsetXPx: event.clientX - bounds.left,
         offsetYPx: event.clientY - bounds.top,
-        widthPx: bounds.width,
-        fadeInPx: fades.fadeInSec / perPixel,
-        fadeOutPx: fades.fadeOutSec / perPixel,
-        trimmable: isClipTrimmable(clip),
-        capPx: bounds.height / 2,
+        ...clipShape(clip, fades, bounds.width, bounds.height, perPixel),
       })
 
       try {
@@ -212,6 +258,29 @@ export function useClipDrag({
     onGestureEnd?.()
   }, [onGestureEnd])
 
+  /** What part of a stroke the pointer is over, by the same test a press there would take. */
+  const targetAt = useCallback(
+    (
+      event: ReactPointerEvent<HTMLElement> | ReactMouseEvent<HTMLElement>,
+      clip: SampleRegion,
+      fades: ClipFades,
+    ): ClipDragTarget | null => {
+      const laneWidth = laneRef.current?.getBoundingClientRect().width ?? 0
+      const bounds = event.currentTarget.getBoundingClientRect()
+      if (laneWidth <= 0 || bounds.width <= 0) return null
+      const perPixel = secondsPerPixel(laneWidth, loopLengthSec)
+      return resolveClipDragTarget({
+        offsetXPx: event.clientX - bounds.left,
+        offsetYPx: event.clientY - bounds.top,
+        ...clipShape(clip, fades, bounds.width, bounds.height, perPixel),
+      })
+    },
+    [laneRef, loopLengthSec],
+  )
+
+  /** True while a press on a stroke is held. */
+  const isDragging = useCallback(() => sessionRef.current !== null, [])
+
   /** True while a drag is in flight or just ended, so the surface skips its seek click. */
   const consumeDragClick = useCallback(() => {
     if (!draggedRef.current) return false
@@ -219,5 +288,5 @@ export function useClipDrag({
     return true
   }, [])
 
-  return { dragTarget, onPointerDown, onPointerMove, onPointerUp, consumeDragClick }
+  return { dragTarget, targetAt, isDragging, onPointerDown, onPointerMove, onPointerUp, consumeDragClick }
 }

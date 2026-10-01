@@ -35,8 +35,8 @@ when the live-mix version in `package.json` changes.
 1. The device strip at the bottom has a **Plug-ins** tab: the host's state,
    what it found, and **Scan**. The first launch scans by itself; **Rescan
    all** looks again at plug-ins that failed before.
-2. **Start audio**, open **Master**, **Sound** or **Input** and choose a
-   plug-in under **Plug-ins** in **Add effect…**. Plug-in instruments are in
+2. Audio starts with the app. Open **Master**, **Sound** or **Input** and
+   choose a plug-in under **Plug-ins** in **Add effect…**. Plug-in instruments are in
    the instrument list on **Instrument**.
 3. A plug-in shows its first parameters as knobs. **Edit** opens the
    plug-in's own window; what you change there shows on the knobs and can be
@@ -60,9 +60,9 @@ An arrangement opened where one of its plug-ins is missing (the web version,
 another machine) keeps the plug-in's place and settings and passes the sound
 through unchanged.
 
-Two rough edges: on the very first launch, starting audio before the scan
-has finished leaves an arrangement's plug-ins as pass-through stand-ins until
-audio is started again; and if the host stops, the app has to be restarted to
+Two rough edges: on the very first launch audio starts before the scan has
+finished, which leaves an arrangement's plug-ins as pass-through stand-ins
+until the app is opened again; and if the host stops, the app has to be restarted to
 get plug-ins back.
 
 ## What has been checked, and where

@@ -4,23 +4,18 @@ import { formatShortcutKeys, isMacPlatform } from './keymap'
 interface HistoryControlsProps {
   canUndo: boolean
   canRedo: boolean
-  /** There is at least one stroke to take off the field. */
-  canClear: boolean
   saveState: SaveState
   onUndo: () => void
   onRedo: () => void
-  onClear: () => void
 }
 
-/** Undo, redo and clear for the arrangement, and whether the browser has it saved. */
+/** Undo and redo for the arrangement, and whether the browser has it saved. */
 export default function HistoryControls({
   canUndo,
   canRedo,
-  canClear,
   saveState,
   onUndo,
   onRedo,
-  onClear,
 }: HistoryControlsProps) {
   const mac = isMacPlatform()
   return (
@@ -64,16 +59,6 @@ export default function HistoryControls({
         >
           <path d="M7.5 1 L10 3.5 L7.5 6 M10 3.5 H4.5 a2.5 2.5 0 0 0 0 5 H7" />
         </svg>
-      </button>
-      <button
-        type="button"
-        onClick={onClear}
-        disabled={!canClear}
-        className="al-cell w-10"
-        data-testid="clear-field"
-        title="Take every stroke off the field (undo brings them back)"
-      >
-        Clear
       </button>
       <span
         className={`flex w-[60px] items-center justify-center border-r border-al-border text-[10px] ${

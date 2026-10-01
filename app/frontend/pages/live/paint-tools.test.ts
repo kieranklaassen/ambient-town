@@ -6,11 +6,19 @@ import { resolveShortcutAction } from './keymap'
 import {
   AUTOMATION_GRAB_PX,
   PAINT_TOOLS,
+  TOOL_HINTS,
   automationAt,
   automationNodeAt,
+  dragAutomationPoint,
+  fadeFieldValue,
+  fadeReadout,
   paintRow,
   paintedSpan,
+  strokeCursor,
   strokesUnderErase,
+  toolHint,
+  type PaintTool,
+  type StrokeHover,
 } from './paint-tools'
 import {
   LOOP_LENGTH_SEC,
@@ -279,5 +287,165 @@ describe('strokesUnderErase', () => {
   it('returns the strokes themselves, muted ones included', () => {
     const muted = stroke({ id: 'm', muted: true })
     expect(strokesUnderErase([muted], 0, 5, 6)[0]).toBe(muted)
+  })
+})
+
+describe('toolHint', () => {
+  const tools: PaintTool[] = ['select', 'paint', 'erase', 'automate']
+  const parts: StrokeHover[] = ['move', 'trim-start', 'trim-end', 'fade-in', 'fade-out', 'point', 'level']
+
+  it('says what each tool does while the pointer is over no stroke', () => {
+    for (const tool of tools) {
+      expect(toolHint(tool), tool).toBe(TOOL_HINTS[tool])
+      expect(toolHint(tool, null), tool).toBe(TOOL_HINTS[tool])
+    }
+    expect(TOOL_HINTS.select).toBe(
+      'Drag a stroke to move it. Drag an end to trim or loop it. Drag a top corner to fade.',
+    )
+    expect(TOOL_HINTS.automate).toContain('Alt-click removes one')
+  })
+
+  it('says what a press would do to the part of a stroke under the select tool', () => {
+    expect(toolHint('select', 'fade-in')).toBe('Drag to fade in. Double-click resets.')
+    expect(toolHint('select', 'fade-out')).toBe('Drag to fade out. Double-click resets.')
+    expect(toolHint('select', 'trim-start')).toBe('Drag to trim the start.')
+    expect(toolHint('select', 'trim-end')).toBe('Drag to trim. Pull out to loop.')
+    expect(toolHint('select', 'move')).toBe('Drag to move. Alt leaves the grid.')
+    const lines = (['move', 'trim-start', 'trim-end', 'fade-in', 'fade-out'] as const).map((part) =>
+      toolHint('select', part),
+    )
+    expect(new Set([...lines, TOOL_HINTS.select]).size).toBe(6)
+  })
+
+  it('tells a level point from the stroke around it under the automate tool', () => {
+    expect(toolHint('automate', 'point')).toBe('Drag to set the level. Alt-click removes.')
+    expect(toolHint('automate', 'level')).toBe('Click to add a level point.')
+  })
+
+  it('keeps the tool\u2019s own line over a part that tool does not use', () => {
+    for (const part of parts) {
+      expect(toolHint('paint', part), part).toBe(TOOL_HINTS.paint)
+      expect(toolHint('erase', part), part).toBe(TOOL_HINTS.erase)
+    }
+    expect(toolHint('select', 'point')).toBe(TOOL_HINTS.select)
+    expect(toolHint('select', 'level')).toBe(TOOL_HINTS.select)
+    expect(toolHint('automate', 'fade-in')).toBe(TOOL_HINTS.automate)
+  })
+
+  it('asks for a brush when the paint tool has none', () => {
+    expect(toolHint('paint', null, { hasBrush: false })).toContain('Pick a sound')
+    expect(toolHint('paint', null, { hasBrush: true })).toBe(TOOL_HINTS.paint)
+    // Only painting needs one.
+    expect(toolHint('select', null, { hasBrush: false })).toBe(TOOL_HINTS.select)
+  })
+
+  it('keeps what it says about a part of a stroke short, for the room a selection leaves', () => {
+    for (const tool of tools) {
+      for (const part of parts) {
+        const line = toolHint(tool, part)
+        if (line !== TOOL_HINTS[tool]) expect(line.length, line).toBeLessThanOrEqual(42)
+      }
+    }
+  })
+
+  it('is written plainly: sentences, no dashes, short enough for one row', () => {
+    const lines = [
+      ...tools.map((tool) => toolHint(tool)),
+      ...tools.flatMap((tool) => parts.map((part) => toolHint(tool, part))),
+      toolHint('paint', null, { hasBrush: false }),
+    ]
+    for (const line of lines) {
+      expect(line, line).toMatch(/^[A-Z].*\.$/)
+      expect(line, line).not.toMatch(/[\u2013\u2014;]/)
+      expect(line.length, line).toBeLessThanOrEqual(90)
+    }
+  })
+})
+
+describe('strokeCursor', () => {
+  it('shows what a press would drag under the select tool', () => {
+    expect(strokeCursor('select', null)).toBe('grab')
+    expect(strokeCursor('select', 'move')).toBe('grab')
+    expect(strokeCursor('select', 'trim-start')).toBe('ew-resize')
+    expect(strokeCursor('select', 'trim-end')).toBe('ew-resize')
+    expect(strokeCursor('select', 'fade-in')).toBe('nwse-resize')
+    expect(strokeCursor('select', 'fade-out')).toBe('nesw-resize')
+  })
+
+  it('keeps the cursor of a drag in flight wherever the pointer has got to', () => {
+    expect(strokeCursor('select', 'move', 'move')).toBe('grabbing')
+    expect(strokeCursor('select', null, 'move')).toBe('grabbing')
+    expect(strokeCursor('select', 'move', 'trim-end')).toBe('ew-resize')
+    expect(strokeCursor('select', 'trim-start', 'fade-in')).toBe('nwse-resize')
+    expect(strokeCursor('select', 'move', 'fade-out')).toBe('nesw-resize')
+  })
+
+  it('leaves the other tools their own cursors', () => {
+    expect(strokeCursor('paint', 'fade-in')).toBe('crosshair')
+    expect(strokeCursor('erase', 'trim-end')).toBe('cell')
+    expect(strokeCursor('automate', 'level')).toBe('crosshair')
+    expect(strokeCursor('automate', null)).toBe('crosshair')
+    expect(strokeCursor('automate', 'point')).toBe('pointer')
+  })
+})
+
+describe('fadeReadout and fadeFieldValue', () => {
+  it('reads a fade out in tenths of a second', () => {
+    expect(fadeReadout(1.5)).toBe('1.5 s')
+    expect(fadeReadout(0)).toBe('0.0 s')
+    expect(fadeReadout(2.04)).toBe('2.0 s')
+    expect(fadeReadout(0.26)).toBe('0.3 s')
+    expect(fadeReadout(-1)).toBe('0.0 s')
+  })
+
+  it('fills the number field with hundredths at most and no trailing zeros', () => {
+    expect(fadeFieldValue(0)).toBe('0')
+    expect(fadeFieldValue(1.5)).toBe('1.5')
+    expect(fadeFieldValue(2)).toBe('2')
+    expect(fadeFieldValue(1.23456)).toBe('1.23')
+    expect(fadeFieldValue(0.1 + 0.2)).toBe('0.3')
+    expect(fadeFieldValue(-0.5)).toBe('0')
+  })
+})
+
+describe('dragAutomationPoint', () => {
+  it('leaves the point where it was while the pointer has not moved', () => {
+    // An end node is drawn pulled in from the rounded end, so a press on it
+    // reads as another level than the point holds.
+    const origin: AutomationPoint = [0, 1]
+    const grab: AutomationPoint = [0.02, 0.62]
+    expect(dragAutomationPoint(origin, grab, grab)).toEqual(origin)
+  })
+
+  it('moves the point as far as the pointer moved from where it took hold', () => {
+    const moved = dragAutomationPoint([0.5, 0.5], [0.52, 0.45], [0.62, 0.25])
+    expect(moved[0]).toBeCloseTo(0.6, 9)
+    expect(moved[1]).toBeCloseTo(0.3, 9)
+  })
+
+  it('follows the pointer itself for a point added where it was pressed', () => {
+    const pressed: AutomationPoint = [0.3, 0.7]
+    expect(dragAutomationPoint(pressed, pressed, [0.4, 0.2])).toEqual([0.4, 0.2])
+  })
+
+  it('stays between 0 and 1 both ways', () => {
+    expect(dragAutomationPoint([0.9, 0.9], [0.5, 0.5], [1, 1])).toEqual([1, 1])
+    expect(dragAutomationPoint([0.1, 0.1], [0.5, 0.5], [0, 0])).toEqual([0, 0])
+  })
+
+  it('does not jump when an end node of a real stroke is pressed without moving', () => {
+    const width = 240
+    const height = 40
+    const clip = stroke({ automation: [[0, 1], [1, 0]] })
+    const [first, last] = automationPositions(clip.automation, width, height)
+    for (const [index, node] of [first, last].entries()) {
+      // The press finds the node where the kit drew it, pulled in from the end.
+      expect(automationNodeAt(clip, node[0], node[1], width, height)).toBe(index)
+      const pressed = automationAt(node[0], node[1], width, height)
+      expect(pressed[1]).not.toBe(clip.automation[index][1])
+      expect(dragAutomationPoint(clip.automation[index], pressed, pressed)).toEqual(
+        clip.automation[index],
+      )
+    }
   })
 })

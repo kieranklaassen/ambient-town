@@ -199,9 +199,11 @@ export function applySourceDuration(
 /**
  * Fades after overlap crossfades are folded in. Where two strokes that share
  * a row overlap in time, both gain a fade covering the overlap; a longer
- * explicit fade wins. Strokes on separate rows layer without one, and so does
- * a stroke that sits wholly inside a longer one. Nothing is
- * stored, so moving or trimming a clip recomputes its crossfades for free.
+ * explicit fade wins. A stroke crossfades with every later neighbour it meets,
+ * so a tall stroke that is overlapped on two of its rows fades into both.
+ * Strokes on separate rows layer without one, and so does a stroke that sits
+ * wholly inside a longer one. Nothing is stored, so moving or trimming a clip
+ * recomputes its crossfades for free.
  */
 export function effectiveFades(clips: readonly SampleRegion[]): Map<string, ClipFades> {
   const fades = new Map<string, ClipFades>()
@@ -212,26 +214,23 @@ export function effectiveFades(clips: readonly SampleRegion[]): Map<string, Clip
   const ordered = [...clips].sort((a, b) => a.startSec - b.startSec)
   for (let i = 0; i < ordered.length - 1; i++) {
     const earlier = ordered[i]
-    // The neighbour that runs on past this stroke's end, not one inside it.
-    const later = ordered
-      .slice(i + 1)
-      .find(
-        (candidate) =>
-          rowsOverlap(earlier, candidate) && clipEndSec(candidate) > clipEndSec(earlier),
+    for (let j = i + 1; j < ordered.length; j++) {
+      const later = ordered[j]
+      // Every neighbour that runs on past this stroke's end, not one inside it.
+      if (!rowsOverlap(earlier, later) || clipEndSec(later) <= clipEndSec(earlier)) continue
+      const overlap = Math.min(
+        clipEndSec(earlier) - later.startSec,
+        earlier.durationSec,
+        later.durationSec,
       )
-    if (!later) continue
-    const overlap = Math.min(
-      clipEndSec(earlier) - later.startSec,
-      earlier.durationSec,
-      later.durationSec,
-    )
-    if (overlap <= 0) continue
+      if (overlap <= 0) continue
 
-    const earlierFades = fades.get(earlier.id)
-    const laterFades = fades.get(later.id)
-    if (!earlierFades || !laterFades) continue
-    earlierFades.fadeOutSec = Math.max(earlierFades.fadeOutSec, overlap)
-    laterFades.fadeInSec = Math.max(laterFades.fadeInSec, overlap)
+      const earlierFades = fades.get(earlier.id)
+      const laterFades = fades.get(later.id)
+      if (!earlierFades || !laterFades) continue
+      earlierFades.fadeOutSec = Math.max(earlierFades.fadeOutSec, overlap)
+      laterFades.fadeInSec = Math.max(laterFades.fadeInSec, overlap)
+    }
   }
 
   return fades

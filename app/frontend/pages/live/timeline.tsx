@@ -1,32 +1,40 @@
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type DragEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 
 import type { SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
-import { PaintField } from '@kieranklaassen/live-mix/react'
+import { PaintField, automationPositions } from '@kieranklaassen/live-mix/react'
 
 import {
   automationAt,
   automationNodeAt,
+  dragAutomationPoint,
   paintRow,
   paintedSpan,
+  strokeCursor,
   strokesUnderErase,
   type PaintTool,
+  type StrokeHover,
 } from './paint-tools'
 import { readSampleDragData, type SampleDragPayload } from './sample-drag'
+import StrokeHandles, { AutomationGuide } from './stroke-handles'
 import TimelineClip from './timeline-clip'
 import {
   addAutomationPoint,
   crossfadedEdges,
   moveAutomationPoint,
   removeAutomationPoint,
+  setFadeIn,
+  setFadeOut,
   type ClipFades,
 } from './timeline-clips'
 import {
@@ -35,9 +43,10 @@ import {
   SNAP_SEC,
   createSampleRegion,
   snapSec,
+  type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
-import { useClipDrag } from './use-clip-drag'
+import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
 
 export type { TransportState } from './transport'
 
@@ -68,7 +77,45 @@ export interface Brush {
 type Gesture =
   | { kind: 'paint'; pointerId: number; id: string; anchorSec: number; originX: number; moved: boolean }
   | { kind: 'erase'; pointerId: number; fromSec: number; row: number; pressedId: string | null; originX: number }
-  | { kind: 'automate'; pointerId: number; clipId: string; index: number; bounds: DOMRect }
+  | {
+      kind: 'automate'
+      pointerId: number
+      clipId: string
+      index: number
+      bounds: DOMRect
+      /** The point as it stood when the press took hold of it, and what the pointer stood for then. */
+      origin: AutomationPoint
+      grab: AutomationPoint
+      originX: number
+      originY: number
+      moved: boolean
+    }
+
+/** What the pointer is over: a stroke and the part of it a press would take hold of. */
+interface Hover {
+  clipId: string
+  part: StrokeHover
+  /** With the automate tool: the point under the pointer, or −1. */
+  node: number
+  /** With the automate tool: where a click would put a new point, in px inside the stroke. */
+  ghost: readonly [number, number] | null
+}
+
+function sameHover(a: Hover | null, b: Hover | null): boolean {
+  if (a === null || b === null) return a === b
+  return (
+    a.clipId === b.clipId &&
+    a.part === b.part &&
+    a.node === b.node &&
+    a.ghost?.[0] === b.ghost?.[0] &&
+    a.ghost?.[1] === b.ghost?.[1]
+  )
+}
+
+/** The part of a stroke the select tool drags, when that is what the pointer is over. */
+function dragPart(part: StrokeHover | null): ClipDragTarget | null {
+  return part === 'point' || part === 'level' ? null : part
+}
 
 interface TimelineProps {
   regions: readonly SampleRegion[]
@@ -91,6 +138,8 @@ interface TimelineProps {
   onGestureStart: () => void
   onGestureEnd: () => void
   onSelect: (clipId: string | null) => void
+  /** The part of a stroke under the pointer changed; null when it is over none. */
+  onHoverChange?: (hover: StrokeHover | null) => void
   /** Painting is playing: the brush sounds while it is held down. */
   onPaintStart: (sampleId: number) => void
   onPaintEnd: () => void
@@ -120,6 +169,7 @@ export default function Timeline({
   onGestureStart,
   onGestureEnd,
   onSelect,
+  onHoverChange,
   onPaintStart,
   onPaintEnd,
   toolbar,
@@ -136,6 +186,35 @@ export default function Timeline({
     null,
   )
   const clipDrag = useClipDrag({ laneRef, onClipChange, onGestureStart, onGestureEnd })
+  const [hover, setHover] = useState<Hover | null>(null)
+  const hoverRef = useRef<Hover | null>(null)
+
+  function showHover(next: Hover | null) {
+    if (sameHover(hoverRef.current, next)) return
+    const part = next?.part ?? null
+    if ((hoverRef.current?.part ?? null) !== part) onHoverChange?.(part)
+    hoverRef.current = next
+    setHover(next)
+  }
+
+  // Another tool reads the same place on a stroke differently; the next move says how.
+  useEffect(() => {
+    if (hoverRef.current === null) return
+    hoverRef.current = null
+    setHover(null)
+    onHoverChange?.(null)
+    // Only a change of tool clears it; the callback is whatever it is by then.
+  }, [tool])
+
+  // A stroke deleted or cleared under a still pointer takes its hover with it.
+  useEffect(() => {
+    const hovered = hoverRef.current
+    if (hovered === null || regions.some((region) => region.id === hovered.clipId)) return
+    hoverRef.current = null
+    setHover(null)
+    onHoverChange?.(null)
+    // Only the strokes changing can orphan a hover.
+  }, [regions])
 
   useLayoutEffect(() => {
     const lane = laneRef.current
@@ -224,16 +303,30 @@ export default function Timeline({
       }
       // A node added and then dragged into place is one edit.
       onGestureStart()
+      const grab = automationAt(x, y, bounds.width, bounds.height)
       let index = existing
+      let origin = clip.automation[existing]
       if (index < 0) {
-        const [t, value] = automationAt(x, y, bounds.width, bounds.height)
-        const added = addAutomationPoint(clip, t, value)
+        const added = addAutomationPoint(clip, grab[0], grab[1])
         onClipChange(added.clip)
         index = added.index
+        origin = added.clip.automation[index]
       }
       capture(event)
       event.preventDefault()
-      gestureRef.current = { kind: 'automate', pointerId: event.pointerId, clipId: clip.id, index, bounds }
+      gestureRef.current = {
+        kind: 'automate',
+        pointerId: event.pointerId,
+        clipId: clip.id,
+        index,
+        bounds,
+        origin,
+        grab,
+        originX: event.clientX,
+        originY: event.clientY,
+        moved: false,
+      }
+      showHover({ clipId: clip.id, part: 'point', node: index, ghost: null })
       return
     }
 
@@ -280,6 +373,8 @@ export default function Timeline({
 
   function handleFieldPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const gesture = gestureRef.current
+    // Off every stroke with nothing held: there is no part of one to point at.
+    if (!gesture && !clipDrag.isDragging() && !strokeUnder(event.target)) showHover(null)
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const at = locate(event)
     if (!at) return
@@ -300,14 +395,21 @@ export default function Timeline({
       return
     }
 
+    // A press that has not moved leaves the point where it is: its node is
+    // drawn pulled in from a rounded end, so the pointer is rarely right on it.
+    if (!gesture.moved) {
+      if (event.clientX === gesture.originX && event.clientY === gesture.originY) return
+      gesture.moved = true
+    }
     const clip = regionsRef.current.find((region) => region.id === gesture.clipId)
     if (!clip) return
-    const [t, value] = automationAt(
+    const pointer = automationAt(
       event.clientX - gesture.bounds.left,
       event.clientY - gesture.bounds.top,
       gesture.bounds.width,
       gesture.bounds.height,
     )
+    const [t, value] = dragAutomationPoint(gesture.origin, gesture.grab, pointer)
     onClipChange(moveAutomationPoint(clip, gesture.index, t, value))
   }
 
@@ -374,14 +476,50 @@ export default function Timeline({
     clipDrag.onPointerDown(event, clip, fades)
   }
 
-  const strokeCursor =
-    tool === 'erase'
-      ? 'cell'
-      : tool === 'automate' || tool === 'paint'
-        ? 'crosshair'
-        : clipDrag.dragTarget !== null
-          ? 'grabbing'
-          : 'grab'
+  /** Follows the pointer over a stroke: which part of it a press would take hold of. */
+  function handleStrokePointerMove(
+    event: ReactPointerEvent<HTMLElement>,
+    clip: SampleRegion,
+    fades: ClipFades,
+  ) {
+    clipDrag.onPointerMove(event)
+    if (clipDrag.isDragging() || gestureRef.current) return
+    if (tool === 'select') {
+      const part = clipDrag.targetAt(event, clip, fades)
+      showHover(part ? { clipId: clip.id, part, node: -1, ghost: null } : null)
+      return
+    }
+    if (tool !== 'automate') return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const x = event.clientX - bounds.left
+    const y = event.clientY - bounds.top
+    const node = automationNodeAt(clip, x, y, bounds.width, bounds.height)
+    if (node >= 0) {
+      showHover({ clipId: clip.id, part: 'point', node, ghost: null })
+      return
+    }
+    // The ghost stands where the kit would draw the point a click here adds.
+    const [ghost] = automationPositions(
+      [automationAt(x, y, bounds.width, bounds.height)],
+      bounds.width,
+      bounds.height,
+    )
+    showHover({ clipId: clip.id, part: 'level', node: -1, ghost })
+  }
+
+  /** A double-click on a fade handle takes the fade away. */
+  function handleStrokeDoubleClick(
+    event: ReactMouseEvent<HTMLElement>,
+    clip: SampleRegion,
+    fades: ClipFades,
+  ) {
+    if (tool !== 'select') return
+    const part = clipDrag.targetAt(event, clip, fades)
+    if (part === 'fade-in') onClipChange(setFadeIn(clip, 0))
+    if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
+  }
+
+  const hoverPart = (clipId: string) => (hover?.clipId === clipId ? hover.part : null)
   const fieldCursor = tool === 'paint' && brush ? 'crosshair' : tool === 'erase' ? 'cell' : 'default'
 
   return (
@@ -435,6 +573,9 @@ export default function Timeline({
             onPointerMove={handleFieldPointerMove}
             onPointerUp={handleFieldPointerUp}
             onPointerCancel={handleFieldPointerUp}
+            onPointerLeave={() => {
+              if (!gestureRef.current && !clipDrag.isDragging()) showHover(null)
+            }}
             data-testid="timeline-surface"
           >
             {regions.length === 0 && (
@@ -461,12 +602,48 @@ export default function Timeline({
                   brush={brushColours.get(region.sampleId) ?? 1}
                   pxPerSec={pxPerSec}
                   selected={region.id === selectedId}
-                  cursor={strokeCursor}
+                  cursor={strokeCursor(
+                    tool,
+                    hoverPart(region.id),
+                    region.id === selectedId ? clipDrag.dragTarget : null,
+                  )}
                   onPointerDown={handleStrokePointerDown}
-                  onPointerMove={clipDrag.onPointerMove}
+                  onPointerMove={handleStrokePointerMove}
                   onPointerUp={clipDrag.onPointerUp}
+                  onDoubleClick={handleStrokeDoubleClick}
                 />
               ))}
+            {pxPerSec > 0 &&
+              tool === 'select' &&
+              regions
+                .filter((region) => region.id === selectedId || region.id === hover?.clipId)
+                .map((region) => {
+                  // A press selects the stroke it lands on, so a drag in flight is the selection's.
+                  const dragging = region.id === selectedId ? clipDrag.dragTarget : null
+                  return (
+                    <StrokeHandles
+                      key={region.id}
+                      clip={region}
+                      fades={clipFades.get(region.id) ?? region}
+                      pxPerSec={pxPerSec}
+                      hot={dragging ?? dragPart(hoverPart(region.id))}
+                      dragging={dragging}
+                    />
+                  )
+                })}
+            {pxPerSec > 0 &&
+              tool === 'automate' &&
+              regions
+                .filter((region) => region.automation.length === 0 || region.id === hover?.clipId)
+                .map((region) => (
+                  <AutomationGuide
+                    key={region.id}
+                    clip={region}
+                    pxPerSec={pxPerSec}
+                    ghost={hover?.clipId === region.id ? hover.ghost : null}
+                    hotNode={hover?.clipId === region.id ? hover.node : -1}
+                  />
+                ))}
             {eraseSpan && (
               <div
                 aria-hidden="true"
@@ -474,8 +651,8 @@ export default function Timeline({
                 style={{
                   left: Math.min(eraseSpan.fromSec, eraseSpan.toSec) * pxPerSec,
                   width: Math.abs(eraseSpan.toSec - eraseSpan.fromSec) * pxPerSec,
-                  top: 0,
-                  bottom: 0,
+                  top: eraseSpan.row * ROW_PX,
+                  height: ROW_PX,
                 }}
                 data-testid="erase-span"
               />

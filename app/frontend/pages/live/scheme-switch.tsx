@@ -36,11 +36,13 @@ export function storeScheme(storage: StorageLike | null, scheme: Scheme): void {
 interface SchemeSwitchProps {
   scheme: Scheme
   onSchemeChange: (scheme: Scheme) => void
+  className?: string
 }
 
-export default function SchemeSwitch({ scheme, onSchemeChange }: SchemeSwitchProps) {
+/** The schemes as one row of three cells; it sits in the settings panel. */
+export default function SchemeSwitch({ scheme, onSchemeChange, className = '' }: SchemeSwitchProps) {
   return (
-    <div className="flex border-l border-al-border" role="radiogroup" aria-label="Colour scheme">
+    <div className={`flex ${className}`} role="radiogroup" aria-label="Colour scheme">
       {SCHEMES.map((entry) => (
         <button
           key={entry.scheme}
@@ -48,7 +50,7 @@ export default function SchemeSwitch({ scheme, onSchemeChange }: SchemeSwitchPro
           role="radio"
           aria-checked={scheme === entry.scheme}
           onClick={() => onSchemeChange(entry.scheme)}
-          className={`al-cell w-[60px] ${scheme === entry.scheme ? 'al-cell--on' : ''}`}
+          className={`al-cell w-[60px] last:border-r-0 ${scheme === entry.scheme ? 'al-cell--on' : ''}`}
           data-testid={`scheme-${entry.scheme}`}
         >
           {entry.label}
