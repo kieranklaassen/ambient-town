@@ -74,6 +74,12 @@ interface DeviceStripProps {
    * painted with so far): give it one, so effects can be set up first.
    */
   onSoundNeeded?: (sound: ActiveSound) => void
+  /**
+   * The channel whose devices show, when the page keeps it (the browser's
+   * chains load onto it); left out, the strip keeps its own.
+   */
+  channel?: DeviceChannel
+  onChannelChange?: (channel: DeviceChannel) => void
   /** The strip's height in cells of the shell's module, title row included. */
   rows: number
   className?: string
@@ -160,12 +166,19 @@ export default function DeviceStrip({
   onInstrumentChange,
   sound,
   onSoundNeeded,
+  channel: shownChannel,
+  onChannelChange,
   rows,
   className = '',
   style,
   children,
 }: DeviceStripProps) {
-  const [channel, setChannel] = useState<DeviceChannel>('instrument')
+  const [ownChannel, setOwnChannel] = useState<DeviceChannel>('instrument')
+  const channel = shownChannel ?? ownChannel
+  const setChannel = (next: DeviceChannel) => {
+    setOwnChannel(next)
+    onChannelChange?.(next)
+  }
 
   return (
     <section

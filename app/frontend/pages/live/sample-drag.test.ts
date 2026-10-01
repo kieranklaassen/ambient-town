@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+
 import {
   SAMPLE_DRAG_MIME,
   isAllowedSampleUrl,
@@ -43,6 +45,16 @@ describe('serializeSampleDrag / parseSampleDrag', () => {
     expect(isAllowedSampleUrl('blob:https://app.example/uuid-1')).toBe(true)
     expect(isAllowedSampleUrl('https://app.example/rails/blob', 'https://app.example')).toBe(true)
     expect(isAllowedSampleUrl('https://other.example/rails/blob', 'https://app.example')).toBe(false)
+  })
+
+  it('allows a factory sound the bank has, and no other factory url', () => {
+    const [sample] = FACTORY_SAMPLES
+    expect(isAllowedSampleUrl(sample.url)).toBe(true)
+    const payload = { sampleId: sample.id, name: sample.name, url: sample.url }
+    expect(parseSampleDrag(serializeSampleDrag(payload))).toEqual(payload)
+    expect(isAllowedSampleUrl('factory:no-such-sound')).toBe(false)
+    expect(isAllowedSampleUrl('factory:')).toBe(false)
+    expect(isAllowedSampleUrl(`factory://evil.example/${sample.sound.id}`)).toBe(false)
   })
 })
 

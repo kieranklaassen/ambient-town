@@ -13,6 +13,8 @@ import {
   generateChords,
   type ChordSetup,
 } from '@/audio/chords'
+import { renderSound } from '@/audio/factory'
+import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import {
@@ -33,9 +35,10 @@ import {
   type LoadedSample,
 } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
-import DeviceStrip, { type ActiveSound } from './device-strip'
+import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import ExportButton from './export-button'
 import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
+import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
 import type { ShortcutAction } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
@@ -68,6 +71,7 @@ import {
 import Transport from './transport'
 import { useArrangement } from './use-arrangement'
 import { useClipTransport } from './use-clip-transport'
+import { useFactory } from './use-factory'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useRenderCount } from './use-render-count'
 import { useWorkstationPanes } from './use-workstation-panes'
@@ -200,6 +204,8 @@ export default function Live({ samples }: LiveProps) {
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
+  // The channel the device strip shows; the browser's chains load onto it.
+  const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
@@ -286,6 +292,28 @@ export default function Live({ samples }: LiveProps) {
     }
   }, [selected, brushSample, brushColours])
 
+  // Presets and chains from the browser: loaded onto the engine, or heard first beside it.
+  const factory = useFactory({
+    engineRef,
+    started,
+    channel: deviceChannel,
+    onChannelChange: setDeviceChannel,
+    sound: activeSound,
+    onSoundNeeded: needSound,
+    brushSampleId: brushSample?.id ?? null,
+    instrumentBusy: instrumentLoadingId !== null,
+    onInstrumentLoading: (deviceId) => {
+      setInstrumentLoadingId(deviceId)
+      if (deviceId === null && engineRef.current) setInstrumentId(engineRef.current.instrumentId)
+    },
+    // As with a pick in the instrument list: the keys' holds belong to the instrument that left.
+    onPresetLoaded: (swapped) => {
+      setInstrumentError(null)
+      if (swapped) noteRouter.handOver()
+    },
+    onPreviewStart: stopSample,
+  })
+
   const sampleLoadMutexRef = useRef(Promise.resolve())
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
@@ -295,7 +323,10 @@ export default function Live({ samples }: LiveProps) {
   // where it was first fetched from. A local file has no address until its
   // folder is opened again.
   const library = useMemo(
-    () => new Map([...samples, ...localSamples].map((sample) => [sample.id, sample])),
+    () =>
+      new Map(
+        [...FACTORY_SAMPLE_ITEMS, ...samples, ...localSamples].map((sample) => [sample.id, sample]),
+      ),
     [samples, localSamples],
   )
   const sampleUrl = useCallback(
@@ -369,6 +400,11 @@ export default function Live({ samples }: LiveProps) {
     [arrangement, colourSample],
   )
 
+  /** Gives the sound the strip's Sound channel shows its track, so effects can go on before a stroke does. */
+  function needSound(sound: ActiveSound) {
+    ensureSound(sound.sampleId, sound.name, sampleUrl(sound.sampleId) ?? '')
+  }
+
   function changeScheme(next: Scheme) {
     setScheme(next)
     storeScheme(browserStorage(), next)
@@ -440,7 +476,10 @@ export default function Live({ samples }: LiveProps) {
       // After a swap the keys' holds belong to the instrument that just left
       // the track, and what the latch holds starts again on the new one.
       // Picking the instrument already playing changes nothing.
-      if (await engine.setInstrument(id)) noteRouter.handOver()
+      if (await engine.setInstrument(id)) {
+        noteRouter.handOver()
+        factory.clearPreset()
+      }
     } catch (error) {
       setInstrumentError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -633,11 +672,19 @@ export default function Live({ samples }: LiveProps) {
     try {
       const already = engine.sample(sampleId)
       if (already) return already
-      const response = await fetch(url)
-      if (!response.ok) {
-        throw new Error(`Sample fetch failed (${response.status})`)
+      // A factory sound is rendered here, at the engine's rate; anything else is fetched and decoded.
+      const sound = factorySoundFromUrl(url)
+      let loaded: LoadedSample
+      if (sound) {
+        const audio = await renderSound(sound, { sampleRate: engine.context.sampleRate })
+        loaded = await engine.adoptSample(sampleId, audio)
+      } else {
+        const response = await fetch(url)
+        if (!response.ok) {
+          throw new Error(`Sample fetch failed (${response.status})`)
+        }
+        loaded = await engine.loadSample(sampleId, await response.arrayBuffer())
       }
-      const loaded = await engine.loadSample(sampleId, await response.arrayBuffer())
       // Strokes of this sound were skipped while it had no audio; queue them now.
       resetSchedule()
       setSampleInfo((previous) =>
@@ -657,6 +704,8 @@ export default function Live({ samples }: LiveProps) {
     const engine = engineRef.current
     if (!engine || loadingSampleId !== null) return
     setLoadingSampleId(sample.id)
+    // One thing is auditioned at a time.
+    factory.preview.stop()
     try {
       await ensureSampleLoaded(sample.id, sample.url)
       engine.playSample(sample.id)
@@ -782,7 +831,11 @@ export default function Live({ samples }: LiveProps) {
         saveNow()
         return
       case 'browser.focusFilter':
-        document.querySelector<HTMLInputElement>('[data-testid="sample-filter"]')?.focus()
+        document
+          .querySelector<HTMLInputElement>(
+            '[data-testid="sample-filter"], [data-testid="patch-filter"]',
+          )
+          ?.focus()
         return
       case 'keyboard.octaveDown':
       case 'keyboard.octaveUp':
@@ -953,6 +1006,32 @@ export default function Live({ samples }: LiveProps) {
             rows: layout.contentRows,
           })}
           samples={samples}
+          factorySamples={FACTORY_SAMPLE_ITEMS}
+          presets={
+            <PresetBrowser
+              enabled={started}
+              loadedId={factory.presetId}
+              loadingId={factory.presetLoadingId}
+              preview={factory.preview}
+              error={factory.error}
+              onLoad={(preset) => void factory.loadPreset(preset)}
+              onPreview={factory.previewPreset}
+            />
+          }
+          chains={
+            <ChainBrowser
+              enabled={started}
+              channel={deviceChannel}
+              onChannelChange={setDeviceChannel}
+              sound={activeSound}
+              loadedId={factory.chainId}
+              loadingId={factory.chainLoadingId}
+              preview={factory.preview}
+              error={factory.error}
+              onLoad={(chain) => void factory.loadChain(chain)}
+              onPreview={factory.previewChain}
+            />
+          }
           localSamples={localSamples}
           localFolderName={localFolderName}
           enabled={started && loadingSampleId === null}
@@ -1062,7 +1141,7 @@ export default function Live({ samples }: LiveProps) {
                 channels={mixChannels}
                 activeSampleId={selected?.sampleId ?? brushSample?.id ?? null}
                 onSelect={(sampleId) => {
-                  const sample = [...samples, ...localSamples].find((item) => item.id === sampleId)
+                  const sample = library.get(sampleId)
                   if (sample) pickBrush(sample)
                 }}
               />
@@ -1078,15 +1157,14 @@ export default function Live({ samples }: LiveProps) {
           rows={layout.deviceRows}
           enabled={started}
           live={live}
-          onSoundNeeded={(sound) => {
-            const url = sampleUrl(sound.sampleId)
-            ensureSound(sound.sampleId, sound.name, url ?? '')
-          }}
+          onSoundNeeded={needSound}
           instrumentId={instrumentId}
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
           onInstrumentChange={(id) => void changeInstrument(id)}
           sound={activeSound}
+          channel={deviceChannel}
+          onChannelChange={setDeviceChannel}
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}

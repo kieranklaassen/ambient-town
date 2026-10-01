@@ -1,0 +1,219 @@
+import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+
+import {
+  CHAIN_PREVIEW_INPUT_SECONDS,
+  SAMPLE_DEVICE_IDS,
+  type FactoryChain,
+  type FactoryPreset,
+} from '@kieranklaassen/live-mix/dsp'
+
+import {
+  chainById,
+  planarFromSample,
+  presetById,
+  renderChain,
+  renderPreset,
+} from '@/audio/factory'
+import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
+import type { ActiveSound, DeviceChannel } from './device-strip'
+import { useFactoryPreview, type FactoryPreview } from './use-factory-preview'
+import { useRenderCount } from './use-render-count'
+
+interface UseFactoryOptions {
+  engineRef: RefObject<LiveEngine | null>
+  /** Audio has started: the ref holds an engine. */
+  started: boolean
+  /** The channel shown in the device strip: where a chain goes. */
+  channel: DeviceChannel
+  onChannelChange: (channel: DeviceChannel) => void
+  /** The sound the Sound channel edits. */
+  sound: ActiveSound | null
+  /** A chain is going onto a sound: give it its track in the arrangement if it has none. */
+  onSoundNeeded: (sound: ActiveSound) => void
+  /** The brush: what a sample instrument plays, in a preview as in the session. */
+  brushSampleId: number | null
+  /** An instrument is loading: a preset waits its turn, as a pick in the instrument list does. */
+  instrumentBusy: boolean
+  /** The instrument a preset is loading, or null once it has landed or failed. */
+  onInstrumentLoading: (deviceId: string | null) => void
+  /** A preset landed; `swapped` when it put another instrument on the track. */
+  onPresetLoaded: (swapped: boolean) => void
+  /** A preview is about to sound: the sample audition stops. */
+  onPreviewStart: () => void
+}
+
+export interface Factory {
+  preview: FactoryPreview
+  /** The preset last loaded, while its instrument and effects are still the ones on the channel. */
+  presetId: string | null
+  presetLoadingId: string | null
+  /** The chain last loaded onto the channel shown, while its effects are still the ones there. */
+  chainId: string | null
+  chainLoadingId: string | null
+  error: string | null
+  loadPreset: (preset: FactoryPreset) => Promise<void>
+  loadChain: (chain: FactoryChain) => Promise<void>
+  previewPreset: (preset: FactoryPreset) => void
+  previewChain: (chain: FactoryChain) => void
+  /** The instrument was changed by hand: no preset is the loaded one any more. */
+  clearPreset: () => void
+}
+
+/** The channel a chain was loaded onto, for remembering which one it has. */
+export function chainTargetKey(channel: DeviceChannel, sound: ActiveSound | null): string {
+  return channel === 'sound' ? `sound:${sound?.sampleId ?? 'none'}` : channel
+}
+
+/**
+ * The effects on a channel as one string of registry ids, re-read when the
+ * chain changes: by hand in the device strip, by a load, or by an undo.
+ */
+function useEffectIds(
+  live: LiveEngine | null,
+  channel: EffectChannel,
+  sampleId: number | null,
+): string {
+  // A sound's track comes and goes with the arrangement; listen to the one there now.
+  const rendered = useRenderCount(live)
+  const subscribe = useCallback(
+    (listener: () => void) => live?.effectHost(channel, sampleId)?.host.onChange(listener) ?? (() => {}),
+    // `rendered` stands for the engine's graph, which the ref does not show React.
+    [live, channel, sampleId, rendered],
+  )
+  const read = useCallback(
+    () => live?.effectIds(channel, sampleId).join(' ') ?? '',
+    [live, channel, sampleId],
+  )
+  return useSyncExternalStore(subscribe, read, read)
+}
+
+function effectIdsOf(patch: { effects: readonly { deviceId: string }[] } | undefined): string | null {
+  return patch ? patch.effects.map((effect) => effect.deviceId).join(' ') : null
+}
+
+/**
+ * The factory bank against the running engine: load a preset onto the
+ * instrument channel or a chain onto the channel shown, and hear either
+ * first without loading it.
+ */
+export function useFactory({
+  engineRef,
+  started,
+  channel,
+  onChannelChange,
+  sound,
+  onSoundNeeded,
+  brushSampleId,
+  instrumentBusy,
+  onInstrumentLoading,
+  onPresetLoaded,
+  onPreviewStart,
+}: UseFactoryOptions): Factory {
+  const preview = useFactoryPreview({ engineRef, onStart: onPreviewStart })
+  const [presetId, setPresetId] = useState<string | null>(null)
+  const [presetLoadingId, setPresetLoadingId] = useState<string | null>(null)
+  const [chains, setChains] = useState<ReadonlyMap<string, string>>(new Map())
+  const [chainLoadingId, setChainLoadingId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const chainBusy = useRef(false)
+  const targetKey = chainTargetKey(channel, sound)
+  // The ref does not re-render; `started` flips once the engine exists.
+  const live = started ? engineRef.current : null
+  const instrumentEffects = useEffectIds(live, 'instrument', null)
+  const channelEffects = useEffectIds(live, channel, sound?.sampleId ?? null)
+
+  async function loadPreset(preset: FactoryPreset) {
+    const engine = engineRef.current
+    if (!engine || instrumentBusy) return
+    preview.stop()
+    setError(null)
+    setPresetLoadingId(preset.id)
+    onInstrumentLoading(preset.instrument.deviceId)
+    try {
+      const landed = await engine.loadPreset(preset)
+      if (landed === 'superseded') return
+      setPresetId(preset.id)
+      onPresetLoaded(landed === 'swapped')
+      // Show what just loaded.
+      onChannelChange('instrument')
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setPresetLoadingId(null)
+      onInstrumentLoading(null)
+    }
+  }
+
+  async function loadChain(chain: FactoryChain) {
+    const engine = engineRef.current
+    if (!engine || chainBusy.current || (channel === 'sound' && !sound)) return
+    chainBusy.current = true
+    preview.stop()
+    setError(null)
+    setChainLoadingId(chain.id)
+    try {
+      // A brush not painted with yet has no track for its effects to sit on.
+      if (channel === 'sound' && sound) onSoundNeeded(sound)
+      if (await engine.loadChain(channel, chain, sound?.sampleId ?? null)) {
+        setChains((previous) => new Map(previous).set(targetKey, chain.id))
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      chainBusy.current = false
+      setChainLoadingId(null)
+    }
+  }
+
+  function previewPreset(preset: FactoryPreset) {
+    const engine = engineRef.current
+    if (!engine) return
+    // A granular synth or a sampler is heard on the brush, as it will play once loaded.
+    const loaded =
+      brushSampleId !== null && SAMPLE_DEVICE_IDS.has(preset.instrument.deviceId)
+        ? engine.sample(brushSampleId)
+        : undefined
+    const sample = loaded ? planarFromSample(loaded.buffer) : undefined
+    void preview.play({
+      id: preset.id,
+      cacheKey: `preset:${preset.id}:${loaded ? brushSampleId : 'none'}`,
+      render: (context) => renderPreset(preset, context, sample),
+    })
+  }
+
+  function previewChain(chain: FactoryChain) {
+    const engine = engineRef.current
+    if (!engine) return
+    // On the Sound channel the chain is heard on that sound; elsewhere on a dry electric piano.
+    const loaded = channel === 'sound' && sound ? engine.sample(sound.sampleId) : undefined
+    const input = loaded
+      ? planarFromSample(loaded.buffer, CHAIN_PREVIEW_INPUT_SECONDS)
+      : undefined
+    void preview.play({
+      id: chain.id,
+      cacheKey: `chain:${chain.id}:${loaded && sound ? sound.sampleId : 'piano'}`,
+      render: (context) => renderChain(chain, context, input),
+    })
+  }
+
+  const clearPreset = useCallback(() => setPresetId(null), [])
+
+  // A row stays marked only while what it loaded is still there: taking an
+  // effect out by hand, or undoing the load, unmarks it.
+  const chainId = chains.get(targetKey) ?? null
+  const preset = presetId === null ? undefined : presetById(presetId)
+
+  return {
+    preview,
+    presetId: preset && effectIdsOf(preset) === instrumentEffects ? preset.id : null,
+    presetLoadingId,
+    chainId: chainId !== null && effectIdsOf(chainById(chainId)) === channelEffects ? chainId : null,
+    chainLoadingId,
+    error,
+    loadPreset,
+    loadChain,
+    previewPreset,
+    previewChain,
+    clearPreset,
+  }
+}

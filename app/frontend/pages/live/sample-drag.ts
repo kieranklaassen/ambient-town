@@ -1,3 +1,5 @@
+import { factorySoundFromUrl, isFactoryUrl } from '@/audio/factory-sounds'
+
 export const SAMPLE_DRAG_MIME = 'application/x-ambient-sample'
 
 export interface SampleDragPayload {
@@ -6,9 +8,14 @@ export interface SampleDragPayload {
   url: string
 }
 
-/** Same-origin http(s)/relative paths and blob: URLs only — rejects cross-origin drag forgery. */
+/**
+ * Same-origin http(s)/relative paths, blob: URLs and the factory sounds the
+ * bank really has — rejects cross-origin drag forgery. A `factory:` url is
+ * never fetched: it names a sound that is rendered in the page.
+ */
 export function isAllowedSampleUrl(url: string, origin: string = defaultOrigin()): boolean {
   if (url.startsWith('blob:')) return true
+  if (isFactoryUrl(url)) return factorySoundFromUrl(url) !== undefined
   // Root-relative same-origin path (reject protocol-relative //evil.example)
   if (url.startsWith('/') && !url.startsWith('//')) return true
   try {
