@@ -69,13 +69,14 @@ export function useChords(options: UseChordsOptions): Chords {
         timeline: (clock) => latest.current.options.timeline(clock),
         noteOn: (note, velocity) => latest.current.options.noteOn(note, chordShare(velocity)),
         noteOff: (note) => latest.current.options.noteOff(note),
-        onStep: (next) => {
+        onStep: (next, followed) => {
           const state = latest.current
           const previous = state.step
           state.step = next
           setStep(next)
-          // The loop came round: with Drift on, one chord moves on.
-          if (!state.drift || state.hold !== null || previous < 0 || next < 0 || next >= previous) {
+          // The loop came round: with Drift on, one chord moves on. A seek or a
+          // restart steps back too, and that is no pass of the loop.
+          if (!state.drift || state.hold !== null || !followed || previous < 0 || next < 0 || next >= previous) {
             return
           }
           state.pass += 1

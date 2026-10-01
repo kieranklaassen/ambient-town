@@ -16,13 +16,17 @@ function rig(p = parameters()) {
   const state = { clock: 100, timeline: null as number | null, ticking: 0 }
   const events: string[] = []
   const steps: number[] = []
+  const followed: boolean[] = []
   let callback: (() => void) | null = null
   const player = new ChordPlayer(p, {
     now: () => state.clock,
     timeline: () => state.timeline,
     noteOn: (note, velocity) => events.push(`on ${note} ${velocity}`),
     noteOff: (note) => events.push(`off ${note}`),
-    onStep: (step) => steps.push(step),
+    onStep: (step, played) => {
+      steps.push(step)
+      followed.push(played)
+    },
     timer: {
       set: (fn) => {
         callback = fn
@@ -46,7 +50,7 @@ function rig(p = parameters()) {
       callback?.()
     }
   }
-  return { state, events, steps, player, advance }
+  return { state, events, steps, followed, player, advance }
 }
 
 const ons = (chord: number[], velocity = 76) => chord.map((note) => `on ${note} ${velocity}`)
@@ -165,6 +169,22 @@ describe('ChordPlayer', () => {
     expect(pulse.events).toEqual([])
     pulse.advance(0.11)
     expect(pulse.events).toEqual(ons(voiceChords(changed)[0]))
+  })
+
+  it('says whether the chords played on into a step or the time jumped back to it', () => {
+    const { followed, steps, player, advance, state } = rig()
+    state.timeline = 0
+    player.start()
+    // Round the four chords and on into the first again: the loop came round.
+    advance(9)
+    expect(steps).toEqual([0, 1, 2, 3, 0])
+    expect(followed).toEqual([false, true, true, true, true])
+    // Play from the top with the chords running: the first chord again, by a jump and not a pass.
+    advance(2)
+    state.timeline = 0
+    advance(0.01)
+    expect(steps).toEqual([0, 1, 2, 3, 0, 1, 0])
+    expect(followed.slice(5)).toEqual([true, false])
   })
 
   it('does not replay what it missed after the page slept', () => {

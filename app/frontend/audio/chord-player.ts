@@ -23,8 +23,12 @@ export interface ChordPlayerOptions {
   timeline: (clock: number) => number | null
   noteOn: (note: number, velocity: number) => void
   noteOff: (note: number) => void
-  /** Which of the four chords plays; -1 when none does. */
-  onStep?: (step: number) => void
+  /**
+   * Which of the four chords plays; -1 when none does. `followed` is false
+   * when the time jumped to it, as a seek or a restart does, rather than the
+   * chords playing on into it.
+   */
+  onStep?: (step: number, followed: boolean) => void
   tickMs?: number
   timer?: ChordTimer
 }
@@ -112,7 +116,7 @@ export class ChordPlayer {
     this.timer.clear(this.handle)
     this.handle = null
     this.engine.stop(this.emit, this.last?.beat ?? 0)
-    this.report()
+    this.report(false)
   }
 
   /** Hands over what has fallen due since the last tick. The timer calls it; so may a test. */
@@ -128,7 +132,7 @@ export class ChordPlayer {
     const to = beat + NOW_BEATS
     this.engine.process(this.parameters, from, to, this.emit)
     this.last = { beat: to, clock }
-    this.report()
+    this.report(follows)
   }
 
   /**
@@ -151,10 +155,10 @@ export class ChordPlayer {
     else this.options.noteOff(note)
   }
 
-  private report(): void {
+  private report(followed: boolean): void {
     const step = this.playing ? this.engine.step : -1
     if (step === this.reported) return
     this.reported = step
-    this.options.onStep?.(step)
+    this.options.onStep?.(step, followed)
   }
 }
