@@ -130,9 +130,13 @@ can start and stop a recording; what is recorded is what the person plays.
 
 ## What was checked, and how
 
-Headless Chromium with a fake stereo microphone (440 Hz left at −6 dB, 660 Hz
-right at −12 dB), everything that reaches the speakers tapped by a worklet and
-compared with the stored takes:
+Headless Chromium with a fake stereo microphone, everything that reaches the
+speakers tapped by a worklet and compared with the stored takes. Two
+microphones: two sines (440 Hz left at −6 dB, 660 Hz right at −12 dB) for the
+checks on a flat field, and a broadband one (the harmonics of 220 Hz left and
+330 Hz right) where the low-pass and the room have to show.
+
+On a flat field (Depth 0), where a stroke plays its take as it is:
 
 | Check | Result |
 |---|---|
@@ -148,12 +152,29 @@ compared with the stored takes:
 | Stop while a layer is landing | Silent within 0.3 s; the layer is on the field, nothing plays on. |
 | Reload | Takes, strokes and levels come back and play. |
 
-One thing seen and not explained: in 2 of about 55 runs of "reload, then play
-within two seconds", the strokes were silent for that pass, with the transport
-running. It did not come back in 44 further tries, and stopping and playing
-again was not needed in any of them. A sound that finishes loading after its
-stroke's start has passed is skipped until the loop comes round, for any
-sample, so a slow read of a take is the likely cause; it is not confirmed.
+With depth (Depth 1, the default), a take that lands some rows down is not
+its raw audio any more, so the first repeat is compared with the pass after
+it, which the stroke plays alone. A take on rows 6 and 7 (3 dB down, panned
+0.35 left, low-pass at 13.5 kHz, room send at −21 dB):
+
+| Check | Result |
+|---|---|
+| First repeat against the next pass | The same to one step of a 32-bit float (−139 dB over the pass, −136 dB across the head and the handover, −127 dB in the room's tail), in 20 of 21 runs. |
+| The 21st run | One 10 ms window differed at −39 dB. Nine longer runs then compared two passes played by strokes alone, and two of them showed the same thing (about 1 ms, at −46 to −50 dB), so it is in how a placed stroke plays here, not in the stand-in. It is not explained. |
+| A take on the top rows | Level, pan and room as the raw take; it differs from it by −55 to −57 dB, which is the open low-pass every placed clip passes through. |
+| Loop, layers, stop and export, as above | The same results. |
+
+One thing these runs turned up was not about takes. In 4 of about 170 runs of
+"reload, then play", the strokes at 0 were silent for that whole pass, with
+the transport running (and, in the run that was timed, the takes decoded
+0.8 s before Play). The library's
+scheduler looked for starts from where the audio clock had got to by its first
+pass, and that clock can move on by a render quantum between Play pinning the
+transport and that pass, which steps over a stroke that starts exactly where
+Play was pressed. It is fixed in the library (live-mix #62): the first look
+after Play or a seek starts at the pin. With the clock made to move between
+two reads every time, 4 of 6 plays were silent before the fix and 0 of 8
+after it; a further 80 plain runs after it had none.
 
 Not checked, because a cloud machine has no interface and no ears: a real
 audio interface with a piano on it, the estimate against a measured round trip
