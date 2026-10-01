@@ -167,6 +167,17 @@ async function sourceAudio(host: AgentHost, recipe: MadeSound): Promise<PlanarAu
   if (recipe.source === null) return undefined
   if (recipe.source === recipe.sampleId) fail('A sound cannot be its own source.')
   const source = findSound(host, recipe.source)
+  // A made source has a source of its own, and so on down: none of them may be
+  // this sound, or loading either one would wait on the other for ever.
+  const seen = new Set<number>()
+  let above = host.made.sound(recipe.source)
+  while (above && above.source !== null && !seen.has(above.sampleId)) {
+    if (above.source === recipe.sampleId) {
+      fail(`"${source.name}" is made from "${recipe.name}", so it cannot be its source.`)
+    }
+    seen.add(above.sampleId)
+    above = host.made.sound(above.source)
+  }
   if (!host.engine()) fail(`Using "${source.name}" as a source needs it decoded. ${AUDIO_OFF}`)
   const loaded =
     (await host.loadSample(source.id, source.url)) ??

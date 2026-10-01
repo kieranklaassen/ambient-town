@@ -110,9 +110,11 @@ async function describeChannel(host: AgentHost, { channel, sound, target }: Chan
 
 /** One edit of the document, in the agent's name, as its own undo step. */
 function applyScored(arbiter: Arbiter, op: Operation, label: string): void {
-  const { outcome } = arbiter.apply(op, { author: AGENT_AUTHOR, label })
+  const { outcome, ticket } = arbiter.apply(op, { author: AGENT_AUTHOR, label })
   arbiter.endGesture()
   if (outcome !== 'applied') {
+    // A deferred write would land when the person lets go, after the caller was told it was not made.
+    if (ticket !== undefined) arbiter.cancel(ticket)
     fail('The person is holding that control right now, so the change was not made. Try again in a moment.')
   }
 }
@@ -483,7 +485,9 @@ export const deviceTools: AgentTool[] = [
         device = effectAt((await resolveChannel(host, args)).target, args.index)
       }
       if (!isEditorDevice(device)) {
-        fail(`"${device.id}" has no window of its own: its knobs are on its panel in the device strip. Only hosted plug-ins (desktop app) have one.`)
+        // The sine core goes by the app's id for it, not the module's.
+        const deviceId = args.index === undefined ? engine.instrumentId : device.id
+        fail(`"${deviceId}" has no window of its own: its knobs are on its panel in the device strip. Only hosted plug-ins (desktop app) have one.`)
       }
       if (args.open === false) await device.closeEditor()
       else await device.openEditor()

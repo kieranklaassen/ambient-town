@@ -104,12 +104,14 @@ export const mixTools: AgentTool[] = [
       if (args.solo !== undefined) ops.push({ type: 'strip.solo', owner, solo: args.solo })
       if (ops.length === 0) fail('Give level, pan, mute or solo.')
       const label = `Mix ${sound.name}`
-      const { outcome } = engine.arbiter.apply(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, {
+      const { outcome, ticket } = engine.arbiter.apply(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, {
         author: AGENT_AUTHOR,
         label,
       })
       engine.arbiter.endGesture()
       if (outcome !== 'applied') {
+        // A deferred write would land when the person lets go, after the caller was told it was not made.
+        if (ticket !== undefined) engine.arbiter.cancel(ticket)
         fail('The person is holding that control right now, so the change was not made. Try again in a moment.')
       }
       await engine.whenRendered()

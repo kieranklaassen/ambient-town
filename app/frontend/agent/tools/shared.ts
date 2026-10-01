@@ -133,6 +133,9 @@ export async function resolveChannel(
   args: { channel: EffectChannel; soundId?: number },
 ): Promise<ChannelTarget> {
   const engine = needEngine(host)
+  // An undo, a redo or the person's own edit may still be on its way into the
+  // graph, and an effect is found by its place there.
+  await engine.whenRendered()
   if (args.channel !== 'sound') {
     return { channel: args.channel, sound: null, target: engine.effectHost(args.channel)! }
   }

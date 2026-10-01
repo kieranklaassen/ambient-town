@@ -1,0 +1,363 @@
+// The mix tools: the mixer row of each painted sound, and the fixed controls
+// of the device strip. A sound's row is part of the arrangement, so it is
+// read from, and written to, the document the real engine follows.
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { LOCAL_AUTHOR } from '@kieranklaassen/live-mix'
+
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { LIVE_CONTROLS } from '@/audio/live-controls'
+import type { LiveEngine } from '@/audio/live-engine'
+
+import type { AgentHost } from '../host'
+import { runTool } from '../run'
+import { createTestHost } from '../testing'
+import { createAudioTestHost, standIn } from '../testing-engine'
+import { AUDIO_OFF } from './shared'
+
+// A tool's result is plain JSON; a test reads into it where it asserts.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Result = Record<string, any>
+
+/** Calls a tool that should work, and hands back its result. */
+async function ok(host: AgentHost, name: string, args: unknown = {}): Promise<Result> {
+  const outcome = await runTool(host, name, args, 'script')
+  if (!outcome.ok) throw new Error(`${name} was refused: ${outcome.error}`)
+  return outcome.result as Result
+}
+
+/** Calls a tool that should be refused, and hands back what it said. */
+async function refused(host: AgentHost, name: string, args: unknown = {}): Promise<string> {
+  const outcome = await runTool(host, name, args, 'script')
+  if (outcome.ok) throw new Error(`${name} was not refused: ${JSON.stringify(outcome.result)}`)
+  return outcome.error
+}
+
+const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
+const SEA = { id: 8, name: 'Sea', url: '/sea.wav' }
+const HELD = 'The person is holding that control right now, so the change was not made. Try again in a moment.'
+
+const engines: LiveEngine[] = []
+
+async function audioHost() {
+  const made = await createAudioTestHost({ library: [RAIN, SEA] })
+  engines.push(made.engine)
+  standIn(made.engine, made.context, 'tape-echo')
+  return made
+}
+
+afterEach(async () => {
+  for (const engine of engines.splice(0)) await engine.close()
+})
+
+/** A mixer row as a sound has it before anyone touches it. */
+const untouched = (sound: { id: number; name: string }, strokes: number) => ({
+  soundId: sound.id,
+  name: sound.name,
+  strokes,
+  level: 1,
+  pan: 0,
+  mute: false,
+  solo: false,
+  effects: [],
+})
+
+const CONTROL_ROWS = [
+  { controlId: 'reverb.mix', name: 'Reverb Mix', value: 0.35, min: 0, max: 1, default: 0.35 },
+  { controlId: 'reverb.decay', name: 'Reverb Decay', value: 0.7, min: 0, max: 0.99, default: 0.7 },
+  { controlId: 'reverb.damping', name: 'Reverb Damping', value: 0.3, min: 0, max: 0.99, default: 0.3 },
+  { controlId: 'reverb.predelayMs', name: 'Reverb Predelay', value: 20, min: 0, max: 250, default: 20 },
+  { controlId: 'master.gain', name: 'Master Gain', value: 0.8, min: 0, max: 1.5, default: 0.8 },
+  { controlId: 'synth.level', name: 'Synth Level', value: 1, min: 0, max: 1.5, default: 1 },
+  { controlId: 'synth.pan', name: 'Synth Pan', value: 0, min: -1, max: 1, default: 0 },
+  { controlId: 'clips.level', name: 'Clips Level', value: 1, min: 0, max: 1.5, default: 1 },
+  { controlId: 'clips.pan', name: 'Clips Pan', value: 0, min: -1, max: 1, default: 0 },
+  { controlId: 'input.level', name: 'Live input Level', value: 1, min: 0, max: 1.5, default: 1 },
+  { controlId: 'input.pan', name: 'Live input Pan', value: 0, min: -1, max: 1, default: 0 },
+  { controlId: 'input.monitor', name: 'Live input Monitor', value: 1, min: 0, max: 1, default: 1 },
+]
+
+const CONTROL_IDS = CONTROL_ROWS.map((row) => `"${row.controlId}"`).join(', ')
+
+async function controlValues(host: AgentHost): Promise<Record<string, number>> {
+  const { controls } = await ok(host, 'get_mix')
+  return Object.fromEntries(controls.map((control: Result) => [control.controlId, control.value]))
+}
+
+describe('get_mix', () => {
+  it('needs the audio engine', async () => {
+    expect(await refused(createTestHost(), 'get_mix')).toBe(AUDIO_OFF)
+  })
+
+  it('reads an empty mixer: no sound rows, every fixed control on its default, a silent meter', async () => {
+    const { host } = await audioHost()
+    expect(await ok(host, 'get_mix')).toEqual({ sounds: [], controls: CONTROL_ROWS, outputPeak: 0 })
+    // The list is the one the strip has.
+    expect(CONTROL_ROWS.map((row) => row.controlId)).toEqual(LIVE_CONTROLS.map((spec) => spec.id))
+  })
+
+  it('has a row for every painted sound, in the order they were first painted', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_strokes', {
+      strokes: [
+        { soundId: SEA.id, startSec: 0 },
+        { soundId: RAIN.id, startSec: 2 },
+        { soundId: SEA.id, startSec: 4 },
+      ],
+    })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([untouched(SEA, 2), untouched(RAIN, 1)])
+
+    await ok(host, 'add_effect', { channel: 'sound', soundId: RAIN.id, deviceId: 'tape-echo' })
+    await ok(host, 'set_sound_mix', { soundId: SEA.id, level: 0.5, mute: true })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([
+      { ...untouched(SEA, 2), level: 0.5, mute: true },
+      { ...untouched(RAIN, 1), effects: ['tape-echo'] },
+    ])
+  })
+
+  it('reads the output meter as it stands, to three places', async () => {
+    const { host, context } = await audioHost()
+    for (const analyser of context.analysers) analyser.level = 0.31416
+    expect((await ok(host, 'get_mix')).outputPeak).toBe(0.314)
+  })
+})
+
+describe('set_sound_mix', () => {
+  it('needs the audio engine', async () => {
+    const host = createTestHost({ library: [RAIN] })
+    expect(await refused(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5 })).toBe(AUDIO_OFF)
+  })
+
+  it('sets level, pan, mute and solo of one sound and returns its row', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'add_strokes', {
+      strokes: [
+        { soundId: RAIN.id, startSec: 0 },
+        { soundId: SEA.id, startSec: 2 },
+      ],
+    })
+    const row = await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5, pan: -0.25, mute: true, solo: true })
+    expect(row).toEqual({
+      soundId: RAIN.id,
+      name: 'Rain',
+      strokes: 1,
+      level: 0.5,
+      pan: -0.25,
+      mute: true,
+      solo: true,
+      effects: [],
+    })
+    // The other sound is as it was, and the graph follows the row.
+    expect((await ok(host, 'get_mix')).sounds).toEqual([row, untouched(SEA, 1)])
+    const strip = engine.brushTrack(RAIN.id)!.track.strip
+    expect([strip.level, strip.pan, strip.mute, strip.solo]).toEqual([0.5, -0.25, true, true])
+    const other = engine.brushTrack(SEA.id)!.track.strip
+    expect([other.level, other.pan, other.mute, other.solo]).toEqual([1, 0, false, false])
+  })
+
+  it('changes only what it is given', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 0 }] })
+    const row = untouched(RAIN, 1)
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1.5 })).toEqual({ ...row, level: 1.5 })
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, pan: 0.75 })).toEqual({ ...row, level: 1.5, pan: 0.75 })
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, mute: true })).toEqual({
+      ...row,
+      level: 1.5,
+      pan: 0.75,
+      mute: true,
+    })
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, solo: true })).toEqual({
+      ...row,
+      level: 1.5,
+      pan: 0.75,
+      mute: true,
+      solo: true,
+    })
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, mute: false, solo: false })).toEqual({
+      ...row,
+      level: 1.5,
+      pan: 0.75,
+    })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...row, level: 1.5, pan: 0.75 }])
+  })
+
+  it('takes the ends of each range, and reads a value back to four places', async () => {
+    const { host } = await audioHost()
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0, pan: -1 })).toMatchObject({ level: 0, pan: -1 })
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 2, pan: 1 })).toMatchObject({ level: 2, pan: 1 })
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.123456, pan: -0.33333 })).toMatchObject({
+      level: 0.1235,
+      pan: -0.3333,
+    })
+  })
+
+  it('gives a sound that has no strokes yet a row', async () => {
+    const { host } = await audioHost()
+    const [factory] = FACTORY_SAMPLES
+    expect(await ok(host, 'set_sound_mix', { soundId: factory.id, level: 0.5 })).toEqual({
+      ...untouched(factory, 0),
+      level: 0.5,
+    })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(factory, 0), level: 0.5 }])
+    // A stroke painted afterwards is on the row that was set.
+    await ok(host, 'add_strokes', { strokes: [{ soundId: factory.id, startSec: 0 }] })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(factory, 1), level: 0.5 }])
+  })
+
+  it('is one undo step, however many of the four it set', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 0 }] })
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5, pan: 0.5 })
+    const first = { ...untouched(RAIN, 1), level: 0.5, pan: 0.5 }
+    const second = await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.25, pan: -0.5, mute: true, solo: true })
+
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1, canUndo: true, canRedo: true })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([first])
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).sounds).toEqual([untouched(RAIN, 1)])
+    await ok(host, 'redo', { steps: 2 })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([second])
+    // The stroke was painted before any of it and is still there.
+    expect((await ok(host, 'get_state')).timeline.strokes).toBe(1)
+  })
+
+  it('refuses a call that sets nothing, and a sound there is not', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'set_sound_mix', { soundId: RAIN.id })).toBe('Give level, pan, mute or solo.')
+    expect(await refused(host, 'set_sound_mix', { soundId: 99, level: 0.5 })).toBe(
+      'There is no sound 99. Call list_sounds for the ids there are.',
+    )
+    expect(await refused(host, 'set_sound_mix', { level: 0.5 })).toBe(
+      'Those arguments do not fit set_sound_mix: soundId is required.',
+    )
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+  })
+
+  it.each([
+    [{ level: 3 }, 'level expected ≤ 2, got 3'],
+    [{ level: -0.1 }, 'level expected ≥ 0, got -0.1'],
+    [{ pan: -2 }, 'pan expected ≥ -1, got -2'],
+    [{ pan: 1.5 }, 'pan expected ≤ 1, got 1.5'],
+    [{ level: Number.NaN }, 'level expected a finite number'],
+    [{ level: '0.5' }, 'level expected number, got string'],
+    [{ mute: 'yes' }, 'mute expected boolean, got string'],
+    [{ solo: 1 }, 'solo expected boolean, got integer'],
+    [{ volume: 0.5 }, 'volume is not a known property'],
+  ])('refuses %j and leaves the row as it was', async (args, problem) => {
+    const { host } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5, pan: 0.5 })
+    expect(await refused(host, 'set_sound_mix', { soundId: RAIN.id, mute: true, ...args })).toBe(
+      `Those arguments do not fit set_sound_mix: ${problem}.`,
+    )
+    expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(RAIN, 0), level: 0.5, pan: 0.5 }])
+  })
+
+  it('is refused while the person holds the fader, and is not made when they let go', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5 })
+    const fader = { kind: 'strip', owner: 'brush-7', param: 'level' } as const
+    engine.arbiter.touch(fader, LOCAL_AUTHOR)
+
+    expect(await refused(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toBe(HELD)
+    // All of a call is refused when any of it is held.
+    expect(await refused(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.2, mute: true })).toBe(HELD)
+    // What is not held still changes.
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, pan: 0.5 })).toMatchObject({ level: 0.5, pan: 0.5, mute: false })
+
+    expect(engine.arbiter.pending()).toEqual([])
+    engine.arbiter.clearHold(fader)
+    engine.arbiter.tick()
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(RAIN, 0), level: 0.5, pan: 0.5 }])
+    expect(await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.1 })).toMatchObject({ level: 0.1 })
+  })
+})
+
+describe('set_control', () => {
+  it('needs the audio engine, and sets nothing without it', async () => {
+    const host = createTestHost()
+    expect(await refused(host, 'set_control', { controlId: 'master.gain', value: 0.5 })).toBe(AUDIO_OFF)
+    expect(host.page.controls['master.gain']).toBe(0.8)
+  })
+
+  it.each(CONTROL_ROWS)('sets $controlId and returns the control as get_mix lists it', async (row) => {
+    const { host } = await audioHost()
+    const before = await controlValues(host)
+    const value = row.min + (row.max - row.min) * 0.25
+
+    expect(await ok(host, 'set_control', { controlId: row.controlId, value })).toEqual({ ...row, value })
+    expect(await controlValues(host)).toEqual({ ...before, [row.controlId]: value })
+    // Both ends of the range are values.
+    expect(await ok(host, 'set_control', { controlId: row.controlId, value: row.max })).toEqual({ ...row, value: row.max })
+    expect(await ok(host, 'set_control', { controlId: row.controlId, value: row.min })).toEqual({ ...row, value: row.min })
+    expect(await controlValues(host)).toEqual({ ...before, [row.controlId]: row.min })
+  })
+
+  it.each(CONTROL_ROWS)('refuses a value outside the range of $controlId', async (row) => {
+    const { host } = await audioHost()
+    const above = row.max + 0.5
+    const below = row.min - 0.5
+    expect(await refused(host, 'set_control', { controlId: row.controlId, value: above })).toBe(
+      `${row.controlId} goes from ${row.min} to ${row.max}; ${above} is outside it.`,
+    )
+    expect(await refused(host, 'set_control', { controlId: row.controlId, value: below })).toBe(
+      `${row.controlId} goes from ${row.min} to ${row.max}; ${below} is outside it.`,
+    )
+    expect((await controlValues(host))[row.controlId]).toBe(row.default)
+  })
+
+  it('refuses just past the end of a range that is not a round number', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'set_control', { controlId: 'reverb.decay', value: 1 })).toBe(
+      'reverb.decay goes from 0 to 0.99; 1 is outside it.',
+    )
+    expect(await ok(host, 'set_control', { controlId: 'reverb.decay', value: 0.99 })).toMatchObject({ value: 0.99 })
+  })
+
+  it('refuses a control there is not, and a value that is not a number', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'set_control', { controlId: 'reverb.size', value: 0.5 })).toBe(
+      `Those arguments do not fit set_control: controlId expected one of ${CONTROL_IDS}, got "reverb.size".`,
+    )
+    expect(await refused(host, 'set_control', { controlId: 'master.gain' })).toBe(
+      'Those arguments do not fit set_control: value is required.',
+    )
+    expect(await refused(host, 'set_control', { value: 0.5 })).toBe(
+      'Those arguments do not fit set_control: controlId is required.',
+    )
+    expect(await refused(host, 'set_control', { controlId: 'master.gain', value: '0.5' })).toBe(
+      'Those arguments do not fit set_control: value expected number, got string.',
+    )
+    expect(await refused(host, 'set_control', { controlId: 'master.gain', value: Number.NaN })).toBe(
+      'Those arguments do not fit set_control: value expected a finite number.',
+    )
+    expect(await refused(host, 'set_control', { controlId: 'master.gain', value: Infinity })).toBe(
+      'Those arguments do not fit set_control: value expected a finite number.',
+    )
+    expect(await controlValues(host)).toEqual(Object.fromEntries(CONTROL_ROWS.map((row) => [row.controlId, row.default])))
+  })
+
+  it('switches the live input\'s monitor, which get_state reads as on or off', async () => {
+    const { host } = await audioHost()
+    expect((await ok(host, 'get_state')).liveInput.monitor).toBe(true)
+    await ok(host, 'set_control', { controlId: 'input.monitor', value: 0 })
+    expect((await ok(host, 'get_state')).liveInput.monitor).toBe(false)
+    await ok(host, 'set_control', { controlId: 'input.monitor', value: 1 })
+    expect((await ok(host, 'get_state')).liveInput.monitor).toBe(true)
+  })
+
+  it('is not on the undo history, and leaves the sounds\' rows alone', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5 })
+    await ok(host, 'undo')
+    await ok(host, 'set_control', { controlId: 'clips.level', value: 0.25 })
+    await ok(host, 'set_control', { controlId: 'master.gain', value: 1.2 })
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+    // Redo is still there: a control is not an edit of the arrangement.
+    await ok(host, 'redo')
+    expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(RAIN, 0), level: 0.5 }])
+    expect(await controlValues(host)).toMatchObject({ 'clips.level': 0.25, 'master.gain': 1.2 })
+  })
+})

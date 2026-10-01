@@ -1,0 +1,903 @@
+// The device tools: the instrument and its knobs, and the chain of effects on
+// each channel. The engine is the real one over stand-in devices (see
+// testing-engine.ts), so an edit goes the way it does in the page: through the
+// arrangement's document on a sound and the master, on the graph elsewhere.
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { LOCAL_AUTHOR } from '@kieranklaassen/live-mix'
+
+import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
+
+import type { AgentHost } from '../host'
+import { runTool } from '../run'
+import { createTestHost } from '../testing'
+import { createAudioTestHost, registerStandIn, standIn, type StandIn } from '../testing-engine'
+import { AUDIO_OFF } from './shared'
+
+// A tool's result is plain JSON; a test reads into it where it asserts.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Result = Record<string, any>
+
+/** Calls a tool that should work, and hands back its result. */
+async function ok(host: AgentHost, name: string, args: unknown = {}): Promise<Result> {
+  const outcome = await runTool(host, name, args, 'script')
+  if (!outcome.ok) throw new Error(`${name} was refused: ${outcome.error}`)
+  return outcome.result as Result
+}
+
+/** Calls a tool that should be refused, and hands back what it said. */
+async function refused(host: AgentHost, name: string, args: unknown = {}): Promise<string> {
+  const outcome = await runTool(host, name, args, 'script')
+  if (outcome.ok) throw new Error(`${name} was not refused: ${JSON.stringify(outcome.result)}`)
+  return outcome.error
+}
+
+const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
+const SEA = { id: 8, name: 'Sea', url: '/sea.wav' }
+
+const STAND_INS = ['tape-echo', 'dattorro', 'stereo-widener', 'chorus', 'string-machine'] as const
+type StandInId = (typeof STAND_INS)[number]
+
+const engines: LiveEngine[] = []
+
+/** A host whose audio runs, with stand-ins for the devices these tests put on a channel. */
+async function audioHost() {
+  const made = await createAudioTestHost({ library: [RAIN, SEA] })
+  engines.push(made.engine)
+  const instances = {} as Record<StandInId, StandIn[]>
+  for (const deviceId of STAND_INS) instances[deviceId] = standIn(made.engine, made.context, deviceId)
+  return { ...made, instances }
+}
+
+afterEach(async () => {
+  for (const engine of engines.splice(0)) await engine.close()
+})
+
+const TAPE_ECHO_DEFAULTS = {
+  time: 380,
+  feedback: 0.45,
+  heads: 0,
+  wow: 0.25,
+  flutter: 0.15,
+  drive: 0.3,
+  lowCut: 120,
+  highCut: 4500,
+  spread: 0.3,
+  mix: 0.35,
+}
+
+const TAPE_ECHO_PRESETS = '"Space echo", "Discreet", "Three heads", "Worn tape", "Dub wash", "Runaway"'
+const HELD = 'The person is holding that control right now, so the change was not made. Try again in a moment.'
+const NO_PLUGIN_HOST =
+  "There is no plug-in host here: VST3 and Audio Unit plug-ins need the desktop app. In a browser tab the app's own instruments and effects are what there is (list_devices)."
+
+interface Place {
+  title: string
+  at: { channel: EffectChannel; soundId?: number }
+}
+
+const MASTER: Place = { title: 'the master', at: { channel: 'master' } }
+const SOUND: Place = { title: 'a sound', at: { channel: 'sound', soundId: RAIN.id } }
+const INSTRUMENT: Place = { title: 'the instrument', at: { channel: 'instrument' } }
+const INPUT: Place = { title: 'the live input', at: { channel: 'input' } }
+
+const deviceIds = (channel: Result): string[] => channel.effects.map((effect: Result) => effect.deviceId)
+
+async function chainOf(host: AgentHost, at: Place['at']): Promise<string[]> {
+  return deviceIds(await ok(host, 'get_channel', at))
+}
+
+/** Puts these effects on the channel, in order, on their defaults. */
+async function fill(host: AgentHost, at: Place['at'], ...ids: string[]): Promise<void> {
+  for (const deviceId of ids) await ok(host, 'add_effect', { ...at, deviceId })
+}
+
+describe('get_channel', () => {
+  it('reads each channel as the app starts it: no effects, and the sine under the keys', async () => {
+    const { host } = await audioHost()
+    expect(await ok(host, 'get_channel', { channel: 'master' })).toEqual({
+      channel: 'master',
+      effects: [],
+      undoable: true,
+    })
+    expect(await ok(host, 'get_channel', { channel: 'instrument' })).toEqual({
+      channel: 'instrument',
+      instrument: { deviceId: 'sine', params: { gain: 1 } },
+      effects: [],
+      undoable: false,
+    })
+    expect(await ok(host, 'get_channel', { channel: 'input' })).toEqual({
+      channel: 'input',
+      effects: [],
+      undoable: false,
+    })
+    expect(await ok(host, 'get_channel', { channel: 'sound', soundId: RAIN.id })).toEqual({
+      channel: 'sound',
+      sound: { soundId: RAIN.id, name: 'Rain' },
+      effects: [],
+      undoable: true,
+    })
+  })
+
+  it('reads the chain in signal order: each effect with its place, name, bypass and every value', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo' })
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'stereo-widener', params: { width: 0.9 }, bypass: true })
+    expect(await ok(host, 'get_channel', { channel: 'master' })).toEqual({
+      channel: 'master',
+      effects: [
+        { index: 0, deviceId: 'tape-echo', name: 'Tape Echo', bypass: false, params: TAPE_ECHO_DEFAULTS },
+        { index: 1, deviceId: 'stereo-widener', name: 'Stereo Widener', bypass: true, params: { width: 0.9 } },
+      ],
+      undoable: true,
+    })
+    // The other channels have none of it.
+    expect(await chainOf(host, { channel: 'instrument' })).toEqual([])
+    expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual([])
+  })
+
+  it('keeps the chains of two sounds apart', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_effect', { channel: 'sound', soundId: RAIN.id, deviceId: 'tape-echo' })
+    await ok(host, 'add_effect', { channel: 'sound', soundId: SEA.id, deviceId: 'dattorro' })
+    expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual(['tape-echo'])
+    expect(await chainOf(host, { channel: 'sound', soundId: SEA.id })).toEqual(['dattorro'])
+    expect((await ok(host, 'get_channel', { channel: 'sound', soundId: SEA.id })).sound).toEqual({
+      soundId: SEA.id,
+      name: 'Sea',
+    })
+  })
+
+  it('refuses a sound channel with no sound, a sound there is not, and a channel there is not', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'get_channel', { channel: 'sound' })).toBe(
+      'The "sound" channel needs a soundId: which sound\'s strokes?',
+    )
+    expect(await refused(host, 'get_channel', { channel: 'sound', soundId: 99 })).toBe(
+      'There is no sound 99. Call list_sounds for the ids there are.',
+    )
+    expect(await refused(host, 'get_channel', { channel: 'reverb' })).toBe(
+      'Those arguments do not fit get_channel: channel expected one of "instrument", "sound", "input", "master", got "reverb".',
+    )
+    expect(await refused(host, 'get_channel')).toBe('Those arguments do not fit get_channel: channel is required.')
+  })
+})
+
+describe('before audio has started', () => {
+  it.each([
+    ['get_channel', { channel: 'master' }],
+    ['set_instrument', { deviceId: 'string-machine' }],
+    ['set_instrument_params', { params: { gain: 0.5 } }],
+    ['add_effect', { channel: 'master', deviceId: 'tape-echo' }],
+    ['update_effect', { channel: 'master', index: 0, bypass: true }],
+    ['move_effect', { channel: 'master', index: 0, toIndex: 1 }],
+    ['remove_effect', { channel: 'master', index: 0 }],
+    ['open_device_window', { channel: 'instrument' }],
+  ])('%s says the engine is not there yet', async (name, args) => {
+    expect(await refused(createTestHost(), name, args)).toBe(AUDIO_OFF)
+  })
+})
+
+describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at }) => {
+  const undoable = at.channel === 'master' || at.channel === 'sound'
+
+  it('add_effect puts an effect last, on its defaults, and returns the chain', async () => {
+    const { host, engine } = await audioHost()
+    const first = await ok(host, 'add_effect', { ...at, deviceId: 'stereo-widener' })
+    expect(first.channel).toBe(at.channel)
+    expect(first.undoable).toBe(undoable)
+    expect(first.effects).toEqual([
+      { index: 0, deviceId: 'stereo-widener', name: 'Stereo Widener', bypass: false, params: { width: 0.5 } },
+    ])
+    const second = await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo' })
+    expect(second.effects).toEqual([
+      first.effects[0],
+      { index: 1, deviceId: 'tape-echo', name: 'Tape Echo', bypass: false, params: TAPE_ECHO_DEFAULTS },
+    ])
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(second.effects)
+    expect(engine.effectIds(at.channel, at.soundId ?? null)).toEqual(['stereo-widener', 'tape-echo'])
+  })
+
+  it('add_effect loads a preset with the given values on top, switched off when asked', async () => {
+    const { host, engine } = await audioHost()
+    const threeHeads = (await ok(host, 'get_device', { deviceId: 'tape-echo' })).presets['Three heads']
+    const added = await ok(host, 'add_effect', {
+      ...at,
+      deviceId: 'tape-echo',
+      preset: 'Three heads',
+      params: { mix: 0.2 },
+      bypass: true,
+    })
+    expect(added.effects).toHaveLength(1)
+    expect(added.effects[0].bypass).toBe(true)
+    expect(added.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, ...threeHeads, mix: 0.2 })
+    expect(added.effects[0].params).toMatchObject({ time: 540, feedback: 0.5, heads: 2 })
+    // The device in the graph is the one that was described.
+    const target = engine.effectHost(at.channel, at.soundId ?? null)!
+    const device = target.host.inserts[target.pinned]
+    expect(device.bypass).toBe(true)
+    expect(device.getParam('time')).toBe(540)
+    expect(device.getParam('mix')).toBe(0.2)
+
+    // Params alone go on the defaults; bypass false is the same as leaving it out.
+    const plain = await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { feedback: 0.9 }, bypass: false })
+    expect(plain.effects[1]).toMatchObject({ bypass: false, params: { ...TAPE_ECHO_DEFAULTS, feedback: 0.9 } })
+  })
+
+  it('add_effect puts an effect where index says, and last when index is past the end', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'tape-echo', 'dattorro')
+    expect(deviceIds(await ok(host, 'add_effect', { ...at, deviceId: 'stereo-widener', index: 0 }))).toEqual([
+      'stereo-widener',
+      'tape-echo',
+      'dattorro',
+    ])
+    const inside = await ok(host, 'add_effect', { ...at, deviceId: 'chorus', index: 2, params: { mix: 0.25 } })
+    expect(deviceIds(inside)).toEqual(['stereo-widener', 'tape-echo', 'chorus', 'dattorro'])
+    expect(inside.effects.map((effect: Result) => effect.index)).toEqual([0, 1, 2, 3])
+    expect(inside.effects[2].params.mix).toBe(0.25)
+    // A second one of a device that is already there is its own effect.
+    const again = await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', index: 99, params: { mix: 1 } })
+    expect(deviceIds(again)).toEqual(['stereo-widener', 'tape-echo', 'chorus', 'dattorro', 'tape-echo'])
+    expect(again.effects[1].params.mix).toBe(0.35)
+    expect(again.effects[4].params.mix).toBe(1)
+    expect(await chainOf(host, at)).toEqual(deviceIds(again))
+  })
+
+  it('add_effect refuses what would not load, and the chain stays as it was', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'stereo-widener')
+    expect(await refused(host, 'add_effect', { ...at, deviceId: 'theremin' })).toBe(
+      'deviceId there is no device "theremin". See get_device.',
+    )
+    expect(await refused(host, 'add_effect', { ...at, deviceId: 'string-machine' })).toBe(
+      'deviceId "string-machine" is an instrument, not an effect. See get_device.',
+    )
+    expect(await refused(host, 'add_effect', { ...at, deviceId: 'sine' })).toBe(
+      'deviceId "sine" is an instrument, not an effect. See get_device.',
+    )
+    expect(
+      await refused(host, 'add_effect', {
+        ...at,
+        deviceId: 'tape-echo',
+        preset: 'Four heads',
+        params: { mix: 2, shine: 1 },
+      }),
+    ).toBe(
+      `preset "tape-echo" has no preset "Four heads"; it has ${TAPE_ECHO_PRESETS}; ` +
+        'params.mix 2 is outside 0..1; ' +
+        'params.shine "tape-echo" has no parameter "shine"; it has time, feedback, heads, wow, flutter, drive, lowCut, highCut, spread, mix. ' +
+        'See get_device.',
+    )
+    expect(await refused(host, 'add_effect', at)).toBe('Those arguments do not fit add_effect: deviceId is required.')
+    expect(await refused(host, 'add_effect', { ...at, deviceId: 'tape-echo', index: -1 })).toBe(
+      'Those arguments do not fit add_effect: index expected ≥ 0, got -1.',
+    )
+    expect(await refused(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { mix: '0.5' } })).toBe(
+      'Those arguments do not fit add_effect: params.mix expected number, got string.',
+    )
+    expect(await chainOf(host, at)).toEqual(['stereo-widener'])
+  })
+
+  it('update_effect changes the values it is given and leaves the rest', async () => {
+    const { host, engine } = await audioHost()
+    await fill(host, at, 'tape-echo', 'stereo-widener')
+    const turned = await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9, time: 1000 } })
+    expect(turned.channel).toBe(at.channel)
+    expect(turned.effects).toEqual([
+      {
+        index: 0,
+        deviceId: 'tape-echo',
+        name: 'Tape Echo',
+        bypass: false,
+        params: { ...TAPE_ECHO_DEFAULTS, mix: 0.9, time: 1000 },
+      },
+      { index: 1, deviceId: 'stereo-widener', name: 'Stereo Widener', bypass: false, params: { width: 0.5 } },
+    ])
+    const target = engine.effectHost(at.channel, at.soundId ?? null)!
+    expect(target.host.inserts[target.pinned].getParam('time')).toBe(1000)
+
+    const second = await ok(host, 'update_effect', { ...at, index: 1, params: { width: 1 } })
+    expect(second.effects[1].params).toEqual({ width: 1 })
+    expect(second.effects[0].params).toEqual(turned.effects[0].params)
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(second.effects)
+  })
+
+  it('update_effect applies a preset of the effect in full, with the given values on top', async () => {
+    const { host } = await audioHost()
+    const presets = (await ok(host, 'get_device', { deviceId: 'tape-echo' })).presets
+    await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { wow: 0.9, mix: 0.9 } })
+
+    const preset = await ok(host, 'update_effect', { ...at, index: 0, preset: 'Three heads' })
+    expect(preset.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, ...presets['Three heads'] })
+    const both = await ok(host, 'update_effect', { ...at, index: 0, preset: 'Discreet', params: { feedback: 0.6 } })
+    expect(both.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, ...presets.Discreet, feedback: 0.6 })
+    expect(both.effects[0].bypass).toBe(false)
+  })
+
+  it('update_effect switches an effect off and back on without touching its values', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { mix: 0.6 } })
+    await fill(host, at, 'stereo-widener')
+    const params = { ...TAPE_ECHO_DEFAULTS, mix: 0.6 }
+    const target = () => engine.effectHost(at.channel, at.soundId ?? null)!
+    const inGraph = () => target().host.inserts.slice(target().pinned).map((device) => device.bypass)
+
+    const off = await ok(host, 'update_effect', { ...at, index: 0, bypass: true })
+    expect(off.effects.map((effect: Result) => effect.bypass)).toEqual([true, false])
+    expect(off.effects[0].params).toEqual(params)
+    expect(inGraph()).toEqual([true, false])
+    // Its knobs still turn while it is off.
+    const turned = await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.1 } })
+    expect(turned.effects[0]).toMatchObject({ bypass: true, params: { ...params, mix: 0.1 } })
+
+    const on = await ok(host, 'update_effect', { ...at, index: 0, bypass: false, params: { mix: 0.7 } })
+    expect(on.effects[0]).toMatchObject({ bypass: false, params: { ...params, mix: 0.7 } })
+    expect(inGraph()).toEqual([false, false])
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(on.effects)
+  })
+
+  it('update_effect refuses a change that names nothing or does not fit the effect', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { mix: 0.6 } })
+    const before = (await ok(host, 'get_channel', at)).effects
+
+    expect(await refused(host, 'update_effect', { ...at, index: 0 })).toBe('Give params, a preset or bypass.')
+    expect(await refused(host, 'update_effect', { ...at, index: 0, params: {} })).toBe(
+      'Give params, a preset or bypass.',
+    )
+    expect(await refused(host, 'update_effect', { ...at, index: 0, preset: 'Four heads' })).toBe(
+      `preset "tape-echo" has no preset "Four heads"; it has ${TAPE_ECHO_PRESETS}. See get_device.`,
+    )
+    expect(await refused(host, 'update_effect', { ...at, index: 0, params: { mix: 2, time: 500 } })).toBe(
+      'params.mix 2 is outside 0..1. See get_device.',
+    )
+    expect(await refused(host, 'update_effect', { ...at, index: 0, params: { width: 1 }, bypass: true })).toBe(
+      'params.width "tape-echo" has no parameter "width"; it has time, feedback, heads, wow, flutter, drive, lowCut, highCut, spread, mix. See get_device.',
+    )
+    expect(await refused(host, 'update_effect', { ...at, bypass: true })).toBe(
+      'Those arguments do not fit update_effect: index is required.',
+    )
+    // Nothing of a refused change was made, the valid half of it included.
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(before)
+  })
+
+  it('move_effect moves an effect to another place and the others close up', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { mix: 0.6 }, bypass: true })
+    await fill(host, at, 'dattorro', 'stereo-widener')
+
+    const toEnd = await ok(host, 'move_effect', { ...at, index: 0, toIndex: 2 })
+    expect(toEnd.channel).toBe(at.channel)
+    expect(deviceIds(toEnd)).toEqual(['dattorro', 'stereo-widener', 'tape-echo'])
+    expect(toEnd.effects.map((effect: Result) => effect.index)).toEqual([0, 1, 2])
+    // It is the same effect in its new place: switched off, knobs as they were.
+    expect(toEnd.effects[2]).toMatchObject({ bypass: true, params: { ...TAPE_ECHO_DEFAULTS, mix: 0.6 } })
+    expect(engine.effectIds(at.channel, at.soundId ?? null)).toEqual(['dattorro', 'stereo-widener', 'tape-echo'])
+
+    expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 2, toIndex: 0 }))).toEqual([
+      'tape-echo',
+      'dattorro',
+      'stereo-widener',
+    ])
+    expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 }))).toEqual([
+      'dattorro',
+      'tape-echo',
+      'stereo-widener',
+    ])
+    expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 2, toIndex: 1 }))).toEqual([
+      'dattorro',
+      'stereo-widener',
+      'tape-echo',
+    ])
+    // Past the end is the end; where it already is changes nothing.
+    expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 0, toIndex: 9 }))).toEqual([
+      'stereo-widener',
+      'tape-echo',
+      'dattorro',
+    ])
+    expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 1, toIndex: 1 }))).toEqual([
+      'stereo-widener',
+      'tape-echo',
+      'dattorro',
+    ])
+    expect(deviceIds(await ok(host, 'move_effect', { ...at, index: 2, toIndex: 7 }))).toEqual([
+      'stereo-widener',
+      'tape-echo',
+      'dattorro',
+    ])
+    const settled = await ok(host, 'get_channel', at)
+    expect(deviceIds(settled)).toEqual(['stereo-widener', 'tape-echo', 'dattorro'])
+    expect(settled.effects[1]).toMatchObject({ bypass: true, params: { mix: 0.6 } })
+  })
+
+  it('remove_effect takes one effect off and says which', async () => {
+    const { host, engine } = await audioHost()
+    await fill(host, at, 'tape-echo', 'dattorro')
+    await ok(host, 'add_effect', { ...at, deviceId: 'stereo-widener', params: { width: 0.9 } })
+
+    const removed = await ok(host, 'remove_effect', { ...at, index: 1 })
+    expect(removed.removed).toBe('dattorro')
+    expect(removed.channel).toBe(at.channel)
+    expect(deviceIds(removed)).toEqual(['tape-echo', 'stereo-widener'])
+    expect(removed.effects[1]).toMatchObject({ index: 1, params: { width: 0.9 } })
+    expect(engine.effectIds(at.channel, at.soundId ?? null)).toEqual(['tape-echo', 'stereo-widener'])
+
+    expect(await ok(host, 'remove_effect', { ...at, index: 0 })).toMatchObject({ removed: 'tape-echo' })
+    const last = await ok(host, 'remove_effect', { ...at, index: 0 })
+    expect(last).toMatchObject({ removed: 'stereo-widener', effects: [] })
+    expect(await chainOf(host, at)).toEqual([])
+  })
+
+  it('refuses a place the chain does not have', async () => {
+    const { host } = await audioHost()
+    const edits: [string, object][] = [
+      ['update_effect', { bypass: true }],
+      ['move_effect', { toIndex: 0 }],
+      ['remove_effect', {}],
+    ]
+    for (const [name, rest] of edits) {
+      expect(await refused(host, name, { ...at, ...rest, index: 0 }), name).toBe('That channel has no effects.')
+    }
+    await fill(host, at, 'tape-echo', 'dattorro', 'stereo-widener')
+    for (const [name, rest] of edits) {
+      expect(await refused(host, name, { ...at, ...rest, index: 3 }), name).toBe(
+        'There is no effect 3: the chain has 3 (0 to 2).',
+      )
+      expect(await refused(host, name, { ...at, ...rest, index: -1 }), name).toBe(
+        `Those arguments do not fit ${name}: index expected ≥ 0, got -1.`,
+      )
+      expect(await refused(host, name, { ...at, ...rest, index: 0.5 }), name).toMatch(
+        new RegExp(`^Those arguments do not fit ${name}: index expected`),
+      )
+    }
+    expect(await refused(host, 'move_effect', { ...at, index: 0 })).toBe(
+      'Those arguments do not fit move_effect: toIndex is required.',
+    )
+    const after = await ok(host, 'get_channel', at)
+    expect(deviceIds(after)).toEqual(['tape-echo', 'dattorro', 'stereo-widener'])
+    expect(after.effects.every((effect: Result) => effect.bypass === false)).toBe(true)
+  })
+})
+
+describe.each([MASTER, SOUND])('undoing effect edits on $title', ({ at }) => {
+  it('undo takes back each edit as one step, and redo brings it again', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'get_channel', at)
+    const start = (await ok(host, 'get_state')).timeline.canUndo
+
+    await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', preset: 'Three heads' })
+    await ok(host, 'add_effect', { ...at, deviceId: 'stereo-widener' })
+    const added = (await ok(host, 'get_channel', at)).effects
+    await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9, time: 1000 }, bypass: true })
+    const turned = (await ok(host, 'get_channel', at)).effects
+    expect(turned[0]).toMatchObject({ bypass: true, params: { mix: 0.9, time: 1000 } })
+    await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 })
+    const moved = (await ok(host, 'get_channel', at)).effects
+    expect(moved.map((effect: Result) => effect.deviceId)).toEqual(['stereo-widener', 'tape-echo'])
+    await ok(host, 'remove_effect', { ...at, index: 1 })
+    expect(await chainOf(host, at)).toEqual(['stereo-widener'])
+
+    // The removal: the effect is back where it was, with its settings.
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1, canUndo: true, canRedo: true })
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(moved)
+    // The move.
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(turned)
+    // The knobs and the bypass, which were one edit.
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(added)
+    // The two additions.
+    await ok(host, 'undo')
+    expect(await chainOf(host, at)).toEqual(['tape-echo'])
+    expect(await ok(host, 'undo')).toMatchObject({ undone: 1, canUndo: start })
+    expect(await chainOf(host, at)).toEqual([])
+
+    expect(await ok(host, 'redo', { steps: 3 })).toMatchObject({ redone: 3, canRedo: true })
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(turned)
+    await ok(host, 'redo', { steps: 2 })
+    expect(await chainOf(host, at)).toEqual(['stereo-widener'])
+    expect((await ok(host, 'get_state')).timeline.canRedo).toBe(false)
+  })
+
+  it('an edit straight after undo or redo is made to the chain as the arrangement now has it', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'tape-echo', 'dattorro', 'stereo-widener')
+    await ok(host, 'move_effect', { ...at, index: 0, toIndex: 2 })
+    // The move is taken back, so the echo is first again: that is the one removed.
+    await ok(host, 'undo')
+    const removed = await ok(host, 'remove_effect', { ...at, index: 0 })
+    expect(removed.removed).toBe('tape-echo')
+    expect(deviceIds(removed)).toEqual(['dattorro', 'stereo-widener'])
+
+    // Back to the echo and the plate, then the widener again: it is there to be switched off.
+    await ok(host, 'undo', { steps: 2 })
+    await ok(host, 'redo')
+    const off = await ok(host, 'update_effect', { ...at, index: 2, bypass: true })
+    expect(deviceIds(off)).toEqual(['tape-echo', 'dattorro', 'stereo-widener'])
+    expect(off.effects.map((effect: Result) => effect.bypass)).toEqual([false, false, true])
+
+    await ok(host, 'undo', { steps: 2 })
+    const added = await ok(host, 'add_effect', { ...at, deviceId: 'chorus', index: 1 })
+    expect(deviceIds(added)).toEqual(['tape-echo', 'chorus', 'dattorro'])
+  })
+
+  it('a move to where the effect already is, and a refused edit, leave nothing to undo', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'tape-echo', 'dattorro')
+    await ok(host, 'undo', { steps: 2 })
+    const start = (await ok(host, 'get_state')).timeline.canUndo
+    await ok(host, 'redo', { steps: 2 })
+
+    await ok(host, 'move_effect', { ...at, index: 1, toIndex: 5 })
+    await refused(host, 'update_effect', { ...at, index: 0, params: { mix: 2 } })
+    await refused(host, 'remove_effect', { ...at, index: 2 })
+    await refused(host, 'add_effect', { ...at, deviceId: 'theremin' })
+    expect((await ok(host, 'undo', { steps: 10 })).undone).toBe(2)
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(start)
+    expect(await chainOf(host, at)).toEqual([])
+  })
+
+  it('an edit the person is holding is refused and never made, not kept for later', async () => {
+    const { host, engine } = await audioHost()
+    await fill(host, at, 'tape-echo', 'stereo-widener')
+    const target = engine.effectHost(at.channel, at.soundId ?? null)!
+    const held = { kind: 'device', device: engine.arbiter.deviceIdFor(target.host.inserts[target.pinned])!, param: 'mix' } as const
+    engine.arbiter.touch(held, LOCAL_AUTHOR)
+    const before = (await ok(host, 'get_channel', at)).effects
+
+    expect(await refused(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })).toBe(HELD)
+    expect(await refused(host, 'update_effect', { ...at, index: 0, bypass: true })).toBe(HELD)
+    expect(await refused(host, 'move_effect', { ...at, index: 0, toIndex: 1 })).toBe(HELD)
+    expect(await refused(host, 'remove_effect', { ...at, index: 0 })).toBe(HELD)
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(before)
+    // What the person is not holding still changes.
+    const other = await ok(host, 'update_effect', { ...at, index: 1, params: { width: 0.9 } })
+    expect(other.effects[1].params).toEqual({ width: 0.9 })
+    expect(other.effects[0]).toEqual(before[0])
+
+    // The person lets go: nothing that was refused happens now.
+    expect(engine.arbiter.pending()).toEqual([])
+    engine.arbiter.clearHold(held)
+    engine.arbiter.tick()
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(other.effects)
+    // And the same call goes through.
+    const turned = await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })
+    expect(turned.effects[0].params.mix).toBe(0.9)
+  })
+})
+
+describe.each([INSTRUMENT, INPUT])('effect edits on $title', ({ at }) => {
+  it('are not on the undo history', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'tape-echo', 'dattorro')
+    await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })
+    await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 })
+    await ok(host, 'remove_effect', { ...at, index: 0 })
+    expect((await ok(host, 'get_channel', at)).undoable).toBe(false)
+    expect((await ok(host, 'get_state')).timeline).toMatchObject({ canUndo: false, canRedo: false })
+    expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
+    expect(await chainOf(host, at)).toEqual(['tape-echo'])
+  })
+
+  it('make one device for each effect and dispose it when it is removed', async () => {
+    const { host, instances } = await audioHost()
+    await fill(host, at, 'tape-echo', 'dattorro', 'tape-echo')
+    await ok(host, 'move_effect', { ...at, index: 2, toIndex: 0 })
+    await ok(host, 'update_effect', { ...at, index: 0, bypass: true })
+    // Moving and editing made no new device.
+    expect(instances['tape-echo'].map((entry) => entry.disposed)).toEqual([false, false])
+    expect(instances.dattorro).toHaveLength(1)
+    // The second echo is now first: that one goes.
+    await ok(host, 'remove_effect', { ...at, index: 0 })
+    expect(instances['tape-echo'].map((entry) => entry.disposed)).toEqual([false, true])
+    expect(instances.dattorro[0].disposed).toBe(false)
+  })
+})
+
+describe('effects across channels', () => {
+  it('lists every channel\'s effects in get_state and get_mix', async () => {
+    const { host } = await audioHost()
+    await fill(host, { channel: 'master' }, 'dattorro')
+    await fill(host, { channel: 'instrument' }, 'chorus', 'tape-echo')
+    await fill(host, { channel: 'input' }, 'stereo-widener')
+    await fill(host, { channel: 'sound', soundId: RAIN.id }, 'tape-echo')
+    expect((await ok(host, 'get_state')).devices.effects).toEqual({
+      instrument: ['chorus', 'tape-echo'],
+      input: ['stereo-widener'],
+      master: ['dattorro'],
+    })
+    expect((await ok(host, 'get_mix')).sounds).toMatchObject([{ soundId: RAIN.id, effects: ['tape-echo'] }])
+  })
+
+  it('an effect on a sound is undone without touching the master\'s, and the other way round', async () => {
+    const { host } = await audioHost()
+    await fill(host, { channel: 'master' }, 'dattorro')
+    await fill(host, { channel: 'sound', soundId: RAIN.id }, 'tape-echo')
+    await fill(host, { channel: 'instrument' }, 'chorus')
+    await ok(host, 'undo')
+    expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual([])
+    expect(await chainOf(host, { channel: 'master' })).toEqual(['dattorro'])
+    await ok(host, 'undo')
+    expect(await chainOf(host, { channel: 'master' })).toEqual([])
+    // The instrument's chain is not the arrangement's: undo leaves it.
+    expect(await chainOf(host, { channel: 'instrument' })).toEqual(['chorus'])
+  })
+})
+
+describe('set_instrument', () => {
+  it('puts another instrument under the keys, on its defaults', async () => {
+    const { host, engine } = await audioHost()
+    const set = await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    const defaults = Object.fromEntries(
+      (await ok(host, 'get_device', { deviceId: 'string-machine' })).parameters.map((parameter: Result) => [
+        parameter.name,
+        parameter.default,
+      ]),
+    )
+    expect(set).toEqual({ instrument: { deviceId: 'string-machine', name: 'String Machine', params: defaults } })
+    expect(set.instrument.params).toMatchObject({ attack: 0.6, release: 1.8, volume: -9 })
+    expect(engine.instrumentId).toBe('string-machine')
+    expect(host.page.instrumentId).toBe('string-machine')
+    expect((await ok(host, 'get_state')).devices.instrument).toMatchObject({
+      deviceId: 'string-machine',
+      name: 'String Machine',
+    })
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument).toEqual({
+      deviceId: 'string-machine',
+      params: defaults,
+    })
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+  })
+
+  it('keeps the instrument channel\'s effects, and changes nothing when the instrument is already playing', async () => {
+    const { host, instances } = await audioHost()
+    await fill(host, { channel: 'instrument' }, 'tape-echo')
+    await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    await ok(host, 'set_instrument_params', { params: { attack: 2 } })
+    expect(await chainOf(host, { channel: 'instrument' })).toEqual(['tape-echo'])
+
+    const again = await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    expect(again.instrument).toMatchObject({ deviceId: 'string-machine', params: { attack: 2 } })
+    expect(instances['string-machine']).toHaveLength(1)
+
+    // Back on the sine, which is on its defaults again.
+    expect(await ok(host, 'set_instrument', { deviceId: 'sine' })).toEqual({
+      instrument: { deviceId: 'sine', name: 'Sine', params: { gain: 1 } },
+    })
+    expect(host.page.instrumentId).toBe('sine')
+    expect(await chainOf(host, { channel: 'instrument' })).toEqual(['tape-echo'])
+  })
+
+  it('refuses what is not an instrument, and a pick while another is loading', async () => {
+    const { host, engine } = await audioHost()
+    expect(await refused(host, 'set_instrument', { deviceId: 'tape-echo' })).toMatch(
+      /^"tape-echo" is not an instrument\. The instruments are: sine, .*string-machine.*\.$/,
+    )
+    expect(await refused(host, 'set_instrument', { deviceId: 'theremin' })).toMatch(
+      /^"theremin" is not an instrument\. The instruments are: sine, /,
+    )
+    expect(await refused(host, 'set_instrument')).toBe(
+      'Those arguments do not fit set_instrument: deviceId is required.',
+    )
+    host.page.instrumentLoadingId = 'organ'
+    expect(await refused(host, 'set_instrument', { deviceId: 'string-machine' })).toBe(
+      'Another instrument is still loading. Try again in a moment.',
+    )
+    expect(engine.instrumentId).toBe('sine')
+  })
+
+  it('says why when the instrument did not load', async () => {
+    const { host } = await audioHost()
+    host.page.instrumentError = 'The module could not be fetched.'
+    expect(await refused(host, 'set_instrument', { deviceId: 'sine' })).toBe(
+      'The instrument did not load: The module could not be fetched.',
+    )
+  })
+})
+
+describe('set_instrument_params', () => {
+  it('turns the knobs of the instrument that is playing and leaves the rest', async () => {
+    const { host, engine } = await audioHost()
+    expect(await ok(host, 'set_instrument_params', { params: { gain: 0.5 } })).toEqual({
+      instrument: { deviceId: 'sine', params: { gain: 0.5 } },
+    })
+    expect(engine.synth.device.getParam('gain')).toBe(0.5)
+
+    await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    const before = (await ok(host, 'get_channel', { channel: 'instrument' })).instrument.params
+    const turned = await ok(host, 'set_instrument_params', { params: { attack: 2, volume: -20 } })
+    expect(turned).toEqual({
+      instrument: { deviceId: 'string-machine', params: { ...before, attack: 2, volume: -20 } },
+    })
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument).toEqual(turned.instrument)
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+  })
+
+  it('applies a preset of the instrument in full, with the given values on top', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    const device = await ok(host, 'get_device', { deviceId: 'string-machine' })
+    const defaults = Object.fromEntries(device.parameters.map((parameter: Result) => [parameter.name, parameter.default]))
+    const [presetName, presetValues] = Object.entries(device.presets)[1] as [string, Record<string, number>]
+    expect(Object.keys(presetValues).length).toBeGreaterThan(0)
+    await ok(host, 'set_instrument_params', { params: { drift: 1 } })
+
+    const preset = await ok(host, 'set_instrument_params', { preset: presetName })
+    expect(preset.instrument.params).toEqual({ ...defaults, ...presetValues })
+    const both = await ok(host, 'set_instrument_params', { preset: presetName, params: { volume: -20 } })
+    expect(both.instrument.params).toEqual({ ...defaults, ...presetValues, volume: -20 })
+  })
+
+  it('refuses a change that names nothing or does not fit the instrument', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'set_instrument_params')).toBe('Give params, a preset, or both.')
+    expect(await refused(host, 'set_instrument_params', { params: {} })).toBe('Give params, a preset, or both.')
+    expect(await refused(host, 'set_instrument_params', { preset: 'Soft' })).toBe(
+      'preset "sine" has no presets. See get_device.',
+    )
+    expect(await refused(host, 'set_instrument_params', { params: { gain: 5, tone: 1 } })).toBe(
+      'params.gain 5 is outside 0..2; params.tone "sine" has no parameter "tone"; it has gain. See get_device.',
+    )
+    expect(await refused(host, 'set_instrument_params', { params: { gain: 'loud' } })).toBe(
+      'Those arguments do not fit set_instrument_params: params.gain expected number, got string.',
+    )
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument.params).toEqual({ gain: 1 })
+
+    // The parameters are the playing instrument's, not the one before it.
+    await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    expect(await refused(host, 'set_instrument_params', { params: { gain: 0.5 } })).toMatch(
+      /^params\.gain "string-machine" has no parameter "gain"; it has attack, /,
+    )
+  })
+})
+
+describe('show_channel', () => {
+  it('brings a channel up in the device strip, with or without audio', async () => {
+    const host = createTestHost()
+    for (const channel of ['master', 'input', 'sound', 'instrument']) {
+      expect(await ok(host, 'show_channel', { channel })).toEqual({ channelShown: channel, soundShown: null })
+      expect(host.page.deviceChannel).toBe(channel)
+      expect((await ok(host, 'get_state')).devices.channelShown).toBe(channel)
+    }
+    expect(await refused(host, 'show_channel', { channel: 'reverb' })).toBe(
+      'Those arguments do not fit show_channel: channel expected one of "instrument", "sound", "input", "master", got "reverb".',
+    )
+    expect(await refused(host, 'show_channel')).toBe('Those arguments do not fit show_channel: channel is required.')
+  })
+
+  it('shows a sound that has strokes by selecting the first of them', async () => {
+    const host = createTestHost({ library: [RAIN, SEA] })
+    const { painted } = await ok(host, 'add_strokes', {
+      strokes: [
+        { soundId: SEA.id, startSec: 0 },
+        { soundId: RAIN.id, startSec: 4 },
+        { soundId: RAIN.id, startSec: 8 },
+      ],
+    })
+    await ok(host, 'show_channel', { channel: 'sound', soundId: RAIN.id })
+    expect(host.page.deviceChannel).toBe('sound')
+    expect(host.page.selectedId).toBe(painted[1].strokeId)
+    expect(host.page.brush).toBeNull()
+  })
+
+  it('shows a sound that has no strokes by making it the brush', async () => {
+    const host = createTestHost({ library: [RAIN, SEA] })
+    await ok(host, 'show_channel', { channel: 'sound', soundId: SEA.id })
+    expect(host.page.deviceChannel).toBe('sound')
+    expect(host.page.brush).toEqual(SEA)
+    expect(host.page.selectedId).toBeNull()
+  })
+
+  it('leaves the selection and the brush alone when the strip already shows that sound', async () => {
+    const host = createTestHost({ library: [RAIN, SEA] })
+    host.page.activeSound = { sampleId: RAIN.id, name: 'Rain', colour: null }
+    expect(await ok(host, 'show_channel', { channel: 'sound', soundId: RAIN.id })).toEqual({
+      channelShown: 'sound',
+      soundShown: { soundId: RAIN.id, name: 'Rain' },
+    })
+    expect(host.page.brush).toBeNull()
+    expect(host.page.selectedId).toBeNull()
+  })
+
+  it('refuses a sound there is not, and changes nothing', async () => {
+    const host = createTestHost({ library: [RAIN] })
+    expect(await refused(host, 'show_channel', { channel: 'sound', soundId: 99 })).toBe(
+      'There is no sound 99. Call list_sounds for the ids there are.',
+    )
+    expect(host.page.deviceChannel).toBe('instrument')
+    // A soundId means nothing for another channel.
+    await ok(host, 'show_channel', { channel: 'master', soundId: RAIN.id })
+    expect(host.page.deviceChannel).toBe('master')
+    expect(host.page.brush).toBeNull()
+  })
+})
+
+describe('open_device_window', () => {
+  it('says the app\'s own devices have no window, naming the device as the lists do', async () => {
+    const { host } = await audioHost()
+    const noWindow = (deviceId: string) =>
+      `"${deviceId}" has no window of its own: its knobs are on its panel in the device strip. Only hosted plug-ins (desktop app) have one.`
+    expect(await refused(host, 'open_device_window', { channel: 'instrument' })).toBe(noWindow('sine'))
+    await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    expect(await refused(host, 'open_device_window', { channel: 'instrument' })).toBe(noWindow('string-machine'))
+    await fill(host, { channel: 'master' }, 'tape-echo')
+    expect(await refused(host, 'open_device_window', { channel: 'master', index: 0 })).toBe(noWindow('tape-echo'))
+  })
+
+  it('needs to know which effect, and refuses a place the chain does not have', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'open_device_window', { channel: 'master' })).toBe(
+      'Give index: which effect of the chain (see get_channel).',
+    )
+    expect(await refused(host, 'open_device_window', { channel: 'master', index: 0 })).toBe(
+      'That channel has no effects.',
+    )
+    expect(await refused(host, 'open_device_window', { channel: 'sound', index: 0 })).toBe(
+      'The "sound" channel needs a soundId: which sound\'s strokes?',
+    )
+  })
+
+  it('opens and closes the window of a device that has one', async () => {
+    const { host, engine, context } = await audioHost()
+    const plugins = registerStandIn(engine, context, {
+      id: 'native:test-verb',
+      name: 'Test Verb',
+      kind: 'native',
+      category: 'plugin',
+      description: 'A plug-in the host found.',
+      version: 1,
+      params: { mix: { min: 0, max: 1, default: 0.5 } },
+    })
+    await ok(host, 'add_effect', { channel: 'input', deviceId: 'native:test-verb', params: { mix: 0.25 } })
+    const calls: string[] = []
+    Object.assign(plugins[0].device, {
+      openEditor: async () => void calls.push('open'),
+      closeEditor: async () => void calls.push('close'),
+    })
+
+    expect((await ok(host, 'get_channel', { channel: 'input' })).effects).toEqual([
+      { index: 0, deviceId: 'native:test-verb', name: 'Test Verb', bypass: false, params: { mix: 0.25 }, hasOwnWindow: true },
+    ])
+    expect(await ok(host, 'open_device_window', { channel: 'input', index: 0 })).toEqual({
+      deviceId: 'native:test-verb',
+      window: 'open',
+    })
+    expect(await ok(host, 'open_device_window', { channel: 'input', index: 0, open: true })).toMatchObject({ window: 'open' })
+    expect(await ok(host, 'open_device_window', { channel: 'input', index: 0, open: false })).toEqual({
+      deviceId: 'native:test-verb',
+      window: 'closed',
+    })
+    expect(calls).toEqual(['open', 'open', 'close'])
+  })
+})
+
+describe('the plug-in tools where there is no plug-in host', () => {
+  it('get_plugins says there is none, and why', async () => {
+    expect(await ok(createTestHost(), 'get_plugins')).toEqual({ available: false, note: NO_PLUGIN_HOST })
+    const { host } = await audioHost()
+    expect(await ok(host, 'get_plugins')).toEqual({ available: false, note: NO_PLUGIN_HOST })
+  })
+
+  it('scan_plugins and set_plugin_buffer are refused with the same reason', async () => {
+    const host = createTestHost()
+    expect(await refused(host, 'scan_plugins')).toBe(NO_PLUGIN_HOST)
+    expect(await refused(host, 'scan_plugins', { fresh: true })).toBe(NO_PLUGIN_HOST)
+    expect(await refused(host, 'set_plugin_buffer', { buffer: 512 })).toBe(NO_PLUGIN_HOST)
+    expect(await refused(host, 'set_plugin_buffer', { buffer: 'auto' })).toBe(NO_PLUGIN_HOST)
+  })
+
+  it('still checks the arguments first', async () => {
+    const host = createTestHost()
+    expect(await refused(host, 'set_plugin_buffer', { buffer: 300 })).toBe(
+      'Those arguments do not fit set_plugin_buffer: buffer expected one of "auto", 256, 512, 1024, 2048, got 300.',
+    )
+    expect(await refused(host, 'set_plugin_buffer')).toBe(
+      'Those arguments do not fit set_plugin_buffer: buffer is required.',
+    )
+    expect(await refused(host, 'scan_plugins', { fresh: 'yes' })).toBe(
+      'Those arguments do not fit scan_plugins: fresh expected boolean, got string.',
+    )
+  })
+})
