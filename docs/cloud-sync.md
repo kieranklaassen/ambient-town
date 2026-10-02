@@ -1,0 +1,81 @@
+# A session in your account, on every machine
+
+A session can be kept in the account at `ambient.town` as well as in its file, so it opens on another machine or in a browser. The desktop app signs in to the same account the Rails page uses; both keep the same thing there, and each notices a save made by the other.
+
+## In the desktop app
+
+**File** in the top bar has the account's lines under the file's. There is no cell for it in the bar.
+
+- **Sign in to ambient.town…** asks for the account's email address and password. The field stays as it is. The line is there once the server has answered, at this launch or an earlier one.
+- **Save to account** keeps the session on the field in the account. A session that is on a file goes there as it is, under the file's name, and from then on **Save** (**Mod+S**) writes the file and the account together. One that has no file is asked for a name.
+- **In your account** stands in its place once it is there, with how things are beside it: *in step*, *changed here*, *waiting* (the last save is in the file and could not be given to the account) or *newer there*. A press saves, or asks about the newer save.
+- **Open from account…** lists what is saved there, latest first, to open or delete. A session opened this way is the account's until it is given a file: Save keeps it in the account, and **Save As** puts it on a file as well.
+- **Sign out** signs this app out. Sessions stay in their files and in the account.
+
+**Save As** on a session that is in the account moves it to a new file that is not in the account yet; the account keeps the one saved under the first.
+
+The file is written first, always. When the account cannot be reached, or the sign-in has ended, the save is in the file, a line says so, and the account is given it at the next save, or by itself the next time the app looks and nothing has changed since.
+
+## In a browser
+
+The Rails page, signed in, keeps sessions in the same account under a name, as before (**Save**, **Open**). A session saved from the desktop app is in its **Open** list, and one saved there is under **Open from account…** in the app. The static site has no account.
+
+## When it was saved somewhere else
+
+Every save to the account counts one up (its `revision`), and each machine remembers the count it last saw. From that:
+
+- **The app starts, or someone signs in, and the account has a newer save of the session on the field.** When nothing has changed here since the last save, the newer one is opened by itself, and the session's file is written with it. When something has changed here, it asks.
+- **The window comes back to the front** after a while away: the account is looked at again. Nothing is opened by itself while the app is in use; a panel says there is a newer save and asks.
+- **Save, over a copy that was saved somewhere else meanwhile.** The file is written. The account refuses the save and the panel asks.
+
+- **Save to account, and the account already has a session of that name** that this one was never linked to: most likely the same session, saved from another machine and brought here as a file. Neither goes over the other until the panel is answered; for both, cancel and **Save As** under another name first.
+
+The panel has **Open it**, which puts the account's save on the field and into the file, and, when this machine has changes of its own, **Keep mine**, which saves this one over the other. Nothing is merged: one of the two stays, and the panel says when picking one loses changes. A save from a version of the app that sends no count goes in as it always did.
+
+## What travels
+
+What a session saved to the account holds: the whole score document, the recipes of the made sounds it uses, and the audio of the recorded takes it uses, uploaded once each as 32-bit float WAV. Factory and generated sounds are made again on the machine that opens it, and a plug-in is named with its state, not carried.
+
+**A sound from a folder on this computer (Local) is in the file and not yet in the account.** It reaches the account once it is a take: open the session's file, which keeps each carried sound as a take (`docs/session-files.md`), and save.
+
+## How the desktop app signs in
+
+The app is no page of the site: it has no cookie and no forgery token. It signs in at `/device` with the email address and password and is handed a token, which it sends with every request from then on.
+
+- **The shell makes the requests, not the page** (`desktop/account.mjs`). The page says what it wants; it never sees the token and cannot pick the server. What it may ask for is the saved sessions and the audio of takes, nothing else on that server.
+- **The token is in `account.json`** in the app's own folder, readable by the person alone, beside the server it is for. It is not in the system's keychain: an app that is rebuilt often would be asked for it at every build. The password is sent once and kept nowhere.
+- **A token is a session of the account** like a browser's (`Session#device_token`, a signed id made for this purpose alone). Signing out ends it on the server, so a copy of the file is no good after.
+- **The server** is `https://ambient.town`; `AMBIENT_LIVE_SERVER` names another (a local `http://localhost:3000` while developing), and set to nothing switches the account off. A sign-in is to one server: pointed at another, the app starts signed out.
+- **Early access.** While `EARLY_ACCESS_PASSWORD` is set the app does not give that password: signing in as the owner says more, so `/device` takes a sign-in without it and a request with a good token passes.
+
+## On the server
+
+| Request | What it does |
+| --- | --- |
+| `POST /device` | `email_address`, `password`: answers `201 { account, token }`, or 401. Ten tries in three minutes |
+| `GET /device` | With the token: who it is signed in as; 401 once it has ended |
+| `DELETE /device` | Ends the token's session |
+| `GET /arrangements`, `GET /arrangements/:id` | As for the page; each has `revision` |
+| `PATCH /arrangements/:id` | With `revision`: goes in only over that one. When another save went in since, `409 { error, current }` with what is there now |
+
+A request with a token needs no forgery token: a header no other site can add for the person is the device's own. A cookie without the page's forgery token is refused as before. The count is `lock_version` on `arrangements`; a save that changes nothing leaves it where it was.
+
+## Where the code is
+
+| File | What it does |
+| --- | --- |
+| `app/controllers/devices_controller.rb`, `app/models/session.rb` | Signing a device in and out; the token |
+| `app/controllers/concerns/authentication.rb` | A token stands in for the cookie |
+| `app/controllers/arrangements_controller.rb` | The revision check |
+| `desktop/account.mjs` | The shell's side: sign-in, the kept token, the requests |
+| `app/frontend/pages/live/session-account.ts` | The shell's account as the server the page knows |
+| `app/frontend/pages/live/use-saved-sessions.ts` | `saveFile` (file, then account), `sync`, `settle` |
+| `app/frontend/pages/live/session-controls.tsx` | The lines under File, and the panel that asks |
+
+An agent has `sync_session` (look at the account now) and `settle_newer_save` (`mine` or `theirs`, when `get_state` shows `session.newerInAccount`), and `save_session_file` takes `account: true`. It cannot sign in: only the person does.
+
+## What has been checked, and what has not
+
+Checked on one machine: two desktop apps with homes of their own and the Rails app run locally with early access on (sign in, save to both, open on the other, a newer save opened, a clash asked about and settled, a take's audio up and down, sign out), and the Rails page in headless Chromium against saves made with a device's token. `desktop/test/desktop.test.mjs` drives the real app against a stand-in for the server.
+
+Not checked: the deployed server, two real machines, a real Mac, and a large session over a slow connection.

@@ -208,6 +208,17 @@ a file and what is not.
 Between saves the app keeps what is on the field by itself, as before, so
 closing it loses nothing.
 
+**The account.** Under **File**, **Sign in to ambient.town…** signs the app in
+to the account the website uses. **Save to account** then keeps the session
+there as well as in its file, and from then on Save writes both; **Open from
+account…** lists what is there, and a session saved on another machine or in
+a browser is picked up when the app starts and asked about when it comes back
+to the front. The sign-in is a token in `account.json` in the app's own
+folder, beside `recent-sessions.json`, readable by you alone; the password is
+kept nowhere, the page never sees the token, and **Sign out** ends it on the
+server too. `docs/cloud-sync.md` says what
+travels and what happens when two machines change the same session.
+
 A plug-in on the instrument, a sound or the master is part of the
 arrangement, with its parameters and its own internal state (a loaded sample,
 a program that is not expressed in its parameters): it is there on the next
@@ -246,7 +257,7 @@ engine's load. `docs/performance-meter.md` has the rest.
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, a
-launch without the host, a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
+launch without the host, a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, against a stand-in for the server), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
 key from the clipboard, a conversation with a tool call through it, a key a
 login bash exports, the switch, and another model picked in Settings and by
 an agent. The keys there are made up and the model
@@ -258,7 +269,7 @@ against the packaged app, taken out of the disk image as a person would
 
 A Mac runner is a machine without a screen anyone looks at, a sound card or
 anything plugged in. Not checked anywhere yet: the app on a real Mac, the Mac's own Save and Open
-dialogs and a double click on a session file in the Finder, the
+dialogs and a double click on a session file in the Finder, the account against the deployed server, the
 Mac's question about an unsigned download, sound out of a real audio device,
 plug-in editor windows on a real desktop, commercial plug-ins such as
 ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two
@@ -278,6 +289,7 @@ opened from the Finder with a key in `~/.zshrc`.
 | `AMBIENT_LIVE_AGENT_MODEL` | The agent window's model where none is picked in Settings; `claude-sonnet-5-5` unless set |
 | `ANTHROPIC_API_BASE`       | Another host speaking Anthropic's API; it is sent the key       |
 | `AMBIENT_LIVE_HOME`        | Another folder than `~/.ambient-live` for the bridge's file, the given key and the picked model |
+| `AMBIENT_LIVE_SERVER`      | The account's server other than `https://ambient.town`; set to nothing, the app has no account |
 | `AMBIENT_LIVE_PLUGIN_FOLDERS` | The only folders a scan looks in, set apart like `PATH`; no standard folders and no Audio Units then |
 | `AMBIENT_LIVE_START` | `plain`: a new piece is the plain one (the limiter alone on the master, C major, seed 1) and is not drawn a start of its own; the test sets it |
 | `LIVE_MIX_SCAN_WINDOWS`    | `1` lets the windows show that plug-ins open while they are scanned (Mac); they are kept off the screen otherwise |

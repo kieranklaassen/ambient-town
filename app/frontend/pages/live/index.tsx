@@ -148,6 +148,7 @@ import InfoPane from './info-pane'
 import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
+import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
@@ -298,6 +299,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const engineRef = useRef<LiveEngine | null>(null)
   // The Rails app is behind the page: there is somewhere to sign in and save. The static build has none.
   const [sessionServer] = useState(() => (agentServer !== undefined ? railsSessionServer() : null))
+  // The desktop app is no page of that site: it reaches the same account through its shell, once it has signed in there.
+  const [desktopAccountShell] = useState(findDesktopAccount)
+  const desktopAccount = useDesktopAccount(desktopAccountShell)
+  // The page is the Rails app's own: its sessions are the account's first, and its top bar has a cell for each of New, Open and Save.
+  const hosted = sessionServer !== null
   // A session also goes to a file on disk: through the desktop app's shell, or the browser's own dialogs.
   const [sessionFiles] = useState(findSessionFiles)
   // It also holds the SoundCloud sign-in and sends a piece there.
@@ -387,9 +393,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Signing in, and the sessions saved to the account: the one on the field
   // is still kept in this browser, as it is with nobody signed in.
   const saved = useSavedSessions({
-    server: sessionServer,
+    server: sessionServer ?? desktopAccount.server,
+    reachable: hosted || desktopAccount.reachable,
     files: sessionFiles,
-    account: servedAccount ?? null,
+    account: hosted ? (servedAccount ?? null) : desktopAccount.account,
     arrangement,
     made,
     takes,
@@ -398,7 +405,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // What each plug-in holds besides its knobs is read into the arrangement first.
     beforeSave: async () => void (await engineRef.current?.capturePluginState()),
     // The library and the agent are the account's: the server hands the page its props again.
-    onAccountChange: () => router.reload(),
+    // The desktop app asks its shell who is signed in now.
+    onAccountChange: () => (hosted ? router.reload() : desktopAccount.look()),
     // A session file carries the audio files of its Local and Library sounds: each is read from where the
     // browser lists it now, and one a file brings is decoded where every sample is, on the engine.
     soundFiles: {
@@ -414,6 +422,30 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   useEffect(() => {
     if (sessionPanel !== 'open') setFileAsk(null)
   }, [sessionPanel])
+  // The account has a newer save of the session on the field than the one it started from: the panel asks which stays.
+  const newerSaveId = saved.newer ? `${saved.newer.theirs.id}:${saved.newer.theirs.revision}` : null
+  useEffect(() => {
+    if (newerSaveId !== null) setSessionPanel('newer')
+    else setSessionPanel((panel) => (panel === 'newer' ? null : panel))
+  }, [newerSaveId])
+  // Back at the window after a while away: the session may have been saved from another machine meanwhile.
+  // Nothing is opened by itself while the app is in use; a newer save is asked about.
+  const syncSession = saved.sync
+  useEffect(() => {
+    let last = 0
+    const look = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 30_000) return
+      last = Date.now()
+      if (!hosted) desktopAccount.look()
+      void syncSession()
+    }
+    window.addEventListener('focus', look)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      window.removeEventListener('focus', look)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [syncSession, hosted, desktopAccount.look])
   // The agent's model is reached through the account: signed out, the window says so.
   const signedIn = saved.account !== null
   // The desktop app has no server: its shell asks the model, with a key it found on this machine.
@@ -2006,11 +2038,27 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   /** To a file: over the session's own, or where the person picks (`as`, and a session that has no file yet). */
-  function saveSessionFile(as: boolean) {
+  function saveSessionFile(as: boolean, account = false) {
     if (saved.busy !== null) return
     saveNow()
     setSessionError(null)
-    saved.saveFile({ as }).catch(sessionFailed)
+    saved
+      .saveFile({ as, account })
+      // The file was written; the account could not be given the save, and why is worth a line.
+      .then((file) => file?.note && setSessionError(file.note))
+      .catch(sessionFailed)
+  }
+
+  /**
+   * Save to account, under File in the desktop app: a session on a file goes
+   * to the account as it is saved to that file, from this save on; one that
+   * has no file is asked for the name it is kept under there.
+   */
+  function saveSessionToAccount() {
+    const { current } = saved
+    if (current && current.file !== null) return saveSessionFile(false, true)
+    if (current && current.id !== null) return saveSession()
+    setSessionPanel('save')
   }
 
   /** Mod+Shift+S: to a file the person picks. In the Rails app, where a session has a name instead, the panel that renames or copies it. */
@@ -2021,7 +2069,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /** Mod+O, and the Open cell: the account's sessions where there is an account to list, else a file to pick. */
   function openSession() {
-    if (saved.available) setSessionPanel('open')
+    if (hosted && saved.available) setSessionPanel('open')
     else pickSessionFile()
   }
 
@@ -2594,9 +2642,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     link: linkState,
     saveState,
     session: {
+      available: saved.available,
       account: saved.account?.email ?? null,
       current: saved.current,
       unsaved: saved.unsaved,
+      newer: saved.newer,
       saved: saved.sessions,
       files: saved.files,
       recentFiles: saved.recentFiles,
@@ -2762,7 +2812,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     saveSession: (name, copy) => saved.save(name, { copy }),
     openSession: saved.open,
     deleteSession: saved.remove,
-    saveSessionFile: (as) => saved.saveFile({ as }),
+    saveSessionFile: (as, account) => saved.saveFile({ as, account }),
+    syncSession: () => saved.sync(),
+    settleNewerSave: saved.settle,
     openSessionFile: saved.openFile,
     setTransport: changeTransport,
     seek: placePlayhead,
@@ -3133,6 +3185,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPickFile={pickSessionFile}
             onOpenFile={openSessionFile}
             fileAsk={fileAsk}
+            menu={!hosted}
+            serverName={desktopAccount.serverName}
+            onSaveToAccount={saveSessionToAccount}
           />
           {!layout.menuBar && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (
@@ -3278,7 +3333,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           >
             Agent
           </button>
-          <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />
+          {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
+          {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           <SettingsMenu
             open={settingsOpen}
             onOpenChange={setSettingsOpen}

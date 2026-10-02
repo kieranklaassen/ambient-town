@@ -121,11 +121,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let picked: number | null = null
   // Who is signed in, the saved session on the field and what the account holds,
   // and the arrangement's edit mark when it last matched what was saved.
-  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'saved' | 'recentFiles'> = {
+  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'saved' | 'recentFiles' | 'newer'> = {
     account: options.account ?? null,
     current: null,
     saved: [],
     recentFiles: [],
+    newer: null,
   }
   let savedMark = 0
 
@@ -183,16 +184,25 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const current = kept.current ? { ...kept.current, edited } : null
       const { strokes, sounds, canUndo } = arrangement.snapshot
       return {
+        // The Rails app has an account to sign in to, and so does a desktop app that is signed in.
+        available: server || kept.account !== null,
         account: kept.account,
         current,
         unsaved: current ? edited : (strokes.length > 0 || sounds.length > 0 || canUndo) && edited,
+        newer: kept.newer,
         saved: kept.saved,
         files: options.files ? { keepsPaths: options.files.keepsPaths } : null,
         recentFiles: kept.recentFiles,
       }
     },
     set session(next) {
-      kept = { account: next.account, current: next.current, saved: next.saved, recentFiles: next.recentFiles }
+      kept = {
+        account: next.account,
+        current: next.current,
+        saved: next.saved,
+        recentFiles: next.recentFiles,
+        newer: next.newer,
+      }
     },
     unplayable: null,
     tool: 'select',
@@ -609,11 +619,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (page.session.saved.some((entry) => entry.name === wanted && entry.id !== id)) {
         throw new ServerError('Name is already the name of a saved session', 422)
       }
-      const saved = { id, name: wanted, updatedAt: new Date(2026, 9, 2, 12, 0, id).toISOString() }
+      // Each save over a session is one revision on.
+      const revision = (kept.saved.find((entry) => entry.id === id)?.revision ?? -1) + 1
+      const saved = { id, name: wanted, updatedAt: new Date(2026, 9, 2, 12, 0, id).toISOString(), revision }
       sessionStore.set(id, packSession(arrangement.serialize(), made))
       kept = {
         ...kept,
-        current: { id, file: copy ? null : (current?.file ?? null), name: wanted, edited: false },
+        newer: null,
+        current: { id, file: copy ? null : (current?.file ?? null), name: wanted, edited: false, revision, behind: false },
         saved: [saved, ...kept.saved.filter((entry) => entry.id !== id)],
       }
       savedMark = arrangement.editMark
@@ -627,7 +640,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.replace(unpackSession(JSON.parse(JSON.stringify(stored)), made))
       dropWaiting()
       page.selectedId = null
-      kept = { ...kept, current: { id, file: null, name: saved.name, edited: false } }
+      kept = {
+        ...kept,
+        newer: null,
+        current: { id, file: null, name: saved.name, edited: false, revision: saved.revision, behind: false },
+      }
       savedMark = arrangement.editMark
       return saved
     },
@@ -643,7 +660,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       }
     },
     // As the page does it, with the test's own files standing where the disk and its dialogs are.
-    saveSessionFile: async (as) => {
+    // The account's copy is looked at where the page does it; a test sets `session.newer` to stand for what it found.
+    syncSession: async () => {
+      account()
+      return page.session.newer ? 'newer' : null
+    },
+    settleNewerSave: async (keep) => {
+      account()
+      const asked = page.session.newer
+      if (!asked) return
+      if (keep === 'theirs') return void (await host.openSession(asked.theirs.id))
+      await host.saveSession()
+    },
+    saveSessionFile: async (as, toAccount) => {
       const files = options.files
       if (!files) throw new Error('This build cannot save a session to a file: it is kept in this browser.')
       const current = page.session.current
@@ -654,10 +683,25 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (written.path !== null) {
         kept = {
           ...kept,
-          current: { id: as ? null : (current?.id ?? null), file: written.path, name: written.name, edited: false },
+          current: {
+            id: as && current?.file != null ? null : (current?.id ?? null),
+            file: written.path,
+            name: written.name,
+            edited: false,
+            revision: as && current?.file != null ? null : (current?.revision ?? null),
+            behind: false,
+          },
           recentFiles: await files.recent(),
         }
         savedMark = arrangement.editMark
+        // A session that is in the account, or is to be, goes there with the same save.
+        if (kept.account !== null && (kept.current?.id != null || toAccount)) {
+          const file = kept.current
+          const saved = await host.saveSession(file?.id == null ? written.name : undefined)
+          kept = { ...kept, current: { ...kept.current!, file: written.path, name: written.name } }
+          void saved
+          return { name: written.name, path: written.path, bytes: bytes.length, account: 'saved' }
+        }
       }
       return { name: written.name, path: written.path, bytes: bytes.length }
     },
@@ -671,7 +715,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.selectedId = null
       kept = {
         ...kept,
-        current: picked.path === null ? null : { id: null, file: picked.path, name: picked.name, edited: false },
+        current:
+          picked.path === null
+            ? null
+            : { id: null, file: picked.path, name: picked.name, edited: false, revision: null, behind: false },
         recentFiles: await files.recent(),
       }
       savedMark = arrangement.editMark

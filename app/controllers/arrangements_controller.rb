@@ -2,6 +2,7 @@ class ArrangementsController < ApplicationController
   include AccountEndpoint
 
   MAX_BODY_SIZE = 32.megabytes
+  CHANGED_ELSEWHERE = "This session was saved from somewhere else since it was opened here."
 
   wrap_parameters false
   before_action :reject_oversized_body, only: %i[ create update ]
@@ -21,9 +22,16 @@ class ArrangementsController < ApplicationController
     save Current.user.arrangements.new(arrangement_params), :created
   end
 
+  # A save that names the revision it started from goes in only over that
+  # one: when another device has saved since, it is answered with what is
+  # there now, and the person picks. A save that names none goes in as it
+  # always did.
   def update
     @arrangement.assign_attributes(arrangement_params)
+    @arrangement.lock_version = started_from if started_from
     save @arrangement, :ok
+  rescue ActiveRecord::StaleObjectError
+    render json: { error: CHANGED_ELSEWHERE, current: Current.user.arrangements.summaries.find(@arrangement.id).summary }, status: :conflict
   end
 
   def destroy
@@ -46,10 +54,18 @@ class ArrangementsController < ApplicationController
 
     # Read as sent: params would drop the nulls from lists inside the score.
     def arrangement_params
-      body = JSON.parse(request.raw_post)
-      body.is_a?(Hash) ? body.slice("name", "score", "made", "takes") : {}
+      sent.slice("name", "score", "made", "takes")
+    end
+
+    # The revision the device last saw of this session, when it says.
+    def started_from
+      sent["revision"] if sent["revision"].is_a?(Integer)
+    end
+
+    def sent
+      @sent ||= JSON.parse(request.raw_post).then { |body| body.is_a?(Hash) ? body : {} }
     rescue JSON::ParserError
-      {}
+      @sent = {}
     end
 
     def reject_oversized_body

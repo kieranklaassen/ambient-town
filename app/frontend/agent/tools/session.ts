@@ -168,13 +168,13 @@ export function describeAgentModel(host: AgentHost) {
 }
 
 const NO_SERVER =
-  'This is the static build: there is no account to save to. The session is kept in this browser by itself, and new_session still works.'
+  'There is no account to save to here: the static build has none, and the desktop app has one only once its server has answered. The session is kept in this browser by itself, save_session_file writes it to a file, and new_session still works.'
 const SIGNED_OUT =
-  'Nobody is signed in, so there is no account to save to. Signing in is the person\'s: ask them to use Sign in at the top right. The session is kept in this browser meanwhile.'
+  'Nobody is signed in, so there is no account to save to. Signing in is the person\'s: ask them to use Sign in at the top right, or under File in the desktop app. The session is kept in this browser meanwhile.'
 
 /** Stops a tool that needs the account where there is none, saying what there is instead. */
 function requireAccount(host: AgentHost): void {
-  if (!host.server) fail(NO_SERVER)
+  if (!host.state().session.available) fail(NO_SERVER)
   if (host.state().session.account === null) fail(SIGNED_OUT)
 }
 
@@ -201,7 +201,20 @@ function requireFiles(host: AgentHost): void {
 /** A session file that was written or opened; a browser is not told where it is. */
 function describeFile(file: SessionFile) {
   // To the kilobyte: a session with nothing recorded in it is a few of them.
-  return { name: file.name, ...(file.path === null ? {} : { file: file.path }), megabytes: round(file.bytes / MEGABYTE, 3) }
+  return {
+    name: file.name,
+    ...(file.path === null ? {} : { file: file.path }),
+    megabytes: round(file.bytes / MEGABYTE, 3),
+    // For a session that is kept in the account too: whether the account has this save.
+    ...(file.account === undefined ? {} : { account: ACCOUNT_AFTER_FILE[file.account] }),
+    ...(file.note === undefined ? {} : { note: file.note }),
+  }
+}
+
+const ACCOUNT_AFTER_FILE: Record<NonNullable<SessionFile['account']>, string> = {
+  saved: 'saved there too',
+  behind: 'not saved there: it gets this save at the next chance',
+  newer: 'not saved there: the account has a newer save from somewhere else (session.newerInAccount, settle_newer_save)',
 }
 
 /** The whole session in one object: what a person takes in at a glance. */
@@ -274,6 +287,8 @@ export function describeState(host: AgentHost) {
     },
     session: {
       account: state.session.account,
+      // There is an account to sign in to here; only the person signs in.
+      ...(state.session.available && !state.session.account ? { canSignIn: true } : {}),
       saved: state.session.current
         ? {
             // In the account, in a file on disk, or both.
@@ -281,9 +296,22 @@ export function describeState(host: AgentHost) {
             ...(state.session.current.file === null ? {} : { file: state.session.current.file }),
             name: state.session.current.name,
             changedSinceSaved: state.session.current.edited,
+            // Its file has a save the account could not be given yet.
+            ...(state.session.current.behind ? { accountBehind: true } : {}),
           }
         : null,
       unsavedChanges: state.session.unsaved,
+      // The account's copy was saved from somewhere else since: settle_newer_save answers it.
+      ...(state.session.newer
+        ? {
+            newerInAccount: {
+              savedAt: state.session.newer.theirs.updatedAt,
+              changesHereWouldBeLost: state.session.newer.mine,
+              // The session here was never in the account: the account's is one of the same name.
+              ...(state.session.newer.named ? { sameNameOnly: true } : {}),
+            },
+          }
+        : {}),
       ...(state.session.recentFiles.length > 0
         ? { recentFiles: state.session.recentFiles.map((recent) => recent.path) }
         : {}),
@@ -724,7 +752,7 @@ export const sessionTools: AgentTool[] = [
     name: 'list_saved_sessions',
     title: 'List saved sessions',
     description:
-      'The sessions saved to the person\'s account, latest first, each with the sessionId open_session and delete_saved_session take, and which of them is on the field now. Needs the Rails app and the person signed in; otherwise it says so.',
+      'The sessions saved to the person\'s account, latest first, each with the sessionId open_session and delete_saved_session take, and which of them is on the field now. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in; otherwise it says so.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -741,7 +769,7 @@ export const sessionTools: AgentTool[] = [
     name: 'save_session',
     title: 'Save the session',
     description:
-      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds it uses and the audio of any recorded takes it uses, which is uploaded the first time. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar, and Mod+S. Needs the Rails app and the person signed in.',
+      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds it uses and the audio of any recorded takes it uses, which is uploaded the first time. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar and Mod+S in the Rails app, Save to account under File in the desktop app. The server refuses when the account\'s copy was saved from somewhere else since this one started from it: get_state then has session.newerInAccount, for settle_newer_save. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
     area: 'session',
     input: object({
       name: string('What to call it. Needed for a session that has never been saved, and with copy.', {
@@ -769,7 +797,7 @@ export const sessionTools: AgentTool[] = [
     name: 'open_session',
     title: 'Open a saved session',
     description:
-      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Takes it uses that this browser lacks are fetched and listed with the takes, perhaps under other sound ids than they were saved with. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs the Rails app and the person signed in.',
+      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Takes it uses that this browser lacks are fetched and listed with the takes, perhaps under other sound ids than they were saved with. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
     area: 'session',
     input: object({ sessionId: integer('The saved session, as list_saved_sessions gives it.') }, ['sessionId']),
     consequential: true,
@@ -785,7 +813,7 @@ export const sessionTools: AgentTool[] = [
     name: 'delete_saved_session',
     title: 'Delete a saved session',
     description:
-      'Deletes a session from the person\'s account. It cannot be undone, so ask the person first. Deleting the one on the field leaves the field as it is: it is then a session that has not been saved. Needs the Rails app and the person signed in.',
+      'Deletes a session from the person\'s account. It cannot be undone, so ask the person first. Deleting the one on the field leaves the field as it is: it is then a session that has not been saved. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
     area: 'session',
     input: object({ sessionId: integer('The saved session, as list_saved_sessions gives it.') }, ['sessionId']),
     consequential: true,
@@ -797,6 +825,43 @@ export const sessionTools: AgentTool[] = [
     },
   },
   {
+    name: 'sync_session',
+    title: 'Check the account',
+    description:
+      'For a session that is kept in the account: asks the account whether its copy is still the one this session started from. Answers inStep; pushed, when the account lacked the last save to the file and has now been given it; or newer, when the account\'s copy was saved from somewhere else since (another machine, or a browser). Nothing on the field changes: a newer save waits for settle_newer_save. The app does the same by itself when it starts, at sign-in and when its window comes forward, and at the start it opens a newer save by itself when nothing here would be lost. Needs an account and the person signed in.',
+    area: 'session',
+    input: NO_ARGUMENTS,
+    run: async (_args, host) => {
+      requireAccount(host)
+      const did = await asked(host.syncSession())
+      await host.settle()
+      const { newer, current } = host.state().session
+      if (current?.id == null) return { inAccount: false, note: 'The session on the field is not in the account: save_session puts it there.' }
+      return {
+        inAccount: true,
+        result: did ?? 'inStep',
+        ...(newer ? { newerInAccount: { savedAt: newer.theirs.updatedAt, changesHereWouldBeLost: newer.mine } } : {}),
+      }
+    },
+  },
+  {
+    name: 'settle_newer_save',
+    title: 'Pick this or the newer save',
+    description:
+      'Answers session.newerInAccount in get_state: the account\'s copy of this session was saved from somewhere else since it was opened or saved here. keep theirs opens the account\'s copy in place of what is on the field (and writes it to the session\'s file, in the desktop app); what was changed here is lost and undo does not bring it back, so ask the person first when changesHereWouldBeLost. keep mine saves what is on the field over the account\'s copy, which is lost in turn: ask the person first. The panel under File (Save in the Rails app) asks the same.',
+    area: 'session',
+    input: object({ keep: choice('Which of the two stays.', ['mine', 'theirs']) }, ['keep']),
+    consequential: true,
+    run: async (args: { keep: 'mine' | 'theirs' }, host) => {
+      requireAccount(host)
+      if (!host.state().session.newer) fail('The account has no newer save of this session: there is nothing to choose between.')
+      await asked(host.settleNewerSave(args.keep))
+      await host.settle()
+      const { strokes, sounds } = host.arrangement.snapshot
+      return { kept: args.keep, strokes: strokes.length, sounds: sounds.length }
+    },
+  },
+  {
     name: 'save_session_file',
     title: 'Save the session to a file',
     description:
@@ -804,10 +869,14 @@ export const sessionTools: AgentTool[] = [
     area: 'session',
     input: object({
       saveAs: boolean('Ask where even when the session has a file. The session is on the new file from then on.'),
+      account: boolean(
+        'Keep it in the person\'s account too, from this save on (the desktop app, signed in): Save then writes the file and the account together.',
+      ),
     }),
-    run: async (args: { saveAs?: boolean }, host) => {
+    run: async (args: { saveAs?: boolean; account?: boolean }, host) => {
       requireFiles(host)
-      const written = await asked(host.saveSessionFile(args.saveAs === true))
+      if (args.account) requireAccount(host)
+      const written = await asked(host.saveSessionFile(args.saveAs === true, args.account === true))
       await host.settle()
       return written ? describeFile(written) : { cancelled: true }
     },

@@ -22,11 +22,19 @@ module Authentication
     end
 
     def resume_session
-      Current.session ||= find_session_by_cookie || start_auto_login_session
+      Current.session ||= find_session_by_cookie || find_session_by_token || start_auto_login_session
     end
 
     def find_session_by_cookie
       Session.find_by(id: cookies.signed[:session_id]) if cookies.signed[:session_id]
+    end
+
+    # The desktop app is no page of this site and keeps no cookie: it signs in
+    # at /device and sends the token it was handed there (DevicesController).
+    def find_session_by_token
+      return @session_by_token if defined?(@session_by_token)
+
+      @session_by_token = authenticate_with_http_token { |token, _options| Session.for_device(token) }
     end
 
     # Local dev convenience for this single-owner instrument: sign in as the owner so the

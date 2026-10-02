@@ -8,7 +8,7 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { decodeWav, encodeWav, parseScore, type PlanarAudio, type Score } from '@kieranklaassen/live-mix'
@@ -22,6 +22,8 @@ import { MadeLibrary } from '@/pages/live/made-library'
 import {
   SESSION_LINK_KEY,
   ServerError,
+  SessionConflict,
+  packSession,
   readSessionLink,
   type Account,
   type SavedSession,
@@ -67,7 +69,7 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
     reach(call)
     if (!state.signedIn) throw new ServerError('Sign in to save sessions and open them again.', 401)
   }
-  const summary = ({ id, name, updatedAt }: SavedSession) => ({ id, name, updatedAt })
+  const summary = ({ id, name, updatedAt, revision }: SavedSession) => ({ id, name, updatedAt, revision })
 
   const server: SessionServer = {
     async signIn(email, password) {
@@ -92,9 +94,14 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
       if (!saved) throw new ServerError('That saved session is gone.', 404)
       return JSON.parse(JSON.stringify(saved)) as SavedSession
     },
-    async save({ id, name, score, made, takes }: SessionDraft) {
+    async save({ id, revision, name, score, made, takes }: SessionDraft) {
       account(id === undefined ? 'create' : `update ${id}`)
-      if (id !== undefined && !kept.has(id)) throw new ServerError('That saved session is gone.', 404)
+      const before = id === undefined ? undefined : kept.get(id)
+      if (id !== undefined && !before) throw new ServerError('That saved session is gone.', 404)
+      // Saved from somewhere else since the revision this save started from: refused, as the Rails app does.
+      if (before && revision !== undefined && revision !== before.revision) {
+        throw new SessionConflict('This session was saved from somewhere else since it was opened here.', summary(before))
+      }
       const missing = takes.filter((take) => !audio.has(take.uid)).length
       if (missing > 0) throw new ServerError(`The audio of ${missing} recorded take was not uploaded`, 422)
       if ([...kept.values()].some((other) => other.name === name && other.id !== id)) {
@@ -104,6 +111,7 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
         id: id ?? ++lastId,
         name,
         updatedAt: new Date(Date.UTC(2026, 9, 2, 4, 0, ++clock)).toISOString(),
+        revision: before ? (before.revision ?? 0) + 1 : 0,
         score: JSON.parse(JSON.stringify(score)) as unknown,
         made: JSON.parse(JSON.stringify(made)) as unknown[],
         takes: JSON.parse(JSON.stringify(takes)) as unknown[],
@@ -216,12 +224,22 @@ function fakeDisk({ keepsPaths = true }: { keepsPaths?: boolean } = {}) {
  * New, Open or Save. Where there is an account each is a cell of the top bar;
  * where there is none they are lines of the File cell, which is opened first.
  */
-function line(testId: 'session-new' | 'session-open' | 'session-save' | 'session-save-as' | 'session-recent'): HTMLElement {
+function line(testId: (typeof LINES)[number]): HTMLElement {
   if (!screen.queryByTestId(testId)) fireEvent.click(screen.getByTestId('session-menu'))
   return screen.getByTestId(testId)
 }
 
-const LINES = ['session-new', 'session-open', 'session-save', 'session-save-as', 'session-recent'] as const
+const LINES = [
+  'session-new',
+  'session-open',
+  'session-save',
+  'session-save-as',
+  'session-recent',
+  'session-sign-in',
+  'session-account-open',
+  'session-account-save',
+  'session-sign-out',
+] as const
 
 /** An element by its test id, with the File cell opened for one of its lines. */
 function shown(testId: string): HTMLElement {
@@ -283,6 +301,10 @@ interface Setup {
   saveState?: SaveState
   /** What the page's swap refuses with, when it does. */
   refusal?: { message: string | null }
+  /** The desktop app: New, Open and Save under one File cell even with an account, which it reaches through its shell. */
+  menu?: boolean
+  /** Whether the account's server has answered yet (the desktop app before it has seen it: false). */
+  reachable?: boolean
 }
 
 /** The header's session cells on a page of their own, wired the way the live page wires them. */
@@ -297,6 +319,8 @@ function setup({
   storage = memoryStorage(),
   saveState = 'saved',
   refusal = { message: null },
+  menu,
+  reachable,
 }: Setup = {}) {
   const held: { sessions: SavedSessions | null; pickFile: (path?: string) => void } = {
     sessions: null,
@@ -320,6 +344,7 @@ function setup({
     }
     const sessions = useSavedSessions({
       server,
+      reachable,
       files,
       account: servedAccount,
       arrangement,
@@ -334,10 +359,25 @@ function setup({
     held.sessions = sessions
     const failed = (failure: Error) => setError(failure.message)
     // As the live page does each of these.
-    const saveFile = (as: boolean) => {
+    const saveFile = (as: boolean, toAccount = false) => {
       setError(null)
-      sessions.saveFile({ as }).catch(failed)
+      sessions
+        .saveFile({ as, account: toAccount })
+        .then((file) => file?.note && setError(file.note))
+        .catch(failed)
     }
+    const saveToAccount = () => {
+      const { current } = sessions
+      if (current && current.file !== null) return saveFile(false, true)
+      if (current && current.id !== null) return void sessions.save().catch(failed)
+      setPanel('save')
+    }
+    // The account has a newer save than the one on the field started from: the panel asks.
+    const newerId = sessions.newer ? `${sessions.newer.theirs.id}:${sessions.newer.theirs.revision}` : null
+    useEffect(() => {
+      if (newerId !== null) setPanelState('newer')
+      else setPanelState((open) => (open === 'newer' ? null : open))
+    }, [newerId])
     const openFile = (path?: string) => {
       setPanel(null)
       setError(null)
@@ -374,13 +414,16 @@ function setup({
               if (sessions.files) saveFile(true)
             }}
             onSaveFile={() => saveFile(true)}
-            onOpen={() => (sessions.available ? setPanel('open') : pickFile())}
+            onOpen={() => (sessions.available && !menu ? setPanel('open') : pickFile())}
             onPickFile={pickFile}
             onOpenFile={openFile}
             fileAsk={fileAsk}
+            menu={menu}
+            serverName={menu ? 'ambient.town' : null}
+            onSaveToAccount={saveToAccount}
           />
           {error && <span data-testid="session-error">{error}</span>}
-          <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />
+          {!menu && <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />}
         </header>
         <button type="button" data-testid="elsewhere">
           Elsewhere
@@ -705,8 +748,8 @@ describe('Save', () => {
     expect(page.beforeSave).toHaveBeenCalledTimes(1)
     expect([...kept.values()].map((saved) => saved.name)).toEqual(['Rain study'])
     expect(new Arrangement(parseScore(kept.get(1)!.score)).strokes).toEqual(page.arrangement.strokes)
-    expect(page.sessions.current).toEqual({ id: 1, file: null, name: 'Rain study', edited: false })
-    expect(readSessionLink(page.storage)).toEqual({ id: 1, file: null, name: 'Rain study', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: 1, file: null, name: 'Rain study', edited: false })
+    expect(readSessionLink(page.storage)).toMatchObject({ id: 1, file: null, name: 'Rain study', edited: false })
     expect(page.sessions.unsaved).toBe(false)
     const state = screen.getByTestId('save-state')
     expect(state.textContent).toBe('Rain study')
@@ -831,7 +874,7 @@ describe('Save', () => {
     kept.clear()
     await act(async () => void (await page.sessions.save()))
     expect([...kept.values()].map((saved) => [saved.id, saved.name])).toEqual([[2, 'Rain study']])
-    expect(page.sessions.current).toEqual({ id: 2, file: null, name: 'Rain study', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: 2, file: null, name: 'Rain study', edited: false })
   })
 
   it('counts an edit made while the save was out as not yet saved', async () => {
@@ -846,7 +889,7 @@ describe('Save', () => {
     })
 
     await act(async () => void (await page.sessions.save('Rain study')))
-    expect(page.sessions.current).toEqual({ id: 1, file: null, name: 'Rain study', edited: true })
+    expect(page.sessions.current).toMatchObject({ id: 1, file: null, name: 'Rain study', edited: true })
   })
 
   it('still knows after a reload that the session had changes the account lacks', async () => {
@@ -867,7 +910,7 @@ describe('Save', () => {
       arrangement: new Arrangement(parseScore(stored)),
     })
     await settle()
-    expect(second.sessions.current).toEqual({ id: 1, file: null, name: 'Rain study', edited: true })
+    expect(second.sessions.current).toMatchObject({ id: 1, file: null, name: 'Rain study', edited: true })
     act(() => second.arrangement.commit([stroke('a'), stroke('b'), stroke('c')], 'Paint'))
     act(() => void second.arrangement.undo())
     expect(second.sessions.current?.edited).toBe(true)
@@ -908,8 +951,8 @@ describe('Open', () => {
     await waitFor(() => expect(screen.queryByTestId('saved-sessions')).toBeNull())
     expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['one'])
     expect(page.arrangement.snapshot.canUndo).toBe(false)
-    expect(page.sessions.current).toEqual({ id: 1, file: null, name: 'One', edited: false })
-    expect(readSessionLink(page.storage)).toEqual({ id: 1, file: null, name: 'One', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: 1, file: null, name: 'One', edited: false })
+    expect(readSessionLink(page.storage)).toMatchObject({ id: 1, file: null, name: 'One', edited: false })
     expect(screen.getByTestId('save-state').textContent).toBe('One')
   })
 
@@ -942,7 +985,7 @@ describe('Open', () => {
 
     await act(async () => void (await page.sessions.open(2)))
     expect(page.arrangement.strokes).toHaveLength(2)
-    expect(page.sessions.current).toEqual({ id: 2, file: null, name: 'Two', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: 2, file: null, name: 'Two', edited: false })
   })
 
   it('leaves the field and its session alone when the one asked for cannot be opened', async () => {
@@ -961,7 +1004,7 @@ describe('Open', () => {
     expect((await refusal(() => page.sessions.open(4))).message).toMatch(/cannot be played here/)
 
     expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['one'])
-    expect(page.sessions.current).toEqual({ id: 1, file: null, name: 'One', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: 1, file: null, name: 'One', edited: false })
     expect(page.sessions.busy).toBeNull()
   })
 
@@ -1321,8 +1364,8 @@ describe('a session in a file, in the desktop app', () => {
     await waitFor(() => expect(page.sessions.current?.file).toBe(PLACE))
     expect(disk.state.dialogs).toEqual(['save Untitled'])
     expect(page.beforeSave).toHaveBeenCalledTimes(1)
-    expect(page.sessions.current).toEqual({ id: null, file: PLACE, name: 'Rain study', edited: false })
-    expect(readSessionLink(page.storage)).toEqual({ id: null, file: PLACE, name: 'Rain study', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: null, file: PLACE, name: 'Rain study', edited: false })
+    expect(readSessionLink(page.storage)).toMatchObject({ id: null, file: PLACE, name: 'Rain study', edited: false })
     expect(page.sessions.unsaved).toBe(false)
     const state = screen.getByTestId('save-state')
     expect(state.textContent).toBe('Rain study')
@@ -1367,7 +1410,7 @@ describe('a session in a file, in the desktop app', () => {
     await waitFor(() => expect(page.sessions.current?.file).toBe(OTHER))
     // The dialog started on the session's own name.
     expect(disk.state.dialogs).toEqual(['save Untitled', 'save Rain study'])
-    expect(page.sessions.current).toEqual({ id: null, file: OTHER, name: 'Rain, longer', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: null, file: OTHER, name: 'Rain, longer', edited: false })
     // The first file is as it was last saved: one stroke.
     const first = new Arrangement(parseScore((await readSessionFile(disk.kept.get(PLACE)!)).score as object))
     expect(first.strokes).toHaveLength(1)
@@ -1402,7 +1445,7 @@ describe('a session in a file, in the desktop app', () => {
     await waitFor(() => expect(page.arrangement.strokes).toHaveLength(2))
     expect(screen.queryByTestId('open-file-ask')).toBeNull()
     expect(page.swap).toHaveBeenCalledTimes(1)
-    expect(page.sessions.current).toEqual({ id: null, file: PLACE, name: 'Rain study', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: null, file: PLACE, name: 'Rain study', edited: false })
     expect(page.sessions.unsaved).toBe(false)
     expect(screen.getByTestId('save-state').textContent).toBe('Rain study')
   })
@@ -1485,7 +1528,7 @@ describe('a session in a file, in the desktop app', () => {
     cleanup()
 
     const second = setup({ files: disk.files, storage, arrangement: first.arrangement })
-    expect(second.sessions.current).toEqual({ id: null, file: PLACE, name: 'Rain study', edited: true })
+    expect(second.sessions.current).toMatchObject({ id: null, file: PLACE, name: 'Rain study', edited: true })
     fireEvent.click(line('session-save'))
     await waitFor(() => expect(second.sessions.current?.edited).toBe(false))
     // Straight over its file: nothing was asked.
@@ -1623,7 +1666,7 @@ describe('a session in a file, in the desktop app', () => {
         ['drums/kick.mp3', false, takeUrl(kickTake)],
         ['Rain', false, takeUrl(rainTake)],
       ])
-      expect(page.sessions.current).toEqual({ id: null, file: PLACE, name: 'Rain study', edited: false })
+      expect(page.sessions.current).toMatchObject({ id: null, file: PLACE, name: 'Rain study', edited: false })
       expect(page.sessions.unsaved).toBe(false)
     })
 
@@ -1802,7 +1845,7 @@ describe('a session in a file, in a browser', () => {
 
     // In the account under a name, the file is still a copy of it.
     await act(async () => void (await page.sessions.save('Rain study')))
-    expect(page.sessions.current).toEqual({ id: 1, file: null, name: 'Rain study', edited: false })
+    expect(page.sessions.current).toMatchObject({ id: 1, file: null, name: 'Rain study', edited: false })
 
     // Open lists the account's sessions, with a file a row below them.
     fireEvent.click(line('session-open'))
@@ -1814,6 +1857,465 @@ describe('a session in a file, in a browser', () => {
     await settle()
     // The field is a session of its own now: the account's is as it was saved.
     expect(page.sessions.current).toBeNull()
+  })
+})
+
+/** The ids of the strokes in a saved score. */
+function strokesOf(score: unknown): string[] {
+  const arrangement = new Arrangement()
+  arrangement.replace(parseScore(score as string | object))
+  return arrangement.strokes.map((each) => each.id)
+}
+
+describe('a session in a file and in the account, in the desktop app', () => {
+  const PLACE = '/music/Rain study.ambient'
+  const OTHER = '/music/Rain, longer.ambient'
+
+  /** The desktop app, signed in: a disk, and the account reached through its shell. */
+  function desktop(options: Setup = {}) {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true, ...options })
+    return { account, disk, page }
+  }
+
+  /** On a file and in the account, with one stroke: where most of these start. */
+  async function kept(options: Setup = {}) {
+    const all = desktop(options)
+    await settle()
+    act(() => all.page.arrangement.commit([stroke('a')], 'Paint'))
+    all.disk.pick(PLACE)
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(all.page.sessions.current?.file).toBe(PLACE))
+    fireEvent.click(line('session-account-save'))
+    await waitFor(() => expect(all.page.sessions.current?.id).toBe(1))
+    return all
+  }
+
+  /** The same session saved from another machine: the account's copy moves on, with one more stroke. */
+  async function savedElsewhere(account: ReturnType<typeof fakeServer>, ids: string[] = ['a', 'elsewhere']) {
+    const other = new Arrangement()
+    other.commit(ids.map((id) => stroke(id)), 'Paint')
+    const theirs = account.kept.get(1)!
+    return account.server.save({
+      id: 1,
+      revision: theirs.revision ?? undefined,
+      name: theirs.name,
+      ...packSession(other.serialize(), new MadeLibrary()),
+    })
+  }
+
+  const strokeIds = (arrangement: Arrangement) => arrangement.strokes.map((each) => each.id)
+  /** The strokes of what the file holds, and of what the account holds, by id. */
+  const inFile = async (disk: ReturnType<typeof fakeDisk>, place = PLACE) =>
+    strokesOf((await readSessionFile(disk.kept.get(place)!)).score)
+  const inAccount = (account: ReturnType<typeof fakeServer>, id = 1) => strokesOf(account.kept.get(id)!.score)
+
+  it('says nothing of an account until its server has answered, and keeps what it knew of one', async () => {
+    const storage = memoryStorage()
+    storage.setItem(
+      SESSION_LINK_KEY,
+      JSON.stringify({ id: 4, file: PLACE, name: 'Rain study', edited: false, revision: 2, behind: false }),
+    )
+    const { page } = desktop({ account: null, reachable: false, storage })
+    await settle()
+    expect(page.sessions.available).toBe(false)
+    fireEvent.click(screen.getByTestId('session-menu'))
+    expect(screen.queryByTestId('session-sign-in')).toBeNull()
+    expect(screen.queryByTestId('session-account-open')).toBeNull()
+    // The session is still the account's when the server is there again.
+    expect(page.sessions.current).toMatchObject({ id: 4, file: PLACE, revision: 2 })
+  })
+
+  it('signs in under File, and has the account there from then on, with no cell of its own in the bar', async () => {
+    const account = fakeServer({ signedIn: false })
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, menu: true })
+    await settle()
+    expect(screen.queryByTestId('sign-in')).toBeNull()
+    const signIn = line('session-sign-in')
+    expect(signIn.textContent).toBe('Sign in to ambient.town…')
+    expect(screen.queryByTestId('session-account-open')).toBeNull()
+
+    fireEvent.click(signIn)
+    expect(screen.getByTestId('session-menu-panel').textContent).toContain('Sign in to ambient.town')
+    expect(document.activeElement).toBe(screen.getByTestId('sign-in-email'))
+    type('sign-in-email', OWNER.email)
+    type('sign-in-password', PASSWORD)
+    fireEvent.submit(screen.getByTestId('sign-in-form'))
+    await waitFor(() => expect(page.sessions.account).toEqual(OWNER))
+    expect(page.onAccountChange).toHaveBeenCalledTimes(1)
+
+    // Back at the lines, which now have the account's.
+    const lines = [...screen.getByTestId('session-menu-lines').querySelectorAll('button')].map((each) => each.textContent)
+    expect(lines.slice(-3)).toEqual(['Open from account…', 'Save to account', `Sign out${OWNER.email}`])
+    expect(screen.queryByTestId('session-sign-in')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('session-sign-out'))
+    await waitFor(() => expect(page.sessions.account).toBeNull())
+    expect(line('session-sign-in')).toBeTruthy()
+  })
+
+  it('keeps a session in the account as well as in its file, and saves both at one press from then on', async () => {
+    const { account, disk, page } = await kept()
+    expect(page.sessions.current).toEqual({
+      id: 1,
+      file: PLACE,
+      name: 'Rain study',
+      edited: false,
+      revision: 0,
+      behind: false,
+    })
+    // It is in the account under the file's name, with what the file has.
+    expect(account.kept.get(1)?.name).toBe('Rain study')
+    expect(inAccount(account)).toEqual(['a'])
+    expect(await inFile(disk)).toEqual(['a'])
+    const row = line('session-account-save')
+    expect(row.textContent).toBe('In your accountin step')
+
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    expect(screen.getByTestId('session-account-save').textContent).toBe('In your accountchanged here')
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ edited: false, revision: 1, behind: false }))
+    expect(disk.state.dialogs).toEqual(['save Untitled'])
+    expect(inAccount(account)).toEqual(['a', 'b'])
+    expect(await inFile(disk)).toEqual(['a', 'b'])
+    expect(screen.queryByTestId('session-error')).toBeNull()
+  })
+
+  it('asks a session with no file for a name, and keeps it in the account when it is saved to a file later', async () => {
+    const { account, disk, page } = desktop()
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    fireEvent.click(line('session-account-save'))
+    type('save-session-name', 'Rain study')
+    fireEvent.submit(screen.getByTestId('save-session-form'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, file: null, revision: 0 }))
+    expect(account.kept.get(1)?.name).toBe('Rain study')
+
+    // Saved to a file for the first time, it is the same session of the account, now on a file too.
+    disk.pick(PLACE)
+    fireEvent.click(line('session-save-as'))
+    await waitFor(() => expect(page.sessions.current?.file).toBe(PLACE))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, behind: false }))
+
+    // Saved as another file from there, it leaves the account's copy with the first.
+    disk.pick(OTHER)
+    fireEvent.click(line('session-save-as'))
+    await waitFor(() => expect(page.sessions.current?.file).toBe(OTHER))
+    expect(page.sessions.current).toMatchObject({ id: null, revision: null, behind: false })
+    expect(account.kept.size).toBe(1)
+    expect(line('session-account-save').textContent).toBe('Save to account')
+  })
+
+  it('opens a session saved on another machine from the account', async () => {
+    const { account, page } = desktop()
+    const other = new Arrangement()
+    other.commit([stroke('theirs')], 'Paint')
+    await account.server.save({ name: 'From the laptop', ...packSession(other.serialize(), new MadeLibrary()) })
+    await settle()
+
+    fireEvent.click(line('session-account-open'))
+    await waitFor(() => expect(screen.getByTestId('saved-session-open').textContent).toContain('From the laptop'))
+    fireEvent.click(screen.getByTestId('saved-session-open'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, file: null, name: 'From the laptop' }))
+    expect(strokeIds(page.arrangement)).toEqual(['theirs'])
+    expect(screen.getByTestId('save-state').textContent).toBe('From the laptop')
+  })
+
+  it('picks up a newer save by itself when nothing here would be lost, into the file as well', async () => {
+    const { account, disk, page } = await kept()
+    await savedElsewhere(account)
+
+    let did: unknown
+    await act(async () => void (did = await page.sessions.sync({ pull: true })))
+    expect(did).toBe('pulled')
+    expect(strokeIds(page.arrangement)).toEqual(['a', 'elsewhere'])
+    expect(page.sessions.current).toEqual({
+      id: 1,
+      file: PLACE,
+      name: 'Rain study',
+      edited: false,
+      revision: 1,
+      behind: false,
+    })
+    expect(page.sessions.newer).toBeNull()
+    expect(await inFile(disk)).toHaveLength(2)
+    // In step now: another look finds nothing to do.
+    await act(async () => void (did = await page.sessions.sync({ pull: true })))
+    expect(did).toBeNull()
+  })
+
+  it('stays on its file when the file cannot be given the newer save, and Save writes it then', async () => {
+    const { account, disk, page } = await kept()
+    await savedElsewhere(account)
+    disk.state.fails = 'The disk is full.'
+
+    let did: unknown
+    await act(async () => void (did = await page.sessions.sync({ pull: true })))
+    expect(did).toBe('pulled')
+    // The field has the newer save; its file does not yet, and the session says so. Nothing is asked.
+    expect(page.sessions.newer).toBeNull()
+    expect(strokeIds(page.arrangement)).toEqual(['a', 'elsewhere'])
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: true, revision: 1 })
+    expect(await inFile(disk)).toHaveLength(1)
+
+    disk.state.fails = null
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, behind: false })
+    expect(await inFile(disk)).toHaveLength(2)
+    expect(inAccount(account)).toHaveLength(2)
+    expect(page.sessions.newer).toBeNull()
+  })
+
+  describe('when the account already has a session of the file’s name', () => {
+    /** A file here that was never in the account, and one of its name saved to the account from another machine. */
+    async function sameName() {
+      const all = desktop()
+      const other = new Arrangement()
+      other.commit([stroke('theirs')], 'Paint')
+      await all.account.server.save({ name: 'Rain study', ...packSession(other.serialize(), new MadeLibrary()) })
+      await settle()
+      act(() => all.page.arrangement.commit([stroke('mine')], 'Paint'))
+      all.disk.pick(PLACE)
+      fireEvent.click(line('session-save'))
+      await waitFor(() => expect(all.page.sessions.current?.file).toBe(PLACE))
+      fireEvent.click(line('session-account-save'))
+      await waitFor(() => expect(screen.getByTestId('session-newer')).toBeTruthy())
+      return all
+    }
+
+    it('asks which of the two stays, and neither goes over the other before the answer', async () => {
+      const { account, disk, page } = await sameName()
+      expect(screen.getByTestId('session-newer').textContent).toContain('Your account has one of this name')
+      expect(page.sessions.newer).toMatchObject({ mine: true, named: true, theirs: { id: 1, name: 'Rain study' } })
+      // Still not the account's, and the account's is as it was.
+      expect(page.sessions.current).toMatchObject({ id: null, file: PLACE, behind: false })
+      expect(inAccount(account)).toEqual(['theirs'])
+      expect(await inFile(disk)).toEqual(['mine'])
+      expect(account.calls.filter((call) => call === 'create')).toHaveLength(1)
+
+      // Left unanswered, a look at the account and a plain Save change nothing there.
+      fireEvent.click(screen.getByText('Cancel'))
+      await act(async () => void (await page.sessions.sync({ pull: true })))
+      await act(async () => void (await page.sessions.saveFile()))
+      expect(inAccount(account)).toEqual(['theirs'])
+      expect(page.sessions.current).toMatchObject({ id: null, file: PLACE })
+    })
+
+    it('saves this one over the account’s when told to keep it, and is that session from then on', async () => {
+      const { account, page } = await sameName()
+      fireEvent.click(screen.getByTestId('session-newer-keep'))
+      await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, revision: 1, behind: false }))
+      expect(inAccount(account)).toEqual(['mine'])
+      expect(account.kept.size).toBe(1)
+      expect(page.sessions.newer).toBeNull()
+    })
+
+    it('opens the account’s into the field and the file when told to, and is that session from then on', async () => {
+      const { account, disk, page } = await sameName()
+      fireEvent.click(screen.getByTestId('session-newer-open'))
+      await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, revision: 0, edited: false }))
+      expect(strokeIds(page.arrangement)).toEqual(['theirs'])
+      expect(await inFile(disk)).toEqual(['theirs'])
+      expect(inAccount(account)).toEqual(['theirs'])
+      expect(page.sessions.newer).toBeNull()
+    })
+
+    it('keeps both when the file is saved as another name first', async () => {
+      const { account, disk, page } = await sameName()
+      fireEvent.click(screen.getByText('Cancel'))
+      disk.pick(OTHER)
+      await act(async () => void (await page.sessions.saveFile({ as: true })))
+      expect(page.sessions.newer).toBeNull()
+      await act(async () => void (await page.sessions.saveFile({ account: true })))
+      expect(page.sessions.current).toMatchObject({ id: 2, file: OTHER, name: 'Rain, longer', revision: 0 })
+      expect(inAccount(account, 1)).toEqual(['theirs'])
+      expect(inAccount(account, 2)).toEqual(['mine'])
+    })
+  })
+
+  it('does that at the start and at sign-in, and asks instead while the app is in use', async () => {
+    const first = await kept()
+    await savedElsewhere(first.account)
+    const storage = first.page.storage
+    first.page.unmount()
+    cleanup()
+
+    // The app is opened again: the field has what was there, and the account's newer save comes by itself.
+    const arrangement = new Arrangement()
+    arrangement.replace(parseScore(first.page.arrangement.serialize()))
+    const again = setup({
+      server: first.account.server,
+      files: first.disk.files,
+      account: OWNER,
+      menu: true,
+      storage,
+      arrangement,
+    })
+    await waitFor(() => expect(again.sessions.current?.revision).toBe(1))
+    expect(strokeIds(arrangement)).toEqual(['a', 'elsewhere'])
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+
+    // Saved elsewhere once more while the app is open: a look asks, and opens nothing.
+    await savedElsewhere(first.account, ['a', 'elsewhere', 'later'])
+    let did: unknown
+    await act(async () => void (did = await again.sessions.sync()))
+    expect(did).toBe('newer')
+    expect(strokeIds(arrangement)).toEqual(['a', 'elsewhere'])
+    expect(again.sessions.newer).toMatchObject({ mine: false, theirs: { id: 1, revision: 2 } })
+    const panel = screen.getByTestId('session-newer')
+    expect(panel.textContent).toContain('A newer save is in your account')
+    expect(panel.textContent).toContain('Nothing here has changed since')
+    expect(screen.queryByTestId('session-newer-keep')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('session-newer-open'))
+    await waitFor(() => expect(strokeIds(arrangement)).toEqual(['a', 'elsewhere', 'later']))
+    await waitFor(() => expect(again.sessions.current).toMatchObject({ revision: 2, edited: false, file: PLACE }))
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+  })
+
+  it('asks which stays when both have changed, and Keep mine saves this one over the other', async () => {
+    const { account, disk, page } = await kept()
+    act(() => page.arrangement.commit([stroke('a'), stroke('mine')], 'Paint'))
+    await savedElsewhere(account)
+
+    let did: unknown
+    await act(async () => void (did = await page.sessions.sync({ pull: true })))
+    expect(did).toBe('newer')
+    // Nothing was opened: the changes here are still here.
+    expect(strokeIds(page.arrangement)).toEqual(['a', 'mine'])
+    expect(page.sessions.newer).toMatchObject({ mine: true })
+    expect(screen.getByTestId('session-newer').textContent).toContain('The one here has changes that save does not have')
+
+    fireEvent.click(screen.getByTestId('session-newer-keep'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ revision: 2, edited: false, behind: false }))
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(inAccount(account)).toEqual(['a', 'mine'])
+    expect(await inFile(disk)).toEqual(['a', 'mine'])
+  })
+
+  it('opens theirs over the changes here when that is what is picked', async () => {
+    const { account, disk, page } = await kept()
+    act(() => page.arrangement.commit([stroke('a'), stroke('mine')], 'Paint'))
+    await savedElsewhere(account)
+    await act(async () => void (await page.sessions.sync()))
+
+    fireEvent.click(screen.getByTestId('session-newer-open'))
+    await waitFor(() => expect(strokeIds(page.arrangement)).toEqual(['a', 'elsewhere']))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ revision: 1, edited: false, file: PLACE }))
+    expect(await inFile(disk)).toEqual(['a', 'elsewhere'])
+    // The account's copy is as the other machine left it.
+    expect(account.kept.get(1)?.revision).toBe(1)
+  })
+
+  it('writes the file and asks, when Save meets a newer save it had not heard of', async () => {
+    const { account, disk, page } = await kept()
+    await savedElsewhere(account)
+    act(() => page.arrangement.commit([stroke('a'), stroke('mine')], 'Paint'))
+
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(screen.getByTestId('session-newer')).toBeTruthy())
+    // The file has the save; the account still has the other machine's, and is marked as behind.
+    expect(await inFile(disk)).toEqual(['a', 'mine'])
+    expect(inAccount(account)).toEqual(['a', 'elsewhere'])
+    expect(page.sessions.current).toMatchObject({ edited: false, revision: 0, behind: true })
+    expect(page.sessions.newer).toMatchObject({ mine: true, theirs: { revision: 1 } })
+    expect(screen.queryByTestId('session-error')).toBeNull()
+  })
+
+  it('saves to the file when the account cannot be reached, says so, and gives the account the save later', async () => {
+    const { account, disk, page } = await kept()
+    account.state.down = true
+    act(() => page.arrangement.commit([stroke('a'), stroke('offline')], 'Paint'))
+
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ edited: false, behind: true }))
+    expect(await inFile(disk)).toHaveLength(2)
+    expect(inAccount(account)).toHaveLength(1)
+    expect(screen.getByTestId('session-error').textContent).toBe(
+      'Saved to its file. The account could not be reached: your account gets it at the next save.',
+    )
+    expect(line('session-account-save').textContent).toBe('In your accountwaiting')
+    expect(screen.getByTestId('save-state').getAttribute('title')).toContain('Your account does not have the last save yet')
+
+    // Still down: a look changes nothing. Up again: the account is given what the file has.
+    let did: unknown
+    await act(async () => void (did = await page.sessions.sync()))
+    expect(did).toBeNull()
+    account.state.down = false
+    await act(async () => void (did = await page.sessions.sync()))
+    expect(did).toBe('pushed')
+    expect(page.sessions.current).toMatchObject({ revision: 1, behind: false, edited: false })
+    expect(inAccount(account)).toHaveLength(2)
+  })
+
+  it('saves to the file alone once signed out, and to both again after signing in', async () => {
+    const { account, disk, page } = await kept()
+    fireEvent.click(line('session-sign-out'))
+    await waitFor(() => expect(page.sessions.account).toBeNull())
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ edited: false, id: 1 }))
+    expect(await inFile(disk)).toHaveLength(2)
+    expect(inAccount(account)).toHaveLength(1)
+    // The account lacks that save: the link says so, and signing in again gives it.
+    expect(page.sessions.current?.behind).toBe(true)
+
+    await act(async () => void (await page.sessions.signIn(OWNER.email, PASSWORD)))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ behind: false, revision: 1 }))
+    expect(inAccount(account)).toHaveLength(2)
+  })
+
+  it('says what each line of the account does, and leaves no control without a text', async () => {
+    const said = (testId: string) => shown(testId).getAttribute('data-lm-info') ?? ''
+    const missing = () => undescribedControls(document.body).filter((name) => name !== '[data-testid="elsewhere"]')
+    const { account, page } = await kept()
+    expect(said('session-account-open')).toMatch(/^Lists the sessions saved to your account/)
+    expect(said('session-account-save')).toContain('Save writes its file and the account together')
+    expect(said('session-sign-out')).toContain(`Signs ${OWNER.email} out of ambient.town`)
+    expect(said('session-save')).toContain('and saves it to your account with the same press')
+    expect(said('save-state')).toContain('Your account has the same save.')
+    expect(missing()).toEqual([])
+
+    act(() => page.arrangement.commit([stroke('a'), stroke('mine')], 'Paint'))
+    await savedElsewhere(account)
+    await act(async () => void (await page.sessions.sync()))
+    expect(screen.getByTestId('session-newer')).toBeTruthy()
+    expect(screen.getByTestId('session-newer-open').getAttribute('data-lm-info')).toContain('are lost')
+    expect(screen.getByTestId('session-newer-keep').getAttribute('data-lm-info')).toContain('over the account')
+    expect(missing()).toEqual([])
+  })
+})
+
+describe('a newer save, in the Rails app', () => {
+  it('asks under Save when a save is refused, and Keep mine saves over the other', async () => {
+    const account = fakeServer()
+    const page = setup({ server: account.server, account: OWNER })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    fireEvent.click(line('session-save'))
+    type('save-session-name', 'Rain study')
+    fireEvent.submit(screen.getByTestId('save-session-form'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, revision: 0 }))
+
+    // Saved from the desktop app meanwhile.
+    const other = new Arrangement()
+    other.commit([stroke('a'), stroke('desktop')], 'Paint')
+    await account.server.save({ id: 1, revision: 0, name: 'Rain study', ...packSession(other.serialize(), new MadeLibrary()) })
+
+    act(() => page.arrangement.commit([stroke('a'), stroke('browser')], 'Paint'))
+    fireEvent.click(line('session-save'))
+    await waitFor(() => expect(screen.getByTestId('session-newer')).toBeTruthy())
+    expect(screen.getByTestId('session-save-panel').contains(screen.getByTestId('session-newer'))).toBe(true)
+    expect(page.sessions.current).toMatchObject({ edited: true, revision: 0 })
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'desktop'])
+
+    fireEvent.click(screen.getByTestId('session-newer-keep'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ edited: false, revision: 2 }))
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'browser'])
+    expect(screen.queryByTestId('session-newer')).toBeNull()
   })
 })
 

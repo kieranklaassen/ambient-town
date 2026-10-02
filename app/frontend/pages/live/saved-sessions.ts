@@ -51,6 +51,12 @@ export interface SavedSummary {
   name: string
   /** When it was last saved, as ISO 8601. */
   updatedAt: string
+  /**
+   * How many times it has been saved over: it goes up by one with each save,
+   * wherever that is from, so a copy of it elsewhere can tell that it is
+   * behind. Null from a server that does not count.
+   */
+  revision: number | null
 }
 
 /** A recorded take a saved session uses: what its score calls it, and what the account does. */
@@ -71,6 +77,12 @@ export interface SavedSession extends SavedSummary {
 /** What is sent to be saved: over the session `id` names, or as a new one without it. */
 export interface SessionDraft {
   id?: number
+  /**
+   * The revision the session on the field was opened or last saved at: the
+   * server refuses the save when the account's copy has been saved over since
+   * (`SessionConflict`). Left out, the save goes over whatever is there.
+   */
+  revision?: number
   name: string
   score: unknown
   made: readonly MadeSound[]
@@ -91,7 +103,22 @@ export class ServerError extends Error {
   }
 }
 
-/** What the page asks of the Rails app. The static build has none of this. */
+/**
+ * The save was refused: the session in the account has been saved from
+ * somewhere else since this one was opened or last saved here. `theirs` is
+ * the account's copy as it stands.
+ */
+export class SessionConflict extends ServerError {
+  constructor(
+    message: string,
+    readonly theirs: SavedSummary,
+  ) {
+    super(message, 409)
+    this.name = 'SessionConflict'
+  }
+}
+
+/** What the page asks of the Rails app. The static build has none of this; the desktop app asks through its shell (session-account.ts). */
 export interface SessionServer {
   signIn(email: string, password: string): Promise<Account>
   signOut(): Promise<void>
@@ -125,6 +152,7 @@ function summaryFrom(value: unknown): SavedSummary {
     id: value.id,
     name: value.name,
     updatedAt: typeof value.updated_at === 'string' ? value.updated_at : '',
+    revision: typeof value.revision === 'number' ? value.revision : null,
   }
 }
 
@@ -154,6 +182,9 @@ export function railsSessionServer(
     if (!response.ok) {
       const answer = await read(response)
       const said = isRecord(answer) && typeof answer.error === 'string' ? answer.error : null
+      if (response.status === 409 && isRecord(answer) && isRecord(answer.current)) {
+        throw new SessionConflict(said ?? 'This session was saved from somewhere else.', summaryFrom(answer.current))
+      }
       throw new ServerError(said ?? `The server answered ${response.status}.`, response.status)
     }
     return response
@@ -240,6 +271,10 @@ export interface SessionLink {
   name: string
   /** Changed since it was last saved there (the browser has the changes either way). */
   edited: boolean
+  /** The account's revision of it that the field was opened from or last saved as; null when it is in no account or the server does not count. */
+  revision: number | null
+  /** Its file has a save the account does not: the account could not be reached then, and gets it at the next chance. */
+  behind: boolean
 }
 
 export function readSessionLink(storage: StorageLike | null): SessionLink | null {
@@ -249,7 +284,14 @@ export function readSessionLink(storage: StorageLike | null): SessionLink | null
     const id = typeof saved.id === 'number' ? saved.id : null
     const file = typeof saved.file === 'string' && saved.file !== '' ? saved.file : null
     if (id === null && file === null) return null
-    return { id, file, name: saved.name, edited: saved.edited === true }
+    return {
+      id,
+      file,
+      name: saved.name,
+      edited: saved.edited === true,
+      revision: id !== null && typeof saved.revision === 'number' ? saved.revision : null,
+      behind: id !== null && saved.behind === true,
+    }
   } catch {
     return null
   }

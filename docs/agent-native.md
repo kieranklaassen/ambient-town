@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-187 things a person can do: 178 an agent can do too, through 127 tools, and 9 only a person can.
+190 things a person can do: 181 an agent can do too, through 129 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -223,17 +223,20 @@ A new control needs its tool and its row:
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, File, New session (the New cell with an account), which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
 | Draw another start for the piece (its reverb, key and seed), or go back to a plain one | The empty field, Another and Plain under its first line | `set_start` | A new session is drawn one by itself. One undo step. The agent can also name the space and its size, and read what the piece started on. |
-| Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S | `save_session` | Rails app, signed in. |
-| See the sessions saved to the account and open one | Header, Open; Mod+O | `list_saved_sessions`, `open_session` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. Rails app, signed in. |
+| Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S; in the desktop app, File, Save to account | `save_session` | Signed in: the Rails app, or the desktop app once it has signed in to its server. |
+| See the sessions saved to the account and open one | Header, Open; Mod+O; in the desktop app, File, Open from account | `list_saved_sessions`, `open_session` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. Signed in. |
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
 | Save the session to a file on disk, and as another file | Header, File, Save and Save As (a row of the Save panel with an account), and the session's name beside it; Mod+S and Mod+Shift+S; the File menu in the desktop app | `save_session_file` | The person picks the place in the system's dialog; the agent cannot. In the desktop app the session stays on its file; in a browser the file is a copy to keep. |
 | Open a session from a file | Header, File, Open and the recent files under it (a row of the Open panel with an account); Mod+O; the File menu and its Open Recent in the desktop app | `open_session_file` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. The agent can name only a file saved or opened there before. |
+| Keep a session that is on a file in the account too, so one press saves both | Desktop app: File, Save to account; Save from then on | `save_session_file` | save_session_file with account. When the account cannot be reached the file is still written, and the account is given the save at the next chance. |
+| See whether the account has a newer save of the session than the one here, from another machine or a browser | By itself when the app starts, at sign-in and when its window comes forward; File, In your account | `sync_session` | At the start a newer save is opened by itself when nothing here would be lost; otherwise it is asked about. |
+| Choose between the session here and a newer save of it in the account | The panel under File (under Save in the Rails app): Open it, Keep mine | `settle_newer_save` | One of the two is lost either way; the agent is told to ask first. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | Settings menu, Agent key (desktop app) | `set_agent_key` | The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only. |
 | Pick the model the desktop app's agent window and Make ask | Settings menu, Agent key, Model (desktop app) | `set_agent_model` | The next message goes to the model picked; the choice is kept on the computer, beside the key. |
 | Give the desktop app an API key of your own from the clipboard, and have it forget that key | Settings menu, Agent key: Use key on clipboard, Forget given key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. |
-| Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
+| Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out; in the desktop app, File, Sign in and Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane, the settings menu, and on a small screen the top bar's menu and the paint toolbar's Piece cells | Header, Agent; header, gear; Mod+, opens the settings; top bar, Menu; paint toolbar, Piece | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
 ### Transport and history
@@ -467,6 +470,8 @@ A new control needs its tool and its row:
 | `save_session` | Save the session |  |
 | `open_session` | Open a saved session | cannot be undone |
 | `delete_saved_session` | Delete a saved session | cannot be undone |
+| `sync_session` | Check the account |  |
+| `settle_newer_save` | Pick this or the newer save | cannot be undone |
 | `save_session_file` | Save the session to a file |  |
 | `open_session_file` | Open a session file | cannot be undone |
 

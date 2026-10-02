@@ -25,6 +25,7 @@ import {
   SESSION_LINK_KEY,
   SESSION_NAME_LENGTH,
   ServerError,
+  SessionConflict,
   adoptMadeSounds,
   fetchTakes,
   isReadableSession,
@@ -218,26 +219,25 @@ describe('the Rails app, asked with fetch', () => {
 
   it('lists, opens, saves and deletes at the arrangements paths', async () => {
     vi.stubGlobal('document', { querySelector: () => null })
-    const summary = { id: 4, name: 'Rain study', updated_at: '2026-10-02T03:40:00Z' }
+    const summary = { id: 4, name: 'Rain study', updated_at: '2026-10-02T03:40:00Z', revision: 2 }
     const { server, asked } = answering(
       json({ arrangements: [summary] }),
       json({ ...summary, score: { tracks: [] }, made: [{ sampleId: MADE }] }),
       json(summary, 201),
-      json({ ...summary, name: 'Rain study 2' }),
+      json({ ...summary, name: 'Rain study 2', revision: 3 }),
       new Response(null, { status: 204 }),
       new Response(null, { status: 204 }),
     )
-    const listed = { id: 4, name: 'Rain study', updatedAt: '2026-10-02T03:40:00Z' }
+    const listed = { id: 4, name: 'Rain study', updatedAt: '2026-10-02T03:40:00Z', revision: 2 }
 
     expect(await server.list()).toEqual([listed])
     // Saved before sessions kept their takes: it has none.
     expect(await server.open(4)).toEqual({ ...listed, score: { tracks: [] }, made: [{ sampleId: MADE }], takes: [] })
     // Without an id it is a new saved session; with one, it is saved over.
     expect(await server.save({ name: 'Rain study', score: { tracks: [] }, made: [], takes: [] })).toEqual(listed)
-    expect(await server.save({ id: 4, name: 'Rain study 2', score: { tracks: [] }, made: [], takes: [] })).toEqual({
-      ...listed,
-      name: 'Rain study 2',
-    })
+    expect(
+      await server.save({ id: 4, revision: 2, name: 'Rain study 2', score: { tracks: [] }, made: [], takes: [] }),
+    ).toEqual({ ...listed, name: 'Rain study 2', revision: 3 })
     await server.remove(4)
     await server.signOut()
 
@@ -250,13 +250,40 @@ describe('the Rails app, asked with fetch', () => {
       'DELETE /session',
     ])
     expect(asked[0].init.body).toBeUndefined()
-    // The id is in the path, not the body.
+    // The id is in the path, not the body; the revision it started from goes with it.
     expect(JSON.parse(asked[3].init.body as string)).toEqual({
+      revision: 2,
       name: 'Rain study 2',
       score: { tracks: [] },
       made: [],
       takes: [],
     })
+  })
+
+  it('says who saved over it when a save is refused for starting from an older revision', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const theirs = { id: 4, name: 'Rain study', updated_at: '2026-10-02T05:00:00Z', revision: 5 }
+    const { server } = answering(
+      json({ error: 'This session was saved from somewhere else since it was opened here.', current: theirs }, 409),
+      // A refusal of that status that names nothing is a refusal like any other.
+      json({ error: 'No.' }, 409),
+    )
+    const draft = { id: 4, revision: 3, name: 'Rain study', score: { tracks: [] }, made: [], takes: [] }
+
+    const refused = await server.save(draft).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(SessionConflict)
+    expect((refused as SessionConflict).status).toBe(409)
+    expect((refused as SessionConflict).message).toBe('This session was saved from somewhere else since it was opened here.')
+    expect((refused as SessionConflict).theirs).toEqual({
+      id: 4,
+      name: 'Rain study',
+      updatedAt: '2026-10-02T05:00:00Z',
+      revision: 5,
+    })
+
+    const plain = await server.save(draft).catch((error: unknown) => error)
+    expect(plain).toBeInstanceOf(ServerError)
+    expect(plain).not.toBeInstanceOf(SessionConflict)
   })
 
   it('lists the takes the account has, uploads one as a form and fetches one as it was uploaded', async () => {
@@ -305,8 +332,9 @@ describe('which saved session is on the field', () => {
     const { storage, items } = memoryStorage()
     expect(readSessionLink(storage)).toBeNull()
 
-    storeSessionLink(storage, { id: 4, file: null, name: 'Rain study', edited: true })
-    expect(readSessionLink(storage)).toEqual({ id: 4, file: null, name: 'Rain study', edited: true })
+    const link = { id: 4, file: null, name: 'Rain study', edited: true, revision: 3, behind: true }
+    storeSessionLink(storage, link)
+    expect(readSessionLink(storage)).toEqual(link)
 
     storeSessionLink(storage, null)
     expect(items.has(SESSION_LINK_KEY)).toBe(false)
@@ -323,6 +351,9 @@ describe('which saved session is on the field', () => {
       file: null,
       name: 'x',
       edited: false,
+      // One linked before saves were counted: which revision it started from is not known.
+      revision: null,
+      behind: false,
     })
     // A session on a file, in the account, or both; one on neither is no link.
     const linked = (link: object) => readSessionLink(memoryStorage({ [SESSION_LINK_KEY]: JSON.stringify(link) }).storage)
@@ -331,6 +362,13 @@ describe('which saved session is on the field', () => {
       file: '/music/Rain.ambient',
       name: 'Rain',
       edited: true,
+      revision: null,
+      behind: false,
+    })
+    // A revision and being behind are the account's: a session that is in none has neither.
+    expect(linked({ file: '/music/Rain.ambient', name: 'Rain', revision: 3, behind: true })).toMatchObject({
+      revision: null,
+      behind: false,
     })
     expect(linked({ id: 4, file: '/music/Rain.ambient', name: 'Rain' })).toMatchObject({ id: 4, file: '/music/Rain.ambient' })
     expect(linked({ id: null, file: '', name: 'Rain' })).toBeNull()
@@ -349,7 +387,9 @@ describe('which saved session is on the field', () => {
         throw new Error('blocked')
       },
     }
-    expect(() => storeSessionLink(blocked, { id: 1, file: null, name: 'x', edited: false })).not.toThrow()
+    expect(() =>
+      storeSessionLink(blocked, { id: 1, file: null, name: 'x', edited: false, revision: 0, behind: false }),
+    ).not.toThrow()
     expect(() => storeSessionLink(blocked, null)).not.toThrow()
     expect(readSessionLink(blocked)).toBeNull()
   })

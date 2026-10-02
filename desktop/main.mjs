@@ -38,6 +38,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  net,
   protocol,
   session,
   shell,
@@ -47,6 +48,7 @@ import {
 import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/native/shell'
 
 import { startBridge } from '../bridge/server.mjs'
+import { Account } from './account.mjs'
 import { AgentKey } from './agent-key.mjs'
 import { chooseModel, modelNow } from './agent-model.mjs'
 import { TurnFailed, answerTurn } from './agent-turn.mjs'
@@ -173,7 +175,14 @@ function start() {
 }
 
 /** What the page is told about its surroundings, through the preload script. */
-const desktop = { host: null, pluginHostError: null, pluginFolders: pluginFolders(), start: start(), bridge: null }
+const desktop = {
+  host: null,
+  pluginHostError: null,
+  pluginFolders: pluginFolders(),
+  start: start(),
+  bridge: null,
+  account: false,
+}
 let pluginHost = null
 let bridge = null
 
@@ -323,6 +332,29 @@ const sessionFiles = new SessionFiles({
     if (app.isReady()) setMenu()
   },
 })
+
+/**
+ * The account: the Rails app that keeps saved sessions, signed in to from
+ * here (`account.mjs`). `AMBIENT_LIVE_SERVER` names another server than
+ * ambient.town, and empty says there is none to ask.
+ */
+const account =
+  process.env.AMBIENT_LIVE_SERVER === ''
+    ? null
+    : new Account({
+        dir: app.getPath('userData'),
+        server: process.env.AMBIENT_LIVE_SERVER,
+        // Chromium's own network: the system's proxy and certificates.
+        fetch: (input, init) => net.fetch(input, init),
+      })
+desktop.account = account !== null
+
+function accountAnswer(action) {
+  if (!account) return null
+  if (action === 'look') return account.look()
+  if (action === 'sign-out') return account.signOut()
+  return account.status()
+}
 
 /** A session file the app was opened with, kept until the page asks for it. */
 let pendingFile = null
@@ -595,6 +627,17 @@ if (!app.requestSingleInstanceLock()) {
   )
   ipcMain.handle('ambient-live:session-recent', (event) =>
     fromApp(event.senderFrame?.url) ? sessionFiles.recent() : [],
+  )
+  // The account: who is signed in, signing in and out, and the page's requests for saved sessions.
+  // The token stays here.
+  ipcMain.handle('ambient-live:account', (event, action) =>
+    fromApp(event.senderFrame?.url) ? accountAnswer(action) : null,
+  )
+  ipcMain.handle('ambient-live:account-sign-in', (event, email, password) =>
+    fromApp(event.senderFrame?.url) && account ? account.signIn(email, password) : null,
+  )
+  ipcMain.handle('ambient-live:account-request', (event, request) =>
+    fromApp(event.senderFrame?.url) && account ? account.request(request) : null,
   )
   // The file the app was opened with, once: the page asks when it is there to open it.
   ipcMain.handle('ambient-live:session-pending', (event) => {

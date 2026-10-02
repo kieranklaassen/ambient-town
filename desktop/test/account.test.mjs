@@ -1,0 +1,300 @@
+// The account, from the desktop app, against a stand-in for the Rails app on
+// this machine: nothing here reaches a real server, and the password and
+// tokens are made up.
+
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
+
+import { ACCOUNT_FILE, Account, DEFAULT_SERVER, multipart, serverName, serverOrigin } from '../account.mjs'
+
+const EMAIL = 'owner@example.com'
+const PASSWORD = 'made-up-password'
+
+/** A server that answers as the Rails app does for a device, and keeps what it was asked. */
+function standIn() {
+  const state = { tokens: new Set(), asked: [], arrangements: [{ id: 1, name: 'Dusk', updated_at: '2026-10-02T21:00:00Z', revision: 0 }], takes: new Map(), up: true }
+  let issued = 0
+  const server = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = Buffer.concat(chunks)
+    state.asked.push({ method: request.method, path: request.url, headers: request.headers, body })
+    const answer = (status, value, type = 'application/json') => {
+      response.writeHead(status, { 'Content-Type': type })
+      response.end(value === null ? undefined : type === 'application/json' ? JSON.stringify(value) : value)
+    }
+    if (request.url === '/up') return state.up ? answer(200, '<html></html>', 'text/html') : answer(503, '', 'text/html')
+    if (request.url === '/device' && request.method === 'POST') {
+      const sent = JSON.parse(body.toString())
+      if (sent.email_address !== EMAIL || sent.password !== PASSWORD) {
+        return answer(401, { error: 'Try another email address or password.' })
+      }
+      issued += 1
+      const token = `made-up-token-${issued}`
+      state.tokens.add(token)
+      return answer(201, { account: { email: EMAIL }, token })
+    }
+    const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1]
+    if (!token || !state.tokens.has(token)) return answer(401, { error: 'Sign in to save sessions and open them again.' })
+    if (request.url === '/device' && request.method === 'GET') return answer(200, { account: { email: EMAIL } })
+    if (request.url === '/device' && request.method === 'DELETE') {
+      state.tokens.delete(token)
+      response.writeHead(204)
+      return response.end()
+    }
+    if (request.url === '/arrangements' && request.method === 'GET') return answer(200, { arrangements: state.arrangements })
+    if (request.url === '/arrangements' && request.method === 'POST') {
+      const saved = { id: 2, name: JSON.parse(body.toString()).name, updated_at: '2026-10-02T22:00:00Z', revision: 0 }
+      state.arrangements.unshift(saved)
+      return answer(201, saved)
+    }
+    if (request.url === '/arrangements/1' && request.method === 'PATCH') {
+      return answer(409, { error: 'This session was saved from somewhere else since it was opened here.', current: state.arrangements.at(-1) })
+    }
+    if (request.url === '/takes' && request.method === 'POST') {
+      state.takes.set('uploaded', body)
+      return answer(201, { uid: 'uploaded' })
+    }
+    if (request.url === '/takes/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11') {
+      return answer(200, Buffer.from([82, 73, 70, 70, 0, 255, 1]), 'audio/wav')
+    }
+    return answer(404, { error: 'That saved session is gone.' })
+  })
+  return {
+    state,
+    start: () => new Promise((done) => server.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${server.address().port}`))),
+    stop: () => new Promise((done) => server.close(done)),
+  }
+}
+
+let rails
+let url
+let dir
+const make = (options = {}) => new Account({ dir, server: url, device: 'Ambient Town desktop test', ...options })
+const text = (answer) => JSON.parse(Buffer.from(answer.body).toString())
+
+before(async () => {
+  rails = standIn()
+  url = await rails.start()
+})
+after(() => rails.stop())
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'ambient-town-account-'))
+  rails.state.asked.length = 0
+  rails.state.tokens.clear()
+  rails.state.up = true
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+describe('the server', () => {
+  it('is named as a person would name it, and is an http address or the app’s own', () => {
+    assert.equal(serverName(DEFAULT_SERVER), 'ambient.town')
+    assert.equal(serverName('http://localhost:3000'), 'localhost:3000')
+    assert.equal(serverOrigin(' https://ambient.town/live?x=1 '), 'https://ambient.town')
+    assert.equal(serverOrigin('file:///etc/passwd'), null)
+    assert.equal(serverOrigin('ambient.town'), null)
+    assert.equal(serverOrigin(undefined), null)
+    // Told something that is no address, the app keeps to its own server.
+    assert.equal(new Account({ dir, server: 'not an address' }).status().server, 'ambient.town')
+  })
+})
+
+describe('before anyone signs in', () => {
+  it('has no account, and offers a sign-in only once the server has answered', async () => {
+    const account = make()
+    assert.deepEqual(account.status(), { server: new URL(url).host, available: false, account: null })
+    assert.deepEqual(await account.look(), { server: new URL(url).host, available: true, account: null })
+    assert.equal(rails.state.asked[0].path, '/up')
+    // Remembered: the next launch offers it without asking again, on the network or off it.
+    rails.state.asked.length = 0
+    const next = make()
+    assert.equal(next.status().available, true)
+    await next.look()
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('offers nothing while the server is not there', async () => {
+    rails.state.up = false
+    assert.equal((await make().look()).available, false)
+    const nowhere = new Account({ dir, server: 'http://127.0.0.1:9' })
+    assert.equal((await nowhere.look()).available, false)
+    assert.equal(existsSync(join(dir, ACCOUNT_FILE)), false)
+  })
+
+  it('answers the page’s requests itself: nobody is signed in', async () => {
+    const answer = await make().request({ method: 'GET', path: '/arrangements' })
+    assert.equal(answer.status, 401)
+    assert.equal(text(answer).error, 'Sign in to save sessions and open them again.')
+    assert.deepEqual(rails.state.asked, [])
+  })
+})
+
+describe('signing in', () => {
+  it('sends the address and password once, and keeps the token and never the password', async () => {
+    const account = make()
+    assert.deepEqual(await account.signIn(EMAIL, PASSWORD), { account: { email: EMAIL } })
+    assert.deepEqual(account.status(), { server: new URL(url).host, available: true, account: { email: EMAIL } })
+
+    const [asked] = rails.state.asked
+    assert.equal(`${asked.method} ${asked.path}`, 'POST /device')
+    assert.equal(asked.headers['user-agent'], 'Ambient Town desktop test')
+    assert.deepEqual(JSON.parse(asked.body.toString()), { email_address: EMAIL, password: PASSWORD })
+
+    const file = join(dir, ACCOUNT_FILE)
+    const kept = readFileSync(file, 'utf8')
+    assert.match(JSON.parse(kept).token, /^made-up-token-\d+$/)
+    assert.equal(kept.includes(PASSWORD), false)
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
+    // What the page is told has no token in it.
+    assert.equal(JSON.stringify(account.status()).includes('made-up-token'), false)
+  })
+
+  it('says what the server said about a wrong password, and signs nobody in', async () => {
+    const account = make()
+    assert.deepEqual(await account.signIn(EMAIL, 'wrong'), {
+      error: 'Try another email address or password.',
+      status: 401,
+    })
+    assert.equal(account.status().account, null)
+    assert.deepEqual(await account.signIn(EMAIL), { error: 'Give an email address and a password.', status: 422 })
+  })
+
+  it('says so when the server cannot be reached', async () => {
+    const account = new Account({ dir, server: 'http://127.0.0.1:9' })
+    assert.deepEqual(await account.signIn(EMAIL, PASSWORD), { error: '127.0.0.1:9 could not be reached.', status: 0 })
+  })
+
+  it('is still signed in at the next launch, and signed out when pointed at another server', async () => {
+    await make().signIn(EMAIL, PASSWORD)
+    assert.deepEqual(make().status().account, { email: EMAIL })
+    assert.equal(new Account({ dir, server: 'https://elsewhere.example' }).status().account, null)
+  })
+
+  it('finds out at a look that the sign-in was ended somewhere else', async () => {
+    const account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    assert.deepEqual((await account.look()).account, { email: EMAIL })
+    rails.state.tokens.clear()
+    assert.equal((await account.look()).account, null)
+    assert.equal(make().status().account, null)
+    // Signed out, the sign-in is still offered.
+    assert.equal(account.status().available, true)
+  })
+
+  it('stays signed in while the server cannot be reached', async () => {
+    await make().signIn(EMAIL, PASSWORD)
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ ...JSON.parse(readFileSync(join(dir, ACCOUNT_FILE), 'utf8')), server: 'http://127.0.0.1:9' }),
+    )
+    const offline = new Account({ dir, server: 'http://127.0.0.1:9' })
+    assert.deepEqual((await offline.look()).account, { email: EMAIL })
+    assert.equal((await offline.request({ method: 'GET', path: '/arrangements' })).status, 0)
+    assert.deepEqual(offline.status().account, { email: EMAIL })
+  })
+})
+
+describe('signed in', () => {
+  let account
+  beforeEach(async () => {
+    account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    rails.state.asked.length = 0
+  })
+
+  it('asks the server with the token, and hands the page the answer as it came', async () => {
+    const listed = await account.request({ method: 'GET', path: '/arrangements' })
+    assert.equal(listed.status, 200)
+    assert.match(listed.type, /^application\/json/)
+    assert.equal(text(listed).arrangements[0].name, 'Dusk')
+    assert.match(rails.state.asked[0].headers.authorization, /^Bearer made-up-token-\d+$/)
+    assert.equal(rails.state.tokens.has(rails.state.asked[0].headers.authorization.slice(7)), true)
+
+    const saved = await account.request({ method: 'POST', path: '/arrangements', json: { name: 'Dawn', score: { tracks: [] } } })
+    assert.equal(saved.status, 201)
+    assert.equal(rails.state.asked[1].headers['content-type'], 'application/json')
+    assert.deepEqual(JSON.parse(rails.state.asked[1].body.toString()), { name: 'Dawn', score: { tracks: [] } })
+
+    // A refusal is the page's to read too.
+    const refused = await account.request({ method: 'PATCH', path: '/arrangements/1', json: '{"name":"Dusk","revision":0}' })
+    assert.equal(refused.status, 409)
+    assert.equal(text(refused).current.name, 'Dusk')
+    assert.equal(rails.state.asked[2].body.toString(), '{"name":"Dusk","revision":0}')
+  })
+
+  it('sends a take’s audio as a form, and brings one back as bytes', async () => {
+    const audio = Uint8Array.from([82, 73, 70, 70, 0, 13, 10, 255, 45, 45])
+    const sent = await account.request({
+      method: 'POST',
+      path: '/takes',
+      form: { fields: { uid: '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11' }, file: { field: 'audio', name: 'take.wav', type: 'audio/wav', bytes: audio } },
+    })
+    assert.equal(sent.status, 201)
+    const [asked] = rails.state.asked
+    const [, boundary] = /^multipart\/form-data; boundary=(.+)$/.exec(asked.headers['content-type'])
+    // As a browser's form: read back with the web's own parser.
+    const form = await new Response(asked.body, { headers: { 'Content-Type': asked.headers['content-type'] } }).formData()
+    assert.equal(form.get('uid'), '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11')
+    assert.equal(form.get('audio').name, 'take.wav')
+    assert.equal(form.get('audio').type, 'audio/wav')
+    assert.deepEqual(new Uint8Array(await form.get('audio').arrayBuffer()), audio)
+    assert.ok(boundary.length > 20)
+
+    const fetched = await account.request({ method: 'GET', path: '/takes/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11' })
+    assert.equal(fetched.type, 'audio/wav')
+    assert.deepEqual(fetched.body, Uint8Array.from([82, 73, 70, 70, 0, 255, 1]))
+
+    assert.equal((await account.request({ method: 'POST', path: '/takes', form: { fields: {} } })).status, 422)
+  })
+
+  it('asks for nothing but the saved sessions and their takes', async () => {
+    for (const [method, path] of [
+      ['GET', '/'],
+      ['GET', '/device'],
+      ['DELETE', '/device'],
+      ['POST', '/session'],
+      ['POST', '/samples'],
+      ['GET', '/arrangements/1/../../device'],
+      ['GET', '/arrangements?x=1'],
+      ['GET', '//elsewhere.example/arrangements'],
+      ['PUT', '/arrangements/1'],
+      ['GET', '/takes/../device'],
+      ['POST', '/soundcloud/uploads'],
+      [undefined, undefined],
+    ]) {
+      const answer = await account.request({ method, path })
+      assert.equal(answer.status, 403, `${method} ${path}`)
+    }
+    assert.equal((await account.request()).status, 403)
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('is signed out here when the server says the token is no good', async () => {
+    rails.state.tokens.clear()
+    assert.equal((await account.request({ method: 'GET', path: '/arrangements' })).status, 401)
+    assert.equal(account.status().account, null)
+  })
+
+  it('signs out here and on the server', async () => {
+    assert.deepEqual(await account.signOut(), { server: new URL(url).host, available: true, account: null })
+    assert.equal(rails.state.tokens.size, 0)
+    assert.equal(readFileSync(join(dir, ACCOUNT_FILE), 'utf8').includes('made-up-token'), false)
+    assert.equal(make().status().account, null)
+    // Again changes nothing and asks nothing.
+    rails.state.asked.length = 0
+    await account.signOut()
+    assert.deepEqual(rails.state.asked, [])
+  })
+})
+
+describe('a form', () => {
+  it('keeps a name with quotes or line ends in it from breaking out of its header', () => {
+    const { body } = multipart({ uid: 'x' }, { field: 'audio', name: 'a"\r\nX-Evil: 1.wav', type: 'audio/wav', bytes: Uint8Array.from([1]) })
+    assert.equal(body.toString('latin1').includes('X-Evil: 1.wav"\r\nContent-Type'), true)
+    assert.equal(/\r\nX-Evil/.test(body.toString('latin1')), false)
+  })
+})

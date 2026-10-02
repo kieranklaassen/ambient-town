@@ -144,6 +144,10 @@ lets it in from then on. `/up` answers without it, so deploys are unaffected.
 To change the password, export the new one and run `bin/kamal deploy`:
 everyone is asked again. To open the site, deploy with it unset.
 
+The desktop app is not asked for it. It signs in as the owner at `/device`
+with the email address and password (File, Sign in to ambient.town…), and a
+request that carries its token passes.
+
 ## Change the owner's password
 
 `OWNER_PASSWORD` is read only when the owner account is created, so changing
@@ -172,7 +176,10 @@ and the owner connects again.
 A session saved with Save is on the server too: its score, the recipes of the
 sounds made in the app, and the audio of its takes. Signed in on another
 computer, Open has it. What is on the field between saves is kept by each
-browser in `localStorage` and is not sent anywhere.
+browser in `localStorage` and is not sent anywhere. The desktop app saves to
+the same account once it is signed in: nothing is set up for it on the server,
+and the column that counts saves is added by the migration a deploy runs
+(`docs/cloud-sync.md`).
 
 ## Answers that take a while
 

@@ -6,6 +6,7 @@ import type { Arrangement } from './arrangement'
 import type { MadeLibrary } from './made-library'
 import {
   ServerError,
+  SessionConflict,
   fetchTakes,
   isReadableSession,
   keepTakes,
@@ -43,14 +44,42 @@ export interface SessionFile {
   /** The file's path in the desktop app; null in a browser, where it is a copy the session does not stay on. */
   path: string | null
   bytes: number
+  /**
+   * How it went with the account, for a session that is kept there too:
+   * `saved` when the account has this save, `behind` when it could not be
+   * given it (`note` says why; it gets it at the next chance), `newer` when
+   * the account's copy was saved from somewhere else meanwhile and the person
+   * has to choose. Absent for a session that is in no account.
+   */
+  account?: 'saved' | 'behind' | 'newer'
+  note?: string
+}
+
+/**
+ * The account's copy of the session on the field was saved from somewhere
+ * else since this one was opened or last saved here.
+ */
+export interface NewerSave {
+  /** The account's copy as it stands. */
+  theirs: SavedSummary
+  /** The session here has something that copy lacks: opening theirs loses it. */
+  mine: boolean
+  /**
+   * The session here was never in the account, and the account has one of
+   * its name: taken to be the same session, saved from another machine, for
+   * the person to say which stays.
+   */
+  named?: boolean
 }
 
 /** What a session that has never been saved is called, in the file it is first saved to. */
 const UNTITLED = 'Untitled'
 
 interface UseSavedSessionsOptions {
-  /** The Rails app; null in the static build and the desktop app, which keep sessions in files. */
+  /** The account's server: the Rails app behind the page, or in the desktop app its shell's way to it; null in the static build. */
   server: SessionServer | null
+  /** The server has answered at some time; false where it has not yet (the desktop app before it has seen its server). */
+  reachable?: boolean
   /** Where a session is written as a file and read from one; null where there is nowhere to. */
   files?: SessionFiles | null
   /** Who the page was served to; null when signed out. */
@@ -100,15 +129,33 @@ export interface SavedSessions {
    * as a new one when there is none or `copy` is set. `name` renames it.
    */
   save: (name?: string, options?: { copy?: boolean }) => Promise<SavedSummary>
+  /**
+   * The account's copy of the session on the field is not the one this
+   * started from: someone saved it from another machine or browser. Null
+   * while the two are in step.
+   */
+  newer: NewerSave | null
+  /**
+   * Looks at the account's copy of the session on the field. When the account
+   * is only missing the last save to the file, it is given it. When the
+   * account has a newer save and nothing here has changed, `pull` opens it
+   * (and writes it to the session's file); otherwise `newer` says so and the
+   * person chooses. Answers with what it did, or null for nothing.
+   */
+  sync: (options?: { pull?: boolean }) => Promise<'pulled' | 'pushed' | 'newer' | null>
+  /** Answers `newer`: `theirs` opens the account's copy in place of this one, `mine` saves this one over it. */
+  settle: (keep: 'theirs' | 'mine') => Promise<void>
   open: (id: number) => Promise<SavedSummary>
   remove: (id: number) => Promise<void>
   /**
    * Writes the session to a file: over its own, or to one the person picks
    * when it has none or `as` is set, and it is on that file from then on.
    * Null when they cancel. In a browser every save asks, and the session
-   * stays where it was: the file is a copy.
+   * stays where it was: the file is a copy. A session that is in the account
+   * too goes there with the same press, and `account` puts one there that is
+   * not yet.
    */
-  saveFile: (options?: { as?: boolean }) => Promise<SessionFile | null>
+  saveFile: (options?: { as?: boolean; account?: boolean }) => Promise<SessionFile | null>
   /**
    * Opens a session from the file at `path` (one saved or opened here
    * before), or from one the person picks. Null when they cancel.
@@ -119,6 +166,8 @@ export interface SavedSessions {
   /** Clears the field, the instrument and the effects: an empty session, saved nowhere yet. Throws when it cannot right now. */
   startNew: () => void
 }
+
+const messageFrom = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** True while the field holds something a person made: a stroke, a sound, or an edit that can be undone. */
 function touched(arrangement: Arrangement): boolean {
@@ -133,6 +182,7 @@ function touched(arrangement: Arrangement): boolean {
  */
 export function useSavedSessions({
   server,
+  reachable = true,
   files = null,
   account: servedAccount,
   arrangement,
@@ -177,6 +227,13 @@ export function useSavedSessions({
   takesRef.current = takes
   const soundFilesRef = useRef(soundFiles)
   soundFilesRef.current = soundFiles
+  const accountRef = useRef(account)
+  accountRef.current = account
+  const sessionsRef = useRef(sessions)
+  sessionsRef.current = sessions
+  const busyRef = useRef(busy)
+  busyRef.current = busy
+  const [newer, setNewer] = useState<NewerSave | null>(null)
 
   /** The one place the link changes: state, the ref the callbacks read, and storage. */
   const relink = useCallback(
@@ -229,6 +286,7 @@ export function useSavedSessions({
       if (error instanceof ServerError && error.status === 401 && what !== 'signing-in') {
         setAccount(null)
         setSessions([])
+        setNewer(null)
       }
       throw error
     } finally {
@@ -247,16 +305,47 @@ export function useSavedSessions({
     return listed
   }, [asking, requireServer])
 
-  const email = account?.email ?? null
-  useEffect(() => {
-    if (!server || email === null) {
-      setSessions([])
-      return
-    }
-    void refresh().catch(() => {
-      // The list stays empty; opening the panel asks again and says why.
-    })
-  }, [server, email, refresh])
+  /** Signed out, by the person or by the server: the list goes, and so does any question about the account's copy. */
+  const signedOut = useCallback(() => {
+    setAccount(null)
+    setSessions([])
+    setNewer(null)
+  }, [])
+
+  /**
+   * Puts what was read of the arrangement in the account: over the session
+   * `id` names, which the server refuses when it has been saved from somewhere
+   * else since `revision` (`newer` then says so), or as a new one.
+   */
+  const push = useCallback(
+    async (
+      target: SessionServer,
+      serialized: string,
+      name: string,
+      { id, revision }: { id?: number; revision?: number | null } = {},
+    ): Promise<SavedSummary> => {
+      // The audio of its takes goes first: the session is saved once the account has it.
+      const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
+      const packed = packSession(serialized, made, kept)
+      let saved: SavedSummary
+      try {
+        saved = await target.save({
+          ...(id === undefined ? {} : { id, ...(revision == null ? {} : { revision }) }),
+          name,
+          ...packed,
+        })
+      } catch (error) {
+        if (error instanceof SessionConflict) setNewer({ theirs: error.theirs, mine: true })
+        // Deleted from the account meanwhile (in another browser): it is saved afresh.
+        if (!(error instanceof ServerError && error.status === 404 && id !== undefined)) throw error
+        saved = await target.save({ name, ...packed })
+      }
+      setNewer(null)
+      setSessions((listed) => [saved, ...listed.filter((entry) => entry.id !== saved.id)])
+      return saved
+    },
+    [made],
+  )
 
   const signIn = useCallback(
     async (address: string, password: string) => {
@@ -270,10 +359,9 @@ export function useSavedSessions({
 
   const signOut = useCallback(async () => {
     await asking(null, () => requireServer().signOut())
-    setAccount(null)
-    setSessions([])
+    signedOut()
     onAccountChangeRef.current?.()
-  }, [asking, requireServer])
+  }, [asking, requireServer, signedOut])
 
   const save = useCallback(
     async (name?: string, options: { copy?: boolean } = {}) => {
@@ -286,26 +374,23 @@ export function useSavedSessions({
         // Read together: edits made while the requests are out are not in it.
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
-        // The audio of its takes goes first: the session is saved once the account has it.
-        const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
-        const packed = packSession(serialized, made, kept)
         const over = options.copy || current?.id == null ? undefined : current.id
-        let saved: SavedSummary
-        try {
-          saved = await target.save({ ...(over === undefined ? {} : { id: over }), name: wanted, ...packed })
-        } catch (error) {
-          // Deleted from the account meanwhile (in another browser): it is saved afresh.
-          if (!(error instanceof ServerError && error.status === 404 && over !== undefined)) throw error
-          saved = await target.save({ name: wanted, ...packed })
+        const saved = await push(target, serialized, wanted, { id: over, revision: current?.revision })
+        const file = options.copy ? null : (current?.file ?? null)
+        if (file !== null && current) {
+          // On a file too, which this did not write: the account has what is on the field, and the
+          // session is as much changed since its file was written as it was.
+          const now = linkRef.current ?? current
+          relink({ ...now, id: saved.id, revision: saved.revision, behind: false })
+          return saved
         }
         // A copy is a session of its own; the file, if it has one, stays the first one's.
-        relink({ id: saved.id, file: options.copy ? null : (current?.file ?? null), name: saved.name, edited: false })
+        relink({ id: saved.id, file, name: saved.name, edited: false, revision: saved.revision, behind: false })
         markSaved(mark)
-        setSessions((listed) => [saved, ...listed.filter((entry) => entry.id !== saved.id)])
         return saved
       })
     },
-    [arrangement, asking, made, markSaved, relink, requireServer],
+    [arrangement, asking, markSaved, push, relink, requireServer],
   )
 
   const open = useCallback(
@@ -320,9 +405,10 @@ export function useSavedSessions({
         const moved = await fetchTakes(target, takesRef.current, saved.takes, takesNamedBy(saved))
         const score = unpackSession(saved, made, moved)
         swapRef.current(score)
-        relink({ id: saved.id, file: null, name: saved.name, edited: false })
+        setNewer(null)
+        relink({ id: saved.id, file: null, name: saved.name, edited: false, revision: saved.revision, behind: false })
         markSaved(arrangement.editMark)
-        return { id: saved.id, name: saved.name, updatedAt: saved.updatedAt }
+        return { id: saved.id, name: saved.name, updatedAt: saved.updatedAt, revision: saved.revision }
       })
     },
     [arrangement, asking, made, markSaved, relink, requireServer],
@@ -343,7 +429,8 @@ export function useSavedSessions({
       // What is on the field stays; it is no longer a session of the account, though its file is still its file.
       const current = linkRef.current
       if (current?.id !== id) return
-      if (current.file !== null) return relink({ ...current, id: null })
+      setNewer(null)
+      if (current.file !== null) return relink({ ...current, id: null, revision: null, behind: false })
       relink(null)
       // Saved nowhere now: what is on the field would be lost.
       savedMarkRef.current = Number.NaN
@@ -364,8 +451,67 @@ export function useSavedSessions({
     return files
   }, [files])
 
+  /** The bytes of a session file for what was read of the arrangement. */
+  const fileBytes = useCallback(
+    async (serialized: string, name: string): Promise<Uint8Array> => {
+      // The audio of its takes goes into the file with it.
+      const bundle = takesForFile()
+      const kept = await keepTakes(bundle.server, takesRef.current, takesIn(parseScore(serialized), made))
+      // So do the audio files of its Local and Library sounds, as they are.
+      const carried = await readSoundFiles(soundFilesIn(parseScore(serialized), made), {
+        ...browserSoundFiles,
+        ...soundFilesRef.current,
+      })
+      return packSessionFile({ name, ...packSession(serialized, made, kept), files: carried }, bundle.audio)
+    },
+    [made],
+  )
+
+  /**
+   * Gives the account what was just written to the session's file. Whatever
+   * goes wrong, the file has the save: the link says the account is behind,
+   * and the answer says why in words for the person.
+   */
+  const pushAfterFile = useCallback(
+    async (
+      serialized: string,
+      fileName: string,
+      { id, revision }: { id: number | null; revision: number | null },
+    ): Promise<Pick<SessionFile, 'account' | 'note'>> => {
+      if (!server) return {}
+      try {
+        if (id === null) {
+          // Its first save to the account. One of its name there is most likely this session,
+          // saved from another machine: neither goes over the other until the person says which.
+          const listed = await refresh().catch(() => sessionsRef.current)
+          const theirs = listed.find((entry) => entry.name === (sessionName(fileName) ?? UNTITLED))
+          if (theirs) {
+            setNewer({ theirs, mine: true, named: true })
+            return { account: 'newer' }
+          }
+        }
+        // The account keeps the name it has for it: two machines may call their files differently.
+        const name = sessionsRef.current.find((entry) => entry.id === id)?.name ?? sessionName(fileName) ?? UNTITLED
+        const saved = await push(server, serialized, name, { id: id ?? undefined, revision })
+        const now = linkRef.current
+        // Edits made while the request was out stay marked.
+        if (now) relink({ ...now, id: saved.id, revision: saved.revision, behind: false })
+        return { account: 'saved' }
+      } catch (error) {
+        if (error instanceof SessionConflict) return { account: 'newer' }
+        if (error instanceof ServerError && error.status === 401) {
+          signedOut()
+          return { account: 'behind', note: 'Saved to its file. Sign in again to save it to your account too.' }
+        }
+        const why = error instanceof ServerError && error.status === 0 ? 'The account could not be reached' : messageFrom(error)
+        return { account: 'behind', note: `Saved to its file. ${why.replace(/\.$/, '')}: your account gets it at the next save.` }
+      }
+    },
+    [push, refresh, relink, server, signedOut],
+  )
+
   const saveFile = useCallback(
-    async ({ as = false }: { as?: boolean } = {}): Promise<SessionFile | null> => {
+    async ({ as = false, account: toAccount = false }: { as?: boolean; account?: boolean } = {}): Promise<SessionFile | null> => {
       const target = requireFiles()
       const current = linkRef.current
       return asking('saving', async () => {
@@ -373,31 +519,28 @@ export function useSavedSessions({
         // Read together: edits made while the file is written are not in it.
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
-        // The audio of its takes goes into the file with it.
-        const bundle = takesForFile()
-        const kept = await keepTakes(bundle.server, takesRef.current, takesIn(parseScore(serialized), made))
-        // So do the audio files of its Local and Library sounds, as they are.
-        const carried = await readSoundFiles(soundFilesIn(parseScore(serialized), made), {
-          ...browserSoundFiles,
-          ...soundFilesRef.current,
-        })
         const name = current?.name ?? UNTITLED
-        const bytes = await packSessionFile(
-          { name, ...packSession(serialized, made, kept), files: carried },
-          bundle.audio,
-        )
+        const bytes = await fileBytes(serialized, name)
         const written = await target.save({ path: as ? null : (current?.file ?? null), name, bytes })
         if (!written) return null
         readRecent()
-        if (written.path !== null) {
-          // The session is on this file from here on, under the file's name; Save As leaves the account's copy behind.
-          relink({ id: as ? null : (current?.id ?? null), file: written.path, name: written.name, edited: false })
-          markSaved(mark)
-        }
-        return { name: written.name, path: written.path, bytes: bytes.length }
+        const file: SessionFile = { name: written.name, path: written.path, bytes: bytes.length }
+        // In a browser the file is a copy: the session stays where it was.
+        if (written.path === null) return file
+        // The session is on this file from here on, under the file's name. Saved as another file, it
+        // leaves the account's copy behind with the first one; a session that had no file keeps it.
+        const id = as && current?.file != null ? null : (current?.id ?? null)
+        const revision = id === null ? null : (current?.revision ?? null)
+        const goes = accountRef.current !== null && (id !== null || toAccount)
+        relink({ id, file: written.path, name: written.name, edited: false, revision, behind: id !== null })
+        markSaved(mark)
+        // On another file now, and not in the account: what was asked of the first one is not asked of this.
+        if (as && id === null) setNewer(null)
+        if (!goes) return file
+        return { ...file, ...(await pushAfterFile(serialized, written.name, { id, revision })) }
       })
     },
-    [arrangement, asking, made, markSaved, readRecent, relink, requireFiles],
+    [arrangement, asking, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles],
   )
 
   const openFile = useCallback(
@@ -418,7 +561,12 @@ export function useSavedSessions({
         const score = unpackSession(brought, made, brought.moved)
         swapRef.current(score)
         // In a browser the file was only where it came from: the session is on none.
-        relink(picked.path === null ? null : { id: null, file: picked.path, name: picked.name, edited: false })
+        setNewer(null)
+        relink(
+          picked.path === null
+            ? null
+            : { id: null, file: picked.path, name: picked.name, edited: false, revision: null, behind: false },
+        )
         markSaved(arrangement.editMark)
         readRecent()
         return { name: picked.name, path: picked.path, bytes: picked.bytes.length }
@@ -430,12 +578,133 @@ export function useSavedSessions({
 
   const startNew = useCallback(() => {
     swapRef.current(null)
+    setNewer(null)
     relink(null)
     markSaved(arrangement.editMark)
   }, [arrangement, markSaved, relink])
 
+  /**
+   * Opens the account's copy of the session on the field in its place. A
+   * session that is on a file stays on it, and the file is written with what
+   * came, so the two are in step again.
+   */
+  const pull = useCallback(
+    async (id: number, onto: SessionLink | null = null) => {
+      const before = linkRef.current
+      const kept = onto ?? (before?.id === id ? before : null)
+      const opened = await open(id)
+      if (!kept || kept.file === null || !files) return
+      const { file } = kept
+      // Still on its file, which has yet to be given what was opened: should
+      // the write fail, the session shows as changed and Save tries again.
+      relink({ id, file, name: kept.name, edited: true, revision: opened.revision, behind: false })
+      savedMarkRef.current = Number.NaN
+      const serialized = arrangement.serialize()
+      const mark = arrangement.editMark
+      await asking('saving', async () => {
+        const written = await files.save({ path: file, name: kept.name, bytes: await fileBytes(serialized, kept.name) })
+        if (!written || written.path === null) return
+        relink({ id, file: written.path, name: written.name, edited: false, revision: opened.revision, behind: false })
+        markSaved(mark)
+        readRecent()
+      })
+    },
+    [arrangement, asking, fileBytes, files, markSaved, open, readRecent, relink],
+  )
+
+  const sync = useCallback(
+    async ({ pull: mayPull = false }: { pull?: boolean } = {}) => {
+      const current = linkRef.current
+      if (!server || accountRef.current === null || busyRef.current !== null) return null
+      let listed: readonly SavedSummary[]
+      try {
+        listed = await refresh()
+      } catch {
+        // Not reachable, or signed out meanwhile: nothing to say about it now.
+        return null
+      }
+      const link = linkRef.current
+      if (!current || current.id === null || link?.id !== current.id || busyRef.current !== null) return null
+      const theirs = listed.find((entry) => entry.id === link.id)
+      // Gone from the account (the next save puts it back), or a server that does not count saves.
+      if (!theirs || theirs.revision === null) return null
+      if (link.revision === null) {
+        // Linked before saves were counted: taken to be in step from here.
+        relink({ ...link, revision: theirs.revision })
+        return null
+      }
+      if (theirs.revision <= link.revision) {
+        setNewer(null)
+        // The file has a save the account could not be given then, and nothing has changed since: it goes now.
+        if (!link.behind || link.edited) return null
+        try {
+          const saved = await asking('saving', () =>
+            push(server, arrangement.serialize(), theirs.name, { id: link.id ?? undefined, revision: link.revision }),
+          )
+          const now = linkRef.current
+          if (now?.id === saved.id) relink({ ...now, revision: saved.revision, behind: false })
+          return 'pushed'
+        } catch (error) {
+          return error instanceof SessionConflict ? 'newer' : null
+        }
+      }
+      const mine = link.edited || link.behind
+      if (mine || !mayPull) {
+        setNewer({ theirs, mine })
+        return 'newer'
+      }
+      try {
+        await pull(theirs.id)
+        return 'pulled'
+      } catch {
+        // It is on the field and its file could not be written: the session shows as changed, and Save writes it.
+        const now = linkRef.current
+        if (now?.id === theirs.id && now.revision !== null && now.revision >= theirs.revision) return 'pulled'
+        // It could not take the field's place right now: the person is asked instead.
+        setNewer({ theirs, mine })
+        return 'newer'
+      }
+    },
+    [arrangement, asking, pull, push, refresh, relink, server],
+  )
+
+  const settle = useCallback(
+    async (keep: 'theirs' | 'mine') => {
+      const asked = newer
+      const link = linkRef.current
+      // The account's session of this name becomes this one's, whichever of the two stays.
+      const theirsToBe = asked?.named === true && link !== null && link.id === null
+      if (!asked || !link || (link.id !== asked.theirs.id && !theirsToBe)) return void setNewer(null)
+      if (keep === 'theirs') return pull(asked.theirs.id, link)
+      // This one goes over theirs: it is saved as if it had started from their save.
+      relink({ ...link, id: asked.theirs.id, revision: asked.theirs.revision })
+      setNewer(null)
+      if (link.file !== null && files) {
+        const written = await saveFile()
+        if (written?.account === 'behind') throw new Error(written.note)
+      } else {
+        await save()
+      }
+    },
+    [files, newer, pull, relink, save, saveFile],
+  )
+
+  // Signed in, at the start or just now: the list, and a look at whether the
+  // session on the field is still the account's latest. Nothing here has to be
+  // lost for the newer one to come, so it comes by itself.
+  const email = account?.email ?? null
+  const syncRef = useRef(sync)
+  syncRef.current = sync
+  useEffect(() => {
+    if (!server || email === null) {
+      setSessions([])
+      return
+    }
+    void syncRef.current({ pull: true })
+  }, [server, email])
+
   return {
-    available: server !== null,
+    available: server !== null && reachable,
     account,
     sessions,
     current: link,
@@ -446,6 +715,9 @@ export function useSavedSessions({
     signOut,
     refresh,
     save,
+    newer,
+    sync,
+    settle,
     open,
     remove,
     saveFile,

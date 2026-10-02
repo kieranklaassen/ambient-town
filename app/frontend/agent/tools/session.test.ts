@@ -19,6 +19,7 @@ import { AUDIO_HELD, AUDIO_OFF } from './shared'
 const engine = { context: { sampleRate: 44_100 } } as unknown as LiveEngine
 
 const STATIC_BUILD = /^This is the static build/
+const NO_ACCOUNT = /^There is no account to save to here/
 
 async function call(host: TestHost, name: string, args: unknown = {}) {
   const outcome = await runTool(host, name, args, 'script')
@@ -1066,9 +1067,59 @@ describe('saving to the account', () => {
       ['open_session', { sessionId: 1 }],
       ['delete_saved_session', { sessionId: 1 }],
     ] as const) {
-      expect(await refusal(staticBuild, name, args), name).toMatch(STATIC_BUILD)
+      expect(await refusal(staticBuild, name, args), name).toMatch(NO_ACCOUNT)
       expect(await refusal(signedOut, name, args), name).toMatch(SIGNED_OUT)
     }
+  })
+
+  it('asks the same of the two that keep a session in step with the account', async () => {
+    const staticBuild = createTestHost()
+    const signedOut = createTestHost({ server: true })
+    expect(await refusal(staticBuild, 'sync_session')).toMatch(NO_ACCOUNT)
+    expect(await refusal(signedOut, 'sync_session')).toMatch(SIGNED_OUT)
+    expect(await refusal(staticBuild, 'settle_newer_save', { keep: 'mine' })).toMatch(NO_ACCOUNT)
+    expect(await refusal(signedOut, 'settle_newer_save', { keep: 'theirs' })).toMatch(SIGNED_OUT)
+    // Which of the two stays is one or the other.
+    const host = createTestHost({ account: 'kieran@example.com' })
+    expect(await refusal(host, 'settle_newer_save', { keep: 'both' })).toMatch(/keep/)
+    expect(await refusal(host, 'settle_newer_save', { keep: 'mine' })).toBe(
+      'The account has no newer save of this session: there is nothing to choose between.',
+    )
+    // Choosing loses one of the two, so it is the person's to allow; looking loses nothing.
+    expect(agentTool('settle_newer_save')?.consequential).toBe(true)
+    expect(agentTool('sync_session')?.consequential).toBeFalsy()
+  })
+
+  it('says when the account has a newer save, and opens it or saves over it as asked', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    expect(await call(host, 'sync_session')).toEqual({
+      inAccount: false,
+      note: 'The session on the field is not in the account: save_session puts it there.',
+    })
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const saved = await call(host, 'save_session', { name: 'Rain study' })
+    expect(await call(host, 'sync_session')).toEqual({ inAccount: true, result: 'inStep' })
+    expect((await call(host, 'get_state')).session.newerInAccount).toBeUndefined()
+
+    // Saved from another machine since, while this one was changed too.
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+    const theirs = { id: saved.sessionId, name: 'Rain study', updatedAt: '2026-10-02T09:00:00.000Z', revision: 1 }
+    host.page.session = { ...host.page.session, newer: { theirs, mine: true } }
+    const newerInAccount = { savedAt: theirs.updatedAt, changesHereWouldBeLost: true }
+    expect((await call(host, 'get_state')).session.newerInAccount).toEqual(newerInAccount)
+    expect(await call(host, 'sync_session')).toEqual({ inAccount: true, result: 'newer', newerInAccount })
+
+    // Mine: what is on the field is saved over it, and the question is gone.
+    expect(await call(host, 'settle_newer_save', { keep: 'mine' })).toEqual({ kept: 'mine', strokes: 2, sounds: 1 })
+    expect((await call(host, 'get_state')).session).toMatchObject({ unsavedChanges: false })
+    expect((await call(host, 'get_state')).session.newerInAccount).toBeUndefined()
+
+    // Theirs: the account's copy takes the field's place.
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 16 }] })
+    host.page.session = { ...host.page.session, newer: { theirs: { ...theirs, revision: 2 }, mine: true } }
+    expect(await call(host, 'settle_newer_save', { keep: 'theirs' })).toEqual({ kept: 'theirs', strokes: 2, sounds: 1 })
+    expect((await call(host, 'get_state')).session.newerInAccount).toBeUndefined()
   })
 
   it('saves a session under a name, then over itself, and lists it latest first', async () => {
@@ -1344,6 +1395,31 @@ describe('a session in a file', () => {
       saved: { sessionId: saved.sessionId, name: 'Rain study', changedSinceSaved: false },
       unsavedChanges: false,
     })
+  })
+
+  it('keeps a session on a file in the account too when asked, and says how the account stands', async () => {
+    const { files, pick } = disk()
+    const [sound] = FACTORY_SAMPLES
+    // With nobody signed in there is no account to keep it in.
+    const signedOut = createTestHost({ files, server: true })
+    expect(await refusal(signedOut, 'save_session_file', { account: true })).toMatch(/^Nobody is signed in/)
+
+    const host = createTestHost({ files, account: 'kieran@example.com' })
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    pick(PLACE)
+    // To the file alone unless asked: the account is not named in the answer.
+    expect(Object.keys(await call(host, 'save_session_file')).sort()).toEqual(['file', 'megabytes', 'name'])
+    expect(await call(host, 'save_session_file', { account: true })).toMatchObject({
+      file: PLACE,
+      account: 'saved there too',
+    })
+    const { saved } = (await call(host, 'get_state')).session
+    expect(saved).toMatchObject({ name: 'Rain study', file: PLACE, changedSinceSaved: false })
+    expect(typeof saved.sessionId).toBe('number')
+    // From then on every save to the file goes to the account as well.
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+    expect(await call(host, 'save_session_file')).toMatchObject({ account: 'saved there too' })
+    expect(await call(host, 'list_saved_sessions')).toMatchObject({ sessions: [{ name: 'Rain study', onTheField: true }] })
   })
 
   it('opening is one of the tools an agent must be allowed to run, and saving is not', () => {
