@@ -74,6 +74,12 @@ runs.
   has no place under the new clock: the buffer starts afresh from there once
   something is played. Stopping does not do this: what rings on past a stop
   belongs to what was played before it.
+- **A hand on the tape, or the loop switched on or off.** Neither starts or
+  moves the playhead, so nothing starts afresh: what was played stays, and
+  what is played next lands where the playhead has got to, which after a
+  push or a pull is not where the audio clock alone would put it. A section
+  played while the tape runs fast or slow lands where it began and is as
+  long as it sounded (the Keys are not on the tape).
 - **New, or a saved session opened.** What was played belonged to the session
   that left: the ghosts go, a Keep that was waiting keeps nothing, and what
   still rings of it is not heard as new playing (until it has died away, a
@@ -128,7 +134,7 @@ agent's own playing on the timeline as audio.
 ## What was checked, and what was not
 
 Checked on the built app in headless Chromium, by a script kept with the
-project's files (62 checks):
+project's files (67 checks):
 
 - A phrase played while the loop ran, then kept: one pass later the output
   with the stroke playing lined up with the output as it was played at a lag
@@ -139,7 +145,8 @@ project's files (62 checks):
   played at 0 frames and 1.0000, across the join as well.
 - Past the end of the loop, stopped at the playhead, the wait for a ring, the
   cut at the next note, the chords, the computer keyboard, the four channels,
-  the keys, undo, a reload, and New with a Keep waiting and a note ringing.
+  the keys, undo, a reload, New with a Keep waiting and a note ringing, and
+  the tape pushed 6% for seven seconds between two phrases.
 
 Not checked:
 
