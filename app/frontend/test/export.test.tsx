@@ -311,6 +311,46 @@ describe('ExportPanel', () => {
     expect(play).toHaveBeenCalledTimes(2)
   })
 
+  it('stops a playing file when its Stop cell goes: the panel closes, an export starts, the files are let go', () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:file'), revokeObjectURL: vi.fn() })
+    const last = result({ settings: { format: 'both', shape: 'loop', passes: 1 } })
+    const { view, props } = panel({ result: last })
+    const show = (next: Partial<PanelProps>) =>
+      view.rerender(
+        <div data-lm-theme="graphite">
+          <div className="al-bar">
+            <ExportPanel {...props} {...next} />
+          </div>
+        </div>,
+      )
+    const playing = () => button('export-play-wav').textContent === 'Stop'
+
+    fireEvent.click(button('export-play-wav'))
+    expect(playing()).toBe(true)
+    show({ open: false })
+    expect(pause).toHaveBeenCalledTimes(1)
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
+    show({ open: true })
+    expect(playing()).toBe(false)
+
+    fireEvent.click(button('export-play-wav'))
+    expect(playing()).toBe(true)
+    show({ startedAt: 0, progress: { phase: 'rendering', fraction: 0, renderedSec: 0, totalSec: 0 } })
+    expect(pause).toHaveBeenCalledTimes(2)
+    show({})
+    expect(playing()).toBe(false)
+
+    fireEvent.click(button('export-play-wav'))
+    expect(playing()).toBe(true)
+    // A new session lets the last export's files go.
+    show({ result: null })
+    expect(pause).toHaveBeenCalledTimes(3)
+    show({})
+    expect(playing()).toBe(false)
+  })
+
   it('plays a one shot once', () => {
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
