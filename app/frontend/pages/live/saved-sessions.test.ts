@@ -39,6 +39,7 @@ import {
   sessionName,
   storeSessionLink,
   takesIn,
+  takesNamedBy,
   unpackSession,
   type SavedTake,
 } from './saved-sessions'
@@ -676,6 +677,34 @@ describe('opening a session that uses takes', () => {
     ])
     expect(audio.has(takeSampleId(2))).toBe(false)
     expect(audio.has(takeSampleId(3))).toBe(false)
+  })
+
+  it('gives a take the session names but lists nothing for an id with nothing behind it', async () => {
+    const TAKE = takeSampleId(1)
+    const theirs = new MadeLibrary()
+    theirs.saveSound(sound(MADE, { source: takeSampleId(2) }))
+    // Saved with the audio of both takes gone there: `keepTakes` left them out.
+    const packed = JSON.parse(JSON.stringify(packSession(arrangementOf(TAKE, MADE).serialize(), theirs))) as {
+      score: unknown
+      made: unknown[]
+      takes: unknown[]
+    }
+    expect(packed.takes).toEqual([])
+    expect(takesNamedBy(packed)).toEqual([TAKE, takeSampleId(2)])
+
+    // This browser has a Take 1 of its own, which is another recording.
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.9) }])
+    const account = takeAccount()
+    const moved = await fetchTakes(account, shelf, packed.takes, takesNamedBy(packed))
+    expect([...moved]).toEqual([
+      [TAKE, takeSampleId(2)],
+      [takeSampleId(2), takeSampleId(3)],
+    ])
+    expect(account.calls).toEqual([])
+
+    const mine = new MadeLibrary()
+    expect(JSON.stringify(unpackSession(packed, mine, moved))).not.toContain(`"${takeUrl(TAKE)}"`)
+    expect(mine.sound(MADE)?.source).toBe(takeSampleId(3))
   })
 
   it('stops when the account cannot be reached, with nothing half opened', async () => {
