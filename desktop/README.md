@@ -82,7 +82,9 @@ app in a folder.
    plug-in that crashes or never answers while it is looked at is left out, named under **left out**, and the scan
    goes on with the rest. It and a file no plug-in could be loaded from are kept between launches and not opened
    again by a scan; **Try again** on its row looks at that one once more, for after an update or once its licence
-   is in place. What it finds joins the lists every few seconds, and a scan the app was quit in the
+   is in place. Under a file no plug-in could be loaded from stands what the scan found wrong with it, where it
+   could tell: no program in the bundle, a program built for Intel only while the app runs as Apple silicon, or
+   what the system said when it was asked to load it. What it finds joins the lists every few seconds, and a scan the app was quit in the
    middle of carries on at the next launch. **Stop** ends a scan that is running and keeps what it found; after
    that nothing scans by itself, at a later launch either, until **Scan** is pressed, which carries on from
    there. On a Mac a scan keeps the windows its plug-ins open off the screen: one that asks for its licence in

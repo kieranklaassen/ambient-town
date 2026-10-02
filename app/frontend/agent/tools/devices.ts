@@ -179,8 +179,19 @@ const NO_PLUGIN_HOST =
 
 function describePlugins(host: AgentHost) {
   if (!host.plugins) return { available: false, note: NO_PLUGIN_HOST }
-  const { status, plugins, failed, crashed, names, scanning, stopped, error, info, buffer } =
-    host.plugins.state
+  const {
+    status,
+    plugins,
+    failed,
+    crashed,
+    names,
+    reasons,
+    scanning,
+    stopped,
+    error,
+    info,
+    buffer,
+  } = host.plugins.state
   return {
     available: true,
     status,
@@ -198,7 +209,12 @@ function describePlugins(host: AgentHost) {
       kind: plugin.isInstrument ? 'instrument' : 'effect',
     })),
     // Neither is opened by a scan again: scan_plugins with retry gives named ones another go.
-    couldNotLoad: failed.map((file) => ({ name: names[file] ?? file, file })),
+    // "why" is what the scan found wrong with the file, where it could tell.
+    couldNotLoad: failed.map((file) => ({
+      name: names[file] ?? file,
+      file,
+      ...(reasons[file] ? { why: reasons[file] } : {}),
+    })),
     // Left out of scans for crashing or never answering.
     leftOut: crashed.map((file) => ({ name: names[file] ?? file, file })),
   }
@@ -559,7 +575,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_plugins',
     title: 'Read the plug-in host',
     description:
-      'The desktop app\'s plug-in host as its Plug-ins list shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could load no plug-in from (couldNotLoad), plug-ins a scan left out for crashing or never answering (leftOut), and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
+      'The desktop app\'s plug-in host as its Plug-ins list shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could load no plug-in from (couldNotLoad, each with "why" where the scan could tell: no program in the bundle, built for another processor, or what the system said), plug-ins a scan left out for crashing or never answering (leftOut), and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
     area: 'devices',
     input: NO_ARGUMENTS,
     readOnly: true,

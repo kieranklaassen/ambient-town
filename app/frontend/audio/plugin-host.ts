@@ -108,6 +108,12 @@ export interface PluginHostState {
   crashed: readonly string[]
   /** What to call each entry of `failed` and `crashed`, where the host could tell. */
   names: Readonly<Record<string, string>>
+  /**
+   * What is wrong with an entry of `failed`, in a sentence, where the scan
+   * could tell: no program in the bundle, built for another processor, or
+   * what the system said when it was asked to load it.
+   */
+  reasons: Readonly<Record<string, string>>
   /** The plug-in being scanned, while a scan runs: its name, or its file. */
   scanning: string | null
   /**
@@ -167,12 +173,13 @@ export function pluginFolders(): readonly string[] | null {
  */
 function leftOut(
   known: Partial<NativeScanResult>,
-): Pick<PluginHostState, 'failed' | 'crashed' | 'names'> {
+): Pick<PluginHostState, 'failed' | 'crashed' | 'names' | 'reasons'> {
   const crashed = known.crashed ?? []
   return {
     failed: (known.failed ?? []).filter((file) => !crashed.includes(file)),
     crashed,
     names: known.names ?? {},
+    reasons: known.reasons ?? {},
   }
 }
 
@@ -201,6 +208,7 @@ const ABSENT: PluginHostState = {
   failed: [],
   crashed: [],
   names: {},
+  reasons: {},
   scanning: null,
   stopped: false,
   error: null,
