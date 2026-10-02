@@ -297,6 +297,10 @@ describe('ExportPanel', () => {
     expect((play.mock.contexts[0] as HTMLAudioElement).loop).toBe(true)
     expect(button('export-play-wav').textContent).toBe('Stop')
     expect(button('export-play-wav').getAttribute('aria-pressed')).toBe('true')
+    // The info view says what the cell does now, not what it did.
+    expect(button('export-play-wav').getAttribute('data-lm-info-title')).toBe('Stop the file')
+    expect(button('export-play-mp3').getAttribute('data-lm-info-title')).toBe('Play the file')
+    expect(undescribedControls(document.body)).toEqual([])
 
     // The other file takes over: the first stops and lets its URL go.
     fireEvent.click(button('export-play-mp3'))

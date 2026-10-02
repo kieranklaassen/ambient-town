@@ -445,12 +445,17 @@ export default function ExportPanel({
                   aria-pressed={player.playing === file.name}
                   className={`al-cell w-10 border-l ${player.playing === file.name ? 'al-cell--on' : ''}`}
                   data-testid={`export-play-${file.format}`}
-                  {...infoProps(
-                    'Play the file',
-                    result.settings.shape === 'loop'
-                      ? 'Plays the written file round and round, so you can hear how its end runs into its start. Press again to stop. It plays beside whatever the timeline is doing.'
-                      : 'Plays the written file once, as anyone you send it to will hear it. Press again to stop. It plays beside whatever the timeline is doing.',
-                  )}
+                  {...(player.playing === file.name
+                    ? infoProps(
+                        'Stop the file',
+                        'Stops the written file that is playing. It also stops when the panel closes or another export starts.',
+                      )
+                    : infoProps(
+                        'Play the file',
+                        result.settings.shape === 'loop'
+                          ? 'Plays the written file round and round, so you can hear how its end runs into its start. Press again to stop. It plays beside whatever the timeline is doing.'
+                          : 'Plays the written file once, as anyone you send it to will hear it. Press again to stop. It plays beside whatever the timeline is doing.',
+                      ))}
                 >
                   {player.playing === file.name ? 'Stop' : 'Play'}
                 </button>
