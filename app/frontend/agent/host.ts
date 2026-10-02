@@ -30,6 +30,7 @@ import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { SampleInfo } from '@/pages/live/timeline'
+import type { FollowState } from '@/pages/live/timeline-view'
 import type { TransportState } from '@/pages/live/transport'
 import type { AgentPane, StripView } from '@/pages/live/workstation-layout'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
@@ -72,6 +73,12 @@ export interface AgentPageState {
   browser: BrowserView
   transport: TransportState
   playheadSec: number
+  /** Where the playhead was last put: where play-from-there starts and Stop returns to. */
+  startSec: number
+  /** How far the timeline is zoomed in: 1 shows the whole loop. */
+  zoom: number
+  /** Whether the timeline keeps the playhead in view; `held` is on but waiting after a scroll or an edit. */
+  follow: FollowState
   /** How many rows the paint field shows; null until it has been laid out. */
   fieldRows: number | null
   saveState: SaveState
@@ -182,7 +189,12 @@ export interface AgentHost {
 
   // Transport ---------------------------------------------------------------------
   setTransport(next: TransportState): void
+  /** Puts the playhead at a time and keeps it there: what a click in the ruler does. */
   seek(sec: number): void
+  /** Plays from where the playhead was last put, wherever it has run to since: what Space does. */
+  playFromStart(): void
+  setZoom(zoom: number): void
+  setFollow(follow: boolean): void
 
   // Sounds ------------------------------------------------------------------------
   /** Decodes (or renders) a sound and keeps it; null before audio has started. */

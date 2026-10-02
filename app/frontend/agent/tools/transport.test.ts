@@ -42,39 +42,66 @@ describe('set_transport', () => {
     expect(await call(host, 'set_transport', { state: 'playing' })).toEqual({
       state: 'playing',
       positionSec: 6,
+      placedSec: 0,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
     })
     expect(host.page.transport).toBe('playing')
   })
 
-  it('plays from the start with fromStart', async () => {
+  it('plays from the start with from "start"', async () => {
     const host = createTestHost({ engine })
     host.page.playheadSec = 6
-    const transport = await call(host, 'set_transport', { state: 'playing', fromStart: true })
-    expect(transport).toMatchObject({ state: 'playing', positionSec: 0 })
+    const transport = await call(host, 'set_transport', { state: 'playing', from: 'start' })
+    expect(transport).toMatchObject({ state: 'playing', positionSec: 0, placedSec: 0 })
     expect(host.page.playheadSec).toBe(0)
   })
 
-  it('pauses with the playhead held where it is, fromStart or not', async () => {
+  it('plays from where the playhead was last put with from "placed", as Space does', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'seek', { positionSec: 8 })
+    // It has run on, and been paused, since.
+    host.page.playheadSec = 13.25
+    host.page.transport = 'paused'
+    expect(await call(host, 'set_transport', { state: 'playing', from: 'placed' })).toMatchObject({
+      state: 'playing',
+      positionSec: 8,
+      placedSec: 8,
+    })
+  })
+
+  it('pauses with the playhead held where it is, whatever from says', async () => {
     const host = createTestHost({ engine })
     host.page.transport = 'playing'
     host.page.playheadSec = 11.5
-    expect(await call(host, 'set_transport', { state: 'paused', fromStart: true })).toMatchObject({
+    expect(await call(host, 'set_transport', { state: 'paused', from: 'start' })).toMatchObject({
       state: 'paused',
       positionSec: 11.5,
     })
     expect(host.page.transport).toBe('paused')
   })
 
-  it('stops and returns to the start', async () => {
+  it('stops and returns to where the playhead was put, and from there to the start', async () => {
     const host = createTestHost({ engine })
+    await call(host, 'seek', { positionSec: 8 })
     host.page.transport = 'playing'
     host.page.playheadSec = 11.5
     expect(await call(host, 'set_transport', { state: 'stopped' })).toMatchObject({
       state: 'stopped',
-      positionSec: 0,
+      positionSec: 8,
+      placedSec: 8,
     })
+    expect(host.page.transport).toBe('stopped')
+    expect(await call(host, 'set_transport', { state: 'stopped' })).toMatchObject({
+      state: 'stopped',
+      positionSec: 0,
+      placedSec: 0,
+    })
+  })
+
+  it('refuses a place to play from that it does not know', async () => {
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'set_transport', { state: 'playing', from: 'end' })).toContain('from')
     expect(host.page.transport).toBe('stopped')
   })
 
@@ -104,12 +131,24 @@ describe('seek', () => {
     expect(await call(host, 'seek', { positionSec: 12.5 })).toEqual({
       state: 'stopped',
       positionSec: 12.5,
+      placedSec: 12.5,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
     })
     host.page.transport = 'playing'
-    expect(await call(host, 'seek', { positionSec: 3 })).toMatchObject({ state: 'playing', positionSec: 3 })
+    expect(await call(host, 'seek', { positionSec: 3 })).toMatchObject({
+      state: 'playing',
+      positionSec: 3,
+      placedSec: 3,
+    })
     expect(host.page.playheadSec).toBe(3)
+  })
+
+  it('lets a view that was waiting follow again', async () => {
+    const host = createTestHost({ engine })
+    host.page.follow = 'held'
+    await call(host, 'seek', { positionSec: 20 })
+    expect(host.page.follow).toBe('on')
   })
 
   it('goes anywhere on the timeline, off the grid too', async () => {
@@ -142,12 +181,54 @@ describe('seek', () => {
   })
 })
 
+describe('set_timeline_view', () => {
+  it('reads the view when it is given nothing', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_timeline_view')).toEqual({ follow: 'on', zoom: 1, secondsInView: LOOP_LENGTH_SEC })
+  })
+
+  it('turns following off and on', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_timeline_view', { follow: false })).toMatchObject({ follow: 'off' })
+    expect(await call(host, 'set_timeline_view', { follow: true })).toMatchObject({ follow: 'on' })
+  })
+
+  it('follows again when following was waiting', async () => {
+    const host = createTestHost()
+    host.page.follow = 'held'
+    expect(await call(host, 'set_timeline_view', { follow: true })).toMatchObject({ follow: 'on' })
+  })
+
+  it('zooms in, and says how much of the loop is in view', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_timeline_view', { zoom: 4 })).toEqual({ follow: 'on', zoom: 4, secondsInView: 8 })
+    expect(await call(host, 'set_timeline_view', { zoom: 2.5, follow: false })).toEqual({
+      follow: 'off',
+      zoom: 2.5,
+      secondsInView: 12.8,
+    })
+  })
+
+  it('refuses a zoom past either end', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_timeline_view', { zoom: 0.5 })).toContain('zoom')
+    expect(await refusal(host, 'set_timeline_view', { zoom: 32 })).toContain('zoom')
+    expect(host.page.zoom).toBe(1)
+  })
+
+  it('works before audio has started', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_timeline_view', { zoom: 2 })).toMatchObject({ zoom: 2 })
+  })
+})
+
 describe('set_loop', () => {
   it('turns the loop off and on, before audio has started too', async () => {
     const host = createTestHost()
     expect(await call(host, 'set_loop', { enabled: false })).toEqual({
       state: 'stopped',
       positionSec: 0,
+      placedSec: 0,
       loop: false,
       loopLengthSec: LOOP_LENGTH_SEC,
     })
