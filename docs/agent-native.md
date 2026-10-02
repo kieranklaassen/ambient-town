@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-88 things a person can do: 83 an agent can do too, through 78 tools, and 5 only a person can.
+91 things a person can do: 86 an agent can do too, through 80 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -265,8 +265,11 @@ A new control needs its tool and its row:
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
-| Connect a MIDI device and choose its port | Device strip, MIDI | Person only | The browser asks the person for MIDI access, and the controller is in their hands. |
+| Connect MIDI keyboards, choose which is listened to, and hold notes with the sustain pedal | Device strip, MIDI | Person only | The browser asks the person for MIDI access, and the keyboard and its pedal are in their hands. The agent plays with note_on and play_notes and holds with the latch (set_play_tools). |
 | Map a controller to a control: learn, unmap, clear all | MIDI, Map | `get_midi_map`, `map_midi_control`, `unmap_midi_control` | The agent can also bind a message outright, without learn. |
+| Connect and disconnect an Ableton Push 2 or 3, and its screen | Chain, Keys, Push | `set_push`, `get_push` | The first time, the browser asks the person for MIDI, and for the screen they click Connect screen: a browser shows its USB chooser only on a click. |
+| Set what the Push pads and display are: notes or chords, the page, the layout, the octave, accent | Push block, Pads; the buttons on the Push | `set_push` |  |
+| See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
 | Export a WAV file | Header, Export | `export_wav` | The file lands in the person's downloads. |
 
 <!-- matrix:end -->
@@ -402,6 +405,8 @@ A new control needs its tool and its row:
 | `map_midi_control` | Map a MIDI control |  |
 | `unmap_midi_control` | Remove a MIDI mapping |  |
 | `export_wav` | Export a WAV file | needs audio |
+| `get_push` | Read the Push | reads only |
+| `set_push` | Connect and set up the Push |  |
 
 <!-- tools:end -->
 

@@ -33,6 +33,7 @@ import type { SampleInfo } from '@/pages/live/timeline'
 import type { TransportState } from '@/pages/live/transport'
 import type { AgentPane, StripView } from '@/pages/live/workstation-layout'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
+import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 
@@ -157,6 +158,8 @@ export interface AgentHost {
   readonly noteRouter: NoteRouter
   /** The desktop app's plug-in host; null in a browser tab. */
   readonly plugins: PluginHost | null
+  /** An Ableton Push 2 or 3: whether one is connected, and what its pads and display are set to. */
+  push: PushControl
   /** Null until audio has started. */
   engine(): LiveEngine | null
   state(): AgentPageState

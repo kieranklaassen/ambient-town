@@ -230,6 +230,16 @@ describe('Ambient Live desktop', { skip }, () => {
     assert.equal(seen.node, 'undefinedundefined')
   })
 
+  it('has the Push block, and USB for a Push display to be looked for', async () => {
+    assert.equal(await page.getByTestId('device-push').count(), 1)
+    const seen = await page.evaluate(async () => ({
+      usb: typeof navigator.usb?.requestDevice,
+      // No Push on this machine: nothing is allowed yet, and asking says so at once.
+      allowed: (await navigator.usb.getDevices()).length,
+    }))
+    assert.deepEqual(seen, { usb: 'function', allowed: 0 })
+  })
+
   it('finds the plug-ins in the person’s plug-in folder', async () => {
     await waitForPlugins(page)
     const rows = await page.getByTestId('plugin-row').allTextContents()

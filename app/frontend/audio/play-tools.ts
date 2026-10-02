@@ -108,6 +108,10 @@ export class NoteRouter {
   private readonly latchedGains = new Map<number, number | null>()
   /** Notes the app itself is playing (the chord player), and each one's share of the key level. */
   private readonly started = new Map<number, number>()
+  /** The inputs whose sustain pedal is down. */
+  private readonly pedals = new Set<string>()
+  /** Notes whose keys came up under the sustain pedal, and how many presses of each it still holds. */
+  private readonly sustained = new Map<number, number>()
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly sink: NoteSink) {}
@@ -130,6 +134,24 @@ export class NoteRouter {
     if (this.latchValue === on) return
     this.latchValue = on
     if (!on) this.releaseLatched()
+  }
+
+  /** True while any input's sustain pedal is down. */
+  get sustain(): boolean {
+    return this.pedals.size > 0
+  }
+
+  /**
+   * An input's sustain pedal. While one is down a key that comes up keeps its
+   * note, whichever input played it; when the last one comes up, those notes
+   * end. Keys still held stay, and so do latched notes and the app's own.
+   */
+  pedal(source: string, down: boolean): void {
+    if (down) {
+      this.pedals.add(source)
+      return
+    }
+    if (this.pedals.delete(source) && this.pedals.size === 0) this.releaseSustained()
   }
 
   /** The notes the latch is holding. */
@@ -159,6 +181,8 @@ export class NoteRouter {
     this.presses.set(key, stack)
     if (!this.latchValue) {
       stack.push(sounding)
+      // A key struck again under the pedal sounds again, as on a piano.
+      this.releaseSustained(sounding)
       this.hold(sounding, gain)
       return
     }
@@ -178,12 +202,40 @@ export class NoteRouter {
   }
 
   release(source: string, note: number): void {
+    const sounding = this.take(source, note)
+    if (sounding === null) return
+    if (this.sustain) this.sustained.set(sounding, (this.sustained.get(sounding) ?? 0) + 1)
+    else this.drop(sounding)
+  }
+
+  /**
+   * Ends a press whose key can no longer come up (its keyboard was unplugged,
+   * or is no longer listened to): no pedal keeps it. What the pedal already
+   * held stays held.
+   */
+  cut(source: string, note: number): void {
+    const sounding = this.take(source, note)
+    if (sounding !== null) this.drop(sounding)
+  }
+
+  /** Forgets the newest press of a key and says what it started; null when there is nothing to end. */
+  private take(source: string, note: number): number | null {
     const key = `${source}:${note}`
     const stack = this.presses.get(key)
-    if (!stack) return
+    if (!stack) return null
     const sounding = stack.pop()
     if (stack.length === 0) this.presses.delete(key)
-    if (sounding !== null && sounding !== undefined) this.drop(sounding)
+    return sounding ?? null
+  }
+
+  /** Ends what the pedal holds: one note, or all of them. */
+  private releaseSustained(only?: number): void {
+    const notes = only === undefined ? [...this.sustained.keys()] : [only]
+    for (const note of notes) {
+      const count = this.sustained.get(note) ?? 0
+      this.sustained.delete(note)
+      for (let index = 0; index < count; index += 1) this.drop(note)
+    }
   }
 
   releaseLatched(): void {
@@ -219,6 +271,7 @@ export class NoteRouter {
   handOver(): void {
     this.presses.clear()
     this.holders.clear()
+    this.sustained.clear()
     for (const [note, gain] of this.latchedGains) this.hold(note, gain)
     for (const [note, share] of this.started) this.hold(note, null, share)
   }

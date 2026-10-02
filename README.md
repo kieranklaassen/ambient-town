@@ -54,6 +54,14 @@ The wiring is `app/frontend/pages/live/use-chords.ts`, the panel `chords-panel.t
 
 The **Input** tab of the device strip picks the audio interface and its channels (stereo, mono, or one input alone), with a level meter and its own effect chain. **Record** (the red dot, or **R**) records what is played onto the field as a stroke, in time with the loop: each time the loop comes round the take is laid down and the next pass is played over it, on rows of its own. Takes are listed under **Takes** in the browser, are brushes like any other sound, and are in the export. A take is a stroke on a field with depth, so the layers of a recording stack away from the listener, and dragging one down pushes it back. **Layers** turns the looper into a tape loop: each new layer turns the earlier ones down a little. An agent has it all as tools (`set_input_source`, `set_recording`, `save_take`, `delete_take`). How takes are timed, stored and checked: `docs/live-looping.md`.
 
+### MIDI keyboards
+
+**Connect MIDI** in the MIDI block of the Keys channel, once: after that every keyboard that is plugged in plays the instrument, by how hard its keys are hit, and the block connects by itself on the next visit. The picker can narrow it to one input. The sustain pedal holds notes. The mod wheel, pitch bend and any knob or fader can be mapped to a control with **Map**; pitch bend does not bend notes yet. More in `docs/midi-mapping.md`.
+
+### Ableton Push
+
+An Ableton Push 2 or 3 over USB plays and controls the app as it does Live: the pads play the instrument in the arrangement's key (or hold the chord grid), the eight encoders turn what the display shows above them (a device's parameters, the mix, the chords, the scale), the buttons run the transport, undo and recording, and the display shows it in the app's look. **Connect Push** is in the Push block of the Keys channel, next to MIDI. It needs Chrome or Edge (Web MIDI for the pads, WebUSB for the display) or the desktop app, and Ableton Live must not be holding the device. It has not run on a real Push yet: it is written from Ableton's published Push 2 interface manual and checked against a stand-in. What every control does, where it works and what is unchecked: `docs/push.md`.
+
 ### Without the Rails server
 
 ```bash

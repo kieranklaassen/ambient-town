@@ -48,6 +48,15 @@ the host. Auto follows the audio device; raise it if a plug-in crackles. It
 adds that much latency to the channel the plug-in is on, and takes effect for
 plug-ins added afterwards.
 
+## Ableton Push
+
+The app gives the page MIDI with sysex and the USB device of an Ableton Push
+2 or 3, so a Push works here with its display: **Connect Push** and then
+**Connect screen** in the Push block of the Keys channel. There is no USB
+chooser as in a browser; the Push that is plugged in is taken, and no other
+USB device is handed to the page. Quit Ableton Live first. `docs/push.md`
+has what every control does.
+
 ## What is saved
 
 A plug-in on a sound or on the master is part of the arrangement, with its
@@ -73,7 +82,8 @@ through both, a restart, and a launch without the host. It uses the two small
 plug-ins live-mix builds for its own tests (build the host with
 `--test-plugins` for that) and runs in CI on Linux.
 
-Not checked anywhere yet: this app on a Mac. The host's macOS build and an
+Not checked anywhere yet: this app on a Mac, and a Push on it (the test
+only sees that the page has WebUSB and the Push block). The host's macOS build and an
 Apple Audio Unit are covered by live-mix's CI, but the Electron window,
 plug-in editor windows on a real desktop, and commercial plug-ins such as
 ValhallaVintageVerb have only been reasoned about, not run.

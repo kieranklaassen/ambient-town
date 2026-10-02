@@ -268,6 +268,110 @@ describe('NoteRouter', () => {
   })
 })
 
+describe('NoteRouter with a sustain pedal', () => {
+  it('keeps the notes of keys that come up while the pedal is down, and ends them when it comes up', () => {
+    const { events, router } = recorder()
+    router.pedal('midi', true)
+    router.press('midi', 60, 0.5)
+    router.press('midi', 64, 0.5)
+    router.release('midi', 60)
+    router.release('midi', 64)
+    expect(events).toEqual(['on 60 0.5', 'on 64 0.5'])
+    router.pedal('midi', false)
+    expect(events).toEqual(['on 60 0.5', 'on 64 0.5', 'off 60', 'off 64'])
+  })
+
+  it('leaves a key that is still down sounding when the pedal comes up', () => {
+    const { events, router } = recorder()
+    router.press('midi', 60, 0.5)
+    router.pedal('midi', true)
+    router.press('midi', 64, 0.5)
+    router.release('midi', 64)
+    router.pedal('midi', false)
+    expect(events).toEqual(['on 60 0.5', 'on 64 0.5', 'off 64'])
+    router.release('midi', 60)
+    expect(events.at(-1)).toBe('off 60')
+  })
+
+  it('sounds a key again that is struck again under the pedal', () => {
+    const { events, router } = recorder()
+    router.pedal('midi', true)
+    router.press('midi', 60, 0.4)
+    router.release('midi', 60)
+    router.press('midi', 60, 0.9)
+    expect(events).toEqual(['on 60 0.4', 'off 60', 'on 60 0.9'])
+    router.release('midi', 60)
+    router.pedal('midi', false)
+    expect(events).toEqual(['on 60 0.4', 'off 60', 'on 60 0.9', 'off 60'])
+  })
+
+  it('holds for every input, and leaves latched notes and the app\'s own alone', () => {
+    const { events, router } = recorder()
+    router.start(48, 0.5)
+    router.pedal('midi', true)
+    router.press('keys', 60, null)
+    router.release('keys', 60)
+    router.press('push', 62, 0.7)
+    router.release('push', 62)
+    router.pedal('midi', false)
+    expect(events).toEqual(['on 48 key*0.5', 'on 60 key', 'on 62 0.7', 'off 60', 'off 62'])
+
+    // With the latch on a release does nothing, pedal or no pedal.
+    router.latch = true
+    router.pedal('midi', true)
+    router.press('keys', 65, null)
+    router.release('keys', 65)
+    router.pedal('midi', false)
+    expect(router.latched).toEqual([65])
+    expect(events.at(-1)).toBe('on 65 key')
+  })
+
+  it('holds until the last of two pedals comes up', () => {
+    const { events, router } = recorder()
+    router.pedal('midi', true)
+    router.pedal('push', true)
+    router.press('midi', 60, 0.5)
+    router.release('midi', 60)
+    // The keyboard's pedal comes up while the Push's is still down: the note stays.
+    router.pedal('midi', false)
+    expect(router.sustain).toBe(true)
+    expect(events).toEqual(['on 60 0.5'])
+    router.pedal('push', false)
+    expect(router.sustain).toBe(false)
+    expect(events).toEqual(['on 60 0.5', 'off 60'])
+    // A pedal that comes up without having gone down ends nothing.
+    router.pedal('midi', false)
+    expect(events).toEqual(['on 60 0.5', 'off 60'])
+  })
+
+  it('ends a cut press at once, pedal or no pedal, and leaves the rest held', () => {
+    const { events, router } = recorder()
+    router.pedal('push', true)
+    router.press('midi', 60, 0.5)
+    router.press('midi', 64, 0.5)
+    // One key came up under the pedal; the other is still down when its keyboard is pulled.
+    router.release('midi', 60)
+    router.cut('midi', 64)
+    expect(events).toEqual(['on 60 0.5', 'on 64 0.5', 'off 64'])
+    // Nothing is left to end for a key that was cut.
+    router.cut('midi', 64)
+    router.release('midi', 64)
+    router.pedal('push', false)
+    expect(events).toEqual(['on 60 0.5', 'on 64 0.5', 'off 64', 'off 60'])
+  })
+
+  it('forgets what the pedal held when the instrument is swapped', () => {
+    const { events, router } = recorder()
+    router.pedal('midi', true)
+    router.press('midi', 60, 0.5)
+    router.release('midi', 60)
+    router.handOver()
+    router.pedal('midi', false)
+    // The old instrument let go of its notes itself: nothing is ended twice.
+    expect(events).toEqual(['on 60 0.5'])
+  })
+})
+
 describe('scaleLockFrom', () => {
   it('reads a saved key, and takes the default for anything else', () => {
     expect(scaleLockFrom({ root: 9, scale: 'minor-pentatonic' })).toEqual(A_MINOR_PENTATONIC)
