@@ -1,13 +1,16 @@
-// Sessions saved to the account. The arrangement on the field is always kept
-// in this browser (arrangement-storage.ts); signed in, it can also be saved to
-// the server under a name and opened again, here or in another browser.
+// Sessions saved to the account, and what a saved session is made of. The
+// arrangement on the field is always kept in this browser
+// (arrangement-storage.ts); signed in, it can also be saved to the server
+// under a name and opened again, here or in another browser. The same saved
+// session is what goes into a file on disk (session-file.ts).
 //
 // A saved session is the score document as it stands, with what it uses that
 // lives only in the browser that made it: the recipes of its made sounds
 // (made-library.ts) and the audio of its recorded takes (take-store.ts).
 // Without them another browser would have strokes that name sounds it never
 // had. The recipes go in the saved session itself; a take's audio is uploaded
-// once, under a uid, and the session names it by that.
+// once, under a uid, and the session names it by that. A file carries the
+// audio beside the session instead.
 //
 // This module is the part with no React in it: what the server is asked, what
 // is remembered about the session on the field, and how a saved session's
@@ -224,19 +227,29 @@ export function railsSessionServer(
 
 export const SESSION_LINK_KEY = 'ambient-live.session'
 
-/** The saved session the arrangement on the field was opened from or last saved to. */
+/**
+ * Where the arrangement on the field was opened from or last saved to: a
+ * session in the account, a file on disk, or both. One that has been saved to
+ * neither has no link.
+ */
 export interface SessionLink {
-  id: number
+  /** The saved session in the account; null when it is in none. */
+  id: number | null
+  /** The file on disk, where the app can find a file again by its path (the desktop app); null otherwise. */
+  file: string | null
   name: string
-  /** Changed since it was last saved to the account (the browser has the changes either way). */
+  /** Changed since it was last saved there (the browser has the changes either way). */
   edited: boolean
 }
 
 export function readSessionLink(storage: StorageLike | null): SessionLink | null {
   try {
     const saved = JSON.parse(storage?.getItem(SESSION_LINK_KEY) ?? 'null') as unknown
-    if (!isRecord(saved) || typeof saved.id !== 'number' || typeof saved.name !== 'string') return null
-    return { id: saved.id, name: saved.name, edited: saved.edited === true }
+    if (!isRecord(saved) || typeof saved.name !== 'string') return null
+    const id = typeof saved.id === 'number' ? saved.id : null
+    const file = typeof saved.file === 'string' && saved.file !== '' ? saved.file : null
+    if (id === null && file === null) return null
+    return { id, file, name: saved.name, edited: saved.edited === true }
   } catch {
     return null
   }
@@ -542,6 +555,42 @@ async function takeAudio(server: Pick<SessionServer, 'takeAudio'>, uid: string):
     return audio.channels.length > 0 && audio.channels[0].length > 0 ? audio : null
   } catch {
     return null
+  }
+}
+
+// The takes of a session in a file ----------------------------------------------------
+
+/**
+ * Stands where the account does while a session's takes are gathered for a
+ * file (`keepTakes`): a file has none of them yet, so each one's audio is
+ * asked for, and kept in `audio` under its uid for `packSessionFile`.
+ */
+export function takesForFile(): {
+  server: Pick<SessionServer, 'takes' | 'uploadTake'>
+  audio: Map<string, Blob>
+} {
+  const audio = new Map<string, Blob>()
+  return {
+    audio,
+    server: {
+      takes: async () => [],
+      uploadTake: async (uid, wav) => void audio.set(uid, wav),
+    },
+  }
+}
+
+/**
+ * Stands where the account does while a session read from a file is opened
+ * (`fetchTakes`): a take's audio is the file's, and one the file does not
+ * carry is one that is not there.
+ */
+export function takesFromFile(file: { audio(uid: string): ArrayBuffer | null }): Pick<SessionServer, 'takeAudio'> {
+  return {
+    takeAudio: async (uid) => {
+      const wav = file.audio(uid)
+      if (!wav) throw new ServerError('The file does not carry this take.', 404)
+      return wav
+    },
   }
 }
 

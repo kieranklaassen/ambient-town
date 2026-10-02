@@ -46,6 +46,8 @@ import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
 import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
+import type { RecentFile } from '@/pages/live/session-files'
+import type { SessionFile } from '@/pages/live/use-saved-sessions'
 import type { DisplaySize } from '@/pages/live/display-size'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
@@ -148,16 +150,20 @@ export interface AgentPageState {
   /** Ableton Link: the header's Link cell, and what the settings show under it. */
   link: AgentLinkState
   saveState: SaveState
-  /** The account and the sessions saved to it; all empty in the static build and while signed out. */
+  /** Where the session is saved: the account and the sessions in it (empty in the static build and while signed out), and files on disk. */
   session: {
     /** The email signed in with, or null. */
     account: string | null
-    /** The saved session on the field, and whether it has changed since it was saved; null for one never saved. */
+    /** Where the session on the field is saved, in the account, a file or both, and whether it has changed since; null for one never saved. */
     current: SessionLink | null
     /** Something on the field would be lost by opening another session or starting a new one. */
     unsaved: boolean
     /** The account's saved sessions as the page last read them, latest first. */
     saved: readonly SavedSummary[]
+    /** A session can be saved to a file and opened from one; `keepsPaths` in the desktop app, where a session stays on its file. Null where it cannot. */
+    files: { keepsPaths: boolean } | null
+    /** The session files saved or opened lately in the desktop app, latest first. */
+    recentFiles: readonly RecentFile[]
   }
   /** Set when the saved arrangement could not be played here and the engine started on an empty one. */
   unplayable: string | null
@@ -392,6 +398,10 @@ export interface AgentHost {
   /** Puts a saved session on the field in place of what is there. */
   openSession(id: number): Promise<SavedSummary>
   deleteSession(id: number): Promise<void>
+  /** Writes the session to its file, or to one the person picks (`as`, or no file yet); null when they cancel. */
+  saveSessionFile(as: boolean): Promise<SessionFile | null>
+  /** Opens a session from the file at `path` (one saved or opened here before) or from one the person picks; null when they cancel. */
+  openSessionFile(path?: string): Promise<SessionFile | null>
 
   // Transport ---------------------------------------------------------------------
   setTransport(next: TransportState): void

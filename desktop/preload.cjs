@@ -2,8 +2,9 @@
 // the page where the plug-in host listens: `liveMixHost` is the name live-mix
 // looks for (`findNativeHost`), and with it the page shows its Plug-ins tab.
 // `ambientLiveBridge` is where the outside-agent bridge listens (`bridge/`).
-// It also lets the page finish its last save before the window closes, and
-// ask the agent window's model through the shell, which holds the key.
+// It also lets the page finish its last save before the window closes,
+// ask the agent window's model through the shell, which holds the key, and
+// save a session to a file on disk and open one, in a place the person picks.
 // CommonJS because a sandboxed preload script cannot be a module.
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -45,6 +46,34 @@ if (desktop) {
       model: (id) => ipcRenderer.invoke('ambient-live:agent-model', id),
       turn: (id, request) => ipcRenderer.invoke('ambient-live:agent-turn', id, request),
       stop: (id) => ipcRenderer.send('ambient-live:agent-stop', id),
+    },
+    // Session files. `save` writes `bytes` over the file at `path`, when that
+    // is one the person picked before, else where they pick in the system's
+    // Save dialog, which starts on `name`. `open` reads the file at `path`
+    // (one picked before), or the one they pick. Each answers with the file's
+    // path and the session's name (and `open` with its bytes), `{ error }`
+    // in words for the person, or null when they cancel. `recent` lists the
+    // files saved or opened lately.
+    files: {
+      save: (request) => ipcRenderer.invoke('ambient-live:session-save', request),
+      open: (path) => ipcRenderer.invoke('ambient-live:session-open', path),
+      recent: () => ipcRenderer.invoke('ambient-live:session-recent'),
+    },
+    // What the File menu asks of the page (`{ action }`: new, open, save,
+    // save-as) and a file to open (`{ action: 'open-file', path }`): one
+    // picked under Open Recent, or one the app was opened with. Returns the
+    // function that stops listening.
+    onFileRequest: (listener) => {
+      const hear = (_event, request) => listener(request)
+      ipcRenderer.on('ambient-live:file-request', hear)
+      // A file the app was started with waited for a page to hear of it.
+      ipcRenderer
+        .invoke('ambient-live:session-pending')
+        .then((path) => {
+          if (path) listener({ action: 'open-file', path })
+        })
+        .catch(() => {})
+      return () => ipcRenderer.removeListener('ambient-live:file-request', hear)
     },
     // The window is about to close and waits for `listener` (a few seconds at
     // most): the page's last chance to read its plug-ins and save. Returns

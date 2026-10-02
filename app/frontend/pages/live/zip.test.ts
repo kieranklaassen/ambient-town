@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { crc32, zipFiles, zipOne } from './zip'
+import { ZipError, crc32, unzip, zipFiles, zipOne } from './zip'
 
 const ascii = (text: string) => new TextEncoder().encode(text)
 
@@ -70,5 +70,52 @@ describe('zipFiles', () => {
     expect(view.getUint16(end + 10, true)).toBe(2)
     expect(view.getUint32(end + 12, true)).toBe(end - central)
     expect(view.getUint32(end + 16, true)).toBe(central)
+  })
+})
+
+describe('unzip', () => {
+  const bytesOf = async (blob: Blob) => new Uint8Array(await blob.arrayBuffer())
+
+  it('reads back what zipFiles wrote, by name and in order', async () => {
+    const entries = [
+      { name: 'session.json', bytes: ascii('{"version":1}') },
+      { name: 'audio/take-ä.wav', bytes: ascii('RIFF....WAVE') },
+      { name: 'empty', bytes: new Uint8Array() },
+    ]
+    const read = await unzip(await bytesOf(zipFiles(entries)))
+    expect([...read.keys()]).toEqual(entries.map((entry) => entry.name))
+    for (const { name, bytes } of entries) expect(read.get(name)).toEqual(bytes)
+  })
+
+  it('reads a zip that sits in the middle of a larger buffer', async () => {
+    const zip = await bytesOf(zipOne('a.txt', ascii('hello')))
+    const padded = new Uint8Array(zip.length + 10)
+    padded.set(zip, 5)
+    expect((await unzip(padded.subarray(5, 5 + zip.length))).get('a.txt')).toEqual(ascii('hello'))
+  })
+
+  it('reads a deflated entry, as another program writes one', async () => {
+    const body = ascii('ambient '.repeat(200))
+    const packed = new Uint8Array(
+      await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer(),
+    )
+    // The stored zip of the packed bytes, with its headers rewritten to say they are deflated.
+    const zip = await bytesOf(zipOne('long.txt', packed))
+    const view = new DataView(zip.buffer)
+    const central = 30 + 8 + packed.length
+    for (const header of [0, central + 2]) {
+      view.setUint16(header + 8, 8, true)
+      view.setUint32(header + 14, crc32(body), true)
+      view.setUint32(header + 22, body.length, true)
+    }
+    expect((await unzip(zip)).get('long.txt')).toEqual(body)
+  })
+
+  it('refuses what is not a zip, and one that is cut short', async () => {
+    await expect(unzip(ascii('RIFF....WAVE, and nothing like a zip at all'))).rejects.toBeInstanceOf(ZipError)
+    const zip = await bytesOf(zipOne('a.txt', ascii('hello world')))
+    const cut = new Uint8Array(zip.length - 8)
+    cut.set(zip.subarray(8))
+    await expect(unzip(cut)).rejects.toBeInstanceOf(ZipError)
   })
 })

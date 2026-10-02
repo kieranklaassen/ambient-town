@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { readSessionFile } from '@/pages/live/session-file'
+import type { SessionFiles } from '@/pages/live/session-files'
 import { SNAP_SEC, createSampleRegion } from '@/pages/live/timeline-model'
 
 import type { AgentKeyStatus } from '../desktop'
@@ -1078,5 +1080,184 @@ describe('saving to the account', () => {
       unsavedChanges: true,
     })
     expect((await call(host, 'list_saved_sessions')).sessions).toEqual([])
+  })
+})
+
+/**
+ * A disk and its dialogs. As the desktop app has them, the next dialog answers
+ * with the path last given to `pick` (none: the person closes it) and a file
+ * written before is written again without one; as a browser has them, a file
+ * goes out under the name asked for and the page is not told where.
+ */
+function disk({ keepsPaths = true }: { keepsPaths?: boolean } = {}) {
+  const kept = new Map<string, Uint8Array>()
+  const recent: string[] = []
+  const state: { answer: string | null; dialogs: number } = { answer: null, dialogs: 0 }
+  const nameOf = (path: string) => path.split('/').pop()!.replace(/\.ambient$/, '')
+  const used = (path: string) => void recent.splice(0, recent.length, path, ...recent.filter((other) => other !== path))
+  const ask = () => {
+    state.dialogs += 1
+    const picked = state.answer
+    state.answer = null
+    return picked
+  }
+  const files: SessionFiles = {
+    keepsPaths,
+    async save({ path, name, bytes }) {
+      const place = !keepsPaths ? `${name}.ambient` : path !== null && recent.includes(path) ? path : ask()
+      if (place === null) return null
+      kept.set(place, bytes)
+      used(place)
+      return { path: keepsPaths ? place : null, name: nameOf(place) }
+    },
+    async open(path) {
+      if (path !== undefined && !recent.includes(path)) {
+        throw new Error('The app opens a file you pick, or one you had open before. Use Open to pick this one.')
+      }
+      const place = path ?? ask()
+      if (place === null) return null
+      const bytes = kept.get(place)
+      if (!bytes) throw new Error(`“${place.split('/').pop()}” could not be read: it is no longer there.`)
+      used(place)
+      return { path: keepsPaths ? place : null, name: nameOf(place), bytes }
+    },
+    recent: async () => (keepsPaths ? recent.map((path) => ({ path, name: nameOf(path) })) : []),
+  }
+  return { files, kept, state, pick: (path: string) => void (state.answer = path) }
+}
+
+describe('a session in a file', () => {
+  const PLACE = '/music/Rain study.ambient'
+  const OTHER = '/music/Rain, longer.ambient'
+  const NO_FILES = /^This build cannot write or read a session file/
+
+  it('is refused where the build has no way to a file', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'save_session_file')).toMatch(NO_FILES)
+    expect(await refusal(host, 'open_session_file')).toMatch(NO_FILES)
+    expect((await call(host, 'get_state')).session).toEqual({ account: null, saved: null, unsavedChanges: false })
+  })
+
+  it('asks the person where the first time, saves over that file after, and says so in get_state', async () => {
+    const { files, kept, state, pick } = disk()
+    const host = createTestHost({ files })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    expect((await call(host, 'get_state')).session.unsavedChanges).toBe(true)
+
+    // The person closes the dialog: nothing is written and nothing changes.
+    expect(await call(host, 'save_session_file')).toEqual({ cancelled: true })
+    expect(kept.size).toBe(0)
+
+    pick(PLACE)
+    const written = await call(host, 'save_session_file')
+    expect(written).toMatchObject({ name: 'Rain study', file: PLACE })
+    expect(written.megabytes).toBeGreaterThan(0)
+    expect(state.dialogs).toBe(2)
+    expect((await call(host, 'get_state')).session).toEqual({
+      account: null,
+      saved: { name: 'Rain study', changedSinceSaved: false, file: PLACE },
+      unsavedChanges: false,
+      recentFiles: [PLACE],
+    })
+
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+    expect((await call(host, 'get_state')).session).toMatchObject({
+      saved: { changedSinceSaved: true },
+      unsavedChanges: true,
+    })
+    expect(await call(host, 'save_session_file')).toMatchObject({ file: PLACE })
+    // Over its own file: no dialog.
+    expect(state.dialogs).toBe(2)
+    expect((await call(host, 'get_state')).session.unsavedChanges).toBe(false)
+    const file = await readSessionFile(kept.get(PLACE)!)
+    expect(file.name).toBe('Rain study')
+    expect(JSON.stringify(file.score)).toContain(sound.name)
+  })
+
+  it('saves as another file and is on that one from then on', async () => {
+    const { files, kept, state, pick } = disk()
+    const host = createTestHost({ files })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    pick(PLACE)
+    await call(host, 'save_session_file')
+
+    pick(OTHER)
+    expect(await call(host, 'save_session_file', { saveAs: true })).toMatchObject({ name: 'Rain, longer', file: OTHER })
+    expect(state.dialogs).toBe(2)
+    expect([...kept.keys()]).toEqual([PLACE, OTHER])
+    const { session } = await call(host, 'get_state')
+    expect(session.saved).toEqual({ name: 'Rain, longer', changedSinceSaved: false, file: OTHER })
+    expect(session.recentFiles).toEqual([OTHER, PLACE])
+  })
+
+  it('opens the file the person picks, or one that was open before by its path, and no other', async () => {
+    const { files, state, pick } = disk()
+    const host = createTestHost({ files })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: sound.id, startSec: 0 },
+        { soundId: sound.id, startSec: 8 },
+      ],
+    })
+    pick(PLACE)
+    await call(host, 'save_session_file')
+    await call(host, 'new_session')
+    expect((await call(host, 'get_state')).timeline.strokes).toBe(0)
+
+    // By its path, from the list in get_state: no dialog.
+    const dialogs = state.dialogs
+    const opened = await call(host, 'open_session_file', { path: PLACE })
+    expect(opened).toMatchObject({ name: 'Rain study', file: PLACE, strokes: 2, sounds: 1 })
+    expect(state.dialogs).toBe(dialogs)
+    expect((await call(host, 'get_state')).session.saved).toEqual({
+      name: 'Rain study',
+      changedSinceSaved: false,
+      file: PLACE,
+    })
+    expect(await refusal(host, 'undo')).toMatch(/nothing to undo/i)
+
+    // Picked in the dialog, or the dialog closed.
+    await call(host, 'new_session')
+    pick(PLACE)
+    expect(await call(host, 'open_session_file')).toMatchObject({ strokes: 2 })
+    expect(await call(host, 'open_session_file')).toEqual({ cancelled: true })
+    expect((await call(host, 'get_state')).timeline.strokes).toBe(2)
+
+    expect(await refusal(host, 'open_session_file', { path: '/etc/passwd' })).toMatch(
+      /^The app opens a file you pick, or one you had open before/,
+    )
+    expect(await refusal(host, 'open_session_file', { path: 7 })).toMatch(/path/)
+  })
+
+  it('hands a browser a copy and leaves the session where it was', async () => {
+    const { files, kept } = disk({ keepsPaths: false })
+    const host = createTestHost({ files, account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const saved = await call(host, 'save_session', { name: 'Rain study' })
+
+    const written = await call(host, 'save_session_file')
+    // No path: a browser is not told where the file went.
+    expect(Object.keys(written).sort()).toEqual(['megabytes', 'name'])
+    expect(written.name).toBe('Rain study')
+    expect([...kept.keys()]).toEqual(['Rain study.ambient'])
+    expect((await call(host, 'get_state')).session).toEqual({
+      account: 'kieran@example.com',
+      saved: { sessionId: saved.sessionId, name: 'Rain study', changedSinceSaved: false },
+      unsavedChanges: false,
+    })
+  })
+
+  it('opening is one of the tools an agent must be allowed to run, and saving is not', () => {
+    expect(agentTool('open_session_file')?.consequential).toBe(true)
+    expect(agentTool('save_session_file')?.consequential).toBeFalsy()
+  })
+
+  it('is in the guide', () => {
+    expect(agentGuide()).toContain('save_session_file')
+    expect(agentGuide()).toContain('open_session_file')
   })
 })
