@@ -18,7 +18,7 @@ import {
   STRIP_TOOLS,
   STRIP_TOOL_METER,
   findStripTool,
-  setStripTool,
+  setStripTools,
   stripToolPreset,
   stripToolStates,
   stripToolsFor,
@@ -247,7 +247,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_strip_tools',
     title: 'Switch a strip\'s EQ, compressor or limiter',
     description:
-      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. On a sound and the master it is saved with the arrangement and undoable. Returns the strip's tools as they stand.`,
+      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. The tools named in one call are switched together or not at all; on a sound and the master that is one edit of the arrangement, saved and one undo step. Returns the strip's tools as they stand.`,
     area: 'mix',
     input: object(
       {
@@ -273,20 +273,18 @@ export const mixTools: AgentTool[] = [
       const { sound } = await resolveChannel(host, args)
       const sampleId = sound?.id ?? null
       const kind = sound ? (host.state().sampleInfo.get(sound.id)?.analysis?.kind ?? sound.kind ?? null) : null
-      for (const tool of wanted) {
-        const outcome = await setStripTool(engine, {
-          channel: args.channel,
-          sampleId,
-          tool: tool.id,
-          on: args[tool.id]!,
-          kind,
-          author: AGENT_AUTHOR,
-        })
-        if (outcome === 'held') fail(HELD)
-        if (outcome === 'unavailable') {
-          fail(`"${tool.deviceId}" could not be put on that channel: this engine does not have the device.`)
-        }
-      }
+      const missing = wanted.find((tool) => !engine.engine.devices.get(tool.deviceId))
+      if (missing) fail(`This engine does not have the device "${missing.deviceId}", so nothing was changed.`)
+      // One edit for all of them: every tool named is switched, or none is.
+      const outcome = await setStripTools(engine, {
+        channel: args.channel,
+        sampleId,
+        tools: Object.fromEntries(wanted.map((tool) => [tool.id, args[tool.id]!])),
+        kind,
+        author: AGENT_AUTHOR,
+      })
+      if (outcome === 'held') fail(HELD)
+      if (outcome === 'unavailable') fail('That channel cannot take those tools, so nothing was changed.')
       await engine.whenRendered()
       await host.settle()
       return {

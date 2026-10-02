@@ -14,6 +14,7 @@ import {
   STRIP_TOOLS,
   findStripTool,
   setStripTool,
+  setStripTools,
   stripTool,
   stripToolPreset,
   stripToolStates,
@@ -208,6 +209,86 @@ describe('setStripTool on a painted sound', () => {
     engine.arbiter.release(knob, LOCAL_AUTHOR)
     await engine.whenRendered()
     expect(stripToolStates(engine, 'sound', RAIN.id).eq).toBe('on')
+  })
+})
+
+describe('setStripTools: several tools in one call', () => {
+  it('is one edit of the arrangement: one undo takes all of them back', async () => {
+    const made = await audio()
+    await withTrack(made)
+    const { engine } = made
+    const owner = brushTrackName(RAIN.id)
+    engine.arbiter.apply({
+      type: 'device.add',
+      owner,
+      device: { id: 'tape-echo-1', deviceId: 'tape-echo', params: {}, bypass: false },
+    })
+    engine.arbiter.endGesture()
+    expect(
+      await setStripTools(engine, { channel: 'sound', sampleId: RAIN.id, tools: { comp: true, eq: true } }),
+    ).toBe('changed')
+    expect(engine.effectIds('sound', RAIN.id)).toEqual(['tape-echo', 'ambient-eq', 'ambient-comp'])
+    engine.document.undo()
+    await engine.whenRendered()
+    expect(engine.effectIds('sound', RAIN.id)).toEqual(['tape-echo'])
+  })
+
+  it('puts a new tool in its place among the ones already there, and switches those in the same edit', async () => {
+    const { engine } = await audio()
+    await setStripTools(engine, { channel: 'master', tools: { eq: true, limit: true } })
+    expect(await setStripTools(engine, { channel: 'master', tools: { eq: false, comp: true } })).toBe('changed')
+    expect(engine.effectIds('master')).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(stripToolStates(engine, 'master')).toEqual({ eq: 'off', comp: 'on', limit: 'on' })
+    engine.document.undo()
+    await engine.whenRendered()
+    expect(engine.effectIds('master')).toEqual(['ambient-eq', 'ambient-limiter'])
+    expect(stripToolStates(engine, 'master')).toEqual({ eq: 'on', comp: 'none', limit: 'on' })
+    expect(await setStripTools(engine, { channel: 'master', tools: { eq: true, limit: true } })).toBe('unchanged')
+  })
+
+  it('changes nothing when the person holds one of the tools: the others are not switched either', async () => {
+    const made = await audio()
+    await withTrack(made)
+    const { engine } = made
+    await setStripTool(engine, { channel: 'sound', sampleId: RAIN.id, tool: 'eq', on: true })
+    const scored = findStripHost(engine.arbiter.score, brushTrackName(RAIN.id))!.strip.inserts.at(-1)!
+    const knob = { kind: 'device', device: scored.id, param: 'clear' } as const
+    engine.arbiter.touch(knob, LOCAL_AUTHOR)
+    expect(
+      await setStripTools(engine, {
+        channel: 'sound',
+        sampleId: RAIN.id,
+        tools: { comp: true, eq: false },
+        author: AGENT_AUTHOR,
+      }),
+    ).toBe('held')
+    engine.arbiter.release(knob, LOCAL_AUTHOR)
+    await engine.whenRendered()
+    expect(stripToolStates(engine, 'sound', RAIN.id)).toEqual({ eq: 'on', comp: 'none' })
+    expect(engine.effectIds('sound', RAIN.id)).toEqual(['ambient-eq'])
+  })
+
+  it('changes nothing when one of the tools is not for that channel or cannot be made', async () => {
+    const made = await audio()
+    await withTrack(made)
+    const { engine } = made
+    expect(
+      await setStripTools(engine, { channel: 'sound', sampleId: RAIN.id, tools: { eq: true, limit: true } }),
+    ).toBe('unavailable')
+    expect(await setStripTools(engine, { channel: 'instrument', tools: { eq: true, limit: true } })).toBe('unavailable')
+    expect(engine.effectIds('sound', RAIN.id)).toEqual([])
+    expect(engine.effectIds('instrument')).toEqual([])
+    expect(engine.document.canUndo).toBe(false)
+  })
+
+  it('on the keys makes every device first, then adds them in order', async () => {
+    const { engine, standIns } = await audio()
+    expect(await setStripTools(engine, { channel: 'instrument', tools: { comp: true, eq: true } })).toBe('changed')
+    expect(engine.effectIds('instrument')).toEqual(['ambient-eq', 'ambient-comp'])
+    expect(await setStripTools(engine, { channel: 'instrument', tools: { comp: false, eq: true } })).toBe('changed')
+    expect(stripToolStates(engine, 'instrument')).toEqual({ eq: 'on', comp: 'off' })
+    expect(standIns['ambient-eq']).toHaveLength(1)
+    expect(standIns['ambient-comp']).toHaveLength(1)
   })
 })
 

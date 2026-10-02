@@ -429,6 +429,29 @@ describe('set_strip_tools', () => {
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
+  it('switches every tool it is given in one edit: one undo takes them all back', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'master', eq: true, comp: true, limit: true })
+    expect((await ok(host, 'get_mix')).master).toEqual({ tools: { eq: 'on', comp: 'on', limit: 'on' } })
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).master).toEqual(NO_MASTER_TOOLS)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('switches none of them when the person holds one', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'master', eq: true })
+    const [scored] = engine.arbiter.score.master.inserts
+    const knob = { kind: 'device', device: scored.id, param: 'clear' } as const
+    engine.arbiter.touch(knob, LOCAL_AUTHOR)
+    expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: true, eq: false, limit: true })).toMatch(
+      /holding that control/,
+    )
+    engine.arbiter.release(knob, LOCAL_AUTHOR)
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).master).toEqual({ tools: { eq: 'on', comp: 'none', limit: 'none' } })
+  })
+
   it('gives a sound that has no strokes yet its strip first', async () => {
     const { host } = await audioHost()
     expect(await ok(host, 'set_strip_tools', { channel: 'sound', soundId: SEA.id, comp: true })).toMatchObject({
