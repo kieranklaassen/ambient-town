@@ -503,7 +503,13 @@ export class KeepBuffer {
   private moved(reason: string): void {
     const next = this.segmentNow()
     const last = this.segments[this.segments.length - 1]
-    if (last && !last.running && !next.running) {
+    const pinnedAnew = reason === 'rate' || reason === 'loop'
+    if (last && last.running && next.running && pinnedAnew) {
+      // A change of speed or of the loop pins the transport again where the
+      // playhead already is: it starts nothing and moves nothing, so the
+      // stretch runs on from the pin it had, under the loop it has now.
+      last.clock = { ...last.clock, loop: next.clock.loop }
+    } else if (last && !last.running && !next.running) {
       // The playhead was put somewhere else while stopped: that is where a section lands.
       last.clock = next.clock
     } else {

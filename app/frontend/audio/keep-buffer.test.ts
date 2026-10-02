@@ -150,6 +150,11 @@ function rig(options: RigOptions = {}) {
       transport.stoodAt = positionSec
       for (const listener of [...moves]) listener({ reason: 'seek' })
     },
+    /** The clock is pinned again where the playhead already is: a change of speed, or of the loop. */
+    repin(reason: 'rate' | 'loop', positionSec: number) {
+      transport.anchor = { contextTime: context.currentTime, positionSec }
+      for (const listener of [...moves]) listener({ reason })
+    },
     goQuiet() {
       answers = false
     },
@@ -453,6 +458,37 @@ describe('KeepBuffer', () => {
     expect(kept!.layers).toHaveLength(1)
     expect(kept!.layers[0]!.startSec).toBeCloseTo(1 + 2 - KEEP_LEAD_SEC, 9)
     expect(soundsAt(kept!.audio.channels[0]!)).toEqual([LEAD, LEAD + f(2)])
+  })
+
+  it('plays on through a change of speed or of the loop: neither starts afresh', async () => {
+    for (const reason of ['rate', 'loop'] as const) {
+      const { buffer, advance, sound, repin, ghosts } = rig()
+      sound(1, 2)
+      sound(5, 6)
+      advance(3)
+      repin(reason, 3)
+      advance(4)
+      // The playhead was not moved: what was played before the re-pin is still held.
+      expect(ghosts().map((ghost) => ghost.newest)).toEqual([false, true])
+      const kept = await buffer.keepAll()
+      expect(kept.map((phrase) => phrase.layers[0]!.startSec)).toEqual([
+        expect.closeTo(1 - KEEP_LEAD_SEC, 9),
+        expect.closeTo(5 - KEEP_LEAD_SEC, 9),
+      ])
+    }
+  })
+
+  it('does not cut a waiting Keep where the clock is only pinned again', async () => {
+    const { buffer, context, advance, sound, repin, onWait } = rig()
+    sound(3, 5)
+    advance(4)
+    // A hand on the tape pins it again and again while the ring is waited out.
+    onWait(() => {
+      if (context.currentTime >= 4.4) repin('rate', context.currentTime)
+    })
+    const kept = await only(buffer)
+    expect(soundsAt(kept!.audio.channels[0]!)).toEqual([LEAD, LEAD + f(2)])
+    expect(kept!.layers[0]).toMatchObject({ fadeInSec: 0, fadeOutSec: 0 })
   })
 
   it('cuts a waiting Keep where the playhead is moved', async () => {
