@@ -66,6 +66,12 @@ export const CHORDS_META = 'chords'
  * `pages/live/paint-depth.ts` says what it does.
  */
 export const DEPTH_META = 'depth'
+/**
+ * The entry that holds how fast strokes age: `{ rows }`, the rows a stroke
+ * left alone sinks each time the loop comes round. `pages/live/stroke-age.ts`
+ * says what that does.
+ */
+export const AGE_META = 'age'
 
 /** The track the keys play. */
 export const SYNTH_TRACK = 'synth'

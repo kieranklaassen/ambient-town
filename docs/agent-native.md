@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-107 things a person can do: 102 an agent can do too, through 92 tools, and 5 only a person can.
+108 things a person can do: 103 an agent can do too, through 93 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -211,6 +211,7 @@ A new control needs its tool and its row:
 | Select a stroke | Timeline click | `select_stroke` |  |
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
+| Set how fast strokes left alone sink through the room and fade | Paint toolbar, Age | `set_age` | Ageing happens as the loop plays, for a person and an agent alike; list_strokes says how many passes each stroke has left. |
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
 | Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
 | Mute, reverse | Toolbar; 0, R | `update_strokes` |  |
@@ -377,6 +378,7 @@ A new control needs its tool and its row:
 | `erase_span` | Erase part of the field |  |
 | `clear_strokes` | Clear the field |  |
 | `set_depth` | Set the depth of the field |  |
+| `set_age` | Set how fast strokes age |  |
 | `select_stroke` | Select a stroke |  |
 | `set_paint_tool` | Pick the paint tool |  |
 | `set_brush` | Pick the brush |  |

@@ -83,6 +83,7 @@ describe('strokes in the document', () => {
             [1, 0.5],
           ],
           fixed: true,
+          mute: true,
         },
       },
     })
@@ -1097,5 +1098,459 @@ describe('Arrangement', () => {
     ])
     arrangement.ensureSound({ sampleId: 7, name: 'Rain' })
     expect(soundOps(arrangement.score, { sampleId: 7, name: 'Rain' })).toEqual([])
+  })
+})
+
+describe('strokes that age', () => {
+  const wall = ROOM_ROWS - 2
+
+  /** An arrangement that ages, with a stroke painted in each of two steps and both left alone since. */
+  function aging(rows = 2): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.setAge(rows)
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12, row: 4 })], 'Paint')
+    // The loop comes round once: what was just painted sat that pass out.
+    arrangement.age()
+    return arrangement
+  }
+
+  const rowsOf = (arrangement: Arrangement) => arrangement.strokes.map((item) => [item.id, item.row])
+
+  it('keeps every stroke where it was put until the piece is told to age', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.age).toBe(0)
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.age()
+    expect(arrangement.age(5)).toEqual([])
+    expect(rowsOf(arrangement)).toEqual([['a', 0]])
+  })
+
+  it('keeps how fast it ages in the document, as an undo step', () => {
+    const arrangement = new Arrangement()
+    arrangement.setAge(2)
+    expect(arrangement.snapshot.age).toBe(2)
+    expect(arrangement.score.meta).toMatchObject({ age: { rows: 2 } })
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.age).toBe(2)
+    arrangement.undo()
+    expect(arrangement.snapshot.age).toBe(0)
+    // A number that is no setting takes the nearest one.
+    arrangement.setAge(3)
+    expect(arrangement.snapshot.age).toBe(4)
+  })
+
+  it('sinks the strokes left alone a step each time the loop comes round', () => {
+    const arrangement = aging()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 4],
+    ])
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 6],
+    ])
+    arrangement.age(2)
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 6],
+      ['b', 10],
+    ])
+  })
+
+  it('writes the place a stroke has sunk to onto its clip, so it plays from there', () => {
+    const arrangement = aging()
+    arrangement.age(3)
+    const clip = track(arrangement.score, 7).clips[0]
+    const place = strokePlace({ row: 6, rows: 2 })
+    expect(clip.meta).toEqual({ paint: { row: 6, rows: 2, z: 1 } })
+    expect(clip.gainDb).toBe(strokeGainDb(2) + place.levelDb)
+    expect(clip.pan).toBe(place.pan)
+    expect(clip.lowpassHz).toBe(place.lowpassHz)
+    expect(clip.spaceDb).toBe(place.spaceDb)
+  })
+
+  it('lets a stroke that was painted or changed since the loop came round sit the pass out', () => {
+    const arrangement = aging()
+    arrangement.age()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, startSec: 5 } : item)),
+      'Move',
+    )
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 20 })], 'Paint')
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 8],
+      ['c', 0],
+    ])
+    // Left alone again, they go on down with the rest.
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 4],
+      ['b', 10],
+      ['c', 2],
+    ])
+  })
+
+  it('forgets what was touched during a pass the piece kept its strokes through', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    // The loop comes round with nothing ageing, and then the piece is told to age.
+    arrangement.age()
+    arrangement.setAge(2)
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([['a', 2]])
+  })
+
+  it('waits for an open gesture to end before a pass of age lands', () => {
+    const arrangement = aging()
+    const held = arrangement.strokes[0]
+    arrangement.beginGesture()
+    // The loop comes round with the pointer down on a stroke it has not moved yet.
+    expect(arrangement.age()).toEqual([])
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 4],
+    ])
+    // The drag writes the stroke from where it was picked up: nothing has aged under it.
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...held, startSec: 5 } : item)),
+      'Move',
+    )
+    arrangement.endGesture()
+    // The pass lands: the stroke that was moved stays where it was put, the other sinks once.
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 6],
+    ])
+    // It was moved after the loop came round, so it sits the pass that is playing out too.
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 8],
+    ])
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 10],
+    ])
+    // The drag is one undo step, and the age is none.
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => [item.id, item.startSec, item.row])).toEqual([
+      ['a', held.startSec, 2],
+      ['b', 12, 10],
+    ])
+  })
+
+  it('keeps a stroke worked on through several passes in front for all of them', () => {
+    const arrangement = aging()
+    arrangement.beginGesture()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, startSec: 5 } : item)),
+      'Move',
+    )
+    // The loop comes round twice before the stroke is let go.
+    arrangement.age()
+    arrangement.age()
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 8],
+    ])
+  })
+
+  it('lets a stroke touched before a long gesture sit out the first of its passes only', () => {
+    const arrangement = aging()
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 20 })], 'Paint')
+    arrangement.beginGesture()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, startSec: 5 } : item)),
+      'Move',
+    )
+    arrangement.age()
+    arrangement.age()
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 8],
+      ['c', 2],
+    ])
+    // Nothing was touched since the loop last came round: all three go on down.
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 10],
+      ['c', 4],
+    ])
+  })
+
+  it('sinks a stroke touched before the hold began for all but the first of the passes', () => {
+    const arrangement = aging()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'b' ? { ...item, startSec: 15 } : item)),
+      'Move',
+    )
+    // The pointer goes down on the other stroke, and the loop comes round twice.
+    arrangement.beginGesture()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, startSec: 5 } : item)),
+      'Move',
+    )
+    arrangement.age()
+    arrangement.age()
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      // Touched before the pointer went down: it sat out the first pass, not both.
+      ['b', 6],
+    ])
+  })
+
+  it('ages a stroke that was held and let go without a change', () => {
+    const arrangement = aging()
+    arrangement.beginGesture()
+    arrangement.age(2)
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 4],
+      ['b', 8],
+    ])
+    // Nothing is owed twice.
+    arrangement.beginGesture()
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 4],
+      ['b', 8],
+    ])
+  })
+
+  it('does not take a commit that changes nothing for a touch', () => {
+    const arrangement = aging()
+    arrangement.commit([...arrangement.strokes], 'Nothing')
+    arrangement.commit(
+      arrangement.strokes.map((item) => ({ ...item })),
+      'Nothing',
+    )
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 6],
+    ])
+  })
+
+  it('is no undo step: undo goes on stepping through what was done by hand', () => {
+    const arrangement = aging()
+    const steps = arrangement.undoSteps.length
+    arrangement.age(3)
+    expect(arrangement.undoSteps.length).toBe(steps)
+    // Undoing the last stroke painted takes it off; the other stays as old as it has grown.
+    arrangement.undo()
+    expect(rowsOf(arrangement)).toEqual([['a', 6]])
+    // Redo paints it again where it was painted.
+    arrangement.redo()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 6],
+      ['b', 4],
+    ])
+  })
+
+  it('leaves what can be redone alone', () => {
+    const arrangement = aging()
+    arrangement.undo()
+    expect(arrangement.snapshot.canRedo).toBe(true)
+    arrangement.age(4)
+    expect(arrangement.snapshot.canRedo).toBe(true)
+    arrangement.redo()
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b'])
+  })
+
+  it('puts a moved stroke back where the move began when the move is undone, and counts that as a touch', () => {
+    const arrangement = aging()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, row: 10 } : item)),
+      'Move',
+    )
+    arrangement.age(3)
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 14],
+      ['b', 10],
+    ])
+    arrangement.undo()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 10],
+    ])
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 12],
+    ])
+  })
+
+  it('fades a stroke at the back wall and takes it off the field when it has faded away', () => {
+    const arrangement = aging(4)
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, row: wall } : item)),
+      'Move',
+    )
+    arrangement.age()
+    expect(arrangement.age()).toEqual([])
+    expect(arrangement.strokes[0]).toMatchObject({ id: 'a', row: wall, gainDb: -12 })
+    expect(track(arrangement.score, 7).clips[0].gainDb).toBe(
+      strokeGainDb(2) - 12 + strokePlace({ row: wall, rows: 2 }).levelDb,
+    )
+    arrangement.age(2)
+    expect(arrangement.strokes[0].gainDb).toBe(-36)
+    expect(arrangement.age()).toEqual(['a'])
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['b'])
+    expect(arrangement.snapshot.sounds[0].strokes).toBe(1)
+  })
+
+  /** An arrangement whose stroke `a` has aged away, with `b` still on its way down. */
+  function agedAway(): Arrangement {
+    const arrangement = aging(4)
+    arrangement.commit(
+      arrangement.strokes.map((item) =>
+        item.id === 'a' ? { ...item, row: wall, gainDb: -30 } : item,
+      ),
+      'Move',
+    )
+    arrangement.age()
+    expect(arrangement.age()).toEqual(['a'])
+    return arrangement
+  }
+
+  it('keeps the clip of a stroke that aged away in the document, silent, so undo still finds it', () => {
+    const arrangement = agedAway()
+    const clip = track(arrangement.score, 7).clips.find((item) => item.id === 'a')
+    expect(clip).toMatchObject({ muted: true })
+    expect(clip?.meta?.paint).toMatchObject({ gone: true })
+    // Nothing draws it, and it holds no row for a crossfade or a take.
+    expect(strokesOf(arrangement.score).map((item) => item.id)).toEqual(['b'])
+    // Age goes on over it.
+    expect(arrangement.age()).toEqual([])
+    expect(track(arrangement.score, 7).clips.map((item) => item.id)).toEqual(['a', 'b'])
+  })
+
+  it('brings a stroke that aged away back when the last thing done to it is undone', () => {
+    const arrangement = agedAway()
+    arrangement.undo()
+    // As it stood before the move, and sounding.
+    expect(arrangement.strokes.find((item) => item.id === 'a')).toMatchObject({
+      row: 0,
+      gainDb: 0,
+      muted: false,
+    })
+    const clip = track(arrangement.score, 7).clips.find((item) => item.id === 'a')
+    expect(clip?.muted ?? false).toBe(false)
+    expect(clip?.meta?.paint).not.toHaveProperty('gone')
+    // And redo sends it back to the wall, where it was moved to.
+    arrangement.redo()
+    expect(arrangement.strokes.find((item) => item.id === 'a')).toMatchObject({
+      row: wall,
+      gainDb: -30,
+      muted: false,
+    })
+  })
+
+  it('takes the strokes that aged away out with the next edit made by hand, and undo puts them back unseen', () => {
+    const arrangement = agedAway()
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 20 })], 'Paint')
+    expect(track(arrangement.score, 7).clips.map((item) => item.id)).toEqual(['b', 'c'])
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['b'])
+    expect(track(arrangement.score, 7).clips.map((item) => item.id).sort()).toEqual(['a', 'b'])
+    // Every step before it can still be undone.
+    while (arrangement.snapshot.canUndo) arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+  })
+
+  it('makes no step of an edit that changes nothing, even with aged strokes to clear out', () => {
+    const arrangement = agedAway()
+    const steps = arrangement.undoSteps.length
+    arrangement.commit([...arrangement.strokes], 'Nothing')
+    expect(arrangement.undoSteps.length).toBe(steps)
+  })
+
+  it('drops the strokes that aged away when the arrangement is opened again', () => {
+    const arrangement = agedAway()
+    const opened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(opened.strokes.map((item) => item.id)).toEqual(['b'])
+    expect(track(opened.score, 7).clips.map((item) => item.id)).toEqual(['b'])
+    expect(opened.snapshot.canUndo).toBe(false)
+  })
+
+  it('keeps a muted stroke muted, in arrangements saved before and after', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ muted: true }), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    expect(track(arrangement.score, 7).clips[0]).toMatchObject({ muted: true })
+    expect(track(arrangement.score, 7).clips[0].meta?.paint).toMatchObject({ mute: true })
+
+    // As it was saved before the mute was written with what the field knows.
+    const saved = JSON.parse(arrangement.serialize()) as Score
+    track(saved, 7).clips[0].meta = { paint: { row: 0, rows: 2, z: 1 } }
+    const opened = new Arrangement(saved)
+    expect(opened.strokes.map((item) => item.muted)).toEqual([true, false])
+    expect(track(opened.score, 7).clips[0].meta?.paint).toMatchObject({ mute: true })
+
+    // Unmuting is the user's to do, and to undo.
+    opened.commit(
+      opened.strokes.map((item) => ({ ...item, muted: false })),
+      'Unmute',
+    )
+    expect(track(opened.score, 7).clips[0].muted ?? false).toBe(false)
+    opened.undo()
+    expect(opened.strokes[0].muted).toBe(true)
+    expect(track(opened.score, 7).clips[0].muted).toBe(true)
+  })
+
+  it('opens a saved session over this one as it would open it fresh', () => {
+    const muted = new Arrangement()
+    muted.commit([stroke({ muted: true }), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    // As a session saved before the mute was written with what the field knows.
+    const old = JSON.parse(muted.serialize()) as Score
+    track(old, 7).clips[0].meta = { paint: { row: 0, rows: 2, z: 1 } }
+
+    const arrangement = agedAway()
+    arrangement.replace(old)
+    expect(arrangement.strokes.map((item) => item.muted)).toEqual([true, false])
+    expect(track(arrangement.score, 7).clips[0]).toMatchObject({ muted: true })
+
+    // A session saved with a stroke that had aged away opens without it.
+    arrangement.replace(parseScore(agedAway().serialize()))
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['b'])
+    expect(track(arrangement.score, 7).clips.map((item) => item.id)).toEqual(['b'])
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('starts an opened session with every stroke left alone', () => {
+    const arrangement = aging()
+    const saved = parseScore(arrangement.serialize())
+    // Touched, and with a pass held up by an open gesture, when the session is opened.
+    arrangement.beginGesture()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, startSec: 5 } : item)),
+      'Move',
+    )
+    arrangement.age()
+    arrangement.replace(saved)
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 4],
+    ])
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 6],
+    ])
+  })
+
+  it('ages a muted stroke like any other, and it stays muted', () => {
+    const arrangement = new Arrangement()
+    arrangement.setAge(1)
+    arrangement.commit([stroke({ muted: true })], 'Paint')
+    arrangement.age(3)
+    expect(arrangement.strokes[0]).toMatchObject({ row: 2, muted: true })
   })
 })

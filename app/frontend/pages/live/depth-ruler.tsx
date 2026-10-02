@@ -11,8 +11,8 @@ export const DEPTH_RULER_PX = 40
 /** Where the middle of the stereo field is drawn across the ruler, and how far a hard pan reaches from it. */
 const PAN_CENTRE_PX = 29
 const PAN_REACH_PX = 10
-/** The level is marked every this many rows: 3 dB with all of the depth. */
-const MARK_ROWS = 6
+/** The level is marked every this many rows: a quarter of the depth, 3 dB with all of it. */
+const MARK_ROWS = DEPTH_ROWS / 4
 /** How finely the pan line is drawn. */
 const WEAVE_STEP_PX = 2
 
