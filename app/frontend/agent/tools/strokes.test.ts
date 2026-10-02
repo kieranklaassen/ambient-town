@@ -448,6 +448,7 @@ describe('list_strokes', () => {
       snapSec: SNAP_SEC,
       fieldRows: ROOM_ROWS,
       depth: 1,
+      ageRows: 0,
       total: 0,
       selectedStrokeId: null,
       strokes: [],
@@ -1173,6 +1174,53 @@ describe('clear_strokes', () => {
     const { host } = await setup()
     expect(await call(host, 'clear_strokes')).toEqual({ removed: 0, total: 0 })
     expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+})
+
+describe('set_age', () => {
+  it('sets how fast the strokes age, as Age in the toolbar does, and says how long each has', async () => {
+    const { host, long } = await setup()
+    const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4, row: 0 }])
+    expect(stroke).not.toHaveProperty('passesLeft')
+    expect((await call(host, 'list_strokes')).ageRows).toBe(0)
+
+    const aged = await call(host, 'set_age', { rows: 2 })
+    expect(aged.ageRows).toBe(2)
+    expect(host.arrangement.snapshot.age).toBe(2)
+    // 11 passes down to the wall, 6 fading there, and the one that takes it away.
+    expect(aged.strokes[0].passesLeft).toBe(18)
+    expect((await call(host, 'list_strokes')).ageRows).toBe(2)
+    expect((await call(host, 'get_state')).timeline.ageRows).toBe(2)
+    // Setting it moves nothing: strokes age as the loop plays.
+    expect(stored(host, stroke.strokeId).row).toBe(0)
+  })
+
+  it('tells of a stroke further on that it has less time left', async () => {
+    const { host, long } = await setup()
+    await call(host, 'set_age', { rows: 4 })
+    await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4, row: 0 }])
+    // The loop comes round three times; what was just painted sat the first out.
+    host.arrangement.age(3)
+    const [stroke] = (await call(host, 'list_strokes')).strokes
+    expect(stroke.row).toBe(8)
+    expect(stroke.passesLeft).toBe(7)
+  })
+
+  it('is an undo step, and 0 keeps the strokes again', async () => {
+    const { host } = await setup()
+    await call(host, 'set_age', { rows: 1 })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.age).toBe(0)
+    await call(host, 'redo')
+    expect(host.arrangement.snapshot.age).toBe(1)
+    expect((await call(host, 'set_age', { rows: 0 })).ageRows).toBe(0)
+  })
+
+  it('refuses a speed there is no setting for, and a call without one', async () => {
+    const { host } = await setup()
+    expect(await refusal(host, 'set_age', { rows: 3 })).toMatch(/rows/)
+    expect(await refusal(host, 'set_age', {})).toMatch(/rows/)
+    expect(host.arrangement.snapshot.age).toBe(0)
   })
 })
 
