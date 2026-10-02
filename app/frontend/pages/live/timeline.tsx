@@ -12,10 +12,19 @@ import {
 } from 'react'
 
 import type { SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
-import { PaintField, Stroke, automationPositions } from '@kieranklaassen/live-mix/react'
+import {
+  PaintField,
+  Stroke,
+  automationPositions,
+  infoProps,
+  infoText,
+  type InfoEntry,
+} from '@kieranklaassen/live-mix/react'
 
 import DepthRuler from './depth-ruler'
+import { formatShortcutKeys, isMacPlatform } from './keymap'
 import {
+  PAINT_TOOLS,
   automationAt,
   automationNodeAt,
   dragAutomationPoint,
@@ -23,15 +32,17 @@ import {
   paintedSpan,
   strokeCursor,
   strokesUnderErase,
+  toolHint,
   type PaintTool,
   type StrokeHover,
 } from './paint-tools'
 import { readSampleDragData, type SampleDragPayload } from './sample-drag'
-import StrokeHandles, { AutomationGuide } from './stroke-handles'
+import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
 import TimelineClip from './timeline-clip'
 import {
   addAutomationPoint,
   crossfadedEdges,
+  isClipTrimmable,
   moveAutomationPoint,
   removeAutomationPoint,
   setClipGain,
@@ -126,6 +137,99 @@ function sameHover(a: Hover | null, b: Hover | null): boolean {
 /** The part of a stroke the select tool drags, when that is what the pointer is over. */
 function dragPart(part: StrokeHover | null): ClipDragTarget | null {
   return part === 'point' || part === 'level' ? null : part
+}
+
+// The info view --------------------------------------------------------------
+
+/** What a press on the open field does with each tool: what its hint, written for strokes, leaves out. */
+const OPEN_FIELD_INFO: Record<PaintTool, string> = {
+  select: 'A click on the open field lets go of the selection and puts the playhead there.',
+  paint:
+    'A click lays the whole sound down from that point, as far as the loop has room. Alt leaves the half-second grid. While the loop is not playing, the brush sounds for as long as it is held.',
+  erase:
+    'A drag takes paint from every stroke on the row it starts on, and a click on the open field takes nothing. Alt leaves the half-second grid.',
+  automate: 'A press on the open field does nothing: the points go on strokes.',
+}
+const NO_BRUSH_FIELD_INFO = 'Until then a click puts the playhead there and lets go of the selection.'
+const DEPTH_INFO =
+  'Height is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.'
+const FLAT_DEPTH_INFO = 'Depth is at 0, so a stroke sounds the same on every row.'
+// The playhead and the place it was last put are each drawn twice: on the ruler and down the field.
+const PLAYHEAD_INFO = infoProps('Playhead', 'The place in the loop that is playing now, or that Play starts from.')
+const START_MARKER_INFO = infoProps(
+  'Start marker',
+  'Where the playhead was last put: Space plays from here and Stop returns to it.',
+)
+
+/**
+ * The field's entry in the info view, over no stroke: the tool in hand, its
+ * hint as the toolbar words it, what a press on the open field does, and what
+ * a stroke's height means where the hint has not said.
+ */
+export function fieldInfo(
+  tool: PaintTool,
+  { hasBrush, depth }: { hasBrush: boolean; depth: number },
+): InfoEntry {
+  const painting = tool === 'paint' && hasBrush
+  return {
+    title: PAINT_TOOLS.find((entry) => entry.tool === tool)?.label ?? 'Paint field',
+    text: infoText(
+      toolHint(tool, null, { hasBrush }),
+      tool === 'paint' && !hasBrush ? NO_BRUSH_FIELD_INFO : OPEN_FIELD_INFO[tool],
+      // The paint tool's own hint says that lower is further away.
+      depth <= 0 ? FLAT_DEPTH_INFO : !painting && DEPTH_INFO,
+    ),
+  }
+}
+
+/** What a press does to a whole stroke with each tool: a click, a drag, a double-click and Alt. */
+const WHOLE_STROKE_INFO: Record<PaintTool, string> = {
+  select: infoText(
+    HANDLE_INFO.move.text,
+    'Its ends trim or loop it, the knobs on its top edge fade it and the grip on its line sets its level. A double-click on a knob or the grip resets it.',
+  ),
+  paint: infoText(
+    'The brush paints over what is there: a drag lays a new stroke across this one, and a click lays the whole sound from that point. A stroke that runs on past another on the same rows crossfades with it.',
+    'Alt leaves the half-second grid. Every press is a new stroke, so a double-click lays two.',
+  ),
+  erase: infoText(
+    'A click removes the stroke. A drag cuts a gap instead, from where the press began to where it is let go, out of every stroke on that row; what is left on either side stays.',
+    'Alt leaves the half-second grid. A double-click also removes a stroke that lies under this one.',
+  ),
+  automate: infoText(
+    "A click adds a level point where the pointer is and selects the stroke; a drag from there moves the point into place. The stroke's level runs through its points: the top is its full level, the bottom silence.",
+    'Alt-click on a point removes it. There is no double-click: every press adds a point or takes hold of the one under it.',
+  ),
+}
+/** Until its sound has decoded, the select tool can only move a stroke. */
+const LOADING_STROKE_INFO = infoText(
+  HANDLE_INFO.move.text,
+  'Its sound is still loading: until it has, the stroke can only be moved.',
+)
+/** Without a brush the paint tool lays nothing down, on a stroke as on the open field. */
+const NO_BRUSH_STROKE_INFO = `No brush is picked, so the Paint tool has nothing to lay down: a click puts the playhead there and lets go of the selection. ${toolHint('paint', null, { hasBrush: false })}`
+
+/**
+ * A stroke's entry in the info view, as the props `TimelineClip` takes: what
+ * a click, a drag, a double-click and Alt do to it with the tool in hand, or
+ * to the part of it under the pointer. Without a title it is about the whole
+ * stroke.
+ */
+export function strokeInfo(
+  tool: PaintTool,
+  part: StrokeHover | null,
+  { hasBrush, trimmable }: { hasBrush: boolean; trimmable: boolean },
+): { info: string; infoTitle?: string } {
+  if (tool === 'select' && !trimmable) return { info: LOADING_STROKE_INFO }
+  if (tool === 'select') {
+    const handle = dragPart(part) ?? 'move'
+    if (handle !== 'move') return { info: HANDLE_INFO[handle].text, infoTitle: HANDLE_INFO[handle].title }
+  }
+  if (tool === 'automate' && part === 'point') {
+    return { info: LEVEL_POINT_INFO.text, infoTitle: LEVEL_POINT_INFO.title }
+  }
+  if (tool === 'paint' && !hasBrush) return { info: NO_BRUSH_STROKE_INFO }
+  return { info: WHOLE_STROKE_INFO[tool] }
 }
 
 interface TimelineProps {
@@ -692,6 +796,7 @@ export default function Timeline({
 
   const hoverPart = (clipId: string) => (hover?.clipId === clipId ? hover.part : null)
   const fieldCursor = tool === 'paint' && brush ? 'crosshair' : tool === 'erase' ? 'cell' : 'default'
+  const fieldEntry = fieldInfo(tool, { hasBrush: brush !== null, depth })
 
   return (
     <section
@@ -699,6 +804,10 @@ export default function Timeline({
       style={style}
       data-testid="paint-timeline"
       aria-label="Paint field"
+      {...infoProps(
+        'Paint field',
+        `The loop as a field to paint on: ${LOOP_LENGTH_SEC} seconds from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
+      )}
     >
       {toolbar}
       <div className="flex min-h-0 flex-1">
@@ -725,6 +834,14 @@ export default function Timeline({
                 }}
                 data-testid="timeline-ruler"
                 aria-hidden="true"
+                {...infoProps(
+                  'Time ruler',
+                  infoText(
+                    `The seconds of the loop, 0 to ${LOOP_LENGTH_SEC}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
+                    `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
+                    startMarked && 'The triangle left behind marks where the playhead was last put.',
+                  ),
+                )}
               >
                 {rulerMarks.map((sec) => (
                   <span
@@ -742,11 +859,13 @@ export default function Timeline({
                     className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-muted"
                     style={{ left: startPx }}
                     data-testid="start-marker"
+                    {...START_MARKER_INFO}
                   />
                 )}
                 <div
                   className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
                   style={{ left: playheadPx }}
+                  {...PLAYHEAD_INFO}
                 />
               </div>
               <PaintField
@@ -770,6 +889,7 @@ export default function Timeline({
                   if (!gestureRef.current && !clipDrag.isDragging()) showHover(null)
                 }}
                 data-testid="timeline-surface"
+                {...infoProps(fieldEntry.title, fieldEntry.text)}
               >
                 {regions.length === 0 && recording.length === 0 && (
                   <p
@@ -806,6 +926,10 @@ export default function Timeline({
                       onPointerMove={handleStrokePointerMove}
                       onPointerUp={clipDrag.onPointerUp}
                       onDoubleClick={handleStrokeDoubleClick}
+                      {...strokeInfo(tool, hoverPart(region.id), {
+                        hasBrush: brush !== null,
+                        trimmable: isClipTrimmable(region),
+                      })}
                     />
                   ))}
                 {pxPerSec > 0 &&
@@ -856,6 +980,12 @@ export default function Timeline({
                       data-testid="recording-stroke"
                       data-landing={take.landing}
                       data-pass={take.pass}
+                      {...infoProps(
+                        'Take',
+                        take.landing
+                          ? 'A take that has been recorded and is on its way onto the field as a stroke.'
+                          : 'A take being recorded from the live input: it grows with the playhead, and lands as a stroke of its own sound when the loop comes round or recording stops.',
+                      )}
                     />
                   ))}
                 {eraseSpan && (
@@ -869,6 +999,10 @@ export default function Timeline({
                       height: ROW_PX,
                     }}
                     data-testid="erase-span"
+                    {...infoProps(
+                      'Erase span',
+                      'What the eraser takes when it is let go: the paint between the two lines, from every stroke on this row.',
+                    )}
                   />
                 )}
                 {startMarked && (
@@ -876,6 +1010,7 @@ export default function Timeline({
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-al-muted/60"
                     style={{ left: startPx }}
+                    {...START_MARKER_INFO}
                   />
                 )}
                 <div
@@ -883,6 +1018,7 @@ export default function Timeline({
                   className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
                   style={{ left: playheadPx }}
                   data-testid="playhead"
+                  {...PLAYHEAD_INFO}
                 />
               </PaintField>
             </div>
@@ -893,6 +1029,10 @@ export default function Timeline({
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 h-0.5"
               data-testid="timeline-window"
+              {...infoProps(
+                'View',
+                'The part of the loop that is in view while zoomed in: the whole width stands for the whole loop.',
+              )}
             >
               <div
                 className="absolute inset-y-0 bg-al-muted"

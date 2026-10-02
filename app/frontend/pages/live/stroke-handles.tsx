@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 
-import { automationPositions } from '@kieranklaassen/live-mix/react'
+import { automationPositions, infoProps, type InfoEntry } from '@kieranklaassen/live-mix/react'
 
 import { fadeReadout, levelReadout } from './paint-tools'
 import { strokeSize } from './timeline-clip'
 import { automationValueAt, type ClipFades } from './timeline-clips'
-import { ROW_PX, type SampleRegion } from './timeline-model'
+import { ROW_PX, STROKE_GAIN_MAX_DB, STROKE_GAIN_MIN_DB, type SampleRegion } from './timeline-model'
 import { LEVEL_GRIP_HALF_PX, clipHandles, clipShape, type ClipDragTarget } from './use-clip-drag'
 
 // The kit's stroke takes no children and clips what it draws, so what the
@@ -25,6 +25,49 @@ export const TRIM_GRIP_MIN_WIDTH_PX = 30
 export const LEVEL_GRIP_HEIGHT_PX = 7
 /** Side of a ghost automation point, as the kit draws a real one. */
 const NODE_PX = 5
+
+/**
+ * What the info view says about each part of a stroke the select tool takes
+ * hold of. The overlay takes no pointer events, so the field puts the entry
+ * of the part under the pointer on the stroke itself (`strokeInfo`).
+ */
+export const HANDLE_INFO: Record<ClipDragTarget, InfoEntry> = {
+  move: {
+    title: 'Stroke',
+    text: 'A click selects the stroke and a drag moves it: along the loop, and up or down through the depth. Alt leaves the half-second grid.',
+  },
+  'trim-start': {
+    title: 'Trim start',
+    text: 'Drag to trim the start: the stroke begins later on the loop and further into its sound, and its end stays where it is. Pulled back out, it stops where its sound begins.\nAlt leaves the half-second grid.',
+  },
+  'trim-end': {
+    title: 'Trim end',
+    text: 'Drag to set where the stroke ends; its start stays where it is. Pulled out past the end of its sound, the stroke repeats it, as far as the end of the loop.\nAlt leaves the half-second grid.',
+  },
+  'fade-in': {
+    title: 'Fade in',
+    text: 'Drag along the top edge to set how long the stroke takes to rise from silence to its level. A double-click takes the fade away.',
+  },
+  'fade-out': {
+    title: 'Fade out',
+    text: 'Drag along the top edge to set how long the stroke takes to fall to silence at its end. A double-click takes the fade away.',
+  },
+  gain: {
+    title: 'Stroke level',
+    text: `Drag up or down to set the stroke's own level, from ${STROKE_GAIN_MIN_DB} to +${STROKE_GAIN_MAX_DB} dB: the line across it. A double-click puts it back at 0 dB.\nThe mixer sets the level of the whole sound.`,
+  },
+}
+
+/** What the info view says about a point of a stroke's level, with the automate tool. */
+export const LEVEL_POINT_INFO: InfoEntry = {
+  title: 'Level point',
+  text: "Drag to move this point of the stroke's level: the top is its full level, the bottom silence. It cannot pass the points beside it.\nAlt-click removes it.",
+}
+
+/** The entry of a part, as the attributes its handle carries. */
+function handleInfo(part: ClipDragTarget) {
+  return infoProps(HANDLE_INFO[part].title, HANDLE_INFO[part].text)
+}
 
 interface OverlayProps {
   clip: SampleRegion
@@ -148,6 +191,7 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
       className={`absolute top-0 border border-al-text ${hot === part ? 'bg-al-text' : 'bg-al-panel'}`}
       style={{ left: Math.round(x - FADE_KNOB_PX / 2), width: FADE_KNOB_PX, height: FADE_KNOB_PX }}
       data-testid={testId}
+      {...handleInfo(part)}
     />
   )
   const grip = (part: ClipDragTarget, fromEnd: boolean) =>
@@ -163,6 +207,7 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
           height: TRIM_GRIP_REACH_PX * 2,
         }}
         data-testid={`trim-grip-${fromEnd ? 'end' : 'start'}`}
+        {...handleInfo(part)}
       />
     ))
   const readout = (sec: number, style: CSSProperties) => (
@@ -170,6 +215,7 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
       className="absolute top-0 border border-al-text bg-al-panel px-1 font-mono text-[9px] leading-[11px] whitespace-nowrap text-al-text"
       style={style}
       data-testid="fade-readout"
+      {...infoProps('Fade length', 'How long the fade being dragged is, in seconds.')}
     >
       {fadeReadout(sec)}
     </span>
@@ -186,6 +232,10 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
               className={`absolute h-px bg-al-text ${levelHot ? '' : 'opacity-60'}`}
               style={{ left: from, width: Math.max(0, to - from), top: levelY }}
               data-testid="level-line"
+              {...infoProps(
+                'Stroke level',
+                "The stroke's own level: the higher the line, the louder it plays. It is set with the grip on the line, or with Level in the toolbar.",
+              )}
             />
           ))}
         </div>
@@ -200,6 +250,7 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
             height: LEVEL_GRIP_HEIGHT_PX,
           }}
           data-testid="level-grip"
+          {...handleInfo('gain')}
         >
           {/* The line runs on through the grip, so it reads as a fader's cap. */}
           <span className={`h-px w-full ${levelHot ? 'bg-al-panel' : 'bg-al-text'}`} />
@@ -213,6 +264,7 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
             top: Math.max(0, levelY - 6),
           }}
           data-testid="level-readout"
+          {...infoProps('Stroke level', "The stroke's own level in dB, read out while the pointer is on the grip.")}
         >
           {levelReadout(clip.gainDb)}
         </span>
@@ -264,6 +316,10 @@ export function AutomationGuide({ clip, pxPerSec, ghost, hotNode }: AutomationGu
               opacity="0.7"
               style={colour}
               data-testid="automation-rest-line"
+              {...infoProps(
+                'Level line',
+                'The level the stroke plays at while it has no level points: flat, at its full level.',
+              )}
             />
           </svg>
         </div>
@@ -280,6 +336,7 @@ export function AutomationGuide({ clip, pxPerSec, ghost, hotNode }: AutomationGu
             strokeDasharray="2 1"
             style={colour}
             data-testid="automation-ghost"
+            {...infoProps('New level point', 'Where a click would add a level point to the stroke.')}
           />
         )}
         {hot && (
@@ -292,6 +349,7 @@ export function AutomationGuide({ clip, pxPerSec, ghost, hotNode }: AutomationGu
             strokeWidth="1"
             style={{ fill: 'var(--lm-automation)' }}
             data-testid="automation-hot-point"
+            {...infoProps(LEVEL_POINT_INFO.title, LEVEL_POINT_INFO.text)}
           />
         )}
       </svg>

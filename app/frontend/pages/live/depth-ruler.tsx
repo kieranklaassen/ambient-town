@@ -1,4 +1,6 @@
-import { DEPTH_ROWS, placeAt, strokeCentreRow, type StrokeRows } from './paint-depth'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { DEPTH_ROWS, placeAt, strokeCentreRow, type StrokePlace, type StrokeRows } from './paint-depth'
 import { ROW_PX } from './timeline-model'
 
 // The ruler down the left of the field, as the seconds run along its top: how
@@ -61,6 +63,25 @@ export function depthWeavePath(heightPx: number, amount: number): string {
   return points.join(' ')
 }
 
+/** A stroke's place in the depth as the info view says it: "-3 dB, 40% to the right". */
+export function placeReadout(place: StrokePlace): string {
+  const side =
+    place.pan === 0
+      ? 'in the middle'
+      : `${Math.round(Math.abs(place.pan) * 100)}% to the ${place.pan < 0 ? 'left' : 'right'}`
+  return `${levelLabel(place.levelDb)} dB, ${side}`
+}
+
+/** What the info view says about the ruler: what it draws, and where the selected stroke stands on it. */
+export function depthRulerInfo(amount: number, marked: StrokePlace | null): string {
+  return infoText(
+    amount > 0
+      ? "What a stroke's height on the field does to its sound: lower down it plays quieter, duller, off to a side and further into the room. The numbers are the dB at that height, the line its place between left and right."
+      : 'Depth is at 0, so a stroke sounds the same on every row. Turned up in the toolbar, it makes lower strokes play quieter, duller, off to a side and further into the room.',
+    marked && `The dot is the selected stroke: ${placeReadout(marked)}.`,
+  )
+}
+
 interface DepthRulerProps {
   /** How much the depth does, 0..1. */
   amount: number
@@ -81,8 +102,15 @@ export default function DepthRuler({ amount, heightPx, marked }: DepthRulerProps
       data-testid="depth-ruler"
       data-depth={amount}
       aria-hidden="true"
+      {...infoProps('Depth ruler', depthRulerInfo(amount, markedPlace))}
     >
-      <div className="h-5 shrink-0 border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim">
+      <div
+        className="h-5 shrink-0 border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim"
+        {...infoProps(
+          'Depth',
+          `Heads the ruler down the left of the field: what a stroke's height does to its sound. Depth is at ${Math.round(amount * 100)} percent, set with Depth in the toolbar.`,
+        )}
+      >
         Depth
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -92,6 +120,10 @@ export default function DepthRuler({ amount, heightPx, marked }: DepthRulerProps
             className="absolute left-0 w-4 border-t border-al-rule pl-1 font-mono text-[9px] leading-[11px] text-al-dim tabular-nums"
             style={{ top: mark.y }}
             data-testid="depth-mark"
+            {...infoProps(
+              'Depth level',
+              `A stroke with its middle at this height plays at ${mark.label} dB against one at the top of the field.`,
+            )}
           >
             {mark.label}
           </span>
@@ -127,6 +159,10 @@ export default function DepthRuler({ amount, heightPx, marked }: DepthRulerProps
                 data-testid="depth-marker"
                 data-pan={markedPlace.pan}
                 data-level={markedPlace.levelDb}
+                {...infoProps(
+                  'Selected stroke',
+                  `Where the selected stroke stands in the depth: ${placeReadout(markedPlace)}. Moving the stroke up or down the field moves it here.`,
+                )}
               />
             )}
           </svg>
