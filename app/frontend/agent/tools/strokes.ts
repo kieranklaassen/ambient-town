@@ -5,6 +5,7 @@
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundingPasses, strokeSounds } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
+import { CLEAN_VIBE, VIBES, type VibeSetting } from '@/audio/vibes'
 import {
   DEPTH_FAR_HZ,
   DEPTH_LEVEL_DB,
@@ -55,7 +56,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, findSound, withinLoop } from './shared'
+import { SOUND_ID, describeVibe, findSound, withinLoop } from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -551,6 +552,25 @@ export const strokeTools: AgentTool[] = [
       host.arrangement.setAge(args.rows)
       await host.settle()
       return { ageRows: host.arrangement.snapshot.age, strokes: host.arrangement.strokes.map(describeIn(host)) }
+    },
+  },
+  {
+    name: 'set_vibe',
+    title: 'Set the vibe of the piece',
+    description: `Sets the vibe: Vibe in the paint toolbar, the sound of the whole piece. One choice sets two things. The room: what a stroke further back on the field is sent into (see set_depth), so a vibe changes what the back of the field sounds like and leaves the front row alone. The medium: what the whole mix is put on after the master's reverb, with its saturation, wobble, narrowed band and its own noise. amount is how much of the vibe there is, 0 (none of it, the clean piece) to 1 (all of it); everything a vibe changes grows with it. The vibes: ${VIBES.map((vibe) => `"${vibe.id}": ${vibe.text}`).join(' ')} Give id, amount or both; what is left out stays. The vibe is saved with the piece and is in an export. Picking a vibe is one undo step; changes of the amount that follow one another undo together. A medium adds its noise only while there is sound and for a few seconds after, and delays what is heard by a few milliseconds.`,
+    area: 'strokes',
+    input: object({
+      id: choice(
+        'The vibe.',
+        VIBES.map((vibe) => vibe.id),
+      ),
+      amount: number(`0 (none of it) to 1 (all of it). "${CLEAN_VIBE}" has nothing to turn up.`, { minimum: 0, maximum: 1 }),
+    }),
+    run: async (args: Partial<VibeSetting>, host) => {
+      if (args.id === undefined && args.amount === undefined) fail('Give id, amount or both.')
+      host.arrangement.setVibe(args)
+      await host.settle()
+      return describeVibe(host.arrangement.snapshot.vibe)
     },
   },
   {
