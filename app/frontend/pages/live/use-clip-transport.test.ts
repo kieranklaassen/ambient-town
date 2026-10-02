@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 
-import { act, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { LiveEngine } from '@/audio/live-engine'
+import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { useClipTransport } from './use-clip-transport'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
+
+// A hook left mounted and playing keeps drawing its playhead after the test has gone.
+afterEach(cleanup)
 
 describe('useClipTransport', () => {
   afterEach(() => {
@@ -50,5 +53,110 @@ describe('useClipTransport', () => {
 
     act(() => hook.result.current.changeTransport('playing'))
     expect(onPlay).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts the passes of the loop from Stop, through a pause and a click on the timeline', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    /** Lets `seconds` go by, a frame at a time. */
+    const run = (seconds: number) => {
+      const end = performance.now() + seconds * 1000
+      while (performance.now() < end) act(() => vi.advanceTimersToNextFrame())
+    }
+    expect(hook.result.current.pass).toBe(0)
+
+    act(() => hook.result.current.changeTransport('playing'))
+    run(LOOP_LENGTH_SEC + 2)
+    expect(hook.result.current.pass).toBe(1)
+    expect(hook.result.current.playheadSec).toBeGreaterThan(1.5)
+    expect(hook.result.current.playheadSec).toBeLessThan(3)
+
+    // A pause and a click on the timeline stay in the pass.
+    act(() => hook.result.current.changeTransport('paused'))
+    expect(hook.result.current.pass).toBe(1)
+    act(() => hook.result.current.locate(20))
+    expect(hook.result.current.pass).toBe(1)
+    act(() => hook.result.current.changeTransport('playing'))
+    run(LOOP_LENGTH_SEC - 20 + 1)
+    expect(hook.result.current.pass).toBe(2)
+
+    // Stop goes back to the first, wherever the playhead was put.
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(hook.result.current.pass).toBe(0)
+    expect(hook.result.current.playheadSec).toBe(20)
+  })
+
+  it('goes to a pass by hand, playing or not, and counts on from it', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    const run = (seconds: number) => {
+      const end = performance.now() + seconds * 1000
+      while (performance.now() < end) act(() => vi.advanceTimersToNextFrame())
+    }
+
+    act(() => hook.result.current.setPass(13))
+    expect(hook.result.current.pass).toBe(13)
+    expect(hook.result.current.transport).toBe('stopped')
+    act(() => hook.result.current.changeTransport('playing'))
+    run(5)
+    expect(hook.result.current.pass).toBe(13)
+
+    // While it plays: the playhead stays where it is in the loop.
+    const before = hook.result.current.playheadSec
+    act(() => hook.result.current.setPass(4))
+    expect(hook.result.current.pass).toBe(4)
+    expect(hook.result.current.transport).toBe('playing')
+    run(1)
+    expect(hook.result.current.playheadSec).toBeGreaterThan(before + 0.5)
+    expect(hook.result.current.playheadSec).toBeLessThan(before + 1.5)
+    run(LOOP_LENGTH_SEC)
+    expect(hook.result.current.pass).toBe(5)
+
+    // There is no pass before the first.
+    act(() => hook.result.current.setPass(-2))
+    expect(hook.result.current.pass).toBe(0)
+  })
+
+  it('pushes the drawn playhead before audio has started, and hands the push to the engine when it has', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    try {
+      const engineRef = { current: null as LiveEngine | null }
+      const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+      act(() => hook.result.current.changeTransport('playing'))
+      act(() => void vi.advanceTimersByTime(1000))
+      expect(hook.result.current.setTapeSpeed(1.06)).toBe(true)
+      act(() => void vi.advanceTimersByTime(1000))
+      // A second at its own speed and a second pushed.
+      expect(hook.result.current.playheadSec).toBeCloseTo(2.06, 1)
+
+      // Audio starts under the hand: the engine's timeline takes the place and the speed.
+      const calls: string[] = []
+      const speed = vi.fn((source: string, factor: number) => {
+        calls.push(`speed ${source} ${factor}`)
+        return true
+      })
+      const transport = {
+        setLoop: () => calls.push('loop'),
+        seek: (positionSec: number) => calls.push(`seek ${positionSec.toFixed(2)}`),
+        setPass: (pass: number) => calls.push(`pass ${pass}`),
+        start: () => calls.push('start'),
+        pause: () => calls.push('pause'),
+      }
+      const engine = { setSpeed: speed, engine: { transport } } as unknown as LiveEngine
+      act(() => hook.result.current.adoptEngine(engine))
+      expect(calls).toEqual(['loop', 'speed tape 1.06', 'seek 2.06', 'pass 0', 'start'])
+
+      // From here the engine is what a hand pushes, and it may refuse.
+      engineRef.current = engine
+      expect(hook.result.current.setTapeSpeed(0.97)).toBe(true)
+      expect(speed).toHaveBeenLastCalledWith('tape', 0.97)
+      speed.mockReturnValueOnce(false)
+      expect(hook.result.current.setTapeSpeed(0.96)).toBe(false)
+      hook.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChordParameters } from '@/audio/chord-engine'
 import { ChordPlayer, type ChordTimer } from '@/audio/chord-player'
 import {
+  chordDrift,
   chordParameters,
   chordShare,
-  driftChords,
   generateChords,
   nudgeChord,
+  sameChords,
   withChord,
   withColour,
   withFeel,
@@ -20,17 +21,18 @@ export interface UseChordsOptions {
   /** The chord loop and its key, as the arrangement holds them. */
   setup: ChordSetup
   scale: ScaleLock
-  /**
-   * Writes a change of the loop back to the arrangement. `history: false`
-   * marks one the app made by itself, which is saved but is no undo step.
-   */
-  onSetupChange: (setup: ChordSetup, label: string, options?: { history?: boolean }) => void
+  /** The piece's seed: what the drift is drawn from. */
+  seed: number
+  /** Writes a change of the loop back to the arrangement. */
+  onSetupChange: (setup: ChordSetup, label: string) => void
   /** Whether there is an instrument to play: Play does nothing before audio has started. */
   canPlay: () => boolean
   /** The audio clock, in seconds. */
   now: () => number
   /** Where the timeline is at `clock`; null while it is not playing. */
   timeline: (clock: number) => number | null
+  /** How fast the timeline runs against the clock; 1 when left out. */
+  speed?: () => number
   /** `share` is the note's part of the level a key press gets. */
   noteOn: (note: number, share: number) => void
   noteOff: (note: number) => void
@@ -41,49 +43,90 @@ export interface UseChordsOptions {
 export interface Chords {
   /** What the Chords panel shows and calls. */
   tools: ChordTools
-  /** What the export renders: the chords as they sound now, or null while they do not play. */
-  playingParameters: ChordParameters | null
+  /**
+   * Takes a whole loop as an edit by hand, named `label`: what the agent and
+   * the Push hand back after changing `tools.setup`, the chords as they sound.
+   */
+  commit: (setup: ChordSetup, label: string) => void
+  /**
+   * What the export renders, round by round of the four chords from the
+   * piece's start: the chords as the arrangement holds them, drifting from
+   * there if Drift is on (or the one chord Hold keeps them on). Null while
+   * they do not play.
+   */
+  playingPlan: ((round: number) => ChordParameters) | null
+  /** Which round of the four chords is playing, from 0; -1 while they do not play. */
+  round: number
 }
 
 /**
  * The chord control's wiring: the player on the instrument, the chord the
  * loop stays on, the place edits go to, and the drift. The loop itself lives
  * in the arrangement; every edit here hands a new one back to it.
+ *
+ * With Drift on, the arrangement holds the chords the drift starts from, and
+ * what sounds is worked out from them, the piece's seed and the round of the
+ * four chords that is playing (`chordDrift`): nothing is written as it
+ * drifts, and the same round plays the same chords every time. An edit by
+ * hand is made to the chords as they sound, and the drift counts on from
+ * there until the piece is gone back in.
  */
 export function useChords(options: UseChordsOptions): Chords {
-  const { setup, scale } = options
+  const { setup, scale, seed } = options
   const [playing, setPlaying] = useState(false)
   const [step, setStep] = useState(-1)
+  const [round, setRound] = useState(-1)
   const [hold, setHold] = useState<number | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
-  const [drift, setDrift] = useState(false)
+  const drifting = setup.drift === true
+  const drift = useMemo(() => chordDrift(setup, scale, seed), [setup, scale, seed])
 
   // The player's callbacks outlive a render; they read what is current here.
-  const latest = useRef({ options, hold, drift, pass: 0 })
-  latest.current = { ...latest.current, options, hold, drift }
+  // `origin` is the round an edit by hand was made in: the drift counts on
+  // from it. `frozen` is the round Hold was pressed in: a held loop stays put.
+  const latest = useRef({
+    options,
+    soundingAt: (_round: number): ChordSetup => setup,
+    hold,
+    origin: 0,
+    frozen: 0,
+  })
+  const soundingAt = (at: number): ChordSetup => {
+    if (!drifting) return setup
+    const { origin, frozen } = latest.current
+    const now = hold !== null ? frozen : Math.max(0, at)
+    // Gone back to before the edit: the drift is the piece's own again.
+    return drift(now >= origin ? now - origin : now)
+  }
+  latest.current = { ...latest.current, options, soundingAt, hold }
 
   const [player] = useState(
     () =>
       new ChordPlayer(chordParameters(setup, scale), {
         now: () => latest.current.options.now(),
         timeline: (clock) => latest.current.options.timeline(clock),
+        speed: () => latest.current.options.speed?.() ?? 1,
         noteOn: (note, velocity) => latest.current.options.noteOn(note, chordShare(velocity)),
         noteOff: (note) => latest.current.options.noteOff(note),
         onStep: setStep,
-        // The four were played through, not jumped back from: with Drift on,
-        // one chord moves on.
-        onWrap: () => {
+        parametersAt: (at) => {
           const state = latest.current
-          if (!state.drift || state.hold !== null) return
-          state.pass += 1
-          const { setup: current, scale: key, onSetupChange, random } = state.options
-          onSetupChange(driftChords(current, key, state.pass, random), 'Drift', { history: false })
+          return chordParameters(state.soundingAt(at), state.options.scale, state.hold)
+        },
+        onRound: (at) => {
+          if (at >= 0 && at < latest.current.origin) latest.current.origin = 0
+          setRound(at)
         },
         timer: options.timer,
       }),
   )
 
-  const parameters = useMemo(() => chordParameters(setup, scale, hold), [setup, scale, hold])
+  // The chords as they sound now: what the panel shows and what edits change.
+  const sounding = soundingAt(round)
+  const parameters = useMemo(
+    () => chordParameters(sounding, scale, hold),
+    [sounding, scale, hold],
+  )
   // Assigned as the render happens, not in an effect after it: the click
   // that changed the chord is answered by the player's next tick.
   player.parameters = parameters
@@ -93,17 +136,27 @@ export function useChords(options: UseChordsOptions): Chords {
   // else the one that sounds.
   const target = hold ?? picked ?? Math.max(0, step)
   const change = (next: ChordSetup, label: string) => {
-    if (next !== setup) options.onSetupChange(next, label)
+    if (sameChords(next, sounding)) return
+    if (next.drift) {
+      // Made to the chords as they have drifted: they are the ones the drift
+      // goes on from, starting with the round that is playing (as the new
+      // chords count it: longer chords have come round fewer times).
+      const at = playing ? player.roundWith(chordParameters(next, scale, hold)) : 0
+      latest.current.origin = at
+      latest.current.frozen = at
+      if (playing) setRound(at)
+    }
+    options.onSetupChange(next, label)
   }
 
   const tools: ChordTools = {
-    setup,
+    setup: sounding,
     scale,
     playing,
     step: playing ? (hold ?? step) : -1,
     hold,
     target,
-    drift,
+    drift: drifting,
     progress: () => player.progress,
     onPlayingChange: (on) => {
       if (on && !options.canPlay()) return
@@ -112,10 +165,16 @@ export function useChords(options: UseChordsOptions): Chords {
       setPlaying(on)
     },
     onHoldChange: (on) => {
+      if (on) latest.current.frozen = Math.max(0, round)
       setHold(on ? target : null)
       setPicked(null)
     },
-    onDriftChange: setDrift,
+    // Off keeps the chords where they have drifted to; on drifts from here.
+    onDriftChange: (on) => {
+      if (on === drifting) return
+      const { drift: _was, ...kept } = sounding
+      change(on ? { ...kept, drift: true } : kept, on ? 'Drift on' : 'Drift off')
+    },
     onPick: (slot) => {
       // While the loop stays on a chord the four places are pads: a click moves it there.
       if (hold !== null) setHold(slot)
@@ -123,15 +182,21 @@ export function useChords(options: UseChordsOptions): Chords {
     },
     onGenerate: (replace) =>
       change(
-        { ...setup, degrees: generateChords(setup, scale, replace, options.random) },
+        { ...sounding, degrees: generateChords(sounding, scale, replace, options.random) },
         replace === null ? 'New chords' : 'Another chord',
       ),
-    onSwap: (degree, slot = target) => change(withChord(setup, slot, degree), 'Swap chord'),
-    onNudge: (direction) => change(nudgeChord(setup, target, direction), 'Swap chord'),
-    onColourChange: (slot, colour) => change(withColour(setup, slot, colour), 'Chord colour'),
-    onFeelChange: (feel) => change(withFeel(setup, feel), 'Chord feel'),
-    onSetupChange: (patch) => change({ ...setup, ...patch }, 'Chord settings'),
+    onSwap: (degree, slot = target) => change(withChord(sounding, slot, degree), 'Swap chord'),
+    onNudge: (direction) => change(nudgeChord(sounding, target, direction), 'Swap chord'),
+    onColourChange: (slot, colour) => change(withColour(sounding, slot, colour), 'Chord colour'),
+    onFeelChange: (feel) => change(withFeel(sounding, feel), 'Chord feel'),
+    onSetupChange: (patch) => change({ ...sounding, ...patch }, 'Chord settings'),
   }
 
-  return { tools, playingParameters: playing ? parameters : null }
+  // The export starts at the piece's start: the drift as the arrangement has it, from its first round.
+  const playingPlan = playing
+    ? (at: number) =>
+        chordParameters(drifting && hold === null ? drift(at) : sounding, scale, hold)
+    : null
+
+  return { tools, commit: change, playingPlan, round: playing ? round : -1 }
 }

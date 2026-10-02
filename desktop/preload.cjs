@@ -25,6 +25,10 @@ if (desktop) {
     platform: process.platform,
     // Why there are no plug-ins, when the host is not running.
     pluginHostError: desktop.pluginHostError,
+    // What the app's processes, the plug-in host and the computer take of the
+    // processor and of memory, as the system counts them; a page cannot see
+    // that. Shares of the processor are since the last call.
+    metrics: () => ipcRenderer.invoke('ambient-live:metrics'),
     // The window is about to close and waits for `listener` (a few seconds at
     // most): the page's last chance to read its plug-ins and save. Returns
     // the function that stops listening.

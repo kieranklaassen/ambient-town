@@ -7,8 +7,10 @@ traffic only after Rails answers `/up`, and kamal-proxy gets the Let's Encrypt
 certificate, so the app can share a server with other Kamal apps.
 
 The instrument opens for anyone who has the address. What the server keeps is
-the owner's alone: saved sessions, the uploaded library and the agent all need
-the owner's sign-in, from the Sign in cell at the top right or the login page.
+the owner's alone: saved sessions, the audio of the takes they use, the
+uploaded library and the agent all need the owner's sign-in, from the Sign in
+cell at the top right or the login page. A visitor can neither see nor change
+any of it: what they paint stays in their own browser.
 Set `AMBIENT_OWNER_ONLY=true` in `.kamal/deploy.env` to put the login page in
 front of the instrument as well. The image refuses to start without
 `OWNER_PASSWORD`: the fallback password in `app/models/user.rb` is for

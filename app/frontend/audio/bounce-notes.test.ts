@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import { NO_NOTES, hasNotes, planNotes, type NoteEvent } from './bounce-notes'
 import { ChordPlayer } from './chord-player'
-import { DEFAULT_CHORDS, chordParameters, chordShare, type ChordSetup } from './chords'
+import { DEFAULT_CHORDS, chordDrift, chordParameters, chordShare, type ChordSetup } from './chords'
 import { voiceChords } from './lilt/music'
 import { midiToFrequency } from './midi'
 import { NoteRouter } from './play-tools'
@@ -150,5 +150,76 @@ describe('planNotes', () => {
       expect(heard[index].timeSec - event.timeSec).toBeGreaterThanOrEqual(-1e-9)
       expect(heard[index].timeSec - event.timeSec).toBeLessThanOrEqual(step + 1e-9)
     })
+  })
+
+  it('gives each round of the four chords the chords the plan has for it', () => {
+    const home = parameters()
+    const moved = parameters({ degrees: [0, 5, 3, 4] })
+    const asked: number[] = []
+    // Four chords of two seconds: a round is eight seconds.
+    const events = planNotes(
+      {
+        held: [],
+        chords: (round) => {
+          asked.push(round)
+          return round === 1 ? moved : home
+        },
+      },
+      24,
+      KEY_GAIN,
+    )
+    const round = (chords: number[][], from: number) =>
+      chords.flatMap((chord, step) => [
+        ...chord.map((note) => `${from + step * 2} on ${note}`),
+        ...chord.map((note) => `${from + step * 2 + 1} off ${note}`),
+      ])
+    expect(brief(events)).toEqual([
+      ...round(voiceChords(home), 0),
+      ...round(voiceChords(moved), 8),
+      ...round(voiceChords(home), 16),
+    ])
+    expect(new Set(asked)).toEqual(new Set([0, 1, 2]))
+    expect(sounding(events)).toEqual([])
+  })
+
+  it('plans drifting chords the same every time, and as the chord player plays them live', () => {
+    const scale = C_MAJOR
+    const setup: ChordSetup = { ...DEFAULT_CHORDS, length: 0, drift: true }
+    const drift = chordDrift(setup, scale, 7)
+    const plan = (at: number) => chordParameters(drift(at), scale)
+    const seconds = 48
+    const planned = planNotes({ held: [], chords: plan }, seconds, KEY_GAIN)
+    expect(planNotes({ held: [], chords: plan }, seconds, KEY_GAIN)).toEqual(planned)
+    // Another seed is another plan.
+    const other = chordDrift(setup, scale, 8)
+    expect(planNotes({ held: [], chords: (at) => chordParameters(other(at), scale) }, seconds, KEY_GAIN)).not.toEqual(
+      planned,
+    )
+
+    // Live: the player asks for each round as the timeline reaches it.
+    const state = { clock: 0 }
+    const live: { on: boolean; noteId: number }[] = []
+    const router = new NoteRouter({
+      noteOn: (noteId) => live.push({ on: true, noteId }),
+      noteOff: (noteId) => live.push({ on: false, noteId }),
+    })
+    let tick: (() => void) | null = null
+    const player = new ChordPlayer(plan(0), {
+      now: () => state.clock,
+      timeline: () => state.clock,
+      parametersAt: plan,
+      noteOn: (note, velocity) => router.start(note, chordShare(velocity)),
+      noteOff: (note) => router.stop(note),
+      timer: { set: (fn) => ((tick = fn), 'timer'), clear: () => (tick = null) },
+    })
+    const step = 0.005
+    player.start()
+    for (let i = 1; i * step < seconds - 1e-9; i += 1) {
+      state.clock = i * step
+      tick?.()
+    }
+    const before = planned.filter((event) => event.timeSec < seconds - step)
+    expect(live.length).toBeGreaterThan(40)
+    expect(before.map(({ on, noteId }) => [on, noteId])).toEqual(live.slice(0, before.length).map(({ on, noteId }) => [on, noteId]))
   })
 })

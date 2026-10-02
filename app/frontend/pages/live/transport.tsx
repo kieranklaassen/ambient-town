@@ -1,10 +1,14 @@
+import type { CSSProperties } from 'react'
+
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { tapeLabel, tapeReach } from '@/audio/tape'
 import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
 import type { RecordingState } from './use-live-recording'
+import type { TapeHold } from './use-tape'
 
 export type TransportState = 'stopped' | 'playing' | 'paused'
 
@@ -25,7 +29,33 @@ interface TransportProps {
   /** How far the timeline is zoomed in; left out, the bar has no zoom. */
   zoom?: number
   onZoomChange?: (zoom: number) => void
+  /**
+   * The counted pass of the loop, 0 the first time through; left out, the bar
+   * has no pass counter. In a narrow window the − and + are left off and the
+   * count alone stays (a click on it still goes back to the first pass).
+   */
+  pass?: number
+  onPassChange?: (pass: number) => void
+  /** Play held as tape: pushed and pulled by a drag; left out, Play is only a button. */
+  tape?: TapeHold
 }
+
+/** What the pass readout says: which pass it is, and what the count is for. */
+export function passTitle(pass: number): string {
+  const back = pass > 0 ? ' Click to go back to pass 1.' : ''
+  return `Pass ${pass + 1} of the loop, counted from Stop. Strokes left to chance and drifting chords are the same on a pass every time, for one seed.${back}`
+}
+
+/** What the play button says it does, with the tape under it when there is one. */
+export function playTitle(playing: boolean, tape: boolean): string {
+  const click = playing ? 'Pause where it is (Shift+Space)' : 'Play from the playhead (Space)'
+  if (!tape) return click
+  return `${click}. Hold it and drag: right pushes the tape faster, left pulls it slower, and letting go brings it back up to speed`
+}
+
+/** Why a hand on the tape moves nothing, where the drift would be read out. */
+export const TAPE_LOCKED_TITLE =
+  'The tape stays at its own speed while a take is recorded, and until that take has played through once'
 
 /** What the record button says it will do, by where the recording stands. */
 export const RECORD_TITLES: Record<RecordingState, string> = {
@@ -79,36 +109,57 @@ export default function Transport({
   onFollowToggle,
   zoom,
   onZoomChange,
+  pass,
+  onPassChange,
+  tape,
 }: TransportProps) {
   const playing = transport === 'playing'
   const takingPlace = recording === 'recording' || recording === 'finishing'
+  // Off its own speed, or with a hand on it: the bar says so until it is back.
+  const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   return (
     <div className="flex items-stretch" role="group" aria-label="Transport">
       <button
         type="button"
-        onClick={() => onTransportChange(playing ? 'paused' : 'playing')}
-        className={`al-cell w-10 ${playing ? 'al-cell--on' : ''}`}
+        onClick={(event) => {
+          if (tape?.answered(event)) return
+          onTransportChange(playing ? 'paused' : 'playing')
+        }}
+        onPointerDown={tape?.onPointerDown}
+        onPointerMove={tape?.onPointerMove}
+        onPointerUp={tape?.onPointerUp}
+        onPointerCancel={tape?.onPointerUp}
+        onLostPointerCapture={tape?.onPointerUp}
+        className={`al-cell relative w-10 ${playing ? 'al-cell--on' : ''} ${tape ? 'touch-none' : ''} ${tape?.held ? 'cursor-ew-resize' : ''}`}
         data-testid="transport-play-pause"
+        data-tape={
+          tape ? (tape.locked ? 'locked' : tape.held ? 'held' : drifting ? 'returning' : 'rest') : undefined
+        }
         aria-label={playing ? 'Pause' : 'Play'}
-        title={playing ? 'Pause where it is (Shift+Space)' : 'Play from the playhead (Space)'}
+        title={playTitle(playing, tape !== undefined)}
         {...infoProps(
           playing ? 'Pause' : 'Play',
-          playing
-            ? infoText(
-                'Stops the sound and leaves the playhead where it is, so Play carries on from there.',
-                keyLine('transport.continue'),
-              )
-            : transport === 'paused'
-              ? infoText(
-                  'Carries on from where it was paused. Space starts from where the playhead was last put instead.',
-                  keyLine('transport.continue'),
-                )
-              : infoText(
-                  'Plays the field from the playhead. To start somewhere else, click the ruler or the open field first.',
-                  keyLine('transport.spaceStop'),
-                ),
+          infoText(
+            playing
+              ? 'Stops the sound and leaves the playhead where it is, so Play carries on from there.'
+              : transport === 'paused'
+                ? 'Carries on from where it was paused. Space starts from where the playhead was last put instead.'
+                : 'Plays the field from the playhead. To start somewhere else, click the ruler or the open field first.',
+            tape !== undefined &&
+              (tape.locked
+                ? 'The tape stays at its own speed while a take is recorded.'
+                : 'Held, it is a hand on the tape: drag right to push the strokes faster and higher, left to pull them slower and lower. Letting go brings it back up to speed.'),
+            keyLine(playing || transport === 'paused' ? 'transport.continue' : 'transport.spaceStop'),
+          ),
         )}
       >
+        {drifting && (
+          <span
+            className="al-tape"
+            style={{ '--al-tape-reach': tapeReach(tape.speed) } as CSSProperties}
+            aria-hidden="true"
+          />
+        )}
         {playing ? (
           <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
             <rect x="1.5" y="1" width="2.5" height="8" fill="currentColor" />
@@ -216,8 +267,87 @@ export default function Transport({
       >
         <span className="text-al-control-value">{playheadSec.toFixed(2).padStart(5, '0')}</span>
         <span className="px-1 text-al-dim">/</span>
-        {LOOP_LENGTH_SEC}s
+        {drifting ? (
+          // In the place of the loop's length, and as wide: how far off speed the tape runs.
+          <span
+            className={`w-[5ch] text-right ${tape.locked ? 'text-al-dim' : 'text-al-control-value'}`}
+            data-testid="tape-speed"
+            aria-live="off"
+            {...infoProps(
+              'Tape speed',
+              tape.locked
+                ? `${TAPE_LOCKED_TITLE}.`
+                : 'How much faster or slower than its own speed the tape is running, while Play is held and dragged and until it is back up to speed. It stands where the length of the loop is otherwise.',
+            )}
+            title={
+              tape.locked
+                ? TAPE_LOCKED_TITLE
+                : 'How much faster or slower than its own speed the tape is running'
+            }
+          >
+            {tape.locked ? 'rec' : tapeLabel(tape.speed)}
+          </span>
+        ) : tape ? (
+          // Room for the drift, so nothing in the bar moves when a hand takes the tape.
+          <span className="w-[5ch] text-right">{LOOP_LENGTH_SEC}s</span>
+        ) : (
+          `${LOOP_LENGTH_SEC}s`
+        )}
       </span>
+      {pass !== undefined && onPassChange && (
+        <>
+          <button
+            type="button"
+            onClick={() => onPassChange(pass - 1)}
+            disabled={pass <= 0}
+            className="al-cell w-5 max-[1269px]:hidden"
+            aria-label="Previous pass"
+            data-testid="pass-back"
+            {...infoProps(
+              'Previous pass',
+              pass <= 0
+                ? 'This is the first pass of the loop: there is none before it.'
+                : 'Goes back a pass of the loop, to hear what it had: the strokes left to chance that sounded on it, and where the chords had drifted to.',
+            )}
+            title="Go back a pass: hear what it had"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={() => onPassChange(0)}
+            className="al-cell w-[52px] font-mono text-[10px] tabular-nums"
+            aria-label={`Pass ${pass + 1}: go back to pass 1`}
+            data-testid="pass-readout"
+            data-pass={pass + 1}
+            {...infoProps(
+              'Pass',
+              infoText(
+                'Which pass of the loop is playing, counted from Stop. Strokes left to chance and drifting chords are the same on a pass every time, for one seed.',
+                pass > 0 ? 'A press goes back to pass 1.' : 'It is the first pass now.',
+              ),
+            )}
+            title={passTitle(pass)}
+          >
+            <span className="pr-1 text-al-dim">Pass</span>
+            <span className="text-al-control-value">{pass + 1}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onPassChange(pass + 1)}
+            className="al-cell w-5 max-[1269px]:hidden"
+            aria-label="Next pass"
+            data-testid="pass-forward"
+            {...infoProps(
+              'Next pass',
+              'Goes on a pass of the loop, to hear what it will have: the strokes left to chance that sound on it, and where the chords will have drifted to.',
+            )}
+            title="Go on a pass: hear what it will have"
+          >
+            +
+          </button>
+        </>
+      )}
       {zoom !== undefined && onZoomChange && (
         <>
           <button

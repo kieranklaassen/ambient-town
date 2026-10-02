@@ -16,6 +16,7 @@ import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
+import type { PerformanceReading } from '@/audio/performance'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { Arrangement } from '@/pages/live/arrangement'
@@ -84,6 +85,10 @@ export interface AgentPageState {
   playheadSec: number
   /** Where the playhead was last put: where play-from-there starts and Stop returns to. */
   startSec: number
+  /** The counted pass of the loop: 0 the first time through since Stop (the screen says "Pass 1"). */
+  pass: number
+  /** How fast the tape runs against its own speed: 1 unless a hand is pushing or pulling it. */
+  tapeSpeed: number
   /** How far the timeline is zoomed in: 1 shows the whole loop. */
   zoom: number
   /** Whether the timeline keeps the playhead in view; `held` is on but waiting after a scroll or an edit. */
@@ -125,7 +130,7 @@ export interface AgentPageState {
   chordHold: number | null
   /** The chord that edits with no place named go to. */
   chordTarget: number
-  /** One chord moves on by itself each time the loop comes round. */
+  /** One chord moves on by itself each time the loop comes round, drawn from the piece's seed. */
   chordDrift: boolean
   input: {
     enabled: boolean
@@ -162,6 +167,8 @@ export interface AgentPageState {
   previewingId: string | null
   exporting: boolean
   exportNote: ExportNote | null
+  /** How many passes of the loop the Export button renders, as its Passes field says. */
+  exportPasses: number
   /** Every sound the browser lists, across its tabs. */
   sounds: readonly SoundEntry[]
   localFolderName: string | null
@@ -202,6 +209,8 @@ export interface AgentHost {
   settle(): Promise<void>
   /** How to render a preview or a made sound here: at the engine's rate once there is one. */
   renderContext(): FactoryRenderContext
+  /** What the header's CPU and memory meter reads, as it is now. */
+  performance(): PerformanceReading
 
   // Session ---------------------------------------------------------------------
   /** Audio starts with the page; this tries again after a start that failed. */
@@ -234,6 +243,14 @@ export interface AgentHost {
   seek(sec: number): void
   /** Plays from where the playhead was last put, wherever it has run to since: what Space does. */
   playFromStart(): void
+  /** Goes to a counted pass (0 is the first), where the playhead is: the pass − and + of the transport. */
+  setPass(pass: number): void
+  /**
+   * Holds the tape at a speed, as a hand kept on Play and dragged does: it
+   * glides there and stays until told 1. False when the tape has to stay at
+   * its own speed for now (a take is being recorded).
+   */
+  holdTape(speed: number): boolean
   setZoom(zoom: number): void
   setFollow(follow: boolean): void
 
@@ -280,7 +297,11 @@ export interface AgentHost {
   setScaleOn(on: boolean): void
   /** The key of the scale bar and of the chords: an undo step. */
   setScale(scale: ScaleLock): void
-  /** The chord loop, as an undo step named `label`. */
+  /**
+   * The chord loop, as an undo step named `label`. `state().chords` is the
+   * loop as it sounds: with Drift on, where it has drifted to. An edit is
+   * made to that, and the drift goes on from it.
+   */
   setChords(setup: ChordSetup, label: string): void
   setChordsPlaying(playing: boolean): void
   /** A click on one of the four: edits go to it, and a held loop moves to it. */
@@ -306,5 +327,6 @@ export interface AgentHost {
   deleteTake(sampleId: number): void
   /** Hands a take to the person's browser as a WAV file; false when its audio is gone. */
   saveTake(sampleId: number): Promise<boolean>
-  exportWav(): Promise<void>
+  /** Renders `passes` times round the loop, which the Passes field then shows; left out, as many as it says. */
+  exportWav(passes?: number): Promise<void>
 }

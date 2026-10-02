@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-118 things a person can do: 113 an agent can do too, through 94 tools, and 5 only a person can.
+123 things a person can do: 118 an agent can do too, through 98 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -159,6 +159,7 @@ A new control needs its tool and its row:
 | Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S | `save_session` | Rails app, signed in. |
 | See the sessions saved to the account and open one | Header, Open; Mod+O | `list_saved_sessions`, `open_session` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. Rails app, signed in. |
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
+| See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Sign in and out | Header, Sign in (and under Open and Save while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu | Header, Agent; header, gear; Mod+, opens the settings | Person only | They are the person's view; nothing in them is out of the agent's reach. |
@@ -169,9 +170,12 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Play, pause, stop | Header transport; Space, Shift+Space | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
 | Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home; left and right arrows with no stroke selected | `seek` |  |
+| Push and pull the tape: play a little faster or slower, by hand | Header transport: hold Play and drag right or left | `set_tape_speed` | A hand lets go and the tape comes back up to speed; the agent holds a speed until it sets 1 again. Not while a take is recorded. |
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` |  |
+| See which pass of the loop is playing; go on or back a pass, or to the first | Header transport, the pass count with − and +; a click on the count | `set_pass` | Passes are counted from Stop: a pause, a click on the timeline and the loop switch stay in the pass. With the seed, the pass fixes everything left to chance. |
+| Set the piece's seed, or have another picked | Header, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
@@ -223,6 +227,7 @@ A new control needs its tool and its row:
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
 | Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
 | Mute, reverse | Toolbar; 0, R | `update_strokes` |  |
+| Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | Toolbar, Sounds | `update_strokes`, `add_strokes` | Which passes is drawn from the seed. A stroke sitting the pass out is drawn faint; list_strokes says the same in soundsThisPass, and which of the first passes it sounds on. |
 | Draw, move and clear level automation | Automate tool; toolbar Automate and Clear | `update_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
 | Delete | Toolbar; Delete | `remove_strokes` |  |
@@ -284,7 +289,7 @@ A new control needs its tool and its row:
 | Read the chord loop and what each place could take | Chords panel grid | `get_chords` |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
 | Swap one chord for another of the key; step it round the ring | Chords grid; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A click on a chord's name chooses where the keys land; the agent names the place outright. |
-| Hold the loop on one chord; let the chords drift | Chords panel, Hold and Drift | `set_chords` |  |
+| Hold the loop on one chord; let the chords drift | Chords panel, Hold and Drift | `set_chords` | The drift is drawn from the seed and the round, so it is the same every time; Drift is saved with the chords and an undo step. |
 | Roll four new chords, or another for one place | Chords panel, New four and New chord | `generate_chords` |  |
 
 ### Input, MIDI and export
@@ -305,7 +310,7 @@ A new control needs its tool and its row:
 | Connect and disconnect an Ableton Push 2 or 3, and its screen | Chain, Keys, Push | `set_push`, `get_push` | The first time, the browser asks the person for MIDI, and for the screen they click Connect screen: a browser shows its USB chooser only on a click. |
 | Set what the Push pads and display are: notes or chords, the page, the layout, the octave, accent | Push block, Pads; the buttons on the Push | `set_push` |  |
 | See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
-| Export a WAV file | Header, Export; Mod+Shift+R | `export_wav` | The file lands in the person's downloads. |
+| Export a WAV file of one pass of the loop or many | Header, Passes and Export; Mod+Shift+R | `export_wav` | The file lands in the person's downloads. Many passes are rendered from the piece's first, with chance and drift as the seed has them. |
 
 <!-- matrix:end -->
 
@@ -326,6 +331,7 @@ A new control needs its tool and its row:
 | `set_starred` | Star something, or take its star off |  |
 | `set_outside_agent` | Let an outside agent in |  |
 | `save_now` | Save now |  |
+| `get_performance` | Processor and memory | reads only |
 | `new_session` | Start a new session | cannot be undone |
 | `list_saved_sessions` | List saved sessions | reads only |
 | `save_session` | Save the session |  |
@@ -338,8 +344,11 @@ A new control needs its tool and its row:
 | --- | --- | --- |
 | `set_transport` | Play, pause or stop | needs audio |
 | `seek` | Move the playhead | needs audio |
+| `set_tape_speed` | Push or pull the tape | needs audio |
 | `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
+| `set_pass` | Go to a pass |  |
+| `set_seed` | Set the seed |  |
 | `undo` | Undo |  |
 | `redo` | Redo |  |
 

@@ -196,6 +196,8 @@ function Strip({
   clock = { now: 0, tick: () => {} },
   edits = [],
   random,
+  seed = 1,
+  timeline = () => null,
   plugins = null,
   channel,
   onChannelChange,
@@ -235,9 +237,13 @@ function Strip({
   notes?: string[]
   /** The chord player's clock, in seconds, and its timer: a test moves the one and calls the other. */
   clock?: { now: number; tick: () => void }
-  /** Collects what the chord control writes back: each change's label, and whether undo sees it. */
+  /** Collects what the chord control writes back: each change's label. */
   edits?: string[]
   random?: () => number
+  /** The piece's seed, which the drift is drawn from. */
+  seed?: number
+  /** Where the timeline is, in seconds since the piece began; null (as left out) while it does not play. */
+  timeline?: (clock: number) => number | null
 }) {
   const surface = createLiveControlSurface(() => live, { storage: null })
   // The page's wiring of the playing tools, with a recording sink.
@@ -266,13 +272,14 @@ function Strip({
   const chords = useChords({
     setup,
     scale,
-    onSetupChange: (next, label, options) => {
-      edits.push(options?.history === false ? `${label} (no undo)` : label)
+    seed,
+    onSetupChange: (next, label) => {
+      edits.push(label)
       setSetup(next)
     },
     canPlay: () => enabled,
     now: () => clock.now,
-    timeline: () => null,
+    timeline,
     noteOn: (note) => router.start(note, 0.5),
     noteOff: (note) => router.stop(note),
     timer: {
@@ -1265,13 +1272,19 @@ describe('DeviceStrip with audio', () => {
         <Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />,
       )
       // An effect on the instrument, so its chain has a device as well as its picker.
-      await act(async () => {
-        fireEvent.change(screen.getByTestId('instrument-chain-add'), { target: { value: 'echo' } })
-      })
+      fireEvent.click(screen.getByTestId('instrument-chain-add'))
+      // The picker hangs in the page, outside the strip: every cell, chip and row of it has its entry too.
+      expect(undescribedControls(document.body)).toEqual([])
+      fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'echo' } })
+      expect(undescribedControls(document.body)).toEqual([])
+      await press('pick-search', 'Enter')
       await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
       fireEvent.click(tab(id))
       if (id === 'sound') await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
       expect(undescribedControls(container)).toEqual([])
+      // Each chain's own picker, open.
+      fireEvent.click(screen.getByTestId(`${id}-chain-add`))
+      expect(undescribedControls(document.body)).toEqual([])
     },
   )
 
@@ -1511,47 +1524,121 @@ describe('Chords in front of the instrument', () => {
     expect(edits).toEqual(['New chords'])
   })
 
-  it('drifts: each time round one chord moves on, saved but not an undo step', () => {
+  /** Plays the chords with Drift on for `rounds` times round, and says what each round had. */
+  const drifted = (seed: number, rounds: number): string[][] => {
+    const clock = { now: 50, tick: () => {} }
+    const view = render(<Strip enabled clock={clock} seed={seed} />)
+    fireEvent.click(screen.getByTestId('chords-play'))
+    fireEvent.click(screen.getByTestId('chords-drift'))
+    const heard = [labels()]
+    for (let round = 1; round < rounds; round += 1) {
+      for (let bar = 0; bar < 4; bar += 1) advance(clock, 8)
+      heard.push(labels())
+    }
+    view.unmount()
+    return heard
+  }
+
+  it('drifts: each time round one chord moves on, and nothing is written as it does', () => {
     const edits: string[] = []
     const clock = { now: 50, tick: () => {} }
-    let state = 9
-    const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296
-    render(<Strip enabled clock={clock} edits={edits} random={random} />)
+    render(<Strip enabled clock={clock} edits={edits} seed={7} />)
     fireEvent.click(screen.getByTestId('chords-play'))
     const drift = screen.getByTestId('chords-drift')
     fireEvent.click(drift)
     expect(drift.getAttribute('aria-pressed')).toBe('true')
+    // Turning it on is the edit, kept with the piece; the drifting itself is worked out, not saved.
+    expect(edits).toEqual(['Drift on'])
     for (let bar = 0; bar < 3; bar += 1) advance(clock, 8)
     expect(labels()).toEqual(['C', 'Em', 'Am', 'F'])
-    expect(edits).toEqual([])
     // Round to the first chord again: the third has moved, the others have not.
     advance(clock, 8)
     const once = labels()
-    expect(edits).toEqual(['Drift (no undo)'])
     expect([once[0], once[1], once[3]]).toEqual(['C', 'Em', 'F'])
     expect(once[2]).not.toBe('Am')
     // And the fourth the time after; home stays.
     for (let bar = 0; bar < 4; bar += 1) advance(clock, 8)
     const twice = labels()
-    expect(edits).toEqual(['Drift (no undo)', 'Drift (no undo)'])
     expect(twice.slice(0, 3)).toEqual(once.slice(0, 3))
     expect(twice[3]).not.toBe('F')
-    // A longer chord moves the place back in the loop; nothing came round, nothing drifts.
+    expect(edits).toEqual(['Drift on'])
+    // Longer chords have come round fewer times; the drift goes on from the chords as they stand.
     for (let bar = 0; bar < 3; bar += 1) advance(clock, 8)
     expect(chord(3).getAttribute('aria-current')).toBe('step')
     fireEvent.change(select('chords-length'), { target: { value: '3' } })
+    expect(labels()).toEqual(twice)
     advance(clock, 0.05)
     expect(chord(1).getAttribute('aria-current')).toBe('step')
     expect(labels()).toEqual(twice)
     fireEvent.change(select('chords-length'), { target: { value: '2' } })
     advance(clock, 0.05)
     expect(labels()).toEqual(twice)
-    expect(edits).toEqual(['Drift (no undo)', 'Drift (no undo)', 'Chord settings', 'Chord settings'])
+    expect(edits).toEqual(['Drift on', 'Chord settings', 'Chord settings'])
     // Off, the loop is left as it stands.
     fireEvent.click(drift)
+    expect(drift.getAttribute('aria-pressed')).toBe('false')
+    expect(edits).toEqual(['Drift on', 'Chord settings', 'Chord settings', 'Drift off'])
     for (let bar = 0; bar < 4; bar += 1) advance(clock, 8)
     expect(labels()).toEqual(twice)
     expect(edits).toHaveLength(4)
+  })
+
+  it('drifts the same way every time for one seed, and another way for another', () => {
+    const first = drifted(7, 6)
+    expect(drifted(7, 6)).toEqual(first)
+    expect(new Set(first.map((round) => round.join(' '))).size).toBe(6)
+    expect(drifted(8, 6)).not.toEqual(first)
+  })
+
+  it('goes back into the drift with the piece: a round has the chords it had', () => {
+    // The timeline plays, and the test says where it is: seconds since the piece began.
+    const clock = { now: 0, tick: () => {} }
+    const place = { sec: 0 }
+    render(<Strip enabled clock={clock} seed={7} timeline={() => place.sec} />)
+    fireEvent.click(screen.getByTestId('chords-drift'))
+    fireEvent.click(screen.getByTestId('chords-play'))
+    const at = (seconds: number) => {
+      place.sec = seconds
+      advance(clock, 0.05)
+      return labels()
+    }
+    const rounds = [at(1), at(33), at(65), at(97)]
+    expect(new Set(rounds.map((round) => round.join(' '))).size).toBe(4)
+    // Back to the second time round, then on past where it was: the same chords as before.
+    expect(at(40)).toEqual(rounds[1])
+    expect(at(100)).toEqual(rounds[3])
+    expect(at(2)).toEqual(['C', 'Em', 'Am', 'F'])
+  })
+
+  it('takes an edit by hand as where the drift goes on from, until the piece is gone back in', () => {
+    const edits: string[] = []
+    const clock = { now: 0, tick: () => {} }
+    const place = { sec: 0 }
+    render(<Strip enabled clock={clock} edits={edits} seed={7} timeline={() => place.sec} />)
+    fireEvent.click(screen.getByTestId('chords-drift'))
+    fireEvent.click(screen.getByTestId('chords-play'))
+    const at = (seconds: number) => {
+      place.sec = seconds
+      advance(clock, 0.05)
+      return labels()
+    }
+    at(1)
+    const drifted2 = at(65)
+    // The first chord, nudged while the loop has drifted: the others stay as they sound.
+    fireEvent.click(chord(0))
+    fireEvent.click(screen.getByTestId('chords-nudge-up'))
+    const edited = labels()
+    expect(edited.slice(1)).toEqual(drifted2.slice(1))
+    expect(edited[0]).not.toBe('C')
+    expect(edits).toEqual(['Drift on', 'Swap chord'])
+    // The same round still has them, and the next one moves on from them.
+    expect(at(70)).toEqual(edited)
+    const next = at(97)
+    expect(next).not.toEqual(edited)
+    expect(next[0]).toBe(edited[0])
+    // From the start again, the edited chords are the ones the piece begins with.
+    expect(at(2)).toEqual(edited)
+    expect(edits).toEqual(['Drift on', 'Swap chord'])
   })
 
   it("follows the scale bar's key, whether or not the keys are locked to it", () => {

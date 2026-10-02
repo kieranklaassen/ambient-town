@@ -17,13 +17,22 @@ import {
   type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
+import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
 import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
-import { planarFromSample, renderSound } from '@/audio/factory'
+import {
+  anotherSeed,
+  clampChance,
+  clampExportPasses,
+  readStoredExportPasses,
+  storeExportPasses,
+  strokeSounds,
+} from '@/audio/passes'
+import { describeFactoryDevice, planarFromSample, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import {
   clampLiveControl,
@@ -45,6 +54,12 @@ import {
 } from '@/audio/live-engine'
 import { renderMadeSound } from '@/audio/made-render'
 import { madeSampleIdFromUrl } from '@/audio/made-sounds'
+import {
+  PerformanceMonitor,
+  browserHeapBytes,
+  desktopMetricsSource,
+  watchBrowserPressure,
+} from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
@@ -70,6 +85,7 @@ import { pickPrefs } from './pick-prefs'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import PaneSplitter from './pane-splitter'
+import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
@@ -123,9 +139,11 @@ import Transport from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
+import { ExportPasses, SeedControl } from './seed-control'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
+import { useTape } from './use-tape'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
 import { useLiveRecording } from './use-live-recording'
@@ -226,6 +244,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     key: scale,
     chords: chordSetup,
     depth,
+    seed,
     age,
     canUndo,
     canRedo,
@@ -252,6 +271,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
+  // What has been recorded from the live input, kept in this browser.
+  const takes = useTakes()
   // Signing in, and the sessions saved to the account: the one on the field
   // is still kept in this browser, as it is with nobody signed in.
   const saved = useSavedSessions({
@@ -259,6 +280,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     account: servedAccount ?? null,
     arrangement,
     made,
+    takes,
     storage: browserStorage(),
     swap: swapArrangement,
     // What each plug-in holds besides its knobs is read into the arrangement first.
@@ -294,10 +316,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   // The live input's capture: its device, its channels and the latency around it.
   const input = useLiveInput({ engineRef, started, storage: browserStorage() })
-  // What has been recorded from it, kept in this browser.
-  const takes = useTakes()
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
+  const [performanceOpen, setPerformanceOpen] = useState(false)
+  const [performanceMonitor] = useState(
+    () =>
+      new PerformanceMonitor({
+        engine: () => {
+          const live = engineRef.current
+          return live && { stats: live.engine.stats, samples: live.engine.samples, context: live.context }
+        },
+        desktop: desktopMetricsSource(),
+        heapBytes: browserHeapBytes,
+        watchPressure: watchBrowserPressure,
+      }),
+  )
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
@@ -333,11 +367,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Bumped by every instrument pick, so an older one it took over from leaves the state alone.
   const instrumentPickRef = useRef(0)
   const [exporting, setExporting] = useState(false)
+  // How many passes of the loop an export holds.
+  const [exportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
   // The desktop app's plug-in host; null in a browser tab.
   const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
+  // What the CPU panel calls a kind of device: the engine lists them by id.
+  const pluginList = pluginState?.plugins
+  const deviceName = useCallback(
+    (deviceId: string) =>
+      describeFactoryDevice(deviceId)?.name ??
+      pluginList?.find((plugin) => nativeDeviceId(plugin.id) === deviceId)?.name ??
+      deviceId,
+    [pluginList],
+  )
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
@@ -372,13 +417,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const chords = useChords({
     setup: chordSetup,
     scale,
-    onSetupChange: (next, label, options) => arrangement.setChords(next, label, options),
+    seed,
+    onSetupChange: (next, label) => arrangement.setChords(next, label),
     canPlay: () => engineRef.current !== null,
     now: () => engineRef.current?.context.currentTime ?? 0,
     timeline: (clock) => {
       const engine = engineRef.current
       return engine ? timelineSeconds(engine.engine.transport, clock) : null
     },
+    speed: () => engineRef.current?.speed ?? 1,
     noteOn: (note, share) => noteRouter.start(note, share),
     noteOff: (note) => noteRouter.stop(note),
   })
@@ -485,13 +532,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     transport,
     transportRef,
     playheadSec,
+    pass,
+    setPass,
     startSec,
     changeTransport,
     locate,
     playFromStart,
+    setTapeSpeed,
     resetSchedule,
     adoptEngine,
   } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+  // Play, held, is a hand on the tape: dragged, it pushes and pulls the timeline's speed.
+  const { tape, hold: holdTape } = useTape({
+    transportRef,
+    changeTransport,
+    setSpeed: setTapeSpeed,
+    locked: () => engineRef.current?.speedHeld ?? false,
+  })
 
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
@@ -509,6 +566,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     [locate],
   )
+
+  const changeExportPasses = useCallback((next: number) => {
+    const kept = clampExportPasses(next)
+    setExportPasses(kept)
+    storeExportPasses(browserStorage(), kept)
+  }, [])
+
+  // The strokes left to chance that sit this pass out: drawn faint, as the
+  // scheduler leaves them silent. Both ask the same question of the seed.
+  const sittingOut = useMemo(() => {
+    const out = new Set<string>()
+    for (const region of regions) {
+      if (region.chance < 1 && !strokeSounds(region, pass, seed)) out.add(region.id)
+    }
+    return out
+  }, [regions, pass, seed])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -692,17 +765,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }
 
-  /** Renders the field to a WAV file and hands it to the browser as a download. */
-  async function exportWav() {
+  /**
+   * Renders the field to a WAV file and hands it to the browser as a
+   * download: `passes` times round the loop, or as many as the Passes field says.
+   */
+  async function exportWav(passes?: number) {
     const engine = engineRef.current
     if (!engine || exporting) return
     setExporting(true)
     setExportNote(null)
     try {
       const result = await bounce(engine, {
+        passes: passes ?? exportPasses,
         notes: {
           held: noteRouter.latchedNotes,
-          chords: chords.playingParameters,
+          chords: chords.playingPlan,
         },
       })
       const name = bounceFileName(new Date())
@@ -1497,6 +1574,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setSettingsOpen(false)
           return
         }
+        if (performanceOpen) {
+          setPerformanceOpen(false)
+          return
+        }
         if (shortcutsOpen) {
           setShortcutsOpen(false)
           return
@@ -1572,6 +1653,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     transport,
     playheadSec,
     startSec,
+    pass,
+    tapeSpeed: tape.speed,
     zoom,
     follow: followState,
     saveState,
@@ -1596,7 +1679,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     scaleOn,
     scale,
     latched,
-    chords: chordSetup,
+    // As they sound: with Drift on, where the seed has taken them from the ones the piece keeps.
+    chords: chords.tools.setup,
     chordsPlaying: chords.tools.playing,
     chordStep: chords.tools.step,
     chordHold: chords.tools.hold,
@@ -1625,6 +1709,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
     exporting,
     exportNote,
+    exportPasses,
     sounds: soundEntries,
     localFolderName,
     sampleInfo,
@@ -1652,6 +1737,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     state: () => pageState,
     settle: agent.settle,
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
+    performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
     setPreviewMode: changePreviewMode,
@@ -1672,6 +1758,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setTransport: changeTransport,
     seek: placePlayhead,
     playFromStart,
+    setPass,
+    holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
     loadSample: ensureSampleLoaded,
@@ -1704,7 +1792,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setLatch,
     setScaleOn,
     setScale: (next) => arrangement.setKey(next),
-    setChords: (next, label) => arrangement.setChords(next, label),
+    setChords: chords.commit,
     setChordsPlaying: chords.tools.onPlayingChange,
     pickChord: chords.tools.onPick,
     setChordHold: chords.tools.onHoldChange,
@@ -1726,7 +1814,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const take = takes.takes.find((item) => item.id === sampleId)
       return take ? saveTake(take) : false
     },
-    exportWav,
+    exportWav: async (passes) => {
+      if (passes !== undefined) changeExportPasses(passes)
+      await exportWav(passes)
+    },
   }
   agent.pageRef.current = page
 
@@ -1810,6 +1901,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onFollowToggle={toggleFollow}
             zoom={zoom}
             onZoomChange={changeZoom}
+            pass={pass}
+            onPassChange={setPass}
+            tape={tape}
           />
           <HistoryControls
             canUndo={canUndo}
@@ -1939,6 +2033,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               Retry
             </button>
           )}
+          <SeedControl
+            seed={seed}
+            onSeedChange={(next) => arrangement.setSeed(next)}
+            onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
+          />
+          <ExportPasses passes={exportPasses} onPassesChange={changeExportPasses} disabled={exporting} />
           <ExportButton
             enabled={canExport}
             exporting={exporting}
@@ -1947,6 +2047,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />
           </div>
+          <PerformanceMeter
+            monitor={performanceMonitor}
+            open={performanceOpen}
+            onOpenChange={setPerformanceOpen}
+            deviceName={deviceName}
+          />
           <button
             type="button"
             onClick={() => setInfoView(!infoView)}
@@ -2092,6 +2198,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             rows: layout.contentRows,
           })}
           regions={regions}
+          sittingOut={sittingOut}
           clipFades={clipFades}
           sampleInfo={sampleInfo}
           brushColours={brushColours}
@@ -2159,6 +2266,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
               onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
               onLevelSelected={(db) => selected && changeClip(setClipGain(selected, db))}
+              onChanceSelected={(chance) =>
+                selected && changeClip({ ...selected, chance: clampChance(chance) })
+              }
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}

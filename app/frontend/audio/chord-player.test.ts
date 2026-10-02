@@ -12,19 +12,21 @@ function parameters(setup: Partial<ChordSetup> = {}) {
   return { ...chordParameters({ ...DEFAULT_CHORDS, length: 0, ...setup }, C_MAJOR), strum: 0, humanize: 0, gate: 50 }
 }
 
-function rig(p = parameters()) {
-  const state = { clock: 100, timeline: null as number | null, ticking: 0 }
+function rig(p = parameters(), parametersAt?: (round: number) => ReturnType<typeof parameters>) {
+  const state = { clock: 100, timeline: null as number | null, ticking: 0, speed: 1 }
   const events: string[] = []
   const steps: number[] = []
-  const wraps: number[] = []
+  const rounds: number[] = []
   let callback: (() => void) | null = null
   const player = new ChordPlayer(p, {
     now: () => state.clock,
     timeline: () => state.timeline,
+    speed: () => state.speed,
     noteOn: (note, velocity) => events.push(`on ${note} ${velocity}`),
     noteOff: (note) => events.push(`off ${note}`),
     onStep: (step) => steps.push(step),
-    onWrap: () => wraps.push(state.clock),
+    onRound: (round) => rounds.push(round),
+    parametersAt,
     timer: {
       set: (fn) => {
         callback = fn
@@ -44,11 +46,11 @@ function rig(p = parameters()) {
     while (state.clock < end - 1e-9) {
       const delta = Math.min(step, end - state.clock)
       state.clock += delta
-      if (state.timeline !== null) state.timeline += delta
+      if (state.timeline !== null) state.timeline += delta * state.speed
       callback?.()
     }
   }
-  return { state, events, steps, wraps, player, advance }
+  return { state, events, steps, rounds, player, advance }
 }
 
 const ons = (chord: number[], velocity = 76) => chord.map((note) => `on ${note} ${velocity}`)
@@ -167,6 +169,87 @@ describe('ChordPlayer', () => {
     expect(steps).toEqual([0, 1, 0])
   })
 
+  it('follows a timeline that runs fast or slow, as tape pushed by hand does, without striking a chord twice', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, steps, rounds, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    state.speed = 1.06
+    // Eight seconds of timeline a chord: the second comes sooner on the clock.
+    advance(8 / 1.06 - 0.01)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0])])
+    advance(0.02)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0]), ...ons(chords[1])])
+    state.speed = 0.94
+    advance(8 / 0.94 + 0.02)
+    expect(steps).toEqual([0, 1, 2])
+    // Played through at whatever speed, the four come round to their second round once.
+    state.speed = 1.03
+    advance(16 / 1.03 + 0.05)
+    expect(steps).toEqual([0, 1, 2, 3, 0])
+    expect(rounds).toEqual([0, 1])
+  })
+
+  it('takes a speed on its way from one to another for no jump, however coarse the timer', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    advance(1)
+    // The hand pushes between two ticks a third of a second apart: the timeline
+    // has run at something between the two speeds, here halfway.
+    state.clock += 0.3
+    state.timeline += 0.3 * 1.03
+    state.speed = 1.06
+    player.tick()
+    advance(1, 0.3)
+    state.clock += 0.3
+    state.timeline += 0.3 * 0.99
+    state.speed = 0.94
+    player.tick()
+    advance(1, 0.3)
+    expect(events).toEqual(ons(chords[0]))
+  })
+
+  it('still takes a move of the timeline for one while the tape drifts', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    state.speed = 1.05
+    advance(2)
+    events.length = 0
+    // Moved on by a tenth of a second: more than any drift makes of one tick.
+    state.timeline! += 0.1
+    advance(0.005)
+    expect(events).toEqual([...offs(chords[0]), ...ons(chords[0])])
+    // And back to the top.
+    events.length = 0
+    state.timeline = 0
+    advance(0.005)
+    expect(events).toEqual([...offs(chords[0]), ...ons(chords[0])])
+  })
+
+  it('goes by the clock alone once the timeline stops, whatever speed it was at', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    state.speed = 1.06
+    advance(3)
+    // 3.18 s in. Stopped: the speed means nothing off the timeline, and the
+    // second chord is due 4.82 s later by the clock.
+    state.timeline = null
+    advance(4.7)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0])])
+    advance(0.2)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0]), ...ons(chords[1])])
+  })
+
   it('plays a change of chords: at once on a held chord, on the next hit of a pulse', () => {
     const held = { ...parameters({ length: 2 }), gate: 90 }
     const { events, player, advance } = rig(held)
@@ -191,56 +274,57 @@ describe('ChordPlayer', () => {
     expect(pulse.events).toEqual(ons(voiceChords(changed)[0]))
   })
 
-  it('says when the four chords came round, and only when all four were played through', () => {
-    const { state, steps, wraps, player, advance } = rig()
+  it('says which round of the four chords is playing, counted from the start of the piece', () => {
+    const { state, steps, rounds, player, advance } = rig()
+    expect(rounds).toEqual([])
     player.start()
-    expect(wraps).toEqual([])
+    expect(rounds).toEqual([0])
     advance(7.99)
-    expect(wraps).toEqual([])
+    expect(rounds).toEqual([0])
     advance(0.02)
     expect(steps).toEqual([0, 1, 2, 3, 0])
-    expect(wraps).toHaveLength(1)
+    expect(rounds).toEqual([0, 1])
     // Once a time round, not once a tick.
     advance(8)
-    expect(wraps).toHaveLength(2)
-    // The timeline starts, at its beginning: the first chord again, but nothing came round.
-    advance(5)
-    state.timeline = 0
+    expect(rounds).toEqual([0, 1, 2])
+    // The timeline says where the piece is: 100 seconds in is the thirteenth time round.
+    state.timeline = 100
     advance(0.01)
-    expect(steps.slice(-2)).toEqual([2, 0])
-    // Nor when it is moved back from the last chord to the first.
-    advance(6.5)
-    state.timeline = 0
+    expect(rounds.at(-1)).toBe(12)
+    expect(player.roundWith(parameters())).toBe(12)
+    // Chords four times as long have come round a quarter as often.
+    expect(player.roundWith(parameters({ length: 2 }))).toBe(3)
+    // Moved back, the round is the one that place had.
+    state.timeline = 9
     advance(0.01)
-    expect(steps.slice(-2)).toEqual([3, 0])
-    // Nor when it stops and starts over.
-    advance(3)
-    state.timeline = null
-    advance(1)
-    state.timeline = 0
-    advance(0.01)
-    expect(wraps).toHaveLength(2)
-    // Played on from there to the end of its fourth chord, they have.
-    advance(8)
-    expect(wraps).toHaveLength(3)
-    // Longer chords put the place back at the second of them without the loop having ended.
-    advance(6.5)
-    expect(steps.at(-1)).toBe(3)
-    player.parameters = parameters({ length: 2, rhythm: 2 })
-    advance(0.5)
-    expect(steps.at(-1)).toBe(1)
-    expect(wraps).toHaveLength(3)
-    // Short again, the loop ends a second on, with only its last chord heard: not a time round.
-    player.parameters = parameters()
-    advance(1)
-    expect(steps.at(-1)).toBe(0)
-    expect(wraps).toHaveLength(3)
-    // The time after, all four were.
-    advance(8)
-    expect(wraps).toHaveLength(4)
+    expect(rounds.at(-1)).toBe(1)
     player.stop()
+    expect(rounds.at(-1)).toBe(-1)
+    expect(player.roundWith(parameters())).toBe(0)
+  })
+
+  it('plays each round as it is given for it, each side of where the four come round', () => {
+    const home = { ...parameters(), gate: 90 }
+    const moved = { ...home, degree1: 3 }
+    const asked: number[] = []
+    const { events, player, advance, state } = rig(home, (round) => {
+      asked.push(round)
+      return round % 2 === 0 ? home : moved
+    })
     player.start()
-    expect(wraps).toHaveLength(4)
+    expect(events).toEqual(ons(voiceChords(home)[0]))
+    advance(7.7)
+    events.length = 0
+    // One coarse step over the end of the round: its last chord ends as the round had it, the next starts as its own.
+    advance(0.4, 0.4)
+    expect(events).toEqual([...offs(voiceChords(home)[3]), ...ons(voiceChords(moved)[0])])
+    expect(new Set(asked)).toEqual(new Set([0, 1]))
+    // The same round again plays the same chords: it is asked for by its number.
+    events.length = 0
+    state.timeline = 16.5
+    advance(0.01)
+    expect(events).toEqual([...offs(voiceChords(moved)[0]), ...ons(voiceChords(home)[0])])
+    expect(asked.at(-1)).toBe(2)
   })
 
   it('does not replay what it missed after the page slept', () => {
@@ -256,8 +340,25 @@ describe('ChordPlayer', () => {
   })
 })
 
+describe('timelineSeconds through a change of speed', () => {
+  it('goes on counting passes from Stop, not from where the transport was pinned again', () => {
+    let now = 0
+    const transport = new Transport({ now: () => now, loop: { enabled: true, lengthSec: 32 } })
+    transport.start()
+    const since = transport.anchor!.iteration
+    now = 40
+    expect(timelineSeconds(transport, now)).toBe(40)
+    // A hand on the tape: the transport is pinned again, on its second pass.
+    transport.setRate(1.05)
+    expect(transport.anchor!.iteration).toBe(since + 1)
+    expect(timelineSeconds(transport, now)).toBeCloseTo(40, 9)
+    now = 50
+    expect(timelineSeconds(transport, now)).toBeCloseTo(40 + 10 * 1.05, 9)
+  })
+})
+
 describe('timelineSeconds', () => {
-  it('is null unless the timeline plays, and counts passes from where it last started', () => {
+  it('is null unless the timeline plays, and counts the passes gone by since Stop', () => {
     let now = 10
     const transport = new Transport({ now: () => now, loop: { enabled: true, lengthSec: 32 } })
     expect(timelineSeconds(transport, now)).toBeNull()
@@ -270,14 +371,19 @@ describe('timelineSeconds', () => {
     now = 45
     transport.pause()
     expect(timelineSeconds(transport, now)).toBeNull()
-    // Starting again, moving and stopping each begin the count anew: no pass is carried along.
+    // Starting again and moving stay in the pass: 3 s into the second, then 20 s into it.
     now = 60
     transport.start()
-    expect(timelineSeconds(transport, 61)).toBe(4)
+    expect(timelineSeconds(transport, 61)).toBe(36)
     now = 61
     transport.seek(20)
-    expect(timelineSeconds(transport, 63)).toBe(22)
-    expect(timelineSeconds(transport, 63 + 32)).toBe(54)
+    expect(timelineSeconds(transport, 63)).toBe(32 + 22)
+    expect(timelineSeconds(transport, 63 + 32)).toBe(64 + 22)
+    // A pass gone to by hand is where the piece is.
+    now = 63
+    transport.setPass(9)
+    expect(timelineSeconds(transport, 64)).toBe(9 * 32 + 23)
+    // Stop goes back to the first pass.
     transport.stop()
     expect(timelineSeconds(transport, 64)).toBeNull()
     transport.start()

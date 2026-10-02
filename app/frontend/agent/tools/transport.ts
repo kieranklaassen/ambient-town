@@ -1,7 +1,10 @@
 // The transport, the view of the timeline and the arrangement's history:
-// play, stop, seek, loop, follow and zoom, undo.
+// play, stop, seek, the tape's speed, loop, the counted pass and the piece's
+// seed, follow and zoom, undo.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { SEED_MAX, SEED_MIN, anotherSeed, chanceLabel, strokeSounds } from '@/audio/passes'
+import { TAPE_MAX_DRIFT, clampTapeSpeed, tapeCents } from '@/audio/tape'
 import { ZOOM_MAX, ZOOM_MIN } from '@/pages/live/timeline-view'
 
 import {
@@ -25,8 +28,30 @@ function transportOf(host: AgentHost) {
     placedSec: round(state.startSec, 2),
     loop: host.arrangement.snapshot.loopEnabled,
     loopLengthSec: LOOP_LENGTH_SEC,
+    pass: state.pass + 1,
   }
 }
+
+/** The most passes ahead a tool goes: far more than a sitting lasts (a pass is 32 s). */
+const PASS_MAX = 9999
+
+/** The seed, the pass that is playing, and what the strokes left to chance do on it. */
+export function chanceOf(host: AgentHost) {
+  const { seed, strokes } = host.arrangement.snapshot
+  const pass = host.state().pass
+  const chancy = strokes.filter((stroke) => stroke.chance < 1)
+  return {
+    seed,
+    pass: pass + 1,
+    strokesLeftToChance: chancy.length,
+    sittingOutThisPass: chancy
+      .filter((stroke) => !strokeSounds(stroke, pass, seed))
+      .map((stroke) => ({ strokeId: stroke.id, name: stroke.name, chance: chanceLabel(stroke.chance) })),
+  }
+}
+
+const TAPE_SLOWEST = round(1 - TAPE_MAX_DRIFT, 2)
+const TAPE_FASTEST = round(1 + TAPE_MAX_DRIFT, 2)
 
 function viewOf(host: AgentHost) {
   const { zoom, follow } = host.state()
@@ -87,6 +112,33 @@ export const transportTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_tape_speed',
+    title: 'Push or pull the tape',
+    description: `Runs the timeline a little faster or slower than its own speed, the way a hand on a tape reel does: what a person does by holding Play and dragging right (faster) or left (slower). speed is a ratio: 1 is the tape's own speed, ${TAPE_FASTEST} the fastest and ${TAPE_SLOWEST} the slowest a hand can make it, about a semitone either way. The painted strokes are what is on the tape: they sound higher and come sooner, or lower and later, and the playhead and the chord changes move with them. Keys, the live input and the reverb are not on the tape. The speed glides there in about a third of a second and stays until you set 1 again; a person letting go of Play also brings it back to 1. It is not saved and not in an exported file. Refused while a take is being recorded.`,
+    area: 'transport',
+    input: object(
+      {
+        speed: number("How fast against the tape's own speed.", {
+          minimum: TAPE_SLOWEST,
+          maximum: TAPE_FASTEST,
+        }),
+      },
+      ['speed'],
+    ),
+    needsAudio: true,
+    run: async (args: { speed: number }, host) => {
+      needEngine(host)
+      const speed = clampTapeSpeed(args.speed)
+      if (!host.holdTape(speed)) {
+        fail(
+          'The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round.',
+        )
+      }
+      await host.settle()
+      return { ...transportOf(host), tapeSpeed: round(speed, 3), cents: round(tapeCents(speed), 1) }
+    },
+  },
+  {
     name: 'set_timeline_view',
     title: 'Follow the playhead; zoom the timeline',
     description: `How the timeline is looked at, which changes nothing that is heard. follow: on, the view scrolls along with the playhead as it plays and holds it in the middle, so the loop runs past under it, as Follow can in Ableton Live; stopped, it only keeps the playhead in sight; off, the view stays where it was put. Scrolling by hand or editing a stroke while it plays makes following wait ("held") until the next play, seek, or follow set on again. zoom: ${ZOOM_MIN} shows the whole ${LOOP_LENGTH_SEC}-second loop, ${ZOOM_MAX} a sixteenth of it; following only has somewhere to go when zoomed in. Call it with neither to read the view.`,
@@ -115,10 +167,40 @@ export const transportTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_pass',
+    title: 'Go to a pass',
+    description: `The passes of the loop are counted from Stop: the first time round is pass 1, and the count goes up by one each time the loop comes round. A pause, a seek and a loop switch stay in the pass; Stop goes back to pass 1. This goes to any pass, where the playhead is: what the − and + beside the pass count do, and a click on the count (pass 1). It matters once something is left to chance: a stroke with a chance sounds on some passes and not others, and drifting chords move on round by round, both drawn from the piece's seed, so pass 14 is the same every time it is played or exported. The answer names the strokes that sit the pass out. Playing, the pass is heard at once.`,
+    area: 'transport',
+    input: object({ pass: integer('The pass to go to; 1 is the first.', { minimum: 1, maximum: PASS_MAX }) }, ['pass']),
+    run: async (args: { pass: number }, host) => {
+      host.setPass(args.pass - 1)
+      await host.settle()
+      return { ...transportOf(host), ...chanceOf(host) }
+    },
+  },
+  {
+    name: 'set_seed',
+    title: 'Set the seed',
+    description: `The seed is the one number everything left to chance in the piece is drawn from: which passes a stroke with a chance sounds on, and how the chords drift. It is saved with the piece, ${SEED_MIN} to ${SEED_MAX}; a new piece has ${SEED_MIN}. One seed always plays the same passes, live and in an export; another seed is another take of the same piece. Give seed to set it (the Seed field), or another: true to have one picked (Reseed). One undo step. Call it with neither to read the seed and what this pass does with it.`,
+    area: 'transport',
+    input: object({
+      seed: integer('The seed to set.', { minimum: SEED_MIN, maximum: SEED_MAX }),
+      another: boolean('Pick another seed than the one it has.'),
+    }),
+    run: async (args: { seed?: number; another?: boolean }, host) => {
+      if (args.seed !== undefined && args.another) fail('Give seed or another, not both.')
+      const before = host.arrangement.snapshot.seed
+      if (args.seed !== undefined) host.arrangement.setSeed(args.seed)
+      else if (args.another) host.arrangement.setSeed(anotherSeed(before))
+      await host.settle()
+      return { ...chanceOf(host), ...(host.arrangement.snapshot.seed !== before ? { was: before } : {}) }
+    },
+  },
+  {
     name: 'undo',
     title: 'Undo',
     description:
-      'Takes back the last edit to the arrangement: strokes, their fades and levels, the mixer of painted sounds, the instrument with its settings, and effects on the instrument, a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the live input and its effects, the master reverb, what was made or deleted in the library.',
+      'Takes back the last edit to the arrangement: strokes, their fades, levels and chance, the seed, the mixer of painted sounds, the instrument with its settings, and effects on the instrument, a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the live input and its effects, the master reverb, what was made or deleted in the library.',
     area: 'transport',
     input: object({ steps: integer('How many edits to take back (default 1).', { minimum: 1, maximum: 50 }) }),
     run: async (args: { steps?: number }, host) => {

@@ -52,9 +52,12 @@ describe('effectRows', () => {
     expect(shimmer).toMatchObject({ name: 'Shimmer', kind: 'Reverb', plugin: false, format: null, maker: null })
     expect(shimmer.controls).toContain('Mix')
     expect(shimmer.presets.length).toBeGreaterThan(0)
-    // The library has a sentence for every one of its effects, and the row carries it.
-    expect(ROWS.find((row) => row.id === 'dattorro')!.description).toMatch(/^The Dattorro plate reverb/)
-    expect(ROWS.filter((row) => !row.description)).toEqual([])
+    // A row says what the library says of its device, and nothing where the library has no sentence.
+    for (const row of ROWS) {
+      const descriptor = STOCK_WASM_DEVICES.find((device) => device.id === row.id)!
+      expect(row.description, row.id).toBe(descriptor.description ?? null)
+    }
+    expect(effectRows([{ ...STOCK_WASM_DEVICES.find(isInsertDevice)!, description: undefined }])[0].description).toBeNull()
   })
 })
 

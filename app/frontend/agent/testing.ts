@@ -11,9 +11,11 @@ import { fileURLToPath } from 'node:url'
 import { AGENT_AUTHOR, type StorageLike } from '@kieranklaassen/live-mix'
 import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
+import { clampTapeSpeed } from '@/audio/tape'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
@@ -61,6 +63,8 @@ export interface TestHostOptions {
   account?: string
   engine?: LiveEngine | null
   storage?: StorageLike | null
+  /** What the header's meter reads; nothing measured unless a test says. */
+  performance?: PerformanceReading
 }
 
 export interface TestHost extends AgentHost {
@@ -129,6 +133,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     transport: 'stopped',
     playheadSec: 0,
     startSec: 0,
+    pass: 0,
+    tapeSpeed: 1,
     zoom: 1,
     follow: 'on',
     saveState: 'saved',
@@ -174,7 +180,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     get chordTarget() {
       return page.chordHold ?? picked ?? Math.max(0, page.chordStep)
     },
-    chordDrift: false,
+    // Drift is kept with the chords, in the arrangement.
+    get chordDrift() {
+      return arrangement.snapshot.chords.drift === true
+    },
     input: {
       enabled: false,
       busy: false,
@@ -207,6 +216,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     previewingId: null,
     exporting: false,
     exportNote: null,
+    exportPasses: 1,
     sounds: [],
     localFolderName: null,
     sampleInfo: new Map(),
@@ -260,6 +270,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       sampleRate: engine?.context.sampleRate ?? 48_000,
       compile: compileFromDisk,
     }),
+    performance: () => options.performance ?? EMPTY_PERFORMANCE,
     startAudio: async () => {
       log.push('start audio')
       page.audio = engine
@@ -354,6 +365,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (next === 'stopped') {
         if (page.transport === 'stopped') page.startSec = 0
         page.playheadSec = page.startSec
+        // Stop goes back to the first pass, as the transport does.
+        page.pass = 0
       }
       if (next === 'playing' && page.follow === 'held') page.follow = 'on'
       page.transport = next
@@ -367,6 +380,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.playheadSec = page.startSec
       page.transport = 'playing'
       if (page.follow === 'held') page.follow = 'on'
+    },
+    setPass: (pass) => {
+      page.pass = Math.max(0, Math.floor(pass))
+    },
+    holdTape: (speed) => {
+      if (speed !== 1 && page.recording.state !== 'idle') return false
+      page.tapeSpeed = clampTapeSpeed(speed)
+      return true
     },
     setZoom: (zoom) => {
       page.zoom = clampZoom(zoom)
@@ -496,7 +517,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       picked = null
     },
     setChordDrift: (drift) => {
-      page.chordDrift = drift
+      const { drift: _was, ...kept } = arrangement.snapshot.chords
+      if (drift !== (_was === true)) {
+        arrangement.setChords(drift ? { ...kept, drift: true } : kept, drift ? 'Drift on' : 'Drift off')
+      }
     },
     enableLiveInput: async () => void log.push('input on'),
     disableLiveInput: () => void log.push('input off'),
@@ -536,7 +560,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`save take ${sampleId}`)
       return takes.some((take) => take.id === sampleId)
     },
-    exportWav: async () => void log.push('export'),
+    exportWav: async (passes) => {
+      if (passes !== undefined) page.exportPasses = passes
+      log.push(page.exportPasses === 1 ? 'export' : `export ${page.exportPasses} passes`)
+    },
     attach(next) {
       engine = next
       page.audio = { started: true, status: 'live', error: null }

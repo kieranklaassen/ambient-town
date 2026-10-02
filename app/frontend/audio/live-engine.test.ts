@@ -66,6 +66,7 @@ import {
   instrumentOf,
   soundOps,
 } from './arrangement-score'
+import { timelineSeconds } from './chord-player'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
 import { TAKE_RECORDER_PROCESSOR_NAME } from './take-recorder'
 import {
@@ -1352,6 +1353,119 @@ function mockStream() {
   return { stream, stopped }
 }
 
+describe('LiveEngine tape speed', () => {
+  it('runs the timeline at the speed it is given, from where it is', async () => {
+    const { ctx, live } = await build()
+    const transport = live.engine.transport
+    expect(live.speed).toBe(1)
+    transport.start()
+    ctx.currentTime = 4
+    expect(live.setSpeed('tape', 1.05)).toBe(true)
+    expect(live.speed).toBe(1.05)
+    expect(transport.rate).toBe(1.05)
+    // No jump: the playhead is where it was, and moves on faster.
+    expect(transport.position().positionSec).toBeCloseTo(4, 9)
+    ctx.currentTime = 6
+    expect(transport.position().positionSec).toBeCloseTo(4 + 2 * 1.05, 9)
+    expect(live.setSpeed('tape', 1)).toBe(true)
+    expect(live.speed).toBe(1)
+    ctx.currentTime = 7
+    expect(transport.position().positionSec).toBeCloseTo(4 + 2 * 1.05 + 1, 9)
+    await live.close()
+  })
+
+  it('keeps the speed while the timeline is stopped, for when it plays', async () => {
+    const { ctx, live } = await build()
+    expect(live.setSpeed('tape', 0.96)).toBe(true)
+    live.engine.transport.start()
+    ctx.currentTime = 5
+    expect(live.engine.transport.position().positionSec).toBeCloseTo(5 * 0.96, 9)
+    await live.close()
+  })
+
+  it('multiplies what each of its sources asks for, so a hand drifts around a tempo that was set', async () => {
+    const { live } = await build()
+    expect(live.speedOf('tape')).toBe(1)
+    live.setSpeed('link', 1.1)
+    live.setSpeed('tape', 0.98)
+    expect(live.speed).toBeCloseTo(1.1 * 0.98, 12)
+    expect(live.speedOf('link')).toBe(1.1)
+    expect(live.speedOf('tape')).toBe(0.98)
+    // Letting go of the tape leaves the tempo where it was set.
+    live.setSpeed('tape', 1)
+    expect(live.speed).toBe(1.1)
+    expect(live.speedOf('tape')).toBe(1)
+    live.setSpeed('link', 1)
+    expect(live.speed).toBe(1)
+    await live.close()
+  })
+
+  it('keeps the pass the timeline set off on through a change of speed, and takes a new one when it is moved', async () => {
+    const { ctx, live } = await build()
+    const transport = live.engine.transport
+    expect(live.runPass).toBeNull()
+    transport.start()
+    const first = live.runPass
+    expect(first).toBe(transport.anchor!.iteration)
+    // Into the second pass of the 32 s loop, then a hand on the tape.
+    ctx.currentTime = 40
+    live.setSpeed('tape', 1.04)
+    expect(transport.anchor!.iteration).toBe(first! + 1)
+    expect(live.runPass).toBe(first)
+    // What follows the piece (the chords) counts its passes from Stop, and that count holds too.
+    expect(transport.pass()).toBe(1)
+    expect(timelineSeconds(transport, 40)).toBeCloseTo(40, 9)
+    live.setSpeed('tape', 1)
+    expect(live.runPass).toBe(first)
+    // Moved: a new run, in the same pass of the piece.
+    transport.seek(4)
+    expect(live.runPass).toBe(transport.anchor!.iteration)
+    expect(live.runPass).not.toBe(first)
+    expect(timelineSeconds(transport, 40)).toBeCloseTo(32 + 4, 9)
+    transport.stop()
+    expect(live.runPass).toBeNull()
+    expect(transport.pass()).toBe(0)
+    await live.close()
+  })
+
+  it('takes no speed that is not one, and stays within what the transport plays', async () => {
+    const { live } = await build()
+    for (const factor of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(live.setSpeed('tape', factor)).toBe(false)
+    }
+    expect(live.speed).toBe(1)
+    live.setSpeed('link', 100)
+    expect(live.speed).toBe(4)
+    live.setSpeed('link', 0.001)
+    expect(live.speed).toBe(0.25)
+    await live.close()
+  })
+
+  it('plays what is painted faster and higher with it', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    const brush = await addSound(live, 7)
+    await edit(live, { type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 1) })
+    live.engine.transport.start()
+    live.setSpeed('tape', 1.06)
+    expect(brush.track.rate).toBe(1.06)
+    ctx.currentTime = 0.9
+    live.engine.scheduler.tick()
+    expect(ctx.sources).toHaveLength(1)
+    const source = ctx.sources[0]
+    expect(source.playbackRate.value).toBeCloseTo(1.06, 6)
+    // It begins when the tape gets there: a second of timeline, sooner on the clock.
+    const [when] = source.startCalls.calls[0] as number[]
+    expect(when).toBeCloseTo(1 / 1.06, 9)
+    // A hand on it while it sounds bends it, and does not start it again.
+    ctx.currentTime = 1.5
+    live.setSpeed('tape', 0.95)
+    expect(ctx.sources).toHaveLength(1)
+    expect(source.playbackRate.lastEvent('setValueAtTime')?.args).toEqual([0.95, 1.5])
+    await live.close()
+  })
+})
+
 describe('LiveEngine live input', () => {
   it('creates no nodes until a stream is attached, then routes it into the master mix', async () => {
     const { ctx, live } = await build()
@@ -1541,6 +1655,38 @@ describe('LiveEngine recording the live input', () => {
     await live.close()
   })
 
+  it('puts the tape back to its own speed as a recording begins, and holds it there', async () => {
+    const { ctx, live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    const looper = await live.loopRecorder(handlers, takeDevices)
+    const transport = live.engine.transport
+    transport.start()
+    ctx.currentTime = 2
+    expect(live.setSpeed('tape', 1.04)).toBe(true)
+    ctx.currentTime = 3
+    expect(live.speedHeld).toBe(false)
+
+    expect(looper.start()).toBe(true)
+    // A recording counts the timeline off the audio clock: the two run together again.
+    expect(live.speed).toBe(1)
+    expect(live.speedOf('tape')).toBe(1)
+    expect(live.speedHeld).toBe(true)
+    // Where the tape had got to is where the recording starts from.
+    expect(transport.anchor).toMatchObject({ contextTime: 3 })
+    expect(transport.anchor!.positionSec).toBeCloseTo(2 + 1.04, 9)
+    expect(looper.state).toBe('recording')
+
+    // A hand has nothing to push, and the recording is not ended by one trying.
+    expect(live.setSpeed('tape', 0.97)).toBe(false)
+    expect(live.speed).toBe(1)
+    expect(live.setSpeed('tape', 1)).toBe(true)
+    expect(looper.state).toBe('recording')
+
+    transport.stop()
+    expect(looper.state).not.toBe('recording')
+    await live.close()
+  })
+
   /** A take with its sound loaded and its track made, as the page has it when a layer lands. */
   async function take(live: LiveEngine, sampleId: number, seconds: number) {
     await live.adoptSample(sampleId, {
@@ -1714,6 +1860,23 @@ describe('LiveEngine recording the live input', () => {
     await standingIn(ctx, live, 82, { gainDb: 0 })
     expect(ctx.panners).toHaveLength(panners)
     expect(ctx.filters).toHaveLength(filters)
+    await live.close()
+  })
+
+  it('holds the tape at its own speed until a take that is standing in has played through', async () => {
+    const { ctx, live } = await build()
+    await take(live, 84, 30)
+    expect(live.speedHeld).toBe(false)
+    const { bridge } = await standingIn(ctx, live, 84)
+    // The stand-in plays by the clock: a tape pushed under it would run away from it.
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+    expect(live.speedHeld).toBe(true)
+    expect(live.setSpeed('tape', 1.03)).toBe(false)
+    expect(live.speed).toBe(1)
+    // Stopped, as the transport does when it stops, it holds nothing.
+    bridge.stop()
+    expect(live.speedHeld).toBe(false)
+    expect(live.setSpeed('tape', 1.03)).toBe(true)
     await live.close()
   })
 

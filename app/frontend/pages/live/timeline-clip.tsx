@@ -18,6 +18,7 @@ import {
   type ClipFades,
 } from './timeline-clips'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
+import { chanceLabel } from '@/audio/passes'
 
 /** Hit marks closer together than this blur into a band, so the rest are dropped. */
 const MIN_HIT_SPACING_PX = 4
@@ -36,6 +37,8 @@ interface TimelineClipProps {
   /** How tall a row of the field is drawn. */
   rowPx: number
   selected: boolean
+  /** Left to chance, and the pass that is playing is one it sits out: it is drawn faint. */
+  sitsOut?: boolean
   cursor: string
   onPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
@@ -88,6 +91,9 @@ export function passHits(
   return hits
 }
 
+/** How faint a stroke is drawn on a pass it sits out: still there to take hold of, plainly not sounding. */
+export const SITS_OUT_OPACITY = 0.35
+
 /**
  * What a stroke says about how loud it plays against its sample's own level:
  * its brush size and its own level together. Nothing when that is no change.
@@ -130,6 +136,7 @@ export default function TimelineClip({
   pxPerSec,
   rowPx,
   selected,
+  sitsOut = false,
   cursor,
   onPointerDown,
   onPointerMove,
@@ -163,8 +170,10 @@ export default function TimelineClip({
     if (analysis?.tempo) list.push(`${Math.round(analysis.tempo.bpm)} bpm`)
     const gain = gainTag(clip.rows, clip.gainDb)
     if (gain) list.push(gain)
+    // A stroke left to chance says how often it sounds.
+    if (clip.chance < 1) list.push(chanceLabel(clip.chance))
     return list
-  }, [analysis, clip.rows, clip.gainDb])
+  }, [analysis, clip.rows, clip.gainDb, clip.chance])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -175,6 +184,7 @@ export default function TimelineClip({
     <Stroke
       data-region={clip.id}
       data-testid="timeline-clip"
+      data-sits-out={sitsOut ? 'true' : undefined}
       {...infoProps(
         infoTitle ?? 'Stroke',
         // The marks are the whole stroke's: an entry about one part of it leaves them out.
@@ -186,6 +196,10 @@ export default function TimelineClip({
       )}
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s${
         clip.gainDb === 0 ? '' : ` · ${levelReadout(clip.gainDb)}`
+      }${
+        clip.chance < 1
+          ? ` · sounds ${chanceLabel(clip.chance)}${sitsOut ? ', sits this pass out' : ''}`
+          : ''
       }`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
@@ -199,6 +213,7 @@ export default function TimelineClip({
         top: clip.row * rowPx,
         cursor,
         zIndex: selected ? 2 : 1,
+        ...(sitsOut ? { opacity: SITS_OUT_OPACITY } : {}),
       }}
       width={width}
       height={height}

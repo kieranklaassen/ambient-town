@@ -13,6 +13,7 @@ import {
   decodeWav,
   holdRenderAt,
   readWavInfo,
+  soundsOnPass,
   type Breakpoint,
   type Clip,
   type OfflineContextFactory,
@@ -53,13 +54,16 @@ import {
   captureMix,
   capturePluginStates,
   holdRender,
+  passClipId,
   scheduleNotes,
   trimToSound,
   undecodedSamples,
+  unrollPasses,
+  type BrushState,
   type RenderHold,
 } from './bounce'
 import { planNotes, type NoteEvent } from './bounce-notes'
-import { DEFAULT_CHORDS, chordParameters } from './chords'
+import { DEFAULT_CHORDS, chordDrift, chordParameters } from './chords'
 import {
   BUILT_IN_INSTRUMENT,
   DEFAULT_MASTER_GAIN,
@@ -312,8 +316,8 @@ describe('bounce', () => {
     expect(starts).toEqual([0, 1.5, 2.5])
     expect(result.arrangementSec).toBe(4)
     expect(result.passSec).toBe(4)
-    // Nothing plays the instrument, so it is told nothing.
-    expect(ctx.workletNodes[0].port.posted.calls).toEqual([])
+    // Nothing plays the instrument, so it is told nothing but to stop when the render is done.
+    expect(ctx.workletNodes[0].port.posted.calls).toEqual([[{ type: 'dispose' }, undefined]])
   })
 
   it('tells the offline graph exactly what the live engine tells its own', async () => {
@@ -645,9 +649,211 @@ function registerPad(live: LiveEngine, id = 'pad') {
 
 const allPosted = (node: { port: { posted: { calls: unknown[][] } } }) =>
   node.port.posted.calls.map((call) => call[0] as { type: string })
-/** The notes a node was sent, without the `sync` that follows each group. */
+/** The notes a node was sent, without the `sync` that follows each group and the `dispose` that ends the render. */
 const posted = (node: { port: { posted: { calls: unknown[][] } } }) =>
-  allPosted(node).filter((message) => message.type !== 'sync')
+  allPosted(node).filter((message) => message.type !== 'sync' && message.type !== 'dispose')
+
+describe('unrollPasses', () => {
+  const strip = { inputGain: 1, level: 1, pan: 0, mute: false, solo: false }
+  const brushOf = (clips: Clip[], automation: Breakpoint[] = []): BrushState => ({
+    sampleId: 7,
+    buffer: null,
+    clips,
+    automation,
+    strip,
+    effects: [],
+  })
+  const laid = (brushes: BrushState[]) => brushes[0].clips.map((placed) => [placed.id, placed.startSec])
+
+  it('leaves one pass as it is, with no chance left on a clip', () => {
+    const brushes = [brushOf([clip('a', 7, 0), clip('b', 7, 4, { chance: 1 })], level)]
+    const [one] = unrollPasses(brushes, 1, 7)
+    expect(laid([one])).toEqual([
+      ['a', 0],
+      ['b', 4],
+    ])
+    expect(one.clips.every((placed) => !('chance' in placed))).toBe(true)
+    expect(one.automation).toEqual(level)
+    // A copy: the mix it came from is not touched.
+    expect(one.clips[0]).not.toBe(brushes[0].clips[0])
+    expect(one.automation[0]).not.toBe(level[0])
+  })
+
+  it('lays each pass a loop further on, each clip under an id of its own', () => {
+    const [three] = unrollPasses([brushOf([clip('a', 7, 0), clip('b', 7, 4)])], 3, 7)
+    expect(laid([three])).toEqual([
+      ['a', 0],
+      ['b', 4],
+      ['a@2', LOOP_LENGTH_SEC],
+      ['b@2', LOOP_LENGTH_SEC + 4],
+      ['a@3', 2 * LOOP_LENGTH_SEC],
+      ['b@3', 2 * LOOP_LENGTH_SEC + 4],
+    ])
+    expect(passClipId('a', 0)).toBe('a')
+    expect(passClipId('a', 13)).toBe('a@14')
+    // Everything but where it is and what it is called is the stroke's own.
+    expect({ ...three.clips[2], id: 'a', startSec: 0 }).toEqual(clip('a', 7, 0))
+  })
+
+  it('leaves a stroke out of the passes it sits out, as the scheduler does live', () => {
+    const maybe = clip('maybe', 7, 4, { chance: 0.5 })
+    for (const seed of [7, 8]) {
+      const [brush] = unrollPasses([brushOf([clip('sure', 7, 0), maybe])], 16, seed)
+      const expected = Array.from({ length: 16 }, (_, pass) => pass).flatMap((pass) => [
+        [passClipId('sure', pass), pass * LOOP_LENGTH_SEC],
+        ...(soundsOnPass(maybe, pass, seed) ? [[passClipId('maybe', pass), pass * LOOP_LENGTH_SEC + 4]] : []),
+      ])
+      expect(laid([brush])).toEqual(expected)
+      const heard = brush.clips.filter((placed) => placed.id.startsWith('maybe')).length
+      expect(heard).toBeGreaterThan(3)
+      expect(heard).toBeLessThan(13)
+    }
+    const starts = (seed: number) => laid(unrollPasses([brushOf([maybe])], 16, seed))
+    expect(starts(7)).not.toEqual(starts(8))
+    expect(starts(7)).toEqual(starts(7))
+  })
+
+  it('starts the level lane over each pass and holds its last value to the end of the pass', () => {
+    const [two] = unrollPasses([brushOf([clip('a', 7, 0)], level)], 2, 7)
+    expect(two.automation).toEqual([
+      { timeSec: 1, value: -20, curve: 'linear' },
+      // Held, where live the lane stays on its last value until the loop comes round.
+      { timeSec: 3, value: 0, curve: 'step' },
+      // Before its first point a lane has that point's value: so does the next pass.
+      { timeSec: LOOP_LENGTH_SEC, value: -20, curve: 'step' },
+      { timeSec: LOOP_LENGTH_SEC + 1, value: -20, curve: 'linear' },
+      { timeSec: LOOP_LENGTH_SEC + 3, value: 0, curve: 'step' },
+    ])
+    // A lane that starts at 0 needs no point put before it; one that ramps out keeps its ramp on the last pass only.
+    const ramp: Breakpoint[] = [
+      { timeSec: 0, value: -6, curve: 'linear' },
+      { timeSec: 8, value: 0, curve: 'linear' },
+    ]
+    const [ramped] = unrollPasses([brushOf([clip('a', 7, 0)], ramp)], 2, 7)
+    expect(ramped.automation).toEqual([
+      { timeSec: 0, value: -6, curve: 'linear' },
+      { timeSec: 8, value: 0, curve: 'step' },
+      { timeSec: LOOP_LENGTH_SEC, value: -6, curve: 'linear' },
+      { timeSec: LOOP_LENGTH_SEC + 8, value: 0, curve: 'linear' },
+    ])
+    expect(unrollPasses([brushOf([clip('a', 7, 0)])], 5, 7)[0].automation).toEqual([])
+  })
+})
+
+describe('bounce over many passes', () => {
+  const startsOf = (ctx: MockOfflineAudioContext): number[] =>
+    ctx.sources.map((source) => source.startCalls.calls[0]?.[0] as number).sort((a, b) => a - b)
+
+  it('renders the passes end to end from the first, then the tail', async () => {
+    const { live } = await build()
+    await arrange(live)
+    const result = await bounce(live, { devices, createContext, passes: 3 })
+    const [ctx] = offline
+    expect(result.passes).toBe(3)
+    expect(result.arrangementSec).toBe(2 * LOOP_LENGTH_SEC + 4)
+    expect(ctx.length).toBe((2 * LOOP_LENGTH_SEC + 4 + BOUNCE_TAIL_MAX_SEC) * SAMPLE_RATE)
+    expect(startsOf(ctx)).toEqual(
+      [0, 1, 2].flatMap((pass) => [0, 1.5, 2.5].map((startSec) => pass * LOOP_LENGTH_SEC + startSec)),
+    )
+    // One pass is what it always was.
+    const one = await bounce(live, { devices, createContext })
+    expect(one.passes).toBe(1)
+    expect(startsOf(offline[1])).toEqual([0, 1.5, 2.5])
+  })
+
+  it('plays a stroke left to chance on the passes the seed gives it, the same in every export', async () => {
+    const { live } = await build()
+    await live.loadSample(7, new ArrayBuffer(4))
+    await paint(live, clip('sure', 7, 0), clip('maybe', 7, 4, { chance: 0.5 }))
+    const exported = async (seed: number) => {
+      await edit(live, { type: 'transport.seed', seed })
+      await bounce(live, { devices, createContext, passes: 12 })
+      return startsOf(offline[offline.length - 1])
+    }
+    const expected = (seed: number) =>
+      Array.from({ length: 12 }, (_, pass) => pass).flatMap((pass) => [
+        pass * LOOP_LENGTH_SEC,
+        ...(soundsOnPass({ id: 'maybe', chance: 0.5 }, pass, seed) ? [pass * LOOP_LENGTH_SEC + 4] : []),
+      ])
+    const seven = await exported(7)
+    expect(seven).toEqual(expected(7))
+    expect(seven.length).toBeGreaterThan(12)
+    expect(seven.length).toBeLessThan(24)
+    expect(await exported(8)).toEqual(expected(8))
+    expect(expected(8)).not.toEqual(expected(7))
+    expect(await exported(7)).toEqual(seven)
+  })
+
+  it('says so when no stroke sounds on the passes asked for', async () => {
+    const { live } = await build()
+    await live.loadSample(7, new ArrayBuffer(4))
+    await edit(live, { type: 'transport.seed', seed: 7 })
+    const silent = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].find(
+      (id) => !soundsOnPass({ id, chance: 0.5 }, 0, 7) && soundsOnPass({ id, chance: 0.5 }, 1, 7),
+    )
+    if (!silent) throw new Error('no stroke id here sits the first pass out and sounds on the second')
+    await paint(live, clip(silent, 7, 0, { chance: 0.5 }))
+    await expect(bounce(live, { devices, createContext })).rejects.toThrow(
+      'Nothing to export: no stroke sounds on these passes. Export more passes, or try another seed.',
+    )
+    const two = await bounce(live, { devices, createContext, passes: 2 })
+    expect(startsOf(offline[offline.length - 1])).toEqual([LOOP_LENGTH_SEC])
+    expect(two.arrangementSec).toBe(LOOP_LENGTH_SEC + 2)
+  })
+
+  it('holds a latched note over all of them and lets go at the end of the last', async () => {
+    const { live } = await build()
+    render = renderWithNotes
+    const result = await bounce(live, {
+      devices,
+      createContext,
+      hold,
+      passes: 3,
+      notes: { held: [{ note: 48, gain: null }], chords: null },
+    })
+    expect(result.passSec).toBe(3 * LOOP_LENGTH_SEC)
+    expect(offline[0].length).toBe((3 * LOOP_LENGTH_SEC + BOUNCE_TAIL_MAX_SEC) * SAMPLE_RATE)
+    expect(holds).toHaveLength(1)
+    expect(holds[0].timeSec).toBeGreaterThan(3 * LOOP_LENGTH_SEC - 0.01)
+    expect(holds[0].timeSec).toBeLessThan(3 * LOOP_LENGTH_SEC)
+  })
+
+  it('plays chords that drift round by round, as the plan it is handed has them', async () => {
+    const { live } = await build()
+    const scale = { root: 0, scale: 'major' } as const
+    const drift = chordDrift({ ...DEFAULT_CHORDS, drift: true }, scale, 7)
+    const asked: number[] = []
+    const chords = (round: number) => {
+      asked.push(round)
+      return chordParameters(drift(round), scale)
+    }
+    render = renderWithNotes
+    await bounce(live, { devices, createContext, hold, passes: 3, notes: { held: [], chords } })
+    // The four chords take the loop's length to come round: a round a pass.
+    expect(new Set(asked)).toEqual(new Set([0, 1, 2]))
+    const planned = planNotes({ held: [], chords }, 3 * LOOP_LENGTH_SEC, SINE_KEY_GAIN)
+    const still = planNotes(
+      { held: [], chords: chordParameters(DEFAULT_CHORDS, scale) },
+      3 * LOOP_LENGTH_SEC,
+      SINE_KEY_GAIN,
+    )
+    expect(planned.map((event) => event.noteId)).not.toEqual(still.map((event) => event.noteId))
+    expect(posted(offline[0].workletNodes[2])).toEqual(
+      planned.map((event) =>
+        event.on
+          ? { type: 'note-on', noteId: event.noteId, frequency: event.frequency, gain: event.gain }
+          : { type: 'note-off', noteId: event.noteId },
+      ),
+    )
+  })
+
+  it('takes a whole number of passes from 1 to the most there may be', async () => {
+    const { live } = await build()
+    await arrange(live)
+    expect((await bounce(live, { devices, createContext, passes: 0 })).passes).toBe(1)
+    expect((await bounce(live, { devices, createContext, passes: 2.4 })).passes).toBe(2)
+  })
+})
 
 describe('bounce with the instrument', () => {
   const drone = { held: [{ note: 48, gain: null }], chords: null }
@@ -691,11 +897,13 @@ describe('bounce with the instrument', () => {
       { type: 'note-off', noteId: 48 },
     ])
     // Each group is followed by a sync: the render waits for its answer before it goes on.
+    // When the render is done the instrument is told to stop.
     expect(allPosted(sine).map((message) => message.type)).toEqual([
       'note-on',
       'sync',
       'note-off',
       'sync',
+      'dispose',
     ])
   })
 
@@ -1099,6 +1307,20 @@ describe('trimToSound', () => {
     expect(Math.abs(out[10 * second - 1])).toBeLessThan(1e-6)
     // The caller's audio is not written to.
     expect(channel[10 * second - 1]).toBeCloseTo(0.2, 6)
+  })
+
+  it('trims audio it is given to keep where it lies: the same samples, without a second copy', () => {
+    const channel = tone(10 * second, (frame) => (frame < 6 * second ? 0.1 : 0))
+    const kept = trimToSound(planar(channel), { marginSec: 0.5 })
+    const view = trimToSound(planar(channel), { marginSec: 0.5, inPlace: true })
+    expect(view.channels[0]).toEqual(kept.channels[0])
+    expect(view.channels[0].buffer).toBe(channel.buffer)
+    expect(kept.channels[0].buffer).not.toBe(channel.buffer)
+    // A tail cut by the cap is faded in the audio itself.
+    const cut = tone(10 * second, () => 0.2)
+    const faded = trimToSound(planar(cut), { fadeSec: 2, inPlace: true })
+    expect(faded.channels[0]).toEqual(trimToSound(planar(tone(10 * second, () => 0.2)), { fadeSec: 2 }).channels[0])
+    expect(Math.abs(cut[10 * second - 1])).toBeLessThan(1e-6)
   })
 
   it('comes back empty when nothing is above the floor', () => {
