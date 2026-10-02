@@ -47,7 +47,8 @@ ones. They are not part of the factory bank in live-mix.
 
 Make needs the agent's model. Where there is none (the static build, the
 Rails app with no key, nobody signed in) the row is drawn held, with the
-reason under it, and the rest of the browser works as before.
+reason under it, and the rest of the browser works as before. The empty
+Made list points at Make only while it can be used (`emptyMadeHint`).
 
 ## How the agent checks what it cannot hear
 
