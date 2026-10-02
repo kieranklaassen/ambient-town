@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { agentContext, agentGuide } from './guide'
+import { agentContext, agentGuide, briefly } from './guide'
 import { runTool } from './run'
 import { createTestHost } from './testing'
 import { AGENT_TOOLS, TOOL_AREAS } from './tools'
@@ -44,9 +44,24 @@ describe('agentGuide', () => {
     expect(missing).toEqual([])
   })
 
-  it('is under 21,500 characters', () => {
+  it('says what each device is in the first clause of its description', () => {
+    expect(briefly('Clean electric guitar: plucked steel strings heard through a pickup.')).toBe('Clean electric guitar')
+    expect(briefly('A spring tank. One to three springs.')).toBe('A spring tank')
+    expect(briefly('Up to 4x oversampling, at 44.1 kHz')).toBe('Up to 4x oversampling, at 44.1 kHz')
+    expect(briefly('Removes the attack of whatever is played.')).toBe('Removes the attack of whatever is played')
+
+    const lines = guide.split('\n')
+    for (const device of DEVICES) {
+      const start = `  - ${device.id}: `
+      const line = lines.find((candidate) => candidate.startsWith(start))
+      expect(line, device.id).toBe(start + briefly(device.description ?? device.name))
+      expect(line?.length, device.id).toBeGreaterThan(start.length)
+    }
+  })
+
+  it('is under 21,000 characters', () => {
     expect(guide.length).toBeGreaterThan(0)
-    expect(guide.length).toBeLessThan(21_500)
+    expect(guide.length).toBeLessThan(21_000)
   })
 
   it('is the same text every time', () => {
