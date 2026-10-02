@@ -50,6 +50,28 @@ function isNote(value: unknown): boolean {
   )
 }
 
+const MODES = new Set(['major', 'minor', 'dorian', 'phrygian', 'lydian', 'mixolydian'])
+
+/** What a generated sound was made from, when a stored sound says it was. */
+function isGeneratedFrom(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  const from = value as Record<string, unknown>
+  const key = from.key as Record<string, unknown> | null | undefined
+  return (
+    isNumber(from.seed) &&
+    typeof from.kind === 'string' &&
+    SOUND_KINDS.has(from.kind) &&
+    isNumber(from.degree) &&
+    typeof from.chord === 'string' &&
+    typeof from.pitched === 'boolean' &&
+    typeof key === 'object' &&
+    key !== null &&
+    isNumber(key.root) &&
+    typeof key.mode === 'string' &&
+    MODES.has(key.mode)
+  )
+}
+
 /** Structural check for a sound read back from storage. */
 export function isMadeSound(value: unknown): value is MadeSound {
   if (typeof value !== 'object' || value === null) return false
@@ -69,7 +91,8 @@ export function isMadeSound(value: unknown): value is MadeSound {
     isNumber(sound.skipSec) &&
     isNumber(sound.loopCrossfadeSec) &&
     isNumber(sound.fadeOutSec) &&
-    isNumber(sound.peakDb)
+    isNumber(sound.peakDb) &&
+    (sound.generated === undefined || isGeneratedFrom(sound.generated))
   )
 }
 

@@ -505,6 +505,38 @@ describe('opening a session saved in another browser', () => {
     expect(new Arrangement(opened).strokes.map((entry) => entry.sampleId)).toEqual([MADE + 1, MADE + 2])
   })
 
+  it('knows a generated sound that has followed another key since as the same sound', () => {
+    const from = { seed: 42, kind: 'pad', degree: 0, chord: 'C', pitched: true } as const
+    const inC = { ...from, key: { root: 0, mode: 'major' } as const }
+    const inE = { ...from, chord: 'Em', key: { root: 4, mode: 'minor' } as const }
+    // Saved in C; this browser has had a piece in E minor open since, and the sound went there with it.
+    const saved = sound(MADE, { name: 'Warm pad C', generated: inC })
+    const made = new MadeLibrary()
+    made.saveSound(sound(MADE, { name: 'Warm pad Em', notes: [{ note: 64, atSec: 0, durSec: 2 }], generated: inE }))
+    made.saveSound(sound(MADE + 1, { name: 'By hand' }))
+
+    const score = scoreOf(arrangementOf(MADE))
+    expect(adoptMadeSounds(score, [saved], made)).toBe(score)
+    expect(made.snapshot.sounds.map((entry) => entry.name)).toEqual(['Warm pad Em', 'By hand'])
+
+    // Kept under another id here, it is found there, and the score follows it.
+    const elsewhere = new MadeLibrary()
+    elsewhere.saveSound(sound(MADE, { name: 'Made here' }))
+    elsewhere.saveSound(sound(MADE + 3, { name: 'Warm pad Em', generated: inE }))
+    const opened = parseScore(adoptMadeSounds(score, [saved], elsewhere))
+    expect(new Arrangement(opened).strokes.map((entry) => entry.sampleId)).toEqual([MADE + 3])
+    expect(elsewhere.snapshot.sounds).toHaveLength(2)
+
+    // Another seed, kind or chord is another sound, and gets an id of its own.
+    for (const other of [{ seed: 43 }, { kind: 'drone' as const }, { degree: 4 }]) {
+      const mine = new MadeLibrary()
+      mine.saveSound(sound(MADE, { name: 'Another', generated: { ...inE, ...other } }))
+      const moved = parseScore(adoptMadeSounds(score, [saved], mine))
+      expect(new Arrangement(moved).strokes.map((entry) => entry.sampleId)).toEqual([MADE + 1])
+      expect(mine.sound(MADE + 1)).toEqual({ ...saved, sampleId: MADE + 1 })
+    }
+  })
+
   it('skips what is not a recipe', () => {
     const made = new MadeLibrary()
     const score = scoreOf(arrangementOf(7))

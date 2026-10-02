@@ -584,6 +584,29 @@ describe('Arrangement', () => {
     expect(track(arrangement.score, 7).clips[0]).not.toHaveProperty('reversed')
   })
 
+  it('a sound that goes by another name renames its strokes, and that is no undo step', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 9 })], 'Paint')
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+
+    arrangement.soundRenamed(7, 'Rain in E')
+    expect(arrangement.strokes.map((entry) => entry.name)).toEqual(['Rain in E', 'Rain in E'])
+    expect(arrangement.snapshot.sounds).toMatchObject([{ sampleId: 7, name: 'Rain in E', url: '/rain.wav' }])
+    expect(listener).toHaveBeenCalledTimes(1)
+    // The name it has already, or a sound the piece does not use: nothing happens.
+    arrangement.soundRenamed(7, 'Rain in E')
+    arrangement.soundRenamed(8, 'Wind')
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    // Undo takes the strokes back; the name is the sound's, and comes back with them on redo.
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(arrangement.strokes.map((entry) => entry.name)).toEqual(['Rain in E', 'Rain in E'])
+  })
+
   it('a reversed stroke laid down before its sound decoded settles once the length arrives', () => {
     const arrangement = new Arrangement()
     arrangement.commit(

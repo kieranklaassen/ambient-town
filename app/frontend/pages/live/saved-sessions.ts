@@ -332,6 +332,24 @@ function sameRecipe(a: MadeSound, b: MadeSound): boolean {
 }
 
 /**
+ * The same sound: the same recipe, or the same generated sound, whatever key
+ * each was last made in. A generated sound follows the key of the piece that
+ * is open, so the one kept here may have moved since the session was saved;
+ * it moves back when the session's own key is set.
+ */
+function sameSound(a: MadeSound, b: MadeSound): boolean {
+  if (sameRecipe(a, b)) return true
+  const [one, other] = [a.generated, b.generated]
+  return (
+    one !== undefined &&
+    other !== undefined &&
+    one.seed === other.seed &&
+    one.kind === other.kind &&
+    one.degree === other.degree
+  )
+}
+
+/**
  * Brings a saved session's made sounds into this browser's library and
  * returns the score to open. A recipe this browser already has is used where
  * it is; one it lacks is added under its id; and where that id is taken by a
@@ -357,7 +375,7 @@ export function adoptMadeSounds(
     const here = made.sound(recipe.sampleId) ?? adopted.find((entry) => entry.sampleId === recipe.sampleId)
     // Under its own id, or under the one an earlier opening gave it.
     const kept =
-      here && sameRecipe(here, wanted) ? here : made.snapshot.sounds.find((entry) => sameRecipe(entry, wanted))
+      here && sameSound(here, wanted) ? here : made.snapshot.sounds.find((entry) => sameSound(entry, wanted))
     if (kept) {
       ids.set(recipe.sampleId, kept.sampleId)
       continue

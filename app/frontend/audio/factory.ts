@@ -222,12 +222,17 @@ export function renderChain(
   })
 }
 
-/** A factory sound in full, ready to be kept as a sample. */
+/**
+ * A factory sound in full, ready to be kept as a sample: in the bank's own
+ * key, or `transpose` semitones from it (the key of the piece, see
+ * generated-sounds.ts).
+ */
 export function renderSound(
   sound: FactorySound,
   context: FactoryRenderContext,
+  transpose = 0,
 ): Promise<PlanarAudio> {
-  return renderFactorySound(sound, { ...context, describe: describeFactoryDevice })
+  return renderFactorySound(sound, { ...context, describe: describeFactoryDevice, transpose })
 }
 
 /** The start of a decoded sample (all of it without `seconds`) as planar audio; the buffer is not copied. */

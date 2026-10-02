@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import {
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
+  transposeFactorySound,
 } from '@kieranklaassen/live-mix/dsp'
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
@@ -33,6 +34,27 @@ export const FACTORY_SAMPLE_ITEMS: readonly FactorySampleItem[] = FACTORY_SAMPLE
     description: sound.description,
   }),
 )
+
+/**
+ * The factory sounds as listed when the piece is `shift` semitones from the
+ * bank's own key: each named and described where it then sounds ("Low drone
+ * D" is "Low drone A" in E minor). The id stays, so it is the same sound to
+ * the strokes painted with it.
+ */
+export function factorySampleItems(shift: number): readonly FactorySampleItem[] {
+  if (shift === 0) return FACTORY_SAMPLE_ITEMS
+  return FACTORY_SAMPLES.map(({ id, url, sound }) => {
+    const moved = transposeFactorySound(sound, shift)
+    return {
+      id,
+      name: moved.name,
+      url,
+      kind: sound.kind,
+      durationSec: sound.durationSec,
+      description: moved.description,
+    }
+  })
+}
 
 const CATEGORY_LABELS = new Map(
   [...FACTORY_PRESET_CATEGORIES, ...FACTORY_CHAIN_CATEGORIES].map(({ id, label }) => [id, label]),
