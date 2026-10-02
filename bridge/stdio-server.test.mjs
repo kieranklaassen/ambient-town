@@ -1,0 +1,211 @@
+import { createInterface } from 'node:readline'
+import { PassThrough } from 'node:stream'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { NOT_OPEN } from './mcp.mjs'
+import { ensureToken, writeState } from './state.mjs'
+import { serveStdio } from './stdio-server.mjs'
+import { TOOLS, harness } from './test-helpers.mjs'
+
+const test = harness()
+afterEach(() => test.cleanup())
+
+/** The agent's end of a stdio server over streams held in memory. */
+function agent(options) {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const logs = []
+  const requests = []
+  const done = serveStdio({
+    input,
+    output,
+    log: (line) => logs.push(line),
+    fetch: (url, init) => (requests.push({ url, ...init }), fetch(url, init)),
+    ...options,
+  })
+  const lines = createInterface({ input: output })[Symbol.asyncIterator]()
+  return {
+    logs,
+    requests,
+    send: (message) => input.write(`${typeof message === 'string' ? message : JSON.stringify(message)}\n`),
+    /** The next line the server wrote, parsed. */
+    async read() {
+      const { value } = await lines.next()
+      return JSON.parse(value)
+    },
+    /** Everything it wrote and has not been read, as text. */
+    unread: () => output.read()?.toString() ?? '',
+    async end() {
+      input.end()
+      await done
+    },
+  }
+}
+
+const initialize = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'Claude Code', version: '2.1' } },
+}
+const list = { jsonrpc: '2.0', id: 2, method: 'tools/list' }
+const call = { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'set_tempo', arguments: { bpm: 90 } } }
+
+describe('with the bridge running', () => {
+  it('passes initialize, tools/list and tools/call through to the page and back', async () => {
+    const stateDir = test.tempDir()
+    const bridge = await test.bridge({ stateDir })
+    const page = await test.page(bridge)
+    await page.sayHello(TOOLS, 'Ask before you delete.')
+    const stdio = agent({ stateDir })
+
+    stdio.send(initialize)
+    expect((await stdio.read()).result).toMatchObject({
+      protocolVersion: '2025-06-18',
+      serverInfo: { name: 'ambient-live' },
+      instructions: 'Ask before you delete.',
+    })
+    expect(await page.next('agents')).toEqual({ agents: [{ name: 'Claude Code', version: '2.1' }] })
+
+    // A notification is passed on and nothing comes back for it.
+    stdio.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    stdio.send(list)
+    expect(await stdio.read()).toEqual({ jsonrpc: '2.0', id: 2, result: { tools: TOOLS } })
+
+    stdio.send(call)
+    const request = await page.answerNext(() => ({ ok: true, result: 'Tempo is 90.' }))
+    expect(request.params).toEqual({ name: 'set_tempo', arguments: { bpm: 90 }, agent: 'Claude Code' })
+    expect(await stdio.read()).toEqual({
+      jsonrpc: '2.0',
+      id: 3,
+      result: { content: [{ type: 'text', text: 'Tempo is 90.' }], isError: false },
+    })
+
+    // It shows the token every time, and the session and its name once it has them.
+    expect(stdio.requests.map((request) => request.url)).toEqual(Array(4).fill(bridge.mcpUrl))
+    expect(stdio.requests[0].headers).toMatchObject({
+      Authorization: `Bearer ${bridge.token}`,
+      'X-Ambient-Live-Agent': 'Claude Code',
+    })
+    expect(stdio.requests[0].headers['Mcp-Session-Id']).toBeUndefined()
+    expect(stdio.requests[3].headers['Mcp-Session-Id']).toMatch(/^[0-9a-f-]{36}$/)
+
+    // When the agent goes, the bridge and the page hear of it.
+    await stdio.end()
+    expect(stdio.requests.at(-1).method).toBe('DELETE')
+    expect(await page.next('agents')).toEqual({ agents: [] })
+    expect(stdio.unread()).toBe('')
+  })
+
+  it('answers in the order asked, and reads on while a call waits', async () => {
+    const stateDir = test.tempDir()
+    const bridge = await test.bridge({ stateDir })
+    const page = await test.page(bridge)
+    await page.sayHello(TOOLS)
+    const stdio = agent({ stateDir })
+
+    stdio.send(call)
+    stdio.send(list)
+    stdio.send('this is not json')
+    const request = await page.next('request')
+    // Both later lines were read while the call waits; neither is answered ahead of it.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(stdio.unread()).toBe('')
+    await page.reply(request.id, { ok: false, error: 'The tempo goes from 20 to 300.' })
+    expect((await stdio.read()).result).toEqual({
+      content: [{ type: 'text', text: 'The tempo goes from 20 to 300.' }],
+      isError: true,
+    })
+    expect((await stdio.read()).id).toBe(2)
+    expect((await stdio.read()).error.code).toBe(-32700)
+    await stdio.end()
+  })
+
+  it('finds a bridge that came back on another port', async () => {
+    const stateDir = test.tempDir()
+    const first = await test.bridge({ stateDir })
+    const stdio = agent({ stateDir })
+    stdio.send(initialize)
+    await stdio.read()
+    await first.close()
+    const second = await test.bridge({ stateDir })
+    const page = await test.page(second)
+    await page.sayHello(TOOLS)
+    stdio.send(call)
+    const request = await page.answerNext(() => ({ ok: true, result: 'Still here.' }))
+    // The new bridge never saw this agent's initialize; the header says who it is.
+    expect(request.params.agent).toBe('Claude Code')
+    expect((await stdio.read()).result.content[0].text).toBe('Still here.')
+    expect(stdio.requests.at(-1).url).toBe(second.mcpUrl)
+    await stdio.end()
+  })
+
+  it('says so when the bridge will not have its token', async () => {
+    const stateDir = test.tempDir()
+    await test.bridge({ stateDir })
+    writeState(stateDir, { token: 'replaced' })
+    const stdio = agent({ stateDir })
+    stdio.send(list)
+    expect(await stdio.read()).toEqual({
+      jsonrpc: '2.0',
+      id: 2,
+      error: { code: -32603, message: 'The Ambient Live bridge answered 401.' },
+    })
+    await stdio.end()
+  })
+})
+
+describe('with no bridge', () => {
+  it('answers by itself where none has ever run', async () => {
+    const stdio = agent({ stateDir: test.tempDir() })
+    stdio.send(initialize)
+    expect(await stdio.read()).toEqual({
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        protocolVersion: '2025-06-18',
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'ambient-live', title: 'Ambient Live', version: '1' },
+      },
+    })
+    stdio.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    stdio.send(list)
+    expect(await stdio.read()).toEqual({ jsonrpc: '2.0', id: 2, result: { tools: [] } })
+    stdio.send(call)
+    expect((await stdio.read()).result).toEqual({ content: [{ type: 'text', text: NOT_OPEN }], isError: true })
+    await stdio.end()
+    expect(stdio.requests).toEqual([])
+    expect(stdio.unread()).toBe('')
+  })
+
+  it('lists the tools the page last had when the bridge has stopped', async () => {
+    const stateDir = test.tempDir()
+    const bridge = await test.bridge({ stateDir })
+    const page = await test.page(bridge)
+    await page.sayHello(TOOLS, 'Ask before you delete.')
+    await page.close()
+    await bridge.close()
+
+    const stdio = agent({ stateDir })
+    stdio.send(initialize)
+    expect((await stdio.read()).result.instructions).toBe('Ask before you delete.')
+    stdio.send(list)
+    expect((await stdio.read()).result.tools).toEqual(TOOLS)
+    stdio.send(call)
+    expect((await stdio.read()).result).toEqual({ content: [{ type: 'text', text: NOT_OPEN }], isError: true })
+    // It tried the port in the state file each time and found nobody, which it says once.
+    expect(stdio.requests).toHaveLength(3)
+    expect(stdio.logs).toHaveLength(1)
+    await stdio.end()
+  })
+
+  it('answers a batch as one line', async () => {
+    const stateDir = test.tempDir()
+    ensureToken(stateDir)
+    const stdio = agent({ stateDir })
+    stdio.send([{ jsonrpc: '2.0', id: 'a', method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/initialized' }, list])
+    expect((await stdio.read()).map((answer) => answer.id)).toEqual(['a', 2])
+    await stdio.end()
+  })
+})

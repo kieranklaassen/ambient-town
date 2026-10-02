@@ -17,6 +17,7 @@ import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { NoteRouter } from '@/audio/play-tools'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
+import { Proposals } from '@/pages/live/proposals'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
@@ -70,6 +71,7 @@ export interface TestHost extends AgentHost {
 export function createTestHost(options: TestHostOptions = {}): TestHost {
   const arrangement = new Arrangement()
   const made = new MadeLibrary(options.storage ?? null)
+  const proposals = new Proposals()
   const log: string[] = []
   let engine = options.engine ?? null
   const library = options.library ?? []
@@ -182,6 +184,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     sampleInfo: new Map(),
     brushColours: new Map(),
     patchError: null,
+    // A browser tab with the bridge not looked for, as a first visit is.
+    outsideAgent: { on: false, status: 'off', agents: [], commands: null, desktop: false },
   }
 
   const noteRouter = new NoteRouter({
@@ -198,6 +202,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     server: options.server ?? library.length > 0,
     arrangement,
     made,
+    proposals,
     surface: createLiveControlSurface(() => engine),
     noteRouter,
     plugins: null,
@@ -236,6 +241,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setShortcutsOpen: (open) => {
       page.shortcutsOpen = open
+    },
+    // No bridge runs under a test: switched on, the page looks and finds none.
+    setOutsideAgent: (on) => {
+      page.outsideAgent = { ...page.outsideAgent, on, status: on ? 'looking' : 'off' }
     },
     showBrowser: (view) => {
       page.browser = { ...page.browser, ...view }
@@ -308,6 +317,17 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     ensureSound: (sampleId, name, url) =>
       arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),
+    // As on the page: kept together, they are one commit and so one undo step.
+    keepProposals: (ids, by) => {
+      const kept = proposals.answer(ids, 'kept', by)
+      if (kept.length === 0) return
+      for (const { stroke } of kept) host.ensureSound(stroke.sampleId, stroke.name, stroke.url)
+      arrangement.commit(
+        [...arrangement.strokes, ...kept.map((proposal) => proposal.stroke)],
+        kept.length === 1 ? 'Keep proposed stroke' : 'Keep proposed strokes',
+      )
+    },
+    dropProposals: (ids, by) => void proposals.answer(ids, 'dropped', by),
     showChannel: (channel) => {
       page.deviceChannel = channel
       showView('chain')
