@@ -6,15 +6,17 @@ A session can be kept as a file on disk: **Save** writes one, **Open** reads one
 
 **In the desktop app** a session is on its file, as a set is in Ableton Live.
 
+The top bar has one **File** cell with **New session**, **Open…**, the last five files, **Save** and **Save As…**, each with its key beside it, and next to it the session's name.
+
 - **Save** (**Mod+S**) asks where the first time, in the system's own dialog, and from then on writes over that file at one press.
 - **Save As** (**Mod+Shift+S**, or a press on the session's name in the top bar) asks where again. The session is on the new file from then on, and the first file stays as it was last saved.
 - **Open** (**Mod+O**) shows the system's dialog and puts the file picked on the field. It asks first when the field has changes that are saved nowhere.
 - **File** in the menu bar has the same four with **New Session**, and **Open Recent** with the last twelve files. On a Mac the Dock's menu lists them too.
 - A double click on a `.ambient` file, or a drop on the app's icon, opens it in the app.
 
-The session's name is the file's name. It stands beside the cells in the top bar with a dot once the field has changed since the file was written. The app still keeps what is on the field by itself between launches, so closing it loses nothing; the file has the changes when Save is pressed. The app remembers which file the session is on, so Save after a restart goes over the same file without asking.
+The session's name is the file's name. It stands beside the File cell in the top bar with a dot once the field has changed since the file was written. The app still keeps what is on the field by itself between launches, so closing it loses nothing; the file has the changes when Save is pressed. The app remembers which file the session is on, so Save after a restart goes over the same file without asking.
 
-**In a browser** (the static site and the Rails app) a page cannot write to a place on disk again by itself, so a file is a copy to keep: Save hands one over (through the browser's Save dialog in Chrome and Edge, as a download elsewhere), and the session stays where it was. Open reads a file back. On the Rails app, signed in, Save and Open are the account's as before, and each of their panels has a row for a file.
+**In a browser** (the static site and the Rails app) a page cannot write to a place on disk again by itself, so a file is a copy to keep: Save hands one over (through the browser's Save dialog in Chrome and Edge, as a download elsewhere), and the session stays where it was. Open reads a file back. Both are under **File** in the top bar, with New session; there is no Save As, since every save there is a copy. Where a page may only hand over a zip (the try-it page does this), the file arrives as a zip with the `.ambient` file inside, and Open takes that zip as it is. On the Rails app, signed in, Save and Open are the account's as before, and each of their panels has a row for a file.
 
 A file saved in one opens in the other.
 

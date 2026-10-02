@@ -142,6 +142,13 @@ interface PickerWindow {
 const PICKER_TYPES = [
   { description: SESSION_FILE_KIND, accept: { [SESSION_FILE_TYPE]: [`.${SESSION_FILE_EXTENSION}`] } },
 ]
+/** To open: a session file, or the zip a page shown inside another page had to hand it over in. */
+const OPEN_TYPES = [
+  {
+    description: SESSION_FILE_KIND,
+    accept: { [SESSION_FILE_TYPE]: [`.${SESSION_FILE_EXTENSION}`], 'application/zip': ['.zip'] },
+  },
+]
 
 /** The browser's own Save and Open dialogs: Chromium has them, at the top of a tab a person is driving. */
 function pickers(): PickerWindow | null {
@@ -169,7 +176,7 @@ function pickWithInput(): Promise<File | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = `.${SESSION_FILE_EXTENSION},${SESSION_FILE_TYPE},application/zip`
+    input.accept = `.${SESSION_FILE_EXTENSION},.zip,${SESSION_FILE_TYPE},application/zip`
     input.hidden = true
     input.dataset.testid = 'session-file-input'
     const done = (file: File | null) => {
@@ -216,7 +223,7 @@ export function browserSessionFiles(): SessionFiles | null {
       const picker = pickers()
       if (picker?.showOpenFilePicker) {
         try {
-          const [handle] = await picker.showOpenFilePicker({ multiple: false, types: PICKER_TYPES })
+          const [handle] = await picker.showOpenFilePicker({ multiple: false, types: OPEN_TYPES })
           return handle ? await readPicked(await handle.getFile()) : null
         } catch (error) {
           if (isAbort(error)) return null

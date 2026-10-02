@@ -31,6 +31,8 @@ interface HeaderPanelProps {
   cellProps?: Record<string, string | undefined>
   /** What the info view says of the cell: `infoProps(…)`. */
   info?: InfoProps
+  /** Names what the panel is showing, for a panel that shows one thing after another: the focus goes into each as it comes. */
+  showing?: string
   children: ReactNode
 }
 
@@ -71,6 +73,7 @@ export default function HeaderPanel({
   testId,
   cellProps,
   info,
+  showing,
   children,
 }: HeaderPanelProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -120,7 +123,7 @@ export default function HeaderPanel({
       const active = document.activeElement
       if (!active || active === document.body || panel?.contains(active)) button?.focus()
     }
-  }, [shown])
+  }, [shown, showing])
 
   useEffect(() => {
     if (!open) return

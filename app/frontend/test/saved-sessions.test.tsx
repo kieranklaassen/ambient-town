@@ -34,6 +34,7 @@ import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
+import { zipFiles } from '@/pages/live/zip'
 
 import { undescribedControls } from './info-coverage'
 import { memoryTakeShelf, tone } from './take-shelf'
@@ -210,6 +211,22 @@ function fakeDisk({ keepsPaths = true }: { keepsPaths?: boolean } = {}) {
   }
 }
 
+/**
+ * New, Open or Save. Where there is an account each is a cell of the top bar;
+ * where there is none they are lines of the File cell, which is opened first.
+ */
+function line(testId: 'session-new' | 'session-open' | 'session-save' | 'session-save-as' | 'session-recent'): HTMLElement {
+  if (!screen.queryByTestId(testId)) fireEvent.click(screen.getByTestId('session-menu'))
+  return screen.getByTestId(testId)
+}
+
+const LINES = ['session-new', 'session-open', 'session-save', 'session-save-as', 'session-recent'] as const
+
+/** An element by its test id, with the File cell opened for one of its lines. */
+function shown(testId: string): HTMLElement {
+  return (LINES as readonly string[]).includes(testId) ? line(testId as (typeof LINES)[number]) : screen.getByTestId(testId)
+}
+
 interface Setup {
   server?: SessionServer | null
   /** Where session files go; none unless the test has a disk. */
@@ -379,9 +396,9 @@ describe('saved sessions, without a server', () => {
   it('offers New and nothing to sign in to', () => {
     const page = setup()
     expect(page.sessions.available).toBe(false)
-    expect(screen.getByTestId('session-new')).toBeTruthy()
-    expect(screen.queryByTestId('session-open')).toBeNull()
-    expect(screen.queryByTestId('session-save')).toBeNull()
+    expect(line('session-new')).toBeTruthy()
+    // With nowhere to save to, New is the File cell's one line.
+    expect(screen.getByTestId('session-menu-lines').querySelectorAll('button')).toHaveLength(1)
     expect(screen.queryByTestId('sign-in')).toBeNull()
     expect(screen.getByTestId('save-state').textContent).toBe('Saved')
   })
@@ -415,7 +432,7 @@ describe('New', () => {
     const page = setup()
     page.arrangement.commit([stroke('a')], 'Paint')
 
-    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(line('session-new'))
     const confirm = screen.getByTestId('new-session-confirm')
     expect(confirm.textContent).toContain('Start a new session?')
     expect(confirm.textContent).toContain('This cannot be undone.')
@@ -427,7 +444,7 @@ describe('New', () => {
     expect(page.arrangement.strokes).toHaveLength(1)
     expect(page.swap).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(line('session-new'))
     fireEvent.click(screen.getByTestId('new-session-confirm-button'))
     expect(page.swap).toHaveBeenCalledExactlyOnceWith(null)
     expect(page.arrangement.strokes).toEqual([])
@@ -439,15 +456,16 @@ describe('New', () => {
   it('closes on Escape or a press elsewhere, with the field as it was', () => {
     const page = setup()
     page.arrangement.commit([stroke('a')], 'Paint')
-    const cell = screen.getByTestId('session-new')
+    // With no account New is a line of the File cell, and the confirm hangs under that cell.
+    const cell = screen.getByTestId('session-menu')
 
-    fireEvent.click(cell)
+    fireEvent.click(line('session-new'))
     fireEvent.keyDown(screen.getByTestId('new-session-confirm-button'), { key: 'Escape' })
     expect(screen.queryByTestId('new-session-confirm')).toBeNull()
     expect(document.activeElement).toBe(cell)
     expect(cell.getAttribute('aria-expanded')).toBe('false')
 
-    fireEvent.click(cell)
+    fireEvent.click(line('session-new'))
     expect(cell.getAttribute('aria-expanded')).toBe('true')
     fireEvent.pointerDown(screen.getByTestId('elsewhere'))
     expect(screen.queryByTestId('new-session-confirm')).toBeNull()
@@ -458,7 +476,7 @@ describe('New', () => {
     const page = setup({ refusal: { message: 'A take is being recorded. Stop recording first.' } })
     page.arrangement.commit([stroke('a')], 'Paint')
 
-    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(line('session-new'))
     fireEvent.click(screen.getByTestId('new-session-confirm-button'))
     expect(screen.getByTestId('new-session-error').textContent).toBe(
       'A take is being recorded. Stop recording first.',
@@ -472,14 +490,14 @@ describe('New', () => {
     page.arrangement.commit([stroke('a')], 'Paint')
     await act(async () => void (await page.sessions.save('Rain study')))
 
-    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(line('session-new'))
     expect(screen.getByTestId('new-session-confirm').textContent).toContain(
       '“Rain study” stays saved in your account.',
     )
     fireEvent.click(screen.getByText('Cancel'))
 
     act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
-    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(line('session-new'))
     expect(screen.getByTestId('new-session-confirm').textContent).toContain(
       '“Rain study” stays as it was last saved; the changes since are lost.',
     )
@@ -501,7 +519,7 @@ describe('signing in', () => {
     expect(screen.getByTestId('sign-in')).toBeTruthy()
     expect(screen.getByTestId('save-state').textContent).toBe('Saved')
 
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     expect(screen.getByTestId('session-open-panel').textContent).toContain(
       'Sign in to save sessions and open them again.',
     )
@@ -509,7 +527,7 @@ describe('signing in', () => {
     expect(screen.queryByTestId('saved-sessions')).toBeNull()
 
     // Save with nobody signed in asks the same.
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     expect(screen.queryByTestId('session-open-panel')).toBeNull()
     expect(screen.getByTestId('session-save-panel').textContent).toContain('Sign in to save sessions')
   })
@@ -537,7 +555,7 @@ describe('signing in', () => {
   it('goes on to the saved sessions when signing in from Open', async () => {
     const { server } = fakeServer({ signedIn: false })
     const page = setup({ server })
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     type('sign-in-email', OWNER.email)
     type('sign-in-password', PASSWORD)
     fireEvent.submit(screen.getByTestId('sign-in-form'))
@@ -628,7 +646,7 @@ describe('Save', () => {
     expect(screen.getByTestId('save-state').textContent).toBe('Untitled')
     expect(page.sessions.unsaved).toBe(true)
 
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     expect(page.saveNow).toHaveBeenCalledTimes(1)
     const name = screen.getByTestId<HTMLInputElement>('save-session-name')
     expect(document.activeElement).toBe(name)
@@ -678,7 +696,7 @@ describe('Save', () => {
     await act(async () => void (await page.sessions.save('Rain study')))
     act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
 
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     expect(screen.queryByTestId('save-session-form')).toBeNull()
     // The request going out is not the save having landed: the mark going is.
     await waitFor(() =>
@@ -731,7 +749,7 @@ describe('Save', () => {
     act(() => page.sessions.startNew())
     act(() => page.arrangement.commit([stroke('a')], 'Paint'))
 
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     type('save-session-name', 'Rain study')
     fireEvent.submit(screen.getByTestId('save-session-form'))
     await waitFor(() =>
@@ -751,7 +769,7 @@ describe('Save', () => {
     act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
 
     state.down = true
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     await waitFor(() =>
       expect(screen.getByTestId('session-error').textContent).toBe('The server could not be reached.'),
     )
@@ -833,7 +851,7 @@ describe('Open', () => {
 
   it('lists what the account holds, latest first, and opens one at a press when nothing would be lost', async () => {
     const { page, calls } = await withTwoSaved()
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await settle()
     // Read when the page opened and again when the panel did.
     expect(calls.filter((call) => call === 'list')).toHaveLength(2)
@@ -854,7 +872,7 @@ describe('Open', () => {
     const { page } = await withTwoSaved()
     act(() => page.arrangement.commit([stroke('mine')], 'Paint'))
 
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await settle()
     fireEvent.click(screen.getAllByTestId('saved-session-open')[0])
     const ask = screen.getByTestId('saved-session-ask')
@@ -904,7 +922,7 @@ describe('Open', () => {
 
   it('shows why a session would not open, in the panel', async () => {
     const { kept } = await withTwoSaved()
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await settle()
     kept.delete(2)
     fireEvent.click(screen.getAllByTestId('saved-session-open')[0])
@@ -941,7 +959,7 @@ describe('Open', () => {
     const { page, kept } = await withTwoSaved()
     await act(async () => void (await page.sessions.open(2)))
 
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await settle()
     fireEvent.click(screen.getAllByTestId('saved-session-delete')[0])
     expect(screen.getByTestId('saved-session-ask').textContent).toContain('Delete “Two”?')
@@ -975,7 +993,7 @@ describe('Open', () => {
 
 describe('the info view', () => {
   /** What the info view would say with the pointer on the element with this test id. */
-  const said = (testId: string) => screen.getByTestId(testId).getAttribute('data-lm-info') ?? ''
+  const said = (testId: string) => shown(testId).getAttribute('data-lm-info') ?? ''
   // The page's other button is this file's own, there to be pressed outside a panel.
   const missing = () =>
     undescribedControls(document.body).filter((name) => name !== '[data-testid="elsewhere"]')
@@ -985,7 +1003,7 @@ describe('the info view', () => {
     expect(missing()).toEqual([])
     expect(said('session-new')).toMatch(/^Starts a new session/)
     expect(said('save-state')).toMatch(/^The session is kept in this browser/)
-    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(line('session-new'))
     expect(missing()).toEqual([])
     expect(said('new-session-confirm-button')).toMatch(/This cannot be undone\.$/)
     cleanup()
@@ -1017,7 +1035,7 @@ describe('the info view', () => {
     expect(said('save-state')).toMatch(/is not in your account yet/)
 
     // Never saved: Save asks for a name.
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     expect(missing()).toEqual([])
     expect(said('save-session-submit')).toMatch(/^Type a name first/)
     type('save-session-name', 'Rain study')
@@ -1040,7 +1058,7 @@ describe('the info view', () => {
     fireEvent.click(screen.getByText('Cancel'))
 
     // Open: the rows, and what each asks before something is lost.
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await settle()
     expect(missing()).toEqual([])
     expect(said('saved-session-open')).toMatch(/^The session on the field/)
@@ -1123,7 +1141,7 @@ describe('recorded takes', () => {
     page.arrangement.commit([stroke('take', TAKE, takeUrl(TAKE))], 'Paint')
     await settle()
 
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     type('save-session-name', 'With a take')
     fireEvent.submit(screen.getByTestId('save-session-form'))
     await waitFor(() =>
@@ -1170,13 +1188,81 @@ describe('a session in a file, in the desktop app', () => {
   const PLACE = '/music/Rain study.ambient'
   const OTHER = '/music/Rain, longer.ambient'
 
-  it('offers Open and Save with no account, and calls a session that is in no file Untitled', () => {
+  it('has New, Open, Save and Save As under one File cell, each with its key, and calls a session in no file Untitled', () => {
     const disk = fakeDisk()
     setup({ files: disk.files })
-    expect(screen.getByTestId('session-open')).toBeTruthy()
-    expect(screen.getByTestId('session-save')).toBeTruthy()
+    // The top bar is full: one cell, and nothing of its lines in the bar.
+    for (const testId of LINES) expect(screen.queryByTestId(testId)).toBeNull()
     expect(screen.queryByTestId('sign-in')).toBeNull()
     expect(screen.getByTestId('save-state').textContent).toBe('Untitled')
+
+    const cell = screen.getByTestId('session-menu')
+    expect(cell.textContent).toBe('File')
+    fireEvent.click(cell)
+    const lines = [...screen.getByTestId('session-menu-lines').querySelectorAll('button')]
+    expect(lines.map((each) => each.textContent)).toEqual([
+      'New sessionCtrl+N',
+      'Open…Ctrl+O',
+      'SaveCtrl+S',
+      'Save As…Ctrl+Shift+S',
+    ])
+    // A second press shuts it, as Escape does.
+    fireEvent.click(cell)
+    expect(screen.queryByTestId('session-menu-lines')).toBeNull()
+  })
+
+  it('takes no more of the top bar than the two cells that stood there before files', async () => {
+    const disk = fakeDisk()
+    const page = setup({ files: disk.files })
+    const widths = () =>
+      [screen.getByTestId('session-menu'), screen.getByTestId('save-state')].map((cell) =>
+        cell.className.split(' ').filter((name) => /^(w-|min-w-|max-w-)/.test(name)),
+      )
+    expect(widths()).toEqual([['w-10'], ['w-[60px]']])
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick('/music/A name that is far too long for sixty pixels.ambient')
+    await act(async () => void (await page.sessions.saveFile()))
+    // The name is cut to the cell, never the cell grown to the name.
+    expect(widths()).toEqual([['w-10'], ['w-[60px]']])
+    const state = screen.getByTestId('save-state')
+    expect(state.getAttribute('data-session-name')).toBe('A name that is far too long for sixty pixels')
+    expect(state.getAttribute('title')).toMatch(/^A name that is far too long for sixty pixels\. /)
+  })
+
+  it('lists the files opened lately under File, and opens one at a press', async () => {
+    const disk = fakeDisk()
+    const page = setup({ files: disk.files })
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile()))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    disk.pick(OTHER)
+    await act(async () => void (await page.sessions.saveFile({ as: true })))
+
+    fireEvent.click(screen.getByTestId('session-menu'))
+    const recent = screen.getAllByTestId('session-recent')
+    expect(recent.map((each) => each.textContent)).toEqual(['Rain, longer', 'Rain study'])
+    expect(recent[1].getAttribute('data-lm-info')).toMatch(/^Opens “Rain study” again/)
+    expect(undescribedControls(document.body).filter((name) => name !== '[data-testid="elsewhere"]')).toEqual([])
+
+    fireEvent.click(recent[1])
+    await waitFor(() => expect(page.sessions.current?.file).toBe(PLACE))
+    expect(page.arrangement.strokes).toHaveLength(1)
+    // The menu shut, and no dialog was shown for a file already picked.
+    expect(screen.queryByTestId('session-menu-lines')).toBeNull()
+    expect(disk.state.dialogs).toEqual(['save Untitled', 'save Rain study'])
+  })
+
+  it('saves as another file from the Save As line', async () => {
+    const disk = fakeDisk()
+    const page = setup({ files: disk.files })
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile()))
+    disk.pick(OTHER)
+    fireEvent.click(line('session-save-as'))
+    await waitFor(() => expect(page.sessions.current?.file).toBe(OTHER))
+    expect(screen.queryByTestId('session-menu-lines')).toBeNull()
   })
 
   it('asks where the first time, and saves over that file with one press from then on', async () => {
@@ -1186,7 +1272,7 @@ describe('a session in a file, in the desktop app', () => {
     expect(page.sessions.unsaved).toBe(true)
 
     disk.pick(PLACE)
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     await waitFor(() => expect(page.sessions.current?.file).toBe(PLACE))
     expect(disk.state.dialogs).toEqual(['save Untitled'])
     expect(page.beforeSave).toHaveBeenCalledTimes(1)
@@ -1203,7 +1289,7 @@ describe('a session in a file, in the desktop app', () => {
     // A change marks it, and one press writes it over the same file, with no dialog.
     act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
     expect(screen.getByLabelText('edited')).toBeTruthy()
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     await waitFor(() => expect(page.sessions.current?.edited).toBe(false))
     expect(disk.state.dialogs).toEqual(['save Untitled'])
     const second = await readSessionFile(disk.kept.get(PLACE)!)
@@ -1249,7 +1335,7 @@ describe('a session in a file, in the desktop app', () => {
     const page = setup({ files: disk.files })
     act(() => page.arrangement.commit([stroke('a')], 'Paint'))
     disk.state.fails = '“Rain study.ambient” could not be written: the disk is full.'
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     await waitFor(() => expect(screen.getByTestId('session-error').textContent).toMatch(/the disk is full/))
     expect(page.sessions.current).toBeNull()
     expect(page.sessions.busy).toBeNull()
@@ -1267,7 +1353,7 @@ describe('a session in a file, in the desktop app', () => {
     // The app, opened again on an empty field.
     const page = setup({ files: disk.files })
     disk.pick(PLACE)
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await waitFor(() => expect(page.arrangement.strokes).toHaveLength(2))
     expect(screen.queryByTestId('open-file-ask')).toBeNull()
     expect(page.swap).toHaveBeenCalledTimes(1)
@@ -1287,7 +1373,7 @@ describe('a session in a file, in the desktop app', () => {
 
     const page = setup({ files: disk.files })
     act(() => page.arrangement.commit([stroke('mine')], 'Paint'))
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     expect(screen.getByTestId('open-file-ask').textContent).toMatch(/Open a session file\?/)
     expect(disk.state.dialogs).toEqual(['save Untitled'])
 
@@ -1297,7 +1383,7 @@ describe('a session in a file, in the desktop app', () => {
     expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['mine'])
 
     disk.pick(PLACE)
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     fireEvent.click(screen.getByTestId('open-file-confirm'))
     await waitFor(() => expect(page.arrangement.strokes).toHaveLength(2))
     expect(screen.queryByTestId('open-file-ask')).toBeNull()
@@ -1332,7 +1418,7 @@ describe('a session in a file, in the desktop app', () => {
     disk.kept.set('/music/notes.ambient', new TextEncoder().encode('just some notes, not a session at all'))
 
     disk.pick('/music/notes.ambient')
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await waitFor(() =>
       expect(screen.getByTestId('session-error').textContent).toMatch(/^This file is not an Ambient Town session/),
     )
@@ -1355,7 +1441,7 @@ describe('a session in a file, in the desktop app', () => {
 
     const second = setup({ files: disk.files, storage, arrangement: first.arrangement })
     expect(second.sessions.current).toEqual({ id: null, file: PLACE, name: 'Rain study', edited: true })
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     await waitFor(() => expect(second.sessions.current?.edited).toBe(false))
     // Straight over its file: nothing was asked.
     expect(disk.state.dialogs).toEqual(['save Untitled'])
@@ -1367,7 +1453,7 @@ describe('a session in a file, in the desktop app', () => {
     act(() => page.arrangement.commit([stroke('a')], 'Paint'))
     disk.pick(PLACE)
     await act(async () => void (await page.sessions.saveFile()))
-    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(line('session-new'))
     expect(screen.getByTestId('new-session-confirm').textContent).toMatch(/“Rain study” stays saved in its file\./)
     fireEvent.click(screen.getByTestId('new-session-confirm-button'))
     expect(page.sessions.current).toBeNull()
@@ -1428,14 +1514,14 @@ describe('a session in a file, in a browser', () => {
     expect(screen.getByTestId('save-state').textContent).toBe('Saved')
     act(() => page.arrangement.commit([stroke('a')], 'Paint'))
     disk.pick(COPY)
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     await waitFor(() => expect(disk.kept.has(COPY)).toBe(true))
     await settle()
     // No file of its own: the browser cannot find one again, so every save asks.
     expect(page.sessions.current).toBeNull()
     expect(page.sessions.unsaved).toBe(true)
     disk.pick(COPY)
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     await waitFor(() => expect(disk.state.dialogs).toEqual(['save Untitled', 'save Untitled']))
     await settle()
   })
@@ -1451,12 +1537,38 @@ describe('a session in a file, in a browser', () => {
 
     const page = setup({ files: disk.files })
     disk.pick(COPY)
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await waitFor(() => expect(page.arrangement.strokes).toHaveLength(2))
     expect(page.sessions.current).toBeNull()
     expect(page.sessions.unsaved).toBe(false)
     act(() => page.arrangement.commit([stroke('a')], 'Paint'))
     expect(page.sessions.unsaved).toBe(true)
+  })
+
+  it('has New, Open and Save under File, and no Save As: every save there asks', () => {
+    const disk = fakeDisk({ keepsPaths: false })
+    setup({ files: disk.files })
+    fireEvent.click(screen.getByTestId('session-menu'))
+    const lines = [...screen.getByTestId('session-menu-lines').querySelectorAll('button')]
+    expect(lines.map((each) => each.textContent)).toEqual(['New sessionCtrl+N', 'Open…Ctrl+O', 'SaveCtrl+S'])
+  })
+
+  it('opens a file that came wrapped in a zip, as the page inside another page hands it over', async () => {
+    const disk = fakeDisk({ keepsPaths: false })
+    const writer = setup({ files: disk.files })
+    act(() => writer.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    disk.pick(COPY)
+    await act(async () => void (await writer.sessions.saveFile()))
+    const wrapped = await zipFiles([{ name: COPY, bytes: disk.kept.get(COPY)! }]).arrayBuffer()
+    disk.kept.set('Untitled.zip', new Uint8Array(wrapped))
+    writer.unmount()
+    cleanup()
+
+    const page = setup({ files: disk.files })
+    disk.pick('Untitled.zip')
+    fireEvent.click(line('session-open'))
+    await waitFor(() => expect(page.arrangement.strokes).toHaveLength(2))
+    expect(screen.queryByTestId('session-error')).toBeNull()
   })
 
   it('saves to the account as before, and to a file from the same panel', async () => {
@@ -1465,7 +1577,7 @@ describe('a session in a file, in a browser', () => {
     const page = setup({ server, account: OWNER, files: disk.files })
     act(() => page.arrangement.commit([stroke('a')], 'Paint'))
     // Never saved: Save asks for a name, with the file a row below it.
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     expect(screen.getByTestId('save-session-form')).toBeTruthy()
     disk.pick('Rain.ambient')
     fireEvent.click(screen.getByTestId('save-session-file'))
@@ -1479,7 +1591,7 @@ describe('a session in a file, in a browser', () => {
     expect(page.sessions.current).toEqual({ id: 1, file: null, name: 'Rain study', edited: false })
 
     // Open lists the account's sessions, with a file a row below them.
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await settle()
     expect(screen.getByTestId('saved-session')).toBeTruthy()
     disk.pick('Rain.ambient')
@@ -1492,7 +1604,7 @@ describe('a session in a file, in a browser', () => {
 })
 
 describe('the info view, with files', () => {
-  const said = (testId: string) => screen.getByTestId(testId).getAttribute('data-lm-info') ?? ''
+  const said = (testId: string) => shown(testId).getAttribute('data-lm-info') ?? ''
   const missing = () =>
     undescribedControls(document.body).filter((name) => name !== '[data-testid="elsewhere"]')
 
@@ -1514,7 +1626,7 @@ describe('the info view, with files', () => {
     act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
     expect(said('save-state')).toMatch(/^“Rain study” has changed since it was saved to its file/)
 
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     expect(missing()).toEqual([])
     expect(said('open-file-confirm')).toMatch(/^Shows the files to pick from/)
   })
@@ -1528,11 +1640,11 @@ describe('the info view, with files', () => {
 
     const { server } = fakeServer()
     setup({ server, account: OWNER, files: disk.files })
-    fireEvent.click(screen.getByTestId('session-save'))
+    fireEvent.click(line('session-save'))
     expect(missing()).toEqual([])
     expect(said('save-session-file')).toMatch(/It is a copy: the session stays where it is\.$/)
     fireEvent.click(screen.getByText('Cancel'))
-    fireEvent.click(screen.getByTestId('session-open'))
+    fireEvent.click(line('session-open'))
     await settle()
     expect(missing()).toEqual([])
     expect(said('open-session-file')).toMatch(/^Opens a session from a \.ambient file/)
