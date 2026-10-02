@@ -4,7 +4,7 @@ import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
-import { setSampleDragData } from './sample-drag'
+import { hideDragImage, setSampleDragData } from './sample-drag'
 import { usePickPrefs } from './use-pick-prefs'
 import { warmTarget } from './warm-intent'
 import type { SoundKind } from '@kieranklaassen/live-mix'
@@ -163,6 +163,14 @@ interface SampleBrowserProps extends PreviewModeProps {
   /** The sample the paint tool lays down; clicking a row picks it and, with Preview on, plays it. */
   brushSampleId: number | null
   onPickBrush: (sample: SampleItem) => void
+  /** A row was pressed and may be dragged next: its sound is read now, if it has not been. */
+  onGrab?: (sample: SampleItem) => void
+  /**
+   * A row is being dragged to the field, with its length where that is known
+   * before it is read; null when the drag ends, dropped or not. With this the
+   * page draws the stroke, so the browser's own picture of the row is hidden.
+   */
+  onDragChange?: (dragged: { sample: SampleItem; durationSec: number | null } | null) => void
   /** Brush colour per sample id, for the samples that have one. */
   brushColours: ReadonlyMap<number, number>
   /** The samples with a stroke in the open arrangement: the "In this piece" chip. Left out, there is no such chip. */
@@ -209,7 +217,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onGrab, onDragChange, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
@@ -296,6 +304,9 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   }
   function onDragStart(event: DragEvent<HTMLLIElement>, sample: SampleItem) {
     setSampleDragData(event.dataTransfer, { sampleId: sample.id, name: sample.name, url: sample.url })
+    if (!onDragChange) return
+    hideDragImage(event.dataTransfer)
+    onDragChange({ sample, durationSec: describe(sample).durationSec ?? null })
   }
   async function openLocalFolder() {
     setLocalError(null)
@@ -362,7 +373,10 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       <li
         key={`${tab}-${sample.id}`}
         draggable
+        // A press on the row itself, not on one of its buttons, may become a drag.
+        onPointerDown={(event) => { if (event.button === 0 && !(event.target as HTMLElement).closest('button')) onGrab?.(sample) }}
         onDragStart={(event) => onDragStart(event, sample)}
+        onDragEnd={() => onDragChange?.(null)}
         onClick={() => { prefs.noteRecent(sampleKey(sample.id, sample.name)); onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
         aria-current={isBrush ? 'true' : undefined}
         title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field'}
@@ -370,7 +384,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         data-testid="sample-row"
         data-row-key={sample.id}
         data-warm={warmTarget('sample', sample.id)}
-        {...infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there.`, marks && `On the row: ${marks}.`))}
+        {...infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it.`, marks && `On the row: ${marks}.`))}
       >
         <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : 'Plays this sound once without making it the brush. Anything else being auditioned stops.'} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">

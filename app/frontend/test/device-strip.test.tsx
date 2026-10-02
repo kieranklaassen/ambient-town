@@ -511,6 +511,22 @@ describe('Plug-ins in the desktop app', () => {
     expect(channelTabs()).toHaveLength(DEVICE_CHANNELS.length)
   })
 
+  it('goes from the Mix to the plug-ins by a row of its own, and back with Mix', () => {
+    const { rerender } = render(<Strip own />)
+    // A browser tab has no host, so the Mix has no such row.
+    expect(screen.queryByTestId('mix-open-plugins')).toBeNull()
+    rerender(<Strip own plugins={hostProps().plugins} />)
+    const door = screen.getByTestId('mix-open-plugins')
+    expect(door.textContent).toBe('Plug-ins2')
+    expect(infoOf(door)).toBe('Plug-ins')
+    fireEvent.click(door)
+    expect(shownChain()).toBe('plugins')
+    expect(screen.getByTestId('plugin-host-status')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    expect(screen.getByTestId('mixer')).toBeTruthy()
+    expect(screen.getByTestId('mix-open-plugins')).toBeTruthy()
+  })
+
   it('adds a Plug-ins tab after the channels, listing what the host found', () => {
     const { plugins } = hostProps()
     render(<Strip plugins={plugins} />)

@@ -170,7 +170,7 @@
 }
 
 .al-flow,
-.al-chain .lm-chain > * + *::before {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before {
   box-sizing: border-box;
   inline-size: 20px;
   border-inline-end: 1px solid var(--lm-grid-line-strong);
@@ -192,7 +192,7 @@
 
 .al-arrow,
 .al-flow::after,
-.al-chain .lm-chain > * + *::after {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
   inline-size: 19px;
   block-size: 19px;
   background: currentColor;
@@ -218,24 +218,24 @@
   mask-image: var(--al-arrow-notes);
 }
 
-.al-chain .lm-chain > * + * {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item {
   position: relative;
   margin-inline-start: 20px;
 }
 
-.al-chain .lm-chain > * + *::before,
-.al-chain .lm-chain > * + *::after {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before,
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
   content: '';
   position: absolute;
   inset-block-start: 0;
   inset-inline-start: -20px;
 }
 
-.al-chain .lm-chain > * + *::before {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before {
   inset-block-end: 0;
 }
 
-.al-chain .lm-chain > * + *::after {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
   background: var(--lm-accent);
 }
 
@@ -368,6 +368,59 @@
   that sit inside a device body.
 */
 @layer components {
+  /*
+    The top bar: rows of the module, 20px each. Its cells stand in one row
+    where the window is wide enough. Where it is not, the right half
+    (`al-topbar__end`) goes onto a second row as one, and in a window
+    narrower still the cells wrap one by one. The notes between the halves
+    keep at least six cells of their row. A hairline closes every row,
+    drawn over the cells so a lit cell does not cover it.
+  */
+  .al-topbar {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    align-content: flex-start;
+  }
+
+  .al-topbar > *,
+  .al-topbar__end > * {
+    box-sizing: border-box;
+    block-size: 20px;
+  }
+
+  .al-topbar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0 19px,
+      var(--color-al-rule) 19px 20px
+    );
+    pointer-events: none;
+  }
+
+  .al-topbar__notes {
+    display: flex;
+    flex: 1 1 120px;
+    align-items: center;
+    justify-content: flex-end;
+    min-inline-size: 0;
+  }
+
+  .al-topbar > .al-topbar__end {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: stretch;
+    justify-content: flex-end;
+    max-inline-size: 100%;
+    block-size: auto;
+    margin-inline-start: auto;
+  }
+
   .al-cell {
     display: inline-flex;
     flex: 0 0 auto;
@@ -527,6 +580,16 @@
     transform: scaleX(0);
     transform-origin: left;
     animation: al-progress linear 1;
+  }
+
+  @keyframes al-reading {
+    from {
+      background-position: 100% 0;
+    }
+
+    to {
+      background-position: 0 0;
+    }
   }
 
   @keyframes al-progress {
@@ -729,6 +792,39 @@
     outline: 1px solid var(--lm-danger);
     outline-offset: 1px;
     border-radius: 999px;
+  }
+
+  /* A sample on its way from the browser to the field: the stroke it will be,
+     in place on the grid or hanging from the pointer, lifted off the field by
+     an outline. It takes no pointer, so the drag goes on through it. */
+  .al-dragged-stroke {
+    pointer-events: none;
+    z-index: 4;
+    outline: 1px solid var(--lm-accent);
+    outline-offset: 1px;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.3);
+  }
+
+  .al-dragged-stroke--floating {
+    z-index: 60;
+    opacity: 0.92;
+    will-change: transform;
+  }
+
+  /* Its sound is still being read: a light passes along it until the waveform is there. */
+  .al-dragged-stroke[data-reading='true']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(100deg, transparent 35%, rgb(255 255 255 / 0.22) 50%, transparent 65%) 0 0 / 300% 100%;
+    animation: al-reading 1.1s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .al-dragged-stroke[data-reading='true']::after {
+      animation: none;
+    }
   }
 
   /* What was just played, still only in the keep buffer: a section's sound
@@ -1124,6 +1220,7 @@
     the chain belongs to, lit, as a list that opens another.
   */
   .al-back,
+  .al-door,
   .al-here {
     display: flex;
     flex: 0 0 20px;
@@ -1153,6 +1250,25 @@
     color: var(--lm-muted);
     cursor: pointer;
     user-select: none;
+  }
+
+  /* A row of the Mix's left column that goes somewhere, as the Chain row of a strip does. */
+  .al-door {
+    gap: 0;
+    padding-inline-end: 0;
+    background: transparent;
+    color: var(--lm-text);
+    font-size: 10px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-door:hover {
+    background: var(--lm-raised);
+  }
+
+  .al-door > .al-arrow {
+    color: var(--lm-accent);
   }
 
   .al-back:hover {

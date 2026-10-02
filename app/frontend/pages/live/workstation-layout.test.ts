@@ -11,6 +11,7 @@ import {
   DEFAULT_VIEW_ROWS,
   FALLBACK_LAYOUT,
   HEADER_ROWS,
+  MAX_HEADER_ROWS,
   INFO_VIEW_STORAGE_KEY,
   MAX_INFO_COLS,
   STRIP_VIEW_STORAGE_KEY,
@@ -146,6 +147,24 @@ describe('snapCount', () => {
 })
 
 describe('layoutWorkstation', () => {
+  it('gives the top bar the rows its cells wrap onto, and takes them from the field', () => {
+    const size = { widthPx: 1440, heightPx: 900, cellPx: 20 }
+    const one = layoutWorkstation(size, { browserCols: 12, deviceRows: 6 })
+    const two = layoutWorkstation(size, { browserCols: 12, deviceRows: 6, headerRows: 2 })
+    expect(one.headerRows).toBe(1)
+    expect(two.headerRows).toBe(2)
+    expect(two.contentStart).toBe(3)
+    expect(two.contentRows).toBe(one.contentRows - 1)
+    expect(two.deviceRows).toBe(one.deviceRows)
+    expect(two.headerRows + two.contentRows + two.deviceRows).toBe(45)
+    // Never fewer than one, never more than four, and never the field's least rows.
+    expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, headerRows: 0 }).headerRows).toBe(1)
+    expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, headerRows: 9 }).headerRows).toBe(MAX_HEADER_ROWS)
+    const low = layoutWorkstation({ ...size, heightPx: 200 }, { browserCols: 12, deviceRows: 2, headerRows: 4 })
+    expect(low.headerRows).toBe(2)
+    expect(low.contentRows).toBe(6)
+  })
+
   it('consumes every complete viewport row', () => {
     const layout = layoutWorkstation(
       { widthPx: 1440, heightPx: 900, cellPx: 20 },
