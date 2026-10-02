@@ -18,6 +18,12 @@ import {
 // only drawn; the page under them is what is pressed. While the mode is on,
 // a press on a control picks it and never reaches it. Shift and a press does
 // reach it, so a tab can be switched without leaving the mode.
+//
+// The control is picked at the click a press ends in, whatever made the
+// press: a mouse, a pen, a finger, Return on a focused button. So a finger's
+// own events are kept from the control but left to the browser: a touch that
+// is cancelled where it starts never ends in a click, and cannot scroll the
+// pane it started on either.
 
 /** How often the boxes are put where their controls are now. */
 const SCAN_MS = 250
@@ -31,18 +37,11 @@ interface Box {
   height: number
 }
 
-/** The pointer events of a press, start to finish: all of them are kept from the control. */
-const PRESS_EVENTS = [
-  'pointerdown',
-  'mousedown',
-  'pointerup',
-  'mouseup',
-  'click',
-  'dblclick',
-  'contextmenu',
-  'touchstart',
-  'touchend',
-] as const
+/** What a press is to a mouse or a pen, and the click any press ends in: kept from the control, with what the browser would do of its own. */
+const PRESS_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'contextmenu'] as const
+
+/** What a finger sends besides: kept from the control and nothing more, so the tap still ends in its click and a drag still scrolls. */
+const TOUCH_EVENTS = ['touchstart', 'touchend'] as const
 
 /** True when the element is what is seen at its own middle: not scrolled out of its pane, nor under a sheet. */
 function inSight(element: HTMLElement, bounds: DOMRect): boolean {
@@ -125,25 +124,24 @@ export default function MapOverlay({ kind, table, selectedKey, waiting, live, on
 
   // A press on a control picks it. Taken before the page hears of it, so the control does nothing.
   useEffect(() => {
-    // The control is picked where the press opens, not at its click: keeping
-    // the first event of a press from the page is what keeps the click from
-    // ever coming after it. A click of its own, which no press was behind (a
-    // key on a focused control, `element.click()`), picks where it comes: its
-    // `detail` is the press it came of, 0 when there was none.
-    const opens = 'PointerEvent' in window ? 'pointerdown' : 'mousedown'
+    const spotOf = (event: Event) => ((event as MouseEvent | TouchEvent).shiftKey ? null : mapSpotAt(event.target, live))
     const take = (event: Event) => {
-      if ((event as MouseEvent).shiftKey) return
-      const spot = mapSpotAt(event.target, live)
+      const spot = spotOf(event)
       if (!spot) return
       event.preventDefault()
       event.stopPropagation()
-      const picks = event.type === opens || (event.type === 'click' && (event as MouseEvent).detail === 0)
-      if (picks) onSelectRef.current(spot)
+      if (event.type === 'click') onSelectRef.current(spot)
     }
-    const options = { capture: true, passive: false } as const
-    for (const type of PRESS_EVENTS) window.addEventListener(type, take, options)
+    const keep = (event: Event) => {
+      if (spotOf(event)) event.stopPropagation()
+    }
+    const taking = { capture: true, passive: false } as const
+    const keeping = { capture: true, passive: true } as const
+    for (const type of PRESS_EVENTS) window.addEventListener(type, take, taking)
+    for (const type of TOUCH_EVENTS) window.addEventListener(type, keep, keeping)
     return () => {
-      for (const type of PRESS_EVENTS) window.removeEventListener(type, take, options)
+      for (const type of PRESS_EVENTS) window.removeEventListener(type, take, taking)
+      for (const type of TOUCH_EVENTS) window.removeEventListener(type, keep, keeping)
     }
   }, [live])
 

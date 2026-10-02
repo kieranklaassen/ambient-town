@@ -472,7 +472,7 @@ describe('the boxes over the page', () => {
     expect(onSelect).toHaveBeenCalledTimes(1)
   })
 
-  it('picks where the press opens, since a press kept from the page has no click at its end', () => {
+  it('leaves a finger to the browser, so its tap still ends in the click that picks and its drag still scrolls', () => {
     const onLoop = vi.fn()
     const onSelect = vi.fn()
     render(
@@ -482,11 +482,25 @@ describe('the boxes over the page', () => {
       </>,
     )
     const loop = screen.getByTestId('transport-loop')
-    fireEvent.pointerDown(loop)
-    fireEvent.mouseDown(loop)
+    const heard = vi.fn()
+    for (const type of ['touchstart', 'touchend', 'pointerdown', 'mousedown']) loop.addEventListener(type, heard)
+    // `fireEvent` answers false when the event was cancelled. A touch that is
+    // cancelled where it starts has no click at its end, and scrolls nothing.
+    expect(fireEvent.touchStart(loop)).toBe(true)
+    expect(fireEvent.touchEnd(loop)).toBe(true)
+    // A mouse's press is cancelled: the control is not focused, nothing is dragged.
+    expect(fireEvent.pointerDown(loop)).toBe(false)
+    expect(fireEvent.mouseDown(loop)).toBe(false)
+    // None of it reaches the control, and none of it picks: the click does.
+    expect(heard).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+    fireEvent.click(loop)
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect.mock.calls[0][0]).toMatchObject({ target: action('ui:transport-loop') })
     expect(onLoop).not.toHaveBeenCalled()
+    // With Shift held, a finger's press reaches the control as a mouse's does.
+    fireEvent.touchStart(loop, { shiftKey: true })
+    expect(heard).toHaveBeenCalledTimes(1)
   })
 
   it('lets go of the page when the mode ends', () => {
