@@ -9,6 +9,7 @@ import {
   chordKeyName,
   chordNames,
   chordPalette,
+  chordDrift,
   chordParameters,
   chordRing,
   chordsFromJson,
@@ -16,6 +17,7 @@ import {
   driftChords,
   generateChords,
   nudgeChord,
+  sameChords,
   withChord,
   withColour,
   withFeel,
@@ -365,7 +367,71 @@ describe('driftChords', () => {
   })
 })
 
+describe('chordDrift', () => {
+  const degrees = (drift: (round: number) => ChordSetup, rounds: number) =>
+    Array.from({ length: rounds }, (_, round) => drift(round).degrees.join(' '))
+
+  it('starts on the chords it is given and moves one on each round, the first staying home', () => {
+    const drift = chordDrift(DEFAULT_CHORDS, C_MAJOR, 7)
+    expect(drift(0)).toBe(DEFAULT_CHORDS)
+    const moved: number[] = []
+    for (let round = 1; round <= 9; round += 1) {
+      const before = drift(round - 1).degrees
+      const after = drift(round).degrees
+      const changed = after.flatMap((degree, slot) => (degree === before[slot] ? [] : [slot]))
+      expect(changed).toHaveLength(1)
+      moved.push(changed[0])
+      expect(after[0]).toBe(0)
+    }
+    expect(moved).toEqual([2, 3, 1, 2, 3, 1, 2, 3, 1])
+  })
+
+  it('is one sequence for one seed: asked again, in any order, or from a new start', () => {
+    const drift = chordDrift(DEFAULT_CHORDS, C_MAJOR, 7)
+    const forward = degrees(drift, 24)
+    // Asked for a late round first, then the early ones.
+    const again = chordDrift(DEFAULT_CHORDS, C_MAJOR, 7)
+    expect(again(23).degrees.join(' ')).toBe(forward[23])
+    expect(again(3).degrees.join(' ')).toBe(forward[3])
+    expect(degrees(again, 24)).toEqual(forward)
+    // The same round is the same object: a render and the panel can compare by identity.
+    expect(drift(5)).toBe(drift(5))
+  })
+
+  it('is another sequence for another seed, and for other chords to start from', () => {
+    const seven = degrees(chordDrift(DEFAULT_CHORDS, C_MAJOR, 7), 16)
+    expect(degrees(chordDrift(DEFAULT_CHORDS, C_MAJOR, 8), 16)).not.toEqual(seven)
+    const other = withChord(DEFAULT_CHORDS, 1, 5)
+    expect(degrees(chordDrift(other, C_MAJOR, 7), 16).slice(1)).not.toEqual(seven.slice(1))
+  })
+
+  it('keeps what is not the chords: feel, rhythm, length and the Drift switch itself', () => {
+    const setup: ChordSetup = { ...DEFAULT_CHORDS, length: 3, octave: 4, drift: true }
+    const later = chordDrift(setup, C_MAJOR, 7)(5)
+    expect({ ...later, degrees: setup.degrees }).toEqual(setup)
+  })
+
+  it('takes a round that is not a whole number from 0 as the one it is in', () => {
+    const drift = chordDrift(DEFAULT_CHORDS, C_MAJOR, 7)
+    expect(drift(-3)).toBe(drift(0))
+    expect(drift(2.9)).toBe(drift(2))
+    expect(drift(Number.NaN)).toBe(drift(0))
+  })
+})
+
 describe('chords in the arrangement document', () => {
+  it('keeps Drift with the chords, and only when it is on', () => {
+    expect(chordsToJson(DEFAULT_CHORDS)).not.toHaveProperty('drift')
+    const drifting: ChordSetup = { ...DEFAULT_CHORDS, drift: true }
+    expect(chordsToJson(drifting)).toMatchObject({ drift: true })
+    expect(chordsFromJson(JSON.parse(JSON.stringify(chordsToJson(drifting))))).toEqual(drifting)
+    expect(chordsFromJson({ ...chordsToJson(DEFAULT_CHORDS), drift: 'yes' })).toEqual(DEFAULT_CHORDS)
+    expect(sameChords(drifting, { ...DEFAULT_CHORDS, drift: true })).toBe(true)
+    expect(sameChords(drifting, DEFAULT_CHORDS)).toBe(false)
+    expect(sameChords({ ...DEFAULT_CHORDS, drift: false }, DEFAULT_CHORDS)).toBe(true)
+    expect(sameChords(withChord(DEFAULT_CHORDS, 1, 5), DEFAULT_CHORDS)).toBe(false)
+  })
+
   it('reads back what it wrote', () => {
     const setup: ChordSetup = {
       feel: 0,

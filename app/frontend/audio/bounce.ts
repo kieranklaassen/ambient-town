@@ -5,10 +5,16 @@
 // the running engine is playing (strokes as clips, level lanes, the mixer, the
 // effect chains, the plate) and builds the same graph a second time with
 // `LiveEngine.build`, the code that built the first: the strokes and lanes go
-// into the second engine's own score document, as they do in the first. One
-// pass of the timeline is rendered without the loop, the reverb rings out
-// after the last stroke instead of being cut, and the file ends where the
-// sound does.
+// into the second engine's own score document, as they do in the first. The
+// timeline is rendered without the loop, the reverb rings out after the last
+// stroke instead of being cut, and the file ends where the sound does.
+//
+// A bounce can hold more than one pass of the loop. The passes are laid end
+// to end on the one timeline of the render (`unrollPasses`): each has the
+// strokes the piece's seed gives that pass (a stroke with a chance sits some
+// out, `audio/passes.ts`), and the chords drift from round to round as they
+// do live. So the file is the piece from its first pass on, the same every
+// time it is exported with that seed.
 //
 // The instrument is in the file for what plays it without a hand on it: the
 // notes the latch holds and the generated chords. An instrument takes notes
@@ -49,6 +55,7 @@ import {
 } from '@kieranklaassen/live-mix/native'
 
 import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
+import { clampExportPasses, seedOf, strokeSounds } from './passes'
 import {
   brushLaneId,
   brushTrackName,
@@ -135,6 +142,8 @@ export interface MixState {
   clips: { strip: StripState; effects: DeviceState[] }
   brushes: BrushState[]
   instrument: InstrumentState
+  /** The piece's seed: which passes a stroke with a chance sounds on. */
+  seed: number
 }
 
 /** The states of the hosted plug-ins in a mix, read before it is captured. */
@@ -244,7 +253,72 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
       effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
     })),
     instrument: instrumentState(live, states),
+    seed: seedOf(live.document.score),
   }
+}
+
+/** The id a stroke's clip has on a later pass of an unrolled render; the first pass keeps its own. */
+export function passClipId(clipId: string, pass: number): string {
+  return pass === 0 ? clipId : `${clipId}@${pass + 1}`
+}
+
+/**
+ * One sound's level lane over `passes` passes laid end to end. Live, the
+ * lane is read at the playhead: before its first breakpoint it has that
+ * one's value, after its last it holds, and at the loop's end it starts
+ * again. So each pass here begins on the first value and holds its last up
+ * to the next.
+ */
+function unrollLane(
+  breakpoints: readonly Breakpoint[],
+  passes: number,
+  passSec: number,
+): Breakpoint[] {
+  if (breakpoints.length === 0 || passes <= 1) return breakpoints.map((point) => ({ ...point }))
+  const out: Breakpoint[] = []
+  for (let pass = 0; pass < passes; pass += 1) {
+    const last = pass === passes - 1
+    // What lies past the loop's end is only reached on the last pass.
+    const inPass = last ? breakpoints : breakpoints.filter((point) => point.timeSec < passSec)
+    if (inPass.length === 0) continue
+    const at = pass * passSec
+    if (pass > 0 && inPass[0].timeSec > 0) {
+      out.push({ timeSec: at, value: inPass[0].value, curve: 'step' })
+    }
+    inPass.forEach((point, index) => {
+      const held = !last && index === inPass.length - 1
+      out.push({ ...point, timeSec: at + point.timeSec, ...(held ? { curve: 'step' } : {}) })
+    })
+  }
+  return out
+}
+
+/**
+ * The brushes with `passes` passes of the loop laid end to end: pass `n`
+ * (from 0) has, `n` loops along, the strokes that sound on it with this
+ * seed. No clip keeps a chance, so the render plays exactly what is laid out.
+ */
+export function unrollPasses(
+  brushes: readonly BrushState[],
+  passes: number,
+  seed: number,
+  passSec: number = LOOP_LENGTH_SEC,
+): BrushState[] {
+  return brushes.map((brush) => {
+    const clips: Clip[] = []
+    for (let pass = 0; pass < passes; pass += 1) {
+      for (const clip of brush.clips) {
+        if (!strokeSounds({ id: clip.id, chance: clip.chance ?? 1 }, pass, seed)) continue
+        const { chance: _chance, ...played } = clip
+        clips.push({
+          ...played,
+          id: passClipId(clip.id, pass),
+          startSec: clip.startSec + pass * passSec,
+        })
+      }
+    }
+    return { ...brush, clips, automation: unrollLane(brush.automation, passes, passSec) }
+  })
 }
 
 /** Where the last stroke ends, in seconds; 0 for an empty field. */
@@ -444,6 +518,12 @@ export interface TrimOptions {
   floor?: number
   marginSec?: number
   fadeSec?: number
+  /**
+   * The audio is the caller's to give up: what comes back is a view of it,
+   * and a cut tail is faded where it lies. A render of many passes is
+   * hundreds of megabytes, which this saves holding twice.
+   */
+  inPlace?: boolean
 }
 
 /**
@@ -451,7 +531,8 @@ export interface TrimOptions {
  * plus a short margin. Silence before the first stroke stays, since that is
  * where the stroke sits on the timeline. A render still above the floor on its
  * last frame was cut by the tail cap, and is faded out so the file does not
- * stop dead. A render with nothing above the floor comes back empty.
+ * stop dead. A render with nothing above the floor comes back empty. The
+ * audio handed in is left as it was unless `inPlace` says it may be used.
  */
 export function trimToSound(audio: PlanarAudio, options: TrimOptions = {}): PlanarAudio {
   const { sampleRate } = audio
@@ -460,7 +541,9 @@ export function trimToSound(audio: PlanarAudio, options: TrimOptions = {}): Plan
   if (last < 0) return { channels: audio.channels.map(() => new Float32Array(0)), sampleRate }
   const margin = Math.round((options.marginSec ?? BOUNCE_TAIL_MARGIN_SEC) * sampleRate)
   const end = Math.min(frames, last + 1 + margin)
-  const channels = audio.channels.map((channel) => channel.slice(0, end))
+  const channels = audio.channels.map((channel) =>
+    options.inPlace ? channel.subarray(0, end) : channel.slice(0, end),
+  )
   if (last === frames - 1) {
     const fade = Math.min(end, Math.round((options.fadeSec ?? BOUNCE_CUT_FADE_SEC) * sampleRate))
     for (const channel of channels) {
@@ -541,7 +624,12 @@ export async function scheduleNotes(
 }
 
 export interface BounceOptions {
-  /** How long the tail may ring after the end of the pass. Default `BOUNCE_TAIL_MAX_SEC`. */
+  /**
+   * How many passes of the loop the file holds, from the piece's first:
+   * 1 to `MAX_EXPORT_PASSES`. Default 1.
+   */
+  passes?: number
+  /** How long the tail may ring after the end of the last pass. Default `BOUNCE_TAIL_MAX_SEC`. */
   tailSec?: number
   bitDepth?: WavBitDepth
   /** What plays the instrument by itself: the latched notes and the chords. Default: nothing. */
@@ -561,8 +649,14 @@ export interface Bounce {
   durationSec: number
   /** Where the last stroke ends on the timeline, muted ones included. */
   arrangementSec: number
-  /** How much of the timeline was played: to the last stroke, or one loop when the instrument plays and that is longer. */
+  /**
+   * How much of the piece was played: to the end of the last stroke that
+   * sounds, or to the end of the last pass when the instrument plays and
+   * that is longer.
+   */
   passSec: number
+  /** How many passes of the loop are in the file. */
+  passes: number
   /** Highest sample in the file, linear; above 1 the file clips. */
   peak: number
 }
@@ -587,22 +681,31 @@ function onePassScore(instrument?: InstrumentState): Score {
 }
 
 /**
- * Render what the engine is playing to a WAV file: one pass of the timeline
- * from its start, through the same mixer and effects, with the tail rung out.
- * With `notes`, the instrument plays them over the pass and lets go at its end.
+ * Render what the engine is playing to a WAV file: the timeline from the
+ * piece's first pass, through the same mixer and effects, with the tail rung
+ * out. `passes` is how many times round the loop it goes. With `notes`, the
+ * instrument plays them over those passes and lets go at the end of the last.
  */
 export async function bounce(live: LiveEngine, options: BounceOptions = {}): Promise<Bounce> {
-  const mix = captureMix(live, await capturePluginStates(live))
+  const captured = captureMix(live, await capturePluginStates(live))
+  const passes = clampExportPasses(options.passes ?? 1)
+  const mix = { ...captured, brushes: unrollPasses(captured.brushes, passes, captured.seed) }
   const notes = options.notes ?? NO_NOTES
   const playing = hasNotes(notes)
   const arrangementSec = arrangementEndSec(mix)
-  if (arrangementSec <= 0 && !playing) throw new Error('Nothing to export: paint a stroke first.')
+  if (arrangementSec <= 0 && !playing) {
+    throw new Error(
+      arrangementEndSec(captured) > 0
+        ? 'Nothing to export: no stroke sounds on these passes. Export more passes, or try another seed.'
+        : 'Nothing to export: paint a stroke first.',
+    )
+  }
   if (undecodedSamples(mix).length > 0) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
-  // Held notes and chords have no end of their own: they get one loop of the
-  // timeline, or as far as the strokes reach past it.
-  const passSec = playing ? Math.max(arrangementSec, LOOP_LENGTH_SEC) : arrangementSec
+  // Held notes and chords have no end of their own: they get the loop for
+  // each pass, or as far as the strokes reach past the last.
+  const passSec = playing ? Math.max(arrangementSec, passes * LOOP_LENGTH_SEC) : arrangementSec
   const durationSec = passSec + (options.tailSec ?? BOUNCE_TAIL_MAX_SEC)
   const events = playing ? planNotes(notes, passSec, mix.instrument.keyGain) : []
   const devices = options.devices ?? {}
@@ -643,7 +746,8 @@ export async function bounce(live: LiveEngine, options: BounceOptions = {}): Pro
       },
     })
     if (failure) throw failure
-    const audio = trimToSound(rendered.audio)
+    // The render's own copy, read by nothing else: trimmed where it lies.
+    const audio = trimToSound(rendered.audio, { inPlace: true })
     if (audio.channels[0].length === 0) {
       throw new Error('Nothing to export: every sound is silent or muted.')
     }
@@ -653,6 +757,7 @@ export async function bounce(live: LiveEngine, options: BounceOptions = {}): Pro
       durationSec: (audio.channels[0]?.length ?? 0) / audio.sampleRate,
       arrangementSec,
       passSec,
+      passes,
       peak: peakOf(audio.channels),
     }
   } finally {

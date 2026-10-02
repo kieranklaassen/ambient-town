@@ -154,6 +154,8 @@ interface TimelineProps {
   tool: PaintTool
   brush: Brush | null
   selectedId: string | null
+  /** The strokes left to chance that sit the playing pass out, by id. */
+  sittingOut?: ReadonlySet<string>
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
   playheadSec: number
@@ -215,6 +217,7 @@ export default function Timeline({
   tool,
   brush,
   selectedId,
+  sittingOut,
   depth,
   playheadSec,
   startSec,
@@ -934,6 +937,7 @@ export default function Timeline({
                         pxPerSec={pxPerSec}
                         rowPx={rowPx}
                         selected={region.id === selectedId}
+                        sitsOut={sittingOut?.has(region.id) ?? false}
                         cursor={strokeCursor(
                           tool,
                           hoverPart(region.id),

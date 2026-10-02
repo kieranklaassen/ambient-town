@@ -4,9 +4,10 @@
 // edit as long as its clip stays where it is, and moves its level, pan,
 // low-pass and room send with it. Everything else about a clip is fixed when
 // its voice starts: where it sits, how long it is, the part of the sound it
-// plays, its fades, its direction. A stroke changed in one of those has to be
-// entered afresh to be heard as it now is (`Scheduler.rejoin`). This keeps
-// the last shape seen of every stroke and names the ones that differ.
+// plays, its fades, its direction, whether it sounds on this pass at all. A
+// stroke changed in one of those has to be entered afresh to be heard as it
+// now is (`Scheduler.rejoin`). This keeps the last shape seen of every stroke
+// and names the ones that differ.
 
 import type { Clip, Score } from '@kieranklaassen/live-mix'
 
@@ -27,6 +28,8 @@ export function clipShape(clip: Clip): string {
     clip.loopEndSec ?? null,
     clip.reversed ?? false,
     clip.muted ?? false,
+    // Left to chance: the pass it is in may be one it now sits out, or joins.
+    clip.chance ?? 1,
   ])
 }
 

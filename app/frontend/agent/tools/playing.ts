@@ -277,7 +277,7 @@ export const playingTools: AgentTool[] = [
     name: 'get_chords',
     title: 'Read the chords',
     description:
-      'The Chords panel as it stands: the four chords of the loop with their names and notes, the feel, rhythm, length and octave, which chord sounds, whether the loop is held on one chord or drifting, and the place edits go to (target). With slot, also the seven chords of the key that place could take, in the order of the panel\'s grid: a ring of thirds, so neighbours share two notes and a step sideways is the gentlest change; sharedNotes counts the notes a choice shares with the chord heard before it.',
+      'The Chords panel as it stands: the four chords of the loop with their names and notes, the feel, rhythm, length and octave, which chord sounds, whether the loop is held on one chord or drifting (with drift on these are the chords as they sound now, drifted from the ones the piece keeps by its seed), and the place edits go to (target). With slot, also the seven chords of the key that place could take, in the order of the panel\'s grid: a ring of thirds, so neighbours share two notes and a step sideways is the gentlest change; sharedNotes counts the notes a choice shares with the chord heard before it.',
     area: 'playing',
     input: object({ slot: { ...SLOT, description: 'Also list what this place could take.' } }),
     readOnly: true,
@@ -289,7 +289,7 @@ export const playingTools: AgentTool[] = [
   {
     name: 'set_chords',
     title: 'Set up the chords',
-    description: `The Chords panel: a loop of four chords that plays the instrument in the scale bar's key, in time with the timeline. It is saved with the arrangement and each change is an undo step. feel: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label}`).join(', ')} (choosing one brings its own rhythm, and colours the feel lacks move to its first). rhythm: ${CHORD_RHYTHMS.map((rhythm) => `${rhythm.value} ${rhythm.label}`).join(', ')}. length: ${CHORD_LENGTHS.map((length) => `${length.value} = ${length.seconds} s per chord`).join(', ')}. octave: ${CHORD_OCTAVES.join(', ')}. degrees: the four chords as scale degrees 0 to 6 (0 is the home chord). colour puts one colour on all four chords, colours one on each; the result lists the colours the feel offers. playing starts or stops the loop. hold keeps the loop on the chord in that place (null lets it run again). drift lets one chord move on by itself each time the loop comes round.`,
+    description: `The Chords panel: a loop of four chords that plays the instrument in the scale bar's key, in time with the timeline. It is saved with the arrangement and each change is an undo step. feel: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label}`).join(', ')} (choosing one brings its own rhythm, and colours the feel lacks move to its first). rhythm: ${CHORD_RHYTHMS.map((rhythm) => `${rhythm.value} ${rhythm.label}`).join(', ')}. length: ${CHORD_LENGTHS.map((length) => `${length.value} = ${length.seconds} s per chord`).join(', ')}. octave: ${CHORD_OCTAVES.join(', ')}. degrees: the four chords as scale degrees 0 to 6 (0 is the home chord). colour puts one colour on all four chords, colours one on each; the result lists the colours the feel offers. playing starts or stops the loop. hold keeps the loop on the chord in that place (null lets it run again). drift lets one chord move on by itself each time the four come round: the second, third and fourth take turns and the first stays home. How they drift is drawn from the piece's seed (set_seed) and the round, so the same pass has the same chords every time it is played or exported; the piece keeps the chords the drift starts from, the panel and these tools show them as they sound now, and an edit is made to those. Turning drift off keeps the chords where they have drifted to.`,
     area: 'playing',
     input: object({
       feel: integer('A feel id.', { minimum: 0 }),
@@ -309,7 +309,7 @@ export const playingTools: AgentTool[] = [
         maximum: 3,
         description: 'Keep the loop on the chord in this place, 0 to 3; null lets it run again.',
       },
-      drift: boolean('One chord moves on by itself each time the loop comes round.'),
+      drift: boolean('One chord moves on by itself each time the four chords come round, drawn from the seed.'),
     }),
     run: async (
       args: {
@@ -376,11 +376,15 @@ export const playingTools: AgentTool[] = [
           'Swap chord',
         )
       }
+      // Drift is kept with the chords: the last step, so the settings above are what it drifts from.
+      if (args.drift !== undefined && args.drift !== (next.drift === true)) {
+        const { drift: _was, ...kept } = next
+        step(args.drift ? { ...kept, drift: true } : kept, args.drift ? 'Drift on' : 'Drift off')
+      }
       // Asked before anything is changed: a call that cannot play the chords does not set them up either.
       if (args.playing) needEngine(host)
 
       for (const [setup, label] of steps) host.setChords(setup, label)
-      if (args.drift !== undefined) host.setChordDrift(args.drift)
       if (args.playing !== undefined) host.setChordsPlaying(args.playing)
       if (args.hold !== undefined) {
         await host.settle()

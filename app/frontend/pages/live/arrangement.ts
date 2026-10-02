@@ -26,7 +26,9 @@
 // entries of its own `meta`, so a chord swapped is saved and undone like a
 // stroke moved. So is how much a stroke's height on the field does to its
 // sound (the depth, `paint-depth.ts`), and how fast strokes left alone sink
-// through the room and fade (`stroke-age.ts`).
+// through the room and fade (`stroke-age.ts`). The seed everything left to
+// chance is drawn from is the document's own `transport.seed`, and a stroke's
+// chance of sounding on a pass is its clip's `chance` (`audio/passes.ts`).
 //
 // Age is the one thing that changes strokes without anyone's hand on them,
 // so it is written as the app's own amendment: no undo step, and nothing an
@@ -72,6 +74,7 @@ import {
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
+import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
@@ -172,6 +175,7 @@ function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined)
     // The field's own word for it: the clip is also muted once its stroke has aged away.
     muted: paint.muted,
     reversed,
+    chance: clampChance(clip.chance ?? 1),
     automation: paint.automation,
     fixedLength: paint.fixedLength,
   }
@@ -284,6 +288,7 @@ function paintMeta(stroke: SampleRegion, z: number): JsonObject {
 export function strokeClip(stroke: SampleRegion, fades: ClipFades, z: number, depth = 0): Clip {
   const clip = regionToClip(stroke, fades, depth)
   if (stroke.muted) clip.muted = true
+  if (stroke.chance < 1) clip.chance = clampChance(stroke.chance)
   clip.meta = { paint: paintMeta(stroke, z) }
   return clip
 }
@@ -313,6 +318,7 @@ function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
   if ((current.reversed ?? false) !== (wanted.reversed ?? false)) {
     patch.reversed = wanted.reversed ?? false
   }
+  if ((current.chance ?? 1) !== (wanted.chance ?? 1)) patch.chance = wanted.chance ?? 1
   // The engine reads the repeated part only while the clip loops, so one left
   // over from when it did is not worth an edit.
   if (wanted.loop) {
@@ -471,6 +477,8 @@ export interface ArrangementSnapshot {
   chords: ChordSetup
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
+  /** What every chance in the piece is drawn from: a stroke's passes, the chords' drift. */
+  seed: number
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows
   canUndo: boolean
@@ -614,6 +622,7 @@ export class Arrangement {
       key: this.keyEntry.of(score),
       chords: this.chordsEntry.of(score),
       depth: depthAmountOf(score),
+      seed: seedOf(score),
       age: ageRowsOf(score),
       canUndo,
       canRedo,
@@ -627,6 +636,7 @@ export class Arrangement {
       previous.key === next.key &&
       previous.chords === next.chords &&
       previous.depth === next.depth &&
+      previous.seed === next.seed &&
       previous.age === next.age &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
@@ -718,17 +728,29 @@ export class Arrangement {
   setKey(key: ScaleLock): void {
     const current = this.keyEntry.of(this.document.score)
     if (current.root === key.root && current.scale === key.scale) return
-    this.setMeta(KEY_META, { root: key.root, scale: key.scale }, 'Change key', true)
+    this.setMeta(KEY_META, { root: key.root, scale: key.scale }, 'Change key')
   }
 
   /**
-   * The chord loop. A change the user made is an undo step; one the app made
-   * by itself (the chords drifting) passes `history: false` and is not.
+   * The chord loop, and whether it drifts: an undo step. Where a drifting
+   * loop has got to is not kept here; it is worked out from these chords, the
+   * seed and the round that is playing (`chordDrift`).
    */
-  setChords(chords: ChordSetup, label: string, options: { history?: boolean } = {}): void {
+  setChords(chords: ChordSetup, label: string): void {
     const next = chordsToJson(chords)
     if (sameJson(chordsToJson(this.chordsEntry.of(this.document.score)), next)) return
-    this.setMeta(CHORDS_META, next, label, options.history !== false)
+    this.setMeta(CHORDS_META, next, label)
+  }
+
+  /**
+   * The seed everything left to chance is drawn from: another seed is
+   * another take of the same piece. An undo step, so the take before is one
+   * undo away.
+   */
+  setSeed(seed: number): void {
+    const next = clampSeed(seed)
+    if (next === seedOf(this.document.score)) return
+    this.step({ type: 'transport.seed', seed: next }, `Seed ${next}`)
   }
 
   /**
@@ -757,7 +779,7 @@ export class Arrangement {
   setAge(rows: number): void {
     const age = clampAgeRows(rows)
     if (age === ageRowsOf(this.document.score)) return
-    this.setMeta(AGE_META, { rows: age }, 'Change age', true)
+    this.setMeta(AGE_META, { rows: age }, 'Change age')
   }
 
   /**
@@ -840,7 +862,7 @@ export class Arrangement {
    * changes with every edit a person or an agent makes and comes back to what
    * it was when that edit is undone, so two readings that match mean nothing
    * was changed in between. What the app works out for itself (a decoded
-   * length, the chords drifting) leaves it alone.
+   * length) leaves it alone, as does the loop switch.
    */
   get editMark(): number {
     return this.document.history.peekUndo()?.lastSeq ?? 0
@@ -935,6 +957,10 @@ export class Arrangement {
         }
       }
     }
+    // A piece saved before it had a seed takes the one a new piece starts on.
+    if (this.document.score.transport.seed === undefined) {
+      ops.push({ type: 'transport.seed', seed: DEFAULT_SEED })
+    }
     this.amend([...sweepOps(this.document.score), ...ops], 'Open')
   }
 
@@ -951,19 +977,20 @@ export class Arrangement {
     this.amend(arrangementOps(score, settledStrokes(score)), 'Settle')
   }
 
-  private setMeta(entry: string, value: JsonObject, label: string, history: boolean): void {
-    const op: Operation = { type: 'score.setMeta', patch: { [entry]: value } }
-    if (!history) {
-      this.amend([op], label)
-    } else if (this.gesture) {
+  private setMeta(entry: string, value: JsonObject, label: string): void {
+    this.step({ type: 'score.setMeta', patch: { [entry]: value } }, label)
+  }
+
+  /** One edit as one undo step of its own, or part of the gesture that is open. */
+  private step(op: Operation, label: string): void {
+    if (this.gesture) {
       this.document.apply(op, { gesture: this.gesture, label })
-    } else {
-      // Sealed on both sides: two quick swaps are two steps, and a swap right
-      // after a drift is not folded into it.
-      this.document.endGesture()
-      this.document.apply(op, { label })
-      this.document.endGesture()
+      return
     }
+    // Sealed on both sides: two quick swaps, or two seeds tried one after the other, are two steps.
+    this.document.endGesture()
+    this.document.apply(op, { label })
+    this.document.endGesture()
   }
 
   private amend(ops: Operation[], label: string): void {

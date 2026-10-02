@@ -3,6 +3,7 @@
 // key press is.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { clampChance, soundingPasses, strokeSounds } from '@/audio/passes'
 import {
   DEPTH_FAR_HZ,
   DEPTH_LEVEL_DB,
@@ -63,6 +64,12 @@ const AUTOMATION = list(
   { maxItems: 64 },
 )
 
+/** A stroke that never sounds is a muted one; a chance starts above that. */
+const CHANCE_MIN = 0.05
+
+/** How many passes ahead a stroke left to chance is told about. */
+const PASSES_TOLD = 16
+
 export const STROKE_FIELDS = {
   startSec: number(`Where it starts on the timeline, 0 to ${LOOP_LENGTH_SEC} seconds.`, {
     minimum: 0,
@@ -89,6 +96,10 @@ export const STROKE_FIELDS = {
   fadeOutSec: number('Fade out, in seconds.', { minimum: 0 }),
   muted: boolean('A muted stroke stays on the field and is left out of playback.'),
   reversed: boolean('Play the sound backwards.'),
+  chance: number(
+    `How often it sounds: its chance on each pass of the loop, ${CHANCE_MIN} to 1 (default 1, every pass). At 0.67 it sounds on about two passes in three and sits the others out, whole. Which passes those are is drawn from the piece's seed (set_seed), so they are the same every time; Sounds in the toolbar, which offers 3 in 4, 2 in 3, 1 in 2, 1 in 3 and 1 in 4. Several strokes with a chance make a loop that never plays twice the same way, and still plays back exactly.`,
+    { minimum: CHANCE_MIN, maximum: 1 },
+  ),
   automation: AUTOMATION,
 }
 
@@ -103,6 +114,7 @@ export type StrokeFields = Partial<{
   fadeOutSec: number
   muted: boolean
   reversed: boolean
+  chance: number
   automation: [number, number][]
 }>
 
@@ -130,22 +142,33 @@ export function describeStroke(stroke: SampleRegion) {
   }
 }
 
+/** What a stroke left to chance does: on the pass that is playing, and on the first passes of the piece. */
+function describeChance(stroke: SampleRegion, pass: number, seed: number) {
+  if (stroke.chance >= 1) return {}
+  return {
+    chance: round(stroke.chance),
+    soundsThisPass: strokeSounds(stroke, pass, seed),
+    soundsOnPasses: soundingPasses(stroke, seed, PASSES_TOLD),
+  }
+}
+
 /**
- * A stroke as the tools hand it over: what it is, and where its row puts it in
- * the depth of the field. A stroke in front, or any stroke on a flat field,
- * has no place to speak of. While the piece ages its strokes, each also says
- * how many more times the loop comes round before it is gone if nobody
- * touches it.
+ * A stroke as the tools hand it over: what it is, where its row puts it in
+ * the depth of the field, and what a chance does to it. A stroke in front, or
+ * any stroke on a flat field, has no place to speak of. While the piece ages
+ * its strokes, each also says how many more times the loop comes round
+ * before it is gone if nobody touches it.
  */
 export function describeIn(host: AgentHost) {
-  const { depth, age } = host.arrangement.snapshot
+  const { depth, seed, age } = host.arrangement.snapshot
+  const pass = host.state().pass
   return (stroke: SampleRegion) => {
     const place = strokePlace(stroke, depth)
     const lasts = age > 0 ? { passesLeft: passesLeft(stroke, age) } : {}
-    if (place.depth <= 0) return { ...describeStroke(stroke), ...lasts }
+    const described = { ...describeStroke(stroke), ...describeChance(stroke, pass, seed), ...lasts }
+    if (place.depth <= 0) return described
     return {
-      ...describeStroke(stroke),
-      ...lasts,
+      ...described,
       place: {
         levelDb: place.levelDb,
         pan: place.pan,
@@ -226,6 +249,7 @@ export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boo
   }
   if (fields.gainDb !== undefined) next = setClipGain(next, fields.gainDb)
   if (fields.muted !== undefined) next = { ...next, muted: fields.muted }
+  if (fields.chance !== undefined) next = { ...next, chance: clampChance(fields.chance) }
   if (fields.automation !== undefined) next = { ...next, automation: checkedAutomation(fields.automation) }
   return next
 }
@@ -248,6 +272,8 @@ function fieldOf(host: AgentHost) {
     snapSec: SNAP_SEC,
     fieldRows: ROOM_ROWS,
     depth: host.arrangement.snapshot.depth,
+    seed: host.arrangement.snapshot.seed,
+    pass: host.state().pass + 1,
     ageRows: host.arrangement.snapshot.age,
   }
 }
@@ -257,7 +283,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_strokes',
     title: 'List strokes',
     description:
-      'The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. Also the size of the field, its depth, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.',
+      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses). Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
@@ -341,7 +367,7 @@ export const strokeTools: AgentTool[] = [
     name: 'update_strokes',
     title: 'Edit strokes',
     description:
-      'Changes strokes that are on the timeline: move (startSec, row), resize (durationSec, rows), enter the sound later (offsetSec), set its own level (gainDb), fade in and out, mute, reverse, and draw level automation. Give only what should change. All edits of one call are one undo step.',
+      'Changes strokes that are on the timeline: move (startSec, row), resize (durationSec, rows), enter the sound later (offsetSec), set its own level (gainDb), fade in and out, mute, reverse, leave it to chance (chance), and draw level automation. Give only what should change. All edits of one call are one undo step.',
     area: 'strokes',
     input: object(
       {

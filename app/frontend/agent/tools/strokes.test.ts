@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { soundingPasses } from '@/audio/passes'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
@@ -448,6 +449,8 @@ describe('list_strokes', () => {
       snapSec: SNAP_SEC,
       fieldRows: ROOM_ROWS,
       depth: 1,
+      seed: 1,
+      pass: 1,
       ageRows: 0,
       total: 0,
       selectedStrokeId: null,
@@ -559,6 +562,44 @@ describe('update_strokes', () => {
     ])
     return { ...context, id: stroke.strokeId as string }
   }
+
+  it('leaves a stroke to chance, and says which passes it sounds on', async () => {
+    const { host, id } = await one()
+    // Every pass, a stroke has nothing to say about chance.
+    expect((await call(host, 'list_strokes')).strokes[0]).not.toHaveProperty('chance')
+    const left = await update(host, id, { chance: 0.5 })
+    expect(left.chance).toBe(0.5)
+    expect(stored(host, id).chance).toBe(0.5)
+    // Of the first sixteen passes the ones the seed gives it, numbered from 1 and in order.
+    const passes = left.soundsOnPasses as number[]
+    expect(passes).toEqual(soundingPasses({ id, chance: 0.5 }, host.arrangement.snapshot.seed, 16))
+    expect(passes.every((pass) => Number.isInteger(pass) && pass >= 1 && pass <= 16)).toBe(true)
+    // The pass that is playing is one of them or it is not, and the answer follows the pass.
+    for (const pass of [1, 2, 3, 4, 5, 6]) {
+      await call(host, 'set_pass', { pass })
+      const [stroke] = (await call(host, 'list_strokes')).strokes
+      expect(stroke.soundsThisPass).toBe(passes.includes(pass))
+    }
+    // A greater chance only adds passes: the ones it had stay.
+    const more = (await update(host, id, { chance: 0.75 })).soundsOnPasses as number[]
+    for (const pass of passes) expect(more).toContain(pass)
+    // Back to every pass.
+    const every = await update(host, id, { chance: 1 })
+    expect(every).not.toHaveProperty('chance')
+    expect(stored(host, id).chance).toBe(1)
+  })
+
+  it('is one undo step for a chance, and takes one from 0.05 to 1', async () => {
+    const { host, id } = await one()
+    await update(host, id, { chance: 0.25 })
+    await call(host, 'undo')
+    expect(stored(host, id).chance).toBe(1)
+    for (const chance of [0, 0.01, 1.5, -1, 'half']) {
+      expect(await refusal(host, 'update_strokes', { updates: [{ strokeId: id, chance }] })).toContain(
+        'do not fit update_strokes',
+      )
+    }
+  })
 
   it('moves a stroke in time and to another row', async () => {
     const { host, id } = await one()

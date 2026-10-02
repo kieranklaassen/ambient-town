@@ -701,12 +701,28 @@ describe('set_chords', () => {
     expect(pick).not.toHaveBeenCalled()
   })
 
-  it('turns drift on and off, and neither it nor hold is an undo step', async () => {
+  it('turns drift on and off with the chords: saved with them and an undo step, where hold is neither', async () => {
     const host = createTestHost()
+    expect((await call(host, 'set_chords', { drift: true })).drift).toBe(true)
+    expect(host.arrangement.snapshot.chords.drift).toBe(true)
+    // Already on, and a hold: neither is a step.
     expect((await call(host, 'set_chords', { drift: true })).drift).toBe(true)
     expect((await call(host, 'set_chords', { hold: 1 })).drift).toBe(true)
     expect((await call(host, 'set_chords', { drift: false, hold: null })).drift).toBe(false)
-    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    expect(host.arrangement.snapshot.chords.drift).toBeUndefined()
+    // On and off were the two steps there are.
+    expect(await call(host, 'undo')).toMatchObject({ undone: 1, canUndo: true })
+    expect(host.arrangement.snapshot.chords.drift).toBe(true)
+    expect(await call(host, 'undo')).toMatchObject({ undone: 1, canUndo: false })
+    expect(host.arrangement.snapshot.chords.drift).toBeUndefined()
+  })
+
+  it('sets the chords up and turns drift on in one call: the drift starts from what was set', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'set_chords', { degrees: [0, 3, 4, 5], length: 2, drift: true })
+    expect(result).toMatchObject({ drift: true, length: 2 })
+    expect(degreesOf(result)).toEqual([0, 3, 4, 5])
+    expect(host.arrangement.snapshot.chords).toMatchObject({ degrees: [0, 3, 4, 5], length: 2, drift: true })
   })
 })
 
