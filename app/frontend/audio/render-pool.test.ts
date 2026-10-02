@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
+import { CHAINS } from './factory'
 import type { RenderJob } from './render-jobs'
 import { WorkerRenderPool, renderLanes, type RenderRunner, type RenderWorker } from './render-pool'
 import type { RenderAnswer, RenderAsk } from './render-worker'
@@ -165,6 +166,49 @@ describe('WorkerRenderPool', () => {
     }
     await expect(renders.run(job('b'), 48000)).rejects.toThrow('DataCloneError')
     expect(renders.inline).toBe(false)
+  })
+
+  it('lets idle workers go after a while, all but one, and starts them again when there is work', async () => {
+    vi.useFakeTimers()
+    try {
+      const { renders, workers } = pool(3)
+      const jobs = ['a', 'b', 'c'].map((id) => renders.run(job(id), 48000))
+      vi.advanceTimersByTime(60_000)
+      // Still rendering: nobody is let go.
+      expect(workers.some((worker) => worker.terminated)).toBe(false)
+      workers.forEach((worker) => worker.answer())
+      await Promise.all(jobs)
+      vi.advanceTimersByTime(29_000)
+      const soon = renders.run(job('d'), 48000)
+      workers[0].answer()
+      await soon
+      // Work in between starts the wait again.
+      vi.advanceTimersByTime(29_000)
+      expect(workers.some((worker) => worker.terminated)).toBe(false)
+      vi.advanceTimersByTime(2_000)
+      expect(workers.map((worker) => worker.terminated)).toEqual([false, true, true])
+
+      const later = ['e', 'f'].map((id) => renders.run(job(id), 48000))
+      expect(workers).toHaveLength(4)
+      expect(workers[0].asks.map(soundOf)).toEqual(['a', 'd', 'e'])
+      workers[0].answer()
+      workers[3].answer()
+      await Promise.all(later)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('sends a worker only the part of a sound a job plays', async () => {
+    const { renders, workers } = pool(1)
+    const minute = new Float32Array(1000)
+    const input = { key: 'sound:pad:1', audio: { sampleRate: 48000, channels: [minute.subarray(0, 100)] } }
+    const running = renders.run({ kind: 'chain', patch: CHAINS[0], input }, 48000)
+    const sent = workers[0].asks[0].job
+    expect(sent.kind === 'chain' && sent.input?.audio.channels[0].buffer.byteLength).toBe(400)
+    expect(sent.kind === 'chain' && sent.input?.key).toBe('sound:pad:1')
+    workers[0].answer()
+    await running
   })
 
   it('stops its workers and fails what was under way when it is closed', async () => {

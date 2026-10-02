@@ -8,7 +8,16 @@ import { FACTORY_SOUNDS, peakOf, type RenderPatchOptions } from '@kieranklaassen
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { CHAINS, PRESETS, renderSound } from './factory'
 import type { MadeSound } from './made-sounds'
-import { audioBytes, audioTransfers, renderJobKey, runRenderJob, stampOf, type RenderJob } from './render-jobs'
+import {
+  audioBytes,
+  audioTransfers,
+  compactAudio,
+  compactJob,
+  renderJobKey,
+  runRenderJob,
+  stampOf,
+  type RenderJob,
+} from './render-jobs'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -129,5 +138,42 @@ describe('audioTransfers and audioBytes', () => {
     expect(audioTransfers(part)).toEqual([])
     expect(audioBytes(whole)).toBe(96)
     expect(audioBytes(part)).toBe(32)
+  })
+})
+
+describe('compactAudio and compactJob', () => {
+  it('copy a view onto part of a buffer into a buffer of its own, and leave whole channels alone', () => {
+    const whole = { sampleRate: 48000, channels: [new Float32Array(8)] }
+    expect(compactAudio(whole)).toBe(whole)
+    const long = new Float32Array(1000).fill(0.5)
+    const part = { sampleRate: 48000, channels: [long.subarray(10, 20), whole.channels[0]] }
+    const compact = compactAudio(part)
+    expect(compact.channels[0]).toEqual(part.channels[0])
+    expect(compact.channels[0].buffer.byteLength).toBe(40)
+    expect(compact.channels[1]).toBe(whole.channels[0])
+    expect(audioTransfers(compact)).toHaveLength(2)
+  })
+
+  it('compact what a job plays, keep its name, and leave a job with nothing to compact as it is', () => {
+    const long = new Float32Array(1000)
+    const held = { key: 'sound:pad:1', audio: { sampleRate: 48000, channels: [long.subarray(0, 10)] } }
+    const jobs: RenderJob[] = [
+      { kind: 'preset', patch: PRESETS[0], sample: held },
+      { kind: 'chain', patch: CHAINS[0], input: held },
+      { kind: 'made', recipe: recipe({ source: 7 }), source: held },
+    ]
+    for (const job of jobs) {
+      const compact = compactJob(job)
+      expect(renderJobKey(compact)).toBe(renderJobKey(job))
+      const audio =
+        compact.kind === 'preset' ? compact.sample : compact.kind === 'chain' ? compact.input : compact.kind === 'made' ? compact.source : undefined
+      expect(audio?.audio.channels[0].buffer.byteLength).toBe(40)
+    }
+    const plain: RenderJob[] = [
+      { kind: 'sound', soundId: FACTORY_SOUNDS[0].id },
+      { kind: 'preset', patch: PRESETS[0] },
+      { kind: 'chain', patch: CHAINS[0], input: { key: null, audio: silence } },
+    ]
+    for (const job of plain) expect(compactJob(job)).toBe(job)
   })
 })

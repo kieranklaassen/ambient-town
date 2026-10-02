@@ -128,9 +128,9 @@ function watcher() {
   const intent = new WarmIntent(() => handlers, env)
   intent.start()
   const frame = () => frames.splice(0).forEach((run) => run())
-  const move = (x: number, y: number, at: number, pointerType = 'mouse') => {
+  const move = (x: number, y: number, at: number, pointerType = 'mouse', buttons = 0) => {
     state.now = at
-    const event = new MouseEvent('pointermove', { clientX: x, clientY: y, bubbles: true })
+    const event = new MouseEvent('pointermove', { clientX: x, clientY: y, bubbles: true, buttons })
     Object.defineProperty(event, 'pointerType', { value: pointerType })
     document.dispatchEvent(event)
   }
@@ -199,6 +199,19 @@ describe('WarmIntent', () => {
     expect(said).toEqual([])
     rows[2].firstElementChild!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
     expect(said).toEqual([['sample', '2', 'near']])
+  })
+
+  it('does not guess while a button is down: the pointer is painting or dragging', () => {
+    list(10)
+    const { move, frame, said } = watcher()
+    move(50, 45, 0, 'mouse', 1)
+    move(50, 55, 16, 'mouse', 1)
+    frame()
+    expect(said).toEqual([])
+    // Let go on a row: from there it is followed again.
+    move(50, 65, 32)
+    frame()
+    expect(said.map((entry) => entry[1])).toContain('3')
   })
 
   it('readies the rows an arrow key is walking towards', () => {

@@ -72,6 +72,8 @@ interface Loading {
   raise: (urgency: Urgency) => void
   /** Ends the wait for a spare moment: somebody is waiting now. */
   hurry: (() => void) | null
+  /** Its audio was made ready and left out of the engine, for want of room: an ask that joined too late starts over. */
+  leftOut: boolean
 }
 
 /** How many sounds deep "made from" is followed when naming a sound's audio. */
@@ -225,10 +227,18 @@ export class SampleLoader {
         under.raise(urgency)
       }
       if (asked) under.hurry?.()
-      return under.promise
+      if (!asked) return under.promise
+      return under.promise.then((loaded) => loaded ?? (under.leftOut ? this.bring(sampleId, url, urgency, true) : null))
     }
 
-    const entry: Loading = { promise: Promise.resolve(null), asked, urgency, raise: () => {}, hurry: null }
+    const entry: Loading = {
+      promise: Promise.resolve(null),
+      asked,
+      urgency,
+      raise: () => {},
+      hurry: null,
+      leftOut: false,
+    }
     entry.promise = this.work(engine, sampleId, url, entry).finally(() => {
       if (this.loading.get(sampleId) === entry) this.loading.delete(sampleId)
     })
@@ -294,6 +304,11 @@ export class SampleLoader {
     }
     if (this.host.engine() !== engine) return null
     const already = engine.sample(sampleId)
+    if (!already && !entry.asked && entry.urgency === 'idle' && !this.hasRoom()) {
+      // Background work with no room left to hold it: its render is kept, and that is enough.
+      entry.leftOut = true
+      return null
+    }
     const loaded =
       already ??
       (audio ? await engine.adoptSample(sampleId, audio) : await engine.loadSample(sampleId, encoded!))

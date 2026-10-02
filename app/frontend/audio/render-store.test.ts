@@ -144,6 +144,14 @@ describe('IndexedDbRenderStore', () => {
     }
   })
 
+  it('keeps only the part of a buffer a channel is', async () => {
+    const store = await open(new IDBFactory())
+    const long = new Float32Array(1000).fill(0.5)
+    await store.put('part', { sampleRate: 48000, channels: [long.subarray(0, 10)] })
+    expect(store.bytes).toBe(40)
+    expect((await store.audio('part'))?.channels[0].buffer.byteLength).toBe(40)
+  })
+
   it('reads several sounds side by side', async () => {
     const factory = new IDBFactory()
     const store = await open(factory)

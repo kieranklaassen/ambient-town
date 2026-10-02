@@ -243,6 +243,8 @@ export class WarmIntent {
     const sample = { x: event.clientX, y: event.clientY, t: this.env.now() }
     if (this.last) this.velocity = nextVelocity(this.velocity, this.last, sample)
     this.last = sample
+    // A button is down: the pointer is painting or dragging, not on its way to a row.
+    if (event.buttons !== 0) return
     if (this.framed) return
     this.framed = true
     this.env.frame(() => {

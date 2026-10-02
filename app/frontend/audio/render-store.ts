@@ -14,7 +14,7 @@
 
 import type { PlanarAudio, SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
 
-import { audioBytes } from './render-jobs'
+import { audioBytes, compactAudio } from './render-jobs'
 
 export const RENDER_DATABASE = 'ambient-live-renders'
 export const RENDER_DATABASE_VERSION = 1
@@ -271,8 +271,9 @@ export class IndexedDbRenderStore implements RenderStore {
     }, USES_WRITTEN_AFTER_MS)
   }
 
-  async put(key: string, audio: PlanarAudio): Promise<void> {
+  async put(key: string, rendered: PlanarAudio): Promise<void> {
     const full = this.prefix + key
+    const audio = compactAudio(rendered)
     const entry: RenderEntry = {
       key: full,
       bytes: audioBytes(audio),

@@ -96,14 +96,56 @@ export function runRenderJob(job: RenderJob, context: FactoryRenderContext): Pro
   }
 }
 
+/** True for a channel that is all of its buffer, not a view onto part of a larger one. */
+function isWhole(channel: Float32Array): boolean {
+  return channel.byteLength === channel.buffer.byteLength
+}
+
+/**
+ * The audio with every channel in a buffer of its own size. A view onto part
+ * of a larger buffer takes all of that buffer along when it is copied to
+ * another thread or into the store: eight seconds of a minute-long sound
+ * would cross as the whole minute.
+ */
+export function compactAudio(audio: PlanarAudio): PlanarAudio {
+  if (audio.channels.every(isWhole)) return audio
+  return {
+    sampleRate: audio.sampleRate,
+    channels: audio.channels.map((channel) => (isWhole(channel) ? channel : channel.slice())),
+  }
+}
+
+/** The job with the audio it plays or processes compacted (see `compactAudio`). */
+export function compactJob(job: RenderJob): RenderJob {
+  const compact = (held: JobAudio | undefined): JobAudio | undefined => {
+    if (!held) return undefined
+    const audio = compactAudio(held.audio)
+    return audio === held.audio ? held : { key: held.key, audio }
+  }
+  switch (job.kind) {
+    case 'sound':
+      return job
+    case 'preset': {
+      const sample = compact(job.sample)
+      return sample === job.sample ? job : { ...job, sample }
+    }
+    case 'chain': {
+      const input = compact(job.input)
+      return input === job.input ? job : { ...job, input }
+    }
+    case 'made': {
+      const source = compact(job.source)
+      return source === job.source ? job : { ...job, source }
+    }
+  }
+}
+
 /** The buffers a rendered job hands over instead of copying, when it crosses to another thread. */
 export function audioTransfers(audio: PlanarAudio): ArrayBuffer[] {
   const buffers = new Set<ArrayBuffer>()
   for (const channel of audio.channels) {
     // A view onto part of a larger buffer cannot give that buffer away.
-    if (channel.buffer instanceof ArrayBuffer && channel.byteLength === channel.buffer.byteLength) {
-      buffers.add(channel.buffer)
-    }
+    if (channel.buffer instanceof ArrayBuffer && isWhole(channel)) buffers.add(channel.buffer)
   }
   return [...buffers]
 }

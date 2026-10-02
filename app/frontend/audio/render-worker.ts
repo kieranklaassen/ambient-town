@@ -3,7 +3,7 @@
 // it. The page stays free while it works, and several of these render side by
 // side (render-pool.ts). Nothing here touches a window or an audio context.
 
-import { audioTransfers, runRenderJob, type RenderJob } from './render-jobs'
+import { audioTransfers, compactAudio, runRenderJob, type RenderJob } from './render-jobs'
 
 export interface RenderAsk {
   id: number
@@ -26,7 +26,8 @@ scope.onmessage = (event) => {
   const { id, job, sampleRate } = event.data
   // One job at a time and nobody else on this thread: it renders in one go.
   runRenderJob(job, { sampleRate, sliceMs: 0 }).then(
-    (audio) => {
+    (rendered) => {
+      const audio = compactAudio(rendered)
       const channels = [...audio.channels]
       scope.postMessage({ id, ok: true, sampleRate: audio.sampleRate, channels }, audioTransfers(audio))
     },

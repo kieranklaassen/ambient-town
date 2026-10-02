@@ -251,6 +251,44 @@ describe('SampleLoader', () => {
     expect(renders.counts.read).toBe(1)
   })
 
+  it('stops taking background sounds in once there is no room, though they were all asked for at once', async () => {
+    const { loader, engine, run, renders } = setup({ budgetBytes: 2 * BYTES })
+    // As at the start of a visit: every factory sound, before any of them is in.
+    for (const sample of [pad, bell, keys, bass]) loader.preload(sample.id, sample.url, 'idle')
+    await settle()
+    expect(run).toHaveBeenCalledTimes(4)
+    expect([pad, bell, keys, bass].filter((sample) => engine.sample(sample.id))).toHaveLength(2)
+    expect(engine.adoptSample).toHaveBeenCalledTimes(2)
+    // The ones left out are rendered and kept: an ask reads them back.
+    for (const sample of [pad, bell, keys, bass]) {
+      expect(renders.kept({ kind: 'sound', soundId: sample.sound.id })).toBe(true)
+      expect(await loader.load(sample.id, sample.url)).toBe(engine.sample(sample.id))
+    }
+    expect(run).toHaveBeenCalledTimes(4)
+  })
+
+  it('still loads a sound for an ask that joins just as the background leaves it out', async () => {
+    const { loader, engine, state } = setup({ budgetBytes: BYTES })
+    const spares: Array<() => void> = []
+    state.spare = () => new Promise<void>((resolve) => spares.push(resolve))
+    loader.preload(pad.id, pad.url, 'idle')
+    loader.preload(bell.id, bell.url, 'idle')
+    await settle()
+    expect(spares).toHaveLength(2)
+    // Both get their moment: the first fills the room, the second is left out.
+    spares.forEach((spare) => spare())
+    // An ask that arrives while the second is on its way out, before it is forgotten as loading.
+    let asked: Promise<unknown> | null = null
+    for (let turn = 0; turn < 20 && !asked; turn += 1) {
+      await Promise.resolve()
+      if (engine.sample(pad.id) && !engine.sample(bell.id) && loader.isLoading(bell.id)) {
+        asked = loader.load(bell.id, bell.url)
+      }
+    }
+    expect(await (asked ?? loader.load(bell.id, bell.url))).toBe(engine.sample(bell.id))
+    expect(engine.sample(bell.id)).toBeDefined()
+  })
+
   it('keeps what is shown of a rendered sound beside its audio', async () => {
     const { loader, renders } = setup()
     await loader.load(pad.id, pad.url)

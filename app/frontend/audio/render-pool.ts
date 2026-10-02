@@ -6,7 +6,7 @@
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
-import { runRenderJob, type RenderJob } from './render-jobs'
+import { compactJob, runRenderJob, type RenderJob } from './render-jobs'
 import type { RenderAnswer, RenderAsk } from './render-worker'
 
 export interface RenderRunner {
@@ -52,12 +52,17 @@ interface Lane {
   proven: boolean
 }
 
+/** How long the workers sit with nothing to render before all but one are let go, in milliseconds. */
+export const WORKERS_REST_AFTER_MS = 30_000
+
 /**
  * A few render workers. Each renders one job at a time; a job with no free
  * worker waits its turn, first come first served (who goes first is decided
  * above, in warmer.ts). A worker that fails before it ever answered could not
  * be loaded here at all: the pool then renders on the calling thread instead,
- * for that job and every one after.
+ * for that job and every one after. Workers that have had nothing to render
+ * for a while are let go, all but one: each holds the device modules it
+ * compiled, and one is enough to answer the next ask at once.
  */
 export class WorkerRenderPool implements RenderRunner {
   private readonly width: number
@@ -68,11 +73,19 @@ export class WorkerRenderPool implements RenderRunner {
   private nextId = 1
   private broken = false
   private disposed = false
+  private readonly restAfterMs: number
+  private rest: ReturnType<typeof setTimeout> | null = null
 
-  constructor(spawn: () => RenderWorker, lanes: number, fallback: RenderRunner = new InlineRenderRunner()) {
+  constructor(
+    spawn: () => RenderWorker,
+    lanes: number,
+    fallback: RenderRunner = new InlineRenderRunner(),
+    restAfterMs = WORKERS_REST_AFTER_MS,
+  ) {
     this.spawn = spawn
     this.width = Math.max(1, Math.floor(lanes))
     this.fallback = fallback
+    this.restAfterMs = restAfterMs
   }
 
   /** One worker each; one at a time once the workers were given up on. */
@@ -93,13 +106,16 @@ export class WorkerRenderPool implements RenderRunner {
     if (this.disposed) return Promise.reject(new Error('The renderer was closed.'))
     if (this.broken) return this.fallback.run(job, sampleRate, signal)
     return new Promise<PlanarAudio>((resolve, reject) => {
-      this.queue.push({ ask: { id: this.nextId++, job, sampleRate }, resolve, reject })
+      // What the job plays is copied to the worker: only the part it plays.
+      this.queue.push({ ask: { id: this.nextId++, job: compactJob(job), sampleRate }, resolve, reject })
       this.pump()
     })
   }
 
   dispose(): void {
     this.disposed = true
+    if (this.rest !== null) clearTimeout(this.rest)
+    this.rest = null
     for (const lane of this.pool) lane.worker.terminate()
     const closed = new Error('The renderer was closed.')
     for (const lane of this.pool) lane.busy?.reject(closed)
@@ -110,7 +126,7 @@ export class WorkerRenderPool implements RenderRunner {
   private pump(): void {
     while (this.queue.length > 0) {
       const lane = this.freeLane()
-      if (!lane) return
+      if (!lane) break
       const waiting = this.queue.shift()!
       lane.busy = waiting
       try {
@@ -121,6 +137,25 @@ export class WorkerRenderPool implements RenderRunner {
         waiting.reject(failure)
       }
     }
+    this.restLater()
+  }
+
+  /** Starts the wait after which idle workers are let go, or ends it when there is work again. */
+  private restLater(): void {
+    const idle = this.queue.length === 0 && this.pool.every((lane) => lane.busy === null)
+    if (!idle || this.pool.length <= 1) {
+      if (this.rest !== null) clearTimeout(this.rest)
+      this.rest = null
+      return
+    }
+    if (this.rest !== null) return
+    this.rest = setTimeout(() => {
+      this.rest = null
+      // One stays, one that has rendered before if there is one: its modules are compiled.
+      const keep = this.pool.find((lane) => lane.proven) ?? this.pool[0]
+      for (const lane of this.pool) if (lane !== keep) lane.worker.terminate()
+      this.pool.splice(0, this.pool.length, keep)
+    }, this.restAfterMs)
   }
 
   private freeLane(): Lane | null {
