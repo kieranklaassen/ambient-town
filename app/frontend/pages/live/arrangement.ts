@@ -603,6 +603,15 @@ export class Arrangement {
     this.document.apply(op, { gesture: this.gesture ?? DEPTH_GESTURE, label })
   }
 
+  /**
+   * The steps undo would take back, oldest first, each by the number the
+   * document gave it. Whoever made a step can find it here again later, and
+   * count how many undos reach it.
+   */
+  get undoSteps(): readonly number[] {
+    return this.document.history.undoStack.map((entry) => entry.seq)
+  }
+
   undo(): boolean {
     this.endGesture()
     const undone = this.document.undo() !== null

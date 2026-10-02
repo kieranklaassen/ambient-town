@@ -286,13 +286,19 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     stripView,
     setStripView,
     setPanes,
+    agentPane,
+    agentCols,
+    setAgentPane,
+    agentFits,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,
     startDeviceDrag,
     moveDeviceDrag,
+    startAgentDrag,
+    moveAgentDrag,
     endDrag,
-  } = useWorkstationPanes(browserStorage())
+  } = useWorkstationPanes(browserStorage(), agent.window.open)
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
   const selected = useMemo(
@@ -1133,6 +1139,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     previewMode,
     panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows },
     stripView,
+    agentPane,
+    agentCols,
+    agentOpen: agent.window.open,
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -1205,6 +1214,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setPreviewMode: changePreviewMode,
     setPanes,
     setStripView,
+    setAgentPane,
     setShortcutsOpen,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
@@ -1276,7 +1286,28 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       >
         <Head title="Ambient Live" />
         <ShortcutOverlay open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-        <AgentWindow model={agent.window} storage={browserStorage()} />
+        <AgentWindow
+          model={agent.window}
+          storage={browserStorage()}
+          docked={layout.agentCols > 0}
+          canDock={agentFits}
+          onDockedChange={(docked) => setAgentPane(docked ? 'docked' : 'floating')}
+          style={paneVars({
+            col: layout.timelineCol + layout.timelineCols,
+            row: layout.contentStart,
+            rows: layout.contentRows,
+          })}
+        >
+          <PaneSplitter
+            orientation="vertical"
+            edge="left"
+            label="Resize agent"
+            testId="pane-splitter-agent"
+            onPointerDown={startAgentDrag}
+            onPointerMove={moveAgentDrag}
+            onPointerUp={endDrag}
+          />
+        </AgentWindow>
         <header
           className="workstation-region al-bar sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-stretch border-b border-al-rule bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
@@ -1375,7 +1406,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             type="button"
             onClick={() => agent.window.setOpen(!agent.window.open)}
             aria-pressed={agent.window.open}
-            title="The agent window: ask for sounds and changes in words"
+            title="The agent: ask for sounds and changes in words"
             className={`al-cell w-[60px] border-l ${agent.window.open ? 'al-cell--on' : ''}`}
             data-testid="agent-toggle"
           >
@@ -1472,9 +1503,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           />
         </SampleBrowser>
         <Timeline
-          className="sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
+          className={`sg-col-1 ${layout.agentCols > 0 ? 'sg-span-1' : 'sg-span-edge'} sg-row-1 sg-rows-1`}
           style={paneVars({
             col: layout.timelineCol,
+            // Up to the agent pane while it is docked; to the shell's edge otherwise.
+            ...(layout.agentCols > 0 ? { span: layout.timelineCols } : {}),
             row: layout.contentStart,
             rows: layout.contentRows,
           })}

@@ -60,6 +60,9 @@ describe('get_state', () => {
       browser: { mode: 'samples', tab: 'factory' },
       previewMode: true,
       stripView: 'chain',
+      agentPane: 'docked',
+      agentCols: 19,
+      agentOpen: false,
       shortcutsOpen: false,
       browserCols: 12,
       deviceRows: 7,
@@ -371,10 +374,33 @@ describe('set_layout', () => {
       browser: { mode: 'samples', tab: 'local' },
       previewMode: true,
       stripView: 'mix',
+      agentPane: 'docked',
+      agentCols: 19,
+      agentOpen: false,
       shortcutsOpen: true,
       browserCols: 18,
       deviceRows: 12,
     })
+  })
+
+  it('docks and floats the agent, and sizes its pane, without opening or closing it', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_layout', { agentPane: 'floating' })).toMatchObject({ agentPane: 'floating', agentOpen: false })
+    expect(host.page.agentPane).toBe('floating')
+    expect(await call(host, 'set_layout', { agentPane: 'docked', agentCols: 24 })).toMatchObject({
+      agentPane: 'docked',
+      agentCols: 24,
+      agentOpen: false,
+    })
+    // Only the pane that was named: the browser and the bottom bar keep their sizes.
+    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 7 })
+    host.page.agentOpen = true
+    expect((await call(host, 'set_layout', { agentCols: 12 })).agentOpen).toBe(true)
+
+    for (const args of [{ agentPane: 'left' }, { agentCols: 11 }, { agentCols: 61 }, { agentCols: 19.5 }]) {
+      expect(await refusal(host, 'set_layout', args)).toContain('do not fit set_layout')
+    }
+    expect(host.page.agentCols).toBe(12)
   })
 
   it('with nothing to change, answers with the view as it is', async () => {

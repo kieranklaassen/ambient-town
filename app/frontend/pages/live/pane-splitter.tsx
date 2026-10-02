@@ -2,6 +2,8 @@ import type { PointerEvent } from 'react'
 
 interface PaneSplitterProps {
   orientation: 'vertical' | 'horizontal'
+  /** The edge of its pane a vertical divider sits on: the right one unless said. */
+  edge?: 'left' | 'right'
   label: string
   testId: string
   onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void
@@ -11,6 +13,7 @@ interface PaneSplitterProps {
 
 export default function PaneSplitter({
   orientation,
+  edge = 'right',
   label,
   testId,
   onPointerDown,
@@ -29,7 +32,7 @@ export default function PaneSplitter({
       onPointerCancel={onPointerUp}
       className={
         vertical
-          ? 'absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize touch-none border-0 bg-transparent p-0 hover:bg-al-accent'
+          ? `absolute top-0 ${edge === 'left' ? 'left-0' : 'right-0'} z-20 h-full w-1.5 cursor-col-resize touch-none border-0 bg-transparent p-0 hover:bg-al-accent`
           : 'absolute top-0 right-0 left-0 z-20 h-1.5 w-full cursor-row-resize touch-none border-0 bg-transparent p-0 hover:bg-al-accent'
       }
     />

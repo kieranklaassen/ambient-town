@@ -1,13 +1,21 @@
 # Agent native
 
 Everything a person can do in Ambient Live, an agent can do too, through the
-same code paths. There is an agent window in the app to ask for things in
+same code paths. There is an agent pane in the app to ask for things in
 words, and the same tools are open to an agent that drives the page from
 outside, such as Codex.
 
+The pane docks at the right of the field and is sized by its divider; Float
+pops it out as a window, Dock puts it back, and the choice is remembered.
+Each tool call is a step in it. A step that left something in the
+arrangement's history has Undo, which takes back that step and every change
+made after it, since the history is one line. While the agent works the pane
+says which step it is on, with Stop beside it; the model never says how many
+steps are to come, so there is no total.
+
 <!-- summary:start -->
 
-84 things a person can do: 79 an agent can do too, through 77 tools, and 5 only a person can.
+86 things a person can do: 81 an agent can do too, through 77 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -133,12 +141,13 @@ A new control needs its tool and its row:
 | Change the colour scheme | Settings menu | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
 | Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the filter | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
-| Resize the browser and the bottom bar | Pane dividers | `set_layout` |  |
+| Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix | `set_layout` |  |
+| Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
 | Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | Every shortcut is one of the tools in this table. |
 | Save now | Mod+S (it also saves by itself) | `save_now` |  |
 | Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
-| Open and close the agent window and the settings menu | Header, Agent; header, gear | Person only | They are the person's view; nothing in them is out of the agent's reach. |
+| Open and close the agent pane and the settings menu | Header, Agent; header, gear | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
 ### Transport and history
 
@@ -148,6 +157,7 @@ A new control needs its tool and its row:
 | Move the playhead | Timeline ruler; Home | `seek` |  |
 | Loop on or off | Header transport; L | `set_loop` |  |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
+| Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
 ### Sounds
 
@@ -403,4 +413,6 @@ A new control needs its tool and its row:
   headless Chromium.
 - The plug-in tools have not been run against a real plug-in host.
 - Nothing was listened to. Made sounds are checked by measurement.
-- The agent window had no design round on the canvas.
+- The agent pane follows the design canvas (board Y). The sketch has Undo on
+  every step and "Step 5 of about 7"; the pane has Undo only where the
+  history can take the step back, and no total.

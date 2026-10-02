@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
-// The floating agent window over a model built by hand: what it shows for
-// each state of the conversation, and what its controls ask of the model.
+// The agent pane over a model built by hand: what it shows for each state of
+// the conversation, what its controls ask of the model, and its two places,
+// docked in the shell and floating over the page.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -11,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToolActivity } from '@/agent/run'
 import { memoryStorage } from '@/agent/testing'
-import AgentWindow, { AGENT_WINDOW_PLACE_KEY, summarizeArguments } from '@/pages/live/agent-window'
+import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
+import AgentWindow, { AGENT_WINDOW_PLACE_KEY, progressWords, summarizeArguments } from '@/pages/live/agent-window'
 import type { AgentWindowModel, TranscriptEntry } from '@/pages/live/use-agent'
 
 beforeEach(() => {
@@ -31,12 +33,15 @@ function buildModel(overrides: Partial<AgentWindowModel> = {}) {
     server: { available: true, model: 'claude-test' },
     entries: [],
     busy: false,
+    progress: null,
     canResume: false,
     usage: { input: 0, output: 0 },
     send: vi.fn<AgentWindowModel['send']>(),
     stop: vi.fn<AgentWindowModel['stop']>(),
     resume: vi.fn<AgentWindowModel['resume']>(),
     clear: vi.fn<AgentWindowModel['clear']>(),
+    undoFor: vi.fn<AgentWindowModel['undoFor']>(() => null),
+    undo: vi.fn<AgentWindowModel['undo']>(),
     ...overrides,
   } satisfies AgentWindowModel
 }
@@ -76,7 +81,11 @@ describe('AgentWindow', () => {
     const dialog = screen.getByTestId('agent-window')
     expect(dialog.getAttribute('role')).toBe('dialog')
     expect(dialog.getAttribute('aria-label')).toBe('Agent')
+    expect(dialog.dataset.pane).toBe('floating')
+    expect(screen.getByTestId('agent-status').textContent).toBe('ready')
+    expect(screen.getByTestId('agent-status').title).toBe('The model is claude-test')
     expect(screen.getByTestId('agent-model').textContent).toBe('claude-test')
+    expect(input().placeholder).toBe('Ask for a sound or a change')
     expect(input().disabled).toBe(false)
     expect(input().getAttribute('aria-label')).toBe('Message to the agent')
     expect(document.activeElement).toBe(input())
@@ -89,10 +98,9 @@ describe('AgentWindow', () => {
   it('says the static build has no chat, and that an outside agent can still use the app', () => {
     const { model } = show({ server: null })
     const note = screen.getByTestId('agent-unavailable')
-    expect(note.textContent).toContain(
-      'The agent window talks to a language model through the Rails app, and this build runs without it.',
-    )
-    expect(note.textContent).toContain('An agent that drives this page from outside')
+    expect(note.textContent).toContain('The chat needs the full app and a model key, and this build runs without them.')
+    expect(note.textContent).toContain('An agent outside this page')
+    expect(screen.getByTestId('agent-status').textContent).toBe('not available')
     expect(note.textContent).toContain('WebMCP')
     expect(note.textContent).toContain('window.ambientLive')
     expect(note.textContent).not.toContain('ANTHROPIC_API_KEY')
@@ -123,19 +131,47 @@ describe('AgentWindow', () => {
     expect(model.send).not.toHaveBeenCalled()
   })
 
+  it('lists what still works from outside where it cannot talk: every tool, by area', () => {
+    show({ server: null })
+    const [works, ...others] = screen.getAllByTestId('agent-group')
+    expect(others).toHaveLength(0)
+    expect(works.textContent).toBe(`Works from outside${AGENT_TOOLS.length}`)
+
+    const areas = screen.getAllByTestId('agent-outside-area')
+    expect(areas.map((row) => row.firstElementChild!.textContent)).toEqual(TOOL_AREAS.map((area) => area.label))
+    expect(areas.reduce((count, row) => count + Number(row.lastElementChild!.textContent), 0)).toBe(AGENT_TOOLS.length)
+    expect(areas[1].title).toContain('undo')
+
+    // The head folds its list away and brings it back.
+    fireEvent.click(works)
+    expect(works.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByTestId('agent-outside-area')).toBeNull()
+    fireEvent.click(works)
+    expect(screen.getAllByTestId('agent-outside-area')).toHaveLength(TOOL_AREAS.length)
+  })
+
   it('still shows what outside agents did when the window itself cannot talk', () => {
     show({
       server: null,
-      entries: [{ id: 1, kind: 'tool', activity: activity({ caller: 'script' }) }],
+      entries: [
+        { id: 1, kind: 'tool', activity: activity({ caller: 'script' }) },
+        { id: 2, kind: 'tool', activity: activity({ id: 2, caller: 'webmcp' }) },
+      ],
     })
     expect(screen.getByTestId('agent-unavailable')).toBeTruthy()
-    expect(screen.getAllByTestId('agent-tool-row')).toHaveLength(1)
+    expect(screen.getAllByTestId('agent-group')[1].textContent).toBe('From outside2')
+    const rows = screen.getAllByTestId('agent-tool-row')
+    expect(rows).toHaveLength(2)
+    // With no conversation to sit under, a step starts at the pane's edge.
+    expect(rows[0].querySelector('button')!.className).toContain('pl-1.5')
   })
 
   it('offers things to ask for on an empty transcript, and sends the one that is clicked', () => {
     const { model } = show()
-    const suggestions = within(screen.getByTestId('agent-suggestions')).getAllByRole('button')
+    const suggestions = within(screen.getByTestId('agent-suggestions')).getAllByTestId('agent-suggestion')
     expect(suggestions).toHaveLength(4)
+    expect(suggestions.every((row) => row.tagName === 'BUTTON')).toBe(true)
+    expect(screen.getByTestId('agent-group').textContent).toBe('Try4')
     expect(suggestions[3].textContent).toBe('What is on the timeline right now?')
     fireEvent.click(suggestions[3])
     expect(model.send).toHaveBeenCalledTimes(1)
@@ -170,28 +206,41 @@ describe('AgentWindow', () => {
     expect(model.send).toHaveBeenCalledTimes(1)
   })
 
-  it('sends with the Send button, which waits for words', () => {
+  it('sends with the Send button, which points at the composer while there are no words', () => {
     const { model } = show()
     const send = screen.getByTestId('agent-send') as HTMLButtonElement
-    expect(send.disabled).toBe(true)
+    expect(send.disabled).toBe(false)
+    expect(send.className).toContain('al-cell--on')
+    input().blur()
+    fireEvent.click(send)
+    expect(model.send).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(input())
     type('   ')
-    expect(send.disabled).toBe(true)
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(model.send).not.toHaveBeenCalled()
 
     type('Paint it across the first half')
-    expect(send.disabled).toBe(false)
     fireEvent.click(send)
+    expect(model.send).toHaveBeenCalledTimes(1)
     expect(model.send).toHaveBeenCalledWith('Paint it across the first half')
     expect(input().value).toBe('')
-    expect(send.disabled).toBe(true)
   })
 
-  it('shows Stop in place of Send while the agent works, and keeps what is typed meanwhile', () => {
-    const { model } = show({ busy: true, canResume: true, entries: [{ id: 1, kind: 'person', text: 'Make a pad' }] })
-    expect(screen.queryByTestId('agent-send')).toBeNull()
-    expect(screen.getByTestId('agent-busy').textContent).toBe('Working…')
+  it('shows Stop beside how far the agent is while it works, and keeps what is typed meanwhile', () => {
+    const { model } = show({
+      busy: true,
+      progress: { done: 0, running: null },
+      canResume: true,
+      entries: [{ id: 1, kind: 'person', text: 'Make a pad' }],
+    })
+    const send = screen.getByTestId('agent-send') as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    expect(send.className).not.toContain('al-cell--on')
+    expect(screen.getByTestId('agent-status').textContent).toBe('working')
+    expect(input().placeholder).toBe('Add to this, or ask for a change')
+    expect(screen.getByTestId('agent-busy').textContent).toBe('Thinking')
     expect(screen.getByTestId('agent-busy').getAttribute('role')).toBe('status')
+    expect(screen.queryByTestId('agent-tool-running')).toBeNull()
     // Try again waits until the work in hand is over.
     expect(screen.queryByTestId('agent-resume')).toBeNull()
 
@@ -215,11 +264,12 @@ describe('AgentWindow', () => {
     ]
     show({ entries })
     const rows = Array.from(screen.getByTestId('agent-transcript').children) as HTMLElement[]
+    // Each thing said comes after who said it.
     expect(rows.map((row) => [row.dataset.testid, row.textContent])).toEqual([
-      ['agent-said-person', 'Make a pad'],
-      ['agent-said-agent', 'Here is a glassy one.\nIt loops.'],
+      ['agent-said-person', 'YouMake a pad'],
+      ['agent-said-agent', 'AgentHere is a glassy one.\nIt loops.'],
       ['agent-note', 'Stopped.'],
-      ['agent-said-person', 'Carry on'],
+      ['agent-said-person', 'YouCarry on'],
       ['agent-note', 'The server could not be reached.'],
     ])
 
@@ -250,11 +300,15 @@ describe('AgentWindow', () => {
     })
     const [done, failed] = screen.getAllByTestId('agent-tool-row')
 
-    expect(done.tagName).toBe('DETAILS')
     expect(done.dataset.tool).toBe('set_theme')
     expect(done.dataset.ok).toBe('true')
-    const summary = done.querySelector('summary')!
+    const summary = done.querySelector('button')!
     expect(summary.textContent).toBe('Change the colour schemetheme: paper')
+    // Shut until it is asked for.
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    expect(done.querySelector('pre')).toBeNull()
+    fireEvent.click(summary)
+    expect(summary.getAttribute('aria-expanded')).toBe('true')
     expect(done.querySelector('pre')!.textContent).toBe(
       'set_theme {\n "theme": "paper"\n}\n\n{\n "theme": "paper"\n}',
     )
@@ -262,7 +316,8 @@ describe('AgentWindow', () => {
 
     expect(failed.dataset.tool).toBe('add_strokes')
     expect(failed.dataset.ok).toBe('false')
-    expect(failed.querySelector('summary')!.textContent).toBe('Paint strokessoundId: 2000000000 · strokes: 3')
+    expect(failed.querySelector('button')!.textContent).toBe('Paint strokessoundId: 2000000000 · strokes: 3')
+    fireEvent.click(failed.querySelector('button')!)
     expect(failed.querySelector('p')!.textContent).toBe(
       'There is no sound 2000000000. Call list_sounds for the ids there are.',
     )
@@ -284,6 +339,53 @@ describe('AgentWindow', () => {
       .getAllByTestId('agent-tool-row')
       .map((row) => row.querySelector('[title="Called by an agent outside this window"]')?.textContent ?? null)
     expect(badges).toEqual([null, 'WebMCP', 'script'])
+  })
+
+  it('shows the call that runs now as a step of its own, and counts the steps in words', () => {
+    show({
+      busy: true,
+      progress: { done: 4, running: { tool: 'create_sound', title: 'Make a sound', arguments: { name: 'Harbour bells' } } },
+      entries: [{ id: 1, kind: 'person', text: 'Make three sounds' }],
+    })
+    const running = screen.getByTestId('agent-tool-running')
+    expect(running.dataset.tool).toBe('create_sound')
+    expect(running.textContent).toBe('Make a soundname: Harbour bells')
+    expect(screen.getByTestId('agent-busy').textContent).toBe('Step 5')
+  })
+
+  it('offers Undo on a step the history can still take back, and says how far it reaches', () => {
+    const painted = activity({ id: 1, tool: 'add_strokes', title: 'Paint strokes', steps: [4] })
+    const later = activity({ id: 2, tool: 'add_strokes', title: 'Paint strokes', steps: [5] })
+    const gone = activity({ id: 3, tool: 'add_strokes', title: 'Paint strokes', steps: [6] })
+    const read = activity({ id: 4, tool: 'list_strokes', title: 'Read the field' })
+    const reach = new Map<number, ReturnType<AgentWindowModel['undoFor']>>([
+      [1, { changes: 3 }],
+      [2, { changes: 1 }],
+      [3, 'undone'],
+    ])
+    const { model, ...view } = show({
+      undoFor: vi.fn<AgentWindowModel['undoFor']>((asked) => reach.get(asked.id) ?? null),
+      entries: [painted, later, gone, read].map((entry, index) => ({ id: index + 1, kind: 'tool', activity: entry })),
+    })
+    const rows = screen.getAllByTestId('agent-tool-row')
+    const undo = (row: HTMLElement) => within(row).queryByTestId('agent-undo')
+
+    expect(undo(rows[0])!.title).toBe('Take this step back, and the 2 changes made after it')
+    reach.set(1, { changes: 2 })
+    view.rerender(<AgentWindow model={{ ...model }} storage={null} />)
+    expect(undo(rows[0])!.title).toBe('Take this step back, and the change made after it')
+    expect(undo(rows[1])!.title).toBe('Take this step back')
+    expect(undo(rows[2])).toBeNull()
+    expect(within(rows[2]).getByTestId('agent-undone').textContent).toBe('Undone')
+    // A call that left nothing in the history has nothing to offer.
+    expect(undo(rows[3])).toBeNull()
+    expect(within(rows[3]).queryByTestId('agent-undone')).toBeNull()
+
+    fireEvent.click(undo(rows[0])!)
+    expect(model.undo).toHaveBeenCalledTimes(1)
+    expect(model.undo).toHaveBeenCalledWith(painted)
+    // Undo is not the row's own click: the call stays shut.
+    expect(rows[0].querySelector('pre')).toBeNull()
   })
 
   it('offers Try again when the last message got no answer', () => {
@@ -329,6 +431,81 @@ describe('AgentWindow', () => {
     fireEvent.click(close)
     expect(model.setOpen).toHaveBeenCalledTimes(1)
     expect(model.setOpen).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('progressWords', () => {
+  it('says thinking until a call runs, then which step it is, and never a total', () => {
+    expect(progressWords(null)).toBe('Working')
+    expect(progressWords({ done: 0, running: null })).toBe('Thinking')
+    const running = { tool: 'add_strokes', title: 'Paint strokes', arguments: {} }
+    expect(progressWords({ done: 0, running })).toBe('Step 1')
+    expect(progressWords({ done: 4, running })).toBe('Step 5')
+    expect(progressWords({ done: 5, running: null })).toBe('Step 5 done, thinking')
+  })
+})
+
+describe('AgentWindow docked', () => {
+  function dock(overrides: Partial<AgentWindowModel> = {}, canDock = true, docked = true) {
+    const model = buildModel(overrides)
+    const onDockedChange = vi.fn<(docked: boolean) => void>()
+    render(
+      <AgentWindow
+        model={model}
+        storage={null}
+        docked={docked}
+        canDock={canDock}
+        onDockedChange={onDockedChange}
+        style={{ ['--sg-col' as string]: 54 }}
+      >
+        <button type="button" data-testid="divider" />
+      </AgentWindow>,
+    )
+    return { model, onDockedChange }
+  }
+
+  it('is a pane of the shell where the shell puts it, with its divider, and not a dialog', () => {
+    dock()
+    const pane = screen.getByTestId('agent-window')
+    expect(pane.dataset.pane).toBe('docked')
+    expect(pane.getAttribute('role')).toBeNull()
+    expect(pane.getAttribute('aria-label')).toBe('Agent')
+    expect(pane.className).toContain('workstation-region')
+    expect(pane.className).not.toContain('fixed')
+    expect(pane.style.getPropertyValue('--sg-col')).toBe('54')
+    expect(pane.style.left).toBe('')
+    expect(pane.style.width).toBe('')
+    expect(within(pane).getByTestId('divider')).toBeTruthy()
+    expect(screen.queryByTitle('Drag to move')).toBeNull()
+  })
+
+  it('leaves the keys to the instrument when it comes back open with the page', () => {
+    dock()
+    expect(document.activeElement).not.toBe(input())
+  })
+
+  it('pops out with Float', () => {
+    const { onDockedChange } = dock()
+    expect(screen.queryByTestId('agent-dock')).toBeNull()
+    fireEvent.click(screen.getByTestId('agent-float'))
+    expect(onDockedChange).toHaveBeenCalledTimes(1)
+    expect(onDockedChange).toHaveBeenCalledWith(false)
+  })
+
+  it('docks again with Dock, which a page too narrow for the pane holds back', () => {
+    const wide = dock({}, true, false)
+    expect(screen.queryByTestId('agent-float')).toBeNull()
+    expect(screen.queryByTestId('divider')).toBeNull()
+    fireEvent.click(screen.getByTestId('agent-dock'))
+    expect(wide.onDockedChange).toHaveBeenCalledWith(true)
+    cleanup()
+
+    const narrow = dock({}, false, false)
+    const button = screen.getByTestId('agent-dock') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toBe('The page is too narrow to dock the agent')
+    fireEvent.click(button)
+    expect(narrow.onDockedChange).not.toHaveBeenCalled()
   })
 })
 

@@ -38,12 +38,13 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Change the colour scheme', where: 'Settings menu', tools: ['set_theme'] },
       { action: 'Switch the browser between samples, presets and chains, and between its tabs', where: 'Browser tabs', tools: ['set_layout'] },
       { action: 'Turn Preview on and off: whether a click on a browser row also plays it', where: 'Browser, Preview cell beside the filter', tools: ['set_layout'], note: 'What a row sounds like is the agent\'s through audition_sound and audition_patch either way.' },
-      { action: 'Resize the browser and the bottom bar', where: 'Pane dividers', tools: ['set_layout'] },
+      { action: 'Resize the browser, the bottom bar and the docked agent pane', where: 'Pane dividers', tools: ['set_layout'] },
       { action: 'Switch the bottom bar between the chain and the mix', where: 'Bottom bar, Chain and Mix; paint toolbar, Mix', tools: ['set_layout'] },
+      { action: 'Dock the agent at the right of the field, or float it as a window', where: 'Agent pane, Float and Dock', tools: ['set_layout'], note: 'Where the floating window sits is the person\'s to drag.' },
       { action: 'Open the keyboard-shortcut sheet', where: '? key; Settings menu', tools: ['set_layout'], note: 'Every shortcut is one of the tools in this table.' },
       { action: 'Save now', where: 'Mod+S (it also saves by itself)', tools: ['save_now'] },
       person('Sign in and out', 'Login page; Settings menu, Sign out', 'Signing in is the person proving who they are.'),
-      person('Open and close the agent window and the settings menu', 'Header, Agent; header, gear', 'They are the person\'s view; nothing in them is out of the agent\'s reach.'),
+      person('Open and close the agent pane and the settings menu', 'Header, Agent; header, gear', 'They are the person\'s view; nothing in them is out of the agent\'s reach.'),
     ],
   },
   {
@@ -53,6 +54,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Move the playhead', where: 'Timeline ruler; Home', tools: ['seek'] },
       { action: 'Loop on or off', where: 'Header transport; L', tools: ['set_loop'] },
       { action: 'Undo and redo', where: 'Header; Mod+Z, Mod+Shift+Z', tools: ['undo', 'redo'], note: 'One history, shared with the person.' },
+      { action: 'Take back a step the agent took', where: 'Agent pane, Undo on a step', tools: ['undo'], note: 'The same history: a step goes with every change made after it, so it is undo as many times as that.' },
     ],
   },
   {

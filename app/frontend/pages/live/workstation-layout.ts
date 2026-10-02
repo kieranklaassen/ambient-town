@@ -10,6 +10,7 @@ export const WORKSTATION_CELL = 20
 
 export const MIN_BROWSER_COLS = 6
 export const MIN_TIMELINE_COLS = 12
+export const MIN_AGENT_COLS = 12
 export const MIN_DEVICE_ROWS = 2
 export const MIN_TIMELINE_ROWS = 6
 
@@ -22,12 +23,18 @@ export interface WorkstationSize {
 export interface WorkstationPaneIntent {
   browserCols: number
   deviceRows: number
+  /** The width asked for the agent pane while it is docked and open; absent or 0 when it is not. */
+  agentCols?: number
 }
 
 export interface WorkstationLayout {
   headerRows: number
   browserCols: number
   timelineCol: number
+  /** The field's width; the agent pane, when it is docked, starts right after it. */
+  timelineCols: number
+  /** 0 when the agent pane is not docked: it is closed, it floats, or the shell is too narrow for it. */
+  agentCols: number
   contentStart: number
   contentRows: number
   deviceStart: number
@@ -41,6 +48,8 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   headerRows: 1,
   browserCols: 12,
   timelineCol: 13,
+  timelineCols: 36,
+  agentCols: 0,
   contentStart: 2,
   contentRows: 22,
   deviceStart: 24,
@@ -94,6 +103,45 @@ export function storeStripView(storage: StorageLike | null, view: StripView): vo
   }
 }
 
+/** 380px: a suggestion fits on one row of the agent pane. */
+export const DEFAULT_AGENT_COLS = 19
+
+/**
+ * Where the agent sits while it is open: a pane at the right of the field,
+ * or a window over the page that is moved by its title bar.
+ */
+export const AGENT_PANES = ['docked', 'floating'] as const
+export type AgentPane = (typeof AGENT_PANES)[number]
+
+export const DEFAULT_AGENT_PANE: AgentPane = 'docked'
+export const AGENT_PANE_STORAGE_KEY = 'ambient-live.agent-pane'
+
+export function isAgentPane(value: unknown): value is AgentPane {
+  return AGENT_PANES.some((pane) => pane === value)
+}
+
+export function readStoredAgentPane(storage: StorageLike | null): AgentPane {
+  try {
+    const stored = storage?.getItem(AGENT_PANE_STORAGE_KEY)
+    return isAgentPane(stored) ? stored : DEFAULT_AGENT_PANE
+  } catch {
+    return DEFAULT_AGENT_PANE
+  }
+}
+
+export function storeAgentPane(storage: StorageLike | null, pane: AgentPane): void {
+  try {
+    storage?.setItem(AGENT_PANE_STORAGE_KEY, pane)
+  } catch {
+    // Storage full or blocked: the choice holds for this visit only.
+  }
+}
+
+/** A shell this many cells wide has room for the agent pane beside the browser and the field. */
+export function agentPaneFits(colCount: number): boolean {
+  return colCount >= MIN_BROWSER_COLS + MIN_TIMELINE_COLS + MIN_AGENT_COLS
+}
+
 export function snapCount(px: number, cellPx: number): number {
   if (cellPx <= 0) return 1
   return Math.max(1, Math.round(px / cellPx))
@@ -104,7 +152,19 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * Integer-cell placement for the three-region shell.
+ * The fallback, with the agent pane in it when one is asked for: an agent
+ * that is open and docked when the page loads is a pane from the first
+ * render, not a window that turns into one.
+ */
+function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
+  if ((intent.agentCols ?? 0) <= 0) return FALLBACK_LAYOUT
+  const agentCols = clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, FALLBACK_LAYOUT.timelineCols - MIN_TIMELINE_COLS)
+  return { ...FALLBACK_LAYOUT, agentCols, timelineCols: FALLBACK_LAYOUT.timelineCols - agentCols }
+}
+
+/**
+ * Integer-cell placement for the shell: header, browser, field and bottom
+ * bar, and the agent pane at the right of the field while it is docked.
  * Header + content + devices always consume every complete row in the viewport.
  */
 export function layoutWorkstation(
@@ -112,16 +172,21 @@ export function layoutWorkstation(
   intent: WorkstationPaneIntent,
 ): WorkstationLayout {
   const cellPx = size.cellPx
-  if (cellPx <= 0 || size.widthPx <= 0 || size.heightPx <= 0) return FALLBACK_LAYOUT
+  if (cellPx <= 0 || size.widthPx <= 0 || size.heightPx <= 0) return fallbackLayout(intent)
 
   const colCount = Math.max(MIN_BROWSER_COLS + MIN_TIMELINE_COLS, Math.floor(size.widthPx / cellPx))
   const rowCount = Math.floor(size.heightPx / cellPx)
   const headerRows = HEADER_ROWS
   const minBodyRows = MIN_TIMELINE_ROWS + MIN_DEVICE_ROWS
-  if (rowCount < headerRows + minBodyRows) return FALLBACK_LAYOUT
+  if (rowCount < headerRows + minBodyRows) return fallbackLayout(intent)
 
-  const maxBrowserCols = colCount - MIN_TIMELINE_COLS
+  // The agent pane docks only where the browser and the field keep their least beside it.
+  const docked = (intent.agentCols ?? 0) > 0 && agentPaneFits(colCount)
+  const maxBrowserCols = colCount - MIN_TIMELINE_COLS - (docked ? MIN_AGENT_COLS : 0)
   const browserCols = clamp(intent.browserCols, MIN_BROWSER_COLS, maxBrowserCols)
+  const agentCols = docked
+    ? clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, colCount - MIN_TIMELINE_COLS - browserCols)
+    : 0
 
   const maxDeviceRows = rowCount - headerRows - MIN_TIMELINE_ROWS
   const deviceRows = clamp(intent.deviceRows, MIN_DEVICE_ROWS, maxDeviceRows)
@@ -134,6 +199,8 @@ export function layoutWorkstation(
     headerRows,
     browserCols,
     timelineCol: browserCols + 1,
+    timelineCols: colCount - browserCols - agentCols,
+    agentCols,
     contentStart,
     contentRows,
     deviceStart,

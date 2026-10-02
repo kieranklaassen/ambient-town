@@ -21,6 +21,13 @@ export interface ToolActivity {
   arguments: unknown
   outcome: ToolOutcome
   at: number
+  /**
+   * The undo steps the call left in the arrangement's history, as
+   * `Arrangement.undoSteps` numbers them: what the agent pane's Undo on this
+   * call takes back. Empty or absent for a call that put nothing there
+   * (reading, the instrument, a made sound).
+   */
+  steps?: readonly number[]
 }
 
 type ActivityListener = (activity: ToolActivity) => void
@@ -79,7 +86,9 @@ export async function runTool(
   caller: ToolCaller,
 ): Promise<ToolOutcome> {
   const tool = agentTool(name)
+  const before = new Set(host?.arrangement.undoSteps)
   const outcome = await attempt(host, tool, name, args)
+  const steps = (host?.arrangement.undoSteps ?? []).filter((step) => !before.has(step))
   const activity: ToolActivity = {
     id: nextActivity++,
     caller,
@@ -88,6 +97,7 @@ export async function runTool(
     arguments: args ?? {},
     outcome,
     at: Date.now(),
+    ...(steps.length > 0 ? { steps } : {}),
   }
   for (const listener of [...listeners]) listener(activity)
   return outcome

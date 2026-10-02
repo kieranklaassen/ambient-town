@@ -19,7 +19,7 @@ import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
-import { DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
+import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
 
 import type { AgentHost, AgentPageState, SoundEntry } from './host'
 
@@ -103,6 +103,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     previewMode: true,
     panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
     stripView: 'chain',
+    agentPane: 'docked',
+    agentCols: DEFAULT_AGENT_COLS,
+    agentOpen: false,
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
@@ -212,11 +215,15 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setPreviewMode: (on) => {
       page.previewMode = on
     },
-    setPanes: (panes) => {
+    setPanes: ({ agentCols, ...panes }) => {
       page.panes = { ...page.panes, ...panes }
+      if (agentCols !== undefined) page.agentCols = agentCols
       viewRows[page.stripView] = page.panes.deviceRows
     },
     setStripView: showView,
+    setAgentPane: (pane) => {
+      page.agentPane = pane
+    },
     setShortcutsOpen: (open) => {
       page.shortcutsOpen = open
     },

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 
 import { onToolActivity, runTool, toolDefinitions, type ToolActivity } from './run'
@@ -196,6 +197,26 @@ describe('onToolActivity', () => {
     expect(heard[0].outcome).toBe(outcome)
     expect(heard[0].at).toBeGreaterThanOrEqual(before)
     expect(heard[0].at).toBeLessThanOrEqual(Date.now())
+  })
+
+  it('says which undo steps a call left in the history, and nothing for a call that left none', async () => {
+    const { heard, stop } = listen()
+    const host = createTestHost()
+    const strokes = [{ soundId: FACTORY_SAMPLES[0].id, startSec: 0 }]
+    await runTool(host, 'add_strokes', { strokes }, 'window')
+    await runTool(host, 'add_strokes', { strokes: [{ ...strokes[0], startSec: 16 }] }, 'window')
+    await runTool(host, 'set_theme', { theme: 'water' }, 'window')
+    await runTool(host, 'undo', {}, 'window')
+    await runTool(null, 'get_state', {}, 'window')
+    stop()
+
+    const [first, second, theme, undo, early] = heard
+    expect(first.steps).toHaveLength(1)
+    expect(second.steps).toHaveLength(1)
+    expect(second.steps![0]).toBeGreaterThan(first.steps![0])
+    // What the header's undo would take back, oldest first: only the first is left after the undo.
+    expect(host.arrangement.undoSteps).toEqual(first.steps)
+    for (const none of [theme, undo, early]) expect('steps' in none).toBe(false)
   })
 
   it('names the caller of each call, whichever of the three it was', async () => {
