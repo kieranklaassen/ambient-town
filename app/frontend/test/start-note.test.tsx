@@ -101,6 +101,22 @@ describe('StartNote', () => {
     expect(undescribedControls(container)).toEqual([])
   })
 
+  it('folds on a narrow field: the buttons go under a sentence that may break, and nothing is wider than the field', () => {
+    // No layout in jsdom: the classes are what a phone gets (`start/phone.mjs` measures it in a browser).
+    note(HOSTED)
+    const box = screen.getByTestId('start-note')
+    expect(box.className).toContain('flex-wrap')
+    expect(box.className).toContain('max-w-full')
+    const line = screen.getByTestId('start-line')
+    expect(line.className).toContain('min-w-0')
+    expect(line.className).not.toContain('whitespace-nowrap')
+    // The two buttons stay together, in a row of their own, taller under a finger.
+    const buttons = screen.getByTestId('start-another').parentElement
+    expect(buttons).toBe(screen.getByTestId('start-plain').parentElement)
+    expect(buttons).not.toBe(box)
+    expect(buttons?.className).toContain('pointer-coarse:min-h-[30px]')
+  })
+
   it('has its own words in the info view for the line and for each button', () => {
     note(HALL)
     expect(infoOf('start-line')).toEqual(startInfo(HALL))

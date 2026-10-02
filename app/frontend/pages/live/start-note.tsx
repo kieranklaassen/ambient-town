@@ -34,6 +34,12 @@ export function startInfo(start: PieceStart | null): { title: string; text: stri
  * space it sits in and its seed, with a press to draw another start and one
  * to go back to a plain one. It goes with the first stroke, as the line above
  * it does.
+ *
+ * On a field too narrow for one row (a phone, a wide browser pane) the
+ * buttons go under the sentence, and a sentence still too long breaks: it is
+ * never wider than the field, and the buttons are never off it. Each part has
+ * its own border and overlaps its neighbour's by a pixel, so that the lines
+ * between them are single in one row and in two.
  */
 export function StartNote({ start, pressable, onAnother, onPlain }: StartNoteProps) {
   // The field under it would move the playhead: the press is the button's.
@@ -41,24 +47,25 @@ export function StartNote({ start, pressable, onAnother, onPlain }: StartNotePro
   const entry = startInfo(start)
   return (
     <span
-      className={`flex h-5 items-stretch border border-al-border bg-al-sunken ${pressable ? 'pointer-events-auto' : ''}`}
+      className={`flex max-w-full flex-wrap items-stretch justify-center pt-px pl-px ${pressable ? 'pointer-events-auto' : ''}`}
       role="group"
       aria-label="This start"
       data-testid="start-note"
       data-space={start?.space ?? 'plain'}
     >
       <span
-        className="flex items-center px-2 whitespace-nowrap"
+        className="-mt-px -ml-px flex min-h-5 min-w-0 items-center border border-al-border bg-al-sunken px-2 text-center leading-[18px]"
         data-testid="start-line"
         {...infoProps(entry.title, entry.text)}
       >
         {start ? `Starts in ${describeStart(start)}` : 'A plain start'}
       </span>
       {pressable && (
-        <>
+        // Taller under a finger, as the cells of the phone's top row are.
+        <span className="-mt-px -ml-px flex min-h-5 border border-al-border bg-al-sunken pointer-coarse:min-h-[30px]">
           <button
             type="button"
-            className="al-cell border-l border-r-0 px-2"
+            className={`al-cell px-2 ${start ? '' : 'border-r-0'}`}
             onPointerDown={hold}
             onClick={(event) => {
               event.stopPropagation()
@@ -78,7 +85,7 @@ export function StartNote({ start, pressable, onAnother, onPlain }: StartNotePro
           {start && (
             <button
               type="button"
-              className="al-cell border-l border-r-0 px-2"
+              className="al-cell border-r-0 px-2"
               onPointerDown={hold}
               onClick={(event) => {
                 event.stopPropagation()
@@ -96,7 +103,7 @@ export function StartNote({ start, pressable, onAnother, onPlain }: StartNotePro
               Plain
             </button>
           )}
-        </>
+        </span>
       )}
     </span>
   )
