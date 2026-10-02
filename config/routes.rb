@@ -8,6 +8,18 @@ Rails.application.routes.draw do
     resources :turns, only: :create
   end
 
+  namespace :soundcloud do
+    resource :connection, only: %i[ show create destroy ]
+    get "callback", to: "callbacks#show"
+    resource :draft, only: :create
+    resources :uploads, only: %i[ create show ], param: :uid do
+      member do
+        put :audio
+        post :retry
+      end
+    end
+  end
+
   # Redirect to localhost from 127.0.0.1 to use same IP address with Vite server
   constraints(host: "127.0.0.1") do
     get "(*path)", to: redirect { |params, req| "#{req.protocol}localhost:#{req.port}/#{params[:path]}" }
