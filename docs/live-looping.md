@@ -18,7 +18,7 @@ nothing armed at all. It uses the same recorder and the same clock; see
 
 | Row | What it does |
 |---|---|
-| Device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. |
+| Device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. In the desktop app with Link on, the channels other Link programs send are listed after the hardware inputs (`Link: Main (Live)`): see "Link Audio in" in `docs/link.md`. |
 | Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
 | Meter, `Rec: with FX` / `Rec: dry` | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off. The toggle says whether takes carry the input's effect chain and level, or the input as it comes in. |
 | Layers `Keep` / `−1.5` / `−3` / `−6` | The tape loop: how many dB the earlier layers of a recording drop each time the loop lays down a new one. See below. |
@@ -143,6 +143,19 @@ while it was played:
 The **Takes** line shows the figure and which of the two it is. For a tight
 overdub, measure once on the interface in use (see `live-input-latency.md`).
 
+A Link channel is the third case, and neither of those: its sound does not go
+out and come back in, so there is no round trip. Its take is moved earlier by
+how far behind its sender the channel plays (the receiver says) plus what the
+master's chain holds back, which is the beat Link carries. The **Takes** line
+reads `−66.6 ms Link`, or `settling` until the channel's first audio has
+arrived, and **Measure** is off. `takeLatency` in `live-input-settings.ts`
+has all three (`source`: `measured`, `estimated`, `link`).
+
+The recorder reads the figure once, when a recording starts. For a device
+that is all there is to it. A Link channel's delay can grow while a recording
+runs, and is not known for the first quarter of a second or so after the
+channel opens: such a recording keeps the figure it started with.
+
 ### The first repeat
 
 A layer is finished at the instant the loop comes round, and its stroke cannot
@@ -173,7 +186,8 @@ does stopping or moving the transport.
 ## For agents
 
 Everything above is a tool as well (`docs/agent-native.md`): `get_live_input`
-and `set_input_source` for the device, channels, `with FX` and Layers;
+and `set_input_source` for the device (a Link channel is one), channels,
+`with FX` and Layers;
 `set_recording` for the record button, while the loop plays as well, and
 `keep_played` for what came in with it off; `list_sounds` with `source: "take"`,
 `save_take` and `delete_take` for the Takes tab. A take is a sound like any
@@ -259,6 +273,9 @@ recording is a `seek` when the field is more than 20 ms out (which is the
 move that was run) and a nudge that tells nobody when it is less. And the
 one wait in turning Record on, opening an input that was off, was only run
 against Chromium's stand-in device.
+
+A Link channel as the input was not part of these runs: see "What has been
+checked" in `docs/link.md` for how little of it has been.
 
 Not checked, because a cloud machine has no interface and no ears: a real
 audio interface with a piano on it, the estimate against a measured round trip

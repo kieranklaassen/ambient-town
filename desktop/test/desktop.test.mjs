@@ -104,7 +104,7 @@ function makeHome() {
   return home
 }
 
-async function launch(home, env = {}) {
+async function launch(home, env = {}, args = []) {
   // Chromium's own sandbox needs privileges a container or a CI runner lacks.
   const flags = process.platform === 'linux' ? ['--no-sandbox'] : []
   const surroundings = {
@@ -132,8 +132,8 @@ async function launch(home, env = {}) {
   }
   const app = await electron.launch(
     packaged
-      ? { executablePath: packaged, args: flags, env: surroundings }
-      : { args: [...flags, '.'], cwd: desktop, env: surroundings },
+      ? { executablePath: packaged, args: [...flags, ...args], env: surroundings }
+      : { args: [...flags, '.', ...args], cwd: desktop, env: surroundings },
   )
   const page = await app.firstWindow()
   const problems = []
@@ -1284,6 +1284,254 @@ describe(
       assert.equal(outcome.result.source, 'shell')
       await page.getByTestId('agent-unavailable').waitFor({ state: 'detached' })
       assert.equal((await pageHolds()).includes(FROM_SHELL), false)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+/**
+ * The system's Save and Open dialogs, answered by the test: the next one
+ * answers with the path given to `pick` (none given: the person closes it),
+ * and `shown` says which were asked for and what each started on.
+ */
+async function standInDialogs(app) {
+  await app.evaluate(({ dialog }) => {
+    const stand = { answer: null, shown: [] }
+    globalThis.standInDialogs = stand
+    const answer = (kind) => (...given) => {
+      stand.shown.push([kind, given.at(-1).defaultPath])
+      const picked = stand.answer
+      stand.answer = null
+      if (!picked) return Promise.resolve({ canceled: true, filePaths: [] })
+      return Promise.resolve({ canceled: false, filePath: picked, filePaths: [picked] })
+    }
+    dialog.showSaveDialog = answer('save')
+    dialog.showOpenDialog = answer('open')
+  })
+  return {
+    pick: (path) => app.evaluate((_electron, picked) => void (globalThis.standInDialogs.answer = picked), path),
+    shown: () => app.evaluate(() => globalThis.standInDialogs.shown),
+  }
+}
+
+/** The labels under File in the menu bar, with those under Open Recent. */
+const fileMenu = (app) =>
+  app.evaluate(({ Menu }) => {
+    const file = Menu.getApplicationMenu().items.find((item) => item.label === 'File')
+    const labels = (menu) => menu.items.filter((item) => item.type !== 'separator').map((item) => item.label)
+    return {
+      items: labels(file.submenu),
+      recent: labels(file.submenu.items.find((item) => item.label === 'Open Recent').submenu),
+      keys: file.submenu.items.map((item) => item.accelerator).filter(Boolean),
+    }
+  })
+
+/** Picks an item under File, as a click on it does; `recent` picks one under Open Recent. */
+const pickFromFileMenu = (app, label, recent = false) =>
+  app.evaluate(
+    ({ Menu }, [wanted, under]) => {
+      let { submenu } = Menu.getApplicationMenu().items.find((item) => item.label === 'File')
+      if (under) submenu = submenu.items.find((item) => item.label === 'Open Recent').submenu
+      submenu.items.find((item) => item.label === wanted).click()
+    },
+    [label, recent],
+  )
+
+describe(
+  'Ambient Town desktop and a session in a file',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+    /** A key as the File cell's lines write it. */
+    const KEY = process.platform === 'darwin' ? '⌘+' : 'Ctrl+'
+    let home
+    let music
+    let first
+    let second
+    let app
+    let page
+    let problems
+    let dialogs
+
+    const start = async (args = []) => {
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }, args))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('save-state').waitFor()
+    }
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    const paint = async (startSec) => {
+      const { sounds } = await call('list_sounds', { source: 'factory' })
+      await call('add_strokes', { strokes: [{ soundId: sounds[0].soundId, startSec }] })
+    }
+    const strokes = async () => (await call('get_state')).timeline.strokes
+    const named = (name) =>
+      page.waitForFunction(
+        (wanted) => document.querySelector('[data-testid="save-state"]')?.textContent === wanted,
+        name,
+      )
+    /** Waits until this many dialogs have been asked for. */
+    const asked = async (count) => {
+      for (let tries = 0; tries < 100 && (await dialogs.shown()).length < count; tries += 1) {
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      assert.equal((await dialogs.shown()).length, count)
+    }
+    /** What a session file says of itself: a zip whose first entry, stored as it is, is `session.json`. */
+    const manifest = (path) => {
+      const bytes = readFileSync(path)
+      assert.equal(bytes.readUInt32LE(0), 0x04034b50, 'not a zip')
+      const name = 30 + bytes.readUInt16LE(26)
+      assert.equal(bytes.subarray(30, name).toString(), 'session.json')
+      const from = name + bytes.readUInt16LE(28)
+      return JSON.parse(bytes.subarray(from, from + bytes.readUInt32LE(18)).toString('utf8'))
+    }
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      music = join(home, 'Music')
+      mkdirSync(music)
+      first = join(music, 'Rain study.ambient')
+      second = join(music, 'Rain, longer.ambient')
+      await start()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('has a File menu whose items carry no keys of their own, and a session that is in no file yet', async () => {
+      assert.deepEqual(await fileMenu(app), {
+        items: ['New Session', 'Open…', 'Open Recent', 'Save', 'Save As…'],
+        recent: ['No Recent Sessions'],
+        keys: [],
+      })
+      assert.equal(await page.getByTestId('save-state').textContent(), 'Untitled')
+      assert.deepEqual((await call('get_state')).session, { account: null, saved: null, unsavedChanges: false })
+    })
+
+    it('asks where at the first save, and writes the session there', async () => {
+      await paint(0)
+      // The dialog closed: nothing is written, and the session is still in no file.
+      await page.keyboard.press(`${MOD}+s`)
+      await asked(1)
+      // "Saving…" stands there until the closed dialog has answered.
+      await named('Untitled')
+      assert.equal((await call('get_state')).session.unsavedChanges, true)
+      assert.deepEqual(readdirSync(music), [])
+
+      await dialogs.pick(first)
+      await page.keyboard.press(`${MOD}+s`)
+      await named('Rain study')
+      const shown = await dialogs.shown()
+      assert.equal(shown.length, 2)
+      assert.equal(basename(shown[1][1]), 'Untitled.ambient')
+      const file = manifest(first)
+      assert.equal(file.format, 'ambient-town-session')
+      assert.equal(file.name, 'Untitled')
+      assert.deepEqual((await call('get_state')).session, {
+        account: null,
+        saved: { name: 'Rain study', changedSinceSaved: false, file: first },
+        unsavedChanges: false,
+        recentFiles: [first],
+      })
+      assert.deepEqual((await fileMenu(app)).recent, ['Rain study'])
+    })
+
+    it('saves over its file with one press and no dialog', async () => {
+      const before = statSync(first).size
+      await paint(8)
+      await page.getByLabel('edited').waitFor()
+      // The top bar has one File cell; Save is a line of it.
+      await page.getByTestId('session-menu').click()
+      assert.deepEqual(await page.getByTestId('session-menu-lines').locator('button').allTextContents(), [
+        `New session${KEY}N`,
+        `Open…${KEY}O`,
+        'Rain study',
+        `Save${KEY}S`,
+        `Save As…${KEY}Shift+S`,
+      ])
+      await page.getByTestId('session-save').click()
+      await page.getByLabel('edited').waitFor({ state: 'detached' })
+      await page.getByTestId('session-menu-lines').waitFor({ state: 'detached' })
+      assert.equal((await dialogs.shown()).length, 2)
+      assert.ok(statSync(first).size > before, 'the file did not grow by the second stroke')
+      // Nothing was left beside it.
+      assert.deepEqual(readdirSync(music), ['Rain study.ambient'])
+    })
+
+    it('saves as another file from the menu, beside the first, and is on that one', async () => {
+      await paint(16)
+      await dialogs.pick(second)
+      await pickFromFileMenu(app, 'Save As…')
+      await named('Rain, longer')
+      const shown = await dialogs.shown()
+      // The dialog started beside the session's own file, on its own name.
+      assert.deepEqual(shown[2], ['save', first])
+      assert.equal((await call('get_state')).session.saved.file, second)
+      assert.deepEqual((await fileMenu(app)).recent, ['Rain, longer', 'Rain study'])
+      assert.equal(await strokes(), 3)
+    })
+
+    it('opens a recent file from the menu at once when nothing would be lost', async () => {
+      await pickFromFileMenu(app, 'Rain study', true)
+      await named('Rain study')
+      assert.equal(await strokes(), 2)
+      assert.equal((await dialogs.shown()).length, 3)
+    })
+
+    it('asks before a file takes the place of changes saved nowhere, and opens the one picked', async () => {
+      await paint(24)
+      await page.getByLabel('edited').waitFor()
+      await page.keyboard.press(`${MOD}+o`)
+      await page.getByTestId('open-file-ask').waitFor()
+      // Not yet: the dialog waits for the answer.
+      assert.equal((await dialogs.shown()).length, 3)
+      await dialogs.pick(second)
+      await page.getByTestId('open-file-confirm').click()
+      await named('Rain, longer')
+      assert.equal(await strokes(), 3)
+      assert.deepEqual((await dialogs.shown())[3], ['open', music])
+    })
+
+    it('says so when the file picked is not a session, and stays where it was', async () => {
+      const notes = join(music, 'notes.ambient')
+      writeFileSync(notes, 'not a session at all')
+      await dialogs.pick(notes)
+      await page.keyboard.press(`${MOD}+o`)
+      await page.getByTestId('session-error').waitFor()
+      assert.match(await page.getByTestId('session-error').textContent(), /^This file is not an Ambient Town session/)
+      assert.equal(await page.getByTestId('save-state').textContent(), 'Rain, longer')
+      assert.equal(await strokes(), 3)
+    })
+
+    it('is on its file again when the app is started again, and saves over it without asking', async () => {
+      await app.close()
+      await start()
+      await named('Rain, longer')
+      assert.equal(await strokes(), 3)
+      assert.equal((await call('get_state')).session.saved.file, second)
+      const before = statSync(second).size
+      await paint(32)
+      await page.keyboard.press(`${MOD}+s`)
+      await page.waitForFunction(() => !globalThis.ambientLive.state().session.unsavedChanges)
+      assert.deepEqual(await dialogs.shown(), [])
+      assert.ok(statSync(second).size > before)
+    })
+
+    it('opens the file it is started with', async () => {
+      await app.close()
+      await start([first])
+      await named('Rain study')
+      assert.equal(await strokes(), 2)
+      assert.deepEqual(await dialogs.shown(), [])
     })
 
     it('raised no errors in the page', () => {

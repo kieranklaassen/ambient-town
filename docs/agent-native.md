@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-177 things a person can do: 168 an agent can do too, through 124 tools, and 9 only a person can.
+180 things a person can do: 171 an agent can do too, through 126 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -221,11 +221,13 @@ A new control needs its tool and its row:
 | Draw the whole page larger on a touch screen, for a finger | Settings menu, Size (on a touch screen) | `set_layout` |  |
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
-| Start a new session: clear the field, the instrument and the effects | Header, New, which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
+| Start a new session: clear the field, the instrument and the effects | Header, File, New session (the New cell with an account), which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
 | Draw another start for the piece (its reverb, key and seed), or go back to a plain one | The empty field, Another and Plain under its first line | `set_start` | A new session is drawn one by itself. One undo step. The agent can also name the space and its size, and read what the piece started on. |
 | Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S | `save_session` | Rails app, signed in. |
 | See the sessions saved to the account and open one | Header, Open; Mod+O | `list_saved_sessions`, `open_session` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. Rails app, signed in. |
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
+| Save the session to a file on disk, and as another file | Header, File, Save and Save As (a row of the Save panel with an account), and the session's name beside it; Mod+S and Mod+Shift+S; the File menu in the desktop app | `save_session_file` | The person picks the place in the system's dialog; the agent cannot. In the desktop app the session stays on its file; in a browser the file is a copy to keep. |
+| Open a session from a file | Header, File, Open and the recent files under it (a row of the Open panel with an account); Mod+O; the File menu and its Open Recent in the desktop app | `open_session_file` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. The agent can name only a file saved or opened there before. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | Settings menu, Agent key (desktop app) | `set_agent_key` | The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only. |
@@ -390,6 +392,7 @@ A new control needs its tool and its row:
 | Monitor, level and pan of the input | Device strip, Input | `set_control` | Saved with the piece, as the input's effects are, and undone with the rest. |
 | Measure round-trip latency | Device strip, Input, Measure | `measure_latency` |  |
 | Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input; the device also in the Settings menu, Audio | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
+| Take another program's audio in as the live input: a channel it sends over Ableton Link | Top bar, the note that says a channel is on Link, Use as input; Device strip, Input, the device list; Settings menu, Audio, In (the desktop app, with Link on) | `get_live_input`, `set_input_source`, `set_live_input`, `get_state` | A Link Audio channel is an input device like any other, under an id that is the same from session to session. The note's press is set_input_source and then set_live_input; get_live_input marks the channels it is up for (announced), and get_state names them (appearedOnLink). No microphone is asked for; a channel that is not in the session is waited for. Its takes are placed by the beat Link carries, so measure_latency does not apply. Needs a plug-in host that can receive (npm run desktop:host). |
 | Pick the output device the sound goes to | Settings menu, Audio, Out | `set_audio_output`, `get_audio_output` | Where the browser can choose an output (Chrome and the desktop app). Device names show once the person has allowed the microphone, which Show device names asks for. Kept in the browser, not in the piece. |
 | Pick the buffer the output device is asked for, from the smallest to 2048 frames | Settings menu, Audio, Buf | `set_audio_output`, `get_audio_output` | A buffer is fixed when audio starts. A person's click starts the app again at once; the agent's choice waits for the next start (Start again, in the same rows), since starting again would end its conversation. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
@@ -457,6 +460,8 @@ A new control needs its tool and its row:
 | `save_session` | Save the session |  |
 | `open_session` | Open a saved session | cannot be undone |
 | `delete_saved_session` | Delete a saved session | cannot be undone |
+| `save_session_file` | Save the session to a file |  |
+| `open_session_file` | Open a session file | cannot be undone |
 
 ### Transport and history
 

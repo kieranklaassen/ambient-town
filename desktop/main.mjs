@@ -21,6 +21,10 @@
 // And it is where the agent window's model is asked from, since there is no
 // server here to do it: with an API key found on this machine (`agent-key.mjs`),
 // in a request the page never sees the key of (`agent-turn.mjs`).
+//
+// A session is saved to a file on disk and opened from one here
+// (`session-files.mjs`): the shell shows the system's dialogs, writes and
+// reads the file, and has a File menu for it.
 
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -46,6 +50,7 @@ import { startBridge } from '../bridge/server.mjs'
 import { AgentKey } from './agent-key.mjs'
 import { chooseModel, modelNow } from './agent-model.mjs'
 import { TurnFailed, answerTurn } from './agent-turn.mjs'
+import { SESSION_EXTENSION, SESSION_KIND, SessionFiles, sessionFileAmong } from './session-files.mjs'
 import { UsageMeter } from './usage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -275,18 +280,98 @@ function allowPermissions() {
   )
 }
 
+/** The window a menu item or a dialog is about: the one in front, else the only one. */
+const frontWindow = (window) => window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+
+/** Asks the page for what a File menu item does: the page's own cells and keys do the same. */
+function askPage(request, window) {
+  const target = frontWindow(window)
+  if (!target || target.webContents.isDestroyed()) return
+  if (target.isMinimized()) target.restore()
+  target.focus()
+  target.webContents.send('ambient-live:file-request', request)
+}
+
+const SESSION_FILTERS = [{ name: SESSION_KIND, extensions: [SESSION_EXTENSION] }]
+
+/** Session files: where they were saved and opened, and the system's dialogs for picking a place. */
+const sessionFiles = new SessionFiles({
+  dir: app.getPath('userData'),
+  documents: () => app.getPath('documents'),
+  dialogs: {
+    save: async (defaultPath) => {
+      const options = { title: 'Save Session', defaultPath, filters: SESSION_FILTERS }
+      const window = frontWindow()
+      const { canceled, filePath } = await (window
+        ? dialog.showSaveDialog(window, options)
+        : dialog.showSaveDialog(options))
+      return canceled || !filePath ? null : filePath
+    },
+    open: async (defaultPath) => {
+      const options = { title: 'Open Session', defaultPath, filters: SESSION_FILTERS, properties: ['openFile'] }
+      const window = frontWindow()
+      const { canceled, filePaths } = await (window
+        ? dialog.showOpenDialog(window, options)
+        : dialog.showOpenDialog(options))
+      return canceled || !filePaths[0] ? null : filePaths[0]
+    },
+  },
+  onChange: (recent) => {
+    // The system's own list of recent documents, where it has one (the Dock's menu on a Mac).
+    if (recent[0]) app.addRecentDocument(recent[0].path)
+    if (app.isReady()) setMenu()
+  },
+})
+
+/** A session file the app was opened with, kept until the page asks for it. */
+let pendingFile = null
+
+/** A file the system handed the app: the page opens it, asking first when something would be lost. */
+function handOver(path) {
+  if (!sessionFiles.allow(path)) return
+  const [window] = BrowserWindow.getAllWindows()
+  // No page yet to hear of it: it asks when it is there.
+  if (!window || window.webContents.isLoading()) pendingFile = path
+  else askPage({ action: 'open-file', path }, window)
+}
+
 /**
  * The menu bar. Electron's own puts Cmd+M on Minimise and Cmd+Shift+R on a
  * reload, and both are the app's keys (the MIDI map, Export), as are undo and
  * redo. So the items a person expects are here, and only the ones whose keys
  * the page does not use keep a key: cut, copy, paste and select all, which a
- * text field needs from the menu on a Mac, and the window's own.
+ * text field needs from the menu on a Mac, and the window's own. The File
+ * menu's items have the page's keys (New, Open, Save, Save As where Live has
+ * them), so they carry none here: the page hears the key, and the menu asks
+ * the page for the same thing.
  */
 function setMenu() {
   const mac = process.platform === 'darwin'
+  const recent = sessionFiles.recent()
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(mac ? [{ role: 'appMenu' }] : []),
+      {
+        label: 'File',
+        submenu: [
+          { label: 'New Session', click: (_item, window) => askPage({ action: 'new' }, window) },
+          { label: 'Open…', click: (_item, window) => askPage({ action: 'open' }, window) },
+          {
+            label: 'Open Recent',
+            submenu:
+              recent.length > 0
+                ? recent.map(({ path, name }) => ({
+                    label: name,
+                    toolTip: path,
+                    click: (_item, window) => askPage({ action: 'open-file', path }, window),
+                  }))
+                : [{ label: 'No Recent Sessions', enabled: false }],
+          },
+          { type: 'separator' },
+          { label: 'Save', click: (_item, window) => askPage({ action: 'save' }, window) },
+          { label: 'Save As…', click: (_item, window) => askPage({ action: 'save-as' }, window) },
+        ],
+      },
       {
         label: 'Edit',
         submenu: [
@@ -461,11 +546,20 @@ if (!app.requestSingleInstanceLock()) {
   // Two copies would write the same storage and scan the same plug-in list.
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, args) => {
     const [window] = BrowserWindow.getAllWindows()
     if (!window) return
     if (window.isMinimized()) window.restore()
     window.focus()
+    // Started again with a session file (Windows and Linux open one so): this copy opens it.
+    const file = sessionFileAmong(args.slice(1))
+    if (file) handOver(file)
+  })
+
+  // A Mac hands over a file opened with the app in an event, before the app is ready when that is what started it.
+  app.on('open-file', (event, path) => {
+    event.preventDefault()
+    handOver(path)
   })
 
   ipcMain.on('ambient-live:desktop', (event) => {
@@ -489,6 +583,24 @@ if (!app.requestSingleInstanceLock()) {
   )
   ipcMain.on('ambient-live:agent-stop', (event, id) => {
     if (fromApp(event.senderFrame?.url)) agentTurns.get(id)?.abort()
+  })
+
+  // Session files: the page hands over the bytes and is handed them back; the place is the person's to pick.
+  ipcMain.handle('ambient-live:session-save', (event, request) =>
+    fromApp(event.senderFrame?.url) ? sessionFiles.save(request) : null,
+  )
+  ipcMain.handle('ambient-live:session-open', (event, path) =>
+    fromApp(event.senderFrame?.url) ? sessionFiles.open(path) : null,
+  )
+  ipcMain.handle('ambient-live:session-recent', (event) =>
+    fromApp(event.senderFrame?.url) ? sessionFiles.recent() : [],
+  )
+  // The file the app was opened with, once: the page asks when it is there to open it.
+  ipcMain.handle('ambient-live:session-pending', (event) => {
+    if (!fromApp(event.senderFrame?.url)) return null
+    const file = pendingFile
+    pendingFile = null
+    return file
   })
 
   app.on('window-all-closed', () => app.quit())
@@ -518,6 +630,9 @@ if (!app.requestSingleInstanceLock()) {
     allowPermissions()
     // Asking a login shell takes a moment; the window does not wait for it.
     void agentKey.look()
+    // Started with a session file among its arguments, as Windows and Linux open one.
+    const startedWith = sessionFileAmong(process.argv.slice(1))
+    if (startedWith) handOver(startedWith)
     await Promise.all([startHost(), startOutsideBridge()])
     createWindow()
   })

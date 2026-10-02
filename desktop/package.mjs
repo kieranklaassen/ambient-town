@@ -26,6 +26,8 @@ import { Arch, Platform, build } from 'electron-builder'
 
 import { pluginHostBinaryPath } from '@kieranklaassen/live-mix/native/shell'
 
+import { SESSION_EXTENSION, SESSION_KIND } from './session-files.mjs'
+
 const desktop = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(desktop, '..')
 
@@ -160,6 +162,9 @@ const made = await build({
       },
     ],
     artifactName: `${PRODUCT.replaceAll(' ', '-')}-\${os}-\${arch}.\${ext}`,
+    // A session file (`.ambient`, session-files.mjs) opens with the app: a
+    // double click on one, or a drop on the app's icon.
+    fileAssociations: [{ ext: SESSION_EXTENSION, name: SESSION_KIND, role: 'Editor' }],
     mac: {
       category: 'public.app-category.music',
       // Drawn on Apple's grid, a tile with room around it: the page's own icon

@@ -11,6 +11,8 @@ import {
   type OutputDevice,
 } from '@/audio/audio-output'
 import { formatMs, type ContextLatency } from '@/audio/latency'
+import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
+import { linkEntryInfo } from './live-input-settings'
 import type { InputDevice } from './use-live-input'
 
 /** The audio devices and the buffer, as the settings panel shows and changes them. */
@@ -38,8 +40,9 @@ export interface AudioSettings {
     onShowNames: () => void
   }
   input: {
+    /** The browser's inputs and, after them, the Link Audio channels other programs send. */
     devices: readonly InputDevice[]
-    /** The device asked for; null takes the browser's first. */
+    /** The device asked for; null takes the browser's first. A Link channel's input id is one. */
     deviceId: string | null
     onDeviceChange: (deviceId: string | null) => void
   }
@@ -184,9 +187,19 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
         )
       : 'This browser plays to the system output and cannot choose another. Pick the output in the system sound settings; the app follows it.',
   )
+  // A Link channel that is not in the session now is still named by what it was picked as.
+  const inputChannel = parseLinkInputId(input.deviceId)
+  const linkOffered = input.devices.some((device) => device.link)
   const inputInfo = infoProps(
     'Input device',
-    'Where the live input comes in from: the same choice as Device in the Mic tab, where the input is switched on. Pick the audio interface the microphone or instrument is plugged into. Names show once the browser has been allowed the microphone.',
+    inputChannel
+      ? `The live input is set to a Link channel: ${linkChannelPhrase(inputChannel)}, audio another program sends over Ableton Link. It is switched on in the Mic tab, needs no microphone, and is waited for while it is not in the session.`
+      : infoText(
+          'Where the live input comes in from: the same choice as Device in the Mic tab, where the input is switched on. Pick the audio interface the microphone or instrument is plugged into.',
+          linkOffered
+            ? 'Entries that start with Link are channels another program sends over Ableton Link.'
+            : 'Names show once the browser has been allowed the microphone.',
+        ),
   )
   const bufferRowInfo = infoProps(
     'Buffer',
@@ -246,9 +259,20 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
           {...inputInfo}
         >
           <option value={SYSTEM}>Default input</option>
-          {input.deviceId !== null && !inputListed && <option value={input.deviceId}>Chosen input</option>}
+          {input.deviceId !== null && !inputListed && (
+            <option
+              value={input.deviceId}
+              {...(inputChannel ? infoProps(linkInputLabel(inputChannel), linkEntryInfo(inputChannel)) : {})}
+            >
+              {inputChannel ? linkInputLabel(inputChannel) : 'Chosen input'}
+            </option>
+          )}
           {input.devices.map((device) => (
-            <option key={device.id} value={device.id}>
+            <option
+              key={device.id}
+              value={device.id}
+              {...(device.link ? infoProps(device.label, linkEntryInfo(device.link)) : {})}
+            >
               {device.label}
             </option>
           ))}

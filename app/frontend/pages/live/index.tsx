@@ -61,6 +61,8 @@ import {
   watchBrowserPressure,
 } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import { isLinkInputId, linkInputId } from '@/audio/link-receive'
+import { NO_LINK_CHANNELS } from '@/audio/link-sync'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import MakeRow from './make-row'
@@ -98,7 +100,9 @@ import {
   type ShortcutAction,
 } from './keymap'
 import { lanePlayheads } from './lane-playheads'
+import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
+import { linkInputsHere } from './live-input-settings'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
 import MapOverlay from './map-overlay'
@@ -144,6 +148,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
+import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
 import { droppedStroke, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
@@ -288,6 +293,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const engineRef = useRef<LiveEngine | null>(null)
   // The Rails app is behind the page: there is somewhere to sign in and save. The static build has none.
   const [sessionServer] = useState(() => (agentServer !== undefined ? railsSessionServer() : null))
+  // A session also goes to a file on disk: through the desktop app's shell, or the browser's own dialogs.
+  const [sessionFiles] = useState(findSessionFiles)
   // It also holds the SoundCloud sign-in and sends a piece there.
   const [soundcloudServer] = useState(() => (agentServer !== undefined ? railsSoundcloudServer() : null))
   // One surface for the page's life: it holds the stored mapping table (U27's
@@ -376,6 +383,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // is still kept in this browser, as it is with nobody signed in.
   const saved = useSavedSessions({
     server: sessionServer,
+    files: sessionFiles,
     account: servedAccount ?? null,
     arrangement,
     made,
@@ -389,6 +397,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   const [sessionPanel, setSessionPanel] = useState<SessionPanel | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
+  // A session file about to be opened over changes that were not saved: the Open panel asks first.
+  // `path` is absent for a file still to be picked.
+  const [fileAsk, setFileAsk] = useState<{ path?: string } | null>(null)
+  useEffect(() => {
+    if (sessionPanel !== 'open') setFileAsk(null)
+  }, [sessionPanel])
   // The agent's model is reached through the account: signed out, the window says so.
   const signedIn = saved.account !== null
   // The desktop app has no server: its shell asks the model, with a key it found on this machine.
@@ -434,19 +448,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     output: audioOutput.open,
     onEngine: adoptAudio,
   })
-  // The live input's capture: its device, its channels and the latency around it.
-  const input = useLiveInput({
-    engineRef,
-    started,
-    storage: browserStorage(),
-    outputId: audioOutput.activeId,
-  })
-  // The context says where it plays once it runs, and a browser names its devices once the microphone is allowed.
-  const refreshOutputs = audioOutput.refresh
-  const inputOpen = input.capture.enabled
-  useEffect(() => {
-    if (started) void refreshOutputs()
-  }, [started, inputOpen, refreshOutputs])
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
@@ -750,10 +751,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               transport: engine.engine.transport,
               context: engine.context,
               master: engine.engine.master,
-              masterLatencySec: () => {
-                const report = engine.engine.latencyReport()
-                return report.masterSamples / report.sampleRate
-              },
+              masterLatencySec: () => engine.masterLatencySec(),
             }
           : null
       },
@@ -762,6 +760,28 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       setPlaying: (playing) => changeTransportRef.current(playing ? 'playing' : 'stopped'),
     },
   })
+
+  // The live input's capture: its device, its channels and the latency around
+  // it. A channel another program sends over Link is a device too, so this
+  // comes after Link: where the plug-in host can receive, its channels are on offer.
+  const linkCanReceive = linkPresence?.canReceive ?? false
+  const linkChannels = linkCanReceive && linkPresence ? linkPresence.channels : NO_LINK_CHANNELS
+  const input = useLiveInput({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    outputId: audioOutput.activeId,
+    link: { sync: link, channels: linkChannels, hosted: pluginHost !== null },
+  })
+  // A channel that appears on Link is said in the top bar too, with a press that takes it as the input.
+  const linkOffers = useLinkOffers(linkChannels, input.capture.kind === 'link' ? input.capture.deviceId : null)
+  const linkOfferIds = useMemo(() => linkOffers.showing.map(linkInputId), [linkOffers.showing])
+  // The context says where it plays once it runs, and a browser names its devices once the microphone is allowed.
+  const refreshOutputs = audioOutput.refresh
+  const inputOpen = input.capture.enabled
+  useEffect(() => {
+    if (started) void refreshOutputs()
+  }, [started, inputOpen, refreshOutputs])
 
   const {
     transport,
@@ -1293,11 +1313,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       error: input.capture.error,
       deviceLabel: input.capture.deviceLabel,
       trackLatencySec: input.capture.trackLatencySec,
+      // What the input is set to, on or off: a Link channel says so before it is switched on.
+      kind: input.capture.kind === 'link' || isLinkInputId(input.deviceId) ? 'link' : 'device',
+      waiting: input.capture.waiting,
+      notice: input.capture.notice,
+      linkDelaySec: input.capture.linkDelaySec,
       monitor: controls['input.monitor'] >= 0.5,
       level: controls['input.level'],
       pan: controls['input.pan'],
     }),
-    [input.capture, controls],
+    [input.capture, input.deviceId, controls],
   )
 
   // Recording the live input ---------------------------------------------------
@@ -1309,12 +1334,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (input.captureRef.current.enabled) return true
       // Record opens the input: show it, so its level and monitor are in reach.
       setDeviceChannel('input')
-      return input.enable()
+      return input.ensure()
     },
     latencySec: () => input.compensationRef.current.sec,
     layerFadeDb: input.layerFadeNow,
     transportRef,
     changeTransport,
+    loopStarting: () => linkRef.current?.state.waiting ?? false,
     takeIds: takes.ids,
     takesReady: takes.ready,
     colourSample,
@@ -1869,19 +1895,83 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     factory.clearPreset()
   }
 
-  /** Mod+S, and the Save cell: to the account when signed in, and to this browser either way. */
+  const sessionFailed = (error: unknown) => setSessionError(error instanceof Error ? error.message : String(error))
+
+  /**
+   * Mod+S, and the Save cell: over the session's file, or over its saved
+   * session in the account. One that has never been saved is asked where to
+   * (the desktop app) or under what name (the account). The app keeps the
+   * session by itself either way.
+   */
   function saveSession() {
     saveNow()
-    if (!saved.available) return
-    if (!saved.account || !saved.current) {
-      setSessionPanel('save')
+    const { current, files } = saved
+    if (current && current.file !== null) return saveSessionFile(false)
+    if (saved.available && saved.account && current && current.id !== null) {
+      setSessionError(null)
+      saved.save().catch(sessionFailed)
       return
     }
-    setSessionError(null)
-    saved.save().catch((error: unknown) => {
-      setSessionError(error instanceof Error ? error.message : String(error))
-    })
+    if (files?.keepsPaths) return saveSessionFile(true)
+    if (saved.available) return setSessionPanel('save')
+    // A browser with no account: the file is handed over, to keep.
+    if (files) saveSessionFile(true)
   }
+
+  /** To a file: over the session's own, or where the person picks (`as`, and a session that has no file yet). */
+  function saveSessionFile(as: boolean) {
+    if (saved.busy !== null) return
+    saveNow()
+    setSessionError(null)
+    saved.saveFile({ as }).catch(sessionFailed)
+  }
+
+  /** Mod+Shift+S: to a file the person picks. In the Rails app, where a session has a name instead, the panel that renames or copies it. */
+  function saveSessionAs() {
+    if (saved.files && (saved.files.keepsPaths || !saved.available)) saveSessionFile(true)
+    else if (saved.available) setSessionPanel('save')
+  }
+
+  /** Mod+O, and the Open cell: the account's sessions where there is an account to list, else a file to pick. */
+  function openSession() {
+    if (saved.available) setSessionPanel('open')
+    else pickSessionFile()
+  }
+
+  /** A session file to open: the one at `path`, or one the person picks. Asks first when something would be lost. */
+  function pickSessionFile(path?: string) {
+    if (!saved.files || saved.busy !== null) return
+    if (saved.unsaved) {
+      setFileAsk(path === undefined ? {} : { path })
+      setSessionPanel('open')
+      return
+    }
+    openSessionFile(path)
+  }
+
+  function openSessionFile(path?: string) {
+    setSessionPanel(null)
+    setSessionError(null)
+    saved.openFile(path).catch(sessionFailed)
+  }
+
+  // The desktop app's File menu, and a file handed to the app, do what the cells and keys do.
+  const fileRequestRef = useRef<(request: DesktopFileRequest) => void>(() => {})
+  fileRequestRef.current = (request) => {
+    switch (request.action) {
+      case 'new':
+        return setSessionPanel('new')
+      case 'open':
+        return openSession()
+      case 'save':
+        return saveSession()
+      case 'save-as':
+        return saveSessionAs()
+      case 'open-file':
+        return pickSessionFile(request.path)
+    }
+  }
+  useEffect(() => onDesktopFileRequest((request) => fileRequestRef.current(request)), [])
 
   // Audio is running and there is something to render: a stroke, a held note or the chords.
   const canExport =
@@ -2117,10 +2207,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         setSessionPanel('new')
         return
       case 'session.open':
-        if (saved.available) setSessionPanel('open')
+        openSession()
         return
       case 'session.save':
         saveSession()
+        return
+      case 'session.saveAs':
+        saveSessionAs()
         return
       case 'session.export':
         // Live's key opens its export dialog; here a second press, with the panel open, exports.
@@ -2418,6 +2511,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       current: saved.current,
       unsaved: saved.unsaved,
       saved: saved.sessions,
+      files: saved.files,
+      recentFiles: saved.recentFiles,
     },
     unplayable: unplayableNote,
     tool,
@@ -2460,6 +2555,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       recordWet: input.recordWet,
       layerFadeDb: input.layerFadeDb,
       takeLatency: input.compensation,
+      kind: input.capture.kind,
+      waiting: input.capture.waiting,
+      notice: input.capture.notice,
+      linkDelaySec: input.capture.linkDelaySec,
+      // A browser tab has no plug-in host to hear Link through; the desktop app's may not be able to receive.
+      linkInputs: linkInputsHere(pluginHost !== null, linkPresence),
+      linkOffers: linkOfferIds,
     },
     output: {
       supported: audioOutput.supported,
@@ -2570,6 +2672,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     saveSession: (name, copy) => saved.save(name, { copy }),
     openSession: saved.open,
     deleteSession: saved.remove,
+    saveSessionFile: (as) => saved.saveFile({ as }),
+    openSessionFile: saved.openFile,
     setTransport: changeTransport,
     seek: placePlayhead,
     playFromStart,
@@ -2672,9 +2776,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
   agent.pageRef.current = page
 
-  // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload.
+  // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload,
+  // and a channel that has appeared on Link.
   const topBarNotes = (
     <>
+      <LinkOfferNote
+        showing={linkOffers.showing}
+        onUse={(deviceId) => {
+          // The channel becomes the input: show it, so its level and monitor are in reach.
+          setDeviceChannel('input')
+          void input.openDevice(deviceId)
+        }}
+        onDismiss={linkOffers.dismiss}
+      />
       {audioStatus === 'held' && (
         <p
           className="truncate px-1.5 text-[10px] text-al-muted"
@@ -2770,7 +2884,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           data-testid="session-error"
           {...infoProps(
             'Account',
-            'What went wrong saving the session to your account, or signing out. This browser still has the session, and the same press tries again.',
+            'What went wrong saving or opening the session, or signing out. The app still has the session on the field, and the same press tries again.',
           )}
         >
           {sessionError}
@@ -2919,6 +3033,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             panel={sessionPanel}
             onPanelChange={setSessionPanel}
             onSave={saveSession}
+            onSaveFile={() => saveSessionFile(true)}
+            onOpen={openSession}
+            onPickFile={pickSessionFile}
+            onOpenFile={openSessionFile}
+            fileAsk={fileAsk}
           />
           {!layout.menuBar && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (
@@ -3117,6 +3236,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                     audio: linkState.audio,
                     audioError: linkState.audioError,
                     onAudioChange: (on) => void changeLink({ audio: on }),
+                    canReceive: linkCanReceive,
                   }
                 : undefined
             }

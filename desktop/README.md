@@ -175,10 +175,25 @@ has the rest.
 Every key in `docs/shortcuts.md` is the app's here. The menu bar holds no key
 the app uses: Minimize and Reload are in the menus without Cmd+M and Cmd+R
 (Cmd+M is MIDI map, and a reload drops what is playing), and undo is the
-app's own rather than the menu's. Cut, copy, paste, quit, close and full
+app's own rather than the menu's. The File menu's items (New Session, Open,
+Save, Save As) carry no key in the menu for the same reason: the app hears
+Cmd+N, Cmd+O, Cmd+S and Cmd+Shift+S itself. Cut, copy, paste, quit, close and full
 screen keep the Mac's keys.
 
 ## What is saved
+
+**Save** (Cmd+S) writes the session to a file on disk, one `.ambient` file in
+a place you pick: the first time it asks where, and after that it writes over
+the same file. **Save As** (Cmd+Shift+S) asks again, **Open** (Cmd+O) reads a
+file back. **File** in the app's top bar has all of them with the last five
+files, and so does the **File** menu in the menu bar.
+A double click on a session file opens it in the app. The file holds the whole
+session with the audio of anything recorded; factory and generated sounds are
+made again where it is opened, and a plug-in is named with its state, not
+carried. `docs/session-files.md` says what is in a file and what is not.
+
+Between saves the app keeps what is on the field by itself, as before, so
+closing it loses nothing.
 
 A plug-in on the instrument, a sound or the master is part of the
 arrangement, with its parameters and its own internal state (a loaded sample,
@@ -218,7 +233,7 @@ engine's load. `docs/performance-meter.md` has the rest.
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, a
-launch without the host, a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
+launch without the host, a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
 key from the clipboard, a conversation with a tool call through it, a key a
 login bash exports, the switch, and another model picked in Settings and by
 an agent. The keys there are made up and the model
@@ -229,7 +244,8 @@ against the packaged app, taken out of the disk image as a person would
 (`AMBIENT_LIVE_APP` points the test at an app).
 
 A Mac runner is a machine without a screen anyone looks at, a sound card or
-anything plugged in. Not checked anywhere yet: the app on a real Mac, the
+anything plugged in. Not checked anywhere yet: the app on a real Mac, the Mac's own Save and Open
+dialogs and a double click on a session file in the Finder, the
 Mac's question about an unsigned download, sound out of a real audio device,
 plug-in editor windows on a real desktop, commercial plug-ins such as
 ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two

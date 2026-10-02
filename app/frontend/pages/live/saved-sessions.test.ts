@@ -305,8 +305,8 @@ describe('which saved session is on the field', () => {
     const { storage, items } = memoryStorage()
     expect(readSessionLink(storage)).toBeNull()
 
-    storeSessionLink(storage, { id: 4, name: 'Rain study', edited: true })
-    expect(readSessionLink(storage)).toEqual({ id: 4, name: 'Rain study', edited: true })
+    storeSessionLink(storage, { id: 4, file: null, name: 'Rain study', edited: true })
+    expect(readSessionLink(storage)).toEqual({ id: 4, file: null, name: 'Rain study', edited: true })
 
     storeSessionLink(storage, null)
     expect(items.has(SESSION_LINK_KEY)).toBe(false)
@@ -320,9 +320,21 @@ describe('which saved session is on the field', () => {
     // `edited` is true only when it says so.
     expect(readSessionLink(memoryStorage({ [SESSION_LINK_KEY]: '{"id":4,"name":"x"}' }).storage)).toEqual({
       id: 4,
+      file: null,
       name: 'x',
       edited: false,
     })
+    // A session on a file, in the account, or both; one on neither is no link.
+    const linked = (link: object) => readSessionLink(memoryStorage({ [SESSION_LINK_KEY]: JSON.stringify(link) }).storage)
+    expect(linked({ file: '/music/Rain.ambient', name: 'Rain', edited: true })).toEqual({
+      id: null,
+      file: '/music/Rain.ambient',
+      name: 'Rain',
+      edited: true,
+    })
+    expect(linked({ id: 4, file: '/music/Rain.ambient', name: 'Rain' })).toMatchObject({ id: 4, file: '/music/Rain.ambient' })
+    expect(linked({ id: null, file: '', name: 'Rain' })).toBeNull()
+    expect(linked({ name: 'Rain' })).toBeNull()
   })
 
   it('carries on when the browser will not store it', () => {
@@ -337,7 +349,7 @@ describe('which saved session is on the field', () => {
         throw new Error('blocked')
       },
     }
-    expect(() => storeSessionLink(blocked, { id: 1, name: 'x', edited: false })).not.toThrow()
+    expect(() => storeSessionLink(blocked, { id: 1, file: null, name: 'x', edited: false })).not.toThrow()
     expect(() => storeSessionLink(blocked, null)).not.toThrow()
     expect(readSessionLink(blocked)).toBeNull()
   })

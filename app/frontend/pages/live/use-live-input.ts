@@ -5,31 +5,60 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 import type { InputMode } from '@/audio/input-format'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
+import {
+  isLinkInputId,
+  linkChannelPhrase,
+  linkInputId,
+  linkInputLabel,
+  parseLinkInputId,
+  type LinkChannel,
+  type LinkChannelName,
+} from '@/audio/link-receive'
+import { NO_LINK_CHANNELS, type LinkSync } from '@/audio/link-sync'
 import { liveInputConstraints, type LiveEngine } from '@/audio/live-engine'
 import type { LayerFadeDb } from './layer-fade'
 import {
+  LINK_INPUT_REFUSALS,
+  linkInputNotice,
   microphoneRefusal,
   outputPath,
   readInputSettings,
   storeInputSettings,
   takeLatency,
   type InputSettings,
+  type LinkInputStanding,
   type TakeLatency,
 } from './live-input-settings'
 
 /** The capture side of the live input; its level, pan and monitor are controls of the mix. */
 export interface CaptureState {
+  /** Sound is coming in: a device's stream, or a Link channel's, is attached to the input track. */
   enabled: boolean
-  /** `getUserMedia` is in flight. */
+  /** `getUserMedia` is in flight, or a Link channel's receiver is being made. */
   busy: boolean
   error: string | null
   deviceLabel: string | null
-  /** The device the stream came from, as the browser names it. */
+  /** The device the stream came from, as the browser names it; a Link channel's input id. */
   deviceId: string | null
   /** How many channels the device handed over. */
   channelCount: number | null
   /** `MediaTrackSettings.latency` when the browser reports it (Chrome does). */
   trackLatencySec: number | null
+  /** A device the browser opened, or a Link Audio channel another program sends. */
+  kind: 'device' | 'link'
+  /**
+   * A Link channel was switched on as the input and is not playing in: it is
+   * not in the session, Link is off, or it is being opened. It attaches by
+   * itself when it can. Never true of a device.
+   */
+  waiting: boolean
+  /** What it is waiting for, in plain words; null when there is nothing to say. */
+  notice: string | null
+  /**
+   * How far behind its sender a Link channel plays, in seconds; null until
+   * its first audio has settled it, and for a device.
+   */
+  linkDelaySec: number | null
 }
 
 export const IDLE_CAPTURE: CaptureState = {
@@ -40,12 +69,60 @@ export const IDLE_CAPTURE: CaptureState = {
   deviceId: null,
   channelCount: null,
   trackLatencySec: null,
+  kind: 'device',
+  waiting: false,
+  notice: null,
+  linkDelaySec: null,
 }
 
-/** An audio input the browser offers. */
+/** An audio input to choose: one the browser offers, or a Link Audio channel. */
 export interface InputDevice {
   id: string
   label: string
+  /**
+   * Set for a Link Audio channel another program sends, which is listed
+   * after the browser's own inputs: the names it is known by.
+   */
+  link?: LinkChannelName
+}
+
+/** A Link channel as the device lists show it: "Link: Main (Live)", under an id that outlasts the session. */
+export function linkInputDevice({ name, peerName }: LinkChannelName): InputDevice {
+  return { id: linkInputId({ name, peerName }), label: linkInputLabel({ name, peerName }), link: { name, peerName } }
+}
+
+/** Ableton Link as far as the live input needs it: the channels it could be, and the way to listen to one. */
+export interface LinkInputSource {
+  /** Link for as long as the plug-in host is connected; null before, and in a browser tab always. */
+  sync: Pick<LinkSync, 'listen'> | null
+  /** The channels on offer; none where the plug-in host cannot receive Link Audio. */
+  channels: readonly LinkChannel[]
+  /** The desktop app, which has a plug-in host to be the Link peer. False in a browser tab. */
+  hosted: boolean
+}
+
+/** How often the master chain's latency is read again while a Link channel is the input. */
+const MASTER_LATENCY_EVERY_MS = 200
+
+/** A Link channel plays in as a pair: a mono one comes out of both sides. */
+const LINK_CHANNEL_COUNT = 2
+
+/** A Link channel that was switched on as the input, as the panel shows it. */
+export function linkCapture(channel: LinkChannelName, standing: LinkInputStanding): CaptureState {
+  const playing = standing.status === 'playing'
+  return {
+    enabled: playing,
+    busy: standing.status === 'opening',
+    error: null,
+    deviceLabel: linkChannelPhrase(channel),
+    deviceId: linkInputId(channel),
+    channelCount: playing ? LINK_CHANNEL_COUNT : null,
+    trackLatencySec: null,
+    kind: 'link',
+    waiting: !playing,
+    notice: linkInputNotice(channel, standing),
+    linkDelaySec: playing ? standing.delaySec : null,
+  }
 }
 
 /** Chrome reports the capture buffer as `latency`; the DOM typings do not know it yet. */
@@ -78,21 +155,59 @@ interface UseLiveInputOptions {
   storage: StorageLike | null
   /** The output device the sound goes to; null for the system's own. A round trip belongs to it too. */
   outputId?: string | null
+  /** Ableton Link, whose channels can be the input; left out where there is none (tests of the rest). */
+  link?: LinkInputSource
 }
 
 /**
  * The live input's capture: which device, which of its channels, how takes
  * are recorded from it, and the latency around it. What is chosen is kept for
  * the next visit.
+ *
+ * A Link Audio channel another program sends is a device here too. Chosen and
+ * switched on, it is listened to through Link and its sound goes where a
+ * microphone's does; no microphone is asked for. A channel that is not there
+ * is waited for and attaches by itself when it appears.
  */
-export function useLiveInput({ engineRef, started, storage, outputId = null }: UseLiveInputOptions) {
+export function useLiveInput({ engineRef, started, storage, outputId = null, link }: UseLiveInputOptions) {
   const [settings, setSettings] = useState<InputSettings>(() => readInputSettings(storage))
   const settingsRef = useRef(settings)
-  const [capture, setCapture] = useState<CaptureState>(IDLE_CAPTURE)
+  // A device's capture; a Link channel's is worked out below from what Link says.
+  const [deviceCapture, setCapture] = useState<CaptureState>(IDLE_CAPTURE)
+  const busyRef = useRef(false)
+  const [hardware, setDevices] = useState<InputDevice[]>([])
+  const sync = link?.sync ?? null
+  const hosted = link?.hosted ?? false
+  const linkChannels = link?.channels ?? NO_LINK_CHANNELS
+  // The Link channel the input was switched on for, kept while it is waited for; null for a device, or off.
+  const [linkWanted, setLinkWanted] = useState<LinkChannelName | null>(null)
+  // The same, known at once: a microphone that opens late must not take a Link channel's place.
+  const linkWantedRef = useRef<LinkChannelName | null>(null)
+  // How listening to that channel stands, as Link last said.
+  const [linkStanding, setLinkStanding] = useState<LinkInputStanding>({ status: 'opening' })
+  // The same, known at once: Record asks before the screen has caught up.
+  const linkStandingRef = useRef<LinkInputStanding>({ status: 'opening' })
+  const standLink = useCallback((standing: LinkInputStanding) => {
+    linkStandingRef.current = standing
+    setLinkStanding(standing)
+  }, [])
+  // Ends the listening in hand and takes its sound off the input.
+  const stopLinkRef = useRef<(() => void) | null>(null)
+  // `enable` waiting to hear whether the channel it asked for is playing in, with the asking it belongs to.
+  const linkSettledRef = useRef<{ wanted: LinkChannelName; answer: (attached: boolean) => void } | null>(null)
+  // What the master's chain holds back, read while a Link channel is the input: its takes are placed by it.
+  const [masterLatencySec, setMasterLatencySec] = useState(0)
+  const capture = useMemo(
+    () => (linkWanted ? linkCapture(linkWanted, linkStanding) : deviceCapture),
+    [linkWanted, linkStanding, deviceCapture],
+  )
   const captureRef = useRef(capture)
   captureRef.current = capture
-  const busyRef = useRef(false)
-  const [devices, setDevices] = useState<InputDevice[]>([])
+  // The browser's inputs as today and, after them, one entry for each Link channel.
+  const devices = useMemo(
+    () => (linkChannels.length === 0 ? hardware : [...hardware, ...linkChannels.map(linkInputDevice)]),
+    [hardware, linkChannels],
+  )
   const [latency, setLatency] = useState<ContextLatency | null>(null)
   const [measurement, setMeasurement] = useState<RoundTripMeasurement | null>(null)
   const [measuring, setMeasuring] = useState(false)
@@ -153,27 +268,151 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
     return () => cancelAnimationFrame(frame)
   }, [engineRef, started])
 
+  /** Stops listening to a Link channel: its receiver is disposed and its sound is off the input. */
+  const leaveLink = useCallback(() => {
+    stopLinkRef.current?.()
+    stopLinkRef.current = null
+    // An `enable` that was still waiting to hear has its answer.
+    linkSettledRef.current?.answer(false)
+    linkSettledRef.current = null
+    linkWantedRef.current = null
+    setLinkWanted(null)
+  }, [])
+
+  // While a Link channel is wanted, it is listened to through Link: here its
+  // sound is put on the input when it plays and taken off when it stops, and
+  // a host that went away is waited for.
+  useEffect(() => {
+    if (!linkWanted) return
+    const settled = (attached: boolean) => {
+      const waiting = linkSettledRef.current
+      // Only the `enable` that asked for this listening: a later one hears from its own.
+      if (waiting?.wanted !== linkWanted) return
+      linkSettledRef.current = null
+      waiting.answer(attached)
+    }
+    if (!sync) {
+      // The plug-in host is the Link peer: with none connected there is nothing to ask.
+      standLink({ status: 'no-host' })
+      settled(false)
+      return
+    }
+    let attached: AudioNode | null = null
+    const detach = () => {
+      const engine = engineRef.current
+      // Only while the node is still the input: a device may have taken its place since.
+      if (attached && engine?.liveInputNode === attached) engine.disableLiveInput()
+      attached = null
+    }
+    const stopListening = sync.listen(linkWanted, (standing) => {
+      const output = standing.status === 'playing' ? standing.output : null
+      if (output !== attached) {
+        detach()
+        const engine = engineRef.current
+        if (output && engine) {
+          engine.setRecordWet(settingsRef.current.recordWet)
+          engine.enableLiveInputNode(output, settingsRef.current.mode)
+          attached = output
+          setLatency(engine.latency())
+        }
+      }
+      if (standing.status === 'unsupported') {
+        // Nothing to wait for: the input is off, and says what to do about it.
+        linkWantedRef.current = null
+        setLinkWanted(null)
+        setCapture({ ...IDLE_CAPTURE, kind: 'link', error: LINK_INPUT_REFUSALS.unsupported })
+        settled(false)
+        return
+      }
+      if (standing.status === 'failed') {
+        // The library's own words are for whoever reads the console.
+        console.warn(
+          `Ambient Town: the Link channel ${linkChannelPhrase(linkWanted)} ${standing.during === 'opening' ? 'could not be opened' : 'closed'}`,
+          standing.detail,
+        )
+      }
+      standLink(standing)
+      if (standing.status !== 'opening') settled(standing.status === 'playing')
+    })
+    const stop = () => {
+      detach()
+      stopListening()
+    }
+    stopLinkRef.current = stop
+    return () => {
+      if (stopLinkRef.current === stop) stopLinkRef.current = null
+      stop()
+    }
+  }, [engineRef, sync, linkWanted, standLink])
+
+  // The master's chain can grow while a Link channel plays in (an effect put
+  // on the master), so what it holds back is read again a few times a second.
+  useEffect(() => {
+    if (!linkWanted) return
+    const read = () => {
+      const engine = engineRef.current
+      if (engine) setMasterLatencySec(engine.masterLatencySec())
+    }
+    read()
+    const timer = setInterval(read, MASTER_LATENCY_EVERY_MS)
+    return () => clearInterval(timer)
+  }, [engineRef, linkWanted])
+
   const disable = useCallback(() => {
+    leaveLink()
     engineRef.current?.disableLiveInput()
     setCapture(IDLE_CAPTURE)
     setMeasurement(null)
-  }, [engineRef])
+  }, [engineRef, leaveLink])
+
+  /**
+   * Switches the input on for a Link channel. Whatever was open gives way at
+   * once, since the channel may have to be waited for. True once the channel
+   * is playing in; false while it is waited for, which the capture says.
+   */
+  const enableLink = useCallback(
+    (engine: LiveEngine, channel: LinkChannelName): Promise<boolean> => {
+      leaveLink()
+      engine.disableLiveInput()
+      setMeasurement(null)
+      if (!hosted) {
+        setCapture({ ...IDLE_CAPTURE, kind: 'link', error: LINK_INPUT_REFUSALS.browser })
+        return Promise.resolve(false)
+      }
+      setCapture(IDLE_CAPTURE)
+      // A new object each time, so asking again for the same channel listens afresh.
+      const wanted = { name: channel.name, peerName: channel.peerName }
+      const attached = new Promise<boolean>((answer) => {
+        linkSettledRef.current = { wanted, answer }
+      })
+      linkWantedRef.current = wanted
+      standLink({ status: 'opening' })
+      setLinkWanted(wanted)
+      return attached
+    },
+    [hosted, leaveLink, standLink],
+  )
 
   /**
    * Opens the input: the device asked for, else the one remembered, else the
    * browser's first. True once it is attached. A remembered device that is no
-   * longer there is forgotten and the first one opened in its place.
+   * longer there is forgotten and the first one opened in its place. A Link
+   * channel is listened to in place of a device, and no microphone is asked for.
    */
   const enable = useCallback(
     async (deviceId: string | null = settingsRef.current.deviceId): Promise<boolean> => {
       const engine = engineRef.current
-      if (!engine || busyRef.current) return false
+      if (!engine) return false
+      const channel = parseLinkInputId(deviceId)
+      if (channel) return enableLink(engine, channel)
+      if (busyRef.current) return false
+      leaveLink()
       if (!navigator.mediaDevices?.getUserMedia) {
         setCapture({ ...IDLE_CAPTURE, error: 'No audio input in this browser.' })
         return false
       }
       busyRef.current = true
-      setCapture((previous) => ({ ...previous, busy: true, error: null }))
+      setCapture((previous) => ({ ...previous, kind: 'device', busy: true, error: null }))
       try {
         let stream: MediaStream
         try {
@@ -184,7 +423,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
           stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(null))
         }
         const current = engineRef.current
-        if (!current) {
+        // The engine went, or a Link channel was chosen while the browser was asking.
+        if (!current || linkWantedRef.current) {
           for (const track of stream.getTracks()) track.stop()
           setCapture(IDLE_CAPTURE)
           return false
@@ -208,6 +448,10 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
           deviceId: trackSettings?.deviceId ?? deviceId,
           channelCount: trackSettings?.channelCount ?? null,
           trackLatencySec: track ? trackLatencySec(track) : null,
+          kind: 'device',
+          waiting: false,
+          notice: null,
+          linkDelaySec: null,
         })
         setLatency(current.latency())
         // Device names are readable now that the microphone is allowed.
@@ -223,17 +467,52 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
         busyRef.current = false
       }
     },
-    [engineRef, change, refreshDevices],
+    [engineRef, change, refreshDevices, enableLink, leaveLink],
   )
 
-  /** Picks the device to capture from; an input that is on moves to it at once. */
+  /**
+   * The input as Record needs it: on, with sound coming in. True once it is.
+   * A Link channel that is on and waited for is left listening, since asking
+   * for it again would only start the wait over, and what it waits for is
+   * thrown in the notice's words. Anything else is opened as `enable` opens it.
+   */
+  const ensure = useCallback(async (): Promise<boolean> => {
+    if (captureRef.current.enabled) return true
+    const standing = () => (linkWantedRef.current ? linkStandingRef.current.status : null)
+    const before = standing()
+    if ((before === null || before === 'opening') && (await enable())) return true
+    if (standing() === 'playing') return true
+    const wanted = linkWantedRef.current
+    const notice = wanted ? linkInputNotice(wanted, linkStandingRef.current) : null
+    if (notice) throw new Error(`Nothing to record yet. ${notice}`)
+    return false
+  }, [enable])
+
+  /**
+   * Picks the device to capture from; an input that is on moves to it at
+   * once. On is a Link channel that is waited for too.
+   */
   const setDevice = useCallback(
     (deviceId: string | null) => {
       change({ deviceId })
-      if (!captureRef.current.enabled) return
+      if (!captureRef.current.enabled && linkWantedRef.current === null) return
       // A round trip belongs to the device it was timed on.
       setMeasurement(null)
       void enable(deviceId)
+    },
+    [change, enable],
+  )
+
+  /**
+   * Picks the device and switches the input on for it, in one go: what the
+   * press on a Link channel's note does. True once it is attached.
+   */
+  const openDevice = useCallback(
+    (deviceId: string): Promise<boolean> => {
+      change({ deviceId })
+      // A round trip belongs to the device it was timed on.
+      setMeasurement(null)
+      return enable(deviceId)
     },
     [change, enable],
   )
@@ -263,7 +542,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
 
   const measure = useCallback(async () => {
     const engine = engineRef.current
-    if (!engine || measuring) return
+    // A Link channel has no round trip to time: its takes are placed by the beat Link carries.
+    if (!engine || measuring || captureRef.current.kind === 'link') return
     setMeasuring(true)
     setMeasureError(null)
     try {
@@ -306,14 +586,17 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
     settings.roundTrip.output === path
       ? settings.roundTrip.sec
       : null
+  // A Link channel that is chosen places takes by the beat whether or not it is switched on yet.
+  const linked = linkWanted !== null || isLinkInputId(settings.deviceId)
   const compensation: TakeLatency = useMemo(
     () =>
       takeLatency({
         measuredSec: measurement?.roundTripSec ?? remembered,
         context: latency,
         trackLatencySec: capture.trackLatencySec,
+        link: linked ? { delaySec: capture.linkDelaySec, masterLatencySec } : null,
       }),
-    [measurement, remembered, latency, capture.trackLatencySec],
+    [measurement, remembered, latency, capture.trackLatencySec, linked, capture.linkDelaySec, masterLatencySec],
   )
   const compensationRef = useRef(compensation)
   compensationRef.current = compensation
@@ -326,7 +609,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
     layerFadeDb: settings.layerFadeDb,
     /** The fade as it is set now: a recording reads it as each layer lands. */
     layerFadeNow: () => settingsRef.current.layerFadeDb,
-    /** The device asked for; null while the browser's first is taken. */
+    /** The device asked for; null while the browser's first is taken. A Link channel's input id is one. */
     deviceId: settings.deviceId,
     latency,
     measurement,
@@ -339,8 +622,10 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
     /** Reads the list of inputs again: their names show once the microphone has been allowed. */
     refreshDevices,
     enable,
+    ensure,
     disable,
     setDevice,
+    openDevice,
     setMode,
     setRecordWet,
     setLayerFadeDb,

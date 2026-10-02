@@ -22,6 +22,9 @@ proxy:
 <% end %>
   healthcheck:
     path: /up
+  # The agent's answer takes as long as the model does, and the proxy would cut it
+  # off at its default of 30 seconds. Thruster has the same limit: see the Dockerfile.
+  response_timeout: 300
 
 registry:
   server: <%= ENV.fetch("KAMAL_REGISTRY_SERVER", "ghcr.io") %>

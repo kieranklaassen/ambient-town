@@ -6,14 +6,15 @@ import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { liveControl } from '@/audio/live-controls'
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
+import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
-import type { TakeLatency } from './live-input-settings'
+import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { InputDevice } from './use-live-input'
 
 export interface LiveInputState {
-  /** A capture stream is attached to the input track. */
+  /** A capture stream, or a Link channel's sound, is attached to the input track. */
   enabled: boolean
-  /** `getUserMedia` is in flight. */
+  /** `getUserMedia` is in flight, or a Link channel is being opened. */
   busy: boolean
   error: string | null
   monitor: boolean
@@ -22,12 +23,23 @@ export interface LiveInputState {
   deviceLabel: string | null
   /** `MediaTrackSettings.latency` when the browser reports it (Chrome does). */
   trackLatencySec: number | null
+  /**
+   * What the input is set to: a device the browser opens (also when left
+   * out), or a Link Audio channel another program sends.
+   */
+  kind?: 'device' | 'link'
+  /** A Link channel is switched on as the input and is not playing in: it attaches by itself when it can. */
+  waiting?: boolean
+  /** What it is waiting for, in plain words. */
+  notice?: string | null
+  /** How far behind its sender a Link channel plays, in seconds; null until its first audio has settled it. */
+  linkDelaySec?: number | null
 }
 
 /** Picking the device, its channels and how takes are recorded from it. */
 export interface LiveInputSource {
   devices: readonly InputDevice[]
-  /** The device asked for; null takes the browser's first. */
+  /** The device asked for; null takes the browser's first. A Link channel's input id is one. */
   deviceId: string | null
   onDeviceChange: (deviceId: string | null) => void
   mode: InputMode
@@ -101,6 +113,9 @@ const LATENCY_INFO = {
     'The capture buffer of the input device, which Chrome reports for the input that is open. A dash means the input is off or the browser gives no figure.',
   ),
 }
+
+/** What a Link channel's takes are placed by, as the readout's lines say it. */
+const LINK_TAKES = 'A take from a Link channel is placed by the beat Link carries, with nothing measured or guessed'
 
 /** The picker's value for "whatever the browser offers first". */
 const DEFAULT_DEVICE = ''
@@ -186,46 +201,83 @@ export default function LiveInputControls({
   source,
 }: LiveInputControlsProps) {
   const active = enabled && input.enabled
+  // The input is a Link channel another program sends: no microphone, no round trip, takes placed by the beat.
+  const link = input.kind === 'link'
+  // Switched on, with its Link channel not playing in yet.
+  const waiting = input.waiting === true
   // A device with one channel has nothing on input 2 to choose.
   const oneChannel = source?.channelCount === 1
   // The device in use always has a line in the picker, listed by the browser or not.
   const listed = source?.devices ?? []
   const picked = source?.deviceId ?? DEFAULT_DEVICE
   const pickedMissing = picked !== DEFAULT_DEVICE && !listed.some((device) => device.id === picked)
+  // A Link channel that is not in the session now is still named by what it was picked as.
+  const pickedChannel = parseLinkInputId(picked)
+  const linkOffered = listed.some((device) => device.link)
   // The readout's rows whose text follows what was measured.
   const tripInfo = infoProps(
     'Round trip',
-    measuring
-      ? 'A measurement is running: three chirps are played and timed on their way back in.'
-      : !measurement
-        ? 'Not measured on this device since the input was opened. Measure times the way from the output back in through the input.'
-        : measurement.roundTripSec === null
-          ? 'The last measurement heard no loopback: the chirps did not come back the same way three times. Turn the output up or bring the microphone closer, and measure again.'
-          : 'How long sound takes from the output back in through the input, as Measure timed it: the delay a player hears on the monitor. Takes are moved earlier by this much.',
+    link
+      ? 'No round trip is timed for a Link channel: its sound does not go out and come back in. Its takes are placed by the beat Link carries.'
+      : measuring
+        ? 'A measurement is running: three chirps are played and timed on their way back in.'
+        : !measurement
+          ? 'Not measured on this device since the input was opened. Measure times the way from the output back in through the input.'
+          : measurement.roundTripSec === null
+            ? 'The last measurement heard no loopback: the chirps did not come back the same way three times. Turn the output up or bring the microphone closer, and measure again.'
+            : 'How long sound takes from the output back in through the input, as Measure timed it: the delay a player hears on the monitor. Takes are moved earlier by this much.',
   )
+  // A Link channel's delay is on show once the channel plays in and its first audio has settled it.
+  const linkDelaySec = active ? (input.linkDelaySec ?? null) : null
   const takesInfo = infoProps(
     'Take offset',
-    source?.compensation.source === 'measured'
-      ? 'How much earlier a take is placed, so that it sits where it was played: the round trip measured on this device.'
-      : 'How much earlier a take is placed, so that it sits where it was played. This is an estimate added up from the figures above; Measure gives the real one for this device.',
+    link
+      ? !active
+        ? `${LINK_TAKES}. How far that moves a take shows once the channel is playing in.`
+        : linkDelaySec === null
+          ? `${LINK_TAKES}. The channel's delay is still settling: it is known once its first audio has arrived, and takes are moved earlier by it from then on.`
+          : `${LINK_TAKES}: it is moved earlier by the ${formatMs(linkDelaySec)} the channel plays behind its sender, plus what the master's chain holds back.`
+      : source?.compensation.source === 'measured'
+        ? 'How much earlier a take is placed, so that it sits where it was played: the round trip measured on this device.'
+        : 'How much earlier a take is placed, so that it sits where it was played. This is an estimate added up from the figures above; Measure gives the real one for this device.',
+  )
+  const linkDelayInfo = infoProps(
+    'Link delay',
+    infoText(
+      'How far behind its sender the Link channel plays here, as its receiver says once the first audio has arrived. It only grows, when the way in turns out to need more room.',
+      linkDelaySec === null &&
+        (active ? 'It is still settling.' : 'A dash means the channel is not playing in.'),
+    ),
   )
 
   return (
     <DeviceFrame
       title="Live input"
-      powered={input.enabled}
-      disabled={!enabled || input.busy}
+      powered={input.enabled || waiting}
+      // A Link channel that is waited for can be switched off again while it waits.
+      disabled={!enabled || (input.busy && !waiting)}
       onPowerChange={onInputEnabledChange}
-      info="A microphone, or an instrument played in through an audio interface. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, one for each pass of the loop."
+      info={
+        link
+          ? 'Another program’s audio, sent over Ableton Link as a channel: Ableton Live, for one. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, on the beat the two programs share.'
+          : 'A microphone, or an instrument played in through an audio interface. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, one for each pass of the loop.'
+      }
       powerInfo={
-        input.busy
-          ? 'The input is being opened: the browser may be asking whether this page may use the microphone.'
-          : input.enabled
-            ? 'Closes the input device, so nothing comes in. Record opens it again when it is needed.'
+        link
+          ? input.enabled || waiting
+            ? 'Stops listening to the Link channel, so nothing comes in and nothing is waited for.'
             : infoText(
-                'Opens the input device. The first time, the browser asks whether this page may use the microphone. Record opens the input too.',
+                'Listens to the Link channel picked below. No microphone is asked for. A channel that is not in the Link session yet is waited for, and plays in when it appears.',
                 !enabled && 'Works once audio has started.',
               )
+          : input.busy
+            ? 'The input is being opened: the browser may be asking whether this page may use the microphone.'
+            : input.enabled
+              ? 'Closes the input device, so nothing comes in. Record opens it again when it is needed.'
+              : infoText(
+                  'Opens the input device. The first time, the browser asks whether this page may use the microphone. Record opens the input too.',
+                  !enabled && 'Works once audio has started.',
+                )
       }
       data-testid="device-live-input"
     >
@@ -238,7 +290,7 @@ export default function LiveInputControls({
                   aria-label="Input device"
                   title="The device to play in from: pick the audio interface"
                   value={picked}
-                  disabled={!enabled || input.busy}
+                  disabled={!enabled || (input.busy && !waiting)}
                   onChange={(event) =>
                     source.onDeviceChange(
                       event.target.value === DEFAULT_DEVICE ? null : event.target.value,
@@ -248,18 +300,34 @@ export default function LiveInputControls({
                   data-testid="live-input-device-select"
                   {...infoProps(
                     'Input device',
-                    infoText(
-                      'Which device the input is taken from: pick the audio interface the microphone or instrument is plugged into. An input that is on moves to it at once.',
-                      'Names show once the browser has been allowed the microphone. The choice is kept for the next visit, and a device that is gone falls back to the default one.',
-                    ),
+                    pickedChannel
+                      ? infoText(
+                          `The input is set to a Link channel: ${linkChannelPhrase(pickedChannel)}, audio another program sends over Ableton Link. It needs no microphone, and is waited for while it is not in the session.`,
+                          'The choice is kept for the next visit.',
+                        )
+                      : infoText(
+                          'Which device the input is taken from: pick the audio interface the microphone or instrument is plugged into. An input that is on moves to it at once.',
+                          linkOffered
+                            ? 'Entries that start with Link are channels another program sends over Ableton Link. The choice is kept for the next visit.'
+                            : 'Names show once the browser has been allowed the microphone. The choice is kept for the next visit, and a device that is gone falls back to the default one.',
+                        ),
                   )}
                 >
                   <option value={DEFAULT_DEVICE}>Default input</option>
                   {pickedMissing && (
-                    <option value={picked}>{input.deviceLabel ?? 'Chosen input'}</option>
+                    <option
+                      value={picked}
+                      {...(pickedChannel ? infoProps(linkInputLabel(pickedChannel), linkEntryInfo(pickedChannel)) : {})}
+                    >
+                      {pickedChannel ? linkInputLabel(pickedChannel) : (input.deviceLabel ?? 'Chosen input')}
+                    </option>
                   )}
                   {listed.map((device) => (
-                    <option key={device.id} value={device.id}>
+                    <option
+                      key={device.id}
+                      value={device.id}
+                      {...(device.link ? infoProps(device.label, linkEntryInfo(device.link)) : {})}
+                    >
                       {device.label}
                     </option>
                   ))}
@@ -368,8 +436,14 @@ export default function LiveInputControls({
               {...infoProps(
                 'Monitor',
                 infoText(
-                  'Lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
-                  active ? 'Mute on the Mic strip of the mix is this switch turned round.' : 'Switch the input on first.',
+                  link
+                    ? 'Lets the Link channel be heard through the mix, with the effects of this channel. Recording works with it off. If its sender also plays this app’s audio from Link, the two feed each other: monitor in one of them only.'
+                    : 'Lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
+                  active
+                    ? 'Mute on the Mic strip of the mix is this switch turned round.'
+                    : waiting
+                      ? 'Works once the channel is playing in.'
+                      : 'Switch the input on first.',
                 ),
               )}
             >
@@ -381,16 +455,40 @@ export default function LiveInputControls({
               data-testid="live-input-device"
               {...infoProps(
                 'Input status',
-                input.busy
-                  ? 'The input is being opened: the browser may be asking whether this page may use the microphone.'
-                  : input.enabled
-                    ? 'The device the input is coming from, as the browser names it.'
-                    : 'The input is off. The power switch of this panel opens it, and so does Record.',
+                link && input.busy
+                  ? 'The Link channel is in the session and is being opened.'
+                  : link && waiting
+                    ? 'The Link channel the input is set to. It is not playing in yet: the line below says what it waits for.'
+                    : link && input.enabled
+                      ? 'The Link channel the input is coming from, and the program that sends it.'
+                      : input.busy
+                        ? 'The input is being opened: the browser may be asking whether this page may use the microphone.'
+                        : input.enabled
+                          ? 'The device the input is coming from, as the browser names it.'
+                          : 'The input is off. The power switch of this panel opens it, and so does Record.',
               )}
             >
-              {input.busy ? 'Requesting input…' : input.deviceLabel ?? (input.enabled ? 'Input' : 'Off')}
+              {input.busy
+                ? link
+                  ? 'Opening Link…'
+                  : 'Requesting input…'
+                : input.deviceLabel ?? (input.enabled ? 'Input' : 'Off')}
             </span>
           </div>
+          {input.notice && !input.error && (
+            <p
+              className="overflow-hidden px-1.5 text-[10px] leading-4 text-al-muted"
+              role="status"
+              title={input.notice}
+              data-testid="live-input-notice"
+              {...infoProps(
+                'Waiting for Link',
+                'The input is switched on and its Link channel is not playing in. Nothing needs doing in this panel: the channel attaches by itself when it is in the Link session, and the power switch stops the waiting.',
+              )}
+            >
+              {input.notice}
+            </p>
+          )}
           {(input.error || measureError) && (
             <p
               className="overflow-hidden px-1.5 text-[10px] leading-4 text-al-danger"
@@ -399,7 +497,9 @@ export default function LiveInputControls({
               {...infoProps(
                 'Input problem',
                 input.error
-                  ? 'Why the input did not open, in the words of the browser. If the microphone was refused, allow it for this page in the browser and switch the input on again.'
+                  ? link
+                    ? 'Why a Link channel cannot be the input here. Nothing is waited for: put it right, or pick another device, and switch the input on again.'
+                    : 'Why the input did not open, in the words of the browser. If the microphone was refused, allow it for this page in the browser and switch the input on again.'
                   : 'Why the latency could not be measured. The round trip and the Takes figure stay as they were.',
               )}
             >
@@ -461,48 +561,81 @@ export default function LiveInputControls({
               <dd data-testid="latency-output" {...LATENCY_INFO.output}>
                 {latency && latency.outputLatencySec > 0 ? formatMs(latency.outputLatencySec) : '—'}
               </dd>
-              <dt className="text-al-dim" {...LATENCY_INFO.input}>Input</dt>
-              <dd data-testid="latency-input" {...LATENCY_INFO.input}>
-                {input.trackLatencySec !== null ? formatMs(input.trackLatencySec) : '—'}
-              </dd>
+              {link ? (
+                <>
+                  <dt className="text-al-dim" {...linkDelayInfo}>Link</dt>
+                  <dd
+                    className={linkDelaySec !== null ? 'text-al-text' : undefined}
+                    data-testid="latency-link"
+                    data-seconds={linkDelaySec ?? undefined}
+                    {...linkDelayInfo}
+                  >
+                    {linkDelaySec !== null ? formatMs(linkDelaySec) : active ? 'settling' : '—'}
+                  </dd>
+                </>
+              ) : (
+                <>
+                  <dt className="text-al-dim" {...LATENCY_INFO.input}>Input</dt>
+                  <dd data-testid="latency-input" {...LATENCY_INFO.input}>
+                    {input.trackLatencySec !== null ? formatMs(input.trackLatencySec) : '—'}
+                  </dd>
+                </>
+              )}
               <dt className="text-al-dim" {...tripInfo}>Trip</dt>
               <dd
-                className={measurement?.roundTripSec != null ? 'text-al-text' : undefined}
+                className={!link && measurement?.roundTripSec != null ? 'text-al-text' : undefined}
                 data-testid="latency-round-trip"
-                data-seconds={measurement?.roundTripSec ?? undefined}
+                data-seconds={link ? undefined : (measurement?.roundTripSec ?? undefined)}
                 {...tripInfo}
               >
-                {measuring ? 'measuring…' : roundTripText(measurement)}
+                {link ? 'not used' : measuring ? 'measuring…' : roundTripText(measurement)}
               </dd>
               {source && (
                 <>
                   <dt className="text-al-dim" {...takesInfo}>Takes</dt>
                   <dd
-                    title="A take is moved this much earlier, so it sits where it was played. Measure for the real figure on this device."
+                    title={
+                      link
+                        ? 'A take is placed by the beat Link carries: moved earlier by the channel’s delay and what the master’s chain holds back.'
+                        : 'A take is moved this much earlier, so it sits where it was played. Measure for the real figure on this device.'
+                    }
                     data-testid="latency-takes"
                     data-seconds={source.compensation.sec}
                     data-source={source.compensation.source}
                     {...takesInfo}
                   >
-                    −{formatMs(source.compensation.sec)}
-                    {source.compensation.source === 'estimated' ? ' est.' : ''}
+                    {link ? (
+                      // Placed by the beat Link carries: a figure once the channel plays in and its delay has settled.
+                      !active ? '—' : linkDelaySec === null ? 'settling' : `−${formatMs(source.compensation.sec)} Link`
+                    ) : (
+                      <>
+                        −{formatMs(source.compensation.sec)}
+                        {source.compensation.source === 'estimated' ? ' est.' : ''}
+                      </>
+                    )}
                   </dd>
                 </>
               )}
             </dl>
             <button
               type="button"
-              disabled={!active || measuring}
+              disabled={!active || measuring || link}
               onClick={onMeasure}
-              title="Plays a short chirp through the output and times its return through the input (speakers → mic, or a loopback cable). Takes are moved earlier by what it finds."
+              title={
+                link
+                  ? 'Not used for a Link channel: its takes are placed by the beat Link carries.'
+                  : 'Plays a short chirp through the output and times its return through the input (speakers → mic, or a loopback cable). Takes are moved earlier by what it finds.'
+              }
               className="lm-button lm-button--neutral self-start"
               data-testid="live-input-measure"
               {...infoProps(
                 'Measure',
-                infoText(
-                  'Plays three short chirps through the output and times their return through the input: speakers to microphone, or a loopback cable. Takes are then moved earlier by the round trip it finds, which is kept for this device.',
-                  measuring ? 'A measurement is running.' : !active && 'Switch the input on first.',
-                ),
+                link
+                  ? 'Not used for a Link channel. Measure times sound on its way out of the speakers and back in, and a Link channel takes no such way: its takes are placed by the beat Link carries, which needs no measuring.'
+                  : infoText(
+                      'Plays three short chirps through the output and times their return through the input: speakers to microphone, or a loopback cable. Takes are then moved earlier by the round trip it finds, which is kept for this device.',
+                      measuring ? 'A measurement is running.' : !active && 'Switch the input on first.',
+                    ),
               )}
             >
               Measure

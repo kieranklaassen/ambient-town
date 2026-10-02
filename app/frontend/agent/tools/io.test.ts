@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { MIDI_OMNI, MidiDecoder, type ControlEvent } from '@kieranklaassen/live-mix'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { linkInputId } from '@/audio/link-receive'
 import { liveControl, type LiveControlId } from '@/audio/live-controls'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import type { LiveEngine } from '@/audio/live-engine'
+import { LINK_INPUT_REFUSALS, linkInputNotice } from '@/pages/live/live-input-settings'
+import { linkCapture, linkInputDevice } from '@/pages/live/use-live-input'
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
@@ -62,6 +65,37 @@ function hostWithMicrophone(): TestHost {
   host.disableLiveInput = () => {
     host.log.push('input off')
     host.page.input = { ...host.page.input, enabled: false, error: null, deviceLabel: null }
+  }
+  return host
+}
+
+/** Ableton Live's master, as another program sends it over Link. */
+const LIVE_MAIN = { name: 'Main', peerName: 'Live' }
+const LIVE_MAIN_ID = linkInputId(LIVE_MAIN)
+
+/**
+ * The desktop app with Link on and a plug-in host that receives: Live's
+ * channels are among the inputs. Switched on, a channel that is in the
+ * session plays in, and one that is not is waited for, as on the page.
+ */
+function hostWithLink(inSession = [LIVE_MAIN, { name: 'Drums', peerName: 'Live' }]): TestHost {
+  const host = createTestHost({ engine })
+  host.page.input = {
+    ...host.page.input,
+    devices: [{ id: 'a', label: 'Built-in Microphone' }, ...inSession.map(linkInputDevice)],
+    linkInputs: 'available',
+  }
+  host.enableLiveInput = async () => {
+    host.log.push('input on')
+    const id = host.page.input.deviceId
+    const channel = host.page.input.devices.find((device) => device.id === id)?.link
+    const wanted = channel ?? LIVE_MAIN
+    const standing = channel
+      ? ({ status: 'playing', output: {} as AudioNode, delaySec: 0.0652 } as const)
+      : ({ status: 'waiting' } as const)
+    const { enabled, busy, error, deviceLabel, channelCount, kind, waiting, notice, linkDelaySec } = linkCapture(wanted, standing)
+    host.page.input = { ...host.page.input, enabled, busy, error, deviceLabel, channelCount, kind, waiting, notice, linkDelaySec }
+    if (enabled) host.page.input.takeLatency = { sec: 0.0652 + 77 / 48000, source: 'link' }
   }
   return host
 }
@@ -349,6 +383,87 @@ describe('get_live_input', () => {
     host.page.input = { ...host.page.input, enabled: false, error: 'Permission denied', deviceLabel: null }
     expect((await call(host, 'get_live_input')).error).toBe('Permission denied')
   })
+
+  it('lists the Link channels after the hardware inputs, marked as what they are', async () => {
+    const input = await call(hostWithLink(), 'get_live_input')
+    expect(input.devices).toEqual([
+      { deviceId: 'a', name: 'Built-in Microphone' },
+      { deviceId: 'link:Live/Main', name: 'Link: Main (Live)', kind: 'link', channel: 'Main', peerName: 'Live' },
+      { deviceId: 'link:Live/Drums', name: 'Link: Drums (Live)', kind: 'link', channel: 'Drums', peerName: 'Live' },
+    ])
+    // The input is a device's until a channel is picked: nothing is said of Link.
+    expect(input.link).toBeUndefined()
+  })
+
+  it('marks the channels the top bar is saying have appeared, and get_state names them', async () => {
+    const host = hostWithLink()
+    host.page.input = { ...host.page.input, linkOffers: ['link:Live/Drums'] }
+    const input = await call(host, 'get_live_input')
+    expect(input.devices).toEqual([
+      { deviceId: 'a', name: 'Built-in Microphone' },
+      { deviceId: 'link:Live/Main', name: 'Link: Main (Live)', kind: 'link', channel: 'Main', peerName: 'Live' },
+      {
+        deviceId: 'link:Live/Drums',
+        name: 'Link: Drums (Live)',
+        kind: 'link',
+        channel: 'Drums',
+        peerName: 'Live',
+        announced: true,
+      },
+    ])
+  })
+
+  it('names what has appeared on Link in the state, as its sender names it, with the id that takes it', async () => {
+    const quiet = createTestHost()
+    expect((await call(quiet, 'get_state')).liveInput.appearedOnLink).toBeUndefined()
+    quiet.page.input = { ...quiet.page.input, linkOffers: ['link:Live/Drums', LIVE_MAIN_ID] }
+    expect((await call(quiet, 'get_state')).liveInput.appearedOnLink).toEqual([
+      { deviceId: 'link:Live/Drums', name: 'Live: Drums' },
+      { deviceId: 'link:Live/Main', name: 'Live: Main' },
+    ])
+  })
+
+  it('says how a Link input stands: off, playing with its delay, or waiting and what for', async () => {
+    const host = hostWithLink()
+    await call(host, 'set_input_source', { deviceId: LIVE_MAIN_ID })
+    expect((await call(host, 'get_live_input')).link).toEqual({ channel: 'Main', peerName: 'Live', state: 'off' })
+
+    await call(host, 'set_live_input', { enabled: true })
+    const playing = await call(host, 'get_live_input')
+    expect(playing).toMatchObject({ enabled: true, device: 'Main from Live', deviceId: LIVE_MAIN_ID })
+    expect(playing.link).toEqual({ channel: 'Main', peerName: 'Live', state: 'playing', delayMs: 65.2 })
+    // Placed by the beat Link carries: the channel's delay and the master's 77 samples.
+    expect(playing.takes).toMatchObject({ movedEarlierBy: 'link', movedEarlierMs: 66.8 })
+    expect(playing.takes.settling).toBeUndefined()
+
+    // Its first audio has not arrived: the delay is not known yet.
+    host.page.input = { ...host.page.input, linkDelaySec: null, takeLatency: { sec: 0.0016, source: 'link', settling: true } }
+    const settling = await call(host, 'get_live_input')
+    expect(settling.link).toMatchObject({ state: 'playing', delayMs: null })
+    expect(settling.takes).toMatchObject({ movedEarlierBy: 'link', settling: true })
+
+    // Live was quit: the channel is waited for.
+    const gone = linkCapture(LIVE_MAIN, { status: 'waiting' })
+    host.page.input = { ...host.page.input, enabled: gone.enabled, waiting: gone.waiting, notice: gone.notice, linkDelaySec: null }
+    expect((await call(host, 'get_live_input')).link).toEqual({
+      channel: 'Main',
+      peerName: 'Live',
+      state: 'waiting',
+      waitingFor: 'Waiting for Main from Live on Link.',
+    })
+  })
+
+  it('shows in the session too when a Link channel is waited for', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).liveInput.waitingFor).toBeUndefined()
+    const waiting = linkCapture(LIVE_MAIN, { status: 'waiting' })
+    host.page.input = { ...host.page.input, deviceLabel: waiting.deviceLabel, waiting: true, notice: waiting.notice }
+    expect((await call(host, 'get_state')).liveInput).toMatchObject({
+      enabled: false,
+      device: 'Main from Live',
+      waitingFor: 'Waiting for Main from Live on Link.',
+    })
+  })
 })
 
 describe('set_live_input', () => {
@@ -414,6 +529,40 @@ describe('set_live_input', () => {
     expect(await refusal(host, 'set_live_input', {})).toContain('enabled is required')
     expect(await refusal(host, 'set_live_input', { enabled: 'on' })).toContain('enabled')
     expect(host.log).toEqual([])
+  })
+
+  it('switches a Link channel on, and it plays in', async () => {
+    const host = hostWithLink()
+    await call(host, 'set_input_source', { deviceId: LIVE_MAIN_ID })
+    const input = await call(host, 'set_live_input', { enabled: true })
+    expect(input).toMatchObject({ enabled: true, device: 'Main from Live', error: null })
+    expect(input.link).toMatchObject({ state: 'playing', delayMs: 65.2 })
+    expect(host.log).toEqual(['input on'])
+  })
+
+  it('does not fail on a Link channel that is not there yet: it is on, and waited for', async () => {
+    // Live is not running, so its channel is not in the session.
+    const host = hostWithLink([])
+    await call(host, 'set_input_source', { deviceId: LIVE_MAIN_ID })
+    const input = await call(host, 'set_live_input', { enabled: true })
+    expect(input).toMatchObject({ enabled: false, device: 'Main from Live', error: null })
+    expect(input.link).toEqual({
+      channel: 'Main',
+      peerName: 'Live',
+      state: 'waiting',
+      waitingFor: linkInputNotice(LIVE_MAIN, { status: 'waiting' }),
+    })
+  })
+
+  it('fails on a Link channel that cannot be the input at all, without asking for a microphone', async () => {
+    const host = hostWithLink()
+    await call(host, 'set_input_source', { deviceId: LIVE_MAIN_ID })
+    host.enableLiveInput = async () => {
+      host.page.input = { ...host.page.input, enabled: false, kind: 'link', error: LINK_INPUT_REFUSALS.unsupported }
+    }
+    const error = await refusal(host, 'set_live_input', { enabled: true })
+    expect(error).toBe(`The live input did not start: ${LINK_INPUT_REFUSALS.unsupported.replace(/\.$/, '')}.`)
+    expect(error).not.toContain('microphone')
   })
 })
 
@@ -618,6 +767,35 @@ describe('set_input_source', () => {
     expect(await refusal(host, 'set_input_source', { channels: 'both' })).toContain('channels')
     expect(await refusal(host, 'set_input_source', { layerFadeDb: 2 })).toContain('layerFadeDb')
     expect(host.page.input).toMatchObject({ mode: 'stereo', layerFadeDb: 0 })
+  })
+
+  it('takes a Link channel\'s id as the device, with its channels and how takes are recorded', async () => {
+    const host = hostWithLink()
+    const input = await call(host, 'set_input_source', { deviceId: 'link:Live/Drums', channels: 'left' })
+    expect(input).toMatchObject({ deviceId: 'link:Live/Drums', channels: 'left' })
+    expect(input.link).toEqual({ channel: 'Drums', peerName: 'Live', state: 'off' })
+    expect(host.page.input.deviceId).toBe('link:Live/Drums')
+  })
+
+  it('takes a Link channel that is not in the session now: its id is the same in the next one', async () => {
+    const host = hostWithLink([])
+    expect((await call(host, 'set_input_source', { deviceId: LIVE_MAIN_ID })).deviceId).toBe(LIVE_MAIN_ID)
+    // An id that names no channel is a device nobody lists.
+    expect(await refusal(host, 'set_input_source', { deviceId: 'link:Live' })).toContain('There is no input device "link:Live"')
+  })
+
+  it('refuses a Link channel where none can come in, and says what stands in the way', async () => {
+    // A browser tab has no plug-in host to hear Link through.
+    const tab = createTestHost()
+    expect(await refusal(tab, 'set_input_source', { deviceId: LIVE_MAIN_ID })).toBe(LINK_INPUT_REFUSALS.browser)
+    expect(tab.page.input.deviceId).toBeNull()
+
+    // The desktop app, with a plug-in host built before it could receive.
+    const old = createTestHost()
+    old.page.input = { ...old.page.input, linkInputs: 'unsupported' }
+    const error = await refusal(old, 'set_input_source', { deviceId: LIVE_MAIN_ID })
+    expect(error).toContain('npm run desktop:host')
+    expect(old.page.input.deviceId).toBeNull()
   })
 })
 
@@ -920,6 +1098,16 @@ describe('measure_latency', () => {
       host.page.measureError = 'The probe could not be loaded.'
     }
     expect(await refusal(host, 'measure_latency')).toBe('The measurement failed: The probe could not be loaded.')
+  })
+
+  it('does not measure a Link channel, and says what places its takes', async () => {
+    const host = hostWithLink()
+    await call(host, 'set_input_source', { deviceId: LIVE_MAIN_ID })
+    await call(host, 'set_live_input', { enabled: true })
+    const error = await refusal(host, 'measure_latency')
+    expect(error).toContain('no round trip to measure')
+    expect(error).toContain('the beat Link carries')
+    expect(host.log).toEqual(['input on'])
   })
 })
 

@@ -17,8 +17,14 @@ export default defineConfig({
   // live-mix is pure ESM with no dependencies; pre-bundling it would break the
   // `new URL(..., import.meta.url)` resolution of its worklet and .wasm in dev.
   optimizeDeps: { exclude: ['@kieranklaassen/live-mix'] },
-  // `npm link ../live-mix` puts the package outside the Vite root.
-  server: { fs: { allow: ['..'] } },
+  server: {
+    // `npm link ../live-mix` puts the package outside the Vite root.
+    fs: { allow: ['..'] },
+    // The Rails page is cross-origin isolated (config/initializers/cross_origin_isolation.rb),
+    // and an isolated page may only start a worker whose script names the embedder policy
+    // itself. Without it the browser refuses the render workers.
+    headers: { 'Cross-Origin-Embedder-Policy': 'credentialless' },
+  },
   // The render worker is a module, and shares its chunks with the page.
   worker: { format: 'es' },
 })

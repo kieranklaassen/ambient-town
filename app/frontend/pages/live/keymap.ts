@@ -66,6 +66,7 @@ export type ShortcutAction =
   | 'session.new'
   | 'session.open'
   | 'session.save'
+  | 'session.saveAs'
   | 'session.export'
   | 'chord.nudgeDown'
   | 'chord.nudgeUp'
@@ -248,6 +249,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'session.new': 'Mod+N',
   'session.open': 'Mod+O',
   'session.save': 'Mod+S',
+  'session.saveAs': 'Mod+Shift+S',
   'session.export': 'Mod+Shift+R',
   'chord.nudgeDown': '[',
   'chord.nudgeUp': ']',
@@ -351,13 +353,15 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       {
         keys: 'Mod+N',
-        description: 'Start a new session, after asking (a browser tab keeps this key: use New in the top bar)',
+        description: 'Start a new session, after asking (a browser tab keeps this key: use File in the top bar)',
       },
-      { keys: 'Mod+O', description: 'Open a session saved to your account' },
+      { keys: 'Mod+O', description: 'Open a session: from a file, or one saved to your account' },
       {
         keys: 'Mod+S',
-        description: 'Save: to your account when signed in; this browser keeps the session by itself either way',
+        description:
+          'Save: over the session\'s file in the desktop app, to your account when signed in; the app keeps the session by itself either way',
       },
+      { keys: 'Mod+Shift+S', description: 'Save As: to a file you pick, and the session is on that file from then on' },
     ],
   },
   {
@@ -664,6 +668,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       if (letter === 'c') return 'transport.keep'
       // Duplicate Time, of the whole loop.
       if (letter === 'd') return 'loop.duplicate'
+      // Save Live Set As.
+      if (letter === 's') return 'session.saveAs'
       return null
     }
     switch (letter) {
@@ -694,7 +700,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         // Live's Rename. With no marker selected the key stays the browser's own (reload).
         return event.markerSelected ? 'marker.rename' : null
       case 's':
-        // The arrangement saves by itself; Mod+S saves it to the account, or writes it now, and keeps the browser's own save dialog away.
+        // The arrangement saves by itself; Mod+S saves it to its file or to the account, or writes it now, and keeps the browser's own save dialog away.
         return 'session.save'
     }
     return null
@@ -788,6 +794,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'session.new':
     case 'session.open':
     case 'session.save':
+    case 'session.saveAs':
     case 'session.export':
     case 'chord.nudgeDown':
     case 'chord.nudgeUp':

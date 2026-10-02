@@ -7,12 +7,18 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import { isInputMode, type InputMode } from '@/audio/input-format'
 import type { ContextLatency } from '@/audio/latency'
+import { linkChannelPhrase, type LinkChannelName } from '@/audio/link-receive'
+import type { LinkReceiveState } from '@/audio/link-sync'
 import { isLayerFade, type LayerFadeDb } from './layer-fade'
 
 export const INPUT_SETTINGS_KEY = 'ambient-live.input'
 
 export interface InputSettings {
-  /** The device asked for; null takes whatever the browser offers first. */
+  /**
+   * The device asked for; null takes whatever the browser offers first. A
+   * Link Audio channel from another program is one too, under an id built
+   * from its names (`linkInputId`).
+   */
   deviceId: string | null
   mode: InputMode
   /** Takes are recorded after the input's effects and level. */
@@ -92,20 +98,56 @@ export const ASSUMED_INPUT_LATENCY_SEC = 0.01
 export interface TakeLatency {
   /** Seconds a take is moved earlier by. */
   sec: number
-  /** Timed with the chirp on this device, or added up from what the browser reports. */
-  source: 'measured' | 'estimated'
+  /**
+   * Timed with the chirp on this device, added up from what the browser
+   * reports, or known from the beat a Link Audio channel carries.
+   */
+  source: 'measured' | 'estimated' | 'link'
+  /**
+   * A Link channel whose delay is not known yet (no audio has arrived to
+   * settle it): `sec` counts it as nothing until it is.
+   */
+  settling?: boolean
+}
+
+/** What places a take from a Link Audio channel. */
+export interface LinkTakeLatency {
+  /** How far behind its sender the channel plays, in seconds; null until its first audio has settled it. */
+  delaySec: number | null
+  /** How long the master's chain holds back what the transport plays, in seconds. */
+  masterLatencySec: number
 }
 
 /**
  * How far a take is moved earlier so it sits where it was played. A measured
  * round trip is the whole answer; without one it is what the browser reports
  * for the way out plus the way in.
+ *
+ * A Link Audio channel needs neither, because nothing about it is a guess.
+ * Link keeps the field in step with the session where the sound is heard, so
+ * a sound heard at the sender at a moment T belongs to the place the
+ * transport renders at the context time that is heard at T, less what the
+ * master's chain holds back. The receiver plays that sound `delaySec` later
+ * than the context time heard at T. A take is therefore moved earlier by the
+ * channel's delay plus the master chain's latency.
  */
 export function takeLatency(input: {
   measuredSec: number | null
   context: ContextLatency | null
   trackLatencySec: number | null
+  /** Set while the input is a Link Audio channel; left out or null for a device. */
+  link?: LinkTakeLatency | null
 }): TakeLatency {
+  if (input.link) {
+    const { delaySec, masterLatencySec } = input.link
+    const master = Number.isFinite(masterLatencySec) && masterLatencySec > 0 ? masterLatencySec : 0
+    const settled = delaySec !== null && Number.isFinite(delaySec) && delaySec >= 0
+    return {
+      sec: (settled ? delaySec : 0) + master,
+      source: 'link',
+      ...(settled ? {} : { settling: true }),
+    }
+  }
   if (input.measuredSec !== null && input.measuredSec > 0) {
     return { sec: input.measuredSec, source: 'measured' }
   }
@@ -131,4 +173,69 @@ export function microphoneRefusal(failure: unknown): string {
   if (NOT_STARTED.has(name)) return 'The microphone is in use elsewhere or could not be started.'
   if (name === 'Error' && failure instanceof Error && failure.message) return failure.message
   return 'The microphone could not be opened.'
+}
+
+/**
+ * How a Link Audio channel that was asked for as the input stands, as Link
+ * says it, or with no plug-in host connected to ask (`no-host`).
+ */
+export type LinkInputStanding = LinkReceiveState | { status: 'no-host' }
+
+/** Where the plug-in host is built again, for a host that cannot receive Link Audio. */
+export const HOST_REBUILD_COMMAND = 'npm run desktop:host'
+
+/** Why a Link channel cannot be the input here at all, in the app's own words. */
+export const LINK_INPUT_REFUSALS = {
+  /** A browser tab: there is no plug-in host to be the Link peer. */
+  browser: 'Link audio comes in through the desktop app.',
+  /** The plug-in host was built before it could receive, or without Link. */
+  unsupported: `The plug-in host cannot receive Link audio. Build it again: ${HOST_REBUILD_COMMAND}.`,
+} as const
+
+/**
+ * Whether a Link channel can be the input here. A host that has not been
+ * heard from about Link yet, or that is away, is not one that cannot receive:
+ * the input is switched on and waits for it, and says so. Only a host that
+ * has said it cannot receive is refused.
+ */
+export function linkInputsHere(
+  hosted: boolean,
+  presence: { canReceive: boolean } | null,
+): 'absent' | 'unsupported' | 'available' {
+  if (!hosted) return 'absent'
+  return presence && !presence.canReceive ? 'unsupported' : 'available'
+}
+
+/** What the list of input devices says of a Link channel in it, in the info view. */
+export function linkEntryInfo({ name, peerName }: LinkChannelName): string {
+  const what = peerName
+    ? `The channel ${name}, which ${peerName} sends over Ableton Link.`
+    : `The channel ${name}, which another program sends over Ableton Link.`
+  return `${what} Picked, it plays in where a microphone would, on the beat the two programs share, and no microphone is asked for.`
+}
+
+/**
+ * What a Link input that is switched on and not playing is waiting for, in
+ * the app's own words; null while it plays or is being opened. The library's
+ * own text for a failure is not written for the person playing, and never
+ * reaches the screen.
+ */
+export function linkInputNotice(channel: LinkChannelName, standing: LinkInputStanding): string | null {
+  const named = linkChannelPhrase(channel)
+  switch (standing.status) {
+    case 'playing':
+    case 'opening':
+    case 'unsupported':
+      return null
+    case 'no-host':
+      return `The plug-in host is not running. ${named} plays in once it is back.`
+    case 'link-off':
+      return `Link is off. ${named} plays in once it is on.`
+    case 'waiting':
+      return `Waiting for ${named} on Link.`
+    case 'failed':
+      return standing.during === 'opening'
+        ? `${named} could not be opened on Link. It is tried again when the channel comes back.`
+        : `${named} stopped on Link. It plays in again when the channel comes back.`
+  }
 }

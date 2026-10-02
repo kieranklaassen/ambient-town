@@ -39,7 +39,11 @@ Settings, Audio (`pages/live/audio-settings.tsx`, `use-audio-output.ts`,
   A browser shows device names only after the microphone has been allowed
   once ("Show device names"); the desktop app shows them without asking.
   Safari and Firefox cannot choose an output and play to the system's.
-- **In** is the same input picker as the Mic tab.
+- **In** is the same input picker as the Mic tab. In the desktop app with
+  Link on it also lists the channels other Link programs send, after the
+  hardware inputs (`Link: Main (Live)`); a loopback driver such as BlackHole
+  is a hardware input here like any other. See "Link Audio in" in
+  `docs/link.md`.
 - **Buf** is the buffer the output device is asked for: `Min` (one render
   quantum, 128 frames, where the device gives it), 256, 512, 1k, 2k frames.
   It is fixed when audio starts, so a change starts the app again (the
@@ -77,6 +81,11 @@ dropouts; dropouts with load to spare ask for a larger buffer.
 | Output | `AudioContext.outputLatency` | Output buffer → DAC. Chrome fills it in once audio flows (polled with the meter); Safari reports nothing, shown as `—`. |
 | Input | `MediaStreamTrack.getSettings().latency` | The capture buffer Chrome reports for the input device; `—` elsewhere. |
 | Round trip | measured | Output → input on the audio clock, see below. |
+
+While the input is a Link channel, the **Input** row gives way to **Link**:
+how far behind its sender the channel plays, as its receiver says (`settling`
+until its first audio has arrived). **Trip** reads `not used` and **Measure**
+is off.
 
 `Base + Output` is what a synth note pays on the way out. The round trip is
 what a player hears when monitoring: input path + graph + output path, plus
@@ -210,6 +219,11 @@ Recorded takes are moved earlier by it, so an overdub sits where it was played
 used from then on; until one has been measured the takes use
 `Base + Output + Input` from the readout, with 10 ms assumed for an input the
 browser says nothing about. The readout's **Takes** line shows which.
+
+A Link channel has no round trip, and none is used: its takes are moved
+earlier by the channel's delay plus what the master's chain holds back, the
+beat Link carries (`docs/link.md`, "Link Audio in"). A round trip measured on
+a device is kept for that device and comes back when the input returns to it.
 
 ## Limits and follow-ups
 
