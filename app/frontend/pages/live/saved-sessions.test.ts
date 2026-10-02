@@ -488,6 +488,22 @@ describe('opening a session saved in another browser', () => {
     expect(new Arrangement(again).strokes.map((entry) => entry.sampleId)).toEqual([MADE + 2, MADE + 3])
   })
 
+  it('does not hand the id it just gave one recipe to the next, which was saved under it', () => {
+    const made = new MadeLibrary()
+    made.saveSound(sound(MADE, { name: 'Made here' }))
+
+    // Glass moves to the next free id, which is the one Bell was saved under.
+    const theirs = [sound(MADE, { name: 'Glass' }), sound(MADE + 1, { name: 'Bell' })]
+    const opened = parseScore(adoptMadeSounds(scoreOf(arrangementOf(MADE, MADE + 1)), theirs, made))
+
+    expect(made.snapshot.sounds.map((entry) => [entry.sampleId, entry.name])).toEqual([
+      [MADE, 'Made here'],
+      [MADE + 1, 'Glass'],
+      [MADE + 2, 'Bell'],
+    ])
+    expect(new Arrangement(opened).strokes.map((entry) => entry.sampleId)).toEqual([MADE + 1, MADE + 2])
+  })
+
   it('skips what is not a recipe', () => {
     const made = new MadeLibrary()
     const score = scoreOf(arrangementOf(7))
