@@ -5,7 +5,9 @@
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { REALIGN_CHOICES, REALIGN_LABELS, formatSpan, type Realign } from '@/audio/realign'
+import { REALIGN_CHOICES, REALIGN_LABELS, formatSpan, nextMeetSec, type Realign } from '@/audio/realign'
+
+import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
 
 /** One sound's lane, as the readout names it. */
 export interface RealignLane {
@@ -71,14 +73,23 @@ interface RealignFieldProps {
   onChange: (realign: Realign) => void
   /** Played through once there is nothing to come round to: the choice is locked. */
   loopEnabled: boolean
-  /** How long until the lanes are all at their start together again, in seconds. */
-  meetsInSec: number
+  /** How long the timeline has run is read from here: the countdown listens to it. */
+  playhead: PlayheadStore
+  /** How often the lanes are all at their start together, in seconds. */
+  meetsEverySec: number
   /** The sounds whose lanes have a length of their own, with that length: what the readout's hint lists. */
   lanes?: readonly RealignLane[]
 }
 
 /** The realign choice, and while one is set, the countdown to when the sounds next meet. */
-export default function RealignField({ realign, onChange, loopEnabled, meetsInSec, lanes = NO_LANES }: RealignFieldProps) {
+export default function RealignField({
+  realign,
+  onChange,
+  loopEnabled,
+  playhead,
+  meetsEverySec,
+  lanes = NO_LANES,
+}: RealignFieldProps) {
   return (
     <>
       <label
@@ -110,9 +121,19 @@ export default function RealignField({ realign, onChange, loopEnabled, meetsInSe
           {...infoProps('Meets in', meetsInfo(lanes))}
         >
           <span className="pr-1 text-al-dim">meets in</span>
-          <span className="text-al-control-value">{formatSpan(meetsInSec)}</span>
+          <MeetsIn playhead={playhead} everySec={meetsEverySec} />
         </span>
       )}
     </>
   )
+}
+
+/**
+ * How long until the lanes are all at their start together again. It counts
+ * down as the playhead moves, so it listens to it itself: this is rendered
+ * again when the time it shows changes, and the bar around it is not.
+ */
+function MeetsIn({ playhead, everySec }: { playhead: PlayheadStore; everySec: number }) {
+  const meetsIn = usePlayheadSelector(playhead, (_sec, elapsedSec) => formatSpan(nextMeetSec(everySec, elapsedSec)))
+  return <span className="text-al-control-value">{meetsIn}</span>
 }

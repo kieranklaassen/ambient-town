@@ -25,6 +25,7 @@ import StrokeHandles, {
   LEVEL_GRIP_HEIGHT_PX,
   LEVEL_POINT_INFO,
 } from '@/pages/live/stroke-handles'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Timeline, { fieldInfo, proposalInfo, strokeInfo } from '@/pages/live/timeline'
 import { strokeNotes } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
@@ -998,7 +999,7 @@ describe('The field in the info view', () => {
       brush: { sampleId: 1, name: 'pad', url: '/u', rows: 2 },
       selectedId: null,
       depth: 1,
-      playheadSec: 0,
+      playhead: createPlayheadStore(),
       startSec: 0,
       onSeek: vi.fn(),
       zoom: 1,
@@ -1074,7 +1075,7 @@ describe('The field in the info view', () => {
     expect(infoOf('playhead')?.title).toBe('Playhead')
     expect(infoOf('depth-ruler')?.title).toBe('Depth ruler')
 
-    view.rerender(<Timeline {...props} tool="paint" brush={null} depth={0} startSec={4} playheadSec={6} />)
+    view.rerender(<Timeline {...props} tool="paint" brush={null} depth={0} startSec={4} playhead={createPlayheadStore(6)} />)
     expect(infoOf('timeline-surface')).toEqual(fieldInfo('paint', { hasBrush: false, depth: 0 }))
     // The place the playhead was put shows once it has run on: the ruler says what the second mark is.
     expect(infoOf('timeline-ruler')?.text).toMatch(/\nThe triangle left behind marks where the playhead was last put\.$/)
@@ -1264,7 +1265,7 @@ describe('The field in the info view', () => {
 describe('PaintToolbar Realign', () => {
   it('sits with Depth and Age, and hands over the choice picked', () => {
     const onChange = vi.fn()
-    toolbar({ realign: { value: '10m', onChange, loopEnabled: true, meetsInSec: 581.4, lanes: [] } })
+    toolbar({ realign: { value: '10m', onChange, loopEnabled: true, playhead: createPlayheadStore(18.6), meetsEverySec: 600, lanes: [] } })
     const select = screen.getByTestId('realign') as HTMLSelectElement
     expect(select.value).toBe('10m')
     expect(screen.getByTestId('realign-meets').textContent).toBe('meets in9:41')
@@ -1283,7 +1284,7 @@ describe('PaintToolbar Realign', () => {
         value: '10m',
         onChange: vi.fn(),
         loopEnabled: true,
-        meetsInSec: 581.4,
+        playhead: createPlayheadStore(18.6), meetsEverySec: 600,
         lanes: [{ name: 'Glass', lengthSec: 38 }],
       },
     })
@@ -1297,7 +1298,7 @@ describe('PaintToolbar Realign', () => {
   })
 
   it('says it is locked while the loop is off', () => {
-    toolbar({ realign: { value: 'off', onChange: vi.fn(), loopEnabled: false, meetsInSec: 0, lanes: [] } })
+    toolbar({ realign: { value: 'off', onChange: vi.fn(), loopEnabled: false, playhead: createPlayheadStore(), meetsEverySec: 0, lanes: [] } })
     expect(findInfo(screen.getByTestId('realign'), document.body)?.entry.text).toContain('Locked while the loop is off')
     expect(undescribedControls(document.body)).toEqual([])
   })

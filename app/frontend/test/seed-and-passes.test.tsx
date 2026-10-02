@@ -19,6 +19,7 @@ import { TOOL_HINTS } from '@/pages/live/paint-tools'
 import { SeedControl } from '@/pages/live/seed-control'
 import TimelineClip, { SITS_OUT_OPACITY } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Transport, { passTitle } from '@/pages/live/transport'
 
 afterEach(cleanup)
@@ -72,7 +73,7 @@ describe('the pass count in the transport', () => {
     render(
       <Transport
         transport="stopped"
-        playheadSec={0}
+        playhead={createPlayheadStore()}
         loopEnabled
         onTransportChange={() => {}}
         onLoopEnabledChange={() => {}}
