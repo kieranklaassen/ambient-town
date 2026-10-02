@@ -225,7 +225,9 @@ describe('strokes in the document', () => {
     arrangement.commit([stroke({ gainDb: -6 })], 'Paint')
     const withLevel = (gain: unknown) => {
       const saved = JSON.parse(arrangement.serialize())
-      saved.tracks[0].clips[0].meta.paint.gain = gain
+      // The instrument's track comes first; the stroke is on its sound's.
+      const painted = saved.tracks.find((entry: { id: string }) => entry.id === 'brush-7')
+      painted.clips[0].meta.paint.gain = gain
       return new Arrangement(parseScore(JSON.stringify(saved))).strokes[0].gainDb
     }
     expect(withLevel(-6)).toBe(-6)
@@ -495,7 +497,8 @@ describe('Arrangement', () => {
       // A local file's object URL means nothing after a reload, so it is not kept.
       { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0 },
     ])
-    expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['brush-7', 'brush--1'])
+    // After the instrument's own track, which every arrangement starts with.
+    expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['synth', 'brush-7', 'brush--1'])
     // Making a sound's track is not an edit to undo.
     expect(arrangement.snapshot.canUndo).toBe(false)
   })

@@ -133,7 +133,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_preset',
     title: 'Load a preset',
     description:
-      'Loads an instrument preset: its instrument with its settings goes under the keys and its effects replace the ones on the Keys channel ("instrument"). A click on a row of the Presets list. The device strip switches to that channel to show it.',
+      'Loads an instrument preset: its instrument with its settings goes under the keys and its effects replace the ones on the Keys channel ("instrument"). A click on a row of the Presets list. The device strip switches to that channel to show it. Saved with the arrangement, and one undo step.',
     area: 'patches',
     input: object({ patchId: PATCH_ID }, ['patchId']),
     needsAudio: true,
@@ -158,7 +158,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_chain',
     title: 'Load a chain',
     description:
-      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. On a sound or the master this is one undo step.',
+      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. On the instrument, a sound or the master it is saved with the arrangement and one undo step.',
     area: 'patches',
     input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
     needsAudio: true,
@@ -235,8 +235,7 @@ export const patchTools: AgentTool[] = [
       let effects = args.effects
       if (!instrument) {
         const engine = needEngine(host)
-        // The sine core goes by the app's id for it, not the module's.
-        instrument = { ...capturePatchDevice(engine.synth.device), deviceId: engine.instrumentId }
+        instrument = capturePatchDevice(engine.synth.device)
         effects ??= engine.effectHost('instrument')!.host.inserts.map(capturePatchDevice)
       }
       if (findDeviceDescriptor(host, instrument.deviceId).category !== 'instrument') {

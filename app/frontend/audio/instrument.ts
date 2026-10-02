@@ -2,14 +2,21 @@
 // app-local processor (sine voices, sample audition voice). Boundary rule
 // (plan KTD-8 / R16): this module imports nothing from Inertia, pages, or
 // server-derived state.
+//
+// The core is a device like the library's: it is in the engine's registry as
+// the instrument `sine`, which is what an arrangement names when the keys play
+// it, and the renderer makes one whenever a document asks for it.
 
 import {
   WasmDevice,
   defineWasmDevice,
+  wasmDeviceDescriptor,
   type ParamSpec,
+  type WasmDeviceDescriptor,
   type WasmDeviceOptions,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import processorUrl from './instrument-processor?worker&url'
 import wasmUrl from './engine.wasm?url'
 import { INSTRUMENT_PROCESSOR_NAME, PARAM, type InstrumentMessage } from './messages'
@@ -19,7 +26,7 @@ export const INSTRUMENT_PARAMS = {
 } as const satisfies Record<string, ParamSpec>
 
 export const INSTRUMENT_DEVICE = defineWasmDevice({
-  id: 'ambient-instrument',
+  id: BUILT_IN_INSTRUMENT,
   wasm: () => wasmUrl,
   params: INSTRUMENT_PARAMS,
   processor: { name: INSTRUMENT_PROCESSOR_NAME, url: () => processorUrl },
@@ -65,4 +72,32 @@ export function createInstrument(
   options: WasmDeviceOptions<InstrumentParams> = {},
 ): Promise<InstrumentDevice> {
   return WasmDevice.create(context, INSTRUMENT_DEVICE, options)
+}
+
+// How the cores on one context are loaded. A registry is shared by the engine
+// that plays and the one a bounce renders with, each on a context of its own,
+// so the overrides are kept by context and not in the descriptor.
+const loading = new WeakMap<BaseAudioContext, WasmDeviceOptions<InstrumentParams>>()
+
+/** Device-loading overrides for every sine core made on `context` (tests hand in a compiled module). */
+export function loadInstrumentsWith(
+  context: BaseAudioContext,
+  options: WasmDeviceOptions<InstrumentParams> | undefined,
+): void {
+  if (options) loading.set(context, options)
+  else loading.delete(context)
+}
+
+/** The sine core as the registry lists it: the instrument a new arrangement plays. */
+export const SINE_DESCRIPTOR: WasmDeviceDescriptor<InstrumentParams> = {
+  ...wasmDeviceDescriptor(INSTRUMENT_DEVICE, {
+    name: 'Sine',
+    category: 'instrument',
+    description: 'Pure tones: the built-in sine voices.',
+  }),
+  create: (context, options) =>
+    createInstrument(context, {
+      ...loading.get(context),
+      ...(options as WasmDeviceOptions<InstrumentParams>),
+    }),
 }

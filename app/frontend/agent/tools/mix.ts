@@ -1,12 +1,14 @@
 // The mix: one strip per painted sound (level, pan, mute, solo), mute and
 // solo of the keys and the mic, and the fixed controls the bottom bar shows as
 // knobs and faders (the plate reverb, the master, the synth, the clips bus,
-// the live input).
+// the live input). A sound's strip and the keys' mute and solo are the
+// arrangement's, so there an edit is an operation on its document.
 
 import { AGENT_AUTHOR, STRIP_PARAM_RANGES, findStripHost, type Operation } from '@kieranklaassen/live-mix'
 
+import { SYNTH_TRACK } from '@/audio/arrangement-score'
 import { LIVE_CONTROLS, liveControl, type LiveControlId } from '@/audio/live-controls'
-import { brushTrackName } from '@/audio/live-engine'
+import { HELD_NOTICE, brushTrackName, type LiveEngine } from '@/audio/live-engine'
 
 import type { AgentHost } from '../host'
 import {
@@ -51,7 +53,24 @@ function describeMixRow(host: AgentHost, sampleId: number) {
   }
 }
 
-/** The keys' and the mic's strips: their mute and solo are the engine's own, not the arrangement's. */
+/** One edit of a strip in the document, in the agent's name, as its own undo step. */
+function applyStripOps(engine: LiveEngine, ops: Operation[], label: string): void {
+  const { outcome, ticket } = engine.arbiter.apply(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, {
+    author: AGENT_AUTHOR,
+    label,
+  })
+  engine.arbiter.endGesture()
+  if (outcome !== 'applied') {
+    // A deferred write would land when the person lets go, after the caller was told it was not made.
+    if (ticket !== undefined) engine.arbiter.cancel(ticket)
+    fail(HELD_NOTICE)
+  }
+}
+
+/**
+ * The keys' and the mic's strips. The keys' mute and solo are the
+ * arrangement's, with the instrument's track; the mic's are the engine's own.
+ */
 const FIXED_STRIPS = [
   { channel: 'instrument', name: 'Keys' },
   { channel: 'input', name: 'Mic' },
@@ -121,17 +140,7 @@ export const mixTools: AgentTool[] = [
       if (args.mute !== undefined) ops.push({ type: 'strip.mute', owner, mute: args.mute })
       if (args.solo !== undefined) ops.push({ type: 'strip.solo', owner, solo: args.solo })
       if (ops.length === 0) fail('Give level, pan, mute or solo.')
-      const label = `Mix ${sound.name}`
-      const { outcome, ticket } = engine.arbiter.apply(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, {
-        author: AGENT_AUTHOR,
-        label,
-      })
-      engine.arbiter.endGesture()
-      if (outcome !== 'applied') {
-        // A deferred write would land when the person lets go, after the caller was told it was not made.
-        if (ticket !== undefined) engine.arbiter.cancel(ticket)
-        fail('The person is holding that control right now, so the change was not made. Try again in a moment.')
-      }
+      applyStripOps(engine, ops, `Mix ${sound.name}`)
       await engine.whenRendered()
       await host.settle()
       return describeMixRow(host, sound.id)
@@ -141,7 +150,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_channel_mix',
     title: 'Mute or solo the keys or the mic',
     description:
-      'Mute and solo on the Keys ("instrument") and Mic ("input") strips of the mixer: the M and S cells. Solo is in place: while any strip is soloed, only soloed strips are heard. Muting the mic is the same switch as input.monitor turned round. Not saved with the arrangement and not undoable. Their level and pan are set_control (synth.level, synth.pan, input.level, input.pan); a painted sound\'s strip is set_sound_mix.',
+      'Mute and solo on the Keys ("instrument") and Mic ("input") strips of the mixer: the M and S cells. Solo is in place: while any strip is soloed, only soloed strips are heard. Muting the mic is the same switch as input.monitor turned round. The keys\' mute and solo are saved with the arrangement and undoable; the mic\'s are not. Their level and pan are set_control (synth.level, synth.pan, input.level, input.pan); a painted sound\'s strip is set_sound_mix.',
     area: 'mix',
     input: object(
       {
@@ -155,13 +164,18 @@ export const mixTools: AgentTool[] = [
     run: async (args: { channel: 'instrument' | 'input'; mute?: boolean; solo?: boolean }, host) => {
       const engine = needEngine(host)
       if (args.mute === undefined && args.solo === undefined) fail('Give mute or solo.')
-      const strip = args.channel === 'instrument' ? engine.synth.strip : engine.input.strip
-      if (args.mute !== undefined) {
-        // The page keeps the mic's monitor switch; the keys' mute is the strip's own.
-        if (args.channel === 'input') host.setControl('input.monitor', args.mute ? 0 : 1)
-        else strip.setMute(args.mute)
+      if (args.channel === 'instrument') {
+        // The instrument's track is in the arrangement, so its strip is written there.
+        const ops: Operation[] = []
+        if (args.mute !== undefined) ops.push({ type: 'strip.mute', owner: SYNTH_TRACK, mute: args.mute })
+        if (args.solo !== undefined) ops.push({ type: 'strip.solo', owner: SYNTH_TRACK, solo: args.solo })
+        applyStripOps(engine, ops, 'Mix the keys')
+        await engine.whenRendered()
+      } else {
+        // The page keeps the mic's monitor switch; its solo is the strip's own.
+        if (args.mute !== undefined) host.setControl('input.monitor', args.mute ? 0 : 1)
+        if (args.solo !== undefined) engine.input.strip.setSolo(args.solo)
       }
-      if (args.solo !== undefined) strip.setSolo(args.solo)
       await host.settle()
       return describeFixedStrips(host).find((entry) => entry.channel === args.channel)
     },

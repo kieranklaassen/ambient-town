@@ -37,28 +37,63 @@ export function readStoredArrangement(storage: StorageLike | null): Score | null
   }
 }
 
-/** Writes the arrangement (the document serialised by `Arrangement.serialize`). False when the browser refused. */
+/**
+ * The score without what its hosted plug-ins hold besides their knobs. A
+ * plug-in's state is as large as the plug-in makes it (a sampler's can run to
+ * megabytes), and the browser's storage is small.
+ */
+function withoutPluginStates(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutPluginStates)
+  if (typeof value !== 'object' || value === null) return value
+  const entries = Object.entries(value)
+  // A device as a score declares it: the one thing with a `deviceId`.
+  const device = typeof (value as { deviceId?: unknown }).deviceId === 'string'
+  return Object.fromEntries(
+    entries
+      .filter(([key]) => !(device && key === 'state'))
+      .map(([key, inner]) => [key, withoutPluginStates(inner)]),
+  )
+}
+
+/**
+ * Writes the arrangement (the document serialised by `Arrangement.serialize`).
+ * When the browser refuses it whole, it is written once more without the
+ * plug-ins' own states, so one large plug-in does not cost the save of
+ * everything else: its knobs are still in it. False when the browser refused
+ * that too.
+ */
 export function storeArrangement(
   storage: StorageLike | null,
   serialized: string,
   savedAt: Date = new Date(),
 ): boolean {
   if (!storage) return false
-  try {
-    storage.setItem(
-      ARRANGEMENT_STORAGE_KEY,
-      // The document serialises indented, for reading and diffing; the store gets it compact.
-      JSON.stringify({
-        version: ARRANGEMENT_SAVE_VERSION,
-        savedAt: savedAt.toISOString(),
-        score: JSON.parse(serialized) as unknown,
-      }),
-    )
-    return true
-  } catch {
-    // Storage full or blocked.
-    return false
+  // The document serialises indented, for reading and diffing; the store gets it compact.
+  const score = JSON.parse(serialized) as unknown
+  const write = (saved: unknown): boolean => {
+    try {
+      storage.setItem(
+        ARRANGEMENT_STORAGE_KEY,
+        JSON.stringify({
+          version: ARRANGEMENT_SAVE_VERSION,
+          savedAt: savedAt.toISOString(),
+          score: saved,
+        }),
+      )
+      return true
+    } catch {
+      // Storage full or blocked.
+      return false
+    }
   }
+  if (write(score)) return true
+  const lighter = withoutPluginStates(score)
+  if (JSON.stringify(lighter).length === JSON.stringify(score).length) return false
+  if (!write(lighter)) return false
+  console.warn(
+    'Ambient Live: the arrangement did not fit in the browser\u2019s storage with what its plug-ins hold, so it was saved with their knobs only.',
+  )
+  return true
 }
 
 export function backUpArrangement(storage: StorageLike | null, text: string): void {

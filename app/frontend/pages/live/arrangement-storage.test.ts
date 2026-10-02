@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createScore, serializeScore, type StorageLike } from '@kieranklaassen/live-mix'
 
+import { instrumentOf } from '@/audio/arrangement-score'
+
 import { Arrangement } from './arrangement'
 import {
   ARRANGEMENT_BACKUP_KEY,
@@ -87,6 +89,40 @@ describe('arrangement storage', () => {
     expect(storeArrangement(refusing, new Arrangement().serialize())).toBe(false)
     expect(storeArrangement(null, new Arrangement().serialize())).toBe(false)
     expect(readStoredArrangement(refusing)).toBeNull()
+  })
+
+  it('keeps the plug-ins\' knobs when what they hold besides does not fit', () => {
+    const arrangement = new Arrangement()
+    const instrument = instrumentOf(arrangement.score)!
+    arrangement.document.apply({ type: 'device.setParam', device: instrument.id, param: 'gain', value: 0.5 })
+    arrangement.document.apply(
+      { type: 'device.setState', device: instrument.id, state: 'x'.repeat(4000) },
+      { history: false },
+    )
+    const { storage, items } = memoryStorage()
+    const small: StorageLike = {
+      ...storage,
+      setItem: (key, value) => {
+        if (value.length > 3000) throw new Error('quota')
+        storage.setItem(key, value)
+      },
+    }
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(storeArrangement(small, arrangement.serialize())).toBe(true)
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining('saved with their knobs only'))
+    warned.mockRestore()
+
+    const kept = instrumentOf(readStoredArrangement(small)!)!
+    expect(kept.params).toEqual({ gain: 0.5 })
+    expect(kept.state).toBeUndefined()
+    expect(items.get(ARRANGEMENT_STORAGE_KEY)).not.toContain('xxxx')
+
+    // With room for it, the state is saved as it is.
+    expect(storeArrangement(storage, arrangement.serialize())).toBe(true)
+    expect(instrumentOf(readStoredArrangement(storage)!)!.state).toHaveLength(4000)
+    // And an arrangement too large even without it is still a refused write.
+    const tiny: StorageLike = { ...storage, setItem: () => { throw new Error('quota') } }
+    expect(storeArrangement(tiny, arrangement.serialize())).toBe(false)
   })
 })
 

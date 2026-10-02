@@ -332,9 +332,20 @@ describe('set_channel_mix', () => {
     expect(engine.input.strip.solo).toBe(true)
   })
 
-  it('is not on the undo history: the keys and the mic are not in the arrangement', async () => {
+  it('saves the keys\' mute and solo with the arrangement, each call one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_channel_mix', { channel: 'instrument', mute: true, solo: true })
+    const track = engine.document.score.tracks.find((entry) => entry.id === 'synth')!
+    expect(track.strip).toMatchObject({ mute: true, solo: true })
+    await ok(host, 'undo')
+    expect(engine.synth.strip.mute).toBe(false)
+    expect(engine.synth.strip.solo).toBe(false)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('leaves the mic off the undo history: it is not in the arrangement', async () => {
     const { host } = await audioHost()
-    await ok(host, 'set_channel_mix', { channel: 'instrument', solo: true })
+    await ok(host, 'set_channel_mix', { channel: 'input', solo: true })
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 

@@ -59,15 +59,23 @@ has what every control does.
 
 ## What is saved
 
-A plug-in on a sound or on the master is part of the arrangement, with its
-parameters: it is there on the next launch. A plug-in's own internal state (a
-loaded sample, a preset that is not expressed in its parameters) is not saved
-yet. The instrument and the input's effects are not in the arrangement at
-all, hosted or built in.
+A plug-in on the instrument, a sound or the master is part of the
+arrangement, with its parameters and its own internal state (a loaded sample,
+a program that is not expressed in its parameters): it is there on the next
+launch as it was left. The state is read when the plug-in is added, after a
+change made in its window, when the window closes, every few seconds while
+the window is open, and once more when the app is closed. Keeping it is not
+an undo step; undo takes back knobs, not what was done inside the plug-in's
+window. The input's effects are not in the arrangement, hosted or built in.
+
+A plug-in whose state is very large (a sampler with its samples inside) may
+not fit in the browser storage the arrangement is kept in. The arrangement is
+then saved with that plug-in's parameters only, and the console says so.
 
 An arrangement opened where one of its plug-ins is missing (the web version,
-another machine) keeps the plug-in's place and settings and passes the sound
-through unchanged.
+another machine) keeps the plug-in's place, settings and state. An effect
+passes the sound through unchanged; an instrument plays nothing, and the
+instrument list shows it by name until another is picked.
 
 Two rough edges: on the very first launch audio starts before the scan has
 finished, which leaves an arrangement's plug-ins as pass-through stand-ins

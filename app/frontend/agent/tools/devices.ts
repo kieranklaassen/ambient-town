@@ -1,8 +1,8 @@
 // The device strip: the instrument and its settings, and the chain of
-// effects on each channel. Effects on a sound or the master belong to the
-// arrangement, so there an edit is an operation on its document (saved,
-// undoable), as it is when the person uses the strip; the instrument's and
-// the input's chains are changed on the graph, as the strip does too.
+// effects on each channel. The instrument, its effects and the effects on a
+// sound or the master belong to the arrangement, so there an edit is an
+// operation on its document (saved, undoable), as it is when the person uses
+// the strip; the input's chain is changed on the graph, as the strip does too.
 
 import {
   AGENT_AUTHOR,
@@ -23,7 +23,7 @@ import {
 import { describeFactoryDevice } from '@/audio/factory'
 import { checkPatch } from '@/audio/made-render'
 import { PLUGIN_BUFFER_CHOICES, type PluginBuffer } from '@/audio/plugin-host'
-import type { EffectHost, LiveEngine } from '@/audio/live-engine'
+import { HELD_NOTICE, type EffectHost, type LiveEngine } from '@/audio/live-engine'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 
 import type { AgentHost } from '../host'
@@ -115,7 +115,7 @@ function applyScored(arbiter: Arbiter, op: Operation, label: string): void {
   if (outcome !== 'applied') {
     // A deferred write would land when the person lets go, after the caller was told it was not made.
     if (ticket !== undefined) arbiter.cancel(ticket)
-    fail('The person is holding that control right now, so the change was not made. Try again in a moment.')
+    fail(HELD_NOTICE)
   }
 }
 
@@ -200,7 +200,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_channel',
     title: 'Read a channel',
     description:
-      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. "undoable" says whether edits to this chain are on the undo history (a sound\'s and the master\'s are).',
+      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. "undoable" says whether edits to this chain are on the undo history (the instrument\'s, a sound\'s and the master\'s are; the live input\'s is not).',
     area: 'devices',
     input: object(CHANNEL_ARGUMENTS, ['channel']),
     readOnly: true,
@@ -239,7 +239,7 @@ export const deviceTools: AgentTool[] = [
     name: 'set_instrument',
     title: 'Choose the instrument',
     description:
-      'Puts another instrument under the keys, MIDI and the chords: a click in the Instrument list. Its level, pan and effects stay. "sine" is the built-in one; list_devices with category "instrument" gives the rest. A sample instrument (granular synth, sampler) plays the brush, so pick a brush with set_brush.',
+      'Puts another instrument under the keys, MIDI and the chords: a click in the Instrument list. Its level, pan and effects stay. Saved with the arrangement, and one undo step. "sine" is the built-in one; list_devices with category "instrument" gives the rest. A sample instrument (granular synth, sampler) plays the brush, so pick a brush with set_brush.',
     area: 'devices',
     input: object({ deviceId: string('An instrument id, e.g. "sine".') }, ['deviceId']),
     needsAudio: true,
@@ -263,7 +263,7 @@ export const deviceTools: AgentTool[] = [
     name: 'set_instrument_params',
     title: 'Turn the instrument\'s knobs',
     description:
-      "Sets parameters of the instrument that is playing: its panel's knobs. With preset, one of the instrument's own presets is applied first and params go on top. Not on the undo history.",
+      "Sets parameters of the instrument that is playing: its panel's knobs. With preset, one of the instrument's own presets is applied first and params go on top. Saved with the arrangement, and one undo step.",
     area: 'devices',
     input: object({
       preset: string("One of the instrument's own presets by name (see get_device)."),
@@ -279,8 +279,19 @@ export const deviceTools: AgentTool[] = [
       // A preset names every value it sets; without one only what was given changes.
       const values = args.preset !== undefined ? patchDeviceParams(descriptor, settings) : (args.params ?? {})
       if (Object.keys(values).length === 0) fail('Give params, a preset, or both.')
-      for (const [name, value] of Object.entries(values)) {
-        if (name in device.params) device.setParam(name, value)
+      // The instrument is the arrangement's, so its knobs are written there.
+      const id = engine.arbiter.deviceIdFor(device)
+      if (id !== undefined) {
+        applyScored(
+          engine.arbiter,
+          { type: 'device.setParams', device: id, params: values },
+          `Edit ${engine.instrumentId}`,
+        )
+        await engine.whenRendered()
+      } else {
+        for (const [name, value] of Object.entries(values)) {
+          if (name in device.params) device.setParam(name, value)
+        }
       }
       await host.settle()
       return { instrument: { deviceId: engine.instrumentId, params: paramValues(device) } }
@@ -445,7 +456,7 @@ export const deviceTools: AgentTool[] = [
   {
     name: 'remove_effect',
     title: 'Remove an effect',
-    description: 'Takes an effect off a channel: the × on its panel. On a sound or the master, undo brings it back.',
+    description: 'Takes an effect off a channel: the × on its panel. On the instrument, a sound or the master, undo brings it back.',
     area: 'devices',
     input: object({ ...CHANNEL_ARGUMENTS, index: EFFECT_INDEX }, ['channel', 'index']),
     needsAudio: true,
@@ -494,9 +505,7 @@ export const deviceTools: AgentTool[] = [
         device = effectAt((await resolveChannel(host, args)).target, args.index)
       }
       if (!isEditorDevice(device)) {
-        // The sine core goes by the app's id for it, not the module's.
-        const deviceId = args.index === undefined ? engine.instrumentId : device.id
-        fail(`"${deviceId}" has no window of its own: its knobs are on its panel in the device strip. Only hosted plug-ins (desktop app) have one.`)
+        fail(`"${device.id}" has no window of its own: its knobs are on its panel in the device strip. Only hosted plug-ins (desktop app) have one.`)
       }
       if (args.open === false) await device.closeEditor()
       else await device.openEditor()

@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { StorageLike } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, type StorageLike } from '@kieranklaassen/live-mix'
 import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
@@ -288,14 +288,31 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       showView('chain')
     },
     changeInstrument: async (deviceId) => {
-      if (await engine?.setInstrument(deviceId)) page.instrumentId = deviceId
+      page.instrumentError = null
+      try {
+        if (await engine?.setInstrument(deviceId, undefined, undefined, AGENT_AUTHOR)) {
+          page.instrumentId = deviceId
+        }
+      } catch (error) {
+        page.instrumentError = error instanceof Error ? error.message : String(error)
+      }
     },
     loadPreset: async (preset) => {
-      await engine?.loadPreset(preset)
+      page.patchError = null
+      try {
+        await engine?.loadPreset(preset, AGENT_AUTHOR)
+      } catch (error) {
+        page.patchError = error instanceof Error ? error.message : String(error)
+      }
       if (engine) page.instrumentId = engine.instrumentId
     },
     loadChain: async (chain, channel, sound) => {
-      await engine?.loadChain(channel, chain, sound?.sampleId ?? null)
+      page.patchError = null
+      try {
+        await engine?.loadChain(channel, chain, sound?.sampleId ?? null, AGENT_AUTHOR)
+      } catch (error) {
+        page.patchError = error instanceof Error ? error.message : String(error)
+      }
     },
     previewPreset: (preset) => {
       page.previewingId = preset.id

@@ -5,6 +5,10 @@
 // audio side builds from it:
 //
 //   group  clips                 every painted sound sums here
+//   track  synth                 what the keys play: the instrument as the
+//                                track's own device, with its settings and,
+//                                for a hosted plug-in, its state; its effects
+//                                as the track's inserts
 //   source <sampleId>            one per sound: name, colour, where to fetch it
 //   track  brush-<sampleId>      that sound's strokes, as clips
 //     insert brush-<id>-trim     a utility the level lane writes to
@@ -16,6 +20,10 @@
 // is used and stay for good, so a mixer setting or an effect survives taking
 // the last stroke off and painting again. What a stroke looks like on the
 // field lives in each clip's `meta` (see `pages/live/arrangement.ts`).
+//
+// The synth track is there from the start. An arrangement saved before the
+// instrument was part of the document has none; `upgradeOps` gives it one
+// with the sine core on it, which is what such an arrangement played.
 
 import {
   allDevices,
@@ -30,6 +38,8 @@ import {
   type Operation,
   type Score,
   type ScoreAudioTrack,
+  type ScoreDevice,
+  type ScoreInstrumentTrack,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
 
@@ -57,6 +67,11 @@ export const CHORDS_META = 'chords'
  */
 export const DEPTH_META = 'depth'
 
+/** The track the keys play. */
+export const SYNTH_TRACK = 'synth'
+/** The app's own sine core, as the engine's registry knows it: what the keys play until another instrument is picked. */
+export const BUILT_IN_INSTRUMENT = 'sine'
+
 const BRUSH_PREFIX = 'brush-'
 
 export function sampleSourceId(sampleId: number): string {
@@ -82,14 +97,54 @@ export function brushSampleId(trackId: string): number | null {
   return Number.isInteger(sampleId) && brushTrackName(sampleId) === trackId ? sampleId : null
 }
 
-/** An arrangement with nothing painted: the clips group and the loop. */
+/** An instance id for a new `deviceId` device that nothing in the document has: `tape-1`, `tape-2`, … */
+export function freshDeviceId(score: Score, deviceId: string): string {
+  const taken = new Set(allDevices(score).map(({ device }) => device.id))
+  let n = 1
+  while (taken.has(`${deviceId}-${n}`)) n += 1
+  return `${deviceId}-${n}`
+}
+
+function synthTrack(score: Score): ScoreInstrumentTrack {
+  return {
+    kind: 'instrument',
+    id: SYNTH_TRACK,
+    name: 'Instrument',
+    destination: masterDestination(),
+    strip: defaultStrip(),
+    device: {
+      id: freshDeviceId(score, BUILT_IN_INSTRUMENT),
+      deviceId: BUILT_IN_INSTRUMENT,
+      params: {},
+      bypass: false,
+    },
+  }
+}
+
+/** An arrangement with nothing painted: the clips group, the instrument and the loop. */
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Live' })
   score.transport.loop = { enabled: true, lengthSec: LOOP_LENGTH_SEC }
   score.groups = [
     { id: CLIPS_GROUP, name: 'Clips', destination: masterDestination(), strip: defaultStrip() },
   ]
+  score.tracks = [synthTrack(score)]
   return score
+}
+
+/** The instrument the document puts under the keys, or null in one that has no synth track yet. */
+export function instrumentOf(score: Score): ScoreDevice | null {
+  const track = findTrack(score, SYNTH_TRACK)
+  return track?.kind === 'instrument' ? track.device : null
+}
+
+/**
+ * What it takes to bring a document written by an earlier build up to this
+ * one: the synth track, when it has none. Nothing for a current document.
+ */
+export function upgradeOps(score: Score): Operation[] {
+  if (findTrack(score, SYNTH_TRACK)) return []
+  return [{ type: 'track.add', track: synthTrack(score), index: 0 }]
 }
 
 /** True for a document this app wrote: anything else is not loaded over the arrangement. */
@@ -202,6 +257,10 @@ export function repairOps(score: Score, devices: DeviceRegistry): Operation[] {
     const descriptor = devices.get(device.deviceId)
     if (!descriptor) {
       if (slot === 'insert') ops.push({ type: 'device.remove', id: device.id })
+      // An instrument this build no longer has: the keys go back to the sine core.
+      else if (instrumentOf(score)?.id === device.id && device.deviceId !== BUILT_IN_INSTRUMENT) {
+        ops.push({ type: 'device.replace', id: device.id, device: synthTrack(score).device })
+      }
       continue
     }
     // A hosted plug-in's parameters are only known once it is loaded: nothing to check them against.
