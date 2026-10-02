@@ -62,11 +62,11 @@ It prints the same lines. Then, in the app, **Settings**, **Outside agent**,
 **On**. It is off until you switch it on, and the choice is remembered. The
 app finds a bridge started later, or restarted, within a few seconds.
 
-For a copy of the app served from somewhere other than this machine (GitHub
-Pages), say where, so the bridge lets that page in:
+For a copy of the app served from somewhere other than this machine (the
+deployed app, GitHub Pages), say where, so the bridge lets that page in:
 
 ```bash
-npm run bridge -- --origin https://someone.github.io
+npm run bridge -- --origin https://ambient.kieranklaassen.com
 ```
 
 `--port` and `--home` change where it listens and where it keeps its token
