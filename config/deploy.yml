@@ -40,6 +40,8 @@ env:
   clear:
     APP_HOSTS: <%= ENV.fetch("KAMAL_PROXY_HOSTS") %>
     OWNER_EMAIL: <%= ENV.fetch("OWNER_EMAIL") %>
+    # "true" puts the login page in front of the instrument too.
+    AMBIENT_OWNER_ONLY: <%= ENV.fetch("AMBIENT_OWNER_ONLY", "false") %>
 
     # Run the Solid Queue Supervisor inside the web server's Puma process to do jobs.
     SOLID_QUEUE_IN_PUMA: true

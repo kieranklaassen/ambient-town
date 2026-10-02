@@ -747,6 +747,28 @@ export class Arrangement {
     return this.document.serialize()
   }
 
+  /**
+   * Puts another arrangement in place of this one: a saved session opened,
+   * or an empty one for a new session. History starts over, so undo does not
+   * reach back into what was there before.
+   */
+  replace(score: Score = createArrangementScore()): void {
+    this.gesture = null
+    this.document.load(score)
+    this.settle()
+  }
+
+  /**
+   * Names the edit undo would take back next; 0 with nothing to undo. It
+   * changes with every edit a person or an agent makes and comes back to what
+   * it was when that edit is undone, so two readings that match mean nothing
+   * was changed in between. What the app works out for itself (a decoded
+   * length, the chords drifting) leaves it alone.
+   */
+  get editMark(): number {
+    return this.document.history.peekUndo()?.lastSeq ?? 0
+  }
+
   // Internals -------------------------------------------------------------------
 
   /** Sounds a stroke needs before it can be written: its track, and its length once a stroke knows it. */

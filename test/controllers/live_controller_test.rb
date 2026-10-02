@@ -41,9 +41,39 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "available" => true, "model" => "claude-sonnet-5-5" }, inertia_props["props"]["agent"])
   end
 
-  test "index requires authentication" do
+  test "index opens for anyone, with no library and no account" do
+    create_sample("Yours")
+
     get root_path
-    assert_redirected_to new_session_path
+
+    assert_response :success
+    props = inertia_props["props"]
+    assert_equal [], props["samples"]
+    assert_nil props["account"]
+    assert_not cookies[:session_id].present?
+  end
+
+  test "index is behind the login page when the app is the owner's alone" do
+    with_owner_only do
+      get root_path
+      assert_redirected_to new_session_path
+
+      sign_in_as(@user)
+      get root_path
+      assert_response :success
+    end
+  end
+
+  test "the app is open to visitors unless the environment says otherwise" do
+    assert_not Rails.configuration.x.owner_only.present?
+  end
+
+  test "index says who is signed in" do
+    sign_in_as(@user)
+
+    get root_path
+
+    assert_equal({ "email" => @user.email_address }, inertia_props["props"]["account"])
   end
 
   private
@@ -56,11 +86,5 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
       )
       sample.save!
       sample
-    end
-
-    # The initial page JSON lives in a script element (see
-    # config.use_script_element_for_initial_page in the inertia initializer).
-    def inertia_props
-      JSON.parse(Nokogiri::HTML(response.body).at_css("script[type='application/json'][data-page]").text)
     end
 end

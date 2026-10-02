@@ -29,6 +29,7 @@ import type { PaintTool } from '@/pages/live/paint-tools'
 import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
 import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
+import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { SampleInfo } from '@/pages/live/timeline'
 import type { FollowState } from '@/pages/live/timeline-view'
@@ -87,6 +88,17 @@ export interface AgentPageState {
   /** Whether the timeline keeps the playhead in view; `held` is on but waiting after a scroll or an edit. */
   follow: FollowState
   saveState: SaveState
+  /** The account and the sessions saved to it; all empty in the static build and while signed out. */
+  session: {
+    /** The email signed in with, or null. */
+    account: string | null
+    /** The saved session on the field, and whether it has changed since it was saved; null for one never saved. */
+    current: SessionLink | null
+    /** Something on the field would be lost by opening another session or starting a new one. */
+    unsaved: boolean
+    /** The account's saved sessions as the page last read them, latest first. */
+    saved: readonly SavedSummary[]
+  }
   /** Set when the saved arrangement could not be played here and the engine started on an empty one. */
   unplayable: string | null
   tool: PaintTool
@@ -202,6 +214,15 @@ export interface AgentHost {
   setOutsideAgent(on: boolean): void
   showBrowser(view: Partial<BrowserView>): void
   saveNow(): void
+  /** An empty session in place of the one on the field: what New does once the person has said yes. Throws when it cannot right now. */
+  newSession(): void
+  /** Reads the account's saved sessions again; rejects when nobody is signed in or there is no server. */
+  listSessions(): Promise<readonly SavedSummary[]>
+  /** Saves the session to the account: over the one on the field, or as a new one (no name yet, or `copy`). */
+  saveSession(name?: string, copy?: boolean): Promise<SavedSummary>
+  /** Puts a saved session on the field in place of what is there. */
+  openSession(id: number): Promise<SavedSummary>
+  deleteSession(id: number): Promise<void>
 
   // Transport ---------------------------------------------------------------------
   setTransport(next: TransportState): void

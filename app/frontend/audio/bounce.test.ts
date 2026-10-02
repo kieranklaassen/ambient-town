@@ -312,8 +312,8 @@ describe('bounce', () => {
     expect(starts).toEqual([0, 1.5, 2.5])
     expect(result.arrangementSec).toBe(4)
     expect(result.passSec).toBe(4)
-    // Nothing plays the instrument, so it is told nothing.
-    expect(ctx.workletNodes[0].port.posted.calls).toEqual([])
+    // Nothing plays the instrument, so it is told nothing but to stop when the render is done.
+    expect(ctx.workletNodes[0].port.posted.calls).toEqual([[{ type: 'dispose' }, undefined]])
   })
 
   it('tells the offline graph exactly what the live engine tells its own', async () => {
@@ -645,9 +645,9 @@ function registerPad(live: LiveEngine, id = 'pad') {
 
 const allPosted = (node: { port: { posted: { calls: unknown[][] } } }) =>
   node.port.posted.calls.map((call) => call[0] as { type: string })
-/** The notes a node was sent, without the `sync` that follows each group. */
+/** The notes a node was sent, without the `sync` that follows each group and the `dispose` that ends the render. */
 const posted = (node: { port: { posted: { calls: unknown[][] } } }) =>
-  allPosted(node).filter((message) => message.type !== 'sync')
+  allPosted(node).filter((message) => message.type !== 'sync' && message.type !== 'dispose')
 
 describe('bounce with the instrument', () => {
   const drone = { held: [{ note: 48, gain: null }], chords: null }
@@ -691,11 +691,13 @@ describe('bounce with the instrument', () => {
       { type: 'note-off', noteId: 48 },
     ])
     // Each group is followed by a sync: the render waits for its answer before it goes on.
+    // When the render is done the instrument is told to stop.
     expect(allPosted(sine).map((message) => message.type)).toEqual([
       'note-on',
       'sync',
       'note-off',
       'sync',
+      'dispose',
     ])
   })
 
