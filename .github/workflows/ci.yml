@@ -166,6 +166,23 @@ jobs:
         env:
           AMBIENT_LIVE_REQUIRE_DESKTOP: '1'
 
+  container:
+    name: Production image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # The image Kamal deploys. live-mix and swiss-grid are public, so the
+      # build needs no token.
+      - name: Build the production image
+        run: docker build --tag ambient-live:test .
+
+      # Starts it with what config/deploy.yml hands it and uses it as the owner
+      # would: no start without OWNER_PASSWORD, login page, Vite bundle, sign-in.
+      - name: Boot it and sign in as the owner
+        run: ruby script/test-container ambient-live:test
+
   system-test:
     runs-on: ubuntu-latest
 

@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 # check=error=true
 
-# This Dockerfile is designed for production, not development. Use with Kamal or build'n'run by hand:
+# This Dockerfile is designed for production, not development. Use with Kamal (see DEPLOYING.md) or build'n'run by hand:
 # docker build -t ambient_live .
-# docker run -d -p 80:80 -e RAILS_MASTER_KEY=<value from config/master.key> --name ambient_live ambient_live
+# docker run -d -p 80:80 -e RAILS_MASTER_KEY=<value from config/master.key> -e OWNER_PASSWORD=<yours> -e APP_HOSTS=localhost --name ambient_live ambient_live
 
 # For a containerized dev environment, see Dev Containers: https://guides.rubyonrails.org/getting_started_with_devcontainer.html
 
@@ -30,9 +30,13 @@ ENV RAILS_ENV="production" \
 # Throw-away build stage to reduce size of final image
 FROM base AS build
 
-# Install packages needed to build gems
+# Install packages needed to build gems, and Node for the Vite build.
+# Make sure NODE_VERSION matches the Node version CI uses.
+ARG NODE_VERSION=22
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y build-essential git libvips libyaml-dev pkg-config && \
+    curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash - && \
+    apt-get install --no-install-recommends -y nodejs && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
 # Install application gems
@@ -44,6 +48,13 @@ RUN bundle install && \
     # -j 1 disable parallel compilation to avoid a QEMU bug: https://github.com/rails/bootsnap/issues/495
     bundle exec bootsnap precompile -j 1 --gemfile
 
+# Install node modules. live-mix and swiss-grid are github: dependencies that
+# package-lock.json records as git+ssh; both are public, so fetch them over https.
+COPY package.json package-lock.json ./
+RUN git config --global url."https://github.com/".insteadOf "ssh://git@github.com/" && \
+    git config --global --add url."https://github.com/".insteadOf "git@github.com:" && \
+    npm ci
+
 # Copy application code
 COPY . .
 
@@ -51,10 +62,11 @@ COPY . .
 # -j 1 disable parallel compilation to avoid a QEMU bug: https://github.com/rails/bootsnap/issues/495
 RUN bundle exec bootsnap precompile -j 1 app/ lib/
 
-# Precompiling assets for production without requiring secret RAILS_MASTER_KEY
-RUN SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile
-
-
+# Precompiling assets for production without requiring secret RAILS_MASTER_KEY.
+# vite_ruby would run npm ci again here; the layer above already did. The Vite
+# build lands in public/vite, and node_modules is not needed after it.
+RUN SECRET_KEY_BASE_DUMMY=1 VITE_RUBY_SKIP_ASSETS_PRECOMPILE_INSTALL=true ./bin/rails assets:precompile && \
+    rm -rf node_modules
 
 
 # Final stage for app image

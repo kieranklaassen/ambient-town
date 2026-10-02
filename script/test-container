@@ -1,0 +1,167 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Boots the production image the way Kamal runs it and uses it as the owner would:
+#
+#   docker build -t ambient-live:test .
+#   script/test-container ambient-live:test
+#
+# It checks that the image refuses to start without OWNER_PASSWORD, then that a
+# started one answers /up, sends everyone else to the login page, serves the Vite
+# bundle, turns away the password written in app/models/user.rb and lets the
+# owner in. Needs only Docker and Ruby's standard library.
+
+require "net/http"
+require "open3"
+require "securerandom"
+require "uri"
+
+# The production app over plain HTTP, as kamal-proxy reaches it. Cookies are
+# kept by hand: they are Secure, and a cookie jar would not send them back here.
+class ProductionApp
+  HOST = "localhost"
+
+  def initialize(port)
+    @port = port
+    @cookies = {}
+  end
+
+  def get(path)
+    request Net::HTTP::Get.new(path)
+  end
+
+  # A form post the way Inertia sends one: the CSRF token travels back from the
+  # XSRF-TOKEN cookie in a header.
+  def post(path, fields)
+    post = Net::HTTP::Post.new(path)
+    post.set_form_data(fields)
+    post["X-XSRF-TOKEN"] = URI.decode_www_form_component(@cookies.fetch("XSRF-TOKEN"))
+    post["X-Inertia"] = "true"
+    request post
+  end
+
+  def signed_in?
+    @cookies.key?("session_id")
+  end
+
+  private
+    def request(message)
+      message["Host"] = HOST
+      message["Accept"] = "text/html, application/xhtml+xml"
+      message["Cookie"] = @cookies.map { |name, value| "#{name}=#{value}" }.join("; ") if @cookies.any?
+
+      Net::HTTP.start("127.0.0.1", @port, open_timeout: 2, read_timeout: 20) { |http| http.request(message) }.tap do |response|
+        response.get_fields("set-cookie").to_a.each do |cookie|
+          name, value = cookie.split(";").first.split("=", 2)
+          value.to_s.empty? ? @cookies.delete(name) : @cookies[name] = value
+        end
+      end
+    end
+end
+
+class ContainerTest
+  OWNER_EMAIL = "owner@example.com"
+  OWNER_PASSWORD = SecureRandom.hex(12)
+  DEFAULT_PASSWORD = "ambient-live"
+  PORT = Integer(ENV.fetch("PORT", 8765))
+  BOOT_SECONDS = 90
+
+  def initialize(image)
+    @image = image
+    @failures = 0
+  end
+
+  def run
+    refuses_to_boot_without_an_owner_password
+    with_container { |app| serves_the_owner(app) }
+    @failures.zero?
+  end
+
+  private
+    def refuses_to_boot_without_an_owner_password
+      output, status = Open3.capture2e("docker", "run", "--rm", *env("OWNER_PASSWORD" => nil), @image)
+
+      check "the image does not start without OWNER_PASSWORD", !status.success?
+      check "and says why", output.include?("OWNER_PASSWORD is not set"), output.lines.last(5).join
+    end
+
+    def serves_the_owner(app)
+      check "/up answers 200", app.get("/up").code == "200"
+
+      response = app.get("/")
+      check "a visitor is sent to the login page", response.code == "302" && response["location"].to_s.end_with?("/session/new"), "#{response.code} #{response['location']}"
+
+      login = app.get("/session/new")
+      check "the login page renders", login.code == "200", login.code
+      check "with the cross-origin isolation headers", login["cross-origin-opener-policy"] == "same-origin" && login["cross-origin-embedder-policy"] == "credentialless"
+      check "and asks browsers for HTTPS from then on", login["strict-transport-security"].to_s.include?("max-age")
+
+      bundle = login.body[%r{/vite/assets/[^"']+\.js}]
+      check "the page loads a Vite bundle", !bundle.nil?
+      check "which the server has (#{bundle})", bundle && app.get(bundle).code == "200"
+
+      app.post("/session", email_address: OWNER_EMAIL, password: DEFAULT_PASSWORD)
+      check "the password written in the code is turned away", !app.signed_in?
+
+      app.post("/session", email_address: OWNER_EMAIL, password: OWNER_PASSWORD)
+      check "the owner signs in with the password the container was given", app.signed_in?
+
+      live = app.get("/")
+      check "and lands on the instrument", live.code == "200" && live.body.include?("live/index"), live.code
+    end
+
+    def with_container
+      id, status = Open3.capture2("docker", "run", "--detach", "--publish", "127.0.0.1:#{PORT}:80", *env, @image)
+      abort "docker run failed for #{@image}" unless status.success?
+      id = id.strip
+
+      if booted?
+        yield ProductionApp.new(PORT)
+      else
+        check "the container answers /up within #{BOOT_SECONDS}s", false
+      end
+    ensure
+      if id && !id.empty?
+        puts "\n--- container log ---", `docker logs #{id} 2>&1`.lines.last(40) unless @failures.zero?
+        system "docker", "rm", "--force", id, out: File::NULL
+      end
+    end
+
+    def booted?
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + BOOT_SECONDS
+
+      until Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        begin
+          return true if ProductionApp.new(PORT).get("/up").code == "200"
+        rescue SystemCallError, Net::OpenTimeout, Net::ReadTimeout, EOFError
+          # Not listening yet.
+        end
+        sleep 1
+      end
+
+      false
+    end
+
+    # What config/deploy.yml hands the container, with a throwaway key in place
+    # of the master key: nothing in the app reads the encrypted credentials.
+    def env(overrides = {})
+      {
+        "SECRET_KEY_BASE" => SecureRandom.hex(64),
+        "APP_HOSTS" => ProductionApp::HOST,
+        "OWNER_EMAIL" => OWNER_EMAIL,
+        "OWNER_PASSWORD" => OWNER_PASSWORD,
+        "ANTHROPIC_API_KEY" => "",
+        "SOLID_QUEUE_IN_PUMA" => "true"
+      }.merge(overrides).compact.flat_map { |name, value| [ "--env", "#{name}=#{value}" ] }
+    end
+
+    def check(description, passed, detail = nil)
+      @failures += 1 unless passed
+      puts "#{passed ? 'ok  ' : 'FAIL'}  #{description}#{" (#{detail.to_s.strip})" if detail && !passed}"
+    end
+end
+
+if $PROGRAM_NAME == __FILE__
+  image = ARGV.first or abort "usage: script/test-container IMAGE"
+  exit ContainerTest.new(image).run
+end
