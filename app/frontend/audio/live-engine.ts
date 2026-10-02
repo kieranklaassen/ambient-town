@@ -735,11 +735,12 @@ export class LiveEngine {
    * stay. The pick is an edit of the arrangement, so it is saved with it and
    * is one undo step, and the instrument that left rings out behind the new
    * one. Resolves true when this call swapped the instrument, false when it
-   * was the one already playing, a later pick took over, or something else
-   * holds the instrument. `params` are what the instrument starts on, and
-   * `state` a hosted plug-in's own state; without them it starts on its
-   * defaults. `author` is who picked it when that is not the person at the
-   * screen (an agent): the edit is theirs in the arrangement's history.
+   * was the one already playing and nothing comes with it, a later pick took
+   * over, or something else holds the instrument. `params` are what the
+   * instrument starts on, and `state` a hosted plug-in's own state; without
+   * them it starts on its defaults. `author` is who picked it when that is
+   * not the person at the screen (an agent): the edit is theirs in the
+   * arrangement's history.
    */
   async setInstrument(
     id: string,
@@ -747,13 +748,18 @@ export class LiveEngine {
     state?: string,
     author?: Author,
   ): Promise<boolean> {
+    // The instrument already playing is a no-op when the pick is the id
+    // alone; with params or state it still has to land, as a preset of the
+    // instrument coming in is picked while the track holds the one before it
+    // and the pick before it has already put that instrument on the score.
+    const idAlone = params === undefined && state === undefined
     const pick = ++this.instrumentPick
-    if (id === instrumentOf(this.document.score)?.deviceId) return false
+    if (idAlone && id === instrumentOf(this.document.score)?.deviceId) return false
     await this.proveInstrument(id)
     // A later pick was made while this one was tried: that one decides.
     if (pick !== this.instrumentPick) return false
     const playing = instrumentOf(this.document.score)
-    if (!playing || playing.deviceId === id) return false
+    if (!playing || (idAlone && playing.deviceId === id)) return false
     const name = this.engine.devices.describe(id).name
     const label = `Play ${name}`
     const applied = this.write(
