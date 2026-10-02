@@ -165,10 +165,12 @@ import SettingsMenu from './settings-menu'
 import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
+  clipEndSec,
   duplicateClip,
   effectiveFades,
   eraseSpan,
   moveClip,
+  pasteClip,
   reverseClip,
   setClipGain,
   setFadeIn,
@@ -1692,6 +1694,41 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSelectedId(copy.id)
   }
 
+  // The stroke Copy or Cut took: the app's own clipboard, kept while the page is open.
+  const copiedStroke = useRef<SampleRegion | null>(null)
+
+  function copySelected() {
+    if (selected) copiedStroke.current = selected
+  }
+
+  function cutSelected() {
+    if (!selected) return
+    copiedStroke.current = selected
+    arrangement.commit(
+      arrangement.strokes.filter((item) => item.id !== selected.id),
+      'Cut stroke',
+    )
+    setSelectedId(null)
+  }
+
+  /**
+   * Lays the copied stroke down at the playhead, on the rows it came from, as
+   * Live pastes at its insert marker: one undo step. Stopped, the playhead
+   * goes to the end of what was pasted, so the next paste lands after it and
+   * not on top of it.
+   */
+  function pasteCopied() {
+    const stroke = copiedStroke.current
+    if (!stroke) return
+    const pasted = pasteClip(stroke, snapSec(playheadSec))
+    // Its sound may have left the field since it was copied.
+    ensureSound(pasted.sampleId, pasted.name, pasted.url)
+    arrangement.commit([...arrangement.strokes, pasted], 'Paste stroke')
+    setSelectedId(pasted.id)
+    const end = clipEndSec(pasted)
+    if (transportRef.current !== 'playing' && end < LOOP_LENGTH_SEC) placePlayhead(end)
+  }
+
   /**
    * How long the piece is, in bars: the end of the brace on the ruler, and
    * Bars above it. The selection is left alone: a stroke a nearer end cuts off
@@ -2095,6 +2132,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         if (selected) duplicateSelected()
         else duplicateLoop()
         return
+      case 'stroke.copy':
+        copySelected()
+        return
+      case 'stroke.cut':
+        cutSelected()
+        return
+      case 'stroke.paste':
+        pasteCopied()
+        return
       case 'loop.duplicate':
         duplicateLoop()
         return
@@ -2162,6 +2208,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     overlayOpen,
     computerKeys,
     markerSelected: selectedMarker !== null,
+    strokeSelected: selected !== null,
+    strokeCopied: () => copiedStroke.current !== null,
     takeKey: mapping.takeKey,
   })
 

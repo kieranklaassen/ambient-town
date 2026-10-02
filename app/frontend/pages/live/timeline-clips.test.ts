@@ -9,6 +9,7 @@ import {
   clipRepeats,
   crossfadedEdges,
   duplicateClip,
+  pasteClip,
   effectiveFades,
   eraseSpan,
   isClipLooping,
@@ -817,6 +818,25 @@ describe('duplicateClip', () => {
     expect(copy.startSec).toBe(0)
     expect(copy.row).toBe(3)
     expect(copy.durationSec).toBe(6)
+  })
+})
+
+describe('pasteClip', () => {
+  it('lays a copy down where it is asked to start, as it was: its rows, its length, its fades and its level', () => {
+    const origin = clip({ id: 'a', startSec: 4, row: 3, rows: 4, offsetSec: 1, durationSec: 5, gainDb: -6, muted: true })
+    const pasted = pasteClip(origin, 12)
+    expect(pasted.id).not.toBe('a')
+    expect(pasted).toEqual({ ...origin, id: pasted.id, startSec: 12 })
+    // Where the original is, too: a copy on top of it.
+    expect(pasteClip(origin, 4)).toEqual({ ...origin, id: expect.any(String), startSec: 4 })
+    expect(pasteClip(origin, 4).id).not.toBe('a')
+  })
+
+  it('keeps the copy whole inside the loop: asked to start too near the end, it ends on it', () => {
+    const origin = clip({ startSec: 2, durationSec: 6 })
+    expect(pasteClip(origin, LOOP_LENGTH_SEC - 1).startSec).toBe(LOOP_LENGTH_SEC - 6)
+    expect(pasteClip(origin, -3).startSec).toBe(0)
+    expect(pasteClip(origin, 10, 12).startSec).toBe(6)
   })
 })
 

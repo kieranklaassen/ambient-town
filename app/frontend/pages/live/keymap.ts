@@ -55,6 +55,9 @@ export type ShortcutAction =
   | 'stroke.mute'
   | 'stroke.reverse'
   | 'stroke.duplicate'
+  | 'stroke.copy'
+  | 'stroke.cut'
+  | 'stroke.paste'
   | 'nudge.left'
   | 'nudge.right'
   | 'mixer.solo'
@@ -155,6 +158,13 @@ export interface KeyEventDescriptor {
   repeat: boolean
   /** True when the event target is an editable field. */
   typing: boolean
+  /**
+   * True when that field holds text of its own, whose undo is the browser's.
+   * A list (a `select`) keeps its letters and arrows and has nothing to undo,
+   * so the arrangement's undo and redo stay on their keys there. Left out, a
+   * typing target is taken to hold text.
+   */
+  textEntry?: boolean
   /** Whether a dismissible overlay (e.g. shortcuts sheet) is open. */
   overlayOpen: boolean
   /** The computer keyboard plays notes (M): its letters are the instrument's, not shortcuts. */
@@ -163,6 +173,12 @@ export interface KeyEventDescriptor {
   arrowsTaken: boolean
   /** A marker is selected in its lane: Rename is about it. */
   markerSelected?: boolean
+  /** A stroke is selected: Copy and Cut are about it. Without one those keys stay the browser's. */
+  strokeSelected?: boolean
+  /** A stroke was copied or cut, so there is one to paste. Without one the key stays the browser's. */
+  strokeCopied?: boolean
+  /** Text on the page is selected: Copy and Cut are the browser's, about that text. */
+  textSelected?: boolean
 }
 
 export interface ShortcutHelpEntry {
@@ -221,6 +237,9 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'stroke.mute': '0',
   'stroke.reverse': 'R',
   'stroke.duplicate': 'Mod+D',
+  'stroke.copy': 'Mod+C',
+  'stroke.cut': 'Mod+X',
+  'stroke.paste': 'Mod+V',
   'nudge.left': '←',
   'nudge.right': '→',
   'mixer.solo': 'S',
@@ -305,13 +324,24 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         keys: 'Drag the end of the brace on the ruler',
         description: 'Make the piece longer or shorter, a bar at a time; Bars in the row above types it',
       },
+      { keys: 'Mod+C', description: 'Copy the selected stroke' },
+      { keys: 'Mod+X', description: 'Cut the selected stroke: copy it and take it off the field' },
+      {
+        keys: 'Mod+V',
+        description:
+          'Paste the copied stroke at the playhead, on the rows it came from; the playhead goes to its end, so pasting again lays the next one after it',
+      },
       { keys: 'Delete', description: 'Remove the selected stroke or marker' },
       {
         keys: '← / →',
         description: 'Nudge the selected stroke or marker one grid step; with none selected, the playhead',
       },
       { keys: 'Alt+drag', description: 'Move or trim a stroke off the beat grid' },
-      { keys: 'Mod+Z', description: 'Undo the last edit to the arrangement' },
+      {
+        keys: 'Mod+Z',
+        description:
+          'Undo the last edit: a stroke, the piece, a marker, a fader or knob of the mix, an effect. Held, it steps back through them',
+      },
       { keys: 'Mod+Shift+Z', description: 'Redo (Ctrl+Y too)' },
       { keys: 'Mod+Shift+R', description: 'Open the export panel; with it open, export' },
     ],
@@ -448,6 +478,12 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest('[contenteditable=""], [contenteditable="true"]'))
 }
 
+/** A typing target that holds text of its own, with the browser's undo for it: every one but a list. */
+export function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!isTypingTarget(target)) return false
+  return !(typeof HTMLSelectElement !== 'undefined' && target instanceof HTMLSelectElement)
+}
+
 /** Controls the arrow keys already move: a stroke is not nudged from inside one. */
 const ARROW_CONTROLS =
   'input, select, textarea, [role="slider"], [role="spinbutton"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="dialog"]'
@@ -480,19 +516,35 @@ export function isNoteKey(key: string): boolean {
   return NOTE_KEYS.has(key.toLowerCase())
 }
 
+/** Undo or redo, when the keys are theirs: Mod+Z, Mod+Shift+Z, and Ctrl+Y where that is the habit. */
+function historyAction(event: KeyEventDescriptor): ShortcutAction | null {
+  if (!hasMod(event) || event.altKey) return null
+  const letter = letterOf(event)
+  if (letter === 'z') return event.shiftKey ? 'history.redo' : 'history.undo'
+  // Redo where that is the habit: Live's own on Windows.
+  if (letter === 'y' && !event.shiftKey) return event.ctrlKey && !event.metaKey ? 'history.redo' : null
+  return null
+}
+
 /**
  * Resolve a key event descriptor to a shortcut action, or null if ignored.
  * Pure: no DOM, no side effects — unit-tested.
  */
 export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction | null {
-  if (event.repeat) return null
+  const action = resolveKey(event)
+  // A key held down acts once, except undo and redo, which step on through the history.
+  if (event.repeat && action !== 'history.undo' && action !== 'history.redo') return null
+  return action
+}
 
+function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   // Esc dismisses even from typing contexts (leave a field / close sheet).
   if (event.key === 'Escape') {
     return 'overlay.dismiss'
   }
 
-  if (event.typing) return null
+  // A field of text keeps every key, undo among them: there it takes back what was typed.
+  if (event.typing) return (event.textEntry ?? true) || event.overlayOpen ? null : historyAction(event)
 
   // While a dismissible overlay is open, only Escape acts — avoid transport /
   // loop / seek firing while the user reads the cheat sheet.
@@ -594,8 +646,9 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
       if (letter === 'l') return 'view.detail'
       return null
     }
+    const history = historyAction(event)
+    if (history) return history
     if (event.shiftKey) {
-      if (letter === 'z') return 'history.redo'
       // Export Audio/Video.
       if (letter === 'r') return 'session.export'
       // Capture MIDI: what was just played is kept, with nothing armed.
@@ -605,6 +658,14 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
       return null
     }
     switch (letter) {
+      // Cut, Copy and Paste are about the selected stroke. With none, or with
+      // text selected on the page, the keys stay the browser's.
+      case 'c':
+        return event.strokeSelected && !event.textSelected ? 'stroke.copy' : null
+      case 'x':
+        return event.strokeSelected && !event.textSelected ? 'stroke.cut' : null
+      case 'v':
+        return event.strokeCopied ? 'stroke.paste' : null
       case 'd':
         return 'stroke.duplicate'
       case 'f':
@@ -626,11 +687,6 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
       case 's':
         // The arrangement saves by itself; Mod+S saves it to the account, or writes it now, and keeps the browser's own save dialog away.
         return 'session.save'
-      case 'z':
-        return 'history.undo'
-      case 'y':
-        // Redo where that is the habit: Live's own on Windows.
-        return event.ctrlKey && !event.metaKey ? 'history.redo' : null
     }
     return null
   }
@@ -713,6 +769,9 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'overlay.shortcuts':
     case 'overlay.dismiss':
     case 'stroke.duplicate':
+    case 'stroke.copy':
+    case 'stroke.cut':
+    case 'stroke.paste':
     case 'nudge.left':
     case 'nudge.right':
     case 'history.undo':
