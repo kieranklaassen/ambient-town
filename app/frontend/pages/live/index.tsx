@@ -237,6 +237,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
+  // What has been recorded from the live input, kept in this browser.
+  const takes = useTakes()
   // Signing in, and the sessions saved to the account: the one on the field
   // is still kept in this browser, as it is with nobody signed in.
   const saved = useSavedSessions({
@@ -244,6 +246,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     account: servedAccount ?? null,
     arrangement,
     made,
+    takes,
     storage: browserStorage(),
     swap: swapArrangement,
     // What each plug-in holds besides its knobs is read into the arrangement first.
@@ -279,8 +282,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   // The live input's capture: its device, its channels and the latency around it.
   const input = useLiveInput({ engineRef, started, storage: browserStorage() })
-  // What has been recorded from it, kept in this browser.
-  const takes = useTakes()
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])

@@ -120,6 +120,30 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
+  test "a session names the takes it uses once their audio is in the account" do
+    uid = "0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11"
+    takes = [ { "sampleId" => 3_000_000_001, "uid" => uid, "name" => "Take 1", "durationSec" => 1.0, "createdAt" => nil } ]
+
+    assert_no_difference -> { Arrangement.count } do
+      post arrangements_path, params: { name: "Dusk", score: SCORE, takes: takes }, as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_equal "The audio of 1 recorded take was not uploaded", response.parsed_body["error"]
+
+    post takes_path, params: { uid: uid, audio: fixture_file_upload("tone.wav", "audio/wav") }
+    post arrangements_path, params: { name: "Dusk", score: SCORE, takes: takes }, as: :json
+    assert_response :created
+
+    get arrangement_path(response.parsed_body["id"])
+    assert_equal takes, response.parsed_body["takes"]
+  end
+
+  test "a session saved before takes were kept has none" do
+    get arrangement_path(save_arrangement("Dusk"))
+
+    assert_equal [], response.parsed_body["takes"]
+  end
+
   test "a session too large for the account is refused in words" do
     stub_const(ArrangementsController, :MAX_BODY_SIZE, 64) do
       post arrangements_path, params: { name: "Dusk", score: SCORE.merge("pad" => "x" * 100) }, as: :json
