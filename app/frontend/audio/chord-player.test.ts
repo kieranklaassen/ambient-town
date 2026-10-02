@@ -1,9 +1,10 @@
 import { Transport } from '@kieranklaassen/live-mix'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { ChordPlayer, timelineSeconds } from './chord-player'
 import { DEFAULT_CHORDS, chordParameters, type ChordSetup } from './chords'
 import { voiceChords } from './lilt/music'
+import { DEFAULT_BPM, setFieldTempo } from './tempo'
 
 const C_MAJOR = { root: 0, scale: 'major' } as const
 
@@ -55,6 +56,10 @@ function rig(p = parameters(), parametersAt?: (round: number) => ReturnType<type
 
 const ons = (chord: number[], velocity = 76) => chord.map((note) => `on ${note} ${velocity}`)
 const offs = (chord: number[]) => chord.map((note) => `off ${note}`)
+
+afterEach(() => {
+  setFieldTempo(DEFAULT_BPM)
+})
 
 describe('ChordPlayer', () => {
   it('starts with the first chord at once and walks the four on the clock', () => {
@@ -325,6 +330,24 @@ describe('ChordPlayer', () => {
     advance(0.01)
     expect(events).toEqual([...offs(voiceChords(moved)[0]), ...ons(voiceChords(home)[0])])
     expect(asked.at(-1)).toBe(2)
+  })
+
+  it('stays on its beat off the timeline when the field’s tempo changes', () => {
+    const p = { ...parameters(), gate: 90 }
+    const chords = voiceChords(p)
+    // No timeline: the chords run on the clock alone, four beats a chord.
+    const { events, steps, player, advance } = rig(p)
+    player.start()
+    advance(1.5)
+    expect(steps).toEqual([0])
+    // Twice the tempo: the beat it is on is beat three still, and the fourth
+    // comes a quarter of a second later, not a jump into the next chord.
+    setFieldTempo(240)
+    advance(0.2)
+    expect(steps).toEqual([0])
+    advance(0.1)
+    expect(steps).toEqual([0, 1])
+    expect(events).toEqual([...ons(chords[0]!), ...offs(chords[0]!), ...ons(chords[1]!)])
   })
 
   it('does not replay what it missed after the page slept', () => {

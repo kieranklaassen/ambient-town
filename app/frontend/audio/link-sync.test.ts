@@ -331,6 +331,26 @@ describe('LinkSync', () => {
     expect(sync.state.waiting).toBe(false)
   })
 
+  it('makes a Play that was waiting for the bar a plain local one when Link is switched off', async () => {
+    const { sync, host, transport, context, settle } = await open()
+    await sync.setEnabled(true)
+    // A session whose bar is a beat and a bit away: the Play waits for it.
+    host.link.peerJoins({ beatShift: 1.3 })
+    transport.seek(3)
+    expect(sync.play(transport)).toBe(true)
+    expect(transport.state).toBe('stopped')
+
+    await sync.setEnabled(false)
+    // Playing from where the playhead was, here and now, not at the session's bar.
+    expect(transport.state).toBe('playing')
+    expect(transport.position().positionSec).toBeCloseTo(3, 6)
+    expect(transport.anchor!.contextTime).toBeLessThanOrEqual(context.currentTime)
+    expect(sync.state.waiting).toBe(false)
+    // The session's answer, still on its way, does not move it afterwards.
+    await settle()
+    expect(transport.anchor!.contextTime).toBeLessThanOrEqual(context.currentTime)
+  })
+
   it('slides a transport the clocks have drifted apart back onto the bar', async () => {
     const { sync, transport, phases, time, settle } = await open()
     await sync.setEnabled(true)

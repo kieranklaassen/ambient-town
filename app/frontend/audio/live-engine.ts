@@ -635,7 +635,10 @@ export class LiveEngine {
       this.retiming = false
     }
     // Told only once the document did change: the stretch is for the render that change causes.
-    if (this.document.score !== before) this.renderer.stretchTimeline(ratio)
+    if (this.document.score === before) return
+    // What Keep holds was played on the timeline too: its sections keep their beats.
+    this.keepBufferValue?.retime(ratio)
+    this.renderer.stretchTimeline(ratio)
   }
 
   private forgetStrokeEdits(): void {

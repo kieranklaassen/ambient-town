@@ -243,6 +243,33 @@ export class KeepBuffer {
   }
 
   /**
+   * The field's tempo changed, and every time on the timeline with it:
+   * `ratio` is the old tempo over the new one, as `LiveEngine.retime` has it.
+   * What the buffer holds keeps its beat, the way a stroke does, so a section
+   * is drawn and laid where it was played. Call it before the transport is
+   * stretched: the pins from there on are in the timeline's new seconds
+   * already.
+   */
+  retime(ratio: number): void {
+    if (!Number.isFinite(ratio) || ratio <= 0 || ratio === 1) return
+    const stretch = (clock: TakeClock) => ({
+      positionSec: clock.positionSec * ratio,
+      loop: { ...clock.loop, lengthSec: clock.loop.lengthSec * ratio },
+    })
+    for (const segment of this.segments) {
+      // A pin's rate is timeline seconds per second of the audio clock, so in
+      // the timeline's new seconds the stretch it covered ran that much
+      // faster. One that ran at the clock's own speed had no pin of its own
+      // and needs one now.
+      if (segment.running) {
+        const pins = segment.pins ?? [{ fromFrame: segment.fromFrame, ...segment.clock, rate: 1 }]
+        segment.pins = pins.map((pin) => ({ ...pin, ...stretch(pin), rate: pin.rate * ratio }))
+      }
+      segment.clock = { ...segment.clock, ...stretch(segment.clock) }
+    }
+  }
+
+  /**
    * A note was struck on the channel. It is remembered with the sound, and a
    * Keep that is waiting for the ring to die away ends its section here:
    * what is played from now on is the next one.

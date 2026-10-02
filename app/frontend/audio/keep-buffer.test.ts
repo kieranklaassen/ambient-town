@@ -156,6 +156,21 @@ function rig(options: RigOptions = {}) {
       transport.anchor = { contextTime: context.currentTime, positionSec }
       for (const listener of [...moves]) listener({ reason })
     },
+    /**
+     * The field's tempo changed: the buffer is told, then the timeline is
+     * stretched under the transport, as `LiveEngine.retime` has it.
+     */
+    stretch(ratio: number) {
+      buffer.retime(ratio)
+      const anchor = transport.anchor
+      transport.loop = { ...transport.loop, lengthSec: transport.loop.lengthSec * ratio }
+      transport.stoodAt *= ratio
+      if (anchor) {
+        const positionSec = anchor.positionSec + (context.currentTime - anchor.contextTime) * transport.rate
+        transport.anchor = { contextTime: context.currentTime, positionSec: positionSec * ratio }
+      }
+      for (const listener of [...moves]) listener({ reason: 'loop' })
+    },
     /** The timeline runs `rate` times as fast from now, pinned where the playhead has got to. */
     speed(rate: number) {
       const anchor = transport.anchor!
@@ -485,6 +500,23 @@ describe('KeepBuffer', () => {
         expect.closeTo(5 - KEEP_LEAD_SEC, 9),
       ])
     }
+  })
+
+  it('keeps what it holds on its beat when the field’s tempo changes', async () => {
+    const { buffer, advance, sound, stretch, ghosts } = rig({ lengthSec: 32 })
+    sound(1, 2)
+    advance(3)
+    const drawnAt = ghosts()[0]!.startSec
+    // Half the tempo: every time on the timeline is twice what it was, so what
+    // was played is drawn and laid where its beat is now.
+    stretch(2)
+    advance(2)
+    expect(ghosts()).toHaveLength(1)
+    expect(ghosts()[0]!.startSec).toBeCloseTo(drawnAt * 2, 9)
+    const kept = await only(buffer)
+    expect(kept!.layers[0]!.startSec).toBeCloseTo(2 * (1 - KEEP_LEAD_SEC), 9)
+    // The sound itself is not stretched: it plays at its own speed.
+    expect(soundsAt(kept!.audio.channels[0]!)).toEqual([LEAD, LEAD + f(1)])
   })
 
   it('lays what is played after the tape ran fast where the playhead has got to', async () => {

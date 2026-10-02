@@ -300,6 +300,7 @@ export class LinkSync {
       await this.link.set({ enabled: false })
       this.offsetBeats = 0
       this.held = false
+      this.leftWaiting()
     }
     this.announce()
   }
@@ -489,6 +490,22 @@ export class LinkSync {
     await this.link.set({ enabled: true, audio: this.preferences.audio })
     if (this.preferences.audio) await this.startAudio()
     this.announce()
+  }
+
+  /**
+   * The session was left while a Play still waited for its bar. Out of a
+   * session there is no bar to wait for: the Play becomes a plain local one,
+   * here and now, and the session's answer, whenever it comes, is stale.
+   */
+  private leftWaiting(): void {
+    if (!this.waiting) return
+    this.starts += 1
+    this.waiting = false
+    const transport = this.field.engine()?.transport
+    if (!transport) return
+    // Pinned ahead of the clock for the session's bar, or not started at all.
+    if (transport.state === 'playing') transport.seek(transport.position().positionSec)
+    else transport.start()
   }
 
   private sessionChanged(state: NativeLinkState, previous: NativeLinkState): void {

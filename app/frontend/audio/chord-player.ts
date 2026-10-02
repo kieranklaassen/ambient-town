@@ -106,8 +106,8 @@ export class ChordPlayer {
   private handle: unknown = null
   /** Where the last window ended, when on the clock, and how fast the timeline ran then; null before the first. */
   private last: { beat: number; clock: number; speed: number } | null = null
-  /** Off the timeline: the clock time of beat zero. */
-  private origin: number | null = null
+  /** Off the timeline: the clock time of beat zero, and the beat length it was pinned at. */
+  private origin: { clock: number; beatSec: number } | null = null
   private reported = -1
   private reportedRound = -1
   /** The round of the four chords the last tick ended in. */
@@ -207,8 +207,13 @@ export class ChordPlayer {
       this.origin = null
       return timeline / CHORD_BEAT_SEC
     }
-    if (this.origin === null) this.origin = clock - expected * CHORD_BEAT_SEC
-    return (clock - this.origin) / CHORD_BEAT_SEC
+    // Pinned again when the field's tempo moves: the same clock time is
+    // another beat under a new beat length, and the chords stay on the beat
+    // they were playing.
+    if (this.origin === null || this.origin.beatSec !== CHORD_BEAT_SEC) {
+      this.origin = { clock: clock - expected * CHORD_BEAT_SEC, beatSec: CHORD_BEAT_SEC }
+    }
+    return (clock - this.origin.clock) / CHORD_BEAT_SEC
   }
 
   private at(round: number): ChordParameters {
