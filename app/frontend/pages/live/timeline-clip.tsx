@@ -7,8 +7,10 @@ import {
 import { slicePeaks, type SoundAnalysis, type WaveformPeaks } from '@kieranklaassen/live-mix'
 import { Stroke } from '@kieranklaassen/live-mix/react'
 
+import { levelReadout } from './paint-tools'
 import {
   clipRepeats,
+  levelWaveScale,
   passLengthSec,
   passSourceStartSec,
   strokeGainDb,
@@ -71,9 +73,16 @@ export function passHits(
   return hits
 }
 
-export function gainTag(rows: number): string | null {
-  if (rows === DEFAULT_STROKE_ROWS) return null
-  const db = Math.round(strokeGainDb(rows))
+/**
+ * What a stroke says about how loud it plays against its sample's own level:
+ * its brush size and its own level together. Nothing when that is no change.
+ */
+export function gainTag(rows: number, gainDb = 0): string | null {
+  if (rows === DEFAULT_STROKE_ROWS && gainDb === 0) return null
+  // The brush sizes alone are whole dB, near enough; a level is set to the tenth.
+  const total = strokeGainDb(rows) + gainDb
+  const db = gainDb === 0 ? Math.round(total) : Math.round(total * 10) / 10
+  if (db === 0) return null
   return `${db > 0 ? '+' : ''}${db} dB`
 }
 
@@ -115,10 +124,10 @@ export default function TimelineClip({
   const tags = useMemo(() => {
     const list: string[] = []
     if (analysis?.tempo) list.push(`${Math.round(analysis.tempo.bpm)} bpm`)
-    const gain = gainTag(clip.rows)
+    const gain = gainTag(clip.rows, clip.gainDb)
     if (gain) list.push(gain)
     return list
-  }, [analysis, clip.rows])
+  }, [analysis, clip.rows, clip.gainDb])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -129,7 +138,9 @@ export default function TimelineClip({
     <Stroke
       data-region={clip.id}
       data-testid="timeline-clip"
-      title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s`}
+      title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s${
+        clip.gainDb === 0 ? '' : ` · ${levelReadout(clip.gainDb)}`
+      }`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}
@@ -158,6 +169,8 @@ export default function TimelineClip({
       selected={selected}
       muted={clip.muted}
       reversed={clip.reversed}
+      // The stroke's own level is how tall its wave stands.
+      gain={levelWaveScale(clip.gainDb)}
       tags={tags}
     />
   )

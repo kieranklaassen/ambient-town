@@ -2,8 +2,9 @@
 //
 // The shell's panes as the page keeps them: the bottom bar shows one of two
 // views, each with a height of its own, and the picked view is remembered in
-// the browser's storage. The hook measures the shell it is given, so the
-// test hands it one of a known size.
+// the browser's storage; the agent docks at the right of the field or floats,
+// and that is remembered too. The hook measures the shell it is given, so
+// the test hands it one of a known size.
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { RefObject } from 'react'
@@ -12,8 +13,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import PaneSplitter from '@/pages/live/pane-splitter'
 import { useWorkstationPanes, type WorkstationPanes } from '@/pages/live/use-workstation-panes'
 import {
+  AGENT_PANE_STORAGE_KEY,
+  DEFAULT_AGENT_COLS,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
+  MIN_AGENT_COLS,
   STRIP_VIEW_STORAGE_KEY,
 } from '@/pages/live/workstation-layout'
 
@@ -65,10 +69,10 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 /** A shell with the hook on it, and the divider of the bottom bar as the page wires it. */
-function mount(storage: ReturnType<typeof memoryStorage> | null = null) {
+function mount(storage: ReturnType<typeof memoryStorage> | null = null, agentOpen = false) {
   const seen: { panes: WorkstationPanes | null } = { panes: null }
   function Shell() {
-    const panes = useWorkstationPanes(storage)
+    const panes = useWorkstationPanes(storage, agentOpen)
     seen.panes = panes
     return (
       <main ref={panes.shellRef as RefObject<HTMLElement>}>
@@ -78,6 +82,15 @@ function mount(storage: ReturnType<typeof memoryStorage> | null = null) {
           testId="pane-splitter-devices"
           onPointerDown={panes.startDeviceDrag}
           onPointerMove={panes.moveDeviceDrag}
+          onPointerUp={panes.endDrag}
+        />
+        <PaneSplitter
+          orientation="vertical"
+          edge="left"
+          label="Resize agent"
+          testId="pane-splitter-agent"
+          onPointerDown={panes.startAgentDrag}
+          onPointerMove={panes.moveAgentDrag}
           onPointerUp={panes.endDrag}
         />
       </main>
@@ -96,6 +109,14 @@ function mount(storage: ReturnType<typeof memoryStorage> | null = null) {
       const divider = screen.getByTestId('pane-splitter-devices')
       const at = { pointerId: 1, clientY: SHELL.height - rows * 20 }
       fireEvent.pointerDown(divider, { pointerId: 1, clientY: 0 })
+      fireEvent.pointerMove(divider, at)
+      fireEvent.pointerUp(divider, at)
+    },
+    /** Drags the agent pane's divider until the pane is this many cells wide. */
+    dragAgentTo(cols: number) {
+      const divider = screen.getByTestId('pane-splitter-agent')
+      const at = { pointerId: 1, clientX: SHELL.width - cols * 20 }
+      fireEvent.pointerDown(divider, { pointerId: 1, clientX: 0 })
       fireEvent.pointerMove(divider, at)
       fireEvent.pointerUp(divider, at)
     },
@@ -169,5 +190,69 @@ describe('the bottom bar’s view and its height', () => {
     expect(next.rows).toBe(DEFAULT_MIX_ROWS)
     act(() => next.panes.setStripView('chain'))
     expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('chain')
+  })
+})
+
+describe('the agent pane', () => {
+  it('takes no columns while the agent is closed', () => {
+    const shell = mount()
+    expect(shell.panes.agentPane).toBe('docked')
+    expect(shell.panes.agentFits).toBe(true)
+    expect(shell.panes.layout.agentCols).toBe(0)
+    expect(shell.panes.layout.timelineCols).toBe(60)
+    // The width it comes back to.
+    expect(shell.panes.agentCols).toBe(DEFAULT_AGENT_COLS)
+  })
+
+  it('docks at the right of the field once the agent is open, and gives the columns back when floated', () => {
+    const shell = mount(null, true)
+    expect(shell.panes.layout.agentCols).toBe(DEFAULT_AGENT_COLS)
+    expect(shell.panes.layout.timelineCols).toBe(60 - DEFAULT_AGENT_COLS)
+    act(() => shell.panes.setAgentPane('floating'))
+    expect(shell.panes.agentPane).toBe('floating')
+    expect(shell.panes.layout.agentCols).toBe(0)
+    expect(shell.panes.layout.timelineCols).toBe(60)
+    act(() => shell.panes.setAgentPane('docked'))
+    expect(shell.panes.layout.agentCols).toBe(DEFAULT_AGENT_COLS)
+  })
+
+  it('is sized by its divider, measured from the shell’s right edge, within what fits', () => {
+    const shell = mount(null, true)
+    shell.dragAgentTo(25)
+    expect(shell.panes.layout.agentCols).toBe(25)
+    expect(shell.panes.agentCols).toBe(25)
+    // The bottom bar's divider is another drag: it does not move this one.
+    shell.dragTo(9)
+    expect(shell.panes.layout.agentCols).toBe(25)
+    shell.dragAgentTo(2)
+    expect(shell.panes.layout.agentCols).toBe(MIN_AGENT_COLS)
+    shell.dragAgentTo(70)
+    // 72 cells of shell, less the browser and the least the field keeps.
+    expect(shell.panes.layout.agentCols).toBe(48)
+    expect(shell.panes.layout.timelineCols).toBe(12)
+  })
+
+  it('takes a width in cells when asked, as an agent does, and keeps it while it floats', () => {
+    const shell = mount(null, true)
+    act(() => shell.panes.setPanes({ agentCols: 30 }))
+    expect(shell.panes.layout.agentCols).toBe(30)
+    expect(shell.panes.layout.browserCols).toBe(12)
+    act(() => shell.panes.setAgentPane('floating'))
+    expect(shell.panes.agentCols).toBe(30)
+    act(() => shell.panes.setAgentPane('docked'))
+    expect(shell.panes.layout.agentCols).toBe(30)
+  })
+
+  it('keeps where the agent was put in storage and comes back to it', () => {
+    const storage = memoryStorage()
+    const first = mount(storage, true)
+    expect(storage.items.has(AGENT_PANE_STORAGE_KEY)).toBe(false)
+    act(() => first.panes.setAgentPane('floating'))
+    expect(storage.items.get(AGENT_PANE_STORAGE_KEY)).toBe('floating')
+    cleanup()
+
+    const next = mount(storage, true)
+    expect(next.panes.agentPane).toBe('floating')
+    expect(next.panes.layout.agentCols).toBe(0)
   })
 })

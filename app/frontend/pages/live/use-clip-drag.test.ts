@@ -3,13 +3,29 @@ import { describe, expect, it } from 'vitest'
 import {
   EDGE_ZONE_PX,
   FADE_HANDLE_PX,
+  LEVEL_DB_PER_PX,
+  LEVEL_GRAB_PX,
+  LEVEL_GRIP_HALF_PX,
+  LEVEL_NAME_GAP_PX,
+  LEVEL_PAD_PX,
   applyClipDrag,
   clipHandles,
   clipShape,
+  levelLineY,
   resolveClipDragTarget,
   secondsPerPixel,
+  type ClipDragTarget,
+  type ClipShape,
 } from './use-clip-drag'
-import { LOOP_LENGTH_SEC, createSampleRegion, type SampleRegion } from './timeline-model'
+import {
+  LOOP_LENGTH_SEC,
+  MAX_STROKE_ROWS,
+  ROW_PX,
+  STROKE_GAIN_MAX_DB,
+  STROKE_GAIN_MIN_DB,
+  createSampleRegion,
+  type SampleRegion,
+} from './timeline-model'
 
 function hit(overrides: Partial<Parameters<typeof resolveClipDragTarget>[0]> = {}) {
   return {
@@ -75,7 +91,13 @@ describe('clipHandles', () => {
   })
 
   it('puts a fade at zero where the rounded end meets the top edge', () => {
-    expect(clipHandles(shape())).toEqual({ fadeInX: 20, fadeOutX: 180, edgePx: EDGE_ZONE_PX })
+    expect(clipHandles(shape())).toEqual({
+      fadeInX: 20,
+      fadeOutX: 180,
+      edgePx: EDGE_ZONE_PX,
+      // A stroke of no known height has no level line.
+      level: null,
+    })
     // A square-ended stroke has its handles in the corners.
     expect(clipHandles(shape({ capPx: 0 }))).toMatchObject({ fadeInX: 0, fadeOutX: 200 })
     expect(clipHandles({ widthPx: 200, fadeInPx: 0, fadeOutPx: 0 })).toMatchObject({
@@ -139,7 +161,19 @@ describe('clipShape', () => {
       fadeOutPx: 50,
       trimmable: true,
       capPx: 20,
+      heightPx: 40,
+      gainDb: 0,
     })
+  })
+
+  it('carries the stroke\u2019s height and its own level, which is where its level line is', () => {
+    const quiet = { ...clip, gainDb: -12 }
+    expect(clipShape(quiet, quiet, 200, 80, 0.04)).toMatchObject({ heightPx: 80, gainDb: -12 })
+  })
+
+  it('carries where the stroke\u2019s name ends when it is told, and nothing about it otherwise', () => {
+    expect(clipShape(clip, clip, 200, 40, 0.04, 120).nameEndPx).toBe(120)
+    expect(clipShape(clip, clip, 200, 40, 0.04)).not.toHaveProperty('nameEndPx')
   })
 
   it('takes the drawn fades, not the stroke\u2019s own, so a crossfade moves the handle', () => {
@@ -153,6 +187,190 @@ describe('clipShape', () => {
 
   it('has no fades to draw on a field with no width', () => {
     expect(clipShape(clip, clip, 8, 40, 0)).toMatchObject({ fadeInPx: 0, fadeOutPx: 0 })
+  })
+})
+
+describe('levelLineY', () => {
+  const heights = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => (index + 1) * ROW_PX)
+
+  it('goes down as the level does, from near the top to just above the bottom edge', () => {
+    for (const height of heights) {
+      let last = -Infinity
+      for (let db = STROKE_GAIN_MAX_DB; db >= STROKE_GAIN_MIN_DB; db -= 0.5) {
+        const y = levelLineY(height, db)
+        expect(y, `${height} px at ${db} dB`).toBeGreaterThan(last)
+        last = y
+      }
+      expect(levelLineY(height, STROKE_GAIN_MAX_DB)).toBeGreaterThanOrEqual(LEVEL_PAD_PX)
+      expect(levelLineY(height, STROKE_GAIN_MIN_DB)).toBe(height - LEVEL_PAD_PX)
+    }
+  })
+
+  it('puts 0 dB under the fade band on every stroke taller than a row', () => {
+    // One row has nothing under the band: its line starts near the top.
+    expect(levelLineY(ROW_PX, 0)).toBe(6)
+    expect(levelLineY(2 * ROW_PX, 0)).toBe(15)
+    // A tall stroke has its name along the top: the line starts under it.
+    expect(levelLineY(3 * ROW_PX, 0)).toBe(22)
+    expect(levelLineY(4 * ROW_PX, 0)).toBe(22)
+    for (const height of heights.slice(1)) {
+      expect(levelLineY(height, 0) - LEVEL_GRAB_PX).toBeGreaterThan(FADE_HANDLE_PX)
+    }
+  })
+
+  it('stays on the stroke for a level outside the range', () => {
+    expect(levelLineY(40, 60)).toBe(LEVEL_PAD_PX)
+    expect(levelLineY(40, -90)).toBe(40 - LEVEL_PAD_PX)
+  })
+})
+
+describe('the level grip', () => {
+  /** A stroke `rows` tall as the field draws it: rounded ends of half its height. */
+  const drawn = (rows: number, widthPx: number, overrides: Partial<ClipShape> = {}): ClipShape => ({
+    widthPx,
+    fadeInPx: 0,
+    fadeOutPx: 0,
+    trimmable: true,
+    capPx: (rows * ROW_PX) / 2,
+    heightPx: rows * ROW_PX,
+    gainDb: 0,
+    ...overrides,
+  })
+  const press = (shape: ClipShape, offsetXPx: number, offsetYPx: number) =>
+    resolveClipDragTarget({ ...shape, offsetXPx, offsetYPx })
+  /** Every part of a stroke some px of it answers to. */
+  const parts = (shape: ClipShape): Set<ClipDragTarget> => {
+    const found = new Set<ClipDragTarget>()
+    for (let x = 0; x <= shape.widthPx; x += 1) {
+      for (let y = 0; y <= (shape.heightPx ?? 0); y += 1) found.add(press(shape, x, y))
+    }
+    return found
+  }
+
+  it('sits on the level line, in the middle of a stroke that shows no name', () => {
+    expect(clipHandles(drawn(2, 200)).level).toEqual({ x: 100, y: 15, grip: true })
+    expect(clipHandles(drawn(2, 200, { gainDb: -36 })).level).toEqual({ x: 100, y: 36, grip: true })
+    expect(clipHandles(drawn(4, 300, { gainDb: -18 })).level).toEqual({ x: 150, y: 49, grip: true })
+  })
+
+  it('stands beside the stroke\u2019s name instead of over it, where there is room for that', () => {
+    const beside = (nameEndPx: number) => nameEndPx + LEVEL_NAME_GAP_PX + LEVEL_GRIP_HALF_PX
+    // A name that ends short of the middle, and one that runs past it.
+    expect(clipHandles(drawn(2, 300, { nameEndPx: 90 })).level).toEqual({ x: beside(90), y: 15, grip: true })
+    expect(clipHandles(drawn(2, 300, { nameEndPx: 220 })).level?.x).toBe(beside(220))
+    const named = drawn(2, 300, { nameEndPx: 220 })
+    expect(press(named, beside(220), 15)).toBe('gain')
+    expect(press(named, 150, 15)).toBe('move')
+    // Only on the straight part of the stroke: a name that reaches the rounded end leaves the middle.
+    expect(clipHandles(drawn(2, 300, { nameEndPx: 263 })).level?.x).toBe(beside(263))
+    expect(clipHandles(drawn(2, 300, { nameEndPx: 264 })).level?.x).toBe(150)
+    expect(clipHandles(drawn(4, 300, { nameEndPx: 250 })).level?.x).toBe(150)
+    // A name cut off by the end of the stroke leaves it too.
+    expect(clipHandles(drawn(2, 100, { nameEndPx: 140 })).level).toMatchObject({ x: 50, grip: true })
+  })
+
+  it('goes back to the middle when a fade handle stands beside the name', () => {
+    // One row: the line is in the fade band, and a fade out ends right where the name does.
+    const faded = drawn(1, 300, { nameEndPx: 190, fadeOutPx: 100 })
+    expect(clipHandles(faded).level).toMatchObject({ x: 150, grip: true })
+    expect(press(faded, 200, 4)).toBe('fade-out')
+    expect(press(faded, 150, 6)).toBe('gain')
+  })
+
+  it('is taken by a press on it, and a press beside, above or under it moves the stroke', () => {
+    for (let rows = 1; rows <= MAX_STROKE_ROWS; rows += 1) {
+      for (const gainDb of [STROKE_GAIN_MAX_DB, 0, -6, -18, STROKE_GAIN_MIN_DB]) {
+        const shape = drawn(rows, 200, { gainDb })
+        const { level } = clipHandles(shape)
+        if (!level) throw new Error('a stroke with a height has a level line')
+        const where = `${rows} rows at ${gainDb} dB`
+        expect(level.grip, where).toBe(true)
+        expect(press(shape, level.x, level.y), where).toBe('gain')
+        // Out to its corners, less a hair for the line standing between two px.
+        const reach = LEVEL_GRAB_PX - 0.01
+        expect(press(shape, level.x - LEVEL_GRIP_HALF_PX, level.y + reach), where).toBe('gain')
+        expect(press(shape, level.x + LEVEL_GRIP_HALF_PX, level.y - reach), where).toBe('gain')
+        // The line itself is not a handle: only its grip is.
+        expect(press(shape, level.x - LEVEL_GRIP_HALF_PX - 1, level.y), where).toBe('move')
+        expect(press(shape, level.x + LEVEL_GRIP_HALF_PX + 1, level.y), where).toBe('move')
+        expect(press(shape, level.x, level.y - LEVEL_GRAB_PX - 1), where).toBe('move')
+        // Everything else is still there to press.
+        expect(parts(shape), where).toEqual(
+          new Set(['move', 'trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain']),
+        )
+      }
+    }
+  })
+
+  it('never takes a press a fade handle or a trim strip would take', () => {
+    const fades = [
+      {},
+      { fadeInPx: 40 },
+      { fadeOutPx: 60 },
+      // Fades that meet in the middle of the stroke.
+      { fadeInPx: 0.5, fadeOutPx: 0.5 },
+    ]
+    for (let rows = 1; rows <= MAX_STROKE_ROWS; rows += 1) {
+      for (const widthPx of [8, 15, 24, 34, 40, 54, 56, 76, 120, 200]) {
+        for (const fade of fades) {
+          for (const gainDb of [STROKE_GAIN_MAX_DB, 0, -6, STROKE_GAIN_MIN_DB]) {
+            const shape = drawn(rows, widthPx, {
+              gainDb,
+              // A stroke long enough to show its name has one, ending past its middle.
+              ...(widthPx >= 76 ? { nameEndPx: widthPx * 0.6 } : {}),
+              fadeInPx: (fade.fadeInPx ?? 0) <= 1 ? (fade.fadeInPx ?? 0) * widthPx : fade.fadeInPx,
+              fadeOutPx: (fade.fadeOutPx ?? 0) <= 1 ? (fade.fadeOutPx ?? 0) * widthPx : fade.fadeOutPx,
+            })
+            // The same stroke as it was before strokes had a level line.
+            const { heightPx: _height, gainDb: _gain, nameEndPx: _name, ...without } = shape
+            const taken: string[] = []
+            for (let x = 0; x <= widthPx; x += 1) {
+              for (let y = 0; y <= rows * ROW_PX; y += 1) {
+                const was = resolveClipDragTarget({ ...without, offsetXPx: x, offsetYPx: y })
+                if (was !== 'move' && press(shape, x, y) !== was) taken.push(`${was} at ${x},${y}`)
+              }
+            }
+            expect(taken, `${rows} rows, ${widthPx} px, ${gainDb} dB`).toEqual([])
+            // And the stroke can still be moved by its body.
+            expect(parts(shape).has('move'), `${rows} rows, ${widthPx} px`).toBe(true)
+          }
+        }
+      }
+    }
+  })
+
+  it('is not there on a stroke too short to hold it between its trim strips', () => {
+    // Two rows: the grip is under the fade band, so only the trim strips are in its way.
+    expect(clipHandles(drawn(2, 36)).level?.grip).toBe(true)
+    expect(parts(drawn(2, 36)).has('gain')).toBe(true)
+    expect(clipHandles(drawn(2, 34)).level?.grip).toBe(false)
+    expect(parts(drawn(2, 34)).has('gain')).toBe(false)
+    // The line is still drawn at the stroke's level.
+    expect(clipHandles(drawn(2, 34, { gainDb: -36 })).level).toMatchObject({ y: 36, grip: false })
+  })
+
+  it('gives way to the fade handles where its line is in their band', () => {
+    // One row: the line at 0 dB is in the band, and the handles stand at the rounded ends.
+    expect(clipHandles(drawn(1, 56)).level?.grip).toBe(true)
+    expect(clipHandles(drawn(1, 54)).level?.grip).toBe(false)
+    // A fade that ends in the middle has its handle where the grip would be.
+    expect(clipHandles(drawn(1, 200, { fadeInPx: 100 })).level?.grip).toBe(false)
+    expect(clipHandles(drawn(1, 200, { fadeOutPx: 90 })).level?.grip).toBe(false)
+    expect(clipHandles(drawn(1, 200, { fadeInPx: 60 })).level?.grip).toBe(true)
+    expect(press(drawn(1, 200, { fadeInPx: 100 }), 100, 6)).toBe('fade-in')
+    // Two rows and up, the same fade leaves the grip alone: it is under the band.
+    expect(clipHandles(drawn(2, 200, { fadeInPx: 100 })).level?.grip).toBe(true)
+    expect(press(drawn(2, 200, { fadeInPx: 100 }), 100, 15)).toBe('gain')
+    expect(press(drawn(2, 200, { fadeInPx: 100 }), 100, 4)).toBe('fade-in')
+    // Turned up into the band, it gives way there too.
+    const boosted = drawn(4, 200, { fadeInPx: 100, gainDb: STROKE_GAIN_MAX_DB })
+    expect(clipHandles(boosted).level?.grip).toBe(false)
+    expect(clipHandles({ ...boosted, gainDb: 0 }).level?.grip).toBe(true)
+  })
+
+  it('is not there on a stroke that can only be moved', () => {
+    const waiting = drawn(2, 200, { trimmable: false })
+    expect(press(waiting, 100, 15)).toBe('move')
   })
 })
 
@@ -260,11 +478,56 @@ describe('applyClipDrag', () => {
       expect(applyClipDrag(origin, 'move', 0, LOOP_LENGTH_SEC, options(1)).row).toBe(3)
     })
 
+    it('never moves the level', () => {
+      const quiet = { ...clip, gainDb: -6 }
+      const moved = applyClipDrag(quiet, 'move', 2, LOOP_LENGTH_SEC, {
+        deltaRows: 3,
+        deltaYPx: 60,
+        fieldRows: 8,
+      })
+      expect(moved.gainDb).toBe(-6)
+    })
+
     it('only a move follows the rows', () => {
       const options = { deltaRows: 3, fieldRows: 8 }
-      for (const target of ['trim-start', 'trim-end', 'fade-in', 'fade-out'] as const) {
+      for (const target of ['trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain'] as const) {
         expect(applyClipDrag(clip, target, 1, LOOP_LENGTH_SEC, options).row, target).toBe(clip.row)
       }
+    })
+  })
+
+  describe('the level grip', () => {
+    const drag = (origin: SampleRegion, deltaYPx: number, deltaSec = 0) =>
+      applyClipDrag(origin, 'gain', deltaSec, LOOP_LENGTH_SEC, { deltaYPx, snapStepSec: 0.5 })
+
+    it('turns the stroke down as it is dragged down, half a dB a px', () => {
+      expect(LEVEL_DB_PER_PX).toBe(0.5)
+      expect(drag(clip, 12).gainDb).toBe(-6)
+      expect(drag(clip, 1).gainDb).toBe(-0.5)
+      expect(drag(clip, 36).gainDb).toBe(-18)
+      expect(drag({ ...clip, gainDb: -6 }, -12).gainDb).toBe(0)
+      expect(drag(clip, -4).gainDb).toBe(2)
+    })
+
+    it('stops at the ends of the range', () => {
+      expect(drag(clip, 500).gainDb).toBe(STROKE_GAIN_MIN_DB)
+      expect(drag(clip, -500).gainDb).toBe(STROKE_GAIN_MAX_DB)
+    })
+
+    it('re-applies from the origin, so a drag past the end comes straight back', () => {
+      const origin = { ...clip, gainDb: -30 }
+      expect(drag(origin, 400).gainDb).toBe(STROKE_GAIN_MIN_DB)
+      expect(drag(origin, 2).gainDb).toBe(-31)
+      expect(drag(origin, 0)).toBe(origin)
+    })
+
+    it('changes nothing else, however far the pointer strays sideways', () => {
+      const origin = { ...clip, gainDb: -3, fadeInSec: 1 }
+      expect(drag(origin, 10, 7)).toEqual({ ...origin, gainDb: -8 })
+    })
+
+    it('keeps a level typed between the steps and moves on from it', () => {
+      expect(drag({ ...clip, gainDb: -6.3 }, 2).gainDb).toBe(-7.3)
     })
   })
 })

@@ -375,6 +375,27 @@
     display: none;
   }
 
+  /*
+    The line along a browser row while it sounds: it grows from the play cell
+    to the row's end over the length of what plays (the element's
+    animation-duration) and is gone when that has run out.
+  */
+  .al-progress {
+    transform: scaleX(0);
+    transform-origin: left;
+    animation: al-progress linear 1;
+  }
+
+  @keyframes al-progress {
+    from {
+      transform: scaleX(0);
+    }
+
+    to {
+      transform: scaleX(1);
+    }
+  }
+
   /* The cell edits land on: a ring in the accent, under whatever else it shows. */
   .al-cell--target:not(.al-cell--on) {
     box-shadow: inset 0 0 0 1px var(--lm-accent);

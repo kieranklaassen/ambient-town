@@ -103,9 +103,9 @@ describe('SampleBrowser Made tab', () => {
     fireEvent.click(tab('made'))
     expect(selected('made')).toBe(true)
     expect(rows().map((item) => item.textContent)).toEqual([
-      `Glass pad${formatLength(24)}×Play`,
-      `Rain on tin${formatLength(75)}×Play`,
-      `Night bell${formatLength(6)}×Play`,
+      `Glass pad${formatLength(24)}×`,
+      `Rain on tin${formatLength(75)}×`,
+      `Night bell${formatLength(6)}×`,
     ])
     expect(row('Rain on tin').textContent).toContain('1:15')
     expect(row('Glass pad').querySelector('svg')).not.toBeNull()
@@ -224,7 +224,7 @@ describe('SampleBrowser Made tab', () => {
     show()
     fireEvent.click(tab('made'))
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'RAIN' } })
-    expect(rows().map((item) => item.textContent)).toEqual([`Rain on tin${formatLength(75)}×Play`])
+    expect(rows().map((item) => item.textContent)).toEqual([`Rain on tin${formatLength(75)}×`])
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'tuba' } })
     expect(rows()).toHaveLength(0)
     expect(screen.getByTestId('sample-browser').textContent).toContain('No match.')

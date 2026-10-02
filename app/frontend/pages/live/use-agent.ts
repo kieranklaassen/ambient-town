@@ -2,9 +2,17 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
-import { AgentChat, ChatError, type AskOutcome, type ChatEvent, type SendTurn } from '@/agent/chat'
+import {
+  AgentChat,
+  ChatError,
+  type AskOutcome,
+  type ChatEvent,
+  type SendTurn,
+  type WireToolCall,
+} from '@/agent/chat'
 import type { AgentHost } from '@/agent/host'
 import { onToolActivity, type ToolActivity } from '@/agent/run'
+import { agentTool } from '@/agent/tools'
 import { exposeTools } from '@/agent/webmcp'
 
 /** What the Rails app says about the model behind the agent window; absent in the static build. */
@@ -23,6 +31,22 @@ type EntryContent =
 
 export type TranscriptEntry = EntryContent & { id: number }
 
+/** How far the agent is with the message it is working on. */
+export interface AgentProgress {
+  /** The tool calls it has finished for this message. The model never says how many are to come. */
+  done: number
+  /** The call that runs now; null while the model thinks. */
+  running: { tool: string; title: string; arguments: unknown } | null
+}
+
+/**
+ * What Undo on a tool call would do. History is one line, so taking a step
+ * back takes back every change made after it too: `changes` counts them all.
+ * `undone` is a call whose steps are no longer there to take back, and null
+ * one that never left any (reading, the instrument, a made sound).
+ */
+export type StepUndo = { changes: number } | 'undone' | null
+
 export interface AgentWindowModel {
   open: boolean
   setOpen: (open: boolean) => void
@@ -31,6 +55,8 @@ export interface AgentWindowModel {
   entries: readonly TranscriptEntry[]
   /** The model is thinking or its tools are running. */
   busy: boolean
+  /** Null while it rests. */
+  progress: AgentProgress | null
   /** The last message got no answer (an error, or Stop): Try again picks it up. */
   canResume: boolean
   /** Tokens this conversation has cost so far. */
@@ -40,6 +66,9 @@ export interface AgentWindowModel {
   resume: () => void
   /** Starts a new conversation; what was made and painted stays. */
   clear: () => void
+  undoFor: (activity: ToolActivity) => StepUndo
+  /** Takes a call's steps back, and every change made after them: as many undos as `undoFor` counted. */
+  undo: (activity: ToolActivity) => void
 }
 
 export interface Agent {
@@ -143,6 +172,8 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
 
   const [entries, setEntries] = useState<readonly TranscriptEntry[]>([])
   const [busy, setBusy] = useState(false)
+  // The calls the model asked for and has not had back yet; the first is the one that runs.
+  const [progress, setProgress] = useState<{ done: number; pending: readonly WireToolCall[] } | null>(null)
   const [canResume, setCanResume] = useState(false)
   const [usage, setUsage] = useState({ input: 0, output: 0 })
   const nextEntry = useRef(1)
@@ -157,7 +188,15 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
   }, [])
 
   // Nothing an agent does is silent: its calls are rows in the window, whoever it is.
-  useEffect(() => onToolActivity((activity) => add({ kind: 'tool', activity })), [add])
+  useEffect(
+    () =>
+      onToolActivity((activity) => {
+        add({ kind: 'tool', activity })
+        if (activity.caller !== 'window') return
+        setProgress((previous) => previous && { done: previous.done + 1, pending: previous.pending.slice(1) })
+      }),
+    [add],
+  )
 
   const work = useCallback(
     async (start: (signal: AbortSignal, onEvent: (event: ChatEvent) => void) => Promise<AskOutcome>) => {
@@ -166,10 +205,14 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
       const current = () => conversation.current === started
       running.current = controller
       setBusy(true)
+      setProgress({ done: 0, pending: [] })
       setCanResume(false)
       try {
         const outcome = await start(controller.signal, (event) => {
           if (event.type === 'text') add({ kind: 'agent', text: event.text })
+          if (event.type === 'calls' && current()) {
+            setProgress((previous) => previous && { ...previous, pending: event.calls })
+          }
           if (event.type === 'usage') {
             setUsage((previous) => ({
               input: previous.input + event.input,
@@ -193,6 +236,7 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
         if (running.current === controller) {
           running.current = null
           setBusy(false)
+          setProgress(null)
         }
       }
     },
@@ -221,13 +265,35 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
     running.current?.abort()
     running.current = null
     setBusy(false)
+    setProgress(null)
     chat.reset()
     setEntries([])
     setCanResume(false)
     setUsage({ input: 0, output: 0 })
   }, [chat])
 
+  // Read from the arrangement's history at each call: the page renders again on every change to it.
+  const undoFor = useCallback((activity: ToolActivity): StepUndo => {
+    const steps = activity.steps ?? []
+    const history = pageRef.current?.arrangement.undoSteps
+    if (steps.length === 0 || !history) return null
+    const first = history.findIndex((step) => steps.includes(step))
+    return first < 0 ? 'undone' : { changes: history.length - first }
+  }, [])
+
+  const undo = useCallback(
+    (activity: ToolActivity) => {
+      const arrangement = pageRef.current?.arrangement
+      const reach = undoFor(activity)
+      if (!arrangement || reach === null || reach === 'undone') return
+      for (let taken = 0; taken < reach.changes; taken += 1) arrangement.undo()
+    },
+    [undoFor],
+  )
+
   useEffect(() => () => running.current?.abort(), [])
+
+  const next = progress?.pending[0]
 
   return {
     pageRef,
@@ -238,12 +304,20 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
       server,
       entries,
       busy,
+      progress: progress && {
+        done: progress.done,
+        running: next
+          ? { tool: next.name, title: agentTool(next.name)?.title ?? next.name, arguments: next.arguments }
+          : null,
+      },
       canResume,
       usage,
       send: sendText,
       stop,
       resume,
       clear,
+      undoFor,
+      undo,
     },
   }
 }

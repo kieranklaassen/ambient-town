@@ -288,6 +288,32 @@ describe('add_strokes', () => {
     })
   })
 
+  it('paints a stroke at the level it is given, and at 0 dB when it is given none', async () => {
+    const { host, long } = await setup()
+    const [quiet, plain] = await paint(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 4, gainDb: -12 },
+      { soundId: long.soundId, startSec: 8, durationSec: 4 },
+    ])
+    expect(quiet.gainDb).toBe(-12)
+    expect(stored(host, quiet.strokeId).gainDb).toBe(-12)
+    // A stroke at its sound's own level says nothing about it.
+    expect(plain).not.toHaveProperty('gainDb')
+    expect(stored(host, plain.strokeId).gainDb).toBe(0)
+  })
+
+  it('refuses a level outside the range a stroke has', async () => {
+    const { host, long } = await setup()
+    for (const gainDb of [-36.5, 7, 'loud']) {
+      const error = await refusal(host, 'add_strokes', {
+        strokes: [{ soundId: long.soundId, startSec: 0, gainDb }],
+      })
+      expect(error, String(gainDb)).toContain('gainDb')
+    }
+    expect(host.arrangement.snapshot.strokes).toEqual([])
+    const [edge] = await paint(host, [{ soundId: long.soundId, startSec: 0, gainDb: -36 }])
+    expect(edge.gainDb).toBe(-36)
+  })
+
   it('paints a stroke that plays backwards', async () => {
     const { host, long } = await setup()
     const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, reversed: true }])
@@ -575,6 +601,33 @@ describe('update_strokes', () => {
     expect(moved.startSec).toBe(LOOP_LENGTH_SEC - 1)
     expect(moved.endSec).toBe(LOOP_LENGTH_SEC)
     expect(stored(host, id).durationSec).toBe(1)
+  })
+
+  it('sets a stroke\u2019s own level, and puts it back with zero', async () => {
+    const { host, id } = await one()
+    const quiet = await update(host, id, { gainDb: -6 })
+    expect(quiet).toMatchObject({ strokeId: id, gainDb: -6, startSec: 8, durationSec: 4, rows: 2 })
+    expect(stored(host, id).gainDb).toBe(-6)
+    // list_strokes says the same.
+    const listed = await call(host, 'list_strokes')
+    expect(listed.strokes[0].gainDb).toBe(-6)
+
+    // Something else changed: the level stays.
+    expect((await update(host, id, { startSec: 12 })).gainDb).toBe(-6)
+    expect(await update(host, id, { gainDb: 0 })).not.toHaveProperty('gainDb')
+    expect(stored(host, id).gainDb).toBe(0)
+    expect(await refusal(host, 'update_strokes', { updates: [{ strokeId: id, gainDb: -50 }] })).toContain(
+      'gainDb',
+    )
+  })
+
+  it('makes a change of level one undo step', async () => {
+    const { host, id } = await one()
+    await update(host, id, { gainDb: -18 })
+    await call(host, 'undo')
+    expect(stored(host, id).gainDb).toBe(0)
+    await call(host, 'redo')
+    expect(stored(host, id).gainDb).toBe(-18)
   })
 
   it('fades a stroke in and out', async () => {
@@ -959,6 +1012,16 @@ describe('erase_span', () => {
     const [stroke] = await paint(context.host, [{ soundId: context.long.soundId, startSec: 4, durationSec: 12 }])
     return { ...context, id: stroke.strokeId as string }
   }
+
+  it('leaves both pieces of a split stroke, and a copy of it, at the stroke\u2019s level', async () => {
+    const { host, id } = await one()
+    await update(host, id, { gainDb: -9 })
+    const { copies } = await call(host, 'duplicate_strokes', { strokeIds: [id] })
+    expect(copies[0].gainDb).toBe(-9)
+    const result = await call(host, 'erase_span', { fromSec: 8, toSec: 10, strokeIds: [id] })
+    expect(result.changed[0].gainDb).toBe(-9)
+    expect(result.split[0].gainDb).toBe(-9)
+  })
 
   it('splits a stroke that spans the erased part in two', async () => {
     const { host, id } = await one()

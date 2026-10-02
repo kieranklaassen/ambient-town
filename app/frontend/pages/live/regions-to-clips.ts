@@ -49,7 +49,8 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region, de
     fadeInSec: fades.fadeInSec,
     fadeOutSec: fades.fadeOutSec,
     fadeCurve: 'linear',
-    gainDb: strokeGainDb(region.rows) + (place?.levelDb ?? 0),
+    // The brush size, the stroke's own level, and what its place takes off.
+    gainDb: strokeGainDb(region.rows) + region.gainDb + (place?.levelDb ?? 0),
   }
   if (place) {
     // A stroke in front names its place as well (the middle, nothing taken

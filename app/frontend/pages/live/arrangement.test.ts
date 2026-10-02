@@ -137,6 +137,126 @@ describe('strokes in the document', () => {
     expect(restored.serialize()).toBe(arrangement.serialize())
   })
 
+  it('keeps a stroke\u2019s own level in its meta and plays it on top of its brush size', () => {
+    const quiet = stroke({ rows: 4, gainDb: -7.5 })
+    const clip = strokeClip(quiet, quiet, 0)
+    // What the engine plays, and what a bounce reads off the document.
+    expect(clip.gainDb).toBe(strokeGainDb(4) - 7.5)
+    expect(clip.meta).toEqual({ paint: { row: 0, rows: 4, z: 0, gain: -7.5 } })
+    // A stroke at 0 dB writes none, as every stroke did before they had a level.
+    expect(strokeClip(stroke(), stroke(), 0).meta).toEqual({ paint: { row: 0, rows: 2, z: 0 } })
+  })
+
+  it('reads a stroke\u2019s own level back as it was written, through a save', () => {
+    const arrangement = new Arrangement()
+    const strokes = [
+      stroke({ gainDb: -18, row: 6 }),
+      stroke({ id: 'b', startSec: 12, gainDb: 4.5, rows: 1 }),
+      stroke({ id: 'c', startSec: 20 }),
+    ]
+    arrangement.commit(strokes, 'Paint')
+    expect(arrangement.strokes.map((painted) => painted.gainDb)).toEqual([-18, 4.5, 0])
+
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.snapshot.canUndo).toBe(false)
+    expect(restored.serialize()).toBe(arrangement.serialize())
+    expect(track(restored.score, 7).clips.map((clip) => clip.gainDb)).toEqual(
+      strokes.map((painted) => strokeGainDb(painted.rows) + painted.gainDb + strokePlace(painted).levelDb),
+    )
+  })
+
+  it('opens an arrangement saved before strokes had a level with every stroke at 0 dB', () => {
+    // A saved document from then, as it was written: a painted clip whose meta names no level.
+    const saved = parseScore(
+      JSON.stringify({
+        ...JSON.parse(new Arrangement().serialize()),
+        sources: [{ id: '7', url: '/rain.wav', durationSec: 10, meta: { name: 'Rain' } }],
+        tracks: [
+          {
+            kind: 'audio',
+            id: 'brush-7',
+            name: 'Rain',
+            destination: { kind: 'group', id: 'clips' },
+            strip: (() => {
+              const made = new Arrangement()
+              made.commit([stroke()], 'Paint')
+              return track(made.score, 7).strip
+            })(),
+            lookaheadSec: 0.2,
+            clips: [
+              {
+                id: 'a',
+                sourceId: '7',
+                startSec: 3,
+                offsetSec: 1.5,
+                durationSec: 4,
+                fadeInSec: 0,
+                fadeOutSec: 0,
+                fadeCurve: 'linear',
+                gainDb: strokeGainDb(4),
+                meta: { paint: { row: 0, rows: 4, z: 0 } },
+              },
+            ],
+          },
+        ],
+        lanes: [
+          {
+            id: 'brush-7-level',
+            target: { kind: 'device', device: 'brush-7-trim', param: 'gainDb' },
+            defaultValue: 0,
+            breakpoints: [],
+          },
+        ],
+      }),
+    )
+    const opened = new Arrangement(saved)
+    expect(opened.strokes).toEqual([stroke({ rows: 4 })])
+    expect(opened.strokes[0].gainDb).toBe(0)
+    // It plays as it did: nothing but the brush size and its place.
+    expect(track(opened.score, 7).clips[0].gainDb).toBe(
+      strokeGainDb(4) + strokePlace({ row: 0, rows: 4 }).levelDb,
+    )
+    expect(track(opened.score, 7).clips[0].meta).toEqual({ paint: { row: 0, rows: 4, z: 0 } })
+  })
+
+  it('reads a level it cannot make sense of as 0 dB, and one past the range as the end of it', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ gainDb: -6 })], 'Paint')
+    const withLevel = (gain: unknown) => {
+      const saved = JSON.parse(arrangement.serialize())
+      saved.tracks[0].clips[0].meta.paint.gain = gain
+      return new Arrangement(parseScore(JSON.stringify(saved))).strokes[0].gainDb
+    }
+    expect(withLevel(-6)).toBe(-6)
+    expect(withLevel('loud')).toBe(0)
+    expect(withLevel(null)).toBe(0)
+    expect(withLevel(-400)).toBe(-36)
+    expect(withLevel(90)).toBe(6)
+  })
+
+  it('writes a changed level onto the clip in one step that undo takes back', () => {
+    const arrangement = new Arrangement()
+    arrangement.setDepth(0)
+    arrangement.commit([stroke()], 'Paint')
+    expect(arrangementOps(arrangement.score, [stroke({ gainDb: -12 })])).toEqual([
+      {
+        type: 'clip.update',
+        track: 'brush-7',
+        id: 'a',
+        patch: { gainDb: -12, meta: { paint: { row: 0, rows: 2, z: 1, gain: -12 } } },
+      },
+    ])
+    arrangement.commit([stroke({ gainDb: -12 })], 'Edit stroke')
+    expect(arrangement.strokes[0].gainDb).toBe(-12)
+    expect(track(arrangement.score, 7).clips[0].gainDb).toBe(-12)
+    arrangement.undo()
+    expect(arrangement.strokes[0].gainDb).toBe(0)
+    expect(track(arrangement.score, 7).clips[0].gainDb).toBe(0)
+    arrangement.redo()
+    expect(arrangement.strokes[0].gainDb).toBe(-12)
+  })
+
   it('reads a reversed stroke back as it was written, repeating or not, through a save', () => {
     const arrangement = new Arrangement()
     const strokes = [

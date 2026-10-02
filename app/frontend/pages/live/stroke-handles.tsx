@@ -1,12 +1,12 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 
 import { automationPositions } from '@kieranklaassen/live-mix/react'
 
-import { fadeReadout } from './paint-tools'
+import { fadeReadout, levelReadout } from './paint-tools'
 import { strokeSize } from './timeline-clip'
 import { automationValueAt, type ClipFades } from './timeline-clips'
 import { ROW_PX, type SampleRegion } from './timeline-model'
-import { clipHandles, clipShape, type ClipDragTarget } from './use-clip-drag'
+import { LEVEL_GRIP_HALF_PX, clipHandles, clipShape, type ClipDragTarget } from './use-clip-drag'
 
 // The kit's stroke takes no children and clips what it draws, so what the
 // app adds to one is laid over it: a box of the stroke's size on the field,
@@ -21,6 +21,8 @@ export const TRIM_GRIP_TICKS_PX = [5, 8] as const
 const TRIM_GRIP_REACH_PX = 5
 /** A stroke narrower than this has no room for grips beside its fade handles. */
 export const TRIM_GRIP_MIN_WIDTH_PX = 30
+/** Height of the grip on the level line, as tall as a fade knob. */
+export const LEVEL_GRIP_HEIGHT_PX = 7
 /** Side of a ghost automation point, as the kit draws a real one. */
 const NODE_PX = 5
 
@@ -29,12 +31,14 @@ interface OverlayProps {
   pxPerSec: number
   children: ReactNode
   testId: string
+  ref?: Ref<HTMLDivElement>
 }
 
-function StrokeOverlay({ clip, pxPerSec, children, testId }: OverlayProps) {
+function StrokeOverlay({ clip, pxPerSec, children, testId, ref }: OverlayProps) {
   const { width, height } = strokeSize(clip, pxPerSec)
   return (
     <div
+      ref={ref}
       aria-hidden="true"
       className="pointer-events-none absolute z-[3]"
       style={{ left: clip.startSec * pxPerSec, top: clip.row * ROW_PX, width, height }}
@@ -44,6 +48,54 @@ function StrokeOverlay({ clip, pxPerSec, children, testId }: OverlayProps) {
       {children}
     </div>
   )
+}
+
+/** A box inside a stroke, in px from its top left corner. */
+interface Box {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+/**
+ * Where the stroke under an overlay has its name: null when it shows none,
+ * undefined until the overlay has been laid out and looked. The kit draws its
+ * own lines behind the name; a line laid over the stroke has to step round it
+ * to look the same.
+ */
+function useNameBox(clipId: string) {
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState<Box | null | undefined>(undefined)
+  // After every render: the name moves with a fade and grows with its readouts.
+  useLayoutEffect(() => {
+    const overlay = overlayRef.current
+    const name = [...(overlay?.parentElement?.querySelectorAll<HTMLElement>('[data-region]') ?? [])]
+      .find((stroke) => stroke.dataset.region === clipId)
+      ?.querySelector('.lm-stroke__tag')
+    let next: Box | null = null
+    if (overlay && name) {
+      const origin = overlay.getBoundingClientRect()
+      const bounds = name.getBoundingClientRect()
+      next = {
+        left: bounds.left - origin.left,
+        right: bounds.right - origin.left,
+        top: bounds.top - origin.top,
+        bottom: bounds.bottom - origin.top,
+      }
+    }
+    setBox((was) =>
+      was !== undefined &&
+      (was === null) === (next === null) &&
+      was?.left === next?.left &&
+      was?.right === next?.right &&
+      was?.top === next?.top &&
+      was?.bottom === next?.bottom
+        ? was
+        : next,
+    )
+  })
+  return { overlayRef, nameBox: box }
 }
 
 interface StrokeHandlesProps {
@@ -59,15 +111,36 @@ interface StrokeHandlesProps {
 
 /**
  * What the select tool can take hold of on a stroke: a knob on the top edge
- * for each fade, a grip at each end for the trims, and while a fade is
- * dragged, how long it is.
+ * for each fade, a grip at each end for the trims, and a line across it at
+ * its level with a grip on it. While a fade is dragged it says how long it
+ * is, and the level says what it is under the pointer and in a drag.
  */
 export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: StrokeHandlesProps) {
+  const { overlayRef, nameBox } = useNameBox(clip.id)
+  // Where the level grip stood when a drag took it.
+  const heldX = useRef<number | null>(null)
   const { width, height } = strokeSize(clip, pxPerSec)
-  const shape = clipShape(clip, fades, width, height, 1 / pxPerSec)
+  const shape = clipShape(clip, fades, width, height, 1 / pxPerSec, nameBox?.right)
   // Until its sound has decoded a stroke can only be moved.
   if (!shape.trimmable) return null
-  const { fadeInX, fadeOutX } = clipHandles(shape)
+  const { fadeInX, fadeOutX, level } = clipHandles(shape)
+  // A grip that is being dragged stays, wherever the drag takes its line.
+  const levelGrip = level !== null && (level.grip || dragging === 'gain')
+  const levelHot = hot === 'gain'
+  // On a whole px, so the line is one sharp px and the grip sits evenly on it.
+  const levelY = level ? Math.round(level.y) : 0
+  // The name grows and shrinks with the level it shows: a grip that is held stays where it was taken.
+  if (dragging !== 'gain') heldX.current = null
+  else if (level && nameBox !== undefined) heldX.current ??= level.x
+  const levelX = Math.round(heldX.current ?? level?.x ?? 0)
+  // The line passes behind the stroke's name, as the kit's own lines do.
+  const behindName = nameBox != null && levelY >= nameBox.top && levelY < nameBox.bottom
+  const levelSpans: (readonly [number, number])[] = behindName
+    ? [
+        [0, Math.max(0, nameBox.left)],
+        [Math.min(width, nameBox.right), width],
+      ]
+    : [[0, width]]
   const grips = width >= TRIM_GRIP_MIN_WIDTH_PX
 
   const knob = (x: number, part: ClipDragTarget, testId: string) => (
@@ -103,7 +176,47 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
   )
 
   return (
-    <StrokeOverlay clip={clip} pxPerSec={pxPerSec} testId="stroke-handles">
+    <StrokeOverlay clip={clip} pxPerSec={pxPerSec} testId="stroke-handles" ref={overlayRef}>
+      {level && (
+        // Clipped to the stroke's own shape, so the line ends where the rounded ends do.
+        <div className="absolute inset-0 overflow-hidden" style={{ borderRadius: height / 2 }}>
+          {levelSpans.map(([from, to]) => (
+            <span
+              key={from}
+              className={`absolute h-px bg-al-text ${levelHot ? '' : 'opacity-60'}`}
+              style={{ left: from, width: Math.max(0, to - from), top: levelY }}
+              data-testid="level-line"
+            />
+          ))}
+        </div>
+      )}
+      {level && levelGrip && (
+        <span
+          className={`absolute flex items-center border border-al-text ${levelHot ? 'bg-al-text' : 'bg-al-panel'}`}
+          style={{
+            left: levelX - LEVEL_GRIP_HALF_PX,
+            top: levelY - (LEVEL_GRIP_HEIGHT_PX - 1) / 2,
+            width: LEVEL_GRIP_HALF_PX * 2,
+            height: LEVEL_GRIP_HEIGHT_PX,
+          }}
+          data-testid="level-grip"
+        >
+          {/* The line runs on through the grip, so it reads as a fader's cap. */}
+          <span className={`h-px w-full ${levelHot ? 'bg-al-panel' : 'bg-al-text'}`} />
+        </span>
+      )}
+      {level && levelHot && (
+        <span
+          className="absolute border border-al-text bg-al-panel px-1 font-mono text-[9px] leading-[11px] whitespace-nowrap text-al-text"
+          style={{
+            left: levelX + LEVEL_GRIP_HALF_PX + 3,
+            top: Math.max(0, levelY - 6),
+          }}
+          data-testid="level-readout"
+        >
+          {levelReadout(clip.gainDb)}
+        </span>
+      )}
       {grips && grip('trim-start', false)}
       {grips && grip('trim-end', true)}
       {knob(fadeInX, 'fade-in', 'fade-handle-in')}

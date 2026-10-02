@@ -48,6 +48,21 @@ describe('regionToClip', () => {
     expect(clip.fadeOutSec).toBe(2)
   })
 
+  it('adds the stroke\u2019s own level to what its brush size gives', () => {
+    expect(regionToClip(region({ gainDb: -6 })).gainDb).toBe(-6)
+    expect(regionToClip(region({ rows: 4, gainDb: -6 })).gainDb).toBeCloseTo(0, 10)
+    expect(regionToClip(region({ rows: 1, gainDb: 3 })).gainDb).toBe(strokeGainDb(1) + 3)
+  })
+
+  it('adds the stroke\u2019s own level to what its place on the field takes off as well', () => {
+    const stroke = region({ row: 12, rows: 4, gainDb: -9 })
+    const place = strokePlace(stroke, 1)
+    expect(place.levelDb).toBeLessThan(0)
+    expect(regionToClip(stroke, undefined, 1).gainDb).toBe(strokeGainDb(4) - 9 + place.levelDb)
+    // Its place is the same wherever its level stands.
+    expect(regionToClip(stroke, undefined, 1).pan).toBe(place.pan)
+  })
+
   it('names no place on a flat field, so the clip plays straight into its track', () => {
     const clip = regionToClip(region({ row: 12 }))
     expect(clip.gainDb).toBe(0)

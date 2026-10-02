@@ -34,6 +34,7 @@ import {
   crossfadedEdges,
   moveAutomationPoint,
   removeAutomationPoint,
+  setClipGain,
   setFadeIn,
   setFadeOut,
   type ClipFades,
@@ -660,7 +661,7 @@ export default function Timeline({
     showHover({ clipId: clip.id, part: 'level', node: -1, ghost })
   }
 
-  /** A double-click on a fade handle takes the fade away. */
+  /** A double-click on a fade handle takes the fade away; one on the level grip puts the level back at 0 dB. */
   function handleStrokeDoubleClick(
     event: ReactMouseEvent<HTMLElement>,
     clip: SampleRegion,
@@ -670,6 +671,7 @@ export default function Timeline({
     const part = clipDrag.targetAt(event, clip, fades)
     if (part === 'fade-in') onClipChange(setFadeIn(clip, 0))
     if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
+    if (part === 'gain') onClipChange(setClipGain(clip, 0))
   }
 
   const hoverPart = (clipId: string) => (hover?.clipId === clipId ? hover.part : null)

@@ -19,6 +19,7 @@ import {
   isClipLooping,
   moveClip,
   reverseClip,
+  setClipGain,
   setFadeIn,
   setFadeOut,
 } from '@/pages/live/timeline-clips'
@@ -26,6 +27,8 @@ import {
   DEFAULT_STROKE_ROWS,
   MAX_STROKE_ROWS,
   SNAP_SEC,
+  STROKE_GAIN_MAX_DB,
+  STROKE_GAIN_MIN_DB,
   clampRows,
   createRegionId,
   createSampleRegion,
@@ -76,6 +79,10 @@ const STROKE_FIELDS = {
     maximum: MAX_STROKE_ROWS,
   }),
   offsetSec: number('Where in the sound playback enters, in seconds (default 0).', { minimum: 0 }),
+  gainDb: number(
+    `The stroke's own level in dB, ${STROKE_GAIN_MIN_DB} to ${STROKE_GAIN_MAX_DB} (default 0): the line across the stroke, and Level in the toolbar. It adds to what the brush size and the row give, and the stroke's waveform is drawn smaller the lower it is. The level of a whole sound is its mixer strip (set_sound_mix).`,
+    { minimum: STROKE_GAIN_MIN_DB, maximum: STROKE_GAIN_MAX_DB },
+  ),
   fadeInSec: number('Fade in, in seconds.', { minimum: 0 }),
   fadeOutSec: number('Fade out, in seconds.', { minimum: 0 }),
   muted: boolean('A muted stroke stays on the field and is left out of playback.'),
@@ -89,6 +96,7 @@ type StrokeFields = Partial<{
   row: number
   rows: number
   offsetSec: number
+  gainDb: number
   fadeInSec: number
   fadeOutSec: number
   muted: boolean
@@ -106,6 +114,7 @@ export function describeStroke(stroke: SampleRegion) {
     endSec: round(clipEndSec(stroke)),
     row: stroke.row,
     rows: stroke.rows,
+    ...(stroke.gainDb !== 0 ? { gainDb: stroke.gainDb } : {}),
     ...(stroke.offsetSec > 0 ? { offsetSec: round(stroke.offsetSec) } : {}),
     ...(stroke.fadeInSec > 0 ? { fadeInSec: round(stroke.fadeInSec) } : {}),
     ...(stroke.fadeOutSec > 0 ? { fadeOutSec: round(stroke.fadeOutSec) } : {}),
@@ -210,6 +219,7 @@ function withFields(host: AgentHost, stroke: SampleRegion, fields: StrokeFields,
     const fadeOutSec = Math.min(next.fadeOutSec, next.durationSec - fadeInSec)
     if (fadeInSec !== next.fadeInSec || fadeOutSec !== next.fadeOutSec) next = { ...next, fadeInSec, fadeOutSec }
   }
+  if (fields.gainDb !== undefined) next = setClipGain(next, fields.gainDb)
   if (fields.muted !== undefined) next = { ...next, muted: fields.muted }
   if (fields.automation !== undefined) next = { ...next, automation: checkedAutomation(fields.automation) }
   return next
@@ -241,7 +251,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_strokes',
     title: 'List strokes',
     description:
-      'The strokes on the timeline: each with its id, sound, start, length, row and brush size, fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. Also the size of the field and its depth. Filter by sound or time span.',
+      'The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. Also the size of the field and its depth. Filter by sound or time span.',
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
@@ -325,7 +335,7 @@ export const strokeTools: AgentTool[] = [
     name: 'update_strokes',
     title: 'Edit strokes',
     description:
-      'Changes strokes that are on the timeline: move (startSec, row), resize (durationSec, rows), enter the sound later (offsetSec), fade in and out, mute, reverse, and draw level automation. Give only what should change. All edits of one call are one undo step.',
+      'Changes strokes that are on the timeline: move (startSec, row), resize (durationSec, rows), enter the sound later (offsetSec), set its own level (gainDb), fade in and out, mute, reverse, and draw level automation. Give only what should change. All edits of one call are one undo step.',
     area: 'strokes',
     input: object(
       {

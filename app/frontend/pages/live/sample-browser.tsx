@@ -1,5 +1,6 @@
 import { router, useForm } from '@inertiajs/react'
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
+import { FilterRow, FooterNote, FooterTitle, GroupHeader, ListFooter, LOADED_ROW, PlayCell, ProgressLine, useFolds, type PreviewModeProps } from './browser-list'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { setSampleDragData } from './sample-drag'
 import type { SoundKind } from '@kieranklaassen/live-mix'
@@ -46,7 +47,7 @@ export const EMPTY_LIST_HINTS: Record<BrowserTab, string> = {
   takes: 'Nothing recorded yet. Turn the live input on and press Record (R): what you play lands on the field and is kept here.',
 }
 
-interface SampleBrowserProps {
+interface SampleBrowserProps extends PreviewModeProps {
   samples: SampleItem[]
   /** The sounds that ship with the app; none hides the Factory tab. */
   factorySamples?: readonly FactorySampleItem[]
@@ -79,7 +80,7 @@ interface SampleBrowserProps {
   onLocalSamplesChange: (samples: SampleItem[], folderName: string | null) => void
   /** Local sounds the arrangement uses; a file of the same name picks its strokes back up. */
   knownLocalSounds?: readonly KnownLocalSound[]
-  /** The sample the paint tool lays down; clicking a row picks it. */
+  /** The sample the paint tool lays down; clicking a row picks it and, with Preview on, plays it. */
   brushSampleId: number | null
   onPickBrush: (sample: SampleItem) => void
   /** Brush colour per sample id, for the samples that have one. */
@@ -97,6 +98,26 @@ export function formatLength(sec: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
+/** A stretch of the list under one header: the factory sounds of one kind. */
+export interface SampleGroup<T extends SampleItem> {
+  kind: SoundKind
+  label: string
+  rows: T[]
+}
+
+/** Sounds under their kind, kinds in the order the list first names them; a sound whose kind is not known is left out. */
+export function groupByKind<T extends SampleItem>(samples: readonly T[], kindOf: (sample: T) => SoundKind | undefined): SampleGroup<T>[] {
+  const groups = new Map<SoundKind, SampleGroup<T>>()
+  for (const sample of samples) {
+    const kind = kindOf(sample)
+    if (!kind) continue
+    const group = groups.get(kind) ?? { kind, label: SOUND_KIND_LABELS[kind], rows: [] }
+    group.rows.push(sample)
+    groups.set(kind, group)
+  }
+  return [...groups.values()]
+}
+
 const NO_FACTORY_SAMPLES: readonly FactorySampleItem[] = []
 const NO_TAKES_IN_USE: ReadonlySet<number> = new Set()
 const NO_TAKES: readonly TakeSampleItem[] = []
@@ -106,7 +127,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, sampleInfo, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
   const [ownView, setOwnView] = useState<BrowserView>(() => initialBrowserView(samples, factorySamples))
@@ -131,6 +152,13 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     const q = filter.trim().toLowerCase()
     return q ? activeList.filter((s) => s.name.toLowerCase().includes(q)) : activeList
   }, [activeList, filter])
+  const { folded, toggle } = useFolds()
+  // A filter shows every match: nothing stays folded away while one is typed.
+  const filtering = filter.trim() !== ''
+  // The factory sounds come by kind, known from their recipes; the other lists fill in as files are read, so they stay flat.
+  const groups = useMemo(() => (tab === 'factory' ? groupByKind(visible, (sample) => describedById.get(sample.id)?.kind) : null), [tab, visible, describedById])
+  // The row painting is done with, when this list has it: the footer says what it is.
+  const brush = brushSampleId === null ? undefined : activeList.find((sample) => sample.id === brushSampleId)
 
   function upload(e: FormEvent) {
     e.preventDefault()
@@ -169,6 +197,70 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     onLocalSamplesChange([], null)
     setLocalError(null)
     if (localFileInput.current) localFileInput.current.value = ''
+  }
+
+  /** What is known of a sample now: decoded, or for a factory or made sound from its recipe. */
+  function describe(sample: SampleItem) {
+    const info = sampleInfo.get(sample.id)
+    const described = tab === 'factory' || tab === 'made' ? describedById.get(sample.id) : undefined
+    const take = tab === 'takes' ? takeById.get(sample.id) : undefined
+    return {
+      described,
+      take,
+      kind: info?.analysis?.kind ?? described?.kind,
+      bpm: info?.analysis?.tempo?.bpm,
+      durationSec: info?.durationSec ?? described?.durationSec ?? take?.durationSec,
+    }
+  }
+
+  function row(sample: SampleItem) {
+    const playing = playingSampleId === sample.id
+    const isBrush = brushSampleId === sample.id
+    const colour = brushColours.get(sample.id)
+    const { described: factory, take, kind, bpm, durationSec } = describe(sample)
+    const takeInUse = take !== undefined && takesInUse.has(sample.id)
+    return (
+      <li
+        key={`${tab}-${sample.id}`}
+        draggable
+        onDragStart={(event) => onDragStart(event, sample)}
+        onClick={() => { onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
+        aria-current={isBrush ? 'true' : undefined}
+        title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field'}
+        className={`group relative flex h-5 cursor-pointer items-stretch border-b border-al-line text-[11px] text-al-text ${isBrush ? LOADED_ROW : 'hover:bg-al-raised'}`}
+        data-testid="sample-row"
+      >
+        <PlayCell playing={playing} disabled={!enabled} onClick={() => { if (playing) onStop(); else onPlay(sample) }} label={playing ? 'Stop' : 'Play'} testId="sample-play" />
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
+          {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
+          <span className="min-w-0 flex-1 truncate">{sample.name}</span>
+          {bpm != null && <span className="shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
+          {durationSec != null && <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatLength(durationSec)}</span>}
+          {/* The brush dot: its place is kept, and filled once the sound has a colour on the field. */}
+          <span
+            aria-hidden="true"
+            className="size-2 shrink-0 rounded-full"
+            style={colour ? { background: `var(--lm-brush-${colour})` } : undefined}
+            data-testid={colour ? 'sample-dot' : undefined}
+          />
+        </span>
+        <span className="al-bar flex h-full shrink-0">
+          {tab === 'made' && onDeleteMade && (
+            <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); onDeleteMade(sample) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="made-delete">×</button>
+          )}
+          {tab === 'library' && (
+            <button type="button" onClick={(event) => { event.stopPropagation(); router.delete(`/samples/${sample.id}`) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger">×</button>
+          )}
+          {take && onSaveTake && (
+            <button type="button" onClick={(event) => { event.stopPropagation(); onSaveTake(sample) }} aria-label={`Save ${sample.name} as a WAV file`} title="Save this take as a WAV file" className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" data-testid="take-save">↓</button>
+          )}
+          {take && onDeleteTake && (
+            <button type="button" disabled={takeInUse} onClick={(event) => { event.stopPropagation(); onDeleteTake(sample) }} aria-label={`Delete ${sample.name}`} title={takeInUse ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this take'} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="take-delete">×</button>
+          )}
+        </span>
+        {playing && <ProgressLine durationSec={durationSec} />}
+      </li>
+    )
   }
 
   const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
@@ -229,74 +321,34 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           {localError && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{localError}</p>}
         </div>
       )}
-      <div className="h-5 shrink-0 border-b border-al-border">
-        <input
-          type="search"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter"
-          className="al-field"
-          aria-label="Filter samples"
-          data-testid="sample-filter"
-        />
-      </div>
+      <FilterRow value={filter} onChange={setFilter} count={visible.length} label="Filter samples" testId="sample-filter" countTestId="sample-count" previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
       <div className="min-h-0 flex-1 overflow-y-auto bg-al-sunken">
         {visible.length === 0 ? (
           <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">{activeList.length === 0 ? EMPTY_LIST_HINTS[tab] : 'No match.'}</p>
         ) : (
-          <ul role="list" data-testid="sample-list">
-            {visible.map((sample) => {
-              const playing = playingSampleId === sample.id
-              const isBrush = brushSampleId === sample.id
-              const colour = brushColours.get(sample.id)
-              const info = sampleInfo.get(sample.id)
-              const factory = tab === 'factory' || tab === 'made' ? describedById.get(sample.id) : undefined
-              const kind = info?.analysis?.kind ?? factory?.kind
-              const bpm = info?.analysis?.tempo?.bpm
-              const take = tab === 'takes' ? takeById.get(sample.id) : undefined
-              const durationSec = info?.durationSec ?? factory?.durationSec ?? take?.durationSec
-              const takeInUse = take !== undefined && takesInUse.has(sample.id)
+          <div data-testid="sample-list">
+            {groups ? groups.map((group) => {
+              const open = filtering || !folded.has(group.kind)
               return (
-                <li
-                  key={`${tab}-${sample.id}`}
-                  draggable
-                  onDragStart={(event) => onDragStart(event, sample)}
-                  onClick={() => onPickBrush(sample)}
-                  aria-current={isBrush ? 'true' : undefined}
-                  title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field'}
-                  className={`group flex h-5 cursor-pointer items-center gap-1.5 border-b border-al-line pl-1.5 text-[11px] ${isBrush ? 'bg-al-accent-soft text-al-text' : 'text-al-text hover:bg-al-raised'}`}
-                  data-testid="sample-row"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="size-2 shrink-0 rounded-full border border-al-hairline"
-                    style={colour ? { background: `var(--lm-brush-${colour})`, borderColor: 'transparent' } : undefined}
-                  />
-                  {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
-                  <span className="min-w-0 flex-1 truncate">{sample.name}</span>
-                  {bpm != null && <span className="shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
-                  {durationSec != null && <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatLength(durationSec)}</span>}
-                  <span className="al-bar flex h-full shrink-0">
-                    {tab === 'made' && onDeleteMade && (
-                      <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); onDeleteMade(sample) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="made-delete">×</button>
-                    )}
-                    {tab === 'library' && (
-                      <button type="button" onClick={(event) => { event.stopPropagation(); router.delete(`/samples/${sample.id}`) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger">×</button>
-                    )}
-                    {take && onSaveTake && (
-                      <button type="button" onClick={(event) => { event.stopPropagation(); onSaveTake(sample) }} aria-label={`Save ${sample.name} as a WAV file`} title="Save this take as a WAV file" className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" data-testid="take-save">↓</button>
-                    )}
-                    {take && onDeleteTake && (
-                      <button type="button" disabled={takeInUse} onClick={(event) => { event.stopPropagation(); onDeleteTake(sample) }} aria-label={`Delete ${sample.name}`} title={takeInUse ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this take'} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="take-delete">×</button>
-                    )}
-                    <button type="button" disabled={!enabled} onClick={(event) => { event.stopPropagation(); if (playing) onStop(); else onPlay(sample) }} aria-label={playing ? 'Stop' : 'Play'} aria-pressed={playing} className={`al-cell w-10 border-l border-r-0 ${playing ? 'al-cell--on' : ''}`}>{playing ? 'Stop' : 'Play'}</button>
-                  </span>
-                </li>
+                <section key={group.kind} aria-label={group.label} data-group={group.kind}>
+                  <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={filtering ? undefined : () => toggle(group.kind)} testId="sample-group" />
+                  {open && <ul role="list">{group.rows.map(row)}</ul>}
+                </section>
               )
-            })}
-          </ul>
+            }) : <ul role="list">{visible.map(row)}</ul>}
+          </div>
         )}
       </div>
+      {brush && (() => {
+        const { kind, durationSec, described } = describe(brush)
+        const meta = [kind && SOUND_KIND_LABELS[kind], durationSec != null && formatLength(durationSec)].filter(Boolean).join(' · ')
+        return (
+          <ListFooter testId="sample-footer">
+            <FooterTitle name={brush.name} meta={meta} />
+            {described?.description && <FooterNote>{described.description}</FooterNote>}
+          </ListFooter>
+        )
+      })()}
       </>)}
       {children}
     </aside>

@@ -16,7 +16,7 @@ import type { ClipDragTarget } from './use-clip-drag'
 export type PaintTool = 'select' | 'paint' | 'erase' | 'automate'
 
 export const PAINT_TOOLS: readonly { tool: PaintTool; label: string; key: string; hint: string }[] = [
-  { tool: 'select', label: 'Select', key: '1', hint: 'Move, trim and fade strokes' },
+  { tool: 'select', label: 'Select', key: '1', hint: 'Move, trim and fade strokes, and set their level' },
   { tool: 'paint', label: 'Paint', key: '2', hint: 'Drag on the field to paint the brush' },
   { tool: 'erase', label: 'Erase', key: '3', hint: 'Drag across a stroke to take paint away' },
   { tool: 'automate', label: 'Automate', key: '4', hint: 'Click a stroke to draw its level' },
@@ -33,7 +33,7 @@ export type StrokeHover = ClipDragTarget | 'point' | 'level'
 
 /** What each tool does, for the hint line in the toolbar. */
 export const TOOL_HINTS: Record<PaintTool, string> = {
-  select: 'Drag a stroke to move it. Drag an end to trim or loop it. Drag a top corner to fade.',
+  select: 'Drag a stroke to move it. Ends trim or loop, top corners fade, the line sets its level.',
   paint: 'Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.',
   erase: 'Drag across a stroke to cut a gap. Click a stroke to remove it.',
   automate: 'Click a stroke to add a level point. Drag points to shape it. Alt-click removes one.',
@@ -48,6 +48,7 @@ const SELECT_HOVER_HINTS: Record<ClipDragTarget, string> = {
   'trim-end': 'Drag to trim. Pull out to loop.',
   'fade-in': 'Drag to fade in. Double-click resets.',
   'fade-out': 'Drag to fade out. Double-click resets.',
+  gain: 'Drag to set level. Double-click resets.',
 }
 
 /**
@@ -92,6 +93,8 @@ export function strokeCursor(
       return 'nwse-resize'
     case 'fade-out':
       return 'nesw-resize'
+    case 'gain':
+      return 'ns-resize'
     default:
       return dragTarget === 'move' ? 'grabbing' : 'grab'
   }
@@ -105,6 +108,18 @@ export function fadeReadout(sec: number): string {
 /** A fade's length as its number field shows it: hundredths at most, no trailing zeros. */
 export function fadeFieldValue(sec: number): string {
   return String(Math.round(Math.max(0, sec) * 100) / 100)
+}
+
+/** A stroke's level as the grip's readout shows it: "−6.0 dB", "+3.0 dB", "0.0 dB". */
+export function levelReadout(gainDb: number): string {
+  const tenths = Math.round(gainDb * 10) / 10
+  const sign = tenths < 0 ? '−' : tenths > 0 ? '+' : ''
+  return `${sign}${Math.abs(tenths).toFixed(1)} dB`
+}
+
+/** A stroke's level as its number field shows it: tenths at most, no trailing zeros. */
+export function levelFieldValue(gainDb: number): string {
+  return String(Math.round(gainDb * 10) / 10 || 0)
 }
 
 /** The top row of a stroke `rows` tall painted with the pointer at `yPx`, kept inside the field. */

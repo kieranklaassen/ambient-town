@@ -1,13 +1,21 @@
 # Agent native
 
 Everything a person can do in Ambient Live, an agent can do too, through the
-same code paths. There is an agent window in the app to ask for things in
+same code paths. There is an agent pane in the app to ask for things in
 words, and the same tools are open to an agent that drives the page from
 outside, such as Codex.
 
+The pane docks at the right of the field and is sized by its divider; Float
+pops it out as a window, Dock puts it back, and the choice is remembered.
+Each tool call is a step in it. A step that left something in the
+arrangement's history has Undo, which takes back that step and every change
+made after it, since the history is one line. While the agent works the pane
+says which step it is on, with Stop beside it; the model never says how many
+steps are to come, so there is no total.
+
 <!-- summary:start -->
 
-85 things a person can do: 80 an agent can do too, through 78 tools, and 5 only a person can.
+89 things a person can do: 84 an agent can do too, through 78 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -132,12 +140,14 @@ A new control needs its tool and its row:
 | Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
 | Change the colour scheme | Settings menu | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
-| Resize the browser and the bottom bar | Pane dividers | `set_layout` |  |
+| Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the filter | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
+| Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix | `set_layout` |  |
+| Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
 | Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | Every shortcut is one of the tools in this table. |
 | Save now | Mod+S (it also saves by itself) | `save_now` |  |
 | Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
-| Open and close the agent window and the settings menu | Header, Agent; header, gear | Person only | They are the person's view; nothing in them is out of the agent's reach. |
+| Open and close the agent pane and the settings menu | Header, Agent; header, gear | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
 ### Transport and history
 
@@ -149,6 +159,7 @@ A new control needs its tool and its row:
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; L | `set_loop` |  |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
+| Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
 ### Sounds
 
@@ -156,7 +167,7 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` |  |
 | Filter the list | Browser filter box | `list_sounds` | The agent filters with query, source and kind. |
-| Play and stop a sound | Sample row, Play | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
+| Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
 | Open a folder or files from disk | Browser, Local, Open folder | Person only | The browser shows its file picker only to a person. |
@@ -170,9 +181,9 @@ A new control needs its tool and its row:
 | Change a made sound | Agent window | `update_sound` |  |
 | Delete a made sound | Made row, × | `delete_sound` |  |
 | Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` |  |
-| Hear a preset or chain before loading it | Preset or chain row, Play | `audition_patch`, `stop_audition` |  |
-| Load a preset onto the instrument | Preset row | `load_preset` |  |
-| Load a chain onto a channel | Chain row, with Onto | `load_chain` |  |
+| Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition` |  |
+| Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
+| Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
 | Save an instrument preset or an effect chain | Agent window (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. |
 | Delete a made preset or chain | Made row, × | `delete_patch` |  |
 
@@ -188,6 +199,7 @@ A new control needs its tool and its row:
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
+| Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
 | Mute, reverse | Toolbar; 0, 9 | `update_strokes` |  |
 | Draw, move and clear level automation | Automate tool; toolbar Automate and Clear | `update_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
@@ -405,4 +417,6 @@ A new control needs its tool and its row:
   headless Chromium.
 - The plug-in tools have not been run against a real plug-in host.
 - Nothing was listened to. Made sounds are checked by measurement.
-- The agent window had no design round on the canvas.
+- The agent pane follows the design canvas (board Y). The sketch has Undo on
+  every step and "Step 5 of about 7"; the pane has Undo only where the
+  history can take the step back, and no total.

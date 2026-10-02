@@ -7,6 +7,8 @@
 // what the engine plays; what only the field knows rides in `clip.meta.paint`:
 //
 //   row, rows   where the stroke sits and how tall the brush was
+//   gain        the stroke's own level in dB (the clip's `gainDb` is this
+//               with the brush size and the depth added)
 //   z           stacking order, so the newest stroke draws on top
 //   fadeIn/Out  the fades the user set (the clip's own fades also carry the
 //               crossfades an overlap adds)
@@ -22,12 +24,12 @@
 // sound (the depth, `paint-depth.ts`).
 //
 // Some clip fields and one lane are derived from the strokes: the fades
-// after crossfades, the gain from the brush size and the depth, the stroke's
-// place (pan, top end, room) from its row, `loop` and the part it repeats
-// from the source length, and the level lane's breakpoints. Every edit goes through
-// `arrangementOps`, which diffs the strokes it is given against the document
-// and writes the derived parts along with the change, so the document is
-// always playable as it stands.
+// after crossfades, the gain from the brush size, the stroke's level and the
+// depth, the stroke's place (pan, top end, room) from its row, `loop` and the
+// part it repeats from the source length, and the level lane's breakpoints.
+// Every edit goes through `arrangementOps`, which diffs the strokes it is
+// given against the document and writes the derived parts along with the
+// change, so the document is always playable as it stands.
 
 import {
   CLIP_PLACEMENT_KEYS,
@@ -64,6 +66,7 @@ import { applySourceDuration, effectiveFades, type ClipFades } from './timeline-
 import {
   DEFAULT_STROKE_ROWS,
   clampRows,
+  clampStrokeGainDb,
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
@@ -73,6 +76,8 @@ import {
 interface Paint {
   row: number
   rows: number
+  /** The stroke's own level; 0 on a clip saved before strokes had one. */
+  gainDb: number
   z: number
   fadeInSec: number
   fadeOutSec: number
@@ -107,6 +112,7 @@ function paintOf(clip: Clip): Paint {
   return {
     row: Math.max(0, Math.round(finite(paint.row, 0))),
     rows: clampRows(finite(paint.rows, DEFAULT_STROKE_ROWS)),
+    gainDb: clampStrokeGainDb(finite(paint.gain, 0)),
     z: finite(paint.z, 0),
     fadeInSec: Math.max(0, finite(paint.fadeIn, painted ? 0 : clip.fadeInSec)),
     fadeOutSec: Math.max(0, finite(paint.fadeOut, painted ? 0 : clip.fadeOutSec)),
@@ -133,6 +139,7 @@ function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined)
     fadeOutSec: paint.fadeOutSec,
     row: paint.row,
     rows: paint.rows,
+    gainDb: paint.gainDb,
     muted: clip.muted === true,
     reversed,
     automation: paint.automation,
@@ -218,6 +225,7 @@ export function depthAmountOf(score: Score): number {
 
 function paintMeta(stroke: SampleRegion, z: number): JsonObject {
   const paint: JsonObject = { row: stroke.row, rows: stroke.rows, z }
+  if (stroke.gainDb !== 0) paint.gain = stroke.gainDb
   if (stroke.fadeInSec > 0) paint.fadeIn = stroke.fadeInSec
   if (stroke.fadeOutSec > 0) paint.fadeOut = stroke.fadeOutSec
   if (stroke.automation.length > 0) {
@@ -601,6 +609,15 @@ export class Arrangement {
     const label = 'Change depth'
     const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
     this.document.apply(op, { gesture: this.gesture ?? DEPTH_GESTURE, label })
+  }
+
+  /**
+   * The steps undo would take back, oldest first, each by the number the
+   * document gave it. Whoever made a step can find it here again later, and
+   * count how many undos reach it.
+   */
+  get undoSteps(): readonly number[] {
+    return this.document.history.undoStack.map((entry) => entry.seq)
   }
 
   undo(): boolean {

@@ -24,6 +24,8 @@ export interface FactoryPreview {
   previewingId: string | null
   /** The row whose audio is being rendered before it sounds. */
   renderingId: string | null
+  /** How long what sounds now is, in seconds: the line along its row runs that long. */
+  durationSec: number | null
   error: string | null
   play: (request: PreviewRequest) => Promise<void>
   stop: () => void
@@ -38,6 +40,7 @@ export interface FactoryPreview {
 export function useFactoryPreview({ engineRef, onStart }: UseFactoryPreviewOptions): FactoryPreview {
   const [previewingId, setPreviewingId] = useState<string | null>(null)
   const [renderingId, setRenderingId] = useState<string | null>(null)
+  const [durationSec, setDurationSec] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cache] = useState(() => new PreviewCache())
   const rendering = useRef<AbortController | null>(null)
@@ -86,6 +89,7 @@ export function useFactoryPreview({ engineRef, onStart }: UseFactoryPreviewOptio
       engine.playPreview(audio, () =>
         setPreviewingId((current) => (current === request.id ? null : current)),
       )
+      setDurationSec((audio.channels[0]?.length ?? 0) / audio.sampleRate)
       setPreviewingId(request.id)
     },
     [engineRef, cache, stop],
@@ -93,5 +97,5 @@ export function useFactoryPreview({ engineRef, onStart }: UseFactoryPreviewOptio
 
   useEffect(() => () => rendering.current?.abort(), [])
 
-  return { previewingId, renderingId, error, play, stop }
+  return { previewingId, renderingId, durationSec, error, play, stop }
 }

@@ -12,20 +12,39 @@ import {
   isClipTrimmable,
   moveClip,
   moveClipRows,
+  setClipGain,
   setFadeIn,
   setFadeOut,
   trimClipEnd,
   trimClipStart,
   type ClipFades,
 } from './timeline-clips'
-import { LOOP_LENGTH_SEC, ROW_PX, SNAP_SEC, snapSec, type SampleRegion } from './timeline-model'
+import {
+  LOOP_LENGTH_SEC,
+  ROW_PX,
+  SNAP_SEC,
+  STROKE_GAIN_MIN_DB,
+  snapSec,
+  type SampleRegion,
+} from './timeline-model'
 
-export type ClipDragTarget = 'move' | 'trim-start' | 'trim-end' | 'fade-in' | 'fade-out'
+/** The part of a stroke a press takes hold of; `gain` is the grip on its level line. */
+export type ClipDragTarget = 'move' | 'trim-start' | 'trim-end' | 'fade-in' | 'fade-out' | 'gain'
 
 /** Width of the trim strip on each edge of a clip: it reaches as far in as the grip drawn there. */
 export const EDGE_ZONE_PX = 10
 /** Grab radius of a fade handle, and the height of the band it lives in. */
 export const FADE_HANDLE_PX = 10
+/** Half the width of the grip on a stroke's level line. */
+export const LEVEL_GRIP_HALF_PX = 7
+/** How far above and below the level line a press still takes the grip. */
+export const LEVEL_GRAB_PX = 4
+/** How far the level line keeps from the stroke's top and bottom edge. */
+export const LEVEL_PAD_PX = 4
+/** Clear space between a stroke's name and the level grip beside it. */
+export const LEVEL_NAME_GAP_PX = 3
+/** What one px of drag on the grip adds to the level, in dB: the same on a stroke of any height. */
+export const LEVEL_DB_PER_PX = 0.5
 
 export interface ClipHit {
   offsetXPx: number
@@ -36,6 +55,11 @@ export interface ClipHit {
   trimmable: boolean
   /** Radius of the stroke's rounded ends; nothing can be pressed in the corners outside them. */
   capPx?: number
+  /** The stroke's height and its own level: where its level line is. Without a height it has none. */
+  heightPx?: number
+  gainDb?: number
+  /** Where the name the stroke shows ends, in px from its left edge; without one it shows none. */
+  nameEndPx?: number
 }
 
 /** A stroke as it is drawn, as far as its handles go: everything of a `ClipHit` but the pointer. */
@@ -48,6 +72,35 @@ export interface ClipHandles {
   fadeOutX: number
   /** Width of the trim strip at each end. */
   edgePx: number
+  /**
+   * The level line and the middle of its grip, or null on a stroke of no
+   * known height. `grip` is false where the grip would lie over a fade
+   * handle or a trim strip: the line is drawn and nothing on it can be pressed.
+   */
+  level: { x: number; y: number; grip: boolean } | null
+}
+
+/**
+ * Where 0 dB is on a stroke's level line, in px from its top. Under the band
+ * the fade handles live in, so the grip is clear of them on a stroke of any
+ * length; on a tall stroke under the name along its top as well. A stroke one
+ * row tall has nothing under that band, so its line starts near the top.
+ */
+function levelZeroY(heightPx: number): number {
+  if (heightPx >= 3 * ROW_PX) return ROW_PX + 2
+  if (heightPx >= 2 * ROW_PX) return FADE_HANDLE_PX + LEVEL_GRAB_PX + 1
+  return LEVEL_PAD_PX + 2
+}
+
+/**
+ * Where a stroke's level line is drawn, in px from its top: lower is quieter,
+ * and the quietest level is `LEVEL_PAD_PX` above the bottom edge.
+ */
+export function levelLineY(heightPx: number, gainDb: number): number {
+  const bottom = heightPx - LEVEL_PAD_PX
+  const zero = levelZeroY(heightPx)
+  const y = zero + (gainDb * (bottom - zero)) / STROKE_GAIN_MIN_DB
+  return Math.min(bottom, Math.max(LEVEL_PAD_PX, y))
 }
 
 /**
@@ -55,23 +108,58 @@ export interface ClipHandles {
  * against these numbers and the handles are drawn at them. A fade shorter
  * than the rounded end is grabbed where the end meets the top edge, so one
  * dragged to zero can still be picked up. A narrow clip shrinks its trim
- * strips so there is always an interior to grab.
+ * strips so there is always an interior to grab. The level grip stands beside
+ * the stroke's name, so it does not lie over it, or in the middle of a stroke
+ * that shows no name or has no room beside it. It gives way to the fade
+ * handles and the trim strips: where it would reach into one of them it is
+ * not there.
  */
 export function clipHandles(
-  shape: Pick<ClipShape, 'widthPx' | 'fadeInPx' | 'fadeOutPx' | 'capPx'>,
+  shape: Pick<
+    ClipShape,
+    'widthPx' | 'fadeInPx' | 'fadeOutPx' | 'capPx' | 'heightPx' | 'gainDb' | 'nameEndPx'
+  >,
 ): ClipHandles {
   const cap = Math.min(shape.capPx ?? 0, shape.widthPx / 2)
-  return {
-    fadeInX: Math.max(shape.fadeInPx, cap),
-    fadeOutX: shape.widthPx - Math.max(shape.fadeOutPx, cap),
-    edgePx: Math.min(EDGE_ZONE_PX, shape.widthPx / 3),
+  const fadeInX = Math.max(shape.fadeInPx, cap)
+  const fadeOutX = shape.widthPx - Math.max(shape.fadeOutPx, cap)
+  const edgePx = Math.min(EDGE_ZONE_PX, shape.widthPx / 3)
+  if (shape.heightPx === undefined) return { fadeInX, fadeOutX, edgePx, level: null }
+
+  const y = levelLineY(shape.heightPx, shape.gainDb ?? 0)
+  const inFadeBand = y - LEVEL_GRAB_PX <= FADE_HANDLE_PX
+  const overFade = (x: number, fadeX: number) =>
+    inFadeBand && Math.abs(x - fadeX) <= LEVEL_GRIP_HALF_PX + FADE_HANDLE_PX
+  const free = (x: number) =>
+    x - LEVEL_GRIP_HALF_PX > edgePx &&
+    x + LEVEL_GRIP_HALF_PX < shape.widthPx - edgePx &&
+    !overFade(x, fadeInX) &&
+    !overFade(x, fadeOutX)
+
+  const middle = shape.widthPx / 2
+  const places = [middle]
+  if (shape.nameEndPx !== undefined) {
+    // Beside the name only on the straight part of the stroke, short of its rounded end.
+    const beside = shape.nameEndPx + LEVEL_NAME_GAP_PX + LEVEL_GRIP_HALF_PX
+    if (beside + LEVEL_GRIP_HALF_PX <= shape.widthPx - Math.max(edgePx, cap)) places.unshift(beside)
   }
+  const x = places.find(free) ?? middle
+  return { fadeInX, fadeOutX, edgePx, level: { x, y, grip: free(x) } }
+}
+
+/** Where the name a stroke shows ends, in px from the stroke's left edge; undefined when it shows none. */
+export function strokeNameEndPx(stroke: Element): number | undefined {
+  // The kit's own element for the name and the readouts after it.
+  const name = stroke.querySelector('.lm-stroke__tag')
+  if (!name) return undefined
+  return name.getBoundingClientRect().right - stroke.getBoundingClientRect().left
 }
 
 /**
  * The shape of a stroke `widthPx` by `heightPx` on a field of `secondsPerPixel`.
  * `fades` are the ones the stroke draws, crossfades included, so a handle an
- * overlap moved inward is still where the press lands.
+ * overlap moved inward is still where the press lands. `nameEndPx` is where
+ * the name it shows ends (`strokeNameEndPx`), left out for a stroke with none.
  */
 export function clipShape(
   clip: SampleRegion,
@@ -79,6 +167,7 @@ export function clipShape(
   widthPx: number,
   heightPx: number,
   secondsPerPixel: number,
+  nameEndPx?: number,
 ): ClipShape {
   return {
     widthPx,
@@ -86,12 +175,16 @@ export function clipShape(
     fadeOutPx: secondsPerPixel > 0 ? fades.fadeOutSec / secondsPerPixel : 0,
     trimmable: isClipTrimmable(clip),
     capPx: heightPx / 2,
+    heightPx,
+    gainDb: clip.gainDb,
+    ...(nameEndPx === undefined ? {} : { nameEndPx }),
   }
 }
 
 /**
  * Which part of a clip a press landed on. Fade handles sit in the top band and
- * win over the trim strip they overlap.
+ * win over the trim strip they overlap. The level grip never overlaps either
+ * (`clipHandles`), and everything around it still moves the stroke.
  */
 export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
   if (!hit.trimmable) return 'move'
@@ -100,6 +193,14 @@ export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
   if (hit.offsetYPx <= FADE_HANDLE_PX) {
     if (Math.abs(hit.offsetXPx - handles.fadeInX) <= FADE_HANDLE_PX) return 'fade-in'
     if (Math.abs(hit.offsetXPx - handles.fadeOutX) <= FADE_HANDLE_PX) return 'fade-out'
+  }
+
+  if (
+    handles.level?.grip &&
+    Math.abs(hit.offsetXPx - handles.level.x) <= LEVEL_GRIP_HALF_PX &&
+    Math.abs(hit.offsetYPx - handles.level.y) <= LEVEL_GRAB_PX
+  ) {
+    return 'gain'
   }
 
   if (hit.offsetXPx <= handles.edgePx) return 'trim-start'
@@ -115,6 +216,8 @@ export function secondsPerPixel(widthPx: number, loopLengthSec: number = LOOP_LE
 export interface ClipDragOptions {
   /** Rows the pointer moved; only a move follows it. */
   deltaRows?: number
+  /** Px the pointer moved down; only the level grip follows it. */
+  deltaYPx?: number
   /** Rows the field shows, so a move stays inside it. */
   fieldRows?: number
   /** Grid the dragged edge lands on, in seconds; 0 leaves it free. */
@@ -124,14 +227,14 @@ export interface ClipDragOptions {
 /**
  * Applies a drag of `deltaSec` from where the clip stood when the press
  * landed. A move and the trims land the edge they carry on the snap grid;
- * fades stay free.
+ * fades stay free. The level grip follows the pointer up and down only.
  */
 export function applyClipDrag(
   origin: SampleRegion,
   target: ClipDragTarget,
   deltaSec: number,
   loopLengthSec: number = LOOP_LENGTH_SEC,
-  { deltaRows = 0, fieldRows = Infinity, snapStepSec = 0 }: ClipDragOptions = {},
+  { deltaRows = 0, deltaYPx = 0, fieldRows = Infinity, snapStepSec = 0 }: ClipDragOptions = {},
 ): SampleRegion {
   const snappedDelta = (edgeSec: number) => snapSec(edgeSec + deltaSec, snapStepSec) - edgeSec
   switch (target) {
@@ -149,6 +252,8 @@ export function applyClipDrag(
       return setFadeIn(origin, origin.fadeInSec + deltaSec)
     case 'fade-out':
       return setFadeOut(origin, origin.fadeOutSec - deltaSec)
+    case 'gain':
+      return setClipGain(origin, origin.gainDb - deltaYPx * LEVEL_DB_PER_PX)
     default: {
       const _exhaustive: never = target
       return _exhaustive
@@ -202,7 +307,14 @@ export function useClipDrag({
       const target = resolveClipDragTarget({
         offsetXPx: event.clientX - bounds.left,
         offsetYPx: event.clientY - bounds.top,
-        ...clipShape(clip, fades, bounds.width, bounds.height, perPixel),
+        ...clipShape(
+          clip,
+          fades,
+          bounds.width,
+          bounds.height,
+          perPixel,
+          strokeNameEndPx(event.currentTarget),
+        ),
       })
 
       try {
@@ -233,11 +345,15 @@ export function useClipDrag({
       const session = sessionRef.current
       if (!session || session.pointerId !== event.pointerId) return
       const deltaSec = (event.clientX - session.originClientX) * session.secondsPerPixel
-      const deltaRows = Math.round((event.clientY - session.originClientY) / ROW_PX)
-      if (deltaSec !== 0 || deltaRows !== 0) draggedRef.current = true
+      const deltaYPx = event.clientY - session.originClientY
+      const deltaRows = Math.round(deltaYPx / ROW_PX)
+      if (deltaSec !== 0 || deltaRows !== 0 || (session.target === 'gain' && deltaYPx !== 0)) {
+        draggedRef.current = true
+      }
       onClipChange(
         applyClipDrag(session.origin, session.target, deltaSec, loopLengthSec, {
           deltaRows,
+          deltaYPx,
           fieldRows: session.fieldRows,
           // Alt lets go of the grid for the length of the press.
           snapStepSec: event.altKey ? 0 : SNAP_SEC,
@@ -272,7 +388,14 @@ export function useClipDrag({
       return resolveClipDragTarget({
         offsetXPx: event.clientX - bounds.left,
         offsetYPx: event.clientY - bounds.top,
-        ...clipShape(clip, fades, bounds.width, bounds.height, perPixel),
+        ...clipShape(
+          clip,
+          fades,
+          bounds.width,
+          bounds.height,
+          perPixel,
+          strokeNameEndPx(event.currentTarget),
+        ),
       })
     },
     [laneRef, loopLengthSec],
