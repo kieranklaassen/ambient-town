@@ -14,6 +14,8 @@ The top bar has one **File** cell with **New session**, **Open…**, the last fi
 - **File** in the menu bar has the same four with **New Session**, and **Open Recent** with the last twelve files. On a Mac the Dock's menu lists them too.
 - A double click on a `.ambient` file, or a drop on the app's icon, opens it in the app.
 
+Signed in to the account (the lines under the file's in **File**), a session on a file can be kept in the account too: Save then writes both, and a save made on another machine or in a browser is picked up. `docs/cloud-sync.md` has how.
+
 The session's name is the file's name. It stands beside the File cell in the top bar with a dot once the field has changed since the file was written. The app still keeps what is on the field by itself between launches, so closing it loses nothing; the file has the changes when Save is pressed. The app remembers which file the session is on, so Save after a restart goes over the same file without asking.
 
 **In a browser** (the static site and the Rails app) a page cannot write to a place on disk again by itself, so a file is a copy to keep: Save hands one over (through the browser's Save dialog in Chrome and Edge, as a download elsewhere), and the session stays where it was. Open reads a file back. Both are under **File** in the top bar, with New session; there is no Save As, since every save there is a copy. Where a page may only hand over a zip (the try-it page does this), the file arrives as a zip with the `.ambient` file inside, and Open takes that zip as it is. On the Rails app, signed in, Save and Open are the account's as before, and each of their panels has a row for a file.
@@ -83,6 +85,8 @@ A session with no audio in it is a few kilobytes to a few hundred. A recorded ta
 | `app/frontend/pages/live/session-files.ts` | Where a file is written and read: the desktop shell, or the browser |
 | `app/frontend/pages/live/use-saved-sessions.ts` | `saveFile`, `openFile`, and which file the session is on |
 | `desktop/session-files.mjs` | The desktop app's side: the dialogs, the write, the list of recent files |
+
+The account's side, and how the two are kept in step, is in `docs/cloud-sync.md`.
 
 The page never names a place on disk by itself. In the desktop app the shell writes and reads only a path the person picked in a dialog, opened the app with, or saved or opened before (the list is `recent-sessions.json` in the app's own folder). A file is written whole or not at all: beside its place first, then moved onto it.
 

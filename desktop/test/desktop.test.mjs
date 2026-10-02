@@ -13,8 +13,9 @@
 // build in standalone/dist. Skipped when the host or its test plug-ins have
 // not been built, unless AMBIENT_LIVE_REQUIRE_DESKTOP is set. The outside
 // agent's test and the agent window's at the end need the standalone build
-// only. No key in this file is real, and the model they ask is a stand-in on
-// this machine.
+// only, and so do the tests of a session in a file and in the account. No key
+// or password in this file is real, and the model and the account's server
+// they ask are stand-ins on this machine.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -123,6 +124,8 @@ async function launch(home, env = {}, args = []) {
     // The plain piece every time: a start drawn for it would put other
     // effects on the master, and a different one on each launch.
     AMBIENT_LIVE_START: 'plain',
+    // No account to ask: a test that signs in names a server of its own.
+    AMBIENT_LIVE_SERVER: '',
     ...env,
   }
   if (packaged) {
@@ -1649,6 +1652,304 @@ describe(
         Object.entries(reasons),
       )
       assert.equal(after.length, 8)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+/**
+ * The account's server, as much of it as the app asks: one owner who signs in
+ * at `/device` for a token, and saved sessions that count their saves and
+ * refuse one that started from an older count. `saveElsewhere` is another
+ * machine saving a session of the account.
+ */
+async function standInAccount({ email, password }) {
+  const tokens = new Set()
+  const sessions = new Map()
+  const asked = []
+  let made = 0
+  const summary = (kept) => ({ id: kept.id, name: kept.name, updated_at: kept.updatedAt, revision: kept.revision })
+  const keep = (id, sent, revision) => {
+    const kept = {
+      id,
+      name: sent.name,
+      score: sent.score,
+      made: sent.made ?? [],
+      takes: sent.takes ?? [],
+      revision,
+      updatedAt: new Date(Date.UTC(2026, 9, 2, 12, 0, revision)).toISOString(),
+    }
+    sessions.set(id, kept)
+    return kept
+  }
+  const server = createServer((request, response) => {
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      const answer = (status, value) => {
+        response.writeHead(status, value === undefined ? {} : { 'Content-Type': 'application/json; charset=utf-8' })
+        response.end(value === undefined ? undefined : JSON.stringify(value))
+      }
+      const { method, url } = request
+      asked.push(`${method} ${url}`)
+      if (url === '/up') return answer(200, {})
+      const sent = body && request.headers['content-type']?.startsWith('application/json') ? JSON.parse(body) : {}
+      if (method === 'POST' && url === '/device') {
+        if (sent.email_address !== email || sent.password !== password) {
+          return answer(401, { error: 'Try another email address or password.' })
+        }
+        const token = `stand-in-token-${tokens.size + 1}-of-the-test`
+        tokens.add(token)
+        return answer(201, { account: { email }, token })
+      }
+      const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1]
+      if (!tokens.has(token)) return answer(401, { error: 'Sign in to save sessions and open them again.' })
+      if (url === '/device') {
+        if (method === 'DELETE') return tokens.delete(token), answer(204)
+        return answer(200, { account: { email } })
+      }
+      if (url === '/takes') return answer(200, { takes: [] })
+      if (url === '/arrangements') {
+        if (method === 'POST') return answer(201, summary(keep((made += 1), sent, 0)))
+        return answer(200, { arrangements: [...sessions.values()].map(summary) })
+      }
+      const kept = sessions.get(Number(/^\/arrangements\/(\d+)$/.exec(url)?.[1]))
+      if (!kept) return answer(404, { error: 'That saved session is no longer there.' })
+      if (method === 'GET') return answer(200, { ...summary(kept), score: kept.score, made: kept.made, takes: kept.takes })
+      if (method === 'PATCH') {
+        if (typeof sent.revision === 'number' && sent.revision !== kept.revision) {
+          return answer(409, {
+            error: 'This session was saved from somewhere else since it was opened here.',
+            current: summary(kept),
+          })
+        }
+        return answer(200, summary(keep(kept.id, { ...kept, ...sent }, kept.revision + 1)))
+      }
+      return answer(404, { error: 'Not here.' })
+    })
+  })
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    host: `127.0.0.1:${server.address().port}`,
+    asked,
+    tokens,
+    sessions,
+    saveElsewhere: (id, score) => keep(id, { ...sessions.get(id), score }, sessions.get(id).revision + 1),
+    close() {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+describe(
+  'Ambient Town desktop and a session in the account',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const OWNER = { email: 'owner@example.com', password: 'the test’s own password' }
+    let home
+    let place
+    let account
+    let app
+    let page
+    let problems
+    let dialogs
+    let token
+
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    const paint = async (startSec) => {
+      const { sounds } = await call('list_sounds', { source: 'factory' })
+      await call('add_strokes', { strokes: [{ soundId: sounds[0].soundId, startSec }] })
+    }
+    const session = () => page.evaluate(() => globalThis.ambientLive.state().session)
+    /** Waits until the session is as `check` wants it, and answers it. */
+    const sessionIs = async (check, what) => {
+      for (let tries = 0; tries < 200; tries += 1) {
+        const now = await session()
+        if (check(now)) return now
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      assert.fail(`${what}: ${JSON.stringify(await session())}`)
+    }
+    /** The File cell's lines, as they read, with the cell left open. */
+    const lines = async () => {
+      if (!(await page.getByTestId('session-menu-lines').isVisible())) await page.getByTestId('session-menu').click()
+      return page.getByTestId('session-menu-lines').locator('button').allTextContents()
+    }
+    /** How many strokes a session file, and a score, hold. */
+    const clips = (score) => score.tracks.reduce((count, track) => count + (track.clips?.length ?? 0), 0)
+    const inFile = () => {
+      const bytes = readFileSync(place)
+      const name = 30 + bytes.readUInt16LE(26)
+      const from = name + bytes.readUInt16LE(28)
+      return clips(JSON.parse(bytes.subarray(from, from + bytes.readUInt32LE(18)).toString('utf8')).score)
+    }
+    const accountFile = async () =>
+      join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'account.json')
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      mkdirSync(join(home, 'Music'))
+      place = join(home, 'Music', 'Rain study.ambient')
+      account = await standInAccount(OWNER)
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: account.url,
+      }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('save-state').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('offers the account under File once its server has answered, and in no cell of the bar', async () => {
+      await sessionIs((now) => now.canSignIn === true, 'the account was never offered')
+      assert.equal(await page.getByTestId('sign-in').count(), 0)
+      assert.equal((await lines()).at(-1), `Sign in to ${account.host}…`)
+      // Signed out, all it asks is whether the server is there.
+      assert.deepEqual([...new Set(account.asked)], ['GET /up'])
+    })
+
+    it('says what the server said to a wrong password, and signs in with the right one', async () => {
+      await page.getByTestId('session-sign-in').click()
+      await page.getByTestId('sign-in-email').fill(OWNER.email)
+      await page.getByTestId('sign-in-password').fill('not it')
+      await page.getByTestId('sign-in-submit').click()
+      assert.equal(await page.getByTestId('sign-in-error').textContent(), 'Try another email address or password.')
+      assert.equal(existsSync(await accountFile()) && 'token' in JSON.parse(readFileSync(await accountFile(), 'utf8')), false)
+
+      await page.getByTestId('sign-in-password').fill(OWNER.password)
+      await page.getByTestId('sign-in-submit').click()
+      await sessionIs((now) => now.account === OWNER.email, 'never signed in')
+      assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'Save to account', `Sign out${OWNER.email}`])
+      await page.keyboard.press('Escape')
+    })
+
+    it('keeps the sign-in in a file of the shell’s that only the person can read, and nowhere in the page', async () => {
+      const file = await accountFile()
+      const kept = JSON.parse(readFileSync(file, 'utf8'))
+      ;({ token } = kept)
+      assert.deepEqual(kept, { version: 1, server: account.url, seen: true, email: OWNER.email, token })
+      assert.ok(account.tokens.has(token))
+      if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
+      const [inPage, password] = await page.evaluate(
+        ([secret, word]) => {
+          const all = JSON.stringify({ ...localStorage }) + document.documentElement.outerHTML
+          return [all.includes(secret), all.includes(word)]
+        },
+        [token, OWNER.password],
+      )
+      assert.deepEqual([inPage, password], [false, false])
+      assert.equal(readFileSync(file, 'utf8').includes(OWNER.password), false)
+    })
+
+    it('asks the server for sessions and takes on the page’s behalf, and for nothing else', async () => {
+      const answers = await page.evaluate(async () => {
+        const ask = async (request) => (await globalThis.ambientLiveDesktop.account.request(request)).status
+        return [
+          await ask({ method: 'GET', path: '/arrangements' }),
+          await ask({ method: 'GET', path: '/device' }),
+          await ask({ method: 'GET', path: '/session/new' }),
+          await ask({ method: 'GET', path: '//elsewhere.example/arrangements' }),
+        ]
+      })
+      assert.deepEqual(answers, [200, 403, 403, 403])
+    })
+
+    it('saves a session that is on a file to the account as well, and then both with one Save', async () => {
+      await paint(0)
+      await dialogs.pick(place)
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((now) => now.saved?.file === place && !now.unsavedChanges, 'never saved to its file')
+      assert.equal(account.sessions.size, 0)
+
+      await lines()
+      await page.getByTestId('session-account-save').click()
+      await sessionIs((now) => now.saved?.sessionId === 1, 'never saved to the account')
+      assert.equal(account.sessions.get(1).name, 'Rain study')
+      assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'In your accountin step', `Sign out${OWNER.email}`])
+      await page.keyboard.press('Escape')
+
+      await paint(8)
+      await page.getByLabel('edited').waitFor()
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((now) => !now.unsavedChanges && !now.saved.accountBehind, 'never saved')
+      assert.equal(inFile(), 2)
+      assert.deepEqual([clips(account.sessions.get(1).score), account.sessions.get(1).revision], [2, 1])
+    })
+
+    it('says so when the account has a newer save, and opens it into the field and the file', async () => {
+      // Another machine painted a third stroke and saved.
+      const theirs = structuredClone(account.sessions.get(1).score)
+      const track = theirs.tracks.find((each) => each.clips?.length > 0)
+      track.clips.push({ ...track.clips.at(-1), id: 'from-elsewhere', start: track.clips.at(-1).start + 4 })
+      account.saveElsewhere(1, theirs)
+
+      // The app comes back to the front.
+      await page.evaluate(() => void window.dispatchEvent(new Event('focus')))
+      await page.getByTestId('session-newer').waitFor()
+      assert.deepEqual(await session().then((now) => now.newerInAccount.changesHereWouldBeLost), false)
+      assert.equal(await page.getByTestId('session-newer-keep').count(), 0)
+      await page.getByTestId('session-newer-open').click()
+      await page.getByTestId('session-newer').waitFor({ state: 'detached' })
+      await sessionIs((now) => !now.newerInAccount && !now.unsavedChanges, 'never opened')
+      assert.equal((await call('list_strokes')).strokes.length, 3)
+      assert.equal(inFile(), 3)
+      assert.equal((await session()).saved.file, place)
+    })
+
+    it('asks which stays when both changed, and saves this one over the other when told to', async () => {
+      await paint(16)
+      await page.getByLabel('edited').waitFor()
+      account.saveElsewhere(1, structuredClone(account.sessions.get(1).score))
+      const theirs = account.sessions.get(1).revision
+
+      await page.keyboard.press(`${MOD}+s`)
+      await page.getByTestId('session-newer').waitFor()
+      // Its file has it; the account was not given it.
+      assert.equal(inFile(), 4)
+      assert.equal(account.sessions.get(1).revision, theirs)
+      assert.equal((await session()).saved.accountBehind, true)
+      await page.getByTestId('session-newer-keep').click()
+      await page.getByTestId('session-newer').waitFor({ state: 'detached' })
+      await sessionIs((now) => !now.newerInAccount && !now.saved.accountBehind, 'never settled')
+      assert.deepEqual([clips(account.sessions.get(1).score), account.sessions.get(1).revision], [4, theirs + 1])
+    })
+
+    it('is still signed in when the app is started again', async () => {
+      await app.close()
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: account.url,
+      }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('save-state').waitFor()
+      const now = await sessionIs((each) => each.account === OWNER.email, 'not signed in after a restart')
+      assert.deepEqual(now.saved, { sessionId: 1, file: place, name: 'Rain study', changedSinceSaved: false })
+    })
+
+    it('signs out under File: the token is gone from the file and no good on the server', async () => {
+      await lines()
+      await page.getByTestId('session-sign-out').click()
+      await sessionIs((now) => now.account === null && now.canSignIn === true, 'never signed out')
+      assert.equal('token' in JSON.parse(readFileSync(await accountFile(), 'utf8')), false)
+      assert.equal(account.tokens.has(token), false)
+      assert.equal((await lines()).at(-1), `Sign in to ${account.host}…`)
+      // The session is still on its file.
+      assert.equal((await session()).saved.file, place)
     })
 
     it('raised no errors in the page', () => {

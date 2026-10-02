@@ -20,7 +20,7 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     listed = response.parsed_body["arrangements"]
     assert_equal %w[ Newer Older ], listed.pluck("name")
     assert_equal [ newer.id, older.id ], listed.pluck("id")
-    assert_equal %w[ id name updated_at ], listed.first.keys.sort
+    assert_equal %w[ id name revision updated_at ], listed.first.keys.sort
   end
 
   test "show hands back the score and the made sounds as they were saved" do
@@ -45,7 +45,7 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :created
     saved = @user.arrangements.sole
-    assert_equal({ "id" => saved.id, "name" => "Dusk", "updated_at" => saved.updated_at.iso8601 }, response.parsed_body)
+    assert_equal({ "id" => saved.id, "name" => "Dusk", "updated_at" => saved.updated_at.iso8601, "revision" => 0 }, response.parsed_body)
     assert_equal score, saved.score
   end
 
@@ -80,6 +80,54 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Dawn", arrangement.reload.name
     assert_equal next_score, arrangement.score
     assert_operator arrangement.updated_at, :>, 1.minute.ago
+  end
+
+  test "update counts the saves, and a save that names the one it started from goes in over that one only" do
+    arrangement = save_arrangement("Dusk")
+    mine = SCORE.merge("meta" => { "key" => { "root" => 2 } })
+    theirs = SCORE.merge("meta" => { "key" => { "root" => 7 } })
+
+    patch arrangement_path(arrangement), params: { name: "Dusk", score: mine, made: [], revision: 0 }, as: :json
+    assert_response :success
+    assert_equal 1, response.parsed_body["revision"]
+
+    # Another device, still on the session as it first was.
+    patch arrangement_path(arrangement), params: { name: "Dusk", score: theirs, made: [], revision: 0 }, as: :json
+    assert_response :conflict
+    assert_equal "This session was saved from somewhere else since it was opened here.", response.parsed_body["error"]
+    assert_equal arrangement.reload.summary.as_json, response.parsed_body["current"]
+    assert_equal 1, response.parsed_body["current"]["revision"]
+    assert_equal mine, arrangement.score
+
+    # It looks at what is there, and saves over it knowingly.
+    patch arrangement_path(arrangement), params: { name: "Dusk", score: theirs, made: [], revision: 1 }, as: :json
+    assert_response :success
+    assert_equal 2, response.parsed_body["revision"]
+    assert_equal theirs, arrangement.reload.score
+  end
+
+  test "update that names no revision goes in whatever was saved since" do
+    arrangement = save_arrangement("Dusk")
+    arrangement.update!(score: SCORE.merge("meta" => { "seed" => 3 }))
+    next_score = SCORE.merge("meta" => { "seed" => 9 })
+
+    patch arrangement_path(arrangement), params: { name: "Dusk", score: next_score, made: [] }, as: :json
+    assert_response :success
+    assert_equal 2, response.parsed_body["revision"]
+
+    # Anything that is not a count is no revision.
+    patch arrangement_path(arrangement), params: { name: "Dusk", score: SCORE, made: [], revision: "0" }, as: :json
+    assert_response :success
+    assert_equal SCORE, arrangement.reload.score
+  end
+
+  test "update with nothing changed leaves the revision where it was" do
+    arrangement = save_arrangement("Dusk")
+
+    patch arrangement_path(arrangement), params: { name: "Dusk", score: SCORE, made: [], revision: 0 }, as: :json
+
+    assert_response :success
+    assert_equal 0, response.parsed_body["revision"]
   end
 
   test "destroy deletes a saved session" do

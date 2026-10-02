@@ -2,6 +2,10 @@
 # as the browser wrote it, the recipes of the sounds made in the app that it
 # uses, and which recorded takes it uses. The server keeps all three as they
 # are; of the takes it reads only the uid, which names a Take with the audio.
+#
+# It can be open in more than one place: two browsers, the desktop app. Each
+# save counts up `lock_version`, and a save that says which count it started
+# from is refused once another has gone in since (ArrangementsController#update).
 class Arrangement < ApplicationRecord
   NAME_LENGTH = 80
 
@@ -20,10 +24,11 @@ class Arrangement < ApplicationRecord
 
   scope :latest_first, -> { order(updated_at: :desc, id: :desc) }
   # The lists never need the documents, which can run to megabytes.
-  scope :summaries, -> { select(:id, :user_id, :name, :updated_at) }
+  scope :summaries, -> { select(:id, :user_id, :name, :updated_at, :lock_version) }
 
+  # `revision` is what a device hands back with its next save.
   def summary
-    { id: id, name: name, updated_at: updated_at.iso8601 }
+    { id: id, name: name, updated_at: updated_at.iso8601, revision: lock_version }
   end
 
   def document

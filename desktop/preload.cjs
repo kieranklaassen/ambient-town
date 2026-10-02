@@ -4,7 +4,8 @@
 // `ambientLiveBridge` is where the outside-agent bridge listens (`bridge/`).
 // It also lets the page finish its last save before the window closes,
 // ask the agent window's model through the shell, which holds the key, and
-// save a session to a file on disk and open one, in a place the person picks.
+// save a session to a file on disk and open one, in a place the person picks,
+// and sign in to the account and ask it for saved sessions.
 // CommonJS because a sandboxed preload script cannot be a module.
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -61,6 +62,25 @@ if (desktop) {
       open: (path) => ipcRenderer.invoke('ambient-live:session-open', path),
       recent: () => ipcRenderer.invoke('ambient-live:session-recent'),
     },
+    // The account, where there is a server to sign in to: the Rails app that
+    // keeps saved sessions. `status` says the server's name, whether it has
+    // ever answered and who is signed in; `look` asks the server first.
+    // `signIn` answers `{ account }` or `{ error, status }`; `signOut` as
+    // `status`. `request` is one request for saved sessions or the audio of
+    // their takes (`method`, `path`, and `json` or `form`) and answers
+    // `{ status, type, body }`. The shell adds the sign-in: the token never
+    // comes here, and nothing else on the server can be asked for.
+    ...(desktop.account
+      ? {
+          account: {
+            status: () => ipcRenderer.invoke('ambient-live:account', 'status'),
+            look: () => ipcRenderer.invoke('ambient-live:account', 'look'),
+            signIn: (email, password) => ipcRenderer.invoke('ambient-live:account-sign-in', email, password),
+            signOut: () => ipcRenderer.invoke('ambient-live:account', 'sign-out'),
+            request: (request) => ipcRenderer.invoke('ambient-live:account-request', request),
+          },
+        }
+      : {}),
     // What the File menu asks of the page (`{ action }`: new, open, save,
     // save-as) and a file to open (`{ action: 'open-file', path }`): one
     // picked under Open Recent, or one the app was opened with. Returns the

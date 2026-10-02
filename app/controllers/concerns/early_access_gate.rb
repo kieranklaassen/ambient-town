@@ -20,8 +20,10 @@ module EarlyAccessGate
       request_early_access unless early_access?
     end
 
+    # The desktop app has no page to give the password on. It signs in as the
+    # owner instead (DevicesController), which says more than the password does.
     def early_access?
-      !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access])
+      !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access]) || find_session_by_token.present?
     end
 
     # A page goes to the one that asks for the password. A fetch has no use for

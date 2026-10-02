@@ -48,7 +48,7 @@ import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
 import type { RecentFile } from '@/pages/live/session-files'
-import type { SessionFile } from '@/pages/live/use-saved-sessions'
+import type { NewerSave, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { DisplaySize } from '@/pages/live/display-size'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
@@ -154,12 +154,16 @@ export interface AgentPageState {
   saveState: SaveState
   /** Where the session is saved: the account and the sessions in it (empty in the static build and while signed out), and files on disk. */
   session: {
+    /** There is an account to sign in to here: the Rails app, or the desktop app once its server has answered. */
+    available: boolean
     /** The email signed in with, or null. */
     account: string | null
     /** Where the session on the field is saved, in the account, a file or both, and whether it has changed since; null for one never saved. */
     current: SessionLink | null
     /** Something on the field would be lost by opening another session or starting a new one. */
     unsaved: boolean
+    /** The account's copy of the session on the field was saved from somewhere else since it was opened or saved here; null while they are in step. */
+    newer: NewerSave | null
     /** The account's saved sessions as the page last read them, latest first. */
     saved: readonly SavedSummary[]
     /** A session can be saved to a file and opened from one; `keepsPaths` in the desktop app, where a session stays on its file. Null where it cannot. */
@@ -428,8 +432,16 @@ export interface AgentHost {
   /** Puts a saved session on the field in place of what is there. */
   openSession(id: number): Promise<SavedSummary>
   deleteSession(id: number): Promise<void>
-  /** Writes the session to its file, or to one the person picks (`as`, or no file yet); null when they cancel. */
-  saveSessionFile(as: boolean): Promise<SessionFile | null>
+  /**
+   * Writes the session to its file, or to one the person picks (`as`, or no
+   * file yet); null when they cancel. A session that is in the account too
+   * goes there with it, and `account` puts one there that is not yet.
+   */
+  saveSessionFile(as: boolean, account?: boolean): Promise<SessionFile | null>
+  /** Looks at the account's copy of the session on the field: gives it a save it lacks, or says a newer one is there (`session.newer`). */
+  syncSession(): Promise<'pulled' | 'pushed' | 'newer' | null>
+  /** Answers `session.newer`: `theirs` opens the account's copy in place of this one, `mine` saves this one over it. */
+  settleNewerSave(keep: 'theirs' | 'mine'): Promise<void>
   /** Opens a session from the file at `path` (one saved or opened here before) or from one the person picks; null when they cancel. */
   openSessionFile(path?: string): Promise<SessionFile | null>
 
