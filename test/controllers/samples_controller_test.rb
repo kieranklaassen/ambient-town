@@ -30,12 +30,24 @@ class SamplesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to root_path
   end
 
-  test "create requires authentication" do
+  test "create signed out keeps the page and says to sign in" do
     assert_no_difference -> { Sample.count } do
       post samples_path, params: { audio_file: wav_upload }
     end
 
-    assert_redirected_to new_session_path
+    assert_redirected_to root_path
+    follow_redirect!
+    assert_equal "Sign in to upload to your library.", inertia_props["props"]["errors"]["audio_file"]
+  end
+
+  test "create goes to the login page when the app is the owner's alone" do
+    with_owner_only do
+      assert_no_difference -> { Sample.count } do
+        post samples_path, params: { audio_file: wav_upload }
+      end
+
+      assert_redirected_to new_session_path
+    end
   end
 
   test "destroy removes the user's own sample" do
@@ -63,7 +75,13 @@ class SamplesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "destroy requires authentication" do
-    delete sample_path(1)
-    assert_redirected_to new_session_path
+    sample = @user.samples.new(name: "Kept")
+    sample.audio_file.attach(io: file_fixture("tone.wav").open, filename: "tone.wav", content_type: "audio/wav")
+    sample.save!
+
+    assert_no_difference -> { Sample.count } do
+      delete sample_path(sample)
+    end
+    assert_redirected_to root_path
   end
 end

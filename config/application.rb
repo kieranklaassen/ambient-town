@@ -23,5 +23,10 @@ module AmbientLive
     #
     # config.time_zone = "Central Time (US & Canada)"
     # config.eager_load_paths << Rails.root.join("extras")
+
+    # The instrument opens for anyone, and signing in adds what the server keeps:
+    # saved sessions, the uploaded library and the agent. Set AMBIENT_OWNER_ONLY=true
+    # to put the login page in front of all of it instead.
+    config.x.owner_only = ENV["AMBIENT_OWNER_ONLY"] == "true"
   end
 end

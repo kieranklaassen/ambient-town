@@ -15,6 +15,14 @@ class SamplesController < ApplicationController
   end
 
   private
+    # The page shows its upload form to someone signed out as well; this says
+    # why nothing was uploaded, where the form shows its errors.
+    def request_authentication
+      return super if owner_only?
+
+      redirect_to root_path, inertia: { errors: { audio_file: "Sign in to upload to your library." } }
+    end
+
     def sample_params
       params.permit(:name, :audio_file)
     end
