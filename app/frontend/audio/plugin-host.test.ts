@@ -288,9 +288,17 @@ describe('PluginHost', () => {
     expect(later.host.state.stopped).toBe(true)
     expect(later.fake.calls('scan')).toHaveLength(0)
 
-    // Scan carries on, and one that runs to its end takes the mark away.
+    // Scan carries on, and takes the mark away as it starts: quit in the
+    // middle of this one, the app carries it on at the launch after.
     const scan = later.host.scan()
     await vi.waitFor(() => expect(later.fake.calls('scan')).toHaveLength(1))
+    expect(later.host.state.stopped).toBe(false)
+    expect(storage.values.get(PLUGIN_SCAN_STOPPED_STORAGE_KEY)).toBe('0')
+    const quit = rig(new FakePluginHost({ scanUnfinished: true, holdScans: true }), storage)
+    await quit.host.open()
+    expect(quit.host.state.status).toBe('scanning')
+    expect(quit.fake.calls('scan')).toHaveLength(1)
+
     expect(later.fake.finishScan()).toBe(true)
     await scan
     expect(later.host.state.stopped).toBe(false)

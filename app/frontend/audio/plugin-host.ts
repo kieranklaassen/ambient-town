@@ -376,7 +376,11 @@ export class PluginHost {
     client: NativeHostClient,
     options: { rescan: boolean; retry?: readonly string[] },
   ): Promise<void> {
-    this.set({ status: 'scanning', error: null })
+    // Any scan takes the mark of a stop away as it starts, not when it is
+    // done: one the app is quit in the middle of carries on at the next
+    // launch like any other. Only a scan that is stopped puts the mark back.
+    storeScanStopped(this.storage, false)
+    this.set({ status: 'scanning', error: null, stopped: false })
     this.listReadAt = Date.now()
     try {
       const result = await client.scan({
@@ -384,9 +388,8 @@ export class PluginHost {
         ...(this.folders ? { paths: this.folders, defaultPaths: false } : {}),
       })
       this.adopt(result.plugins)
-      // A scan that ran to its end has seen everything: the mark of a stop goes.
       const stopped = result.stopped === true
-      storeScanStopped(this.storage, stopped)
+      if (stopped) storeScanStopped(this.storage, true)
       this.set({ status: 'ready', ...leftOut(result), scanning: null, stopped })
     } catch (error) {
       // The host went away mid-scan: the close handler has said so already.
