@@ -225,12 +225,20 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 's', code: 'KeyS', metaKey: true }))).toBe(
       'session.save',
     )
+    // New, Open and Save are where Live has them.
+    expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', metaKey: true }))).toBe(
+      'session.new',
+    )
+    expect(resolveShortcutAction(event({ key: 'o', code: 'KeyO', ctrlKey: true }))).toBe(
+      'session.open',
+    )
+    expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN' }))).toBeNull()
     // Bare S and Y stay with the synth keys, and a text field keeps its own undo.
     expect(resolveShortcutAction(event({ key: 's', code: 'KeyS' }))).toBeNull()
     expect(
       resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, typing: true })),
     ).toBeNull()
-    for (const action of ['history.undo', 'history.redo', 'session.save'] as const) {
+    for (const action of ['history.undo', 'history.redo', 'session.new', 'session.open', 'session.save'] as const) {
       expect(shouldPreventDefault(action)).toBe(true)
     }
   })
@@ -465,6 +473,8 @@ describe('SHORTCUT_HELP', () => {
       'mixer.solo',
       'history.undo',
       'history.redo',
+      'session.new',
+      'session.open',
       'session.save',
       'session.export',
     ]
@@ -484,6 +494,7 @@ describe('SHORTCUT_HELP', () => {
     expect(SHORTCUT_SECTIONS.map((section) => section.title)).toEqual([
       'Transport',
       'Editing',
+      'Session',
       'Tools',
       'View',
       'Mixer and MIDI',

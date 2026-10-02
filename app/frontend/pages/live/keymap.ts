@@ -49,6 +49,8 @@ export type ShortcutAction =
   | 'mixer.solo'
   | 'history.undo'
   | 'history.redo'
+  | 'session.new'
+  | 'session.open'
   | 'session.save'
   | 'session.export'
   | 'chord.nudgeDown'
@@ -202,6 +204,8 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'mixer.solo': 'S',
   'history.undo': 'Mod+Z',
   'history.redo': 'Mod+Shift+Z',
+  'session.new': 'Mod+N',
+  'session.open': 'Mod+O',
   'session.save': 'Mod+S',
   'session.export': 'Mod+Shift+R',
   'chord.nudgeDown': '[',
@@ -255,8 +259,21 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Alt+drag', description: 'Move or trim a stroke off the half-second grid' },
       { keys: 'Mod+Z', description: 'Undo the last edit to the arrangement' },
       { keys: 'Mod+Shift+Z', description: 'Redo (Ctrl+Y too)' },
-      { keys: 'Mod+S', description: 'Save the arrangement now (it also saves by itself)' },
       { keys: 'Mod+Shift+R', description: 'Export the loop as a WAV file' },
+    ],
+  },
+  {
+    title: 'Session',
+    entries: [
+      {
+        keys: 'Mod+N',
+        description: 'Start a new session, after asking (a browser tab keeps this key: use New in the top bar)',
+      },
+      { keys: 'Mod+O', description: 'Open a session saved to your account' },
+      {
+        keys: 'Mod+S',
+        description: 'Save: to your account when signed in; this browser keeps the session by itself either way',
+      },
     ],
   },
   {
@@ -507,8 +524,13 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
         return 'loop.toggle'
       case 'm':
         return 'view.midiMap'
+      case 'n':
+        // New Live Set. A browser tab opens a window of its own on this key and never hands it over.
+        return 'session.new'
+      case 'o':
+        return 'session.open'
       case 's':
-        // The arrangement saves by itself; Mod+S writes it now and keeps the browser's own save dialog away.
+        // The arrangement saves by itself; Mod+S saves it to the account, or writes it now, and keeps the browser's own save dialog away.
         return 'session.save'
       case 'z':
         return 'history.undo'
@@ -596,6 +618,8 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'nudge.right':
     case 'history.undo':
     case 'history.redo':
+    case 'session.new':
+    case 'session.open':
     case 'session.save':
     case 'session.export':
     case 'chord.nudgeDown':

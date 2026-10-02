@@ -20,7 +20,9 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | Mod+D | Duplicate | Duplicate the selected stroke |
 | Delete | Delete | Remove the selected stroke |
 | Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same |
-| Mod+S | Save the Set | Save the arrangement now |
+| Mod+N | New Live Set | A new session, after asking. A browser tab keeps this key for a new window: use New in the top bar there |
+| Mod+O | Open Live Set | The list of sessions saved to your account |
+| Mod+S | Save the Set | Save the session to your account when signed in; the browser keeps it by itself either way |
 | Mod+Shift+R | Export audio | Export the loop as a WAV file |
 | B | Draw Mode on and off | The paint tool, or back to select |
 | A | Automation Mode on and off | The automate tool, or back to select |
