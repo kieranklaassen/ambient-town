@@ -105,6 +105,7 @@ import {
   DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
   SNAP_SEC,
+  clampRow,
   clampRows,
   createSampleRegion,
   snapSec,
@@ -1785,10 +1786,14 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               }
               brushRows={brushRows}
               onBrushRowsChange={(rows) => {
-                setBrushRows(clampRows(rows))
+                const brush = clampRows(rows)
+                setBrushRows(brush)
                 // In select mode the size buttons resize the selected stroke; while
-                // painting they only set the next stroke's size.
-                if (selected && tool === 'select') changeClip({ ...selected, rows: clampRows(rows) })
+                // painting they only set the next stroke's size. A stroke grown at
+                // the back wall comes up to stay whole inside the room.
+                if (selected && tool === 'select') {
+                  changeClip({ ...selected, row: clampRow(selected.row, brush), rows: brush })
+                }
               }}
               selected={selected}
               onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}

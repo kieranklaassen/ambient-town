@@ -83,11 +83,8 @@ describe('strokePlace', () => {
       expect(Math.abs(pan(row))).toBeLessThanOrEqual(DEPTH_PAN)
       expect(Object.is(pan(row), -0)).toBe(false)
     }
-    // The widest it gets, on the last turn of the weave before the back.
-    expect(Math.abs(pan(DEPTH_ROWS - quarter))).toBeCloseTo(
-      DEPTH_PAN * Math.sqrt(1 - quarter / DEPTH_ROWS),
-      3,
-    )
+    // The widest it gets: the weave is at its edge just as the back is reached.
+    expect(Math.abs(pan(DEPTH_ROWS))).toBeCloseTo(DEPTH_PAN, 3)
   })
 
   it('scales the whole effect by the amount, down to a flat field', () => {
@@ -104,8 +101,8 @@ describe('strokePlace', () => {
   })
 
   it('sends nothing into the room from just behind the front', () => {
-    // One row down the room would be 47 dB under the stroke: there, and counted.
-    expect(strokePlace({ row: 1, rows: 2 }).spaceDb).toBeCloseTo(-46.9, 1)
+    // One row down the room would be 46 dB under the stroke: there, and counted.
+    expect(strokePlace({ row: 1, rows: 2 }).spaceDb).toBeCloseTo(-45.7, 1)
     // A tenth of a row down it is under the engine's floor, so it is left off.
     expect(placeAt(1.1).spaceDb).toBeNull()
     expect(placeAt(1.1).lowpassHz).not.toBeNull()

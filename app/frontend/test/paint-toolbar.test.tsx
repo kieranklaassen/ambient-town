@@ -578,13 +578,13 @@ describe('PaintToolbar age', () => {
 describe('DepthRuler', () => {
   const fieldPx = 30 * ROW_PX
 
-  it('marks the level every six rows from where a top stroke has its middle, down to the back', () => {
+  it('marks the level in even steps from where a top stroke has its middle, down to the back', () => {
     expect(depthMarks(fieldPx, 1)).toEqual([
       { y: 1 * ROW_PX, label: '0' },
-      { y: 7 * ROW_PX, label: '-3' },
-      { y: 13 * ROW_PX, label: '-6' },
-      { y: 19 * ROW_PX, label: '-9' },
-      { y: 25 * ROW_PX, label: '-12' },
+      { y: 6.5 * ROW_PX, label: '-3' },
+      { y: 12 * ROW_PX, label: '-6' },
+      { y: 17.5 * ROW_PX, label: '-9' },
+      { y: 23 * ROW_PX, label: '-12' },
     ])
     // Half the depth is half the fall; a short field has the marks that fit it.
     expect(depthMarks(fieldPx, 0.5).map((mark) => mark.label)).toEqual(['0', '-1.5', '-3', '-4.5', '-6'])
