@@ -57,14 +57,16 @@ function soundStamp(sound: FactorySound): string {
 }
 
 /**
- * What of a recipe its render reads (made-render.ts). A sound that was
- * renamed, described anew or filed under another kind is the same audio, so
- * is the same recipe kept as another sound, and a field added to a recipe
- * that the render does not read changes no key.
+ * What of a recipe its render reads (made-render.ts): the devices of its
+ * patch, the notes, the lengths and the level. A sound that was renamed (the
+ * name is on its patch too), described anew or filed under another kind is
+ * the same audio, so is the same recipe kept as another sound, and a field
+ * added to a recipe or a patch that the render does not read changes no key.
  */
 function recipeStamp(recipe: MadeSound): string {
   const { patch, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb } = recipe
-  return stampOf({ patch, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
+  const devices = { instrument: patch.instrument, effects: patch.effects }
+  return stampOf({ devices, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
 }
 
 /**

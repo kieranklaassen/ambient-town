@@ -11,6 +11,7 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
+import { renderJobKey } from '@/audio/render-jobs'
 import { describeAudio, withLook } from '@/audio/sound-look'
 import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
 
@@ -255,6 +256,21 @@ describe('a made sound rendered off the page\u2019s own thread', () => {
       sourceSoundId: RAIN.id,
     })
     expect(renderMade.mock.calls[1][1]?.channels[0]).toHaveLength(48_000)
+  })
+
+  it('asks for the same render when a sound is only renamed, so what was kept is read back', async () => {
+    const { host } = await audioHost()
+    const asked: (string | null)[] = []
+    host.renderMade = (recipe) => {
+      asked.push(renderJobKey({ kind: 'made', recipe }))
+      return Promise.resolve(tone(1, 220))
+    }
+    const made = await ok(host, 'create_sound', TWO_SINES)
+    await ok(host, 'update_sound', { soundId: made.soundId, name: 'Two sines, renamed' })
+    await ok(host, 'update_sound', { soundId: made.soundId, durationSec: 3 })
+    expect(asked).toHaveLength(3)
+    expect(asked[1]).toBe(asked[0])
+    expect(asked[2]).not.toBe(asked[0])
   })
 
   it('is rendered here where the page has nowhere else: before audio, or with no workers', async () => {

@@ -103,7 +103,7 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
       name: 'Made',
       kind: 'pad',
       description: '',
-      patch: PRESETS[0].patch,
+      patch: PRESETS[0],
       notes: [],
       source,
       durationSec: 2,

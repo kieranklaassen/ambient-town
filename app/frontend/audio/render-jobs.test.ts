@@ -41,7 +41,7 @@ const recipe = (over: Partial<MadeSound> = {}): MadeSound => ({
   name: 'Made pad',
   kind: 'pad',
   description: '',
-  patch: PRESETS[0].patch,
+  patch: PRESETS[0],
   notes: [],
   source: null,
   durationSec: 4,
@@ -108,6 +108,12 @@ describe('renderJobKey', () => {
       renderJobKey({ kind: 'made', recipe: recipe({ name: 'Renamed', kind: 'drone', description: 'Said anew.' }) }),
     )
     expect(plain).toBe(renderJobKey({ kind: 'made', recipe: recipe({ sampleId: 2_000_000_002 }) }))
+    // update_sound writes the new name on the patch as well: the devices of a patch are what is rendered, not what it is called.
+    const patch = recipe().patch
+    const relabelled = { ...patch, id: 'sound', name: 'Renamed', category: 'made', description: 'Said anew.' }
+    expect(plain).toBe(renderJobKey({ kind: 'made', recipe: recipe({ name: 'Renamed', patch: relabelled }) }))
+    const echoed = { ...patch, effects: [...patch.effects, { deviceId: 'tape-echo' }] }
+    expect(plain).not.toBe(renderJobKey({ kind: 'made', recipe: recipe({ patch: echoed }) }))
   })
 
   it('gives no name to a job on audio that has none: it is rendered each time', () => {
