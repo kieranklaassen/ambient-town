@@ -161,6 +161,40 @@ describe('the Audio rows', () => {
     expect(settings.onRestart).toHaveBeenCalledTimes(1)
   })
 
+  it('say what the output gave when it is not the size asked for', () => {
+    // Chromium on Linux gives 10 ms for anything above the smallest.
+    draw(
+      audio({
+        buffer: 256,
+        runningBuffer: 256,
+        latency: { sampleRate: 44100, baseLatencySec: 0.01, outputLatencySec: 0.03 },
+      }),
+    )
+    expect(screen.getByTestId('audio-status').textContent).toBe('44.1 kHz · 441 frames · 40.0 ms out')
+    expect(screen.getByTestId('audio-note-buffer-given').textContent).toBe('Asked for 256 frames; this output gave 441.')
+    expect(info(screen.getByTestId('audio-note-buffer-given'))).toContain('takes only its own buffer sizes')
+    // Nothing waits: the size chosen is the one asked for.
+    expect(screen.queryByTestId('audio-restart')).toBeNull()
+    cleanup()
+
+    // A device whose smallest buffer is not one render quantum.
+    draw(audio({ latency: { sampleRate: 48000, baseLatencySec: 0.01, outputLatencySec: 0.02 } }))
+    expect(screen.getByTestId('audio-note-buffer-given').textContent).toBe(
+      'The smallest buffer this output gives is 480 frames.',
+    )
+    cleanup()
+
+    // The size asked for: nothing to add.
+    draw(
+      audio({
+        buffer: 256,
+        runningBuffer: 256,
+        latency: { sampleRate: 48000, baseLatencySec: 256 / 48000, outputLatencySec: 0.023 },
+      }),
+    )
+    expect(screen.queryByTestId('audio-note-buffer-given')).toBeNull()
+  })
+
   it('have nothing to start again for while what runs is what was chosen', () => {
     draw(audio())
     expect(screen.queryByTestId('audio-restart')).toBeNull()
