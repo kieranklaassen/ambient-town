@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { decodeWav, parseScore, type Score } from '@kieranklaassen/live-mix'
+import { decodeWav, encodeWav, parseScore, type PlanarAudio, type Score } from '@kieranklaassen/live-mix'
 
 import { memoryStorage } from '@/agent/testing'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
@@ -29,12 +29,13 @@ import {
   type SessionServer,
   type TakeShelf,
 } from '@/pages/live/saved-sessions'
+import { decodeSoundFile, soundFileUid, type SoundFileHost } from '@/pages/live/session-audio-files'
 import SessionControls, { SignInCell, type SessionPanel } from '@/pages/live/session-controls'
 import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
-import { zipFiles } from '@/pages/live/zip'
+import { unzip, zipFiles } from '@/pages/live/zip'
 
 import { undescribedControls } from './info-coverage'
 import { memoryTakeShelf, tone } from './take-shelf'
@@ -227,6 +228,46 @@ function shown(testId: string): HTMLElement {
   return (LINES as readonly string[]).includes(testId) ? line(testId as (typeof LINES)[number]) : screen.getByTestId(testId)
 }
 
+/**
+ * The audio files a browser can reach, by address: a Local sound's object URL
+ * while its folder is open, a Library sound's address at the server. `listed`
+ * is what the browser pane lists now, by sample id. A file is decoded as the
+ * app does it where it can with no audio context (a plain WAV), and otherwise
+ * to one sample for each of its bytes; `undecodable` bytes are refused.
+ */
+function fakeSoundFiles({
+  at = {},
+  listed = {},
+  undecodable = [],
+}: {
+  at?: Record<string, { bytes: Uint8Array; type: string }>
+  listed?: Record<number, { name: string; url: string }>
+  undecodable?: readonly Uint8Array[]
+} = {}) {
+  const fetched: string[] = []
+  const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, at) => byte === b[at])
+  const host: SoundFileHost = {
+    listed: (sampleId) => listed[sampleId] ?? null,
+    async fetch(url) {
+      fetched.push(url)
+      const file = at[url]
+      if (!file) throw new Error('Sound fetch failed (404)')
+      return { bytes: file.bytes.slice().buffer, type: file.type }
+    },
+    async decode(bytes): Promise<PlanarAudio> {
+      if (undecodable.some((refused) => same(refused, new Uint8Array(bytes)))) {
+        throw new Error('Unable to decode audio data')
+      }
+      try {
+        return await decodeSoundFile(bytes)
+      } catch {
+        return tone(...Array.from(new Uint8Array(bytes), (byte) => byte / 256))
+      }
+    },
+  }
+  return { host, fetched }
+}
+
 interface Setup {
   server?: SessionServer | null
   /** Where session files go; none unless the test has a disk. */
@@ -236,6 +277,8 @@ interface Setup {
   made?: MadeLibrary
   /** This browser's recorded takes. */
   takes?: TakeShelf
+  /** The audio files this browser can reach, and how it decodes one; none unless the test has some. */
+  soundFiles?: SoundFileHost
   storage?: ReturnType<typeof memoryStorage>
   saveState?: SaveState
   /** What the page's swap refuses with, when it does. */
@@ -250,6 +293,7 @@ function setup({
   arrangement = new Arrangement(),
   made = new MadeLibrary(),
   takes = memoryTakeShelf().shelf,
+  soundFiles = fakeSoundFiles().host,
   storage = memoryStorage(),
   saveState = 'saved',
   refusal = { message: null },
@@ -285,6 +329,7 @@ function setup({
       swap,
       beforeSave,
       onAccountChange,
+      soundFiles,
     })
     held.sessions = sessions
     const failed = (failure: Error) => setError(failure.message)
@@ -1502,6 +1547,175 @@ describe('a session in a file, in the desktop app', () => {
     await act(async () => void (await page.sessions.openFile()))
     expect(page.made.snapshot.sounds.map((sound) => sound.name)).toEqual(['Glass pad'])
     expect(page.arrangement.strokes.map((entry) => entry.sampleId)).toEqual([MADE])
+  })
+
+  describe('with sounds that are audio files', () => {
+    const LOCAL = -1
+    const LIBRARY = 7
+    // An MP3 as far as these tests go: bytes that are not a WAV, which the test's decoder reads a sample a byte.
+    const MP3 = Uint8Array.from([0x49, 0x44, 0x33, 64, 128, 32])
+    const WAV = new Uint8Array(encodeWav(tone(0.25, -0.5, 0.125), { bitDepth: 32 }))
+    const mp3Audio = Float32Array.from([0x49, 0x44, 0x33, 64, 128, 32].map((byte) => byte / 256))
+    const kick = (): SampleRegion => ({
+      ...createSampleRegion({ sampleId: LOCAL, name: 'drums/kick.mp3', url: 'blob:kick', startSec: 1, sourceDurationSec: 2 }),
+      id: 'kick',
+    })
+    /** A browser with the folder open and the account's library at hand: a Local MP3 and a Library WAV. */
+    const withBoth = () =>
+      fakeSoundFiles({
+        at: { 'blob:kick': { bytes: MP3, type: 'audio/mpeg' }, '/rain.wav': { bytes: WAV, type: 'audio/x-wav' } },
+        listed: { [LOCAL]: { name: 'drums/kick.mp3', url: 'blob:kick' } },
+      })
+
+    /** One app paints with a Local and a Library sound and saves the session to a file. */
+    async function savedWithBoth() {
+      const disk = fakeDisk()
+      const theirs = withBoth()
+      const writer = setup({ files: disk.files, soundFiles: theirs.host })
+      act(() => writer.arrangement.commit([kick(), stroke('rain'), stroke('rain-2')], 'Paint'))
+      disk.pick(PLACE)
+      await act(async () => void (await writer.sessions.saveFile()))
+      writer.unmount()
+      cleanup()
+      return { disk, theirs, uids: { kick: await soundFileUid(MP3), rain: await soundFileUid(WAV) } }
+    }
+
+    it('carries each file as it is, and brings it into an app that has neither the folder nor the account', async () => {
+      const { disk, theirs, uids } = await savedWithBoth()
+      // The Local sound from where the browser lists it, the Library sound from where the score says it is.
+      expect(theirs.fetched).toEqual(['blob:kick', '/rain.wav'])
+      const entries = await unzip(disk.kept.get(PLACE)!)
+      expect([...entries.keys()]).toEqual([
+        'session.json',
+        `audio/files/${uids.kick}.mp3`,
+        `audio/files/${uids.rain}.wav`,
+      ])
+      // The bytes that were fetched: the MP3 is still an MP3.
+      expect(entries.get(`audio/files/${uids.kick}.mp3`)).toEqual(MP3)
+      expect(entries.get(`audio/files/${uids.rain}.wav`)).toEqual(WAV)
+      const saved = await readSessionFile(disk.kept.get(PLACE)!)
+      expect(saved.files).toEqual([
+        { sampleId: LOCAL, uid: uids.kick, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uids.kick}.mp3` },
+        { sampleId: LIBRARY, uid: uids.rain, name: 'Rain', type: 'audio/x-wav', file: `audio/files/${uids.rain}.wav` },
+      ])
+
+      // Another machine: nothing to fetch a sound from, and a Take 1 of its own.
+      const mine = memoryTakeShelf([{ number: 1, audio: tone(0.9) }], 'mine')
+      const elsewhere = fakeSoundFiles()
+      const page = setup({ files: disk.files, takes: mine.shelf, soundFiles: elsewhere.host })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      expect(elsewhere.fetched).toEqual([])
+      const [kickTake, rainTake] = [takeSampleId(2), takeSampleId(3)]
+      // They are kept here as takes, so they are still here after a reload.
+      expect(mine.summaries.get(kickTake)).toMatchObject({ name: 'drums/kick.mp3', uid: uids.kick, channelCount: 1 })
+      expect(mine.summaries.get(rainTake)).toMatchObject({ name: 'Rain', uid: uids.rain, sampleRate: 48_000 })
+      expect(mine.audio.get(kickTake)?.channels[0]).toEqual(mp3Audio)
+      expect(mine.audio.get(rainTake)?.channels[0]).toEqual(Float32Array.from([0.25, -0.5, 0.125]))
+      expect(mine.audio.get(takeSampleId(1))?.channels[0]).toEqual(Float32Array.from([0.9]))
+      // The strokes play the takes, and nothing says the Local sound is a file of a folder any more.
+      expect(page.arrangement.strokes.map((entry) => [entry.id, entry.sampleId, entry.url])).toEqual([
+        ['kick', kickTake, takeUrl(kickTake)],
+        ['rain', rainTake, takeUrl(rainTake)],
+        ['rain-2', rainTake, takeUrl(rainTake)],
+      ])
+      expect(page.arrangement.snapshot.sounds.map((sound) => [sound.name, sound.local, sound.url])).toEqual([
+        ['drums/kick.mp3', false, takeUrl(kickTake)],
+        ['Rain', false, takeUrl(rainTake)],
+      ])
+      expect(page.sessions.current).toEqual({ id: null, file: PLACE, name: 'Rain study', edited: false })
+      expect(page.sessions.unsaved).toBe(false)
+    })
+
+    it('keeps one take of each when the same file is opened twice', async () => {
+      const { disk } = await savedWithBoth()
+      const mine = memoryTakeShelf([], 'mine')
+      const page = setup({ files: disk.files, takes: mine.shelf })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      const first = page.arrangement.strokes.map((entry) => entry.sampleId)
+      expect(first).toEqual([takeSampleId(1), takeSampleId(2), takeSampleId(2)])
+
+      await act(async () => void (await page.sessions.openFile(PLACE)))
+      expect([...mine.summaries.keys()]).toEqual([takeSampleId(1), takeSampleId(2)])
+      expect(page.arrangement.strokes.map((entry) => entry.sampleId)).toEqual(first)
+      expect(page.swap).toHaveBeenCalledTimes(2)
+    })
+
+    it('saves all the same when a file cannot be fetched, without that one', async () => {
+      const disk = fakeDisk()
+      // After a reload the folder is not open: the Local sound is listed nowhere. The Library sound's address answers 404.
+      const theirs = fakeSoundFiles({ at: { '/wind.wav': { bytes: WAV, type: 'audio/wav' } } })
+      const writer = setup({ files: disk.files, soundFiles: theirs.host })
+      act(() => writer.arrangement.commit([kick(), stroke('rain'), stroke('wind', 9, '/wind.wav')], 'Paint'))
+      disk.pick(PLACE)
+      fireEvent.click(line('session-save'))
+      await waitFor(() => expect(writer.sessions.current?.file).toBe(PLACE))
+      expect(screen.queryByTestId('session-error')).toBeNull()
+      expect(writer.sessions.busy).toBeNull()
+      expect(theirs.fetched).toEqual(['/rain.wav', '/wind.wav'])
+      const saved = await readSessionFile(disk.kept.get(PLACE)!)
+      expect(saved.files).toMatchObject([{ sampleId: 9, uid: await soundFileUid(WAV) }])
+      expect(new Arrangement(parseScore(saved.score as object)).strokes).toHaveLength(3)
+      writer.unmount()
+      cleanup()
+
+      // Opened elsewhere, the two that were left out are as they were saved: named, with nothing to play them.
+      const mine = memoryTakeShelf([], 'mine')
+      const page = setup({ files: disk.files, takes: mine.shelf })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      const windTake = takeSampleId(1)
+      expect(page.arrangement.strokes.map((entry) => [entry.id, entry.sampleId, entry.url])).toEqual([
+        ['kick', LOCAL, ''],
+        ['rain', LIBRARY, '/rain.wav'],
+        ['wind', windTake, takeUrl(windTake)],
+      ])
+      expect(mine.summaries.size).toBe(1)
+    })
+
+    it('opens all the same when a file it carries cannot be decoded, with those strokes as they were', async () => {
+      const { disk, uids } = await savedWithBoth()
+      const mine = memoryTakeShelf([], 'mine')
+      const page = setup({ files: disk.files, takes: mine.shelf, soundFiles: fakeSoundFiles({ undecodable: [MP3] }).host })
+      disk.pick(PLACE)
+      fireEvent.click(line('session-open'))
+      await waitFor(() => expect(page.arrangement.strokes).toHaveLength(3))
+      expect(screen.queryByTestId('session-error')).toBeNull()
+      expect(page.swap).toHaveBeenCalledTimes(1)
+      expect(page.sessions.current?.file).toBe(PLACE)
+      expect(page.sessions.busy).toBeNull()
+      const rainTake = takeSampleId(1)
+      expect(page.arrangement.strokes.map((entry) => [entry.id, entry.sampleId, entry.url])).toEqual([
+        ['kick', LOCAL, ''],
+        ['rain', rainTake, takeUrl(rainTake)],
+        ['rain-2', rainTake, takeUrl(rainTake)],
+      ])
+      expect(page.arrangement.snapshot.sounds[0]).toMatchObject({ sampleId: LOCAL, local: true })
+      expect([...mine.summaries.values()].map((take) => take.uid)).toEqual([uids.rain])
+    })
+
+    it('carries them as the takes they have become when the session is saved to a file again from there', async () => {
+      const { disk, uids } = await savedWithBoth()
+      const mine = memoryTakeShelf([], 'mine')
+      const page = setup({ files: disk.files, takes: mine.shelf })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      disk.pick(OTHER)
+      await act(async () => void (await page.sessions.saveFile({ as: true })))
+
+      const entries = await unzip(disk.kept.get(OTHER)!)
+      // As WAV, 32-bit float, which is larger than the MP3 was: the file as it was is not kept with a take.
+      expect([...entries.keys()]).toEqual(['session.json', `audio/${uids.kick}.wav`, `audio/${uids.rain}.wav`])
+      const again = await readSessionFile(disk.kept.get(OTHER)!)
+      expect(again.files).toEqual([])
+      expect(again.takes).toMatchObject([
+        { sampleId: takeSampleId(1), uid: uids.kick, name: 'drums/kick.mp3' },
+        { sampleId: takeSampleId(2), uid: uids.rain, name: 'Rain' },
+      ])
+      expect(decodeWav(again.audio(uids.kick)!).channels[0]).toEqual(mp3Audio)
+      expect(decodeWav(again.audio(uids.rain)!).channels[0]).toEqual(Float32Array.from([0.25, -0.5, 0.125]))
+    })
   })
 })
 

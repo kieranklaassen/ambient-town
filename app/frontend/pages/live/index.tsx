@@ -219,6 +219,7 @@ import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
+import { decodeSoundFile } from './session-audio-files'
 import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useMapping } from './use-mapping'
@@ -389,6 +390,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     beforeSave: async () => void (await engineRef.current?.capturePluginState()),
     // The library and the agent are the account's: the server hands the page its props again.
     onAccountChange: () => router.reload(),
+    // A session file carries the audio files of its Local and Library sounds: each is read from where the
+    // browser lists it now, and one a file brings is decoded where every sample is, on the engine.
+    soundFiles: {
+      listed: (sampleId) => library.get(sampleId) ?? null,
+      decode: (bytes) => decodeSoundFile(bytes, engineRef.current?.context),
+    },
   })
   const [sessionPanel, setSessionPanel] = useState<SessionPanel | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
