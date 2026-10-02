@@ -74,6 +74,8 @@ interface PickerPanelProps {
   align?: 'start' | 'end'
   /** The search field: focused on open, and where typing anywhere in the panel lands. */
   searchRef: RefObject<HTMLInputElement | null>
+  /** A character typed with the focus elsewhere in the panel: it goes on the end of the query. */
+  onType: (char: string) => void
   /** Up and down. */
   onMove: (delta: 1 | -1) => void
   /** Return; with shift held the panel is meant to stay open. */
@@ -100,6 +102,7 @@ export function PickerPanel({
   height,
   align = 'start',
   searchRef,
+  onType,
   onMove,
   onEnter,
   onSide,
@@ -198,10 +201,14 @@ export function PickerPanel({
         onEnter(event.shiftKey)
         return
     }
-    // A letter typed with the focus on a chip still lands in the search field.
+    // A letter typed with the focus on a chip still lands in the search field:
+    // the chip took the press, so the letter is held back here and handed to
+    // the query along with the focus.
     const typed = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey
     if (typed && target !== searchRef.current && !(onButton && event.key === ' ')) {
+      event.preventDefault()
       searchRef.current?.focus()
+      onType(event.key)
     }
   }
 

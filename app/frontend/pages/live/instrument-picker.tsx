@@ -606,6 +606,7 @@ function LoadedBlock({
         width={PANEL.width}
         height={PANEL.height}
         searchRef={searchRef}
+        onType={(char) => search(query + char)}
         onMove={(delta) => {
           if (onPresets) {
             const next = right[cursorStep(rightAt, delta, right.length)]

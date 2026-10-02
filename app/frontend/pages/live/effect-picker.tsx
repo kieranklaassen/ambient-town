@@ -431,6 +431,12 @@ function AddEffect({
     setOpen(true)
   }
 
+  function search(value: string) {
+    setQuery(value)
+    // A new search starts at its best answer.
+    setCursorId(null)
+  }
+
   function pick(row: EffectRow, keepOpen: boolean) {
     prefs.noteRecent(deviceKey(row.id))
     void add(row.id)
@@ -484,6 +490,7 @@ function AddEffect({
         height={PANEL.height}
         align="end"
         searchRef={searchRef}
+        onType={(char) => search(query + char)}
         onMove={(delta) => {
           const next = flat[cursorStep(cursorAt, delta, flat.length)]
           if (next) setCursorId(next.row.id)
@@ -494,11 +501,7 @@ function AddEffect({
         <PickerSearch
           inputRef={searchRef}
           value={query}
-          onChange={(value) => {
-            setQuery(value)
-            // A new search starts at its best answer.
-            setCursorId(null)
-          }}
+          onChange={search}
           placeholder="Search effects"
           label="Search effects"
           hint="Type a name, a kind, a maker, a control or a preset. Up and down move, return adds."

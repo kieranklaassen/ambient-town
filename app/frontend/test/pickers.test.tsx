@@ -402,6 +402,8 @@ describe('The Add effect picker', () => {
       expect(document.activeElement).toBe(chip)
       fireEvent.keyDown(chip, { key: 'e' })
       expect(document.activeElement).toBe(search())
+      // The letter the chip took starts the query: none of it is lost.
+      expect(search().value).toBe('e')
       // Space on a chip presses the chip; return there is the chip's too.
       chip.focus()
       fireEvent.keyDown(chip, { key: ' ' })
