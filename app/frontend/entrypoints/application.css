@@ -5,8 +5,8 @@
 @import '@fontsource-variable/jetbrains-mono';
 
 /* The same two files under the names the kit's themes ask for. Its parts
-   (device panels, chains, faders) set `--lm-font: Jost` and
-   `--lm-font-mono: 'JetBrains Mono'`, while the imports above register
+   (device panels, chains, faders) ask for "Jost" and "JetBrains Mono" in
+   their font tokens, while the imports above register
    "Jost Variable" and "JetBrains Mono Variable": without these the kit's
    text fell back to whatever the machine has. */
 @font-face {
