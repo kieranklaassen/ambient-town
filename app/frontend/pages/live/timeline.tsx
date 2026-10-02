@@ -306,12 +306,24 @@ export default function Timeline({
     viewZoomRef.current = zoom
     if (!view || !lane || previousZoom === zoom) return
     const viewPx = view.clientWidth
+    const pointed = anchorRef.current
     const anchor =
-      anchorRef.current ??
+      pointed ??
       zoomAnchor(playheadRef.current, (viewPx * previousZoom) / LOOP_LENGTH_SEC, ownScrollRef.current, viewPx)
     anchorRef.current = null
-    setSize({ width: lane.clientWidth, height: lane.clientHeight })
-    scrollViewTo(scrollForAnchor(anchor, lane.clientWidth / LOOP_LENGTH_SEC, viewPx, lane.clientWidth))
+    const contentPx = lane.clientWidth
+    const scale = contentPx / LOOP_LENGTH_SEC
+    setSize({ width: contentPx, height: lane.clientHeight })
+    scrollViewTo(scrollForAnchor(anchor, scale, viewPx, contentPx))
+    // Zooming in on a place pointed at is looking there by hand: where
+    // following would leave it for the playhead, following waits, as after a scroll.
+    const leaves = followScroll({
+      playheadPx: playheadRef.current * scale,
+      scrollLeft: view.scrollLeft,
+      viewPx,
+      contentPx,
+    })
+    if (pointed && leaves !== null) onFollowHoldRef.current('scroll')
   }, [zoom])
 
   // Ctrl/Cmd and the wheel (a pinch on a trackpad) zoom around the pointer.
@@ -331,9 +343,6 @@ export default function Timeline({
         const viewPx = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left))
         const pxPerSec = (lane?.clientWidth ?? 0) / LOOP_LENGTH_SEC
         anchorRef.current = pxPerSec > 0 ? { sec: (view.scrollLeft + viewPx) / pxPerSec, viewPx } : null
-        // A zoom around the pointer moves the view as a scroll by hand does:
-        // following waits, instead of paging back to the playhead at once.
-        onFollowHoldRef.current('scroll')
         // Several wheel steps can land before the next render: each builds on the last.
         zoomRef.current = next
         onZoomChangeRef.current(next)
@@ -353,6 +362,8 @@ export default function Timeline({
   useLayoutEffect(() => {
     const view = viewRef.current
     if (!follow || !view || pxPerSec <= 0) return
+    // Just laid out at another zoom: this runs again once the new width is known.
+    if (laneRef.current?.clientWidth !== size.width) return
     const next = followScroll({
       playheadPx: playheadSec * pxPerSec,
       scrollLeft: view.scrollLeft,
