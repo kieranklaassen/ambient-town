@@ -647,6 +647,27 @@ describe('PatchBrowser', () => {
     expect(onPreview).not.toHaveBeenCalled()
   })
 
+  it('keeps its keys when a search leaves it empty: Space still stops what sounds and nothing reaches the page', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      const { onStopPreview, onPreview } = setup({ previewingId: 'warm' })
+      fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'no such sound' } })
+      expect(screen.queryAllByTestId('preset-row')).toHaveLength(0)
+      const list = screen.getByTestId('preset-list')
+      fireEvent.keyDown(list, { key: ' ', code: 'Space' })
+      expect(onStopPreview).toHaveBeenCalledTimes(1)
+      fireEvent.keyDown(list, { key: 'ArrowDown' })
+      expect(onPreview).not.toHaveBeenCalled()
+      expect(page).not.toHaveBeenCalled()
+      // Shift+Space is the transport's Continue wherever the focus is.
+      fireEvent.keyDown(list, { key: ' ', code: 'Space', shiftKey: true })
+      expect(page).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
+  })
+
   it('stops with Space the row that sounds', () => {
     const { onPreview, onStopPreview, row } = setup({ previewingId: 'glass' })
     fireEvent.click(within(row('glass')).getByTestId('preset-pick'))

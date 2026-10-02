@@ -203,6 +203,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       if (!enabled) return
       // Whatever sounds is stopped, the brush or one started from its play cell; in silence the brush plays.
       if (playingSampleId !== null) return onStop()
+      if (!sample) return
       if (brushSampleId !== sample.id) onPickBrush(sample)
       onPlay(sample)
     },

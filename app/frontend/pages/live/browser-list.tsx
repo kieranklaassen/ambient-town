@@ -458,8 +458,8 @@ interface ListKeysInput<T> {
   current: string | null
   /** Up or down landed on a row: pick it, as a click on it does. */
   onMove: (row: T) => void
-  /** Space: start the row's preview, or stop it. */
-  onToggle: (row: T) => void
+  /** Space: stop what sounds, or start the row's preview. No row when the list is empty: there is still something to stop. */
+  onToggle: (row: T | undefined) => void
   /** Return: what a double-click on the row does. Left out, Return does nothing. */
   onEnter?: (row: T) => void
 }
@@ -484,7 +484,8 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
   }, [container, current])
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || rows.length === 0) return
+    // With a modifier the key is someone else's: Shift+Space is still the transport's.
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     // A cell reached with Tab keeps its own Space and Return; the row's own
     // name is not such a cell: on it the two mean what they mean on the list.
     const target = event.target as HTMLElement
@@ -497,6 +498,7 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       take()
       const down = event.key === 'ArrowDown'
+      // An empty list still has the keys: nothing moves, and no stroke is nudged behind it.
       const next = at < 0 ? (down ? 0 : rows.length - 1) : at + (down ? 1 : -1)
       if (next < 0 || next >= rows.length) return
       moved.current = true
