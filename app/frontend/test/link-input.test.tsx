@@ -324,6 +324,8 @@ describe('a Link channel as the live input', () => {
       error: LINK_INPUT_REFUSALS.unsupported,
     })
     expect(input().capture.error).toBe('The plug-in host cannot receive Link audio. Build it again: npm run desktop:host.')
+    // The same words for the note under Record, there as soon as `enable` has answered.
+    expect(input().refusal()).toBe(LINK_INPUT_REFUSALS.unsupported)
   })
 
   it('says a browser tab has no way in from Link, and asks for no microphone', async () => {
@@ -336,6 +338,7 @@ describe('a Link channel as the live input', () => {
     expect(attached).toBe(false)
     expect(input().capture).toMatchObject({ enabled: false, waiting: false, error: LINK_INPUT_REFUSALS.browser })
     expect(input().capture.error).toBe('Link audio comes in through the desktop app.')
+    expect(input().refusal()).toBe(LINK_INPUT_REFUSALS.browser)
     expect(link.listeners).toHaveLength(0)
     expect(getUserMedia).not.toHaveBeenCalled()
   })

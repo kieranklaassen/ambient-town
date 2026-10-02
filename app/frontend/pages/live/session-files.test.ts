@@ -239,7 +239,16 @@ describe('a browser tab', () => {
     const open = vi.fn(async () => [{ getFile: async () => picked('Rain study.ambient', BYTES) }])
     pickerHolder.showOpenFilePicker = open
     expect(await browserSessionFiles()!.open()).toEqual({ path: null, name: 'Rain study', bytes: BYTES })
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ multiple: false }))
+    // A session file, or the zip a page inside another page handed one over in.
+    expect(open).toHaveBeenCalledWith({
+      multiple: false,
+      types: [
+        {
+          description: 'Ambient Town session',
+          accept: { 'application/x-ambient-town-session': ['.ambient'], 'application/zip': ['.zip'] },
+        },
+      ],
+    })
 
     pickerHolder.showOpenFilePicker = vi.fn(async () => {
       throw new DOMException('The user aborted a request.', 'AbortError')
@@ -250,7 +259,7 @@ describe('a browser tab', () => {
   it('opens the file picked with a file input where the browser has no Open dialog', async () => {
     const opening = browserSessionFiles()!.open()
     const input = document.querySelector<HTMLInputElement>('[data-testid="session-file-input"]')!
-    expect(input.accept).toContain('.ambient')
+    expect(input.accept.split(',')).toEqual(expect.arrayContaining(['.ambient', '.zip']))
     Object.defineProperty(input, 'files', { value: [picked('Evening.ambient', BYTES)] })
     input.dispatchEvent(new Event('change'))
     expect(await opening).toEqual({ path: null, name: 'Evening', bytes: BYTES })

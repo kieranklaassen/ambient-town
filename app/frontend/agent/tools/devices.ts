@@ -25,6 +25,7 @@ import { describeFactoryDevice } from '@/audio/factory'
 import { checkPatch } from '@/audio/made-render'
 import { PLUGIN_BUFFER_CHOICES, type PluginBuffer } from '@/audio/plugin-host'
 import { HELD_NOTICE, type EffectHost, type LiveEngine } from '@/audio/live-engine'
+import { effectCanPreview, effectPresetPatch } from '@/pages/live/effect-presets'
 import { devicePresetPatch } from '@/pages/live/instrument-presets'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 
@@ -355,10 +356,47 @@ export const deviceTools: AgentTool[] = [
     },
   },
   {
+    name: 'audition_effect_preset',
+    title: 'Preview an effect\'s own preset',
+    description:
+      'Plays a few seconds through an effect on one of its own presets beside the session, without adding or changing anything: the play cell of a row in an effect\'s preset list, and the one beside Presets in the Add effect picker. It is heard on the brush where a sound is picked, else on a dry electric piano. stop_audition stops it. You cannot hear it; get_device says what the preset sets.',
+    area: 'devices',
+    input: object(
+      {
+        deviceId: string('An effect id (list_devices).'),
+        preset: string("One of that effect's own presets by name (see get_device)."),
+      },
+      ['deviceId', 'preset'],
+    ),
+    needsAudio: true,
+    run: async (args: { deviceId: string; preset: string }, host) => {
+      const engine = needEngine(host)
+      const descriptor = engine.engine.devices.get(args.deviceId)
+      if (!descriptor || descriptor.category === 'instrument') {
+        fail(`"${args.deviceId}" is not an effect. See list_devices.`)
+      }
+      const presets = Object.keys(descriptor.presets ?? {})
+      if (!presets.includes(args.preset)) {
+        fail(
+          presets.length === 0
+            ? `${descriptor.name} has no presets of its own.`
+            : `${descriptor.name} has no preset "${args.preset}". It has: ${presets.join(', ')}.`,
+        )
+      }
+      if (!effectCanPreview(args.deviceId)) {
+        fail(`${descriptor.name} cannot be previewed: a preview renders the app's own effects only. Add it and listen there.`)
+      }
+      const patch = effectPresetPatch(descriptor, args.preset)
+      host.previewChain(patch)
+      await host.settle()
+      return { previewing: patch.name }
+    },
+  },
+  {
     name: 'add_effect',
     title: 'Add an effect',
     description:
-      'Adds an effect to a channel\'s chain: the Add effect cell at the end of a chain and the picker it opens. It goes last unless index says where; on the master, last is in front of the limiter while that is the last thing there, so the mix stays limited. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
+      'Adds an effect to a channel\'s chain: the Add effect cell at the end of a chain and the picker it opens. With preset it starts on one of its own presets, as a preset name pressed in the picker does. It goes last unless index says where; on the master, last is in front of the limiter while that is the last thing there, so the mix stays limited. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
     area: 'devices',
     input: object(
       {
@@ -420,7 +458,7 @@ export const deviceTools: AgentTool[] = [
     name: 'update_effect',
     title: 'Turn an effect\'s knobs',
     description:
-      "Changes an effect that is on a channel: its parameters, one of its own presets (applied first, params on top), and whether it is bypassed. Give only what should change. Returns the chain as it is now.",
+      "Changes an effect that is on a channel: its parameters, one of its own presets (applied first, params on top), and whether it is bypassed. A preset sets every knob, as the preset cell on the effect, its ‹ › and a row of its list do; get_device lists the presets in the order the cells step through. Give only what should change. Returns the chain as it is now.",
     area: 'devices',
     input: object(
       {

@@ -1846,41 +1846,43 @@ describe('LiveEngine keeping what was played', () => {
     expect(ctx.streamSources[0].reaches(input!)).toBe(false)
   })
 
-  it('leaves the input to one buffer when Keep listens to one channel', async () => {
+  it('keeps the input in its own buffer in both the choices that listen to it', async () => {
     const { ctx, live } = await build()
     await live.keepBuffer({}, takeDevices)
-    await live.keepInputBuffer({}, takeDevices)
+    const beside = await live.keepInputBuffer({}, takeDevices)
     live.enableLiveInput(mockStream().stream)
-    const [first, second] = captures(ctx)
+    const [keys, input] = captures(ctx)
     const fader = live.input.strip.fader as unknown as MockAudioNode
+    const letGo = vi.spyOn(beside, 'reset')
+    // The keys alone: the input is no longer listened to, so what was heard of it goes.
     live.setKeepSource('keys')
     expect(live.keepChannel).toBe('keys')
-    expect(fader.isConnectedTo(second!)).toBe(false)
-    expect(fader.isConnectedTo(first!)).toBe(false)
+    expect(fader.isConnectedTo(input!)).toBe(false)
+    expect(fader.isConnectedTo(keys!)).toBe(false)
+    expect(letGo).toHaveBeenCalledTimes(1)
     live.setKeepSource('input')
     expect(live.keepChannel).toBe('input')
-    expect(fader.isConnectedTo(first!)).toBe(true)
-    expect(fader.isConnectedTo(second!)).toBe(false)
+    expect(fader.isConnectedTo(input!)).toBe(true)
+    expect(fader.isConnectedTo(keys!)).toBe(false)
+    // Played listens to the input as well, in the same buffer: it holds what it heard across the change.
     live.setKeepSource('played')
     expect(live.keepChannel).toBe('keys')
-    expect(fader.isConnectedTo(first!)).toBe(false)
-    expect(fader.isConnectedTo(second!)).toBe(true)
+    expect(fader.isConnectedTo(input!)).toBe(true)
+    expect(letGo).toHaveBeenCalledTimes(1)
   })
 
-  it('holds the buffer that listens to the input while a take is recorded, and no other', async () => {
+  it('holds the input’s own buffer while a take is recorded, and no other', async () => {
     const { live } = await build()
     const first = await live.keepBuffer({}, takeDevices)
-    const second = await live.keepInputBuffer({}, takeDevices)
+    const beside = await live.keepInputBuffer({}, takeDevices)
     const held = (buffer: typeof first) => (buffer as unknown as { held: boolean }).held
     live.holdKeepInput(true)
-    expect([held(first), held(second)]).toEqual([false, true])
-    // Only the input is listened to now, in the first buffer.
+    expect([held(first), held(beside)]).toEqual([false, true])
+    // The input is in that buffer when it is listened to alone as well.
     live.setKeepSource('input')
-    expect(held(first)).toBe(true)
-    live.setKeepSource('strokes')
-    expect(held(first)).toBe(false)
+    expect([held(first), held(beside)]).toEqual([false, true])
     live.holdKeepInput(false)
-    expect([held(first), held(second)]).toEqual([false, false])
+    expect([held(first), held(beside)]).toEqual([false, false])
     await live.close()
   })
 })

@@ -2,10 +2,10 @@ import type { ParamSpec, Preset } from '@kieranklaassen/live-mix'
 
 import type { PresetPatch } from '@/audio/factory'
 
-// An instrument's own presets, as the Instrument block and its picker read
-// them. A device does not say which preset it is on: a preset is a set of
-// knob values, so the one that is "on" is the one whose values the knobs
-// still have.
+// A device's own presets, as the Instrument block, an effect's preset cell
+// and their pickers read them. A device does not say which preset it is on:
+// a preset is a set of knob values, so the one that is "on" is the one whose
+// values the knobs still have.
 
 type Values = Readonly<Record<string, number>>
 type Specs = Readonly<Record<string, ParamSpec>>
@@ -15,12 +15,16 @@ function near(spec: ParamSpec, a: number, b: number): boolean {
   return Math.abs(a - b) <= (spec.max - spec.min) * 1e-4 + 1e-9
 }
 
-/** Whether every knob a preset names still has the preset's value. */
+/**
+ * Whether the knobs are where the preset puts them: the ones it names at its
+ * values, and the rest where the device starts them. A preset lists only what
+ * it changes, and loading it sets every knob, so a knob it does not name that
+ * has been turned has left the preset behind as much as one it names.
+ */
 export function presetIsOn(preset: Preset, values: Values, specs: Specs): boolean {
-  const named = Object.entries(preset.params).filter(([name]) => name in specs)
-  if (named.length === 0) return false
-  return named.every(([name, value]) => {
-    const spec = specs[name]
+  if (!Object.keys(preset.params).some((name) => name in specs)) return false
+  return Object.entries(specs).every(([name, spec]) => {
+    const value = preset.params[name] ?? spec.default
     return near(spec, values[name], Math.min(spec.max, Math.max(spec.min, value)))
   })
 }
@@ -31,9 +35,10 @@ export function atDefaults(values: Values, specs: Specs): boolean {
 }
 
 /**
- * The preset the knobs are on, or null once one of its knobs has been turned.
- * A preset names only the knobs it sets, so two can fit at once: the one
- * picked last wins, then the one that names the most knobs.
+ * The preset the knobs are on, or null once one of them has been turned.
+ * Two presets can put every knob in the same place (one of them naming a
+ * knob at the value it starts on): the one picked last wins, then the one
+ * that names the most knobs.
  */
 export function currentPreset(
   presets: readonly Preset[],

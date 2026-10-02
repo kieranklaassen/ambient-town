@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -16,6 +16,7 @@ import {
 } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
+import RecordNote from './record-note'
 import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
 import {
   KEEP_SOURCES,
@@ -61,6 +62,10 @@ interface TransportProps {
   /** Audio has started, so there is something to record with. */
   recordEnabled?: boolean
   onRecordToggle?: () => void
+  /** Why the last press on Record did not record; said under the button until the next press. */
+  recordError?: string | null
+  /** Shows the Input tab, from the note under the button. */
+  onShowInput?: () => void
   /** Keeping what was just played; left out, the bar has no keep button. */
   keep?: KeepShown
   /** Audio has started, so the buffer Keep cuts from is listening. */
@@ -320,6 +325,8 @@ export default function Transport({
   recording,
   recordEnabled = false,
   onRecordToggle,
+  recordError = null,
+  onShowInput,
   keep,
   keepEnabled = false,
   onKeep,
@@ -340,6 +347,14 @@ export default function Transport({
 }: TransportProps) {
   const playing = transport === 'playing'
   const takingPlace = recording === 'recording' || recording === 'finishing'
+  const recordRef = useRef<HTMLButtonElement>(null)
+  // The note under the button can be shut; the next refusal opens it again.
+  const [noteShut, setNoteShut] = useState(false)
+  useEffect(() => {
+    if (!recordError) setNoteShut(false)
+  }, [recordError])
+  const shutNote = useCallback(() => setNoteShut(true), [])
+  const refused = recordError !== null && recording === 'idle'
   // Off its own speed, or with a hand on it: the bar says so until it is back.
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   const linkable = link?.status === 'on' || link?.status === 'off'
@@ -449,19 +464,22 @@ export default function Transport({
           type="button"
           onClick={onRecordToggle}
           disabled={!recordEnabled || recording === 'arming' || recording === 'finishing'}
-          className={`al-cell al-record w-10 in-data-menu:w-[30px] ${takingPlace ? 'al-record--on' : ''}`}
+          ref={recordRef}
+          className={`al-cell al-record w-10 in-data-menu:w-[30px] ${takingPlace ? 'al-record--on' : ''} ${refused ? 'al-record--refused' : ''}`}
           aria-pressed={takingPlace}
           aria-label="Record"
           data-testid="transport-record"
           data-lead=""
           data-recording={recording}
-          title={RECORD_TITLES[recording]}
+          data-refused={refused ? '' : undefined}
+          title={refused ? `Recording did not start: ${recordError}` : RECORD_TITLES[recording]}
           {...infoProps(
             'Record',
             infoText(
               recordEnabled
                 ? RECORD_INFO[recording]
                 : 'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.',
+              refused && `The last press did not record. ${recordError}`,
               recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('transport.record'),
             ),
           )}
@@ -470,6 +488,9 @@ export default function Transport({
             <circle cx="5" cy="5" r="3.5" fill="currentColor" />
           </svg>
         </button>
+      )}
+      {recording !== undefined && refused && !noteShut && (
+        <RecordNote buttonRef={recordRef} text={recordError} onShowInput={onShowInput} onDismiss={shutNote} />
       )}
       {keep !== undefined && (
         <>

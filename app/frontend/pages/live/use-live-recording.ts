@@ -84,6 +84,8 @@ interface UseLiveRecordingOptions {
   arrangement: Arrangement
   /** Makes sure there is a live input to record; false when there is none to be had. */
   ensureInput: () => Promise<boolean>
+  /** What to say when there is none: why, and what to do about it. Left out, the Input tab is pointed at. */
+  inputRefusal?: () => string
   /** How far takes are moved earlier, read when a recording starts. */
   latencySec: () => number
   /** How many dB the layers already laid down by a recording drop when its next one lands; 0 leaves them. */
@@ -204,8 +206,20 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         return
       }
       const { sampleId, name } = stroke
+      // A layer a tempo change moved lands on another stretch of the loop than
+      // the one its stroke was drawn on: its line is found again there, so it
+      // does not share one with a stroke it now overlaps.
+      const row =
+        layer.startSec === stroke.startSec
+          ? stroke.row
+          : takeRow(
+              [...arrangement.strokes, ...passesRef.current.values()].filter((laid) => laid !== stroke),
+              layer.startSec,
+              Math.min(layer.durationSec, room),
+            )
       passesRef.current.set(layer.pass, {
         ...stroke,
+        row,
         startSec: layer.startSec,
         durationSec: layer.durationSec,
         landing: true,
@@ -234,7 +248,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           startSec: layer.startSec,
           durationSec: Math.min(layer.durationSec, room),
           sourceDurationSec: loaded.durationSec,
-          row: stroke.row,
+          row,
           rows: stroke.rows,
           fixedLength: true,
         })
@@ -309,7 +323,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     setError(null)
     try {
       if (!(await ensureInput())) {
-        setError('The live input could not be opened. The Input tab says why.')
+        setError(
+          optionsRef.current.inputRefusal?.() ?? 'The live input could not be opened. The Input tab says why.',
+        )
         move('idle')
         return
       }
@@ -375,7 +391,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  return { state, strokes, error, toggle, start, stop, clearError: () => setError(null) }
+  const clearError = useCallback(() => setError(null), [])
+
+  return { state, strokes, error, toggle, start, stop, clearError }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>

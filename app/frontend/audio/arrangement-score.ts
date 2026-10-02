@@ -63,6 +63,7 @@ import {
   defaultStrip,
   findTrack,
   groupDestination,
+  hasPreset,
   masterDestination,
   patchEffectOps,
   validateScore,
@@ -520,7 +521,8 @@ export function repairOps(score: Score, devices: DeviceRegistry): Operation[] {
     const unknown = descriptor.dynamicParams
       ? []
       : Object.keys(device.params).filter((name) => !(name in descriptor.params))
-    const stalePreset = device.preset !== undefined && !(device.preset in (descriptor.presets ?? {}))
+    // A preset that was renamed is still found by the name it was saved under.
+    const stalePreset = device.preset !== undefined && !hasPreset(descriptor, device.preset)
     if (stalePreset) {
       const params = Object.fromEntries(
         Object.entries(device.params).filter(([name]) => name in descriptor.params),

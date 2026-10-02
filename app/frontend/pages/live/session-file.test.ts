@@ -21,6 +21,7 @@ import {
   unpackSession,
   type SavedTake,
 } from './saved-sessions'
+import { isSavedSoundFile } from './session-audio-files'
 import {
   SESSION_FILE_FORMAT,
   SessionFileError,
@@ -59,6 +60,9 @@ function withATake(): Arrangement {
   return arrangement
 }
 
+/** An MP3 as far as these tests go: bytes that are not a WAV. */
+const MP3 = Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 21, 0xff, 0xfb])
+
 const manifestOf = async (bytes: Uint8Array) =>
   JSON.parse(new TextDecoder().decode((await unzip(bytes)).get('session.json'))) as Record<string, unknown>
 
@@ -80,7 +84,10 @@ describe('a session file’s name', () => {
     expect(sessionNameOfFile('Rain study.ambient')).toBe('Rain study')
     expect(sessionNameOfFile('/Users/k/Music/Rain study.AMBIENT')).toBe('Rain study')
     expect(sessionNameOfFile('C:\\Music\\Rain.ambient')).toBe('Rain')
-    expect(sessionNameOfFile('notes.zip')).toBe('notes.zip')
+    expect(sessionNameOfFile('notes.txt')).toBe('notes.txt')
+    // A page shown inside another page hands the file over in a zip.
+    expect(sessionNameOfFile('Rain study.zip')).toBe('Rain study')
+    expect(sessionNameOfFile('Rain study.ambient.zip')).toBe('Rain study')
     expect(sessionNameOfFile('.ambient')).toBe('Untitled')
   })
 })
@@ -114,6 +121,72 @@ describe('packing a session into a file', () => {
     expect([...(await unzip(bytes)).keys()]).toEqual(['session.json'])
     expect((await manifestOf(bytes)).takes).toEqual([take('gone')])
     expect((await readSessionFile(bytes)).audio('gone')).toBeNull()
+  })
+
+  it('carries the audio files of its sounds byte for byte, and says which sound each is', async () => {
+    const bytes = await packSessionFile(
+      {
+        name: 'Rain study',
+        score: { tracks: [] },
+        made: [],
+        takes: [take('uid-1')],
+        files: [
+          { sampleId: -1, uid: 'aa11', name: 'drums/kick.mp3', type: 'audio/mpeg', bytes: MP3 },
+          // A Library sound's name has no extension: its type says what the file is.
+          { sampleId: 7, uid: 'bb22', name: 'Rain', type: 'audio/x-wav', bytes: Uint8Array.from([82, 73, 70, 70]) },
+        ],
+      },
+      new Map([['uid-1', wavBlob(tone(0.25), { bitDepth: 32 })]]),
+      new Date('2026-10-02T21:30:00Z'),
+    )
+    const entries = await unzip(bytes)
+    expect([...entries.keys()]).toEqual([
+      'session.json',
+      'audio/uid-1.wav',
+      'audio/files/aa11.mp3',
+      'audio/files/bb22.wav',
+    ])
+    // The file as it was: an MP3 is not made a WAV.
+    expect(entries.get('audio/files/aa11.mp3')).toEqual(MP3)
+    const manifest = await manifestOf(bytes)
+    expect(manifest.version).toBe(1)
+    expect(manifest.files).toEqual([
+      { sampleId: -1, uid: 'aa11', name: 'drums/kick.mp3', type: 'audio/mpeg', file: 'audio/files/aa11.mp3' },
+      { sampleId: 7, uid: 'bb22', name: 'Rain', type: 'audio/x-wav', file: 'audio/files/bb22.wav' },
+    ])
+  })
+
+  it('puts the same audio in once when two sounds have it, and never where a take of that uid is', async () => {
+    const wav = Uint8Array.from([82, 73, 70, 70])
+    const bytes = await packSessionFile(
+      {
+        name: 'x',
+        score: {},
+        made: [],
+        // A take that was once this very file, opened from a session file: it has the file's uid.
+        takes: [take('aa11')],
+        files: [
+          { sampleId: -1, uid: 'aa11', name: 'kick.wav', type: 'audio/wav', bytes: wav },
+          { sampleId: 7, uid: 'aa11', name: 'Kick', type: 'audio/wav', bytes: wav },
+        ],
+      },
+      new Map([['aa11', wavBlob(tone(0.25), { bitDepth: 32 })]]),
+    )
+    const entries = await unzip(bytes)
+    expect([...entries.keys()]).toEqual(['session.json', 'audio/aa11.wav', 'audio/files/aa11.wav'])
+    expect(entries.get('audio/files/aa11.wav')).toEqual(wav)
+    expect(((await manifestOf(bytes)).files as unknown[]).length).toBe(2)
+    const file = await readSessionFile(bytes)
+    expect(new Uint8Array(file.soundFile('aa11')!)).toEqual(wav)
+    expect(decodeWav(file.audio('aa11')!).channels[0]).toEqual(Float32Array.from([0.25]))
+  })
+
+  it('writes a session with no audio files as it did before it carried any', async () => {
+    const at = new Date('2026-10-02T21:30:00Z')
+    const session = { name: 'x', score: {}, made: [], takes: [take('gone')] }
+    const before = await packSessionFile(session, new Map(), at)
+    expect(await packSessionFile({ ...session, files: [] }, new Map(), at)).toEqual(before)
+    expect('files' in (await manifestOf(before))).toBe(false)
   })
 })
 
@@ -156,6 +229,100 @@ describe('reading a session file', () => {
     expect(new Uint8Array(file.audio('a')!)).toEqual(wav)
     expect(new Uint8Array(file.audio('b')!)).toEqual(wav)
     expect(file).toMatchObject({ name: '', savedAt: '', made: [] })
+  })
+
+  it('reads a session that came wrapped in a zip, as a page inside another page hands it over', async () => {
+    const wav = encodeWav(tone(0.5, 0.25), { bitDepth: 32 })
+    const session = await packSessionFile(
+      { name: 'Rain study', score: { tracks: [] }, made: [], takes: [take('uid-1')] },
+      new Map([['uid-1', new Blob([wav])]]),
+    )
+    const wrap = async (entries: { name: string; bytes: Uint8Array }[]) =>
+      new Uint8Array(await zipFiles(entries).arrayBuffer())
+
+    const file = await readSessionFile(await wrap([{ name: 'Untitled.ambient', bytes: session }]))
+    expect(file).toMatchObject({ name: 'Rain study', score: { tracks: [] } })
+    expect(new Uint8Array(file.audio('uid-1')!)).toEqual(new Uint8Array(wav))
+
+    // One wrapping, not any number: what is in it has to be the session itself.
+    const twice = await wrap([{ name: 'Untitled.ambient', bytes: await wrap([{ name: 'Untitled.ambient', bytes: session }]) }])
+    await expect(readSessionFile(twice)).rejects.toThrow(/^This file is not an Ambient Town session\./)
+    // Two sessions in one zip: which is meant is the person's to say.
+    const two = await wrap([
+      { name: 'One.ambient', bytes: session },
+      { name: 'Two.ambient', bytes: session },
+    ])
+    await expect(readSessionFile(two)).rejects.toThrow('This zip holds more than one session. Unzip it and open the one you want.')
+    // A session's own entries win over anything else that is in it.
+    const direct = await wrap([
+      { name: 'session.json', bytes: new TextEncoder().encode(JSON.stringify({ format: SESSION_FILE_FORMAT, version: 1, name: 'Outer', score: {} })) },
+      { name: 'Inner.ambient', bytes: session },
+    ])
+    expect((await readSessionFile(direct)).name).toBe('Outer')
+  })
+
+  it('gives back each carried audio file by its uid, with what the file says of it', async () => {
+    const files = [
+      { sampleId: -1, uid: 'aa11', name: 'drums/kick.mp3', type: 'audio/mpeg', bytes: MP3 },
+      { sampleId: 7, uid: 'bb22', name: 'Rain', type: 'audio/wav', bytes: Uint8Array.from([82, 73, 70, 70]) },
+    ]
+    const bytes = await packSessionFile({ name: 'Rain study', score: { tracks: [] }, made: [], takes: [], files }, new Map())
+    const file = await readSessionFile(bytes)
+    expect(file.files).toEqual([
+      { sampleId: -1, uid: 'aa11', name: 'drums/kick.mp3', type: 'audio/mpeg', file: 'audio/files/aa11.mp3' },
+      { sampleId: 7, uid: 'bb22', name: 'Rain', type: 'audio/wav', file: 'audio/files/bb22.wav' },
+    ])
+    expect(file.files.every(isSavedSoundFile)).toBe(true)
+    expect(new Uint8Array(file.soundFile('aa11')!)).toEqual(MP3)
+    expect(new Uint8Array(file.soundFile('bb22')!)).toEqual(Uint8Array.from([82, 73, 70, 70]))
+    expect(file.soundFile('another')).toBeNull()
+    // A take is not looked for among them, nor one of them among the takes.
+    expect(file.audio('aa11')).toBeNull()
+
+    // Handed over inside a zip, the session has them all the same.
+    const wrapped = new Uint8Array(await zipFiles([{ name: 'Rain study.ambient', bytes }]).arrayBuffer())
+    expect(new Uint8Array((await readSessionFile(wrapped)).soundFile('aa11')!)).toEqual(MP3)
+  })
+
+  it('reads a file written before audio files were carried as it always did', async () => {
+    const wav = new Uint8Array(encodeWav(tone(0.5), { bitDepth: 32 }))
+    // What the app wrote then: no `files` in the session.
+    const manifest = {
+      format: SESSION_FILE_FORMAT,
+      version: 1,
+      name: 'Rain study',
+      savedAt: '2026-10-02T21:30:00.000Z',
+      score: { tracks: [] },
+      made: [],
+      takes: [{ ...take('uid-1'), file: 'audio/uid-1.wav' }],
+    }
+    const bytes = new Uint8Array(
+      await zipFiles([
+        { name: 'session.json', bytes: new TextEncoder().encode(JSON.stringify(manifest)) },
+        { name: 'audio/uid-1.wav', bytes: wav },
+      ]).arrayBuffer(),
+    )
+    const file = await readSessionFile(bytes)
+    expect(file).toMatchObject({ name: 'Rain study', score: { tracks: [] }, made: [], takes: manifest.takes })
+    expect(new Uint8Array(file.audio('uid-1')!)).toEqual(wav)
+    expect(file.files).toEqual([])
+    expect(file.soundFile('uid-1')).toBeNull()
+  })
+
+  it('passes over what it does not know in the list of audio files', async () => {
+    const session = { format: SESSION_FILE_FORMAT, version: 1, score: {} }
+    for (const files of ['audio/files', 7, { uid: 'aa11', file: 'session.json' }, null]) {
+      const file = await readSessionFile(await fileOf({ ...session, files }))
+      expect(file.files).toEqual([])
+      expect(file.soundFile('aa11')).toBeNull()
+    }
+    // Entries that are not what this app writes are handed on as they are, and find no audio.
+    const garbled = ['aa11', null, 7, { uid: 7, file: 'session.json' }, { uid: 'aa11' }, { uid: 'bb22', file: 'audio/files/gone.mp3' }]
+    const file = await readSessionFile(await fileOf({ ...session, files: garbled }))
+    expect(file.files).toEqual(garbled)
+    expect(file.files.some(isSavedSoundFile)).toBe(false)
+    expect(file.soundFile('aa11')).toBeNull()
+    expect(file.soundFile('bb22')).toBeNull()
   })
 
   it('says what is wrong with a file that is not a session', async () => {

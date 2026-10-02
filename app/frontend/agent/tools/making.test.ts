@@ -40,6 +40,8 @@ async function refused(host: AgentHost, name: string, args: unknown = {}): Promi
 }
 
 const FIRST = MADE_SAMPLE_ID_BASE
+// The tape echo's presets by name, all of them, in the library's order.
+const TAPE_ECHO_PRESETS = Object.keys(STOCK_WASM_DEVICES.find((device) => device.id === 'tape-echo')?.presets ?? {})
 const SINE = { deviceId: 'sine' }
 const NOTES = [
   { note: 60, atSec: 0, durSec: 1 },
@@ -92,7 +94,9 @@ describe('list_devices', () => {
     const echo = devices.find((device: Result) => device.deviceId === 'tape-echo')
     expect(echo).toMatchObject({ name: 'Tape Echo', category: 'delay', parameters: 10 })
     expect(echo.description).toMatch(/^Tape delay/)
-    expect(echo.presets).toEqual(['Space echo', 'Discreet', 'Three heads', 'Worn tape', 'Dub wash', 'Runaway'])
+    expect(echo.presets).toEqual(TAPE_ECHO_PRESETS)
+    expect(echo.presets.slice(0, 6)).toEqual(['Warm repeats', 'Short and soft', 'Three heads', 'Worn tape', 'Dub wash', 'Runaway'])
+    expect(echo.presets.length).toBeGreaterThanOrEqual(16)
 
     // The instruments that play another sound say so; nothing here is a hosted plug-in.
     const sampled = devices.filter((device: Result) => device.playsSample).map((device: Result) => device.deviceId)
@@ -207,7 +211,7 @@ describe('get_device', () => {
       default: 0,
       choices: ['One', 'Two', 'Three', 'Dotted'],
     })
-    expect(Object.keys(echo.presets)).toEqual(['Space echo', 'Discreet', 'Three heads', 'Worn tape', 'Dub wash', 'Runaway'])
+    expect(Object.keys(echo.presets)).toEqual(TAPE_ECHO_PRESETS)
     expect(echo.presets['Three heads']).toMatchObject({ time: 540, feedback: 0.5, heads: 2, mix: 0.4 })
   })
 
@@ -406,7 +410,7 @@ describe('create_sound before audio has started', () => {
       durationSec: 1,
       presetId: 'sine-halo',
       notes: NOTES,
-      effects: [{ deviceId: 'tape-echo', preset: 'Discreet' }],
+      effects: [{ deviceId: 'tape-echo', preset: 'Short and soft' }],
     })
     expect(made.source).toBe('made')
     expect((await ok(host, 'get_sound', { soundId: made.soundId })).recipe.patch).toEqual({
@@ -414,7 +418,7 @@ describe('create_sound before audio has started', () => {
       effects: [
         { deviceId: 'shimmer', preset: 'Rising choir', params: { mix: 0.45, decay: 10 } },
         { deviceId: 'stereo-widener', preset: 'Wide' },
-        { deviceId: 'tape-echo', preset: 'Discreet' },
+        { deviceId: 'tape-echo', preset: 'Short and soft' },
       ],
     })
 
@@ -475,7 +479,7 @@ describe('create_sound before audio has started', () => {
     })
     expect(error).toBe(
       'The patch will not load: instrument.params.gain 9 is outside 0..2; ' +
-        'effects[0].preset "tape-echo" has no preset "Four heads"; it has "Space echo", "Discreet", "Three heads", "Worn tape", "Dub wash", "Runaway"; ' +
+        `effects[0].preset "tape-echo" has no preset "Four heads"; it has ${TAPE_ECHO_PRESETS.map((name) => `"${name}"`).join(', ')}; ` +
         'effects[0].params.mix 2 is outside 0..1; ' +
         'effects[0].params.shine "tape-echo" has no parameter "shine"; it has time, feedback, heads, wow, flutter, drive, lowCut, highCut, spread, mix; ' +
         'effects[1].deviceId there is no device "no-such-echo". ' +
@@ -720,7 +724,7 @@ describe('update_sound', () => {
 
   it('replaces the effects, the instrument, or both with a preset', async () => {
     const host = createTestHost()
-    await ok(host, 'create_sound', { ...TWO_SINES, effects: [{ deviceId: 'tape-echo', preset: 'Discreet' }] })
+    await ok(host, 'create_sound', { ...TWO_SINES, effects: [{ deviceId: 'tape-echo', preset: 'Short and soft' }] })
     const patch = async () => (await ok(host, 'get_sound', { soundId: FIRST })).recipe.patch
 
     // Effects alone keep the instrument.
