@@ -835,17 +835,18 @@ describe('The field in the info view', () => {
       expect(hint).toBe(toolHint(tool))
       expect(open).toMatch(/open field|from that point/)
       expect(rest).toEqual([])
-      // The paint tool's hint says what lower means; the others have it added.
-      if (tool === 'paint') expect(depth).toBeUndefined()
-      else expect(depth).toMatch(/^Height is depth: .*further into the room\.$/)
+      // Depth is where a stroke is put: the select tool has it added, the paint
+      // tool's hint already says what lower means, and the others place nothing.
+      if (tool === 'select') expect(depth).toMatch(/^Height is depth: .*further into the room\.$/)
+      else expect(depth).toBeUndefined()
     }
     // Without a brush the paint tool says how to get one, and what a click does until then.
     const bare = fieldInfo('paint', { hasBrush: false, depth: 1 }).text.split('\n')
     expect(bare[0]).toBe(toolHint('paint', null, { hasBrush: false }))
     expect(bare[1]).toMatch(/puts the playhead there/)
     expect(bare[2]).toMatch(/^Height is depth/)
-    // On a flat field no tool promises a depth.
-    for (const { tool } of PAINT_TOOLS) {
+    // On a flat field no tool that places a stroke promises a depth.
+    for (const tool of ['select', 'paint'] as const) {
       expect(fieldInfo(tool, { hasBrush: true, depth: 0 }).text.split('\n').at(-1)).toBe(
         'Depth is at 0, so a stroke sounds the same on every row.',
       )

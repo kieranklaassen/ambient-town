@@ -143,7 +143,7 @@ export default function InstrumentRack({
                             ? `${choice.name} can be picked once the instrument that is loading is in.`
                             : selected
                               ? `${choice.name} is what the keys play now. Its panel is to the right.`
-                              : `Puts ${choice.name} under the keys in place of the instrument there is. Level, pan and effects stay, and the change is one undo step.`,
+                              : `Puts ${choice.name} under the keys. Level, pan and effects stay, and the change is one undo step.`,
                       // An instrument without a description of its own has its name there.
                       choice.description !== choice.name && choice.description,
                     ),

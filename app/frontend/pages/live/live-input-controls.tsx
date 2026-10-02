@@ -369,8 +369,7 @@ export default function LiveInputControls({
                 'Monitor',
                 infoText(
                   'Lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
-                  'Mute on the Mic strip of the mix is this switch turned round.',
-                  !active && 'Switch the input on first.',
+                  active ? 'Mute on the Mic strip of the mix is this switch turned round.' : 'Switch the input on first.',
                 ),
               )}
             >

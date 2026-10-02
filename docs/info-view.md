@@ -1,0 +1,44 @@
+# The info view
+
+The box in the bottom left corner says what the control under the pointer is and does, as the Info View of Ableton Live does. **?** shows and hides it, as does **Info** in the top bar and the × in the box; the choice is kept in the browser (`ambient-live.info-view`). An agent turns it on and off with `set_layout { infoView }`.
+
+It takes the corner under the browser, as wide as the browser up to 14 cells, and as tall as the bottom bar. The bottom bar starts to its right.
+
+## How a control gets its text
+
+The view is the kit's (`InfoView` from `@kieranklaassen/live-mix/react`), mounted by `app/frontend/pages/live/info-pane.tsx`. It reads two data attributes off the element under the pointer, or the nearest element above it that has them:
+
+```tsx
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { keyLine } from './info-keys'
+
+<button
+  {...infoProps(
+    'Loop',
+    infoText(
+      'Starts the field over each time playing reaches its end. Off, the field plays once and stops there.',
+      keyLine('loop.toggle'),
+    ),
+  )}
+>
+```
+
+- The **title** is what is printed on the control, or what a musician would call it.
+- The **text** is one to three sentences on what it does to the music or the page, in the first paragraph. Where a press does something different by state (on or off, playing or stopped, disabled), the text follows the state.
+- A **key** goes in a last paragraph of its own: `keyLine(action)` takes it from the keymap, so it follows the map when a key moves; `keysLine('Enter')` is for a key the keymap has no action for.
+- The kit's controls take the text as a prop: `<Knob info="…">`, `<Fader info="…">`, `<Meter info="…">`, `<DeviceFrame info="…">`. A knob or a fader adds how it is worked (drag, scroll, Shift, double-click) by itself.
+- A device's own knobs are described in live-mix: `description` on each parameter of its `device.json`.
+
+An entry on a pane is what its empty space says; each control inside still needs its own.
+
+## The rule, and the test that holds it
+
+Every control has an entry of its own. `undescribedControls(root)` in `app/frontend/test/info-coverage.ts` lists the controls under `root` that have none (a tooltip does not count, nor does the text of a pane with other controls in it), and the component tests end with
+
+```tsx
+expect(undescribedControls(container)).toEqual([])
+```
+
+in each state that shows different controls. A button added without its sentence fails there.
+
+A text has to fit the box at the bottom bar's default height: about 300 characters in all, the key line and a knob's gesture line included.

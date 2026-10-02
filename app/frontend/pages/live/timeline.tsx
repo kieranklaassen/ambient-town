@@ -173,13 +173,15 @@ export function fieldInfo(
   { hasBrush, depth }: { hasBrush: boolean; depth: number },
 ): InfoEntry {
   const painting = tool === 'paint' && hasBrush
+  const placing = tool === 'select' || tool === 'paint'
   return {
     title: PAINT_TOOLS.find((entry) => entry.tool === tool)?.label ?? 'Paint field',
     text: infoText(
       toolHint(tool, null, { hasBrush }),
       tool === 'paint' && !hasBrush ? NO_BRUSH_FIELD_INFO : OPEN_FIELD_INFO[tool],
-      // The paint tool's own hint says that lower is further away.
-      depth <= 0 ? FLAT_DEPTH_INFO : !painting && DEPTH_INFO,
+      // Depth is where a stroke is put: the tools that place one say it, and
+      // the paint tool's own hint already says that lower is further away.
+      placing && (depth <= 0 ? FLAT_DEPTH_INFO : !painting && DEPTH_INFO),
     ),
   }
 }
