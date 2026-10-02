@@ -104,6 +104,7 @@ import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
+import { useTape } from './use-tape'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
 import { useLiveRecording } from './use-live-recording'
@@ -299,6 +300,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       const engine = engineRef.current
       return engine ? timelineSeconds(engine.engine.transport, clock) : null
     },
+    speed: () => engineRef.current?.speed ?? 1,
     noteOn: (note, share) => noteRouter.start(note, share),
     noteOff: (note) => noteRouter.stop(note),
   })
@@ -407,9 +409,17 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     changeTransport,
     locate,
     playFromStart,
+    setTapeSpeed,
     resetSchedule,
     adoptEngine,
   } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+  // Play, held, is a hand on the tape: dragged, it pushes and pulls the timeline's speed.
+  const { tape, hold: holdTape } = useTape({
+    transportRef,
+    changeTransport,
+    setSpeed: setTapeSpeed,
+    locked: () => engineRef.current?.speedHeld ?? false,
+  })
 
   // Play picks the view up again: following that was waiting follows from here.
   useEffect(() => {
@@ -1252,6 +1262,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     transport,
     playheadSec,
     startSec,
+    tapeSpeed: tape.speed,
     zoom,
     follow: followState,
     fieldRows,
@@ -1330,6 +1341,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setTransport: changeTransport,
     seek: placePlayhead,
     playFromStart,
+    holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
     loadSample: ensureSampleLoaded,
@@ -1446,6 +1458,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             onFollowToggle={toggleFollow}
             zoom={zoom}
             onZoomChange={changeZoom}
+            tape={tape}
           />
           <HistoryControls
             canUndo={canUndo}

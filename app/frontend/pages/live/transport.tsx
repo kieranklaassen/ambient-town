@@ -1,7 +1,11 @@
+import type { CSSProperties } from 'react'
+
+import { tapeLabel, tapeReach } from '@/audio/tape'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
 import type { RecordingState } from './use-live-recording'
+import type { TapeHold } from './use-tape'
 
 export type TransportState = 'stopped' | 'playing' | 'paused'
 
@@ -22,7 +26,20 @@ interface TransportProps {
   /** How far the timeline is zoomed in; left out, the bar has no zoom. */
   zoom?: number
   onZoomChange?: (zoom: number) => void
+  /** Play held as tape: pushed and pulled by a drag; left out, Play is only a button. */
+  tape?: TapeHold
 }
+
+/** What the play button says it does, with the tape under it when there is one. */
+export function playTitle(playing: boolean, tape: boolean): string {
+  const click = playing ? 'Pause where it is (Shift+Space)' : 'Play from the playhead (Space)'
+  if (!tape) return click
+  return `${click}. Hold it and drag: right pushes the tape faster, left pulls it slower, and letting go brings it back up to speed`
+}
+
+/** Why a hand on the tape moves nothing, where the drift would be read out. */
+export const TAPE_LOCKED_TITLE =
+  'The tape stays at its own speed while a take is recorded, and until that take has played through once'
 
 /** What the record button says it will do, by where the recording stands. */
 export const RECORD_TITLES: Record<RecordingState, string> = {
@@ -61,19 +78,40 @@ export default function Transport({
   onFollowToggle,
   zoom,
   onZoomChange,
+  tape,
 }: TransportProps) {
   const playing = transport === 'playing'
   const takingPlace = recording === 'recording' || recording === 'finishing'
+  // Off its own speed, or with a hand on it: the bar says so until it is back.
+  const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   return (
     <div className="flex items-stretch" role="group" aria-label="Transport">
       <button
         type="button"
-        onClick={() => onTransportChange(playing ? 'paused' : 'playing')}
-        className={`al-cell w-10 ${playing ? 'al-cell--on' : ''}`}
+        onClick={(event) => {
+          if (tape?.answered(event)) return
+          onTransportChange(playing ? 'paused' : 'playing')
+        }}
+        onPointerDown={tape?.onPointerDown}
+        onPointerMove={tape?.onPointerMove}
+        onPointerUp={tape?.onPointerUp}
+        onPointerCancel={tape?.onPointerUp}
+        onLostPointerCapture={tape?.onPointerUp}
+        className={`al-cell relative w-10 ${playing ? 'al-cell--on' : ''} ${tape ? 'touch-none' : ''} ${tape?.held ? 'cursor-ew-resize' : ''}`}
         data-testid="transport-play-pause"
+        data-tape={
+          tape ? (tape.locked ? 'locked' : tape.held ? 'held' : drifting ? 'returning' : 'rest') : undefined
+        }
         aria-label={playing ? 'Pause' : 'Play'}
-        title={playing ? 'Pause where it is (Shift+Space)' : 'Play from the playhead (Space)'}
+        title={playTitle(playing, tape !== undefined)}
       >
+        {drifting && (
+          <span
+            className="al-tape"
+            style={{ '--al-tape-reach': tapeReach(tape.speed) } as CSSProperties}
+            aria-hidden="true"
+          />
+        )}
         {playing ? (
           <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
             <rect x="1.5" y="1" width="2.5" height="8" fill="currentColor" />
@@ -151,7 +189,26 @@ export default function Transport({
       >
         <span className="text-al-control-value">{playheadSec.toFixed(2).padStart(5, '0')}</span>
         <span className="px-1 text-al-dim">/</span>
-        {LOOP_LENGTH_SEC}s
+        {drifting ? (
+          // In the place of the loop's length, and as wide: how far off speed the tape runs.
+          <span
+            className={`w-[5ch] text-right ${tape.locked ? 'text-al-dim' : 'text-al-control-value'}`}
+            data-testid="tape-speed"
+            aria-live="off"
+            title={
+              tape.locked
+                ? TAPE_LOCKED_TITLE
+                : 'How much faster or slower than its own speed the tape is running'
+            }
+          >
+            {tape.locked ? 'rec' : tapeLabel(tape.speed)}
+          </span>
+        ) : tape ? (
+          // Room for the drift, so nothing in the bar moves when a hand takes the tape.
+          <span className="w-[5ch] text-right">{LOOP_LENGTH_SEC}s</span>
+        ) : (
+          `${LOOP_LENGTH_SEC}s`
+        )}
       </span>
       {zoom !== undefined && onZoomChange && (
         <>

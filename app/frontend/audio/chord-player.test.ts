@@ -13,7 +13,7 @@ function parameters(setup: Partial<ChordSetup> = {}) {
 }
 
 function rig(p = parameters()) {
-  const state = { clock: 100, timeline: null as number | null, ticking: 0 }
+  const state = { clock: 100, timeline: null as number | null, ticking: 0, speed: 1 }
   const events: string[] = []
   const steps: number[] = []
   const wraps: number[] = []
@@ -21,6 +21,7 @@ function rig(p = parameters()) {
   const player = new ChordPlayer(p, {
     now: () => state.clock,
     timeline: () => state.timeline,
+    speed: () => state.speed,
     noteOn: (note, velocity) => events.push(`on ${note} ${velocity}`),
     noteOff: (note) => events.push(`off ${note}`),
     onStep: (step) => steps.push(step),
@@ -44,7 +45,7 @@ function rig(p = parameters()) {
     while (state.clock < end - 1e-9) {
       const delta = Math.min(step, end - state.clock)
       state.clock += delta
-      if (state.timeline !== null) state.timeline += delta
+      if (state.timeline !== null) state.timeline += delta * state.speed
       callback?.()
     }
   }
@@ -165,6 +166,87 @@ describe('ChordPlayer', () => {
     advance(0.005)
     expect(events).toEqual([...offs(chords[1]), ...ons(chords[0])])
     expect(steps).toEqual([0, 1, 0])
+  })
+
+  it('follows a timeline that runs fast or slow, as tape pushed by hand does, without striking a chord twice', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, steps, wraps, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    state.speed = 1.06
+    // Eight seconds of timeline a chord: the second comes sooner on the clock.
+    advance(8 / 1.06 - 0.01)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0])])
+    advance(0.02)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0]), ...ons(chords[1])])
+    state.speed = 0.94
+    advance(8 / 0.94 + 0.02)
+    expect(steps).toEqual([0, 1, 2])
+    // Played through at whatever speed, the four still count as played through.
+    state.speed = 1.03
+    advance(16 / 1.03 + 0.05)
+    expect(steps).toEqual([0, 1, 2, 3, 0])
+    expect(wraps).toHaveLength(1)
+  })
+
+  it('takes a speed on its way from one to another for no jump, however coarse the timer', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    advance(1)
+    // The hand pushes between two ticks a third of a second apart: the timeline
+    // has run at something between the two speeds, here halfway.
+    state.clock += 0.3
+    state.timeline += 0.3 * 1.03
+    state.speed = 1.06
+    player.tick()
+    advance(1, 0.3)
+    state.clock += 0.3
+    state.timeline += 0.3 * 0.99
+    state.speed = 0.94
+    player.tick()
+    advance(1, 0.3)
+    expect(events).toEqual(ons(chords[0]))
+  })
+
+  it('still takes a move of the timeline for one while the tape drifts', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    state.speed = 1.05
+    advance(2)
+    events.length = 0
+    // Moved on by a tenth of a second: more than any drift makes of one tick.
+    state.timeline! += 0.1
+    advance(0.005)
+    expect(events).toEqual([...offs(chords[0]), ...ons(chords[0])])
+    // And back to the top.
+    events.length = 0
+    state.timeline = 0
+    advance(0.005)
+    expect(events).toEqual([...offs(chords[0]), ...ons(chords[0])])
+  })
+
+  it('goes by the clock alone once the timeline stops, whatever speed it was at', () => {
+    const p = { ...parameters({ length: 2 }), gate: 90 }
+    const chords = voiceChords(p)
+    const { events, player, advance, state } = rig(p)
+    state.timeline = 0
+    player.start()
+    state.speed = 1.06
+    advance(3)
+    // 3.18 s in. Stopped: the speed means nothing off the timeline, and the
+    // second chord is due 4.82 s later by the clock.
+    state.timeline = null
+    advance(4.7)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0])])
+    advance(0.2)
+    expect(events).toEqual([...ons(chords[0]), ...offs(chords[0]), ...ons(chords[1])])
   })
 
   it('plays a change of chords: at once on a held chord, on the next hit of a pulse', () => {

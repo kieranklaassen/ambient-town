@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-92 things a person can do: 87 an agent can do too, through 80 tools, and 5 only a person can.
+93 things a person can do: 88 an agent can do too, through 81 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -155,6 +155,7 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Play, pause, stop | Header transport; Space, Shift+Space | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
 | Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home | `seek` |  |
+| Push and pull the tape: play a little faster or slower, by hand | Header transport: hold Play and drag right or left | `set_tape_speed` | A hand lets go and the tape comes back up to speed; the agent holds a speed until it sets 1 again. Not while a take is recorded. |
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; L | `set_loop` |  |
@@ -296,6 +297,7 @@ A new control needs its tool and its row:
 | --- | --- | --- |
 | `set_transport` | Play, pause or stop | needs audio |
 | `seek` | Move the playhead | needs audio |
+| `set_tape_speed` | Push or pull the tape | needs audio |
 | `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
 | `undo` | Undo |  |

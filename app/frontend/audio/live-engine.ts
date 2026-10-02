@@ -42,6 +42,12 @@
 // is an edit of the document, on the live input it is done to the graph. A
 // preview of a preset or a chain is rendered elsewhere and played straight
 // into the master, beside the session.
+//
+// The timeline can run a little fast or slow against the clock (`setSpeed`):
+// a hand on the tape (`tape.ts`). The strokes are what is on the tape, so
+// they sound higher or lower with it and their level lanes keep their place;
+// the chords change where the playhead is; keys, the live input and the
+// reverb are not on the tape. A take is recorded at the clock's own speed.
 
 import {
   Arbiter,
@@ -223,6 +229,10 @@ export const STROKE_PASSED_SEC = 0.03
 /** How long past its last sound, and the room that rang in, a stand-in's track is kept. */
 const STAND_IN_TRACK_GRACE_SEC = 1
 
+/** The timeline's speed is kept inside these, whoever asks: a quarter to four times the clock. */
+export const MIN_SPEED = 0.25
+export const MAX_SPEED = 4
+
 /** What a recording of the live input reports back; the engine supplies the rest of `LoopRecorderOptions`. */
 export type LoopRecordingHandlers = Pick<
   LoopRecorderOptions,
@@ -347,6 +357,8 @@ export class LiveEngine {
   // with the sound each plays, until they have been entered afresh.
   private readonly strokeEdits: StrokeEdits
   private readonly rejoinDue = new Map<string, number>()
+  // What each hand on the timeline's speed asks of it; the product is the transport's rate.
+  private readonly speeds = new Map<string, number>()
   private rejoinTimer: ReturnType<typeof setTimeout> | null = null
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
@@ -561,6 +573,60 @@ export class LiveEngine {
     }
     this.rejoinDue.clear()
     this.engine.scheduler.rejoin(clipIds)
+  }
+
+  // The timeline's speed --------------------------------------------------------
+
+  /** How fast the timeline runs against the clock: 1 unless something has a hand on it. */
+  get speed(): number {
+    return this.engine.transport.rate
+  }
+
+  /**
+   * True while the timeline has to run at the clock's own speed: a take is
+   * being recorded, or a layer just recorded is still playing its first time
+   * round in place of its stroke. Both are placed by the clock.
+   */
+  get speedHeld(): boolean {
+    if (this.loopRecorderValue && this.loopRecorderValue.state !== 'idle') return true
+    const now = this.context.currentTime
+    for (const { bridge } of this.standIns.values()) if (bridge.playingAt(now)) return true
+    return false
+  }
+
+  /**
+   * Runs the timeline `factor` times as fast for `source` (a hand on the tape
+   * is "tape"; anything else that moves the speed takes a name of its own),
+   * from now on and without a jump. Each source has its own factor and the
+   * timeline runs at their product, so two of them do not undo each other; 1
+   * takes a source's hand off. The strokes play as tape does, higher and
+   * sooner or lower and later. False, and nothing changes, while the speed is
+   * held (`speedHeld`) or when `factor` is not a positive number.
+   */
+  setSpeed(source: string, factor: number): boolean {
+    if (!Number.isFinite(factor) || factor <= 0) return false
+    if (factor !== 1 && this.speedHeld) return false
+    if (factor === 1) this.speeds.delete(source)
+    else this.speeds.set(source, factor)
+    this.applySpeed()
+    return true
+  }
+
+  /** What `source` last asked of the speed; 1 when it has no hand on it. */
+  speedOf(source: string): number {
+    return this.speeds.get(source) ?? 1
+  }
+
+  /** Takes every hand off: the timeline runs at the clock's speed. */
+  private steadySpeed(): void {
+    this.speeds.clear()
+    this.applySpeed()
+  }
+
+  private applySpeed(): void {
+    let rate = 1
+    for (const factor of this.speeds.values()) rate *= factor
+    this.engine.transport.setRate(Math.min(MAX_SPEED, Math.max(MIN_SPEED, rate)))
   }
 
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
@@ -1071,6 +1137,8 @@ export class LiveEngine {
       ticker: this.engine.scheduler,
       recorder,
       ...handlers,
+      // A take is placed by the clock: no hand stays on the tape while one is recorded.
+      steady: () => this.steadySpeed(),
       // Beside the strokes, so a stand-in takes the Clips level and pan as its
       // stroke will, and placed as that stroke's clip will be.
       bridgeOutput: (pass, startSec) =>

@@ -105,6 +105,9 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       case 'sample':
         // The library's sample-device message; the sine core plays no sample of its own.
         break
+      case 'meters':
+        // The library's meter-readback message; the sine core has no readings to report.
+        break
       default: {
         const unhandled: never = message
         throw new Error(`Unhandled instrument message: ${JSON.stringify(unhandled)}`)
