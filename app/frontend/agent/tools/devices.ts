@@ -552,7 +552,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_plugins',
     title: 'Read the plug-in host',
     description:
-      'The desktop app\'s plug-in host as its Plug-ins tab shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could not load, and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
+      'The desktop app\'s plug-in host as its Plug-ins list shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could not load, and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
     area: 'devices',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -562,7 +562,7 @@ export const deviceTools: AgentTool[] = [
     name: 'scan_plugins',
     title: 'Scan for plug-ins',
     description:
-      'Looks through the standard plug-in folders for new plug-ins: the Plug-ins tab\'s Scan. With fresh, forgets what was found before (failures included) and looks at every file again: Rescan all. A scan of many plug-ins takes minutes; this returns when it is done.',
+      'Looks through the standard plug-in folders for new plug-ins: the Plug-ins list\'s Scan. With fresh, forgets what was found before (failures included) and looks at every file again: Rescan all. A scan of many plug-ins takes minutes; this returns when it is done.',
     area: 'devices',
     input: object({ fresh: boolean('Forget what was found and look at every file again.') }),
     run: async (args: { fresh?: boolean }, host) => {
@@ -580,7 +580,7 @@ export const deviceTools: AgentTool[] = [
     name: 'set_plugin_buffer',
     title: 'Set the plug-in buffer',
     description:
-      'How many frames the trip to the plug-in host and back may take: the Plug-ins tab\'s Buffer. Larger is safer against dropouts and adds delay; "auto" follows the audio device. Applies to plug-ins added from now on.',
+      'How many frames the trip to the plug-in host and back may take: the Plug-ins list\'s Buffer. Larger is safer against dropouts and adds delay; "auto" follows the audio device. Applies to plug-ins added from now on.',
     area: 'devices',
     input: object(
       { buffer: { description: '"auto", or a frame count.', enum: [...PLUGIN_BUFFER_CHOICES] } },

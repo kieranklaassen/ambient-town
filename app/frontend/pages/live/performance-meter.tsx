@@ -308,7 +308,7 @@ export default function PerformanceMeter({
         The one cell of the bar that gives way: its place shrinks when the bar's other cells need the room, whatever
         they are, and the cell fits itself to what is left. The memory half goes first, then the cell.
       */}
-      <span className="@container flex min-w-0 shrink grow-0 basis-[140px] justify-end overflow-hidden">
+      <span className="@container flex min-w-0 shrink grow-0 basis-[140px] justify-end overflow-hidden [contain-intrinsic-inline-size:140px]">
         <button
           ref={buttonRef}
           type="button"
