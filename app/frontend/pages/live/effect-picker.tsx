@@ -276,6 +276,30 @@ function groupInfo(group: EffectGroup, channelLabel: string): string {
   }
 }
 
+/** What the info view says about a chip of the first row, by whether it is on. */
+function contextInfo(id: EffectContext, on: boolean, counted: boolean): string {
+  const number = counted ? ' The number is how many there are.' : ''
+  const back = on ? ' It is on: a second press goes back to All.' : ''
+  switch (id) {
+    case 'all':
+      return on
+        ? 'On: no chip beside it narrows the list, so it has every effect the search and the kind chips leave. The number is how many effects there are in all.'
+        : 'Lists every effect again, in place of the chip beside it that is on. The number is how many effects there are in all.'
+    case 'piece':
+      return `Narrows the list to effects already on a chain of this piece: the keys, a painted sound, the mic or the master.${number}${back}`
+    case 'recent':
+      return `Narrows the list to the effects added lately from an Add effect list, as this browser remembers them.${number}${back}`
+    case 'starred':
+      return `Narrows the list to the effects whose star is on. The star at the start of a row sets it, and this browser remembers it.${number}${back}`
+    case 'builtin':
+      return `Narrows the list to the effects the app comes with, leaving out the plug-ins found on this machine.${number}${back}`
+    default: {
+      const format = id.slice('format:'.length)
+      return `Narrows the list to the ${format === 'Plug-ins' ? 'plug-ins' : `${format} plug-ins`} the desktop app found on this machine, leaving out the effects the app comes with.${number}${back}`
+    }
+  }
+}
+
 /** A plug-in's format as its chip names it; one the host did not describe is just a plug-in. */
 function pluginFormat(row: EffectRow): string {
   return row.format ?? 'Plug-ins'
@@ -478,6 +502,7 @@ function AddEffect({
       onClick={() => setContext(context === id ? 'all' : id)}
       title={title}
       testId={`${testId}-context-${id}`}
+      info={infoProps(label, contextInfo(id, context === id, total !== undefined))}
     />
   )
 
@@ -561,6 +586,10 @@ function AddEffect({
         }}
         onEnter={(keepOpen) => cursor && pick(cursor, keepOpen)}
         testId={`${testId}-panel`}
+        info={infoProps(
+          'Effects to add',
+          `Every effect there is to add to the ${channelLabel} chain: a search and chips on top, the list on the left, and on the right what the row under the cursor is. Escape or a press outside closes it without adding one.`,
+        )}
       >
         <PickerSearch
           inputRef={searchRef}
@@ -574,9 +603,20 @@ function AddEffect({
           controls={`${panelId}-list`}
           activeId={activeId}
           testId="pick-search"
+          info={infoProps(
+            'Search effects',
+            infoText(
+              'Narrows the list as you type to the effects that have every typed word in their name, kind, maker, controls or presets, and lights the letters it found. A letter typed anywhere in the list lands here.',
+              'From here up and down move the cursor in the list, and return adds its row.',
+            ),
+          )}
         />
         <ChipRow
           label="Which effects"
+          info={infoProps(
+            'Which effects',
+            `Chips that choose which effects are listed. For ${channelLabel} sets their order and hides none. Of the others one is on at a time, and All is what they go back to.`,
+          )}
           end={
             formats.length > 0 && (
               <>
@@ -603,13 +643,26 @@ function AddEffect({
                 : `The effects are listed by kind. Click to put what suits ${channelLabel} first.`
             }
             testId={`${testId}-for`}
+            info={infoProps(
+              `For ${channelLabel}`,
+              forChannel
+                ? `On: the kinds of effect that usually suit ${channelLabel} lead the list, with everything else under them. A press lists the effects under their kinds. No effect is hidden either way.`
+                : `Off: the effects are listed under their kinds. A press puts the kinds that usually suit ${channelLabel} first, with everything else under them. No effect is hidden either way.`,
+            )}
           />
           {contextChip('all', 'All', 'Every effect', rows.length)}
           {contextChip('piece', 'In this piece', 'Only effects already on a chain of this piece', count((row) => inPiece.has(row.id)))}
           {contextChip('recent', 'Recent', 'Only effects added lately', count((row) => recent.includes(deviceKey(row.id))) || undefined)}
           {contextChip('starred', 'Starred', 'Only effects you starred', count((row) => starred.has(deviceKey(row.id))) || undefined)}
         </ChipRow>
-        <ChipRow label="Kind of effect" wrap>
+        <ChipRow
+          label="Kind of effect"
+          wrap
+          info={infoProps(
+            'Kind of effect',
+            'A chip for each kind of effect. One that is on narrows the list to its kind, and a second press lists every kind again. The numbers count what the search and the chips above leave of each kind.',
+          )}
+        >
           {kindLabels.map((label) => {
             const total = kinds.get(label) ?? 0
             return (
@@ -623,6 +676,14 @@ function AddEffect({
                 title={kind === label ? `Only ${label} is listed. Click to list every kind.` : `Only ${label}`}
                 testId={`${testId}-kind-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                 className="al-pick-chip--kind"
+                info={infoProps(
+                  label,
+                  kind === label
+                    ? `Only ${label} is listed now. A second press lists every kind again. The number counts the effects of this kind the search and the chips above leave.`
+                    : total === 0
+                      ? 'The search and the chips that are on leave no effect of this kind, so there is nothing to narrow the list to.'
+                      : `Narrows the list to ${label} alone. The number counts the effects of this kind the search and the chips above leave.`,
+                )}
               />
             )
           })}
@@ -637,14 +698,19 @@ function AddEffect({
             {...infoProps(
               'Effects',
               infoText(
-                'The effects the search and the chips leave, in groups. The cursor marks the row that is shown on the right and that return adds; the arrow keys move it.',
+                'Every effect the search and the chips leave, in groups. The cursor marks the row that is shown on the right and that return adds; the arrow keys move it.',
                 keysLine('↑ / ↓'),
               ),
             )}
           >
             {groups.map((group) => (
-              <div key={group.key} role="group" aria-label={group.label} {...infoProps(group.label, groupInfo(group, channelLabel))}>
-                <PickGroup label={group.label} count={group.rows.length} testId={`pick-group-${group.key}`} />
+              <div key={group.key} role="group" aria-label={group.label}>
+                <PickGroup
+                  label={group.label}
+                  count={group.rows.length}
+                  testId={`pick-group-${group.key}`}
+                  info={infoProps(group.label, groupInfo(group, channelLabel))}
+                />
                 {group.rows.map(({ row, found }) => {
                   const index = flat.findIndex((entry) => entry.row === row)
                   const selected = row === cursor
@@ -786,8 +852,8 @@ function AddEffect({
                   {...infoProps(
                     'Kind',
                     cursor.plugin
-                      ? 'Says this is a plug-in the desktop app found on this machine, not one built in: its kind, then its format and its maker where the plug-in host reported them.'
-                      : `The kind of effect this is, ${cursor.kind}, which the kind chips above narrow the list to, and that it is one of the effects the app comes with.`,
+                      ? 'Its kind, then its format and its maker where the plug-in host reported them. A plug-in is not built in: the desktop app found it on this machine.'
+                      : 'Its kind, one of those the kind chips above narrow the list to, and where it is from: built in says the app comes with it.',
                   )}
                 >
                   {cursor.plugin
@@ -855,6 +921,15 @@ function AddEffect({
                 disabled={!cursor}
                 title={cursor ? `Add ${cursor.name} to the end of the ${channelLabel} chain and close this` : 'Nothing is picked'}
                 testId="pick-action"
+                info={infoProps(
+                  `Add to ${channelLabel}`,
+                  cursor
+                    ? infoText(
+                        `Adds ${cursor.name} to the end of the ${channelLabel} chain${lastName ? `, after ${lastName}` : ''}, and closes the list. There it is heard on ${HEARD_ON[channel]}.`,
+                        keysLine('Enter'),
+                      )
+                    : 'Nothing to add: the search and the chips leave no effect in the list.',
+                )}
               >
                 {action}
               </ActionCell>
