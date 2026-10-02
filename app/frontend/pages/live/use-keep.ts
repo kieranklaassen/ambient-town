@@ -110,6 +110,34 @@ export interface KeepSection {
   newest: boolean
 }
 
+/**
+ * Each section of what the buffer holds and the line it takes, oldest first:
+ * a section is laid against the field and against the sections before it, as
+ * `keep` lays them, so two that cover the same stretch of the loop stack
+ * instead of sharing a line.
+ */
+function keepSections(
+  ghosts: readonly KeepGhost[],
+  strokes: readonly SampleRegion[],
+): Map<number, { row: number; pieces: KeepGhost[] }> {
+  const sections = new Map<number, KeepGhost[]>()
+  for (const ghost of ghosts) {
+    const pieces = sections.get(ghost.section)
+    if (pieces) pieces.push(ghost)
+    else sections.set(ghost.section, [ghost])
+  }
+  const placed = new Map<number, { row: number; pieces: KeepGhost[] }>()
+  const laid: { startSec: number; durationSec: number; row: number; rows: number }[] = []
+  for (const [section, pieces] of sections) {
+    const row = phraseRow([...strokes, ...laid], pieces, ROOM_ROWS, TAKE_ROWS, KEEP_MEET_SEC)
+    placed.set(section, { row, pieces })
+    for (const piece of pieces) {
+      laid.push({ startSec: piece.startSec, durationSec: piece.durationSec, row, rows: TAKE_ROWS })
+    }
+  }
+  return placed
+}
+
 /** The ghosts of what the buffer holds, each section on the first line of the room that is free for it. */
 export function keepGhostStrokes(
   ghosts: readonly KeepGhost[],
@@ -117,16 +145,9 @@ export function keepGhostStrokes(
   strokes: readonly SampleRegion[],
   colour: number,
 ): KeepGhostStroke[] {
-  const sections = new Map<number, KeepGhost[]>()
-  for (const ghost of ghosts) {
-    const pieces = sections.get(ghost.section)
-    if (pieces) pieces.push(ghost)
-    else sections.set(ghost.section, [ghost])
-  }
   const drawn: KeepGhostStroke[] = []
-  for (const [section, pieces] of sections) {
-    // Where it is drawn is where it lands: the same line `keep` picks.
-    const row = phraseRow(strokes, pieces, ROOM_ROWS, TAKE_ROWS, KEEP_MEET_SEC)
+  // Where it is drawn is where it lands: the same line `keep` picks.
+  for (const [section, { row, pieces }] of keepSections(ghosts, strokes)) {
     let low = Infinity
     let high = -Infinity
     for (const piece of pieces) {
@@ -312,6 +333,11 @@ export function useKeep(options: UseKeepOptions) {
     if (kept === 'input' && !engine.liveInputEnabled) {
       return refuse('The live input is off, so there is nothing of it to keep.')
     }
+    // The line its ghost is drawn on, read before the cut takes it out of the buffer.
+    const drawnRow =
+      named === undefined
+        ? null
+        : (keepSections(heldRef.current.ghosts, arrangement.strokes).get(named)?.row ?? null)
     const session = sessionRef.current
     const left = (): KeepOutcome | null =>
       sessionRef.current === session ? null : { kept: false, reason: 'The session was replaced, so nothing was kept.' }
@@ -364,13 +390,9 @@ export function useKeep(options: UseKeepOptions) {
         if (keepLands(kept)) {
           ensureSound(sampleId, name, url)
           // The line its ghost was drawn on: sections of one playing share it.
-          const row = phraseRow(
-            [...arrangement.strokes, ...laid],
-            phrase.layers,
-            ROOM_ROWS,
-            TAKE_ROWS,
-            KEEP_MEET_SEC,
-          )
+          const row =
+            drawnRow ??
+            phraseRow([...arrangement.strokes, ...laid], phrase.layers, ROOM_ROWS, TAKE_ROWS, KEEP_MEET_SEC)
           strokes = keptStrokes(phrase, { sampleId, name, url, sourceDurationSec: loaded.durationSec }, row)
           laid.push(...strokes)
         } else {
