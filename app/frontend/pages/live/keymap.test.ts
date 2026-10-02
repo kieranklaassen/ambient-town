@@ -568,7 +568,7 @@ describe('SHORTCUT_HELP', () => {
     expect(entry('Delete')?.description).toBe('Remove the selected stroke or marker')
     expect(entry('0')?.description).toBe('Mute or unmute the selected stroke')
     expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke')
-    expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke off the half-second grid')
+    expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke off the beat grid')
     for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Mod+D', 'Alt+drag']) {
       expect(entry(keys)?.deferred, keys).toBeUndefined()
     }

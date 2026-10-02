@@ -1053,6 +1053,63 @@ describe('LiveEngine follows the arrangement', () => {
     await live.close()
   })
 
+  it('takes a tempo change as one thing: the playhead stays on its beat and what sounds plays on', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    await addSound(live, 7)
+    await edit(
+      live,
+      { type: 'clip.add', track: 'brush-7', clip: { ...clip('a', 7, 1), durationSec: 8 } },
+      { type: 'clip.add', track: 'brush-7', clip: { ...clip('b', 7, 10), durationSec: 2 } },
+    )
+    live.engine.transport.start()
+    live.engine.scheduler.tick()
+    ctx.currentTime = 3
+    live.engine.scheduler.tick()
+    expect(ctx.sources).toHaveLength(1)
+
+    // 120 to 60 bpm: every time on the timeline doubles, written as the arrangement writes it.
+    live.retime(2, () =>
+      live.document.apply({
+        type: 'batch',
+        label: 'Change tempo',
+        ops: [
+          { type: 'tempo.set', segments: [{ atSec: 0, bpm: 60 }] },
+          { type: 'transport.loop', lengthSec: 64 },
+          { type: 'clip.update', track: 'brush-7', id: 'a', patch: { startSec: 2 } },
+          { type: 'clip.update', track: 'brush-7', id: 'b', patch: { startSec: 20 } },
+        ],
+      }),
+    )
+    await live.whenRendered()
+    expect(live.engine.transport.loop.lengthSec).toBe(64)
+    // Beat 6 was 3 s in and is 6 s in.
+    expect(live.engine.transport.position().positionSec).toBeCloseTo(6, 6)
+    // Every stroke moved, and none of them is an edit to be entered afresh.
+    await settled()
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].stopCalls.count).toBe(0)
+
+    // The stroke still to come starts on its beat, at the new tempo: 14 s on from here.
+    ctx.currentTime = 16.9
+    live.engine.scheduler.tick()
+    expect(ctx.sources).toHaveLength(2)
+    expect(ctx.sources[1].startCalls.calls[0]![0]).toBeCloseTo(17, 6)
+    await live.close()
+  })
+
+  it('makes an engine with the loop the field has at its tempo', async () => {
+    const { LIVE_ENGINE_OPTIONS } = await import('./live-engine')
+    const { DEFAULT_BPM, setFieldTempo } = await import('./tempo')
+    expect(LIVE_ENGINE_OPTIONS.loop).toEqual({ enabled: true, lengthSec: 32 })
+    setFieldTempo(60)
+    try {
+      expect({ ...LIVE_ENGINE_OPTIONS }.loop).toEqual({ enabled: true, lengthSec: 64 })
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
   it('has nothing to enter for an edit made before Play, or before the playhead was put elsewhere', async () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))

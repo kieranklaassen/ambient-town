@@ -20,11 +20,24 @@ import {
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { isTakeSampleId } from '@/audio/takes'
+import { LOOP_LENGTH_SEC, TEMPO_BPM, bpmLabel } from '@/audio/tempo'
 import { vibeOf, vibeStrength, type VibeSetting } from '@/audio/vibes'
 import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
 
 import type { AgentHost, SoundEntry } from '../host'
-import { boolean, choice, fail, integer, object, string } from '../tool'
+import { boolean, choice, fail, integer, object, round, string } from '../tool'
+
+/**
+ * Refuses a time past the end of the loop. A tool's schema can only hold the
+ * longest the loop ever is (at the slowest tempo); how long it is now depends
+ * on the tempo, so that is checked when the tool runs.
+ */
+export function withinLoop(name: string, sec: number | undefined): void {
+  if (sec === undefined || Math.abs(sec) <= LOOP_LENGTH_SEC + 1e-9) return
+  fail(
+    `${name} ${sec} is past the end of the loop, which is ${round(LOOP_LENGTH_SEC, 2)} seconds at ${bpmLabel(TEMPO_BPM)} bpm.`,
+  )
+}
 
 export const AUDIO_OFF =
   'The audio engine is not there yet: it starts by itself when the page opens. Call start_audio to wait for it, or to try again if it failed.'

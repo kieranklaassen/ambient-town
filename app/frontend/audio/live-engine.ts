@@ -329,9 +329,13 @@ export interface BrushTrack {
 export const LIVE_ENGINE_OPTIONS = {
   master: { gain: DEFAULT_MASTER_GAIN, meter: true },
   samples: { peaks: true, analysis: true },
-  loop: { enabled: true, lengthSec: LOOP_LENGTH_SEC },
+  // Read when an engine is made: the field's sixteen bars at its tempo then.
+  // The arrangement the engine follows sets it from there on.
+  get loop() {
+    return { enabled: true, lengthSec: LOOP_LENGTH_SEC }
+  },
   tickMs: SCHEDULE_TICK_MS,
-} as const satisfies Omit<EngineOptions, 'context'>
+} satisfies Omit<EngineOptions, 'context'>
 
 export type ReverbParam = 'mix' | 'decay' | 'damping' | 'predelayMs'
 
@@ -417,6 +421,8 @@ export class LiveEngine {
   // Strokes an edit changed where a sounding voice cannot follow, by clip id
   // with the sound each plays, until they have been entered afresh.
   private readonly strokeEdits: StrokeEdits
+  // True while a tempo change is being written: every stroke moves, and none of them is an edit.
+  private retiming = false
   private readonly rejoinDue = new Map<string, number>()
   // What each hand on the timeline's speed asks of it; the product is the transport's rate.
   private readonly speeds = new Map<string, number>()
@@ -641,13 +647,39 @@ export class LiveEngine {
    */
   private noteStrokeEdits(): void {
     const edited = this.strokeEdits.changed(this.document.score)
-    if (edited.length === 0) return
+    // A tempo change moves every stroke with the timeline under it: what
+    // sounds goes on sounding (`retime`), so there is nothing to enter afresh.
+    if (edited.length === 0 || this.retiming) return
     for (const { clipId, sampleId } of edited) this.rejoinDue.set(clipId, sampleId)
     if (this.rejoinTimer !== null) clearTimeout(this.rejoinTimer)
     this.rejoinTimer = setTimeout(() => {
       this.rejoinTimer = null
       void this.rejoinEdited()
     }, REJOIN_SETTLE_MS)
+  }
+
+  /**
+   * The field's tempo is changing. `change` writes it to the document, with
+   * every stroke moved to where its beat now is; `ratio` is the old tempo
+   * over the new one, which is what every time on the timeline is multiplied
+   * by. The engine takes the two as one thing: the playhead stays on its
+   * beat, strokes that sound go on sounding, and starts still to come fall on
+   * their beats at the new tempo.
+   */
+  retime(ratio: number, change: () => void): void {
+    if (this.renderer.isDisposed) {
+      change()
+      return
+    }
+    const before = this.document.score
+    this.retiming = true
+    try {
+      change()
+    } finally {
+      this.retiming = false
+    }
+    // Told only once the document did change: the stretch is for the render that change causes.
+    if (this.document.score !== before) this.renderer.stretchTimeline(ratio)
   }
 
   private forgetStrokeEdits(): void {

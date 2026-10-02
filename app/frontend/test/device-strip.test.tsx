@@ -1392,7 +1392,7 @@ describe('Chords in front of the instrument', () => {
     expect(screen.getByTestId('chords-key').textContent).toBe('in C major')
     expect((screen.getByTestId('chords-play') as HTMLButtonElement).disabled).toBe(true)
     expect(options('chords-feel')).toEqual(['House', 'Open', 'Arvo Pärt'])
-    expect(options('chords-length')).toEqual(['2 s', '4 s', '8 s', '16 s'])
+    expect(options('chords-length')).toEqual(['1 bar', '2 bars', '4 bars', '8 bars'])
     expect(select('chords-length').value).toBe('2')
     expect(options('chords-octave')).toEqual(['2', '3', '4', '5'])
     // Another channel's devices take its place; the chords belong to the instrument.

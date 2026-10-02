@@ -4,6 +4,7 @@
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundingPasses, strokeSounds } from '@/audio/passes'
+import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
 import { CLEAN_VIBE, VIBES, type VibeSetting } from '@/audio/vibes'
 import {
   DEPTH_FAR_HZ,
@@ -55,7 +56,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, describeVibe, findSound } from './shared'
+import { SOUND_ID, describeVibe, findSound, withinLoop } from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -72,13 +73,13 @@ const CHANCE_MIN = 0.05
 const PASSES_TOLD = 16
 
 export const STROKE_FIELDS = {
-  startSec: number(`Where it starts on the timeline, 0 to ${LOOP_LENGTH_SEC} seconds.`, {
+  startSec: number('Where it starts on the timeline, in seconds from 0 up to the loop\'s length (loopLengthSec).', {
     minimum: 0,
-    maximum: LOOP_LENGTH_SEC,
+    maximum: MAX_LOOP_LENGTH_SEC,
   }),
   durationSec: number(
     'How long it sounds. Longer than the sound and it repeats; shorter and it is cut. Left out, a new stroke is one pass of the sound.',
-    { minimum: MIN_CLIP_SEC, maximum: LOOP_LENGTH_SEC },
+    { minimum: MIN_CLIP_SEC, maximum: MAX_LOOP_LENGTH_SEC },
   ),
   row: integer(
     'The top row it sits on, 0 at the top. The field has depth: a lower row plays further away (quieter, duller, off to a side, deeper in the room), by as much as set_depth says.',
@@ -212,6 +213,8 @@ export function freeRow(strokes: readonly SampleRegion[], startSec: number, endS
 
 /** Applies what a call gave to a stroke, through the same limits the handles on the field keep. */
 export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
+  withinLoop('startSec', fields.startSec)
+  withinLoop('durationSec', fields.durationSec)
   let next = stroke
   if (fields.durationSec !== undefined) {
     const durationSec = snap ? Math.max(SNAP_SEC, snapSec(fields.durationSec)) : fields.durationSec
@@ -269,8 +272,9 @@ export async function sourceDuration(host: AgentHost, sound: SoundEntry): Promis
 
 function fieldOf(host: AgentHost) {
   return {
-    loopLengthSec: LOOP_LENGTH_SEC,
-    snapSec: SNAP_SEC,
+    bpm: host.arrangement.bpm,
+    loopLengthSec: round(LOOP_LENGTH_SEC, 4),
+    snapSec: round(SNAP_SEC, 4),
     fieldRows: ROOM_ROWS,
     depth: host.arrangement.snapshot.depth,
     seed: host.arrangement.snapshot.seed,
@@ -304,7 +308,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'add_strokes',
     title: 'Paint strokes',
-    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a ${LOOP_LENGTH_SEC}-second loop; starts and lengths snap to ${SNAP_SEC} s unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of sixteen bars, loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
     area: 'strokes',
     input: object(
       {
@@ -313,7 +317,7 @@ export const strokeTools: AgentTool[] = [
           object({ soundId: SOUND_ID, ...STROKE_FIELDS }, ['soundId', 'startSec']),
           { minItems: 1, maxItems: 64 },
         ),
-        snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
+        snap: boolean('Snap starts and lengths to the beat (default true).'),
         select: boolean('Select the last stroke painted, so the toolbar and the Strokes channel ("sound") show it.'),
       },
       ['strokes'],
@@ -377,7 +381,7 @@ export const strokeTools: AgentTool[] = [
           object({ strokeId: STROKE_ID, ...STROKE_FIELDS }, ['strokeId']),
           { minItems: 1, maxItems: 64 },
         ),
-        snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
+        snap: boolean('Snap starts and lengths to the beat (default true).'),
       },
       ['updates'],
     ),
@@ -435,13 +439,14 @@ export const strokeTools: AgentTool[] = [
       {
         strokeIds: list('The strokes to copy.', STROKE_ID, { minItems: 1, maxItems: 64 }),
         shiftSec: number('Place each copy this many seconds after (or, negative, before) its original.', {
-          minimum: -LOOP_LENGTH_SEC,
-          maximum: LOOP_LENGTH_SEC,
+          minimum: -MAX_LOOP_LENGTH_SEC,
+          maximum: MAX_LOOP_LENGTH_SEC,
         }),
       },
       ['strokeIds'],
     ),
     run: async (args: { strokeIds: string[]; shiftSec?: number }, host) => {
+      withinLoop('shiftSec', args.shiftSec)
       const copies = args.strokeIds.map((id) => {
         const stroke = findStroke(host, id)
         return args.shiftSec === undefined
@@ -465,8 +470,8 @@ export const strokeTools: AgentTool[] = [
     area: 'strokes',
     input: object(
       {
-        fromSec: number('Start of the span.', { minimum: 0, maximum: LOOP_LENGTH_SEC }),
-        toSec: number('End of the span.', { minimum: 0, maximum: LOOP_LENGTH_SEC }),
+        fromSec: number('Start of the span.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
+        toSec: number('End of the span.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
         strokeIds: list('Only these strokes.', STROKE_ID, { maxItems: 256 }),
         soundId: { ...SOUND_ID, description: 'Only strokes of this sound.' },
       },
@@ -474,6 +479,8 @@ export const strokeTools: AgentTool[] = [
     ),
     run: async (args: { fromSec: number; toSec: number; strokeIds?: string[]; soundId?: number }, host) => {
       if (args.toSec <= args.fromSec) fail('toSec has to be after fromSec.')
+      withinLoop('fromSec', args.fromSec)
+      withinLoop('toSec', args.toSec)
       const only = args.strokeIds ? new Set(args.strokeIds.map((id) => findStroke(host, id).id)) : null
       const before = host.arrangement.strokes
       const next = before.flatMap((stroke) =>

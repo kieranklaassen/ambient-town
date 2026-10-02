@@ -131,6 +131,17 @@ describe('Proposals', () => {
     expect(proposals.snapshot).toBe(before)
   })
 
+  it('keeps a ghost on its beat when the tempo changes', () => {
+    const proposals = new Proposals()
+    proposals.propose([{ stroke: stroke({ startSec: 4 }), note: null }], 'Claude Code')
+    proposals.tempoChanged(120, 60)
+    // Beat 8 is twice as many seconds in at half the tempo; it is as long as it was.
+    expect(proposals.snapshot.waiting[0].stroke).toMatchObject({ startSec: 8, durationSec: 8 })
+    const before = proposals.snapshot
+    proposals.tempoChanged(60, 60)
+    expect(proposals.snapshot).toBe(before)
+  })
+
   it('drops what was proposed with a sound that is deleted', () => {
     const proposals = new Proposals()
     const [gone, stays] = proposals.propose(

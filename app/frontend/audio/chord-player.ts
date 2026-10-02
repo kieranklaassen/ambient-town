@@ -89,7 +89,7 @@ const BROWSER_TIMER: ChordTimer = {
   clear: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
 }
 
-/** The chord engine as the app runs it: one beat is the timeline's half second. A bounce makes its own. */
+/** The chord engine as the app runs it: one beat is the field's beat, at the tempo it has now. A bounce makes its own. */
 export function createChordEngine(): ChordEngine {
   return new ChordEngine({
     beatsPerMinute: 60 / CHORD_BEAT_SEC,
@@ -163,6 +163,8 @@ export class ChordPlayer {
   tick(): void {
     if (!this.playing) return
     const clock = this.options.now()
+    // The field's tempo may have moved since the last tick.
+    this.engine.tempo = 60 / CHORD_BEAT_SEC
     // Off the timeline the chords run on the clock alone.
     const speed = this.origin === null ? (this.options.speed?.() ?? 1) : 1
     const elapsed = this.last ? (clock - this.last.clock) / CHORD_BEAT_SEC : 0

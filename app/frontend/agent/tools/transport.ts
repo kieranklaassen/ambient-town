@@ -5,6 +5,7 @@
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { SEED_MAX, SEED_MIN, anotherSeed, chanceLabel, strokeSounds } from '@/audio/passes'
 import { TAPE_MAX_DRIFT, clampTapeSpeed, tapeCents } from '@/audio/tape'
+import { BEAT_SEC, MAX_BPM, MAX_LOOP_LENGTH_SEC, MIN_BPM } from '@/audio/tempo'
 import { ZOOM_MAX, ZOOM_MIN } from '@/pages/live/timeline-view'
 
 import {
@@ -18,7 +19,7 @@ import {
   type AgentTool,
 } from '../tool'
 import type { AgentHost } from '../host'
-import { needEngine } from './shared'
+import { needEngine, withinLoop } from './shared'
 
 function transportOf(host: AgentHost) {
   const state = host.state()
@@ -27,12 +28,14 @@ function transportOf(host: AgentHost) {
     positionSec: round(state.playheadSec, 2),
     placedSec: round(state.startSec, 2),
     loop: host.arrangement.snapshot.loopEnabled,
-    loopLengthSec: LOOP_LENGTH_SEC,
+    bpm: host.arrangement.bpm,
+    loopLengthSec: round(LOOP_LENGTH_SEC, 4),
+    beatSec: round(BEAT_SEC, 4),
     pass: state.pass + 1,
   }
 }
 
-/** The most passes ahead a tool goes: far more than a sitting lasts (a pass is 32 s). */
+/** The most passes ahead a tool goes: far more than a sitting lasts (a pass is 32 s at 120 bpm). */
 const PASS_MAX = 9999
 
 /** The seed, the pass that is playing, and what the strokes left to chance do on it. */
@@ -47,6 +50,30 @@ export function chanceOf(host: AgentHost) {
     sittingOutThisPass: chancy
       .filter((stroke) => !strokeSounds(stroke, pass, seed))
       .map((stroke) => ({ strokeId: stroke.id, name: stroke.name, chance: chanceLabel(stroke.chance) })),
+  }
+}
+
+/** Ableton Link as the header's Link cell and the settings show it. */
+function linkOf(host: AgentHost) {
+  const { link } = host.state()
+  const here = link.status === 'on' || link.status === 'off'
+  return {
+    link: {
+      status: link.status,
+      ...(here
+        ? {
+            peers: link.peers,
+            sessionBpm: link.sessionBpm,
+            startStopSync: link.startStopSync,
+            audio: link.audio,
+            ...(link.audioError ? { audioError: link.audioError } : {}),
+            ...(link.unfollowedBpm !== null ? { notFollowingBpm: link.unfollowedBpm } : {}),
+            ...(link.offsetBeats !== 0 ? { beatsAheadOfTheBar: link.offsetBeats } : {}),
+            ...(link.waiting ? { waitingForTheBar: true } : {}),
+          }
+        : {}),
+    },
+    bpm: host.arrangement.bpm,
   }
 }
 
@@ -97,15 +124,16 @@ export const transportTools: AgentTool[] = [
   {
     name: 'seek',
     title: 'Move the playhead',
-    description: `Puts the playhead at a time on the timeline, 0 to ${LOOP_LENGTH_SEC} seconds, and it stays there: what a click in the ruler or on the open field does. Playing, the timeline carries on from that point at once, with the strokes it lands inside sounding from there. Stopped, the next play from "placed" starts there and the stop after it comes back to it. A timeline that follows scrolls to it.`,
+    description: `Puts the playhead at a time on the timeline, in seconds from 0 up to the loop's length (loopLengthSec), and it stays there: what a click in the ruler or on the open field does. Playing, the timeline carries on from that point at once, with the strokes it lands inside sounding from there. Stopped, the next play from "placed" starts there and the stop after it comes back to it. A timeline that follows scrolls to it.`,
     area: 'transport',
     input: object(
-      { positionSec: number('Seconds from the start.', { minimum: 0, maximum: LOOP_LENGTH_SEC }) },
+      { positionSec: number('Seconds from the start.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }) },
       ['positionSec'],
     ),
     needsAudio: true,
     run: async (args: { positionSec: number }, host) => {
       needEngine(host)
+      withinLoop('positionSec', args.positionSec)
       host.seek(args.positionSec)
       await host.settle()
       return transportOf(host)
@@ -157,7 +185,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_loop',
     title: 'Loop on or off',
-    description: `Whether the timeline starts over when it reaches ${LOOP_LENGTH_SEC} seconds (on by default), or plays through once and stops.`,
+    description: 'Whether the timeline starts over when it reaches its end, sixteen bars in (on by default), or plays through once and stops.',
     area: 'transport',
     input: object({ enabled: boolean('Loop the timeline.') }, ['enabled']),
     run: async (args: { enabled: boolean }, host) => {
@@ -194,6 +222,43 @@ export const transportTools: AgentTool[] = [
       else if (args.another) host.arrangement.setSeed(anotherSeed(before))
       await host.settle()
       return { ...chanceOf(host), ...(host.arrangement.snapshot.seed !== before ? { was: before } : {}) }
+    },
+  },
+  {
+    name: 'set_tempo',
+    title: 'Set the tempo',
+    description: `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute (120 until it is changed). The field is sixteen bars of four beats at any tempo, so the loop gets longer or shorter in seconds (loopLengthSec) and so does the beat that strokes and the chords snap to. Every stroke stays on its bar and beat: its start moves to where that beat now is, and its sound plays at the speed and pitch it always had, so a stroke near the end can ring past it. While it plays, the playhead stays on its beat and what sounds goes on sounding. Saved with the arrangement, and not an undo step. In an Ableton Link session (set_link) the tempo is the session's: setting it here changes it for every program in the session.`,
+    area: 'transport',
+    input: object({ bpm: number('Beats a minute.', { minimum: MIN_BPM, maximum: MAX_BPM }) }, ['bpm']),
+    run: async (args: { bpm: number }, host) => {
+      host.setTempo(args.bpm)
+      await host.settle()
+      return { ...transportOf(host), strokes: host.arrangement.strokes.length }
+    },
+  },
+  {
+    name: 'set_link',
+    title: 'Ableton Link',
+    description:
+      'Ableton Link keeps the field in time with Ableton Live and other Link apps on the same network: one tempo for all, and the same place in the bar. It runs in the desktop app only (status "absent" in a browser tab, which cannot reach the network Link uses, and "unavailable" when the desktop app\'s plug-in host is missing or was built without Link); there this tool only reports. enabled joins or leaves the session: joining one that is already there gives the field its tempo, and from then on a tempo change on either side moves both. Play then waits for the bar, a bar at most. startStopSync shares play and stop with peers that have it on too. audio sends the master to the session as a Link Audio channel named "Main", which Live can pick as an input to monitor or record. Called with nothing, it says how Link stands: peers, the session\'s tempo, and whether the field is following it.',
+    area: 'transport',
+    input: object({
+      enabled: boolean('Join the session (true) or leave it.'),
+      startStopSync: boolean('Share play and stop with peers that share theirs.'),
+      audio: boolean('Send the master over Link Audio.'),
+    }),
+    run: async (args: { enabled?: boolean; startStopSync?: boolean; audio?: boolean }, host) => {
+      const asked = args.enabled !== undefined || args.startStopSync !== undefined || args.audio !== undefined
+      const { status } = host.state().link
+      if (asked && status === 'absent') {
+        fail('Ableton Link runs in the desktop app: a browser tab cannot reach the network Link uses.')
+      }
+      if (asked && status === 'unavailable') {
+        fail('The desktop app\'s plug-in host is not running, or was built without Link (npm run desktop:host builds it).')
+      }
+      if (asked) await host.setLink(args)
+      await host.settle()
+      return linkOf(host)
     },
   },
   {

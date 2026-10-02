@@ -1,11 +1,19 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { tapeLabel, tapeReach } from '@/audio/tape'
 import { keyLine } from './info-keys'
+import {
+  DEFAULT_BPM,
+  FIELD_BARS,
+  MAX_BPM,
+  MIN_BPM,
+  bpmLabel,
+  clampBpm,
+  loopLengthAt,
+} from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
-import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
 import {
   KEEP_SOURCES,
@@ -19,6 +27,23 @@ import type { RecordingState } from './use-live-recording'
 import type { TapeHold } from './use-tape'
 
 export type TransportState = 'stopped' | 'playing' | 'paused'
+
+/** Ableton Link, as the bar's Link cell shows it. */
+export interface LinkCell {
+  /**
+   * `absent`: a browser tab, where Link cannot run. `unavailable`: the desktop
+   * app, with a plug-in host that is missing or was built without Link.
+   */
+  status: 'absent' | 'unavailable' | 'off' | 'on'
+  /** Other programs in the session. */
+  peers: number
+  /** Play was pressed and the transport is waiting for its place in the session's bar. */
+  waiting: boolean
+  /** The session's tempo when the field cannot take it; null otherwise. */
+  unfollowedBpm: number | null
+  /** How far ahead of the session's bar a hand on the tape left the field, in beats. */
+  offsetBeats: number
+}
 
 interface TransportProps {
   transport: TransportState
@@ -54,6 +79,111 @@ interface TransportProps {
   tape?: TapeHold
   /** The timeline's markers; left out, the bar has no cells to step between them. */
   markers?: { count: number; onPrevious: () => void; onNext: () => void }
+  /** The field's tempo, in beats a minute; left out, the bar has no tempo. */
+  bpm?: number
+  onBpmChange?: (bpm: number) => void
+  /** Ableton Link; left out, the bar has no Link cell. */
+  link?: LinkCell
+  onLinkToggle?: () => void
+}
+
+/** What the Link cell says in it: "Link" while it is off, and the count of other programs in the session while it is on. */
+export function linkLabel(link: LinkCell): string {
+  if (link.status !== 'on') return 'Link'
+  return link.peers === 1 ? '1 Link' : `${link.peers} Links`
+}
+
+/** What the Link cell says when it is pointed at. */
+export function linkTitle(link: LinkCell): string {
+  switch (link.status) {
+    case 'absent':
+      return 'Ableton Link keeps the tempo and the bar in time with Live and other apps on your network. It runs in the desktop app: a browser tab cannot reach the network Link uses'
+    case 'unavailable':
+      return 'Ableton Link needs the desktop app\'s plug-in host, built with Link. Build it with npm run desktop:host'
+    case 'off':
+      return 'Ableton Link is off. Click to keep the tempo and the bar in time with Live and other Link apps on your network'
+    case 'on': {
+      const others =
+        link.peers === 0
+          ? 'Nobody else is in the session yet'
+          : `In time with ${link.peers} other ${link.peers === 1 ? 'program' : 'programs'}`
+      if (link.unfollowedBpm !== null) {
+        return `Ableton Link is on, but the session is at ${bpmLabel(link.unfollowedBpm)} bpm and the field goes from ${MIN_BPM} to ${MAX_BPM}: it is not following`
+      }
+      if (link.waiting) return `Ableton Link is on. ${others}; waiting for the bar to start`
+      if (link.offsetBeats !== 0) {
+        const beats = Math.abs(link.offsetBeats).toFixed(2)
+        return `Ableton Link is on. ${others}, ${beats} of a beat ${link.offsetBeats > 0 ? 'ahead of' : 'behind'} the bar, where the tape was left. Play again to start on the bar`
+      }
+      return `Ableton Link is on. ${others}. Click to leave the session`
+    }
+  }
+}
+
+/** What the info view says of the Link cell: what the tooltip does, and what being in a session changes. */
+export function linkInfo(link: LinkCell): string {
+  return infoText(
+    `${linkTitle(link)}.`,
+    link.status === 'on' &&
+      'In a session a tempo set on either side is everyone\'s, and Play waits for the bar the others are on.',
+  )
+}
+
+interface TempoFieldProps {
+  bpm: number
+  onChange: (bpm: number) => void
+}
+
+/** The field's tempo. Typing a tempo and the arrow keys both set it; the strokes keep their beats. */
+function TempoField({ bpm, onChange }: TempoFieldProps) {
+  // What is being typed, so "98." is not rewritten to "98" under the caret.
+  const [draft, setDraft] = useState<string | null>(null)
+  const shown = draft ?? bpmLabel(bpm)
+  return (
+    <label
+      className="flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim max-[1840px]:pr-0"
+      title={`Tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The field is ${FIELD_BARS} bars, so the loop is ${formatSeconds(loopLengthAt(bpm))} seconds long at this tempo. Strokes keep their bar and beat when it changes, and play at their own speed`}
+      {...infoProps(
+        'Tempo',
+        infoText(
+          `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The field is ${FIELD_BARS} bars at any tempo: ${formatSeconds(loopLengthAt(bpm))} seconds at this one.`,
+          'Strokes keep their bar and beat when it changes, and play at the speed and pitch they always had. Type a tempo, or step it with the arrow keys. In a Link session it is the session\'s tempo.',
+        ),
+      )}
+    >
+      <input
+        type="number"
+        min={MIN_BPM}
+        max={MAX_BPM}
+        step={1}
+        value={shown}
+        onChange={(event) => {
+          const typed = event.target.valueAsNumber
+          const inRange = Number.isFinite(typed) && typed >= MIN_BPM && typed <= MAX_BPM
+          // Out of range while it is typed ("9" on the way to "98") waits for the rest.
+          setDraft(inRange && clampBpm(typed) === typed ? null : event.target.value)
+          if (inRange) onChange(clampBpm(typed))
+        }}
+        onBlur={() => setDraft(null)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur()
+        }}
+        aria-label="Tempo"
+        // No spinner: it would take half the cell. The arrow keys still step.
+        className="al-field [appearance:textfield] px-1 text-right font-mono text-[10px] tabular-nums text-al-control-value [&::-webkit-inner-spin-button]:appearance-none"
+        // As wide as what it says, and never narrower than three figures: the bar has no room to spare.
+        style={{ width: `calc(${Math.max(3, shown.length)}ch + 8px)` }}
+        data-testid="tempo"
+      />
+      {/* The unit gives way first where the bar is full: the number is the tempo with or without it. */}
+      <span className="pl-1 max-[1840px]:hidden">bpm</span>
+    </label>
+  )
+}
+
+/** Seconds as the bar shows them: whole when they are, to two places otherwise. */
+function formatSeconds(sec: number): string {
+  return String(Math.round(sec * 100) / 100)
 }
 
 /** What the pass readout says: which pass it is, and what the count is for. */
@@ -186,13 +316,40 @@ export default function Transport({
   onPassChange,
   tape,
   markers,
+  bpm,
+  onBpmChange,
+  link,
+  onLinkToggle,
 }: TransportProps) {
   const playing = transport === 'playing'
   const takingPlace = recording === 'recording' || recording === 'finishing'
   // Off its own speed, or with a hand on it: the bar says so until it is back.
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
+  const linkable = link?.status === 'on' || link?.status === 'off'
+  // The loop's length at this tempo: sixteen bars, however many seconds that is.
+  const loopLabel = `${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM))}s`
   return (
     <div className="flex items-stretch" role="group" aria-label="Transport">
+      {link !== undefined && (
+        <button
+          type="button"
+          onClick={onLinkToggle}
+          disabled={!linkable}
+          className={`al-cell min-w-10 border-l border-al-border max-[1840px]:min-w-0 ${link.status === 'on' ? 'al-cell--on' : ''} ${
+            link.status === 'on' && (link.unfollowedBpm !== null || link.offsetBeats !== 0) ? 'al-cell--target' : ''
+          }`}
+          aria-pressed={link.status === 'on'}
+          aria-label="Ableton Link"
+          data-testid="transport-link"
+          data-link={link.status}
+          data-peers={link.peers}
+          title={linkTitle(link)}
+          {...infoProps('Ableton Link', linkInfo(link))}
+        >
+          {linkLabel(link)}
+        </button>
+      )}
+      {bpm !== undefined && onBpmChange && <TempoField bpm={bpm} onChange={onBpmChange} />}
       <button
         type="button"
         onClick={(event) => {
@@ -349,7 +506,7 @@ export default function Transport({
         {...infoProps(
           'Loop',
           infoText(
-            `Starts the field over each time playing reaches the end of its ${LOOP_LENGTH_SEC} seconds. Off, the field plays once and stops there.`,
+            `Starts the field over each time playing reaches the end of its ${FIELD_BARS} bars (${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM))} seconds at this tempo). Off, the field plays once and stops there.`,
             keyLine('loop.toggle'),
           ),
         )}
@@ -442,7 +599,7 @@ export default function Transport({
         {drifting ? (
           // In the place of the loop's length, and as wide: how far off speed the tape runs.
           <span
-            className={`w-[5ch] text-right ${tape.locked ? 'text-al-dim' : 'text-al-control-value'}`}
+            className={`w-[6ch] text-right ${tape.locked ? 'text-al-dim' : 'text-al-control-value'}`}
             data-testid="tape-speed"
             aria-live="off"
             {...infoProps(
@@ -461,9 +618,9 @@ export default function Transport({
           </span>
         ) : tape ? (
           // Room for the drift, so nothing in the bar moves when a hand takes the tape.
-          <span className="w-[5ch] text-right">{LOOP_LENGTH_SEC}s</span>
+          <span className="w-[6ch] text-right">{loopLabel}</span>
         ) : (
-          `${LOOP_LENGTH_SEC}s`
+          loopLabel
         )}
       </span>
       {pass !== undefined && onPassChange && (
