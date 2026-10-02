@@ -1,5 +1,9 @@
 import { useState, type ReactNode } from 'react'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine } from './info-keys'
+
 // What the browser's three lists share: the play cell that leads a row, the
 // line that runs along a row while it sounds, the header a group folds under,
 // the filter row with the Preview cell, and the footer the picked row opens in.
@@ -24,10 +28,12 @@ interface PlayCellProps {
   label: string
   title?: string
   testId?: string
+  /** What the cell does now, for the info view; its name there is Play, or Stop while the row sounds. */
+  info: string
 }
 
 /** The square cell that leads a row: play, or stop while the row sounds. */
-export function PlayCell({ playing, rendering = false, disabled, onClick, label, title, testId }: PlayCellProps) {
+export function PlayCell({ playing, rendering = false, disabled, onClick, label, title, testId, info }: PlayCellProps) {
   return (
     <button
       type="button"
@@ -42,6 +48,7 @@ export function PlayCell({ playing, rendering = false, disabled, onClick, label,
       className={`al-cell w-5 px-0 ${playing ? 'al-cell--on' : 'border-al-line'}`}
       data-testid={testId}
       data-state={rendering ? 'rendering' : playing ? 'playing' : 'idle'}
+      {...infoProps(playing || rendering ? 'Stop' : 'Play', info)}
     >
       {rendering ? (
         '…'
@@ -80,12 +87,27 @@ interface GroupHeaderProps {
   /** Left out, the group cannot be folded now (a filter shows every match). */
   onToggle?: () => void
   testId?: string
+  /** What the group holds, for the info view: a sentence after the one on folding. */
+  info?: string
 }
 
 /** A group's header: its name, how many rows it holds, and a click to fold it. */
-export function GroupHeader({ label, count, open, onToggle, testId }: GroupHeaderProps) {
+export function GroupHeader({ label, count, open, onToggle, testId, info }: GroupHeaderProps) {
   return (
-    <div className="sticky top-0 z-10 flex h-5 items-stretch border-b border-al-border bg-al-panel text-[10px] text-al-muted">
+    <div
+      className="sticky top-0 z-10 flex h-5 items-stretch border-b border-al-border bg-al-panel text-[10px] text-al-muted"
+      {...infoProps(
+        'Group',
+        infoText(
+          !onToggle
+            ? 'Stays open while a filter is typed, so every match shows. The number counts the matches in this group.'
+            : open
+              ? 'Folds the rows of this group away under its header. The number counts them, folded or not.'
+              : 'Opens this group again to show its rows. The number counts them, folded or not.',
+          info,
+        ),
+      )}
+    >
       <h3 className="flex min-w-0 flex-1 font-normal">
         <button
           type="button"
@@ -126,10 +148,12 @@ interface FilterRowProps extends PreviewModeProps {
   label: string
   testId: string
   countTestId: string
+  /** What the filter matches against, for the info view. */
+  info: string
 }
 
 /** The filter box with, at its right, how many rows the list shows and the Preview cell. */
-export function FilterRow({ value, onChange, count, label, testId, countTestId, previewMode = false, onPreviewModeChange }: FilterRowProps) {
+export function FilterRow({ value, onChange, count, label, testId, countTestId, info, previewMode = false, onPreviewModeChange }: FilterRowProps) {
   return (
     <div className="flex h-5 shrink-0 border-b border-al-border bg-al-sunken">
       <input
@@ -140,8 +164,15 @@ export function FilterRow({ value, onChange, count, label, testId, countTestId, 
         className="al-field min-w-0 flex-1"
         aria-label={label}
         data-testid={testId}
+        {...infoProps('Filter', infoText(info, keyLine('Mod+F')))}
       />
-      <span className="flex shrink-0 items-center px-1.5 font-mono text-[9px] text-al-dim" data-testid={countTestId}>{count}</span>
+      <span
+        className="flex shrink-0 items-center px-1.5 font-mono text-[9px] text-al-dim"
+        data-testid={countTestId}
+        {...infoProps('Count', 'How many rows the list holds, or with a filter typed how many match. Rows in folded groups count too.')}
+      >
+        {count}
+      </span>
       {onPreviewModeChange && (
         <button
           type="button"
@@ -150,6 +181,15 @@ export function FilterRow({ value, onChange, count, label, testId, countTestId, 
           title={previewMode ? 'Preview is on: a click on a row plays it as well as picking it. Click to turn it off.' : 'Preview is off: a click on a row only picks it, and its play cell still plays it. Click to turn it on.'}
           className={`al-cell border-l border-r-0 border-al-border text-[10px] ${previewMode ? 'al-cell--on' : ''}`}
           data-testid="preview-mode"
+          {...infoProps(
+            'Preview',
+            infoText(
+              previewMode
+                ? 'Makes a click on a row play it as well as pick it. It is on now: turn it off to pick rows in silence. The play cell at the start of a row plays it either way.'
+                : 'Makes a click on a row play it as well as pick it. It is off now, so a click only picks, and the play cell at the start of a row still plays it.',
+              'One setting for samples, presets and chains, remembered in this browser.',
+            ),
+          )}
         >
           Preview
         </button>
@@ -159,9 +199,9 @@ export function FilterRow({ value, onChange, count, label, testId, countTestId, 
 }
 
 /** The foot of a list: what the picked row is, under a rule, with its action last. */
-export function ListFooter({ children, testId }: { children: ReactNode; testId?: string }) {
+export function ListFooter({ children, testId, infoTitle, info }: { children: ReactNode; testId?: string; infoTitle: string; info: string }) {
   return (
-    <div className="flex shrink-0 flex-col border-t border-al-rule bg-al-panel" data-testid={testId}>
+    <div className="flex shrink-0 flex-col border-t border-al-rule bg-al-panel" data-testid={testId} {...infoProps(infoTitle, info)}>
       {children}
     </div>
   )

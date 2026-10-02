@@ -4,6 +4,7 @@ import {
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
 } from '@kieranklaassen/live-mix/dsp'
+import { infoProps } from '@kieranklaassen/live-mix/react'
 
 import {
   CHAINS,
@@ -63,6 +64,14 @@ const PRESET_ROWS: PatchRow<PresetPatch>[] = PRESETS.map(presetRow)
 const CHAIN_ROWS: PatchRow<ChainPatch>[] = CHAINS.map(chainRow)
 
 const channelLabel = (id: DeviceChannel) => DEVICE_CHANNELS.find((channel) => channel.id === id)!.label
+
+/** What each channel is, as the Onto bar's cells say it in the info view. */
+const CHANNEL_INFO: Record<DeviceChannel, string> = {
+  instrument: 'the instrument you play from the keys and the chords',
+  sound: 'one painted sound, that of the selected stroke or else the brush',
+  input: 'the live input',
+  master: 'the whole mix, after every other channel',
+}
 
 const NOTHING_LOADED: ReadonlyMap<string, string> = new Map()
 
@@ -124,6 +133,10 @@ export function PresetBrowser({
       onStopPreview={preview.stop}
       loadLabel={`Load onto ${keys}`}
       loadHint={`Puts this instrument and its effects on ${keys}, in place of what is there`}
+      auditionInfo="Eight seconds of the preset playing a phrase. A granular synth or sampler is heard on the brush."
+      loadInfo={`Puts this instrument, with its settings and its effects, on ${keys} in place of what is there. The bottom bar turns to ${keys} to show it, and undo takes it back.`}
+      holdInfo="Held while another instrument is loading. The preset can load once that one has landed."
+      detailInfo="The dim text at the right names its instrument."
       error={error ?? preview.error}
       jump
       previewMode={previewMode}
@@ -182,6 +195,7 @@ export function ChainBrowser({
     return places
   }, [loadedOn])
   const target = channelLabel(channel)
+  const onto = channel === 'sound' && sound ? `${target} (${sound.name})` : target
   return (
     <PatchBrowser
       noun="chain"
@@ -201,6 +215,20 @@ export function ChainBrowser({
       onStopPreview={preview.stop}
       loadLabel={`Load onto ${target}`}
       loadHint={`Replaces the effects on ${channel === 'sound' && sound ? `${target} (${sound.name})` : target} with this chain`}
+      auditionInfo={
+        channel === 'sound' && sound
+          ? `Eight seconds of the chain at work on ${sound.name}, the sound it would go onto.`
+          : needsSound
+            ? 'Eight seconds of the chain at work on a dry electric piano, as there is no sound to hear it on.'
+            : 'Eight seconds of the chain at work on a dry electric piano. With Onto on Strokes, it is heard on the painted sound instead.'
+      }
+      loadInfo={`Replaces the effects on ${onto} with the effects of this chain. ${
+        channel === 'input'
+          ? `On ${target} the chain is not saved with the arrangement, and undo does not take it back.`
+          : 'Undo takes it back.'
+      }`}
+      holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}
+      detailInfo="The dim text at the right spells out its effects, in the order the signal runs through them."
       error={error ?? preview.error}
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}
@@ -213,6 +241,10 @@ export function ChainBrowser({
           title="The channel a chain goes on: the one shown in the device strip"
           data-testid="chain-target"
           data-channel={channel}
+          {...infoProps(
+            'Onto',
+            'The channel a chain goes on. It is the channel the bottom bar shows, so a pick here turns the bottom bar to it as well.',
+          )}
         >
           <span className="flex w-10 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted">
             Onto
@@ -228,6 +260,12 @@ export function ChainBrowser({
                 index === DEVICE_CHANNELS.length - 1 ? 'border-r-0' : ''
               }`}
               data-testid={`chain-target-${id}`}
+              {...infoProps(
+                label,
+                channel === id
+                  ? `Chains load onto ${label} now: ${CHANNEL_INFO[id]}. The bottom bar shows the same channel.`
+                  : `Aims the chains at ${label}: ${CHANNEL_INFO[id]}. The bottom bar turns to ${label} too.`,
+              )}
             >
               <span className="truncate">{label}</span>
             </button>
@@ -237,6 +275,10 @@ export function ChainBrowser({
           <p
             className="flex h-5 items-center gap-1.5 border-t border-al-line px-1.5 text-[10px] text-al-muted"
             data-testid="chain-onto-sound"
+            {...infoProps(
+              'Sound',
+              'What a chain goes onto here: the sound of the selected stroke, or else the brush. The dot is its colour on the field.',
+            )}
           >
             <span
               aria-hidden="true"
@@ -249,7 +291,14 @@ export function ChainBrowser({
           </p>
         )}
         {needsSound && (
-          <p className="px-1.5 text-[10px] leading-5 text-al-dim" data-testid="chain-needs-sound">
+          <p
+            className="px-1.5 text-[10px] leading-5 text-al-dim"
+            data-testid="chain-needs-sound"
+            {...infoProps(
+              'No sound yet',
+              'Strokes has no sound to put a chain on. Pick a sample as the brush, or select a stroke on the field, and a chain can load onto it.',
+            )}
+          >
             Pick a sound first, then load a chain onto it.
           </p>
         )}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import {
   FilterRow,
@@ -120,7 +121,18 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   jump?: boolean
   /** A bar between the filter and the list (where a chain goes). */
   children?: ReactNode
+  /** For the info view, what a preview of a row is: "Eight seconds of the preset playing a phrase." */
+  auditionInfo?: string
+  /** For the info view, what the footer's action does; `loadHint` as a sentence when left out. */
+  loadInfo?: string
+  /** For the info view, why the picked row cannot load while `canLoad` is false. */
+  holdInfo?: string
+  /** For the info view, what the dim text at a row's right edge is. */
+  detailInfo?: string
 }
+
+/** What a control that plays says in the info view before audio has started. */
+const SOUND_OFF_INFO = 'Nothing plays or loads while sound is off. Sound turns on with your first click on the page.'
 
 const NOTHING_MADE: readonly PatchRow<never>[] = []
 
@@ -154,6 +166,10 @@ export default function PatchBrowser<T extends Patch>({
   previewMode = false,
   onPreviewModeChange,
   children,
+  auditionInfo,
+  loadInfo,
+  holdInfo,
+  detailInfo,
 }: PatchBrowserProps<T>) {
   const [filter, setFilter] = useState('')
   const [pickedId, setPickedId] = useState<string | null>(null)
@@ -179,6 +195,8 @@ export default function PatchBrowser<T extends Patch>({
   )
   // A filter shows every match: nothing stays folded away while one is typed.
   const filtering = filter.trim() !== ''
+  // What a row is called in the info view: "Preset", "Chain".
+  const rowTitle = `${noun.charAt(0).toUpperCase()}${noun.slice(1)}`
   const shown = visible.reduce((count, group) => count + group.rows.length, 0)
   const keys = useMemo(() => groups.map(groupKey), [groups])
   const lit = filtering ? null : litJump(keys, folded)
@@ -208,6 +226,15 @@ export default function PatchBrowser<T extends Patch>({
   }
   const loadable = enabled && canLoad && loadingId === null
   const sounding = (id: string) => previewingId === id || renderingId === id
+  /** What a play cell or Audition does now, for the info view; `idle` is what it says while nothing of the row sounds. */
+  const auditionText = (id: string, idle: string) =>
+    !enabled
+      ? SOUND_OFF_INFO
+      : renderingId === id
+        ? 'Calls the preview off while it is still being rendered.'
+        : previewingId === id
+          ? 'Stops the preview. Nothing else changes.'
+          : infoText(idle, auditionInfo)
 
   return (
     <>
@@ -218,6 +245,7 @@ export default function PatchBrowser<T extends Patch>({
         label={`Filter ${noun}s`}
         testId="patch-filter"
         countTestId="patch-count"
+        info={`Narrows the list to the ${noun}s that have every word you type in their name, the dim text on their row, their group or their description. Folded groups open while a filter is typed.`}
         previewMode={previewMode}
         onPreviewModeChange={onPreviewModeChange}
       />
@@ -235,6 +263,14 @@ export default function PatchBrowser<T extends Patch>({
                   title={key === 'all' ? 'Open every group' : `Show ${label} alone`}
                   className={`al-cell h-5 flex-auto border-b border-al-border text-[10px] ${lit === key ? 'al-cell--on' : ''}`}
                   data-testid={`${noun}-jump-${key}`}
+                  {...infoProps(
+                    label,
+                    filtering
+                      ? 'Held while a filter is typed: every match shows then, whatever its group.'
+                      : key === 'all'
+                        ? `Opens every group of ${noun}s and scrolls the list to its top. Lit while all of them are open.`
+                        : `Shows the ${label} ${noun}s alone: every other group folds and the list scrolls to this one. Lit while it is the only group open.`,
+                  )}
                 >
                   {label}
                 </button>
@@ -248,6 +284,7 @@ export default function PatchBrowser<T extends Patch>({
         <p
           className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger"
           data-testid="patch-error"
+          {...infoProps('Error', `What went wrong with the last load or preview of a ${noun}. It clears on the next one.`)}
         >
           {error}
         </p>
@@ -258,7 +295,15 @@ export default function PatchBrowser<T extends Patch>({
         data-testid={`${noun}-list`}
       >
         {visible.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">
+          <p
+            className="px-1.5 py-1 text-[10px] leading-4 text-al-dim"
+            {...(rows.length + made.length === 0
+              ? infoProps('Empty list', `There are no ${noun}s in this build, and none has been made here yet.`)
+              : infoProps(
+                  'No match',
+                  `No ${noun} has every word of the filter in its name, the dim text on its row, its group or its description. Empty the filter to see them all.`,
+                ))}
+          >
             {rows.length + made.length === 0 ? `No ${noun}s.` : 'No match.'}
           </p>
         ) : (
@@ -278,6 +323,11 @@ export default function PatchBrowser<T extends Patch>({
                   open={open}
                   onToggle={filtering ? undefined : () => toggle(key)}
                   testId={`${noun}-group`}
+                  info={
+                    group.made
+                      ? `The ${noun}s made in the app: written by the agent, or saved from a channel as it was set.${onDelete ? ' Their rows can be deleted.' : ''}`
+                      : `One category of the factory ${noun}s.`
+                  }
                 />
                 {open && (
                   <ul role="list">
@@ -306,6 +356,10 @@ export default function PatchBrowser<T extends Patch>({
                             label={playing || rendering ? `Stop ${patch.name}` : `Play ${patch.name}`}
                             title="Hear it first: plays beside what you have, changes nothing"
                             testId={`${noun}-play`}
+                            info={auditionText(
+                              patch.id,
+                              `Plays this ${noun} beside what you have, without loading it: nothing in the session changes.`,
+                            )}
                           />
                           <button
                             type="button"
@@ -315,6 +369,25 @@ export default function PatchBrowser<T extends Patch>({
                             title={patch.description}
                             className="flex min-w-0 flex-1 items-center gap-1 px-1.5 text-left text-al-text"
                             data-testid={`${noun}-pick`}
+                            {...infoProps(
+                              rowTitle,
+                              infoText(
+                                `${
+                                  isPicked
+                                    ? `Picked: the foot of the list says what this ${noun} is and holds its actions.`
+                                    : `Picks this ${noun}: the foot of the list then says what it is and holds its actions.`
+                                }${previewMode && enabled ? ' With Preview on, a click plays it too.' : ''}${
+                                  loadable ? ` A double-click loads it outright, as ${loadLabel} at the foot does.` : ''
+                                }`,
+                                [
+                                  where &&
+                                    `Loaded on ${where} now: the bar at its left and "on ${where}" stay until what it put there is changed.`,
+                                  loading ? 'It is loading now.' : detail && detailInfo,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' '),
+                              ),
+                            )}
                           >
                             <span className="max-w-[70%] shrink-0 truncate">{patch.name}</span>
                             <span className="min-w-0 flex-1" />
@@ -340,6 +413,10 @@ export default function PatchBrowser<T extends Patch>({
                                 title={`Delete this ${noun}`}
                                 className="al-cell w-5 border-l border-r-0 opacity-0 hover:text-al-danger focus-visible:opacity-100 group-hover:opacity-100"
                                 data-testid={`${noun}-delete`}
+                                {...infoProps(
+                                  `Delete ${noun}`,
+                                  `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
+                                )}
                               >
                                 ×
                               </button>
@@ -356,7 +433,15 @@ export default function PatchBrowser<T extends Patch>({
           })
         )}
       </div>
-      <ListFooter testId={`${noun}-footer`}>
+      <ListFooter
+        testId={`${noun}-footer`}
+        infoTitle={picked ? `Picked ${noun}` : `No ${noun} picked`}
+        info={
+          picked
+            ? `What you picked in the list: its name, what kind of thing it is and a line on how it sounds, with Audition and ${loadLabel} for it.`
+            : `Nothing is picked yet. A click on a row picks it and opens it here with its actions; a double-click loads it outright.`
+        }
+      >
         {picked ? (
           <>
             <FooterTitle name={picked.patch.name} meta={picked.meta} />
@@ -364,6 +449,10 @@ export default function PatchBrowser<T extends Patch>({
               <div
                 className="flex h-5 shrink-0 items-center overflow-hidden border-b border-al-line px-1.5"
                 data-testid={`${noun}-steps`}
+                {...infoProps(
+                  'Effects in order',
+                  `What the ${noun} is made of: its effects, left to right in the order the signal runs through them, as the bottom bar draws them once it is loaded.`,
+                )}
               >
                 {picked.steps.map((step, index) => (
                   <span key={index} className="flex min-w-0 items-center">
@@ -384,6 +473,13 @@ export default function PatchBrowser<T extends Patch>({
                 title="Hear it first: plays beside what you have, changes nothing"
                 className="al-cell w-20"
                 data-testid={`${noun}-audition`}
+                {...infoProps(
+                  sounding(picked.patch.id) ? 'Stop' : 'Audition',
+                  auditionText(
+                    picked.patch.id,
+                    `Plays the picked ${noun} before you load it, as the play cell on its row does.`,
+                  ),
+                )}
               >
                 {sounding(picked.patch.id) ? 'Stop' : 'Audition'}
               </button>
@@ -394,6 +490,18 @@ export default function PatchBrowser<T extends Patch>({
                 title={loadHint}
                 className="al-cell al-cell--on min-w-0 flex-1 border-r-0"
                 data-testid={`${noun}-load`}
+                {...infoProps(
+                  loadLabel,
+                  loadingId === picked.patch.id
+                    ? `Loading this ${noun} now.`
+                    : !enabled
+                      ? SOUND_OFF_INFO
+                      : !canLoad
+                        ? (holdInfo ?? `Held for now: the picked ${noun} has nowhere to load.`)
+                        : loadingId !== null
+                          ? `Held while another ${noun} loads.`
+                          : (loadInfo ?? `${loadHint}.`),
+                )}
               >
                 <span className="truncate">{loadingId === picked.patch.id ? 'Loading…' : loadLabel}</span>
               </button>
