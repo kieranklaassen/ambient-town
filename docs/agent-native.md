@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-160 things a person can do: 152 an agent can do too, through 116 tools, and 8 only a person can.
+161 things a person can do: 153 an agent can do too, through 116 tools, and 8 only a person can.
 
 <!-- summary:end -->
 
@@ -231,9 +231,10 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Read the field, and where each row sits in its depth | Timeline; depth ruler | `list_strokes` |  |
-| Pick the tool: select, paint, erase, automate | Paint toolbar; 1 2 3 4; B paint, A automate | `set_paint_tool` |  |
+| Pick the tool: select, paint, erase, automate | Paint toolbar; 1 2 3 4; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts | `set_paint_tool` |  |
+| Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | Paint toolbar, Pencil: shown once a pen has touched the screen | `set_paint_tool` | With pencil. The pen and the hand are the person's own; the agent paints with add_strokes, whatever the switch says. |
 | Pick the brush and its size | Sample row; mixer strip name; toolbar size | `set_brush` |  |
-| Paint a stroke; drop a sound on the field | Timeline drag; drag from browser | `add_strokes` |  |
+| Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Select a stroke | Timeline click | `select_stroke` |  |
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
@@ -243,10 +244,10 @@ A new control needs its tool and its row:
 | Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
 | Mute, reverse | Toolbar; 0, R | `update_strokes` |  |
 | Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | Toolbar, Sounds | `update_strokes`, `add_strokes` | Which passes is drawn from the seed. A stroke sitting the pass out is drawn faint; list_strokes says the same in soundsThisPass, and which of the first passes it sounds on. |
-| Draw, move and clear level automation | Automate tool; toolbar Automate and Clear | `update_strokes` |  |
+| Draw, move and clear level automation | Automate tool; toolbar Automate and Clear; a pen draws it as it paints, by how hard it presses | `update_strokes`, `add_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
 | Delete | Toolbar; Delete | `remove_strokes` |  |
-| Erase part of a stroke | Erase tool | `erase_span` |  |
+| Erase part of a stroke | Erase tool; a pen scratched back and forth over the paint; the eraser end of a pen that has one | `erase_span` |  |
 | Clear the field | Settings menu, Clear | `clear_strokes` |  |
 | Suggest strokes without painting them | An agent's proposal (shows on the field as ghost strokes) | `propose_strokes` | New with the agent: a ghost does not sound, is not saved and is no undo step until it is kept. |
 | See what is proposed, who proposed it and why | Ghost strokes on the field; paint toolbar, the count and the hint line | `list_proposals` | With waitSec the agent waits for the person's answer, and reads which were kept and which dropped. |

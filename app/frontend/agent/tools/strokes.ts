@@ -600,13 +600,20 @@ export const strokeTools: AgentTool[] = [
     name: 'set_paint_tool',
     title: 'Pick the paint tool',
     description:
-      'Sets the tool the person\'s pointer has on the field: select (move, resize, fade), paint (lay down the brush), erase, or automate (draw level). It changes what their next drag does, not what your tools do.',
+      'Sets the tool the person\'s pointer has on the field: select (move, resize, fade), paint (lay down the brush), erase, or automate (draw level). It changes what their next drag does, not what your tools do. pencil is their switch for a pen on a touch screen: on, once a pen has touched the screen it paints whatever tool is picked (erase and automate still take it) and a finger selects; off, pen and finger both use the tool.',
     area: 'strokes',
-    input: object({ tool: choice('The tool.', PAINT_TOOLS.map((entry) => entry.tool)) }, ['tool']),
-    run: async (args: { tool: PaintTool }, host) => {
-      host.setTool(args.tool)
+    input: object({
+      tool: choice('The tool.', PAINT_TOOLS.map((entry) => entry.tool)),
+      pencil: boolean('A pen paints and a finger selects (true), or both use the tool that is picked (false).'),
+    }),
+    run: async (args: { tool?: PaintTool; pencil?: boolean }, host) => {
+      if (args.tool === undefined && args.pencil === undefined) fail('Give a tool, pencil, or both.')
+      if (args.tool !== undefined) host.setTool(args.tool)
+      if (args.pencil !== undefined) host.setPencil(args.pencil)
       await host.settle()
-      return { tool: host.state().tool }
+      const state = host.state()
+      // The pencil is reported when it was asked about, so a plain pick answers as it always did.
+      return args.pencil === undefined ? { tool: state.tool } : { tool: state.tool, pencil: state.pencil }
     },
   },
   {

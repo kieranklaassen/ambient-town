@@ -1445,8 +1445,23 @@ describe('set_paint_tool', () => {
   it('refuses a tool the field does not have', async () => {
     const { host } = await setup()
     expect(await refusal(host, 'set_paint_tool', { tool: 'scissors' })).toContain('tool')
-    expect(await refusal(host, 'set_paint_tool', {})).toContain('tool is required')
+    expect(await refusal(host, 'set_paint_tool', {})).toBe('Give a tool, pencil, or both.')
     expect(host.page.tool).toBe('select')
+  })
+
+  it('turns the pencil on and off, and says whether a pen has been seen', async () => {
+    const { host } = await setup()
+    expect((await call(host, 'get_state')).painting.pencil).toEqual({ on: false, penSeen: false })
+    expect(await call(host, 'set_paint_tool', { pencil: true })).toEqual({
+      tool: 'select',
+      pencil: { on: true, penSeen: false },
+    })
+    expect(host.page.pencil.on).toBe(true)
+    expect(await call(host, 'set_paint_tool', { tool: 'erase', pencil: false })).toEqual({
+      tool: 'erase',
+      pencil: { on: false, penSeen: false },
+    })
+    expect((await call(host, 'get_state')).painting.pencil).toEqual({ on: false, penSeen: false })
   })
 })
 

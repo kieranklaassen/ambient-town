@@ -264,6 +264,8 @@ export function applyClipDrag(
 
 interface ClipDragSession {
   pointerId: number
+  /** The stroke the press landed on, which holds the pointer. */
+  element: HTMLElement
   target: ClipDragTarget
   origin: SampleRegion
   originClientX: number
@@ -328,6 +330,7 @@ export function useClipDrag({
       event.preventDefault()
       sessionRef.current = {
         pointerId: event.pointerId,
+        element: event.currentTarget,
         target,
         origin: clip,
         originClientX: event.clientX,
@@ -406,6 +409,29 @@ export function useClipDrag({
   /** True while a press on a stroke is held. */
   const isDragging = useCallback(() => sessionRef.current !== null, [])
 
+  /** The pointer that holds a stroke, or null while none does. */
+  const pointerId = useCallback(() => sessionRef.current?.pointerId ?? null, [])
+
+  /**
+   * Lets go of the stroke as if it had never been taken hold of: it goes back
+   * to where it stood, and the edit ends with nothing changed. For a hand that
+   * turns out to have been a palm.
+   */
+  const cancel = useCallback(() => {
+    const session = sessionRef.current
+    if (!session) return
+    sessionRef.current = null
+    try {
+      session.element.releasePointerCapture(session.pointerId)
+    } catch {
+      // It was not held, or the pointer is gone already.
+    }
+    if (draggedRef.current) onClipChange(session.origin)
+    draggedRef.current = false
+    setDragTarget(null)
+    onGestureEnd?.()
+  }, [onClipChange, onGestureEnd])
+
   /** True while a drag is in flight or just ended, so the surface skips its seek click. */
   const consumeDragClick = useCallback(() => {
     if (!draggedRef.current) return false
@@ -413,5 +439,15 @@ export function useClipDrag({
     return true
   }, [])
 
-  return { dragTarget, targetAt, isDragging, onPointerDown, onPointerMove, onPointerUp, consumeDragClick }
+  return {
+    dragTarget,
+    targetAt,
+    isDragging,
+    pointerId,
+    cancel,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    consumeDragClick,
+  }
 }
