@@ -10,7 +10,8 @@ import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { renderJobKey, type RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
-import type { RenderStore, SoundLook } from './render-store'
+import type { RenderStore } from './render-store'
+import { knownLook, withLook, type SoundLook } from './sound-look'
 import { Warmer, type Urgency } from './warmer'
 
 export interface RendersOptions {
@@ -41,6 +42,8 @@ export class NotInBackground extends Error {
 interface Interest {
   leavers: number
   stays: boolean
+  /** Somebody asked for it and waits: the warmer may order it behind a newer ask, but it is no background work. */
+  awaited: boolean
   /** Stops the render once it runs; null while it waits its turn. */
   stop: AbortController | null
 }
@@ -139,10 +142,11 @@ export class Renders {
     const named = `render:${key ?? `unnamed:${++this.unnamed}`}`
     // The render under way was stopped when the last who wanted it left: this ask makes its own rather than joining one that will not land.
     const ask = this.interest.get(named)?.stop?.signal.aborted ? `${named}:again:${++this.unnamed}` : named
-    const interest = this.interest.get(ask) ?? { leavers: 0, stays: false, stop: null }
+    const interest = this.interest.get(ask) ?? { leavers: 0, stays: false, awaited: false, stop: null }
     this.interest.set(ask, interest)
     if (signal) interest.leavers += 1
     else interest.stays = true
+    if (urgency === 'now') interest.awaited = true
 
     const shared = this.warmer.ask(ask, urgency, async () => {
       // Everybody who asked left while it waited its turn.
@@ -154,15 +158,18 @@ export class Renders {
         const kept = await store.audio(key).catch(() => null)
         if (kept && kept.sampleRate === this.sampleRate) {
           this.tally.read += 1
-          return kept
+          // Its look was kept beside it: whoever takes this audio in does not read it again for that.
+          return withLook(kept, store.look(key))
         }
       }
       // Still nobody waiting for it and nobody about to: not worth the page's own thread.
-      if (!this.runner.offThread && this.warmer.urgencyOf(ask) === 'idle') throw new NotInBackground()
+      if (!this.runner.offThread && !interest.awaited && this.warmer.urgencyOf(ask) === 'idle') {
+        throw new NotInBackground()
+      }
       const audio = await this.runner.run(job, this.sampleRate, stop.signal)
       this.tally.rendered += 1
       // Kept in the background: whoever waits has the audio now. A store that is full or gone loses nothing but next visit's time.
-      if (key !== null) void store.put(key, audio).catch(() => {})
+      if (key !== null) void store.put(key, audio, knownLook(audio)).catch(() => {})
       return audio
     })
     const settled = () => {

@@ -8,6 +8,7 @@ import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { compactJob, runRenderJob, type RenderJob } from './render-jobs'
 import type { RenderAnswer, RenderAsk } from './render-worker'
+import { withLook } from './sound-look'
 
 export interface RenderRunner {
   /** How many jobs render side by side. */
@@ -181,7 +182,10 @@ export class WorkerRenderPool implements RenderRunner {
     if (!waiting || waiting.ask.id !== answer.id) return
     lane.busy = null
     lane.proven = true
-    if (answer.ok) waiting.resolve({ sampleRate: answer.sampleRate, channels: answer.channels })
+    if (answer.ok) {
+      // The worker read the sound for its look as well: it travels with this audio from here on.
+      waiting.resolve(withLook({ sampleRate: answer.sampleRate, channels: answer.channels }, answer.look))
+    }
     else waiting.reject(new Error(answer.error))
     this.pump()
   }

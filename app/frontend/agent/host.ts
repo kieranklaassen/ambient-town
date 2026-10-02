@@ -24,6 +24,7 @@ import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
 import type { LinkAudioState } from '@/audio/link-sync'
 import type { LiveEngine } from '@/audio/live-engine'
+import type { MadeSound } from '@/audio/made-sounds'
 import type { PerformanceReading } from '@/audio/performance'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
@@ -272,6 +273,13 @@ export interface AgentHost {
   settle(): Promise<void>
   /** How to render a preview or a made sound here: at the engine's rate once there is one. */
   renderContext(): FactoryRenderContext
+  /**
+   * A made sound rendered off the page's own thread and kept between visits
+   * (the page's render workers, docs/preloading.md). Null where that cannot
+   * be had (audio has not started), and absent on a host with no workers:
+   * the caller then renders it itself with `renderContext`.
+   */
+  renderMade?(recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> | null
   /** What the header's CPU and memory meter reads, as it is now. */
   performance(): PerformanceReading
 
