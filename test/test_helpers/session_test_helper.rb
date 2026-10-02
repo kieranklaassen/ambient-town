@@ -37,6 +37,15 @@ module SessionTestHelper
   ensure
     Rails.configuration.x.owner_only = previous
   end
+
+  # One password in front of everything, as EARLY_ACCESS_PASSWORD sets it.
+  def with_early_access(password = "let me in")
+    previous = Rails.configuration.x.early_access_password
+    Rails.configuration.x.early_access_password = password
+    yield
+  ensure
+    Rails.configuration.x.early_access_password = previous
+  end
 end
 
 ActiveSupport.on_load(:action_dispatch_integration_test) do

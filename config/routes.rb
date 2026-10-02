@@ -1,4 +1,5 @@
 Rails.application.routes.draw do
+  resource :early_access, only: %i[ new create ], path: "early-access"
   resource :session
   resources :samples, only: %i[ create destroy ]
   resources :arrangements, only: %i[ index show create update destroy ]

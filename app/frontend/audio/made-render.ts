@@ -4,7 +4,7 @@
 // engine plays, like a factory sound. Boundary rule (plan KTD-8 / R16): this
 // module imports nothing from Inertia, pages, or server state.
 
-import type { DeviceDescriptor, Patch, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
+import { hasPreset, type DeviceDescriptor, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
 import { FACTORY_PEAK_DB, SAMPLE_DEVICE_IDS, renderPatch } from '@kieranklaassen/live-mix/dsp'
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
@@ -42,7 +42,7 @@ function checkDevice(
     return [{ path: `${path}.deviceId`, message: `"${device.deviceId}" is an instrument, not an effect` }]
   }
   const problems: PatchProblem[] = []
-  if (device.preset !== undefined && !(device.preset in (descriptor.presets ?? {}))) {
+  if (device.preset !== undefined && !hasPreset(descriptor, device.preset)) {
     const names = Object.keys(descriptor.presets ?? {})
     problems.push({
       path: `${path}.preset`,

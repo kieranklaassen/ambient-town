@@ -5,6 +5,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
+import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { loadPacks, PACKS, packPresets } from '@/audio/factory-packs'
@@ -36,12 +37,16 @@ async function refused(host: AgentHost, name: string, args: unknown = {}): Promi
 }
 
 const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
+// The tape echo's presets as a refusal lists them: all of them, in the library's order.
+const TAPE_ECHO_PRESETS = Object.keys(STOCK_WASM_DEVICES.find((device) => device.id === 'tape-echo')?.presets ?? {})
+  .map((name) => `"${name}"`)
+  .join(', ')
 
 const WARM_SINE = {
   name: 'Warm sine',
   description: 'A sine with a quiet echo.',
   instrument: { deviceId: 'sine', params: { gain: 0.3 } },
-  effects: [{ deviceId: 'tape-echo', preset: 'Discreet', params: { mix: 0.2 } }],
+  effects: [{ deviceId: 'tape-echo', preset: 'Short and soft', params: { mix: 0.2 } }],
 }
 
 const DUB_WASH = {
@@ -499,7 +504,7 @@ describe('save_preset', () => {
     ).toBe(
       'The patch will not load: instrument.params.gain 7 is outside 0..2; ' +
         'effects[0].deviceId "sine" is an instrument, not an effect; ' +
-        'effects[1].preset "tape-echo" has no preset "Four heads"; it has "Space echo", "Discreet", "Three heads", "Worn tape", "Dub wash", "Runaway". ' +
+        `effects[1].preset "tape-echo" has no preset "Four heads"; it has ${TAPE_ECHO_PRESETS}. ` +
         "See get_device for a device's parameters and presets.",
     )
     expect(await refused(host, 'save_preset', { instrument: { deviceId: 'sine' } })).toBe(
@@ -849,7 +854,7 @@ describe('load_preset', () => {
       name: 'Slow strings',
       category: 'string',
       instrument: { deviceId: 'string-machine', params: { attack: 2, volume: -12 } },
-      effects: [{ deviceId: 'tape-echo', preset: 'Discreet' }],
+      effects: [{ deviceId: 'tape-echo', preset: 'Short and soft' }],
     })
     expect(await ok(host, 'load_preset', { patchId: 'made-slow-strings' })).toEqual({
       loaded: 'Slow strings',
@@ -915,12 +920,12 @@ describe('saving what is on a channel', () => {
 
   it('save_chain captures the effects of a sound, without the level trim the app pins there', async () => {
     const { host } = await audioHost('tape-echo')
-    await ok(host, 'add_effect', { channel: 'sound', soundId: RAIN.id, deviceId: 'tape-echo', preset: 'Discreet' })
+    await ok(host, 'add_effect', { channel: 'sound', soundId: RAIN.id, deviceId: 'tape-echo', preset: 'Short and soft' })
     const saved = await ok(host, 'save_chain', { name: 'Rain echo', channel: 'sound', soundId: RAIN.id })
     expect(saved.effects).toEqual(['tape-echo'])
-    const discreet = (await ok(host, 'get_device', { deviceId: 'tape-echo' })).presets.Discreet
+    const preset = (await ok(host, 'get_device', { deviceId: 'tape-echo' })).presets['Short and soft']
     expect((await ok(host, 'get_patch', { patchId: saved.patchId })).effects).toMatchObject([
-      { deviceId: 'tape-echo', params: discreet },
+      { deviceId: 'tape-echo', params: preset },
     ])
   })
 

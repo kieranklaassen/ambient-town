@@ -1,0 +1,39 @@
+# Stands in front of every page while EARLY_ACCESS_PASSWORD is set: a browser
+# that has not given the password is sent to the page that asks for it.
+module EarlyAccessGate
+  extend ActiveSupport::Concern
+
+  LOCKED = "Ambient Town is in early access. Reload the page and enter the password."
+
+  included do
+    before_action :require_early_access
+  end
+
+  class_methods do
+    def allow_without_early_access(**options)
+      skip_before_action :require_early_access, **options
+    end
+  end
+
+  private
+    def require_early_access
+      request_early_access unless early_access?
+    end
+
+    def early_access?
+      !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access])
+    end
+
+    # A page goes to the one that asks for the password. A fetch has no use for
+    # that redirect and is told in words the page can show.
+    def request_early_access
+      respond_to do |format|
+        format.html { redirect_to new_early_access_path }
+        format.any { render json: { error: LOCKED }, status: :forbidden }
+      end
+    end
+
+    def grant_early_access
+      cookies.signed.permanent[:early_access] = { value: EarlyAccess.pass, httponly: true, same_site: :lax }
+    end
+end

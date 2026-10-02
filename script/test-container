@@ -9,8 +9,9 @@
 # It checks that the image refuses to start without OWNER_PASSWORD, then that a
 # started one answers /up, gives a visitor the instrument and nothing kept on the
 # server, serves the Vite bundle, turns away the password written in
-# app/models/user.rb and lets the owner in. Needs only Docker and Ruby's standard
-# library.
+# app/models/user.rb and lets the owner in. A second one, started with
+# EARLY_ACCESS_PASSWORD, has to keep a visitor out until they give it. Needs only
+# Docker and Ruby's standard library.
 
 require "net/http"
 require "open3"
@@ -64,6 +65,7 @@ class ContainerTest
   OWNER_EMAIL = "owner@example.com"
   OWNER_PASSWORD = SecureRandom.hex(12)
   DEFAULT_PASSWORD = "ambient-live"
+  EARLY_ACCESS_PASSWORD = SecureRandom.hex(12)
   PORT = Integer(ENV.fetch("PORT", 8765))
   BOOT_SECONDS = 90
 
@@ -75,6 +77,7 @@ class ContainerTest
   def run
     refuses_to_boot_without_an_owner_password
     with_container { |app| serves_the_owner(app) }
+    with_container("EARLY_ACCESS_PASSWORD" => EARLY_ACCESS_PASSWORD) { |app| asks_for_the_early_access_password(app) }
     @failures.zero?
   end
 
@@ -118,8 +121,26 @@ class ContainerTest
       check "with the sessions saved to the account", app.get("/arrangements").code == "200"
     end
 
-    def with_container
-      id, status = Open3.capture2("docker", "run", "--detach", "--publish", "127.0.0.1:#{PORT}:80", *env, @image)
+    def asks_for_the_early_access_password(app)
+      check "with an early-access password set, /up still answers 200", app.get("/up").code == "200"
+
+      locked = app.get("/")
+      check "a visitor is sent to the page that asks for it", locked.code == "302" && locked["location"].to_s.end_with?("/early-access/new"), locked.code
+
+      asking = app.get("/early-access/new")
+      check "which renders", asking.code == "200" && asking.body.include?("auth/early-access"), asking.code
+
+      app.post("/early-access", password: "not the password")
+      check "a wrong password leaves the site locked", app.get("/").code == "302"
+
+      app.post("/early-access", password: EARLY_ACCESS_PASSWORD)
+      unlocked = app.get("/")
+      check "the password unlocks the instrument", unlocked.code == "200" && unlocked.body.include?("live/index"), unlocked.code
+      check "and is not an account", app.get("/arrangements").code == "401"
+    end
+
+    def with_container(overrides = {})
+      id, status = Open3.capture2("docker", "run", "--detach", "--publish", "127.0.0.1:#{PORT}:80", *env(overrides), @image)
       abort "docker run failed for #{@image}" unless status.success?
       id = id.strip
 
