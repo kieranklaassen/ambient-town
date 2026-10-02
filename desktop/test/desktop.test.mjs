@@ -77,6 +77,13 @@ function bundles(dir) {
   return found
 }
 
+/** Where a person's VST3 plug-ins are, in a home folder. */
+function pluginFolder(home) {
+  return process.platform === 'darwin'
+    ? join(home, 'Library', 'Audio', 'Plug-Ins', 'VST3')
+    : join(home, '.vst3')
+}
+
 /**
  * A home folder of its own for each launch: the app's storage starts empty,
  * and the test plug-ins sit where a person's VST3 plug-ins do, so the host
@@ -84,10 +91,7 @@ function bundles(dir) {
  */
 function makeHome() {
   const home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
-  const folder =
-    process.platform === 'darwin'
-      ? join(home, 'Library', 'Audio', 'Plug-Ins', 'VST3')
-      : join(home, '.vst3')
+  const folder = pluginFolder(home)
   mkdirSync(folder, { recursive: true })
   for (const bundle of bundles(testPlugins)) {
     cpSync(bundle, join(folder, bundle.split(/[\\/]/).pop()), { recursive: true })
@@ -106,6 +110,9 @@ async function launch(home, env = {}) {
     CFFIXED_USER_HOME: home,
     XDG_CONFIG_HOME: join(home, '.config'),
     AMBIENT_LIVE_PLUGIN_HOST: hostBuild,
+    // Only the test's own plug-ins: a scan of everything the machine has
+    // (its Audio Units, the system's VST3 folder) takes minutes on a Mac in use.
+    AMBIENT_LIVE_PLUGIN_FOLDERS: pluginFolder(home),
     // Any free port: a bridge already running on this machine is left alone.
     AMBIENT_LIVE_BRIDGE_PORT: '0',
     ...env,
@@ -207,6 +214,23 @@ async function catchDownloads(app, dir) {
     }
     assert.fail('no file was saved')
   }
+}
+
+/**
+ * Opens the header's Export panel and exports with what it is set to from the
+ * start: a WAV, one pass and what rings after it. The file goes to downloads.
+ */
+async function runExport(page) {
+  const panel = page.getByTestId('export-panel')
+  if ((await panel.count()) === 0) await page.getByTestId('export').click()
+  await page.getByTestId('export-run').click()
+}
+
+/** Closes the Export panel, as a second press on its cell does. */
+async function closeExport(page) {
+  const panel = page.getByTestId('export-panel')
+  if ((await panel.count()) > 0) await page.getByTestId('export').click()
+  await panel.waitFor({ state: 'detached' })
 }
 
 /** Length in seconds and peak level of a 24-bit WAV, which is what the app exports. */
@@ -501,24 +525,26 @@ describe('Ambient Town desktop', { skip }, () => {
 
   it('exports a WAV with the plug-in in the chain', async () => {
     // The held note from the keys is in an export; the plug-in is on the master.
-    await page.getByTestId('export-wav').click()
+    await runExport(page)
     const wav = readWav(await nextDownload())
     assert.equal(wav.channels, 2)
     // One pass of the loop and what rings after it.
     assert.ok(wav.seconds > 30, `${wav.seconds} s`)
     assert.ok(wav.peak > 0.05, `peak ${wav.peak}`)
-    assert.match(await page.getByTestId('export-note').textContent(), /\.wav/)
+    assert.match(await page.getByTestId('export-file').textContent(), /\.wav/)
+    await closeExport(page)
 
     // With the plug-in muting there is nothing to put in a file: the render
     // went through the host too, not around it.
     const mode = page.getByTestId(PLUGIN_PANEL).getByRole('slider', { name: 'Mode' })
     await mode.focus()
     await page.keyboard.press('End')
-    await page.getByTestId('export-wav').click()
+    await runExport(page)
     await page
-      .getByTestId('export-note')
+      .getByTestId('export-error')
       .filter({ hasText: 'every sound is silent or muted' })
       .waitFor({ timeout: 120000 })
+    await closeExport(page)
     await mode.focus()
     await page.keyboard.press('Home')
     assert.equal(await mode.getAttribute('aria-valuetext'), 'Normal')
@@ -541,10 +567,11 @@ describe('Ambient Town desktop', { skip }, () => {
     await waitForOutput(page, (db) => db > -40, 'a note on the plug-in instrument')
 
     // And in a file: the plug-in instrument plays the held notes there too.
-    await page.getByTestId('export-wav').click()
+    await runExport(page)
     const wav = readWav(await nextDownload())
     assert.ok(wav.seconds > 30, `${wav.seconds} s`)
     assert.ok(wav.peak > 0.05, `peak ${wav.peak}`)
+    await closeExport(page)
   })
 
   it('keeps the plug-in and its settings in the arrangement across a restart', async () => {

@@ -503,6 +503,8 @@ const HOST_READY: PluginHostState = {
   },
   plugins: [FAKE_SYNTH, FAKE_REVERB],
   failed: [],
+  crashed: [],
+  names: {},
   scanning: null,
   error: null,
   buffer: 'auto',
@@ -603,6 +605,26 @@ describe('Plug-ins in the desktop app', () => {
     rerender(<Strip plugins={hostProps({ failed: ['/plugins/Broken.vst3'] }).plugins} />)
     expect(screen.getByTestId('plugin-host-failed').textContent).toContain('1 could not be loaded')
     expect(screen.getByTestId('plugin-host-failed').textContent).toContain('Broken.vst3')
+    expect(screen.queryByTestId('plugin-host-crashed')).toBeNull()
+
+    // What a scan left out is listed by the name the host gave it: an Audio
+    // Unit is known by a code, not a file.
+    const unit = 'AudioUnit:Effects/aufx,UAD1,UADx'
+    rerender(
+      <Strip
+        plugins={
+          hostProps({
+            crashed: [unit, '/plugins/Stuck.vst3'],
+            names: { [unit]: 'UAD Pure Plate' },
+          }).plugins
+        }
+      />,
+    )
+    const leftOut = screen.getByTestId('plugin-host-crashed').textContent
+    expect(leftOut).toContain('2 left out: crashed or never answered')
+    expect(leftOut).toContain('UAD Pure Plate')
+    expect(leftOut).toContain('Stuck.vst3')
+    expect(leftOut).not.toContain('aufx')
 
     rerender(
       <Strip
