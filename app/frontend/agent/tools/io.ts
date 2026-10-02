@@ -161,7 +161,7 @@ export const ioTools: AgentTool[] = [
     name: 'set_recording',
     title: 'Record the live input',
     description:
-      'Starts or stops recording the live input onto the timeline: the record button (R). Starting opens the input if it is off (the first time, the browser asks the person for the microphone), runs the loop if it is not running, and records from where the playhead is. Each time the loop comes round, what was played lands as a take: a new sound (source "take" in list_sounds) with a stroke of its own on free rows, and the next pass is recorded over it. Stopping ends the take where the playhead is and leaves the loop playing; that last take lands a moment later, so read list_sounds again for it. What is recorded is what the person plays into the input: you cannot play into it. A pass with nothing played into it is not kept.',
+      'Starts or stops recording the live input onto the timeline: the record button (F9, as in Ableton Live). Starting opens the input if it is off (the first time, the browser asks the person for the microphone), runs the loop if it is not running, and records from where the playhead is. Each time the loop comes round, what was played lands as a take: a new sound (source "take" in list_sounds) with a stroke of its own on free rows, and the next pass is recorded over it. Stopping ends the take where the playhead is and leaves the loop playing; that last take lands a moment later, so read list_sounds again for it. What is recorded is what the person plays into the input: you cannot play into it. A pass with nothing played into it is not kept.',
     area: 'input',
     input: object({ recording: boolean('Record (true), or stop recording (false).') }, ['recording']),
     needsAudio: true,

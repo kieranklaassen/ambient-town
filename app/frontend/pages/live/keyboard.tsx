@@ -5,33 +5,22 @@ import { snapToScale, type ScaleLock } from '@/audio/play-tools'
 
 import {
   applyKeyboardOctave,
+  COMPUTER_KEYS,
   isTypingTarget,
   keyboardNoteLabel,
   resolveShortcutAction,
   shiftKeyboardOctave,
 } from './keymap'
 
-// One octave plus the top C, C3-C4 at offset 0 — low enough to sit in
-// ambient-pad territory. Home-row keys mirror the classic DAW layout;
-// Z/X are reserved for octave (Ableton computer-keyboard convention).
-const KEYS: { note: number; key: string; black: boolean }[] = [
-  { note: 48, key: 'a', black: false },
-  { note: 49, key: 'w', black: true },
-  { note: 50, key: 's', black: false },
-  { note: 51, key: 'e', black: true },
-  { note: 52, key: 'd', black: false },
-  { note: 53, key: 'f', black: false },
-  { note: 54, key: 't', black: true },
-  { note: 55, key: 'g', black: false },
-  { note: 56, key: 'y', black: true },
-  { note: 57, key: 'h', black: false },
-  { note: 58, key: 'u', black: true },
-  { note: 59, key: 'j', black: false },
-  { note: 60, key: 'k', black: false },
-]
+// C3 to D#4 at offset 0 — low enough to sit in ambient-pad territory. The
+// keys are Live's computer keyboard: the home row from A to L and the row
+// above it, with Z/X for the octave.
+const KEYS = COMPUTER_KEYS
 
 interface KeyboardProps {
   enabled: boolean
+  /** The computer's keys play the notes (M turns it off, and the letters become shortcuts); the keys on screen play either way. */
+  computerKeys?: boolean
   onNoteOn: (noteId: number, frequency: number) => void
   onNoteOff: (noteId: number) => void
   compact?: boolean
@@ -56,6 +45,7 @@ function keySizeClass(black: boolean, compact: boolean, lit: boolean): string {
 
 export default function Keyboard({
   enabled,
+  computerKeys = true,
   onNoteOn,
   onNoteOff,
   compact = false,
@@ -87,7 +77,7 @@ export default function Keyboard({
   )
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !computerKeys) return
 
     const byKey = new Map(KEYS.map((k) => [k.key, k.note]))
     const handleDown = (event: KeyboardEvent) => {
@@ -105,6 +95,8 @@ export default function Keyboard({
         repeat: event.repeat,
         typing: false,
         overlayOpen: false,
+        computerKeys: true,
+        arrowsTaken: true,
       })
       if (action === 'keyboard.octaveDown') {
         setOctaveOffset((current) => shiftKeyboardOctave(current, -1))
@@ -129,7 +121,15 @@ export default function Keyboard({
       window.removeEventListener('keydown', handleDown)
       window.removeEventListener('keyup', handleUp)
     }
-  }, [enabled, press, release])
+  }, [enabled, computerKeys, press, release])
+
+  // Turned off with a key still down: its key-up would find nobody listening.
+  useEffect(() => {
+    if (computerKeys) return
+    for (const sourceId of [...heldBySource.current.keys()]) {
+      if (sourceId.startsWith('key:')) release(sourceId)
+    }
+  }, [computerKeys, release])
 
   return (
     <div className="flex items-end gap-px p-1.5" role="group" aria-label="Playing surface">
@@ -158,7 +158,7 @@ export default function Keyboard({
             onPointerLeave={() => release(sourceId)}
             className={`flex flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${plays === sounding ? '' : 'opacity-60'} ${keySizeClass(black, compact, lit)}`}
           >
-            <span>{key}</span>
+            <span className={computerKeys ? '' : 'opacity-30'}>{key}</span>
             {!compact && <span className="text-[10px] opacity-60">{keyboardNoteLabel(plays)}</span>}
           </button>
         )

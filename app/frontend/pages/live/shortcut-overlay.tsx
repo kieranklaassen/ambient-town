@@ -1,11 +1,13 @@
-import { formatShortcutKeys, isMacPlatform, SHORTCUT_HELP } from './keymap'
+import { formatShortcutKeys, isMacPlatform, SHORTCUT_SECTIONS } from './keymap'
 
 interface ShortcutOverlayProps {
   open: boolean
   onClose: () => void
+  /** The computer keyboard plays notes: the letters marked as needing it off are not shortcuts now. */
+  computerKeys?: boolean
 }
 
-export default function ShortcutOverlay({ open, onClose }: ShortcutOverlayProps) {
+export default function ShortcutOverlay({ open, onClose, computerKeys = true }: ShortcutOverlayProps) {
   if (!open) return null
 
   const isMac = isMacPlatform()
@@ -24,9 +26,9 @@ export default function ShortcutOverlay({ open, onClose }: ShortcutOverlayProps)
         aria-modal="true"
         aria-labelledby="shortcut-overlay-title"
         data-testid="shortcut-overlay"
-        className="max-h-[min(80dvh,32rem)] w-full max-w-md overflow-auto rounded-[1px] border border-al-border bg-al-panel shadow-none"
+        className="flex max-h-[min(86dvh,44rem)] w-full max-w-md flex-col rounded-[1px] border border-al-border bg-al-panel shadow-none"
       >
-        <div className="flex items-center justify-between border-b border-al-border bg-al-raised px-sg-2 py-sg-1">
+        <div className="flex shrink-0 items-center justify-between border-b border-al-border bg-al-raised px-sg-2 py-sg-1">
           <h2
             id="shortcut-overlay-title"
             className="text-[10px] font-medium uppercase tracking-[0.14em] text-al-text"
@@ -42,28 +44,48 @@ export default function ShortcutOverlay({ open, onClose }: ShortcutOverlayProps)
             Esc
           </button>
         </div>
-        <ul className="divide-y divide-al-border">
-          {SHORTCUT_HELP.map((entry) => (
-            <li
-              key={`${entry.keys}-${entry.description}`}
-              className={`flex items-start justify-between gap-3 px-sg-2 py-sg-1 ${
-                entry.deferred ? 'opacity-55' : ''
-              }`}
-            >
-              <div className="min-w-0">
-                <p className="text-xs text-al-text">{entry.description}</p>
-                {entry.deferred && entry.deferredReason ? (
-                  <p className="text-[10px] text-al-dim">{entry.deferredReason}</p>
-                ) : null}
-              </div>
-              <kbd className="shrink-0 rounded-[1px] border border-al-hairline bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] text-al-control-value">
-                {formatShortcutKeys(entry.keys, isMac)}
-              </kbd>
-            </li>
+        <div className="min-h-0 flex-1 overflow-auto">
+          {SHORTCUT_SECTIONS.map((section) => (
+            <section key={section.title} aria-label={section.title}>
+              <h3 className="border-b border-al-border bg-al-sunken px-sg-2 py-0.5 text-[10px] uppercase tracking-[0.14em] text-al-dim">
+                {section.title}
+              </h3>
+              <ul className="divide-y divide-al-border border-b border-al-border">
+                {section.entries.map((entry) => {
+                  // A letter the computer keyboard is playing as a note right now.
+                  const asleep = entry.keysOff === true && computerKeys
+                  return (
+                    <li
+                      key={`${entry.keys}-${entry.description}`}
+                      className={`flex items-start justify-between gap-3 px-sg-2 py-sg-1 ${
+                        entry.deferred || asleep ? 'opacity-55' : ''
+                      }`}
+                      data-asleep={asleep ? '' : undefined}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs text-al-text">{entry.description}</p>
+                        {entry.keysOff && (
+                          <p className="text-[10px] text-al-dim">
+                            With the computer keyboard off (M){asleep ? ': it is on, so this letter plays a note' : ''}
+                          </p>
+                        )}
+                        {entry.own && <p className="text-[10px] text-al-dim">The app&apos;s own: Live has no key for this</p>}
+                        {entry.deferred && entry.deferredReason ? (
+                          <p className="text-[10px] text-al-dim">{entry.deferredReason}</p>
+                        ) : null}
+                      </div>
+                      <kbd className="shrink-0 rounded-[1px] border border-al-hairline bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] text-al-control-value">
+                        {formatShortcutKeys(entry.keys, isMac)}
+                      </kbd>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
           ))}
-        </ul>
-        <p className="border-t border-al-border px-sg-2 py-sg-1 text-[10px] text-al-dim">
-          Synth home-row keys (A–K) are unchanged. Press ? anytime to reopen.
+        </div>
+        <p className="shrink-0 border-t border-al-border px-sg-2 py-sg-1 text-[10px] text-al-dim">
+          The keys are Ableton Live&apos;s. Press ? anytime to reopen.
         </p>
       </div>
     </div>

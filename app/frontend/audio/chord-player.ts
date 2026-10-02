@@ -73,13 +73,18 @@ export interface TimelineTransport {
  * Where a playing timeline is at `clock`, in seconds, counting the loop
  * passes since it last started or was moved. So the chords begin again with
  * the timeline, and four chords longer than its loop carry over the loop's end.
+ *
+ * `since` is the pass it started or was moved on. Left out, that is the
+ * anchor's, which holds until the transport's speed changes: a change of
+ * speed pins the anchor again on the pass the timeline is in, though nothing
+ * has moved (`LiveEngine.runPass` keeps the pass through that).
  */
-export function timelineSeconds(transport: TimelineTransport, clock: number): number | null {
+export function timelineSeconds(transport: TimelineTransport, clock: number, since?: number): number | null {
   const anchor = transport.anchor
   if (transport.state !== 'playing' || anchor === null) return null
   const position = transport.position(clock)
   if (position.finished) return null
-  const passes = transport.loop.enabled ? position.iteration - anchor.iteration : 0
+  const passes = transport.loop.enabled ? position.iteration - (since ?? anchor.iteration) : 0
   return (passes > 0 ? passes * transport.loop.lengthSec : 0) + position.positionSec
 }
 

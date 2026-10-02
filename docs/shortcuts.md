@@ -1,0 +1,79 @@
+# Keyboard shortcuts
+
+The keys are Ableton Live's wherever Live has a key for something the app does. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the sheet under **?** and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
+
+**Mod** is Cmd on a Mac and Ctrl elsewhere.
+
+## Live's keys
+
+| Key | In Live | Here |
+|---|---|---|
+| Space | Play from the start marker, stop | Play from where the playhead was put; stop and return to it |
+| Shift+Space | Continue from the stop point | Continue, or pause where it is |
+| Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start |
+| F9 | Record | Record the live input onto the field, and stop |
+| Mod+L | Loop selection | Loop on and off |
+| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke half a second; with none selected, the playhead |
+| 0 | Activate or deactivate the selection | Mute or unmute the selected stroke |
+| R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
+| Mod+D | Duplicate | Duplicate the selected stroke |
+| Delete | Delete | Remove the selected stroke |
+| Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same |
+| Mod+S | Save the Set | Save the arrangement now |
+| Mod+Shift+R | Export audio | Export the loop as a WAV file |
+| B | Draw Mode on and off | The paint tool, or back to select |
+| A | Automation Mode on and off | The automate tool, or back to select |
+| Mod+Shift+F (Alt+Shift+F too) | Follow | Follow |
+| + and - | Zoom in and out | Zoom the timeline in and out |
+| W | Fit the whole song in the window | Show the whole loop |
+| Mod+Alt+M | Show and hide the mixer | The mixer in the bottom bar, or the chain again |
+| Mod+F | Search in the browser | The cursor goes to the browser's filter |
+| Mod+, | Preferences | The settings |
+| F1 to F8 | Track activators of tracks 1 to 8 | Mute or unmute strips 1 to 8 of the mixer, in the order it draws them: each painted sound, then the keys, then the mic |
+| S | Solo the selected tracks | Solo the selected sound |
+| Mod+M | MIDI Map Mode | Show the Keys chain and open the MIDI map |
+| M | Computer MIDI Keyboard on and off | The same |
+| A S D F G H J K L, W E T Y U O P | Notes, while the computer keyboard is on | The same: A is C3 |
+| Z and X | Octave down and up, while the computer keyboard is on | The same |
+| Alt+drag (Cmd+drag on a Mac) | Drag without snapping | The same; Alt works on a Mac too |
+| Esc | Close a dialog | Close the sheet or the settings, or leave a field |
+
+## The computer keyboard, and the letters
+
+As in Live, the letters do one of two jobs, and **M** switches between them:
+
+- **On** (the Computer keys cell in the Keys chain is lit): the home row and the row above play the instrument, and Z and X shift the octave.
+- **Off**: those letters are shortcuts. That is where **A** (automate), **S** (solo) and **W** (whole loop) are, since each of them is a note while the keyboard is on.
+
+**B**, **M** and **R** are no note keys, so they work either way. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme. (Live opens with it off.)
+
+## The app's own keys
+
+Live has no key for these, and leaves the keys free:
+
+| Key | What it does |
+|---|---|
+| 1 2 3 4 | Select, paint, erase, automate |
+| [ and ] | Move the chord that plays one step round the ring |
+| Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
+| ? | The shortcut sheet. (In Live this key shows and hides the Info View.) |
+
+## What changed from the app's earlier keys
+
+| What | Was | Now |
+|---|---|---|
+| Loop | L | Mod+L. L is a note, as in Live. |
+| Record | R | F9 |
+| Reverse | 9 | R |
+| Playhead to the start | Home or . | Home |
+
+## Live keys with nothing behind them yet
+
+The app has no clipboard, no multiple selection, no split and no names to edit, so Mod+C, Mod+X, Mod+V, Mod+A, Mod+E and Mod+R do nothing. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C and V (velocity) are free too: the computer keys play at one level.
+
+## What has not been checked
+
+- The list of Live's keys was written from memory of Live 12's shortcut list; the manual could not be reached from where this was built.
+- Every key was pressed on the built app in headless Chromium on Linux (76 checks, by a script kept with the project's files rather than in the repository), where Mod is Ctrl. Nothing was pressed on a Mac.
+- A browser keeps some keys for itself. Chromium hands Ctrl+L, Ctrl+M, Ctrl+, and Ctrl+Shift+R to the page first, which is what the check saw; Safari keeps Cmd+L for its address bar. In the desktop app the keys are all the app's, but its menu also has Cmd+M (minimise) and Cmd+Shift+R (reload), and whether the page gets those first on a Mac has not been run.
+- F1 to F8 and F9 need Fn on a Mac laptop unless the function keys are set to be function keys.

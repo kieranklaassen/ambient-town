@@ -1,0 +1,346 @@
+// The mixer strip's own tools: an EQ and a compressor on every channel, and a
+// limiter on the master, each one click on the strip. They are made for
+// ambient sound (long, layered, sustained), which ordinary mix tools are not:
+//
+//   EQ     broad tone controls, and Clear: a slow ear that turns down whatever
+//          rings on above the rest once layers and reverbs have built up.
+//   Comp   a slow hand on the fader. It rides swells over seconds, is not
+//          driven by sub rumble, and leaves a dying tail to die away.
+//   Limit  a true-peak ceiling that turns a sustained swell down smoothly
+//          first, so a drone leaning on it stays clean.
+//
+// A tool is an ordinary device of the channel's chain, found there by its
+// device id: its knobs are in the Chain view, it can be moved or removed like
+// any effect, and on the keys, a sound or the master it is saved and undone
+// with the arrangement. The strip only adds it, in the place and with the
+// settings that fit the channel, and switches it on and off.
+
+import {
+  MASTER_OWNER,
+  allDevices,
+  createPatchDevice,
+  findStripHost,
+  patchDeviceParams,
+  type Author,
+  type Device,
+  type Operation,
+  type Score,
+  type ScoreDevice,
+  type SoundKind,
+} from '@kieranklaassen/live-mix'
+
+import { SYNTH_TRACK } from './arrangement-score'
+import { brushTrackName, type EffectChannel, type EffectHost, type LiveEngine } from './live-engine'
+
+export type StripToolId = 'eq' | 'comp' | 'limit'
+
+export interface StripTool {
+  id: StripToolId
+  /** The registry device behind it. */
+  deviceId: string
+  /** What the strip's cell says. */
+  label: string
+  name: string
+  /** One line on what it does, for the cell's tooltip and the agent. */
+  does: string
+  /** What its reading is: how many dB it is taking off right now. */
+  reading: string
+  /** The channels whose strip has it; left out, every one. */
+  channels?: readonly EffectChannel[]
+}
+
+/**
+ * In signal order: a tool is added in front of the ones after it in this
+ * list, and all of them after the channel's other effects, where what reverbs
+ * and delays have built up can still be heard and turned down.
+ */
+export const STRIP_TOOLS: readonly StripTool[] = [
+  {
+    id: 'eq',
+    deviceId: 'ambient-eq',
+    label: 'EQ',
+    name: 'Ambient EQ',
+    does: 'Broad tone, and Clear turns down whatever rings on above the rest as layers stack',
+    reading: 'Clear is cutting',
+  },
+  {
+    id: 'comp',
+    deviceId: 'ambient-comp',
+    label: 'Comp',
+    name: 'Ambient Compressor',
+    does: 'Rides swells over seconds, ignores sub rumble, lets a tail die away',
+    reading: 'Turning down',
+  },
+  {
+    id: 'limit',
+    deviceId: 'ambient-limiter',
+    label: 'Limit',
+    name: 'Ambient Limiter',
+    does: 'A true-peak ceiling that turns a sustained swell down smoothly, so drones stay clean',
+    reading: 'Turning down',
+    channels: ['master'],
+  },
+]
+
+/** The name of the meter each tool's device reports: dB taken off, 0 or below. */
+export const STRIP_TOOL_METER = 'reduction'
+
+export function stripTool(id: StripToolId): StripTool {
+  return STRIP_TOOLS.find((tool) => tool.id === id)!
+}
+
+/** The tools a channel's strip has, in signal order. */
+export function stripToolsFor(channel: EffectChannel): readonly StripTool[] {
+  return STRIP_TOOLS.filter((tool) => !tool.channels || tool.channels.includes(channel))
+}
+
+/** The EQ a painted sound starts from, by what kind of sound it is. */
+const SOUND_EQ: Record<SoundKind, string> = {
+  drone: 'Drone',
+  texture: 'Texture',
+  pad: 'Layer',
+  melodic: 'Layer',
+  oneshot: 'Open',
+  beat: 'Open',
+}
+
+/**
+ * The device preset a tool starts from on a channel. A sound's EQ goes by its
+ * kind: a drone keeps its weight, a texture loses its rumble, anything else
+ * sustained is cut as one layer among several.
+ */
+export function stripToolPreset(
+  tool: StripToolId,
+  channel: EffectChannel,
+  kind: SoundKind | null = null,
+): string {
+  switch (tool) {
+    case 'eq':
+      if (channel === 'instrument') return 'Keys'
+      if (channel === 'input') return 'Voice'
+      if (channel === 'master') return 'Master'
+      return kind ? SOUND_EQ[kind] : 'Layer'
+    case 'comp':
+      if (channel === 'instrument') return 'Keys'
+      if (channel === 'input') return 'Mic'
+      if (channel === 'master') return 'Glue'
+      return 'Level'
+    case 'limit':
+      return 'Master'
+  }
+}
+
+/** A tool on a strip: not there, on, or there and switched off (its settings kept). */
+export type StripToolState = 'none' | 'on' | 'off'
+
+/** A tool's device among a channel's effects in the graph, if it is there. */
+export function findStripTool(target: EffectHost, tool: StripTool): Device | null {
+  return target.host.inserts.slice(target.pinned).find((device) => device.id === tool.deviceId) ?? null
+}
+
+/** The id the arrangement's document knows a channel's chain by, or null when the chain is not in it. */
+function scoreOwner(live: LiveEngine, channel: EffectChannel, sampleId: number | null): string | null {
+  if (channel === 'master') return MASTER_OWNER
+  if (channel === 'input') return null
+  if (channel === 'sound' && sampleId === null) return null
+  const owner = channel === 'instrument' ? SYNTH_TRACK : brushTrackName(sampleId!)
+  return findStripHost(live.arbiter.score, owner) ? owner : null
+}
+
+function scoreInserts(score: Score, owner: string): readonly ScoreDevice[] {
+  if (owner === MASTER_OWNER) return score.master.inserts
+  return findStripHost(score, owner)?.strip.inserts ?? []
+}
+
+const stateOf = (device: { bypass: boolean } | null | undefined): StripToolState =>
+  device ? (device.bypass ? 'off' : 'on') : 'none'
+
+/**
+ * Where a channel's tools stand. The keys', a sound's and the master's are
+ * read from the arrangement, which the graph follows a moment behind; the
+ * mic's from the graph.
+ */
+export function stripToolStates(
+  live: LiveEngine,
+  channel: EffectChannel,
+  sampleId: number | null = null,
+): Partial<Record<StripToolId, StripToolState>> {
+  const owner = scoreOwner(live, channel, sampleId)
+  const inserts = owner === null ? null : scoreInserts(live.arbiter.score, owner)
+  const target = inserts ? null : live.effectHost(channel, sampleId)
+  return Object.fromEntries(
+    stripToolsFor(channel).map((tool) => [
+      tool.id,
+      inserts
+        ? stateOf(inserts.find((device) => device.deviceId === tool.deviceId))
+        : stateOf(target && findStripTool(target, tool)),
+    ]),
+  )
+}
+
+export interface SetStripTools {
+  channel: EffectChannel
+  /** For the Sound channel: the sound whose strokes it is on. It needs a track first. */
+  sampleId?: number | null
+  /** The tools to switch, each on (true) or bypassed (false); a tool left out stays as it is. */
+  tools: Partial<Record<StripToolId, boolean>>
+  /** What kind of sound a painted sound is, for the settings its EQ starts from. */
+  kind?: SoundKind | null
+  /** Whose edit it is on the undo history; the person's when left out. */
+  author?: Author
+}
+
+export interface SetStripTool extends Omit<SetStripTools, 'tools'> {
+  tool: StripToolId
+  on: boolean
+}
+
+/**
+ * `changed` and `unchanged` say whether anything had to move. `held`: the
+ * person has that chain in hand, so the arrangement did not take the edit.
+ * `unavailable`: the channel has no such tool, the sound no track, or the
+ * device is not one this engine can make. Either way nothing was changed.
+ */
+export type SetStripToolOutcome = 'changed' | 'unchanged' | 'held' | 'unavailable'
+
+/** Tools being made for a chain that is not in the document: a second click must not make a second. */
+const making = new WeakMap<object, Set<StripToolId>>()
+
+function freshDeviceId(score: Score, deviceId: string): string {
+  const taken = new Set(allDevices(score).map((location) => location.device.id))
+  let n = 1
+  while (taken.has(`${deviceId}-${n}`)) n += 1
+  return `${deviceId}-${n}`
+}
+
+/** The device ids of the tools after this one in signal order. */
+function laterTools(channel: EffectChannel, tool: StripTool): readonly string[] {
+  const tools = stripToolsFor(channel)
+  return tools.slice(tools.indexOf(tool) + 1).map((next) => next.deviceId)
+}
+
+/**
+ * Switches a strip's tools on or off, all of them or none. On adds a tool
+ * when the channel has none yet, set up for the channel; off keeps it and its
+ * settings, bypassed. On the keys, a sound or the master the whole call is
+ * one edit of the arrangement (saved, one undo step); the mic's chain is
+ * changed on the graph, once every device it needs has been made.
+ */
+export async function setStripTools(
+  live: LiveEngine,
+  { channel, sampleId = null, tools: wanted, kind = null, author }: SetStripTools,
+): Promise<SetStripToolOutcome> {
+  // In signal order, so each tool finds the ones before it already in place.
+  const asked = STRIP_TOOLS.filter((tool) => wanted[tool.id] !== undefined)
+  const available = stripToolsFor(channel)
+  if (asked.some((tool) => !available.includes(tool))) return 'unavailable'
+  if (asked.some((tool) => !live.engine.devices.get(tool.deviceId))) return 'unavailable'
+  const params = (tool: StripTool) =>
+    patchDeviceParams(live.engine.devices.get(tool.deviceId)!, {
+      deviceId: tool.deviceId,
+      preset: stripToolPreset(tool.id, channel, kind),
+    })
+
+  const owner = scoreOwner(live, channel, sampleId)
+  if (owner !== null) {
+    const inserts = scoreInserts(live.arbiter.score, owner)
+    // The chain as it will stand after the edits before this one.
+    const chain = inserts.map((device) => device.deviceId)
+    const ops: Operation[] = []
+    const labels: string[] = []
+    for (const tool of asked) {
+      const on = wanted[tool.id]!
+      const there = inserts.find((device) => device.deviceId === tool.deviceId)
+      if (there ? there.bypass === !on : !on) continue
+      labels.push(`${tool.name} ${on ? 'on' : 'off'}`)
+      if (there) {
+        ops.push({ type: 'device.bypass', device: there.id, bypass: !on })
+        continue
+      }
+      const later = laterTools(channel, tool)
+      const before = chain.findIndex((deviceId) => later.includes(deviceId))
+      chain.splice(before >= 0 ? before : chain.length, 0, tool.deviceId)
+      ops.push({
+        type: 'device.add',
+        owner,
+        // The settings are written out, so a saved arrangement keeps them whatever the preset becomes.
+        device: {
+          id: freshDeviceId(live.arbiter.score, tool.deviceId),
+          deviceId: tool.deviceId,
+          params: params(tool),
+          bypass: false,
+        },
+        ...(before >= 0 ? { index: before } : {}),
+      })
+    }
+    if (ops.length === 0) return 'unchanged'
+    const label = labels.join(', ')
+    const { outcome, ticket } = live.arbiter.apply(
+      ops.length === 1 ? ops[0] : { type: 'batch', ops, label },
+      { ...(author !== undefined ? { author } : {}), label },
+    )
+    // The next edit is its own undo step.
+    live.arbiter.endGesture()
+    if (outcome !== 'applied') {
+      // A deferred write would land when the person lets go, after the caller was told it was not made.
+      if (ticket !== undefined) live.arbiter.cancel(ticket)
+      return 'held'
+    }
+    await live.whenRendered()
+    return 'changed'
+  }
+
+  if (channel === 'sound' || channel === 'master') return 'unavailable'
+  const target = live.effectHost(channel)
+  if (!target) return 'unavailable'
+  const inFlight = making.get(target.host) ?? new Set<StripToolId>()
+  making.set(target.host, inFlight)
+  // Make every device the call needs before the chain is touched: a device
+  // that cannot be made then leaves the chain as it was.
+  const toMake = asked.filter(
+    (tool) => wanted[tool.id] && !findStripTool(target, tool) && !inFlight.has(tool.id),
+  )
+  for (const tool of toMake) inFlight.add(tool.id)
+  let made: Device[]
+  try {
+    made = await Promise.all(
+      toMake.map((tool) =>
+        createPatchDevice(live.engine.devices, live.context, { deviceId: tool.deviceId, params: params(tool) }),
+      ),
+    )
+  } finally {
+    for (const tool of toMake) inFlight.delete(tool.id)
+  }
+  let changed = false
+  for (const tool of asked) {
+    const on = wanted[tool.id]!
+    const there = findStripTool(target, tool)
+    if (there) {
+      if (there.bypass === on) {
+        there.bypass = !on
+        changed = true
+      }
+      continue
+    }
+    const device = made[toMake.indexOf(tool)]
+    if (!device) continue
+    // In front of the tools after it: those come off and go back on behind it.
+    const later = laterTools(channel, tool)
+    const own = target.host.inserts.slice(target.pinned)
+    const first = own.findIndex((found) => later.includes(found.id))
+    const tail = first >= 0 ? own.slice(first) : []
+    for (const moved of tail) target.host.removeInsert(moved)
+    target.host.addInsert(device)
+    for (const moved of tail) target.host.addInsert(moved)
+    changed = true
+  }
+  return changed ? 'changed' : 'unchanged'
+}
+
+/** Switches one tool: what a click on its cell does. */
+export function setStripTool(
+  live: LiveEngine,
+  { tool, on, ...rest }: SetStripTool,
+): Promise<SetStripToolOutcome> {
+  return setStripTools(live, { ...rest, tools: { [tool]: on } })
+}

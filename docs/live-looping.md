@@ -21,7 +21,7 @@ they can be painted with, trimmed, reversed, faded and exported.
 The right column keeps level, pan and the latency readout, with one new line,
 **Takes**: how far a take is moved earlier to sit where it was played.
 
-**Transport.** The red dot, or **R**. Record opens the input if it is off (the
+**Transport.** The red dot, or **F9** (Ableton Live's Record key). Record opens the input if it is off (the
 strip switches to the Input tab so a refusal can be read there), starts the
 loop if it is not running, and records from where the playhead is. Press again
 to stop recording; the loop plays on with the take in it.

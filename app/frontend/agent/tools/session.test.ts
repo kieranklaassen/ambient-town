@@ -344,7 +344,7 @@ describe('set_layout', () => {
   it('keeps a height for each view of the bottom bar', async () => {
     const host = createTestHost()
     // The mix opens taller than the chain: its faders want the room.
-    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 12 })
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 13 })
     expect(await call(host, 'set_layout', { deviceRows: 16 })).toMatchObject({ stripView: 'mix', deviceRows: 16 })
     expect(await call(host, 'set_layout', { stripView: 'chain' })).toMatchObject({ stripView: 'chain', deviceRows: 7 })
     // A height given with a view is that view's.
@@ -389,7 +389,7 @@ describe('set_layout', () => {
       agentOpen: false,
       shortcutsOpen: true,
       browserCols: 18,
-      deviceRows: 12,
+      deviceRows: 13,
     })
   })
 

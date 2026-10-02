@@ -338,6 +338,25 @@ describe('ChordPlayer', () => {
   })
 })
 
+describe('timelineSeconds through a change of speed', () => {
+  it('goes on counting passes from where the timeline set off, not from where it was pinned again', () => {
+    let now = 0
+    const transport = new Transport({ now: () => now, loop: { enabled: true, lengthSec: 32 } })
+    transport.start()
+    const since = transport.anchor!.iteration
+    now = 40
+    expect(timelineSeconds(transport, now, since)).toBe(40)
+    // A hand on the tape: the transport is pinned again, on its second pass.
+    transport.setRate(1.05)
+    expect(transport.anchor!.iteration).toBe(since + 1)
+    expect(timelineSeconds(transport, now, since)).toBeCloseTo(40, 9)
+    now = 50
+    expect(timelineSeconds(transport, now, since)).toBeCloseTo(40 + 10 * 1.05, 9)
+    // Counted from the anchor alone it would have dropped a whole loop.
+    expect(timelineSeconds(transport, now)).toBeCloseTo(8 + 10 * 1.05, 9)
+  })
+})
+
 describe('timelineSeconds', () => {
   it('is null unless the timeline plays, and counts passes from where it last started', () => {
     let now = 10

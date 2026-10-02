@@ -65,6 +65,7 @@ import {
   instrumentOf,
   soundOps,
 } from './arrangement-score'
+import { timelineSeconds } from './chord-player'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
 import { TAKE_RECORDER_PROCESSOR_NAME } from './take-recorder'
 import {
@@ -1331,6 +1332,31 @@ describe('LiveEngine tape speed', () => {
     expect(live.speedOf('tape')).toBe(1)
     live.setSpeed('link', 1)
     expect(live.speed).toBe(1)
+    await live.close()
+  })
+
+  it('keeps the pass the timeline set off on through a change of speed, and takes a new one when it is moved', async () => {
+    const { ctx, live } = await build()
+    const transport = live.engine.transport
+    expect(live.runPass).toBeNull()
+    transport.start()
+    const first = live.runPass
+    expect(first).toBe(transport.anchor!.iteration)
+    // Into the second pass of the 32 s loop, then a hand on the tape.
+    ctx.currentTime = 40
+    live.setSpeed('tape', 1.04)
+    expect(transport.anchor!.iteration).toBe(first! + 1)
+    expect(live.runPass).toBe(first)
+    expect(timelineSeconds(transport, 40, live.runPass ?? undefined)).toBeCloseTo(40, 9)
+    live.setSpeed('tape', 1)
+    expect(live.runPass).toBe(first)
+    // Moved: the count starts again from there.
+    transport.seek(4)
+    expect(live.runPass).toBe(transport.anchor!.iteration)
+    expect(live.runPass).not.toBe(first)
+    expect(timelineSeconds(transport, 40, live.runPass ?? undefined)).toBeCloseTo(4, 9)
+    transport.stop()
+    expect(live.runPass).toBeNull()
     await live.close()
   })
 

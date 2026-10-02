@@ -359,6 +359,7 @@ export class LiveEngine {
   private readonly rejoinDue = new Map<string, number>()
   // What each hand on the timeline's speed asks of it; the product is the transport's rate.
   private readonly speeds = new Map<string, number>()
+  private runPassValue: number | null = null
   private rejoinTimer: ReturnType<typeof setTimeout> | null = null
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
@@ -399,8 +400,11 @@ export class LiveEngine {
     })
     // Play and a jump both enter everything under the playhead as it now is:
     // edits from before them have nothing left to be entered for.
+    this.runPassValue = engine.transport.anchor?.iteration ?? null
     this.stopFollowingTransport = engine.transport.onChange((change) => {
       if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
+      // A change of speed pins the transport again where it is: nothing started or moved.
+      if (change.reason !== 'rate') this.runPassValue = engine.transport.anchor?.iteration ?? null
     })
     // A knob turned in a plug-in's own window is an edit like any other: it
     // goes into the arrangement, so it is saved and can be undone. What the
@@ -578,6 +582,16 @@ export class LiveEngine {
   // The timeline's speed --------------------------------------------------------
 
   /** How fast the timeline runs against the clock: 1 unless something has a hand on it. */
+  /**
+   * The loop pass the timeline was on when it last started or was moved; null
+   * while it does not play. The transport's anchor says the same until the
+   * speed changes, which pins it again on the pass the timeline is in. What
+   * counts passes since the timeline set off (the chords) counts from this.
+   */
+  get runPass(): number | null {
+    return this.runPassValue
+  }
+
   get speed(): number {
     return this.engine.transport.rate
   }

@@ -10,7 +10,13 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { Device, DeviceDescriptor } from '@kieranklaassen/live-mix'
+import type {
+  Device,
+  DeviceChange,
+  DeviceChangeListener,
+  DeviceDescriptor,
+  ObservableDevice,
+} from '@kieranklaassen/live-mix'
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import {
   asAudioContext,
@@ -82,26 +88,39 @@ function standInDevice(
   const values: Record<string, number> = {}
   for (const [name, spec] of Object.entries(descriptor.params)) values[name] = spec.default
   Object.assign(values, initial)
-  const entry: StandIn = {
-    disposed: false,
-    device: {
-      id: descriptor.id,
-      input: node,
-      output: node,
-      params: descriptor.params,
-      setParam: (name, value) => {
-        values[name] = value
-      },
-      getParam: (name) => values[name] ?? 0,
-      bypass: false,
-      latencySec: 0,
-      dispose: () => {
-        entry.disposed = true
-      },
-      // An instrument has to take notes to go under the keys.
-      ...(descriptor.category === 'instrument' ? { noteOn: () => {}, noteOff: () => {} } : {}),
+  // It says when it changes, as the library's own devices do, so what is drawn from it follows.
+  const listeners = new Set<DeviceChangeListener>()
+  const tell = (change: DeviceChange) => listeners.forEach((listener) => listener(change))
+  let bypassed = false
+  const device: ObservableDevice = {
+    id: descriptor.id,
+    input: node,
+    output: node,
+    params: descriptor.params,
+    setParam: (name, value) => {
+      values[name] = value
+      tell({ type: 'param', name, value })
     },
+    getParam: (name) => values[name] ?? 0,
+    get bypass() {
+      return bypassed
+    },
+    set bypass(enabled: boolean) {
+      bypassed = enabled
+      tell({ type: 'bypass', bypass: enabled })
+    },
+    latencySec: 0,
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    dispose: () => {
+      entry.disposed = true
+    },
+    // An instrument has to take notes to go under the keys.
+    ...(descriptor.category === 'instrument' ? { noteOn: () => {}, noteOff: () => {} } : {}),
   }
+  const entry: StandIn = { disposed: false, device }
   made.push(entry)
   return entry.device
 }

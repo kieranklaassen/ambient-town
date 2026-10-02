@@ -120,7 +120,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_timeline_view',
     title: 'Follow the playhead; zoom the timeline',
-    description: `How the timeline is looked at, which changes nothing that is heard. follow: on, the view moves with the playhead, turning the page when it runs off the side, as Follow does in Ableton Live; off, the view stays where it was put. Scrolling by hand or editing a stroke while it plays makes following wait ("held") until the next play, seek, or follow set on again. zoom: ${ZOOM_MIN} shows the whole ${LOOP_LENGTH_SEC}-second loop, ${ZOOM_MAX} a sixteenth of it; following only has somewhere to go when zoomed in. Call it with neither to read the view.`,
+    description: `How the timeline is looked at, which changes nothing that is heard. follow: on, the view scrolls along with the playhead as it plays and holds it in the middle, so the loop runs past under it, as Follow can in Ableton Live; stopped, it only keeps the playhead in sight; off, the view stays where it was put. Scrolling by hand or editing a stroke while it plays makes following wait ("held") until the next play, seek, or follow set on again. zoom: ${ZOOM_MIN} shows the whole ${LOOP_LENGTH_SEC}-second loop, ${ZOOM_MAX} a sixteenth of it; following only has somewhere to go when zoomed in. Call it with neither to read the view.`,
     area: 'transport',
     input: object({
       follow: boolean('The view moves with the playhead.'),

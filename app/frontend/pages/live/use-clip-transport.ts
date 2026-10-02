@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { drawPlayhead, type DrawnPlayhead } from './playhead-clock'
 import type { TransportState } from './transport'
 
 interface UseClipTransportOptions {
@@ -47,6 +48,8 @@ export function useClipTransport({
   const startRef = useRef(0)
 
   // Wall-clock transport for the pre-audio playhead; the engine's replaces it.
+  // Last frame's drawn playhead, while it plays (see playhead-clock).
+  const drawnRef = useRef<DrawnPlayhead | null>(null)
   const wallTransportRef = useRef<Transport | null>(null)
   if (wallTransportRef.current === null) {
     wallTransportRef.current = new Transport({
@@ -69,6 +72,10 @@ export function useClipTransport({
     const onChange = (change: TransportChange) => {
       transportRef.current = change.state
       setTransport(change.state)
+      // Put somewhere else, however near: the drawn playhead starts again
+      // from there instead of easing over to it. A change of speed puts it
+      // nowhere else.
+      if (change.reason !== 'loop' && change.reason !== 'rate') drawnRef.current = null
       if (change.reason === 'stop' || change.reason === 'seek' || change.reason === 'end') {
         setPlayheadSec(Math.round(change.position.positionSec * 100) / 100)
       }
@@ -80,15 +87,25 @@ export function useClipTransport({
     activeTransport().setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
   }, [activeTransport, loopEnabled, started])
 
-  // Drawn playhead: read the position off the active transport each frame.
+  // Drawn playhead: read the position off the active transport each frame,
+  // and even out the audio clock's grain (see playhead-clock).
   useEffect(() => {
     if (transport !== 'playing') return
     let frame = 0
+    drawnRef.current = null
     const tick = () => {
       if (transportRef.current !== 'playing') return
-      const position = activeTransport().position()
-      // Quantize to the 0.01s readout so steady frames skip the re-render.
-      const quantized = Math.round(position.positionSec * 100) / 100
+      const active = activeTransport()
+      const position = active.position()
+      const drawn = position.finished
+        ? null
+        : drawPlayhead(position.positionSec, performance.now(), drawnRef.current, active.rate)
+      drawnRef.current = drawn
+      const positionSec = Math.min(LOOP_LENGTH_SEC, drawn?.positionSec ?? position.positionSec)
+      // To the millisecond: a timeline zoomed in to 16x moves 6 px in the
+      // readout's 0.01 s, too coarse a step to scroll evenly. Frames that
+      // land on the same value still skip the re-render.
+      const quantized = Math.round(positionSec * 1000) / 1000
       setPlayheadSec((previous) => (previous === quantized ? previous : quantized))
       if (position.finished) {
         // Loop off and the wall-clock transport ran off the end: pause where

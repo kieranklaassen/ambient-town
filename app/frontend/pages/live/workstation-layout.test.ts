@@ -55,7 +55,7 @@ describe('the bottom bar\'s view', () => {
   it('starts on the chain at its height, and gives the mix room for a long fader', () => {
     expect(DEFAULT_STRIP_VIEW).toBe('chain')
     expect(DEFAULT_VIEW_ROWS).toEqual({ chain: DEFAULT_DEVICE_ROWS, mix: DEFAULT_MIX_ROWS })
-    expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(240)
+    expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(260)
   })
 
   it('knows a view from anything else', () => {
