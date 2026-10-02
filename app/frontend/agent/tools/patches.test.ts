@@ -12,7 +12,7 @@ import type { AgentHost } from '../host'
 import { runTool } from '../run'
 import { createTestHost, memoryStorage } from '../testing'
 import { createAudioTestHost, standIn } from '../testing-engine'
-import { AUDIO_OFF } from './shared'
+import { AUDIO_OFF, PRESET_CATEGORY_IDS } from './shared'
 
 // A tool's result is plain JSON; a test reads into it where it asserts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -200,7 +200,7 @@ describe('list_patches', () => {
     expect(factory.total).toBe(PRESETS.length + CHAINS.length)
     expect(factory.patches.some((patch: Result) => patch.made)).toBe(false)
     expect(ids(await ok(host, 'list_patches', { made: true, type: 'chain' }))).toEqual(['made-dub-wash'])
-    expect(ids(await ok(host, 'list_patches', { query: 'quiet echo' }))).toEqual(['made-warm-sine'])
+    expect(ids(await ok(host, 'list_patches', { query: 'sine quiet echo' }))).toEqual(['made-warm-sine'])
   })
 })
 
@@ -297,7 +297,7 @@ describe('save_preset', () => {
     const saved = await ok(host, 'save_preset', { name: 'Bare', instrument: { deviceId: 'string-machine' } })
     expect(saved).toMatchObject({ patchId: 'made-bare', category: 'pad', description: '', instrument: 'string-machine', effects: [] })
     expect(await refused(host, 'save_preset', { ...WARM_SINE, category: 'space' })).toBe(
-      'Those arguments do not fit save_preset: category expected one of "pad", "keys", "bell", "string", "voice", "organ", "drone", "texture", got "space".',
+      `Those arguments do not fit save_preset: category expected one of ${PRESET_CATEGORY_IDS.map((id) => `"${id}"`).join(', ')}, got "space".`,
     )
   })
 

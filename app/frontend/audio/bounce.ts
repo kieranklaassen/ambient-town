@@ -18,9 +18,10 @@
 //
 // A bounce has one of two shapes. A one shot starts on the first pass and
 // rings out after the last. A loop is a file to be played round and round:
-// the last pass is rendered once more in front of the first and not written,
-// so what it leaves ringing lies under the start of the file, and the file
-// ends on the loop's edge without a tail. Played on repeat, its end runs into
+// the last pass is rendered once more in front of the first and not written
+// (more than one where a stroke from before it still sounds in it,
+// `loopLeadPasses`), so what it leaves ringing lies under the start of the
+// file, and the file ends on the loop's edge without a tail. Played on repeat, its end runs into
 // its start as the piece does when it comes round.
 //
 // The instrument is in the file for what plays it without a hand on it: the
@@ -63,7 +64,7 @@ import {
 } from '@kieranklaassen/live-mix/native'
 
 import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
-import { clampExportPasses, seedOf, strokeSounds } from './passes'
+import { clampExportPasses, maxExportPasses, seedOf, strokeSounds } from './passes'
 import { lanePassesIn } from './realign'
 import {
   brushLaneId,
@@ -280,9 +281,13 @@ export function passClipId(clipId: string, pass: number): string {
   return pass === 0 ? clipId : `${clipId}@${pass + 1}`
 }
 
-/** The id a stroke's clip has in the pass a loop is led in with, which is rendered and not written. */
-export function leadClipId(clipId: string): string {
-  return `${clipId}@lead`
+/**
+ * The id a stroke's clip has in the pass a loop is led in with, which is
+ * rendered and not written. A lane shorter than the field's pass comes round
+ * inside the lead-in more than once: `instance` counts those copies from 0.
+ */
+export function leadClipId(clipId: string, instance = 0): string {
+  return instance === 0 ? `${clipId}@lead` : `${clipId}@lead${instance + 1}`
 }
 
 /** A file to play once, with its tail, or one to play round and round. */
@@ -290,12 +295,12 @@ export type BounceShape = 'one-shot' | 'loop'
 
 /**
  * The passes a render lays end to end, in order (0 is the piece's first). A
- * loop is led in with its own last pass: that is what is heard before the
- * first when the file repeats.
+ * loop is led in with its own last passes, `leadPasses` of them: that is what
+ * is heard before the first when the file repeats.
  */
-export function passOrder(passes: number, shape: BounceShape): number[] {
+export function passOrder(passes: number, shape: BounceShape, leadPasses = 1): number[] {
   const order = Array.from({ length: passes }, (_, pass) => pass)
-  return shape === 'loop' ? [passes - 1, ...order] : order
+  return shape === 'loop' ? [...order.slice(passes - leadPasses), ...order] : order
 }
 
 /**
@@ -365,6 +370,46 @@ function leadLane(points: readonly Breakpoint[], totalSec: number, leadSec: numb
 }
 
 /**
+ * How many passes a loop is led in with: its last, and as many before that as
+ * it takes for every stroke still sounding in the last to start inside the
+ * lead-in. A stroke on a lane of its own can start before the field's last
+ * pass and sound on into it, even past the end; led in with one pass it would
+ * be missing from the join, and what it sends to the reverb with it. Never
+ * more passes than the loop has, since no stroke starts before the piece.
+ *
+ * The render is one buffer in memory, and the longest export (`most` passes)
+ * is led in with one pass: a longer lead-in is only what fits in a render of
+ * that length, so a loop of the most passes keeps the one.
+ */
+export function loopLeadPasses(
+  brushes: readonly BrushState[],
+  passes: number,
+  seed: number,
+  passSec: number = LOOP_LENGTH_SEC,
+  most: number = maxExportPasses(passSec),
+): number {
+  const totalSec = passes * passSec
+  const lastSec = totalSec - passSec
+  let fromSec = lastSec
+  for (const brush of brushes) {
+    const laneSec = brush.laneSec ?? passSec
+    const lanePasses = laneSec !== passSec ? lanePassesIn(laneSec, totalSec) : passes
+    for (let pass = 0; pass < lanePasses; pass += 1) {
+      for (const clip of brush.clips) {
+        const startSec = clip.startSec + pass * laneSec
+        if (startSec >= fromSec - LEAD_EDGE_SEC) continue
+        if (clip.muted || startSec + clip.durationSec <= lastSec + LEAD_EDGE_SEC) continue
+        if (!strokeSounds({ id: clip.id, chance: clip.chance ?? 1 }, pass, seed)) continue
+        fromSec = startSec
+      }
+    }
+  }
+  const before = Math.ceil((lastSec - fromSec - LEAD_EDGE_SEC) / passSec)
+  const room = Math.max(1, most + 1 - passes)
+  return Math.min(Math.max(1, passes), 1 + Math.max(0, before), room)
+}
+
+/**
  * The brushes with `passes` passes of the loop laid end to end: pass `n`
  * (from 0) has, `n` loops along, the strokes that sound on it with this
  * seed. No clip keeps a chance, so the render plays exactly what is laid out.
@@ -375,11 +420,12 @@ function leadLane(points: readonly Breakpoint[], totalSec: number, leadSec: numb
  * file ends with the field's last pass: a lane's pass that begins before
  * then is in it, with the strokes that start before then.
  *
- * As a loop, what is heard over the last pass of the field comes once more
- * in front of the first: the last pass itself (`passOrder`), and of a lane
- * with a length of its own whatever it plays in that stretch. The file
- * closes on itself in sound either way; it closes on itself as a piece when
- * the lanes are back at their starts at its end (`loopComesRound`).
+ * As a loop, what is heard over the end of the piece comes once more in
+ * front of its start: the last passes themselves (`passOrder`), and of a
+ * lane with a length of its own whatever it plays in that stretch. The
+ * lead-in is `leadPasses` long, by default as long as `loopLeadPasses` asks.
+ * The file closes on itself in sound either way; it closes on itself as a
+ * piece when the lanes are back at their starts at its end (`loopComesRound`).
  */
 export function unrollPasses(
   brushes: readonly BrushState[],
@@ -387,17 +433,20 @@ export function unrollPasses(
   seed: number,
   passSec: number = LOOP_LENGTH_SEC,
   shape: BounceShape = 'one-shot',
+  leadPasses: number = shape === 'loop' ? loopLeadPasses(brushes, passes, seed, passSec) : 0,
 ): BrushState[] {
   const loop = shape === 'loop'
   const totalSec = passes * passSec
-  const leadSec = loop ? passSec : 0
+  const leadSec = loop ? leadPasses * passSec : 0
   // The passes of the field in the render, the lead-in counted.
-  const places = passOrder(passes, shape).length
+  const places = passOrder(passes, shape, leadPasses).length
   return brushes.map((brush) => {
     const laneSec = brush.laneSec ?? passSec
     const own = laneSec !== passSec
     const lanePasses = own ? lanePassesIn(laneSec, totalSec) : passes
     const lead: Clip[] = []
+    // How many copies of each stroke the lead-in already holds, so each has its own id.
+    const leads = new Map<string, number>()
     const clips: Clip[] = []
     for (let pass = 0; pass < lanePasses; pass += 1) {
       for (const clip of brush.clips) {
@@ -415,11 +464,13 @@ export function unrollPasses(
         // Where the stroke starts in the lead-in, when it starts there at all.
         const leadAt = own
           ? startSec - (totalSec - leadSec)
-          : pass === passes - 1
-            ? clip.startSec
+          : pass >= passes - leadPasses
+            ? clip.startSec + (pass - (passes - leadPasses)) * passSec
             : -1
         if (leadAt > -LEAD_EDGE_SEC) {
-          lead.push({ ...played, id: leadClipId(clip.id), startSec: Math.max(0, leadAt) })
+          const instance = leads.get(clip.id) ?? 0
+          leads.set(clip.id, instance + 1)
+          lead.push({ ...played, id: leadClipId(clip.id, instance), startSec: Math.max(0, leadAt) })
         }
       }
     }
@@ -841,7 +892,7 @@ const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampl
  * Render what the engine is playing: the timeline from the piece's first
  * pass, through the same mixer and effects. `passes` is how many times round
  * the loop it goes. A one shot rings out after the last pass and ends where
- * its sound does; a loop is led in with its last pass, which is not kept,
+ * its sound does; a loop is led in with the end of itself, which is not kept,
  * and ends on the loop's edge. With `notes`, the instrument plays them over
  * those passes and lets go at the end of the last.
  */
@@ -853,9 +904,19 @@ export async function renderBounce(
   const passes = clampExportPasses(options.passes ?? 1)
   const shape = options.shape ?? 'one-shot'
   const loop = shape === 'loop'
+  const leadPasses = loop
+    ? loopLeadPasses(captured.brushes, passes, captured.seed, LOOP_LENGTH_SEC)
+    : 0
   const mix = {
     ...captured,
-    brushes: unrollPasses(captured.brushes, passes, captured.seed, LOOP_LENGTH_SEC, shape),
+    brushes: unrollPasses(
+      captured.brushes,
+      passes,
+      captured.seed,
+      LOOP_LENGTH_SEC,
+      shape,
+      leadPasses,
+    ),
   }
   const notes = options.notes ?? NO_NOTES
   const playing = hasNotes(notes)
@@ -870,10 +931,10 @@ export async function renderBounce(
   if (undecodedSamples(mix).length > 0) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
-  // A loop is its passes and no more, behind one pass of lead-in. In a one
-  // shot, held notes and chords have no end of their own: they get the loop
-  // for each pass, or as far as the strokes reach past the last.
-  const leadSec = loop ? LOOP_LENGTH_SEC : 0
+  // A loop is its passes and no more, behind its lead-in. In a one shot, held
+  // notes and chords have no end of their own: they get the loop for each
+  // pass, or as far as the strokes reach past the last.
+  const leadSec = leadPasses * LOOP_LENGTH_SEC
   const passSec = loop
     ? passes * LOOP_LENGTH_SEC
     : playing

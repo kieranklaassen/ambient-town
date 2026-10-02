@@ -107,7 +107,9 @@ The server runs no tool and stores nothing.
 **The agent knows what the person sees.** The guide (`agent/guide.ts`: the
 app's words, the size of the field, every device, every tool) is the system
 prompt. The session as it stands (`get_state`) rides on each message the
-person sends.
+person sends. A device is in the guide by its id and the first clause of its
+description (up to the first colon or full stop), so a description should open
+with what the device is; `list_devices` gives the whole of it.
 
 **Sounds are made from the devices the app already has.** `create_sound`
 renders a recipe offline: an instrument or preset, notes, an effect chain, or
