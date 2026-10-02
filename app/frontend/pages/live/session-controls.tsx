@@ -68,8 +68,11 @@ function PanelActions({
   )
 }
 
-/** Email and password. Signing in keeps the page as it is: what is playing carries on. */
-function SignInForm({
+/**
+ * Email and password. Signing in keeps the page as it is: what is playing
+ * carries on. The Upload panel asks with the same form.
+ */
+export function SignInForm({
   sessions,
   lead,
   onDone,

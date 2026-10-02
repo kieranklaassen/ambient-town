@@ -128,6 +128,7 @@ import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
+import SoundcloudPanel, { SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { toggleStrip } from './mix-keys'
@@ -1590,7 +1591,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     return { background: theme.sunken, ink: theme.text, brushes: brushes.map((brush) => theme[brush]) }
   }, [scheme])
   const loadedPreset = factory.presetId
-  useSoundcloud({
+  const soundcloud = useSoundcloud({
     server: soundcloudServer,
     signedIn,
     // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
@@ -1617,6 +1618,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     cover: coverPiece,
     palette: coverPalette,
   })
+  // The Upload cell's panel; the header's note about an upload shows while it is shut.
+  const [uploadOpen, setUploadOpen] = useState(false)
 
   /**
    * A press on the field takes the keys with it. The field keeps a press from
@@ -1678,7 +1681,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     keys: keySurface,
     midi: surface,
     storage: browserStorage(),
-    blocked: shortcutsOpen || settingsOpen || sessionPanel !== null,
+    blocked: shortcutsOpen || settingsOpen || sessionPanel !== null || uploadOpen,
   })
   mapActionRef.current = (id) => {
     const marker = markerJumpNumber(id)
@@ -1856,6 +1859,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setSessionPanel(null)
           return
         }
+        if (uploadOpen) {
+          setUploadOpen(false)
+          return
+        }
         if (settingsOpen) {
           setSettingsOpen(false)
           return
@@ -1881,7 +1888,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   useLiveShortcuts({
     onAction: handleShortcut,
-    overlayOpen: shortcutsOpen || settingsOpen || sessionPanel !== null,
+    overlayOpen: shortcutsOpen || settingsOpen || sessionPanel !== null || uploadOpen,
     computerKeys,
     markerSelected: selectedMarker !== null,
     takeKey: mapping.takeKey,
@@ -2174,7 +2181,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           style={paneVars({ row: 1, rows: layout.headerRows })}
           {...infoProps(
             'Top bar',
-            'Playing and recording on the left, then undo and redo. On the right: export, the output level, the info view, the agent and the settings. Notes about the audio and about exports show in between.',
+            'Playing and recording on the left, then undo and redo. On the right: export, upload, the output level, the info view, the agent and the settings. Notes about the audio, exports and uploads show in between.',
           )}
         >
           <div
@@ -2354,6 +2361,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 {exportNote.text}
               </p>
             )}
+            <SoundcloudNote soundcloud={soundcloud} panelOpen={uploadOpen} />
           </div>
           {audioStatus === 'failed' && (
             <button
@@ -2380,6 +2388,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             enabled={canExport}
             exporting={exporting}
             onExport={() => void exportWav()}
+          />
+          <SoundcloudPanel
+            soundcloud={soundcloud}
+            sessions={saved}
+            open={uploadOpen}
+            onOpenChange={setUploadOpen}
+            soundOn={started}
           />
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />

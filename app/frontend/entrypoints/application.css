@@ -1270,6 +1270,40 @@
     background: var(--lm-raised);
   }
 
+  /*
+    A field of several lines: each line of its text takes a row of the grid,
+    and what does not fit scrolls inside it, with a thin bar in the scheme's
+    colours (a header panel hangs outside the panes that set that).
+  */
+  .al-field--lines {
+    display: block;
+    padding-block: 0;
+    line-height: 20px;
+    resize: none;
+    scrollbar-width: thin;
+    scrollbar-color: var(--lm-hairline) transparent;
+  }
+
+  /* How much of an upload the server has: a thin bar in the accent, on the sunken ground. */
+  .al-sent {
+    appearance: none;
+    block-size: 4px;
+    border: 0;
+    background: var(--lm-sunken);
+  }
+
+  .al-sent::-webkit-progress-bar {
+    background: var(--lm-sunken);
+  }
+
+  .al-sent::-webkit-progress-value {
+    background: var(--lm-accent);
+  }
+
+  .al-sent::-moz-progress-bar {
+    background: var(--lm-accent);
+  }
+
   .al-field::placeholder {
     color: var(--lm-dim);
   }
