@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { CHAINS, PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { SNAP_SEC, createSampleRegion } from '@/pages/live/timeline-model'
@@ -40,6 +41,7 @@ describe('get_state', () => {
       state: 'stopped',
       positionSec: 0,
       placedSec: 0,
+      tapeSpeed: 1,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
@@ -51,6 +53,7 @@ describe('get_state', () => {
       proposals: 0,
       fieldRows: 24,
       depth: 1,
+      ageRows: 0,
       sounds: [],
       canUndo: false,
       canRedo: false,
@@ -101,6 +104,12 @@ describe('get_state', () => {
     host.arrangement.setLoopEnabled(false)
     const { transport } = await call(host, 'get_state')
     expect(transport).toMatchObject({ state: 'playing', positionSec: 7.13, loop: false })
+  })
+
+  it('says how fast the tape runs while a hand pushes it', async () => {
+    const host = createTestHost()
+    host.page.tapeSpeed = 1.03449
+    expect((await call(host, 'get_state')).transport.tapeSpeed).toBe(1.034)
   })
 
   it('shows the tool, the brush and the selection the person has', async () => {
@@ -423,6 +432,76 @@ describe('set_layout', () => {
   })
 })
 
+describe('get_picks and set_starred', () => {
+  it('start with nothing starred and nothing picked lately', async () => {
+    expect(await call(createTestHost(), 'get_picks')).toEqual({ starred: [], recent: [] })
+  })
+
+  it('star an effect, an instrument and a preset, and take a star off again', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_starred', { key: 'device:shimmer', on: true })).toEqual({
+      starred: ['device:shimmer'],
+      recent: [],
+    })
+    await call(host, 'set_starred', { key: 'device:string-machine', on: true })
+    await call(host, 'set_starred', { key: 'preset:tape-echo:Three heads', on: true })
+    expect((await call(host, 'get_picks')).starred).toEqual([
+      'device:shimmer',
+      'device:string-machine',
+      'preset:tape-echo:Three heads',
+    ])
+    // The store the pickers read is the one that changed.
+    expect(host.picks.getSnapshot().starred.has('device:shimmer')).toBe(true)
+    expect((await call(host, 'set_starred', { key: 'device:shimmer', on: false })).starred).toEqual([
+      'device:string-machine',
+      'preset:tape-echo:Three heads',
+    ])
+    // Starring twice is one star.
+    expect((await call(host, 'set_starred', { key: 'device:string-machine', on: true })).starred).toHaveLength(2)
+  })
+
+  it('star a sample, a local file, a preset and a chain of the browser, under the keys its lists use', async () => {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/rain.wav' }] })
+    const preset = PRESETS[0].id
+    const chain = CHAINS[0].id
+    for (const key of ['sample:7', 'sample:local:rain.wav', `sound:${preset}`, `chain:${chain}`]) {
+      expect((await call(host, 'set_starred', { key, on: true })).starred).toContain(key)
+    }
+    expect(await refusal(host, 'set_starred', { key: `sound:${chain}`, on: true })).toBe(`"${chain}" is a chain, not a preset.`)
+    expect(await refusal(host, 'set_starred', { key: 'sample:local:', on: true })).toMatch(/is not a key/)
+  })
+
+  it('report what a picker noted as picked, newest first', async () => {
+    const host = createTestHost()
+    host.picks.noteRecent('device:shimmer')
+    host.picks.noteRecent('preset:tape-echo:Three heads')
+    expect((await call(host, 'get_picks')).recent).toEqual(['preset:tape-echo:Three heads', 'device:shimmer'])
+  })
+
+  it('refuse to star what is not there, and say what a key looks like', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_starred', { key: 'device:nope', on: true })).toBe(
+      'There is no device "nope". Call list_devices for the ids there are.',
+    )
+    expect(await refusal(host, 'set_starred', { key: 'preset:tape-echo:Nope', on: true })).toBe(
+      '"preset:tape-echo:Nope" names no preset of a device. See get_device for a device\'s presets.',
+    )
+    expect(await refusal(host, 'set_starred', { key: 'sample:99', on: true })).toBe(
+      'There is no sound 99. Call list_sounds for the ids there are.',
+    )
+    expect(await refusal(host, 'set_starred', { key: 'shimmer', on: true })).toMatch(
+      /^"shimmer" is not a key\. A key is "device:<deviceId>" for an effect or an instrument, /,
+    )
+    expect(await call(host, 'get_picks')).toEqual({ starred: [], recent: [] })
+  })
+
+  it('take a star off something that has since gone', async () => {
+    const host = createTestHost()
+    host.picks.setStarred('sample:99', true)
+    expect((await call(host, 'set_starred', { key: 'sample:99', on: false })).starred).toEqual([])
+  })
+})
+
 describe('save_now', () => {
   it('asks the page to save and answers with the save state', async () => {
     const host = createTestHost()
@@ -443,6 +522,85 @@ describe('save_now', () => {
       'The browser refused to store the arrangement (storage full or blocked).',
     )
     expect(host.log).toEqual(['save'])
+  })
+})
+
+describe('get_performance', () => {
+  it('says what the header’s CPU and RAM cell shows, with null where the page cannot measure', async () => {
+    const empty = await call(createTestHost(), 'get_performance')
+    expect(empty.audio).toEqual({
+      loadPercent: null,
+      peakPercent: null,
+      measures: null,
+      dropouts: null,
+      dropoutSec: null,
+      sampleRate: null,
+      outputLatencyMs: null,
+    })
+    expect(empty.computerPressure).toBeNull()
+    expect(empty.devices).toEqual([])
+    expect(empty.system).toBeNull()
+    expect(empty.notes[0]).toMatch(/^Audio has not started/)
+  })
+
+  it('reports the measured load by device, and the system’s figures in the desktop app', async () => {
+    const MB = 1024 * 1024
+    const host = createTestHost({
+      performance: {
+        audio: {
+          load: 0.1234,
+          peak: 0.31,
+          source: 'devices',
+          dropouts: 2,
+          dropoutSec: 0.0312,
+          devices: [{ label: 'zita-rev1', count: 2, load: 0.062, memoryBytes: 32 * MB }],
+          sampleRate: 48_000,
+          outputLatencySec: 0.0123,
+        },
+        pressure: 'fair',
+        memory: {
+          samplesBytes: 40 * MB,
+          sampleCount: 3,
+          devicesBytes: 32 * MB,
+          deviceCount: 2,
+          heapBytes: 20 * MB,
+          countedBytes: 92 * MB,
+        },
+        system: {
+          app: { cpu: 0.42, memoryBytes: 600 * MB },
+          host: { cpu: null, memoryBytes: 120 * MB },
+          system: { cores: 8, memoryBytes: 16_384 * MB, freeMemoryBytes: 4096 * MB, cpu: 0.25 },
+        },
+      },
+    })
+    const result = await call(host, 'get_performance')
+    expect(result.audio).toEqual({
+      loadPercent: 12.3,
+      peakPercent: 31,
+      measures: 'the engine\'s instruments and effects',
+      dropouts: 2,
+      dropoutSec: 0.03,
+      sampleRate: 48_000,
+      outputLatencyMs: 12.3,
+    })
+    expect(result.computerPressure).toBe('fair')
+    expect(result.devices).toEqual([
+      { device: 'zita-rev1', count: 2, loadPercent: 6.2, memoryMb: 32 },
+    ])
+    expect(result.memory).toEqual({
+      shownMb: 720,
+      sounds: 3,
+      soundsMb: 40,
+      devicesMb: 32,
+      pageScriptMb: 20,
+    })
+    expect(result.system).toEqual({
+      appMemoryMb: 600,
+      appPercentOfOneCore: 42,
+      pluginHost: { memoryMb: 120, percentOfOneCore: null },
+      computer: { cores: 8, percent: 25, memoryMb: 16_384, freeMemoryMb: 4096 },
+    })
+    expect(result.notes[0]).toMatch(/^Load is measured/)
   })
 })
 

@@ -11,7 +11,43 @@ scans the plug-ins on the machine, loads them and opens their own windows.
 The page streams audio to the host and back; `docs/native.md` in live-mix
 explains how.
 
-## Build and run
+## Download
+
+The Mac app is on the repository's Releases page, under **Ambient Live for
+Mac, latest build**:
+<https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest>.
+Download `Ambient-Live-mac-universal.dmg`, open it and drag Ambient Live to
+Applications. It runs on Apple and Intel chips, macOS 11 or newer, and has
+the page and the plug-in host inside it: nothing else to install.
+
+The app is not signed with an Apple Developer ID, so the Mac stops the first
+launch. Open it once and close the warning, then go to **System Settings →
+Privacy & Security** and press **Open Anyway** next to Ambient Live. The
+same thing from Terminal:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Ambient Live.app"
+```
+
+The Mac asks for the microphone the first time a live input is opened. A new
+download counts as a new app to the Mac, so it asks again after each one.
+
+What is on the Releases page is as new as its last build, not as new as
+main. To make a new one: **Actions → Desktop app → Run workflow** on main. It
+builds the app on a Mac runner, opens it there and runs the desktop test on
+it, then replaces the download. It does not run on every push because a Mac
+runner costs several times a Linux one on a private repository.
+
+Signing it properly, so that the Mac does not ask, takes an Apple Developer
+ID certificate and an app-specific password for notarising as repository
+secrets, and a change in `package.mjs`: the identity, the hardened runtime,
+and the entitlement that lets the host load other makers' plug-ins under it.
+None of that is set up. The plug-in host
+inside the app is built with JUCE, so a copy handed to someone else falls
+under JUCE's terms (the AGPLv3, or the JUCE licence you hold); see live-mix's
+`docs/native.md`.
+
+## Build from a checkout
 
 You need Node 22, CMake and a C++ compiler: on a Mac that is Xcode's command
 line tools (`xcode-select --install`) and `brew install cmake ninja`. On
@@ -30,14 +66,21 @@ npm run desktop           # build the page and open the app
 that version) and compiles for a few minutes. It only needs running again
 when the live-mix version in `package.json` changes.
 
+`npm run desktop:package` makes the app to hand on from the same two builds:
+a disk image on a Mac, an archive elsewhere, in `desktop/build/dist`. Add
+`-- --universal` on a Mac for both chips (build the host with
+`CMAKE_OSX_ARCHITECTURES="arm64;x86_64"` first) and `-- --dir` for just the
+app in a folder.
+
 ## Using plug-ins
 
 1. The device strip at the bottom has a **Plug-ins** tab: the host's state,
    what it found, and **Scan**. The first launch scans by itself; **Rescan
    all** looks again at plug-ins that failed before.
 2. Audio starts with the app. Open **Master**, **Sound** or **Input** and
-   choose a plug-in under **Plug-ins** in **Add effect…**. Plug-in instruments are in
-   the instrument list on **Instrument**.
+   open **Add effect** at the end of the chain: plug-ins are in its list, and a chip
+   for each format found (**VST3**, say) shows them alone. Plug-in instruments are in the picker
+   the **Instrument** block's name opens, under its **Plug-ins** chip.
 3. A plug-in shows its first parameters as knobs. **Edit** opens the
    plug-in's own window; what you change there shows on the knobs and can be
    undone.
@@ -69,6 +112,18 @@ erase it to drop it. `docs/outside-agent.md` has the rest.
 The bridge listens on 127.0.0.1, port 47447 (`AMBIENT_LIVE_BRIDGE_PORT` names
 another). If `npm run bridge` already has the port, the app uses that one.
 
+The downloaded app has the bridge too. Its line runs a file inside the app
+with `node`, so Node has to be on the machine, and the line is run again if
+the app is moved (copy it from Settings once the app is in Applications).
+
+## Keys
+
+Every key in `docs/shortcuts.md` is the app's here. The menu bar holds no key
+the app uses: Minimize and Reload are in the menus without Cmd+M and Cmd+R
+(Cmd+M is MIDI map, and a reload drops what is playing), and undo is the
+app's own rather than the menu's. Cut, copy, paste, quit, close and full
+screen keep the Mac's keys.
+
 ## What is saved
 
 A plug-in on the instrument, a sound or the master is part of the
@@ -87,26 +142,40 @@ then saved with that plug-in's parameters only, and the console says so.
 An arrangement opened where one of its plug-ins is missing (the web version,
 another machine) keeps the plug-in's place, settings and state. An effect
 passes the sound through unchanged; an instrument plays nothing, and the
-instrument list shows it by name until another is picked.
+Instrument block shows it by name until another is picked.
 
 Two rough edges: on the very first launch audio starts before the scan has
 finished, which leaves an arrangement's plug-ins as pass-through stand-ins
 until the app is opened again; and if the host stops, the app has to be restarted to
 get plug-ins back.
 
+## CPU and memory
+
+The header's CPU and RAM cell shows more here than in a browser tab. The
+engine's load is measured (the app is cross-origin isolated), dropouts are
+counted, and the shell answers the page with what the system holds for the
+app's processes and for the plug-in host, and how much of a core each takes
+(`usage.mjs`; the host's process is read from `/proc` on Linux and with `ps`
+on macOS). A plug-in's own work is in the plug-in host's row, not in the
+engine's load. `docs/performance-meter.md` has the rest.
+
 ## What has been checked, and where
 
 `npm --prefix desktop test` drives the real window: scan, a plug-in on the
 master with sound through it, its editor, a plug-in instrument, export
-through both, a restart, and a launch without the host. It uses the two small
-plug-ins live-mix builds for its own tests (build the host with
-`--test-plugins` for that) and runs in CI on Linux.
+through both, the CPU and memory figures, a restart, the menu's keys, and a
+launch without the host. It uses the two small plug-ins live-mix builds for
+its own tests (build the host with `--test-plugins` for that). CI runs it on
+Linux from the checkout. The **Desktop app** workflow runs it on a Mac runner
+against the packaged app, taken out of the disk image as a person would
+(`AMBIENT_LIVE_APP` points the test at an app).
 
-Not checked anywhere yet: this app on a Mac, and a Push on it (the test
-only sees that the page has WebUSB and the Push block). The host's macOS build and an
-Apple Audio Unit are covered by live-mix's CI, but the Electron window,
-plug-in editor windows on a real desktop, and commercial plug-ins such as
-ValhallaVintageVerb have only been reasoned about, not run.
+A Mac runner is a machine without a screen anyone looks at, a sound card or
+anything plugged in. Not checked anywhere yet: the app on a real Mac, the
+Mac's question about an unsigned download, sound out of a real audio device,
+plug-in editor windows on a real desktop, commercial plug-ins such as
+ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, and a Push (the
+test only sees that the page has WebUSB and the Push block).
 
 ## Settings
 
@@ -115,5 +184,7 @@ ValhallaVintageVerb have only been reasoned about, not run.
 | `AMBIENT_LIVE_PLUGIN_HOST` | A host binary or build directory other than `desktop/build/host` |
 | `AMBIENT_LIVE_SITE`        | A built page other than `standalone/dist`                       |
 
-The app runs from this checkout. There is no packaged `.app`, signing or
-notarisation yet.
+| `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
+
+In the packaged app the page and the host come from inside it and the first
+two variables still override them.

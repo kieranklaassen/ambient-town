@@ -75,6 +75,12 @@ export const DEPTH_META = 'depth'
  * one of `audio/realign.ts`'s choices. Missing, the lanes all loop with the field.
  */
 export const REALIGN_META = 'realign'
+/**
+ * The entry that holds how fast strokes age: `{ rows }`, the rows a stroke
+ * left alone sinks each time the loop comes round. `pages/live/stroke-age.ts`
+ * says what that does.
+ */
+export const AGE_META = 'age'
 
 /** The track the keys play. */
 export const SYNTH_TRACK = 'synth'

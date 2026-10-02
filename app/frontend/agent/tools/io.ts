@@ -181,7 +181,7 @@ export const ioTools: AgentTool[] = [
     name: 'save_take',
     title: 'Save a take as a WAV file',
     description:
-      'Hands a recorded take to the person\'s browser as a WAV file, as it was recorded: the ↓ on its row under Takes. Takes are kept in this browser only, so this is how one leaves it.',
+      'Hands a recorded take to the person\'s browser as a WAV file, as it was recorded: the ↓ on its row under Takes. This is how a take leaves the browser as a file; one that a saved session uses also goes to the account with it (save_session).',
     area: 'input',
     input: object({ soundId: SOUND_ID }, ['soundId']),
     run: async (args: { soundId: number }, host) => {

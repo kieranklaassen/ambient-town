@@ -19,10 +19,19 @@ const PULL = 0.1
 /** Further from the transport than this is no grain but a jump: a seek, the loop coming round. */
 const JUMP_SEC = 0.05
 
-/** The drawn playhead for this frame, given the transport's position now and last frame's drawn one. */
-export function drawPlayhead(transportSec: number, nowMs: number, before: DrawnPlayhead | null): DrawnPlayhead {
+/**
+ * The drawn playhead for this frame, given the transport's position now and
+ * last frame's drawn one. `rate` is how fast the timeline runs against the
+ * clock (the tape, pushed or pulled): the drawn playhead runs on at that speed.
+ */
+export function drawPlayhead(
+  transportSec: number,
+  nowMs: number,
+  before: DrawnPlayhead | null,
+  rate = 1,
+): DrawnPlayhead {
   if (before === null) return { positionSec: transportSec, atMs: nowMs }
-  const ran = before.positionSec + (nowMs - before.atMs) / 1000
+  const ran = before.positionSec + ((nowMs - before.atMs) / 1000) * rate
   const apart = transportSec - ran
   if (Math.abs(apart) > JUMP_SEC) return { positionSec: transportSec, atMs: nowMs }
   return { positionSec: ran + apart * PULL, atMs: nowMs }

@@ -6,6 +6,7 @@
 //   npm run standalone        the page, into standalone/dist
 //   npm run desktop:host      the plug-in host, into desktop/build/host
 //   npm run desktop           this
+//   npm run desktop:package   an app to hand to someone, with both inside it
 //
 // The page is served from app://ambient-live/ rather than file:// or a local
 // port: the address never changes, so what the page saves in the browser's
@@ -24,6 +25,7 @@ import { fileURLToPath } from 'node:url'
 
 import {
   BrowserWindow,
+  Menu,
   app,
   dialog,
   ipcMain,
@@ -36,15 +38,24 @@ import {
 import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/native/shell'
 
 import { startBridge } from '../bridge/server.mjs'
+import { UsageMeter } from './usage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
 const SCHEME = 'app'
 const ORIGIN = `${SCHEME}://ambient-live`
+/**
+ * A packaged app (`npm run desktop:package`) carries the page and the plug-in
+ * host in its resources; from a checkout they are where their builds put them.
+ */
+const PACKAGED = app.isPackaged
 /** The built page; `AMBIENT_LIVE_SITE` points somewhere else. */
-const SITE = resolve(process.env.AMBIENT_LIVE_SITE ?? join(here, '..', 'standalone', 'dist'))
+const SITE = resolve(
+  process.env.AMBIENT_LIVE_SITE ??
+    (PACKAGED ? join(process.resourcesPath, 'site') : join(here, '..', 'standalone', 'dist')),
+)
 /** Where `npm run desktop:host` builds; `AMBIENT_LIVE_PLUGIN_HOST` names a binary instead. */
-const HOST_BUILD = join(here, 'build', 'host')
+const HOST_BUILD = PACKAGED ? join(process.resourcesPath, 'host') : join(here, 'build', 'host')
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -139,8 +150,9 @@ let bridge = null
 async function startHost() {
   const binary = hostBinary()
   if (!existsSync(binary)) {
-    desktop.pluginHostError =
-      'The plug-in host has not been built. Run "npm run desktop:host" once, then start the app again.'
+    desktop.pluginHostError = PACKAGED
+      ? 'This copy of Ambient Live came without its plug-in host. Download the app again.'
+      : 'The plug-in host has not been built. Run "npm run desktop:host" once, then start the app again.'
     return
   }
   try {
@@ -176,6 +188,8 @@ async function startOutsideBridge() {
     bridge = await startBridge({
       port,
       version: app.getVersion(),
+      // Packaged, the agent's command runs a file beside the app's archive: `node` cannot read inside one.
+      ...(PACKAGED ? { stdio: join(process.resourcesPath, 'bridge', 'stdio.mjs') } : {}),
       log: (line) => console.error(`[bridge] ${line}`),
     })
     desktop.bridge = { url: bridge.url }
@@ -223,6 +237,52 @@ function allowPermissions() {
   defaultSession.setDevicePermissionHandler(
     ({ deviceType, origin, device }) =>
       deviceType === 'usb' && fromApp(`${origin}/`) && isPush(device),
+  )
+}
+
+/**
+ * The menu bar. Electron's own puts Cmd+M on Minimise and Cmd+Shift+R on a
+ * reload, and both are the app's keys (the MIDI map, Export), as are undo and
+ * redo. So the items a person expects are here, and only the ones whose keys
+ * the page does not use keep a key: cut, copy, paste and select all, which a
+ * text field needs from the menu on a Mac, and the window's own.
+ */
+function setMenu() {
+  const mac = process.platform === 'darwin'
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(mac ? [{ role: 'appMenu' }] : []),
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'selectAll' },
+        ],
+      },
+      {
+        label: 'View',
+        submenu: [
+          { role: 'togglefullscreen' },
+          { type: 'separator' },
+          // No key: a reload drops what is playing, so it is never one slip away.
+          { label: 'Reload', click: (_item, window) => window?.webContents.reload() },
+          { role: 'toggleDevTools' },
+        ],
+      },
+      {
+        label: 'Window',
+        role: 'window',
+        submenu: [
+          { label: 'Minimize', click: (_item, window) => window?.minimize() },
+          { role: 'zoom' },
+          ...(mac ? [{ type: 'separator' }, { role: 'front' }] : []),
+          { type: 'separator' },
+          { role: mac ? 'close' : 'quit' },
+        ],
+      },
+    ]),
   )
 }
 
@@ -298,6 +358,8 @@ function holdCloseForPage(window) {
   window.on('closed', () => ipcMain.removeListener('ambient-live:flushes', onListening))
 }
 
+const usage = new UsageMeter()
+
 if (!app.requestSingleInstanceLock()) {
   // Two copies would write the same storage and scan the same plug-in list.
   app.quit()
@@ -312,6 +374,12 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.on('ambient-live:desktop', (event) => {
     event.returnValue = fromApp(event.senderFrame?.url) ? desktop : null
   })
+
+  // What the page's CPU and memory meter cannot see of itself: the app's
+  // processes, the plug-in host's process and the computer.
+  ipcMain.handle('ambient-live:metrics', (event) =>
+    fromApp(event.senderFrame?.url) ? usage.read(app.getAppMetrics(), pluginHost?.pid) : null,
+  )
 
   app.on('window-all-closed', () => app.quit())
 
@@ -328,12 +396,15 @@ if (!app.requestSingleInstanceLock()) {
     if (!existsSync(join(SITE, 'index.html'))) {
       dialog.showErrorBox(
         'Ambient Live',
-        `The app has not been built: ${join(SITE, 'index.html')} is missing. Run "npm run standalone" and start again.`,
+        PACKAGED
+          ? 'This copy of Ambient Live is incomplete: the app itself is missing from it. Download it again.'
+          : `The app has not been built: ${join(SITE, 'index.html')} is missing. Run "npm run standalone" and start again.`,
       )
       app.exit(1)
       return
     }
     protocol.handle(SCHEME, serve)
+    setMenu()
     allowPermissions()
     await Promise.all([startHost(), startOutsideBridge()])
     createWindow()

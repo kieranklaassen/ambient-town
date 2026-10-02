@@ -24,6 +24,7 @@ import { describeFactoryDevice } from '@/audio/factory'
 import { checkPatch } from '@/audio/made-render'
 import { PLUGIN_BUFFER_CHOICES, type PluginBuffer } from '@/audio/plugin-host'
 import { HELD_NOTICE, type EffectHost, type LiveEngine } from '@/audio/live-engine'
+import { devicePresetPatch } from '@/pages/live/instrument-presets'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 
 import type { AgentHost } from '../host'
@@ -239,7 +240,7 @@ export const deviceTools: AgentTool[] = [
     name: 'set_instrument',
     title: 'Choose the instrument',
     description:
-      'Puts another instrument under the keys, MIDI and the chords: a click in the Instrument list. Its level, pan and effects stay. Saved with the arrangement, and one undo step. "sine" is the built-in one; list_devices with category "instrument" gives the rest. A sample instrument (granular synth, sampler) plays the brush, so pick a brush with set_brush.',
+      'Puts another instrument under the keys, MIDI and the chords: the Instrument block\'s picker. Its level, pan and effects stay. Saved with the arrangement, and one undo step. "sine" is the built-in one; list_devices with category "instrument" gives the rest. A sample instrument (granular synth, sampler) plays the brush, so pick a brush with set_brush.',
     area: 'devices',
     input: object({ deviceId: string('An instrument id, e.g. "sine".') }, ['deviceId']),
     needsAudio: true,
@@ -263,7 +264,7 @@ export const deviceTools: AgentTool[] = [
     name: 'set_instrument_params',
     title: 'Turn the instrument\'s knobs',
     description:
-      "Sets parameters of the instrument that is playing: its panel's knobs. With preset, one of the instrument's own presets is applied first and params go on top. Saved with the arrangement, and one undo step.",
+      "Sets parameters of the instrument that is playing: its panel's knobs. With preset, one of the instrument's own presets is applied first and params go on top: the preset name of the Instrument block, its ‹ and › cells, and a preset row of its picker (for a preset of another instrument, set_instrument first). Saved with the arrangement, and one undo step.",
     area: 'devices',
     input: object({
       preset: string("One of the instrument's own presets by name (see get_device)."),
@@ -298,10 +299,42 @@ export const deviceTools: AgentTool[] = [
     },
   },
   {
+    name: 'audition_instrument_preset',
+    title: 'Preview an instrument\'s own preset',
+    description:
+      'Plays a few seconds of an instrument on one of its own presets beside the session, without loading anything: the play cell of a preset row in the instrument picker. A sample instrument (granular synth, sampler) is heard on the brush. stop_audition stops it. You cannot hear it; get_device says what the preset sets.',
+    area: 'devices',
+    input: object(
+      {
+        deviceId: string('An instrument id (list_devices with category "instrument").'),
+        preset: string("One of that instrument's own presets by name (see get_device)."),
+      },
+      ['deviceId', 'preset'],
+    ),
+    needsAudio: true,
+    run: async (args: { deviceId: string; preset: string }, host) => {
+      const engine = needEngine(host)
+      const choice = instrumentChoices(engine.engine.devices.list()).find((entry) => entry.id === args.deviceId)
+      if (!choice) fail(`"${args.deviceId}" is not an instrument. See list_devices with category "instrument".`)
+      const presets = Object.keys(findDeviceDescriptor(host, args.deviceId).presets ?? {})
+      if (!presets.includes(args.preset)) {
+        fail(
+          presets.length === 0
+            ? `${choice.name} has no presets of its own.`
+            : `${choice.name} has no preset "${args.preset}". It has: ${presets.join(', ')}.`,
+        )
+      }
+      const patch = devicePresetPatch(choice, args.preset)
+      host.previewPreset(patch)
+      await host.settle()
+      return { previewing: patch.name }
+    },
+  },
+  {
     name: 'add_effect',
     title: 'Add an effect',
     description:
-      'Adds an effect to a channel\'s chain: the strip\'s "Add effect…" picker. It goes last unless index says where. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
+      'Adds an effect to a channel\'s chain: the Add effect cell at the end of a chain and the picker it opens. It goes last unless index says where. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
     area: 'devices',
     input: object(
       {

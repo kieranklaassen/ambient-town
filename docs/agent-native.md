@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-105 things a person can do: 100 an agent can do too, through 91 tools, and 5 only a person can.
+120 things a person can do: 115 an agent can do too, through 97 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -148,7 +148,7 @@ A new control needs its tool and its row:
 | Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
 | Change the colour scheme | Settings menu | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
-| Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the filter | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
+| Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
@@ -158,6 +158,7 @@ A new control needs its tool and its row:
 | Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S | `save_session` | Rails app, signed in. |
 | See the sessions saved to the account and open one | Header, Open; Mod+O | `list_saved_sessions`, `open_session` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. Rails app, signed in. |
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
+| See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Sign in and out | Header, Sign in (and under Open and Save while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu | Header, Agent; header, gear; Mod+, opens the settings | Person only | They are the person's view; nothing in them is out of the agent's reach. |
@@ -168,6 +169,7 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Play, pause, stop | Header transport; Space, Shift+Space | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
 | Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home; left and right arrows with no stroke selected | `seek` |  |
+| Push and pull the tape: play a little faster or slower, by hand | Header transport: hold Play and drag right or left | `set_tape_speed` | A hand lets go and the tape comes back up to speed; the agent holds a speed until it sets 1 again. Not while a take is recorded. |
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` |  |
@@ -180,7 +182,10 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` |  |
-| Filter the list | Browser filter box | `list_sounds` | The agent filters with query, source and kind. |
+| Search the samples, and narrow them to one kind | Browser, Samples: search field (Mod+F, Escape clears); kind cells under it | `list_sounds` | The agent searches with query, source and kind. What the field holds and which kind cell is lit are the person's view. |
+| Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
+| Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
+| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
 | Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
@@ -195,6 +200,10 @@ A new control needs its tool and its row:
 | Change a made sound | Agent window | `update_sound` |  |
 | Delete a made sound | Made row, × | `delete_sound` |  |
 | Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` |  |
+| Search the presets and the chains, and narrow them to one kind | Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it | `list_patches` | The agent searches with query, type and category. What the field holds and which kind cell is lit are the person's view. |
+| Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | Browser, Presets and Chains: chips under the search | `list_patches`, `get_state`, `get_picks` | Which chip is lit is the person's view. get_state names the instrument on Keys; the groups that lead for a channel are CHAIN_GROUPS_FOR. |
+| Star a preset or a chain, and take the star off | Preset or chain row, the star at its end | `set_starred` | Keys are sound:<id> and chain:<id>. |
+| Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
 | Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition` |  |
 | Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
 | Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
@@ -212,6 +221,7 @@ A new control needs its tool and its row:
 | Select a stroke | Timeline click | `select_stroke` |  |
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
+| Set how fast strokes left alone sink through the room and fade | Paint toolbar, Age | `set_age` | Ageing happens as the loop plays, for a person and an agent alike; list_strokes says how many passes each stroke has left. |
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
 | Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
 | Mute, reverse | Toolbar; 0, R | `update_strokes` |  |
@@ -244,9 +254,14 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Switch the device strip between channels | Device strip tabs; the effects row of a mixer strip | `show_channel` |  |
 | Read a channel's instrument and effects | Device strip | `get_channel` |  |
-| Choose the instrument | Instrument list | `set_instrument` |  |
+| Choose the instrument | Instrument block, its name; an instrument row of the picker | `set_instrument` |  |
+| Pick one of the instrument's own presets; step to the next one and the one before | Instrument block, the preset's name and ‹ ›; a preset row of the picker | `set_instrument_params` | The agent names the preset; get_device lists them in the order the cells step through. |
+| Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | One edit for the person: the instrument starts on the preset. Two calls for the agent: the instrument, then the preset. |
+| Hear an instrument's preset before loading it | Instrument picker, a preset row's play cell | `audition_instrument_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
-| Add an effect to the instrument, a sound, the input or the master | Add effect… | `add_effect` |  |
+| Add an effect to the instrument, a sound, the input or the master | Add effect cell at the end of a chain; a row of its picker, return or a double-click | `add_effect` |  |
+| Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
+| Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, pick its preset, bypass it | Effect panel | `update_effect` |  |
 | Reorder effects | Effect panel ◂ ▸; drag | `move_effect` |  |
 | Remove an effect | Effect panel × | `remove_effect` |  |
@@ -258,7 +273,7 @@ A new control needs its tool and its row:
 | See the plug-in host, the plug-ins it found and the files that failed | Device strip, Plug-ins | `get_plugins` |  |
 | Scan for plug-ins, or scan again from nothing | Plug-ins, Scan and Rescan all | `scan_plugins` |  |
 | Set the buffer plug-ins run at | Plug-ins, Buffer | `set_plugin_buffer` |  |
-| Use a plug-in as the instrument or as an effect | Instrument list; Add effect… | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
+| Use a plug-in as the instrument or as an effect | Instrument picker; Add effect picker, under Plug-ins | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
 | Open and close a plug-in's own window | Device panel, Edit | `open_device_window` | The window is the plug-in maker's and only the person can see into it; the agent turns the same parameters with update_effect and set_instrument_params. |
 
 ### Playing
@@ -309,8 +324,11 @@ A new control needs its tool and its row:
 | `start_audio` | Wait for audio |  |
 | `set_theme` | Change the colour scheme |  |
 | `set_layout` | Arrange the panes |  |
+| `get_picks` | Read what is starred and what was picked lately | reads only |
+| `set_starred` | Star something, or take its star off |  |
 | `set_outside_agent` | Let an outside agent in |  |
 | `save_now` | Save now |  |
+| `get_performance` | Processor and memory | reads only |
 | `new_session` | Start a new session | cannot be undone |
 | `list_saved_sessions` | List saved sessions | reads only |
 | `save_session` | Save the session |  |
@@ -323,6 +341,7 @@ A new control needs its tool and its row:
 | --- | --- | --- |
 | `set_transport` | Play, pause or stop | needs audio |
 | `seek` | Move the playhead | needs audio |
+| `set_tape_speed` | Push or pull the tape | needs audio |
 | `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
 | `set_realign` | Choose when the piece comes round |  |
@@ -376,6 +395,7 @@ A new control needs its tool and its row:
 | `erase_span` | Erase part of the field |  |
 | `clear_strokes` | Clear the field |  |
 | `set_depth` | Set the depth of the field |  |
+| `set_age` | Set how fast strokes age |  |
 | `select_stroke` | Select a stroke |  |
 | `set_paint_tool` | Pick the paint tool |  |
 | `set_brush` | Pick the brush |  |
@@ -401,6 +421,7 @@ A new control needs its tool and its row:
 | `show_channel` | Show a channel |  |
 | `set_instrument` | Choose the instrument | needs audio |
 | `set_instrument_params` | Turn the instrument's knobs | needs audio |
+| `audition_instrument_preset` | Preview an instrument's own preset | needs audio |
 | `add_effect` | Add an effect | needs audio |
 | `update_effect` | Turn an effect's knobs | needs audio |
 | `move_effect` | Reorder an effect | needs audio |

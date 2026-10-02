@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { Score, StorageLike } from '@kieranklaassen/live-mix'
+import { parseScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
 
 import type { Arrangement } from './arrangement'
 import type { MadeLibrary } from './made-library'
 import {
   ServerError,
+  fetchTakes,
+  isReadableSession,
+  keepTakes,
   packSession,
   readSessionLink,
   sessionName,
   storeSessionLink,
+  takesIn,
   unpackSession,
   type Account,
   type SavedSummary,
   type SessionLink,
   type SessionServer,
+  type TakeShelf,
 } from './saved-sessions'
 
 /** What the session controls are waiting on, so they can say so and hold their buttons. */
@@ -27,6 +32,8 @@ interface UseSavedSessionsOptions {
   account: Account | null
   arrangement: Arrangement
   made: MadeLibrary
+  /** The takes recorded in this browser: their audio goes to the account with a session that uses them. */
+  takes: TakeShelf
   storage: StorageLike | null
   /**
    * Puts a score in place of the arrangement on the field, or an empty one
@@ -81,6 +88,7 @@ export function useSavedSessions({
   account: servedAccount,
   arrangement,
   made,
+  takes,
   storage,
   swap,
   beforeSave,
@@ -102,6 +110,8 @@ export function useSavedSessions({
   beforeSaveRef.current = beforeSave
   const onAccountChangeRef = useRef(onAccountChange)
   onAccountChangeRef.current = onAccountChange
+  const takesRef = useRef(takes)
+  takesRef.current = takes
 
   /** The one place the link changes: state, the ref the callbacks read, and storage. */
   const relink = useCallback(
@@ -207,9 +217,12 @@ export function useSavedSessions({
       if (!wanted) throw new Error('Give the session a name to save it under.')
       return asking('saving', async () => {
         await beforeSaveRef.current?.()
-        // Read together: edits made while the request is out are not in it.
+        // Read together: edits made while the requests are out are not in it.
         const mark = arrangement.editMark
-        const packed = packSession(arrangement.serialize(), made)
+        const serialized = arrangement.serialize()
+        // The audio of its takes goes first: the session is saved once the account has it.
+        const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
+        const packed = packSession(serialized, made, kept)
         const over = options.copy || !current ? undefined : current.id
         let saved: SavedSummary
         try {
@@ -233,7 +246,12 @@ export function useSavedSessions({
       const target = requireServer()
       return asking('opening', async () => {
         const saved = await target.open(id)
-        const score = unpackSession(saved, made)
+        if (!isReadableSession(saved)) {
+          throw new Error('This saved session cannot be read by this version of the app.')
+        }
+        // Its takes come first: the strokes that use them have something to play.
+        const moved = await fetchTakes(target, takesRef.current, saved.takes)
+        const score = unpackSession(saved, made, moved)
         swapRef.current(score)
         relink({ id: saved.id, name: saved.name, edited: false })
         markSaved(arrangement.editMark)

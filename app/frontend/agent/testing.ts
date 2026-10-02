@@ -11,12 +11,15 @@ import { fileURLToPath } from 'node:url'
 import { AGENT_AUTHOR, type StorageLike } from '@kieranklaassen/live-mix'
 import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
+import { clampTapeSpeed } from '@/audio/tape'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
+import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { Proposals } from '@/pages/live/proposals'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { ServerError, packSession, sessionName, unpackSession } from '@/pages/live/saved-sessions'
@@ -60,6 +63,8 @@ export interface TestHostOptions {
   account?: string
   engine?: LiveEngine | null
   storage?: StorageLike | null
+  /** What the header's meter reads; nothing measured unless a test says. */
+  performance?: PerformanceReading
 }
 
 export interface TestHost extends AgentHost {
@@ -128,6 +133,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     playheadSec: 0,
     elapsedSec: 0,
     startSec: 0,
+    tapeSpeed: 1,
     zoom: 1,
     follow: 'on',
     saveState: 'saved',
@@ -249,6 +255,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     surface: createLiveControlSurface(() => engine),
     noteRouter,
     plugins: null,
+    picks: createPickPrefs(null),
     // No MIDI under Node: a test that wants a Push puts a connection with a stand-in device here.
     push: new PushConnection({ host: { page: () => host, chords: () => null }, storage: null, usb: null }),
     engine: () => engine,
@@ -258,6 +265,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       sampleRate: engine?.context.sampleRate ?? 48_000,
       compile: compileFromDisk,
     }),
+    performance: () => options.performance ?? EMPTY_PERFORMANCE,
     startAudio: async () => {
       log.push('start audio')
       page.audio = engine
@@ -367,6 +375,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.playheadSec = page.startSec
       page.transport = 'playing'
       if (page.follow === 'held') page.follow = 'on'
+    },
+    holdTape: (speed) => {
+      if (speed !== 1 && page.recording.state !== 'idle') return false
+      page.tapeSpeed = clampTapeSpeed(speed)
+      return true
     },
     setZoom: (zoom) => {
       page.zoom = clampZoom(zoom)

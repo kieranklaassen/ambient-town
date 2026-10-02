@@ -25,6 +25,20 @@ export interface TakeSummary {
   sampleRate: number
   /** Milliseconds since the epoch. */
   createdAt: number
+  /**
+   * What the take is called outside this browser, where sample ids mean
+   * nothing: given the first time a session that uses it is saved to the
+   * account (see saved-sessions.ts), and kept from then on.
+   */
+  uid?: string
+}
+
+/** A uid for a take: a UUID, also where the page is not a secure context and the browser hands none out. */
+export function newTakeUid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const hex = (count: number) =>
+    Array.from({ length: count }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-${'89ab'[Math.floor(Math.random() * 4)]}${hex(3)}-${hex(12)}`
 }
 
 export interface TakeStore {
@@ -35,6 +49,8 @@ export interface TakeStore {
   audio(id: number): Promise<PlanarAudio | null>
   put(summary: TakeSummary, audio: PlanarAudio): Promise<void>
   rename(id: number, name: string): Promise<void>
+  /** Gives a take the uid it keeps. */
+  identify(id: number, uid: string): Promise<void>
   delete(id: number): Promise<void>
 }
 
@@ -62,6 +78,11 @@ export class MemoryTakeStore implements TakeStore {
   async rename(id: number, name: string): Promise<void> {
     const take = this.takes.get(id)
     if (take) take.summary = { ...take.summary, name }
+  }
+
+  async identify(id: number, uid: string): Promise<void> {
+    const take = this.takes.get(id)
+    if (take) take.summary = { ...take.summary, uid }
   }
 
   async delete(id: number): Promise<void> {
@@ -128,10 +149,18 @@ export class IndexedDbTakeStore implements TakeStore {
   }
 
   async rename(id: number, name: string): Promise<void> {
+    await this.amend(id, { name })
+  }
+
+  async identify(id: number, uid: string): Promise<void> {
+    await this.amend(id, { uid })
+  }
+
+  private async amend(id: number, change: Partial<Pick<TakeSummary, 'name' | 'uid'>>): Promise<void> {
     const transaction = this.database.transaction(SUMMARIES, 'readwrite')
     const store = transaction.objectStore(SUMMARIES)
     const summary = (await settled(store.get(id))) as TakeSummary | undefined
-    if (summary) store.put({ ...summary, name })
+    if (summary) store.put({ ...summary, ...change })
     await finished(transaction)
   }
 

@@ -1,5 +1,5 @@
 // The transport, the view of the timeline and the arrangement's history:
-// play, stop, seek, loop, realign, follow and zoom, undo.
+// play, stop, seek, the tape's speed, loop, realign, follow and zoom, undo.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import {
@@ -10,6 +10,7 @@ import {
   realignHorizonSec,
   type Realign,
 } from '@/audio/realign'
+import { TAPE_MAX_DRIFT, clampTapeSpeed, tapeCents } from '@/audio/tape'
 import { lanePositionSec } from '@/pages/live/lane-playheads'
 import { ZOOM_MAX, ZOOM_MIN } from '@/pages/live/timeline-view'
 
@@ -69,6 +70,9 @@ const HORIZONS = (['10m', '1h', '8h'] as const)
   .map((every) => `"${every}" is ${formatSpan(realignHorizonSec(every, LOOP_LENGTH_SEC) ?? 0)}`)
   .join(', ')
 
+const TAPE_SLOWEST = round(1 - TAPE_MAX_DRIFT, 2)
+const TAPE_FASTEST = round(1 + TAPE_MAX_DRIFT, 2)
+
 function viewOf(host: AgentHost) {
   const { zoom, follow } = host.state()
   return { follow, zoom: round(zoom, 2), secondsInView: round(LOOP_LENGTH_SEC / zoom, 2) }
@@ -125,6 +129,33 @@ export const transportTools: AgentTool[] = [
       host.seek(args.positionSec)
       await host.settle()
       return transportOf(host)
+    },
+  },
+  {
+    name: 'set_tape_speed',
+    title: 'Push or pull the tape',
+    description: `Runs the timeline a little faster or slower than its own speed, the way a hand on a tape reel does: what a person does by holding Play and dragging right (faster) or left (slower). speed is a ratio: 1 is the tape's own speed, ${TAPE_FASTEST} the fastest and ${TAPE_SLOWEST} the slowest a hand can make it, about a semitone either way. The painted strokes are what is on the tape: they sound higher and come sooner, or lower and later, and the playhead and the chord changes move with them. Keys, the live input and the reverb are not on the tape. The speed glides there in about a third of a second and stays until you set 1 again; a person letting go of Play also brings it back to 1. It is not saved and not in an exported file. Refused while a take is being recorded.`,
+    area: 'transport',
+    input: object(
+      {
+        speed: number("How fast against the tape's own speed.", {
+          minimum: TAPE_SLOWEST,
+          maximum: TAPE_FASTEST,
+        }),
+      },
+      ['speed'],
+    ),
+    needsAudio: true,
+    run: async (args: { speed: number }, host) => {
+      needEngine(host)
+      const speed = clampTapeSpeed(args.speed)
+      if (!host.holdTape(speed)) {
+        fail(
+          'The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round.',
+        )
+      }
+      await host.settle()
+      return { ...transportOf(host), tapeSpeed: round(speed, 3), cents: round(tapeCents(speed), 1) }
     },
   },
   {

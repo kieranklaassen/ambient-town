@@ -31,6 +31,8 @@ export interface UseChordsOptions {
   now: () => number
   /** Where the timeline is at `clock`; null while it is not playing. */
   timeline: (clock: number) => number | null
+  /** How fast the timeline runs against the clock; 1 when left out. */
+  speed?: () => number
   /** `share` is the note's part of the level a key press gets. */
   noteOn: (note: number, share: number) => void
   noteOff: (note: number) => void
@@ -67,6 +69,7 @@ export function useChords(options: UseChordsOptions): Chords {
       new ChordPlayer(chordParameters(setup, scale), {
         now: () => latest.current.options.now(),
         timeline: (clock) => latest.current.options.timeline(clock),
+        speed: () => latest.current.options.speed?.() ?? 1,
         noteOn: (note, velocity) => latest.current.options.noteOn(note, chordShare(velocity)),
         noteOff: (note) => latest.current.options.noteOff(note),
         onStep: setStep,

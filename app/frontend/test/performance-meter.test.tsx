@@ -1,0 +1,253 @@
+// @vitest-environment jsdom
+//
+// The header's CPU and RAM cell and the panel it opens: which figure it
+// shows where, and that it says so.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  EMPTY_PERFORMANCE,
+  type DesktopMetrics,
+  type PerformanceMonitor,
+  type PerformanceReading,
+} from '@/audio/performance'
+import PerformanceMeter, { meterTitle } from '@/pages/live/performance-meter'
+
+afterEach(cleanup)
+
+const MB = 1024 * 1024
+
+/** A monitor the test moves by hand. */
+function fakeMonitor(first: PerformanceReading) {
+  let reading = first
+  const listeners = new Set<() => void>()
+  const monitor = {
+    get snapshot() {
+      return reading
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    read: () => reading,
+  } as unknown as PerformanceMonitor
+  return {
+    monitor,
+    listeners,
+    show(next: PerformanceReading) {
+      reading = next
+      act(() => {
+        for (const listener of listeners) listener()
+      })
+    },
+  }
+}
+
+const DESKTOP: DesktopMetrics = {
+  app: { cpu: 0.42, memoryBytes: 600 * MB },
+  host: { cpu: 0.031, memoryBytes: 120 * MB },
+  system: { cores: 8, memoryBytes: 16_384 * MB, freeMemoryBytes: 4096 * MB, cpu: 0.25 },
+}
+
+const MEASURED: PerformanceReading = {
+  audio: {
+    load: 0.124,
+    peak: 0.31,
+    source: 'devices',
+    dropouts: 0,
+    dropoutSec: 0,
+    devices: [
+      { label: 'zita-rev1', count: 2, load: 0.062, memoryBytes: 32 * MB },
+      { label: 'shimmer', count: 1, load: 0.02, memoryBytes: 16 * MB },
+    ],
+    sampleRate: 48_000,
+    outputLatencySec: 0.012,
+  },
+  pressure: null,
+  memory: {
+    samplesBytes: 40 * MB,
+    sampleCount: 3,
+    devicesBytes: 48 * MB,
+    deviceCount: 3,
+    heapBytes: 20 * MB,
+    countedBytes: 108 * MB,
+  },
+  system: null,
+}
+
+/** A static page: audio runs, nothing times it. */
+const UNMEASURED: PerformanceReading = {
+  ...MEASURED,
+  audio: { ...MEASURED.audio, load: null, peak: null, source: null, dropouts: null, dropoutSec: null },
+}
+
+function setup(first: PerformanceReading, initiallyOpen = false) {
+  const fake = fakeMonitor(first)
+  function Shell() {
+    const [open, setOpen] = useState(initiallyOpen)
+    return (
+      <main data-lm-theme="graphite" data-testid="shell">
+        <header className="al-bar" data-testid="header">
+          <button type="button" data-testid="elsewhere">
+            Elsewhere
+          </button>
+          <PerformanceMeter monitor={fake.monitor} open={open} onOpenChange={setOpen} />
+        </header>
+      </main>
+    )
+  }
+  const view = render(<Shell />)
+  return { ...fake, view, meter: screen.getByTestId('performance-meter') }
+}
+
+const rowText = (testId: string) => screen.getByTestId(testId).textContent
+
+describe('PerformanceMeter', () => {
+  it('shows the engine’s load and the memory the page counts, and follows the monitor', () => {
+    const { meter, show, listeners } = setup(MEASURED)
+    expect(listeners.size).toBe(1)
+    expect(screen.getByTestId('performance-cpu').textContent).toBe('12%')
+    expect(screen.getByTestId('performance-ram').textContent).toBe('108M')
+    expect(meter.dataset.tone).toBe('calm')
+    expect(meter.title).toMatch(/share of real time the audio engine takes/)
+    expect(meter.title).toMatch(/what the page can count of itself/)
+
+    show({ ...MEASURED, audio: { ...MEASURED.audio, load: 0.86 } })
+    expect(screen.getByTestId('performance-cpu').textContent).toBe('86%')
+    expect(meter.dataset.tone).toBe('over')
+  })
+
+  it('shows the computer’s pressure where the load cannot be measured, and n/a where neither can', () => {
+    const { meter, show } = setup({ ...UNMEASURED, pressure: 'serious' })
+    expect(screen.getByTestId('performance-cpu').textContent).toBe('high')
+    expect(meter.dataset.tone).toBe('busy')
+    expect(meter.title).toMatch(/how busy the whole computer is/)
+
+    show(UNMEASURED)
+    expect(screen.getByTestId('performance-cpu').textContent).toBe('n/a')
+    expect(meter.title).toMatch(/CPU: not available on this page/)
+  })
+
+  it('shows the system’s memory in the desktop app', () => {
+    const { meter } = setup({ ...MEASURED, system: DESKTOP })
+    expect(screen.getByTestId('performance-ram').textContent).toBe('720M')
+    expect(meter.title).toMatch(/what the system holds for the app/)
+  })
+
+  it('marks the cell when the output ran dry', () => {
+    const { meter, show } = setup(MEASURED)
+    show({ ...MEASURED, audio: { ...MEASURED.audio, dropouts: 1, dropoutSec: 0.02 } })
+    expect(meter.dataset.tone).toBe('over')
+  })
+
+  it('takes the mark away after a moment, also when the count starts over meanwhile', () => {
+    vi.useFakeTimers()
+    try {
+      const { meter, show } = setup(MEASURED)
+      const dropouts = (count: number) =>
+        show({ ...MEASURED, audio: { ...MEASURED.audio, dropouts: count, dropoutSec: count * 0.02 } })
+
+      dropouts(1)
+      act(() => void vi.advanceTimersByTime(1000))
+      expect(meter.dataset.tone).toBe('over')
+      // The audio was restarted: the count is back at nothing, the mark still runs out.
+      dropouts(0)
+      act(() => void vi.advanceTimersByTime(2100))
+      expect(meter.dataset.tone).toBe('calm')
+
+      // A second dropout while the mark shows keeps it for its own three seconds.
+      dropouts(1)
+      act(() => void vi.advanceTimersByTime(2000))
+      dropouts(2)
+      act(() => void vi.advanceTimersByTime(2000))
+      expect(meter.dataset.tone).toBe('over')
+      act(() => void vi.advanceTimersByTime(1100))
+      expect(meter.dataset.tone).toBe('calm')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('opens a panel in the themed shell with the load, the devices and the memory', () => {
+    const { meter } = setup(MEASURED)
+    expect(screen.queryByTestId('performance-panel')).toBeNull()
+    fireEvent.click(meter)
+    const panel = screen.getByTestId('performance-panel')
+    // In the shell, not in the header, which clips what hangs out of it.
+    expect(panel.parentElement).toBe(screen.getByTestId('shell'))
+    expect(meter.getAttribute('aria-expanded')).toBe('true')
+
+    expect(rowText('performance-load')).toBe('Load12 %')
+    expect(rowText('performance-dropouts')).toBe('Dropouts0')
+    const devices = within(panel).getAllByTestId('performance-device')
+    expect(devices.map((row) => row.textContent)).toEqual([
+      'zita-rev1 × 26.2 %32 MB',
+      'shimmer2.0 %16 MB',
+    ])
+    expect(rowText('performance-sounds')).toBe('Sounds (3)40 MB')
+    // No system figures in a tab, and no pressure row beside a measured load.
+    expect(screen.queryByTestId('performance-app-memory')).toBeNull()
+    expect(screen.queryByTestId('performance-pressure')).toBeNull()
+    expect(panel.textContent).toMatch(/Load is measured/)
+    expect(panel.textContent).toMatch(/A browser tab cannot see its true size/)
+
+    // A press anywhere else closes it; one on the panel does not.
+    fireEvent.pointerDown(panel)
+    expect(screen.queryByTestId('performance-panel')).not.toBeNull()
+    fireEvent.pointerDown(screen.getByTestId('elsewhere'))
+    expect(screen.queryByTestId('performance-panel')).toBeNull()
+  })
+
+  it('says what is missing on a page that cannot measure', () => {
+    const { show } = setup({ ...UNMEASURED, pressure: 'fair' }, true)
+    expect(rowText('performance-load')).toBe('Load—')
+    expect(rowText('performance-dropouts')).toBe('Dropoutsnot counted')
+    expect(rowText('performance-pressure')).toBe('Computerfair2 of 4')
+    // In the cell's own words, not the browser's.
+    show({ ...UNMEASURED, pressure: 'nominal' })
+    expect(rowText('performance-pressure')).toBe('Computerlow1 of 4')
+    show({ ...UNMEASURED, pressure: 'fair' })
+    // The devices are still listed with what they hold, without a load.
+    expect(screen.getAllByTestId('performance-device')[0].textContent).toBe('zita-rev1 × 232 MB')
+    expect(screen.getByTestId('performance-panel').textContent).toMatch(
+      /This page cannot time its audio/,
+    )
+  })
+
+  it('adds the system’s rows in the desktop app', () => {
+    setup({ ...MEASURED, system: DESKTOP }, true)
+    expect(rowText('performance-app-memory')).toBe('App, as the system sees it600 MB')
+    expect(rowText('performance-app-cpu')).toBe('App, of one core42 %')
+    const text = screen.getByTestId('performance-panel').textContent
+    expect(text).toMatch(/Plug-in host120 MB/)
+    expect(text).toMatch(/Plug-in host, of one core3\.1 %/)
+    expect(text).toMatch(/Computer, 8 cores25 %/)
+    expect(text).toMatch(/Computer, of 16\.0 GB12\.0 GB/)
+    expect(text).toMatch(/the system’s own figures/)
+  })
+
+  it('sums the devices past the first six', () => {
+    const devices = Array.from({ length: 8 }, (_, index) => ({
+      label: `device-${index}`,
+      count: 1,
+      load: 0.01,
+      memoryBytes: 4 * MB,
+    }))
+    setup({ ...MEASURED, audio: { ...MEASURED.audio, devices } }, true)
+    expect(screen.getAllByTestId('performance-device')).toHaveLength(6)
+    expect(screen.getByTestId('performance-panel').textContent).toMatch(/2 more2\.0 %8\.0 MB/)
+  })
+
+  it('reads nothing before audio has started', () => {
+    setup(EMPTY_PERFORMANCE, true)
+    expect(screen.getByTestId('performance-cpu').textContent).toBe('n/a')
+    expect(screen.getByTestId('performance-ram').textContent).toBe('0.0M')
+    expect(screen.getByTestId('performance-panel').textContent).toMatch(/Audio has not started/)
+    expect(meterTitle(EMPTY_PERFORMANCE)).toMatch(/Click for the detail/)
+  })
+})

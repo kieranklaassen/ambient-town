@@ -4,6 +4,10 @@
 //   AMBIENT_LIVE_PLUGIN_HOST   the host's build directory, built with its test
 //                              plug-ins (node .../native/host/build.mjs --test-plugins);
 //                              default desktop/build/host
+//   AMBIENT_LIVE_APP           a packaged app to drive instead of this checkout
+//                              (`npm run desktop:package`): its executable, or
+//                              the .app on a Mac. The test plug-ins still come
+//                              from the host's build directory.
 //
 // Needs a display (xvfb-run on a machine without one) and the standalone
 // build in standalone/dist. Skipped when the host or its test plug-ins have
@@ -11,6 +15,7 @@
 // agent's test at the end needs the standalone build only.
 
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import {
   cpSync,
   existsSync,
@@ -21,7 +26,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -37,9 +42,19 @@ const hostBuild = resolve(process.env.AMBIENT_LIVE_PLUGIN_HOST ?? join(desktop, 
 const testPlugins = pluginHostTestPluginsDir(hostBuild)
 const site = join(desktop, '..', 'standalone', 'dist', 'index.html')
 
-const missing = [pluginHostBinaryPath(hostBuild), testPlugins, site].filter(
-  (path) => !existsSync(path),
-)
+/** The packaged app's executable, when the test is pointed at one. */
+function packagedExecutable() {
+  const named = process.env.AMBIENT_LIVE_APP
+  if (!named) return null
+  const path = resolve(named)
+  return path.endsWith('.app') ? join(path, 'Contents', 'MacOS', basename(path, '.app')) : path
+}
+const packaged = packagedExecutable()
+
+// A packaged app has the page and the host inside it.
+const missing = (
+  packaged ? [packaged, testPlugins] : [pluginHostBinaryPath(hostBuild), testPlugins, site]
+).filter((path) => !existsSync(path))
 if (missing.length > 0 && process.env.AMBIENT_LIVE_REQUIRE_DESKTOP) {
   throw new Error(`The desktop test needs: ${missing.join(', ')}`)
 }
@@ -76,20 +91,30 @@ function makeHome() {
 }
 
 async function launch(home, env = {}) {
-  const app = await electron.launch({
-    // Chromium's own sandbox needs privileges a container or a CI runner lacks.
-    args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '.'],
-    cwd: desktop,
-    env: {
-      ...process.env,
-      HOME: home,
-      XDG_CONFIG_HOME: join(home, '.config'),
-      AMBIENT_LIVE_PLUGIN_HOST: hostBuild,
-      // Any free port: a bridge already running on this machine is left alone.
-      AMBIENT_LIVE_BRIDGE_PORT: '0',
-      ...env,
-    },
-  })
+  // Chromium's own sandbox needs privileges a container or a CI runner lacks.
+  const flags = process.platform === 'linux' ? ['--no-sandbox'] : []
+  const surroundings = {
+    ...process.env,
+    HOME: home,
+    // What a Mac's own frameworks take for the home folder: the app's storage
+    // and the plug-in folder the host scans.
+    CFFIXED_USER_HOME: home,
+    XDG_CONFIG_HOME: join(home, '.config'),
+    AMBIENT_LIVE_PLUGIN_HOST: hostBuild,
+    // Any free port: a bridge already running on this machine is left alone.
+    AMBIENT_LIVE_BRIDGE_PORT: '0',
+    ...env,
+  }
+  if (packaged) {
+    // The packaged app runs the page and the host it carries, not this checkout's.
+    delete surroundings.AMBIENT_LIVE_PLUGIN_HOST
+    delete surroundings.AMBIENT_LIVE_SITE
+  }
+  const app = await electron.launch(
+    packaged
+      ? { executablePath: packaged, args: flags, env: surroundings }
+      : { args: [...flags, '.'], cwd: desktop, env: surroundings },
+  )
   const page = await app.firstWindow()
   const problems = []
   page.on('pageerror', (error) => problems.push(error.message))
@@ -203,13 +228,25 @@ async function waitForPlugins(page) {
   )
 }
 
-async function pluginOption(page, picker, name) {
-  const value = await picker
-    .locator('optgroup[label="Plug-ins"] option', { hasText: name })
-    .first()
-    .getAttribute('value')
-  assert.ok(value, `${name} is offered under Plug-ins`)
-  return value
+/** Adds an effect to a chain from its Add effect picker: search for it by name, then its row. */
+async function addEffect(page, chain, name) {
+  await page.getByTestId(`${chain}-chain-add`).click()
+  const panel = page.getByTestId(`${chain}-chain-add-panel`)
+  await panel.getByTestId('pick-search').fill(name)
+  const row = panel.getByRole('option').filter({ hasText: name }).first()
+  await row.waitFor()
+  return { panel, row }
+}
+
+/** Loads an instrument from the picker the Instrument block's name opens. */
+async function pickInstrument(page, name) {
+  await page.getByTestId('instrument-name').click()
+  const picker = page.getByTestId('sound-picker')
+  await picker.getByTestId('sound-search').fill(name)
+  const row = picker.getByTestId('instrument-list').getByRole('option').filter({ hasText: name }).first()
+  await row.waitFor()
+  await row.dblclick()
+  await picker.waitFor({ state: 'detached' })
 }
 
 describe('Ambient Live desktop', { skip }, () => {
@@ -247,6 +284,64 @@ describe('Ambient Live desktop', { skip }, () => {
     assert.equal(seen.node, 'undefinedundefined')
   })
 
+  it('runs what it carries when it is a packaged app', { skip: !packaged }, async () => {
+    const seen = await app.evaluate(({ app: shell }) => ({
+      packaged: shell.isPackaged,
+      name: shell.getName(),
+      site: process.env.AMBIENT_LIVE_SITE ?? null,
+      host: process.env.AMBIENT_LIVE_PLUGIN_HOST ?? null,
+    }))
+    assert.deepEqual(seen, { packaged: true, name: 'Ambient Live', site: null, host: null })
+  })
+
+  it('leaves the app’s keys to the app: the menu holds none of them', async () => {
+    // Keys pressed by the test go straight to the page, past the menu, so the
+    // test reads the menu instead: no item may answer to a key the page uses.
+    const menuKeys = await app.evaluate(({ Menu }) => {
+      const keys = []
+      const walk = (menu) => {
+        for (const item of menu?.items ?? []) {
+          if (item.accelerator) keys.push({ label: item.label, key: String(item.accelerator) })
+          walk(item.submenu)
+        }
+      }
+      walk(Menu.getApplicationMenu())
+      return keys
+    })
+    assert.ok(menuKeys.length > 0, 'the app has a menu')
+    const mac = process.platform === 'darwin'
+    const words = mac
+      ? { command: 'mod', cmd: 'mod', cmdorctrl: 'mod', commandorcontrol: 'mod', control: 'ctrl' }
+      : { control: 'mod', ctrl: 'mod', cmdorctrl: 'mod', commandorcontrol: 'mod', command: 'cmd' }
+    const plain = (key) =>
+      key
+        .toLowerCase()
+        .split('+')
+        .map((word) => words[word] ?? word)
+        .sort()
+        .join('+')
+    // docs/shortcuts.md: every key the page takes with Mod (Cmd on a Mac).
+    const pageKeys = [
+      'Mod+L',
+      'Mod+D',
+      'Mod+Z',
+      'Mod+Shift+Z',
+      'Mod+Y',
+      'Mod+S',
+      'Mod+Shift+R',
+      'Mod+Shift+F',
+      'Alt+Shift+F',
+      'Mod+Alt+M',
+      'Mod+F',
+      'Mod+,',
+      'Mod+M',
+      // Not the page's, but a reload drops what is playing.
+      'Mod+R',
+    ].map(plain)
+    const taken = menuKeys.filter(({ key }) => pageKeys.includes(plain(key)))
+    assert.deepEqual(taken, [])
+  })
+
   it('has the Push block, and USB for a Push display to be looked for', async () => {
     assert.equal(await page.getByTestId('device-push').count(), 1)
     const seen = await page.evaluate(async () => ({
@@ -275,8 +370,12 @@ describe('Ambient Live desktop', { skip }, () => {
     // Audio starts with the app; the header's dot says when it is running.
     await page.getByTestId('audio-started').waitFor()
     await tab(page, 'master').click()
-    const picker = page.getByTestId('master-chain-add')
-    await picker.selectOption(await pluginOption(page, picker, 'LiveMix Test Gain'))
+    const { panel: picker, row } = await addEffect(page, 'master', 'LiveMix Test Gain')
+    // It is a plug-in of the host's: the picker has a chip for its format, and says so beside the row.
+    await picker.getByTestId('master-chain-add-context-format:VST3').waitFor()
+    assert.match(await picker.getByTestId('pick-detail').textContent(), /VST3/)
+    await row.dblclick()
+    await picker.waitFor({ state: 'detached' })
 
     const chain = page.getByTestId('device-chain')
     await chain.getByRole('heading', { name: 'LiveMix Test Gain' }).waitFor()
@@ -308,6 +407,48 @@ describe('Ambient Live desktop', { skip }, () => {
     await page.keyboard.press('Home')
     assert.equal(await mode.getAttribute('aria-valuetext'), 'Normal')
     await waitForOutput(page, (db) => db > -40, 'the plug-in passing sound again')
+  })
+
+  it('measures the engine’s load and shows the system’s figures for the app and the host', async () => {
+    // The cell reads once a second: the load is there after the first whole
+    // one, and the shell's answer a reading after it was asked.
+    await page.waitForFunction(
+      () =>
+        /^\d+%$/.test(
+          document.querySelector('[data-testid=performance-cpu]')?.textContent ?? '',
+        ) &&
+        /what the system holds for the app/.test(
+          document.querySelector('[data-testid=performance-meter]')?.getAttribute('title') ?? '',
+        ),
+      null,
+      { timeout: 20000 },
+    )
+    const meter = page.getByTestId('performance-meter')
+    assert.match(await page.getByTestId('performance-ram').textContent(), /^\d+(\.\d)?[MG]$/)
+
+    const megabyte = 1024 * 1024
+    const metrics = await page.evaluate(() => globalThis.ambientLiveDesktop.metrics())
+    assert.ok(metrics.app.memoryBytes > 50 * megabyte, JSON.stringify(metrics))
+    assert.ok(metrics.host.memoryBytes > megabyte, JSON.stringify(metrics))
+    assert.ok(metrics.system.cores >= 1)
+    assert.ok(metrics.system.memoryBytes > metrics.system.freeMemoryBytes)
+
+    await meter.click()
+    const panel = page.getByTestId('performance-panel')
+    assert.match(await panel.getByTestId('performance-load').textContent(), /^Load\d/)
+    // Electron's Chromium counts the moments the output ran dry.
+    assert.match(await panel.getByTestId('performance-dropouts').textContent(), /^Dropouts\d/)
+    // The plug-in is listed by its name, with the engine's own devices: from
+    // the first reading taken after it was loaded, so within a second.
+    await panel
+      .getByTestId('performance-device')
+      .filter({ hasText: 'LiveMix Test Gain' })
+      .waitFor({ timeout: 10000 })
+    const text = await panel.textContent()
+    assert.match(text, /Plug-in host, of one core/)
+    assert.match(text, /Load is measured/)
+    await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'detached' })
   })
 
   it('exports a WAV with the plug-in in the chain', async () => {
@@ -346,10 +487,7 @@ describe('Ambient Live desktop', { skip }, () => {
 
   it('plays a plug-in instrument from the keys', async () => {
     await tab(page, 'instrument').click()
-    await page
-      .getByTestId('instrument-list')
-      .getByRole('option', { name: 'LiveMix Test Sine' })
-      .click()
+    await pickInstrument(page, 'LiveMix Test Sine')
     await page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' }).waitFor()
     await page.keyboard.press('s')
     await waitForOutput(page, (db) => db > -40, 'a note on the plug-in instrument')
@@ -397,11 +535,11 @@ describe('Ambient Live desktop', { skip }, () => {
 
     // The instrument is the plug-in again, with its knob where it was left.
     await tab(page, 'instrument').click()
-    const instrument = page
-      .getByTestId('instrument-list')
-      .getByRole('option', { name: 'LiveMix Test Sine' })
     await page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' }).waitFor()
-    assert.equal(await instrument.getAttribute('aria-selected'), 'true')
+    assert.equal(
+      (await page.getByTestId('instrument-name').textContent()).trim(),
+      'LiveMix Test Sine',
+    )
     assert.equal(
       await page
         .getByTestId('instrument-panel')
@@ -430,7 +568,8 @@ describe('Ambient Live desktop', { skip }, () => {
   })
 })
 
-describe('Ambient Live desktop without its plug-in host', { skip }, () => {
+// A packaged app always has its host: there is no build to be missing.
+describe('Ambient Live desktop without its plug-in host', { skip: skip || Boolean(packaged) }, () => {
   it('still opens, and the Plug-ins tab says what to do', async () => {
     const home = makeHome()
     const { app, page } = await launch(home, {
@@ -438,6 +577,10 @@ describe('Ambient Live desktop without its plug-in host', { skip }, () => {
     })
     try {
       assert.equal(await page.evaluate(() => typeof globalThis.liveMixHost), 'undefined')
+      // The system's figures are there all the same, with no host among them.
+      const metrics = await page.evaluate(() => globalThis.ambientLiveDesktop.metrics())
+      assert.equal(metrics.host, null)
+      assert.ok(metrics.app.memoryBytes > 0)
       await tab(page, 'plugins').click()
       assert.match(
         await page.getByTestId('plugin-host-error').textContent(),
@@ -512,7 +655,7 @@ function outsideAgent({ port, token }, name) {
 
 describe(
   'Ambient Live desktop and an outside agent',
-  { skip: existsSync(site) ? false : `not built: ${site}` },
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
     let home
     let app
@@ -567,6 +710,61 @@ describe(
       await page.waitForFunction(() =>
         globalThis.ambientLive.state().outsideAgent.agents.includes('Desktop test agent'),
       )
+    })
+
+    it('offers a line for a terminal whose command runs and reaches the app', async () => {
+      // Packaged, the file sits beside the app's archive, where `node` can read it.
+      const resources = packaged
+        ? process.platform === 'darwin'
+          ? resolve(dirname(packaged), '..', 'Resources')
+          : join(dirname(packaged), 'resources')
+        : null
+      const stdio = resources
+        ? join(resources, 'bridge', 'stdio.mjs')
+        : join(desktop, '..', 'bridge', 'stdio.mjs')
+      await page.waitForFunction(() => globalThis.ambientLive.state().outsideAgent.connect)
+      const { claudeCode } = await page.evaluate(
+        () => globalThis.ambientLive.state().outsideAgent.connect,
+      )
+      assert.ok(claudeCode.includes(stdio), `${claudeCode} does not name ${stdio}`)
+
+      // The agent's end: its command, a first message in, the answer's line out.
+      const child = spawn(process.execPath, [stdio], {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdio: ['pipe', 'pipe', 'inherit'],
+      })
+      const closed = new Promise((done) => child.on('close', done))
+      try {
+        const hello = await new Promise((done, failed) => {
+          let answer = ''
+          child.stdout.on('data', (chunk) => {
+            answer += chunk
+            if (answer.includes('\n')) done(JSON.parse(answer.split('\n')[0]))
+          })
+          child.on('error', failed)
+          child.on('close', () => failed(new Error(`node ${stdio} ended, having said: ${answer}`)))
+          child.stdin.write(
+            `${JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'initialize',
+              params: {
+                protocolVersion: '2025-06-18',
+                capabilities: {},
+                clientInfo: { name: 'Desktop test command', version: '0' },
+              },
+            })}\n`,
+          )
+        })
+        assert.equal(hello.result?.serverInfo.name, 'ambient-live')
+        // Through the running bridge, not the answer the command gives by itself when the app is closed.
+        await page.waitForFunction(() =>
+          globalThis.ambientLive.state().outsideAgent.agents.includes('Desktop test command'),
+        )
+      } finally {
+        child.stdin.end()
+        await closed
+      }
     })
 
     it('shows what the agent proposes as a ghost, and keeps it when it is painted over', async () => {

@@ -1,8 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+
+import { matchRanges } from './pick-search'
 
 // What the browser's three lists share: the play cell that leads a row, the
 // line that runs along a row while it sounds, the header a group folds under,
-// the filter row with the Preview cell, and the footer the picked row opens in.
+// the search row with the Preview cell, the chips and kind cells under it, the
+// star that ends a row, and the footer the picked row opens in.
 
 /** Preview mode as a list is given it: whether a click on a row also plays it, and the cell that turns that on and off. */
 export interface PreviewModeProps {
@@ -118,43 +121,301 @@ export function useFolds() {
   return { folded, setFolded, toggle }
 }
 
-interface FilterRowProps extends PreviewModeProps {
+/** How many of a thing, in words: "1 sample", "79 sounds". */
+export function countOf(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`
+}
+
+interface SearchRowProps extends PreviewModeProps {
   value: string
   onChange: (value: string) => void
-  /** How many rows the list shows. */
-  count: number
+  /** What is searched and how many there are: "Search 79 sounds". */
+  placeholder: string
+  /** How many rows the list shows, and how many there are to find among. */
+  shown: number
+  total: number
   label: string
   testId: string
   countTestId: string
 }
 
-/** The filter box with, at its right, how many rows the list shows and the Preview cell. */
-export function FilterRow({ value, onChange, count, label, testId, countTestId, previewMode = false, onPreviewModeChange }: FilterRowProps) {
+/**
+ * The search field that heads a list: a magnifier, the field, then once
+ * something is typed how many rows it found and the cell that clears it, and
+ * the Preview cell last. Escape in the field clears it too.
+ */
+export function SearchRow({ value, onChange, placeholder, shown, total, label, testId, countTestId, previewMode = false, onPreviewModeChange }: SearchRowProps) {
+  const typed = value !== ''
   return (
-    <div className="flex h-5 shrink-0 border-b border-al-border bg-al-sunken">
+    <div className="al-search flex h-5 shrink-0 border-b border-al-border bg-al-sunken" role="search">
+      <span aria-hidden="true" className={`al-search__glass w-5 shrink-0 items-center justify-center ${typed ? 'text-al-accent' : 'text-al-muted'}`}>
+        <svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="1.2">
+          <circle cx="4.2" cy="4.2" r="2.9" />
+          <path d="M6.4 6.4L9 9" />
+        </svg>
+      </span>
       <input
-        type="search"
+        type="text"
+        role="searchbox"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder="Filter"
-        className="al-field min-w-0 flex-1"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !typed) return
+          // Escape empties the field and stays in it; the page's own shortcuts do not see it.
+          event.preventDefault()
+          event.stopPropagation()
+          onChange('')
+        }}
+        placeholder={placeholder}
+        title={`${label}: a word finds it by name, kind or what it is made of. Escape clears.`}
+        className="al-field al-search__field min-w-0 flex-1"
         aria-label={label}
+        autoComplete="off"
+        spellCheck={false}
         data-testid={testId}
       />
-      <span className="flex shrink-0 items-center px-1.5 font-mono text-[9px] text-al-dim" data-testid={countTestId}>{count}</span>
+      {typed && (
+        <>
+          <span className="al-search__count shrink-0 items-center whitespace-nowrap px-1.5 font-mono text-[9px] text-al-muted" title="How many rows the search found, of all there are" data-testid={countTestId}>
+            {shown} of {total}
+          </span>
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            aria-label="Clear the search"
+            title="Clear the search (Escape)"
+            className="al-cell w-5 border-l border-r-0 border-al-border px-0"
+            data-testid={`${testId}-clear`}
+          >
+            ×
+          </button>
+        </>
+      )}
       {onPreviewModeChange && (
         <button
           type="button"
           aria-pressed={previewMode}
           onClick={() => onPreviewModeChange(!previewMode)}
           title={previewMode ? 'Preview is on: a click on a row plays it as well as picking it. Click to turn it off.' : 'Preview is off: a click on a row only picks it, and its play cell still plays it. Click to turn it on.'}
-          className={`al-cell border-l border-r-0 border-al-border text-[10px] ${previewMode ? 'al-cell--on' : ''}`}
+          className={`al-cell al-search__preview border-l border-r-0 border-al-border text-[10px] ${previewMode ? 'al-cell--on' : ''}`}
           data-testid="preview-mode"
         >
           Preview
         </button>
       )}
     </div>
+  )
+}
+
+/** A name with the letters a search found drawn in the accent. */
+export function Matched({ text, query }: { text: string; query: string }) {
+  const ranges = matchRanges(text, query)
+  if (ranges.length === 0) return <>{text}</>
+  let at = 0
+  return (
+    <>
+      {ranges.map(([start, end]) => {
+        const before = text.slice(at, start)
+        at = end
+        return (
+          <Fragment key={start}>
+            {before}
+            <mark className="al-match">{text.slice(start, end)}</mark>
+          </Fragment>
+        )
+      })}
+      {text.slice(at)}
+    </>
+  )
+}
+
+/**
+ * Which rows a list shows: the ones that suit where things stand now (the
+ * loaded instrument's, the channel's, the piece's), all of them, the ones
+ * loaded lately, or the starred.
+ */
+export type ListScope = 'context' | 'all' | 'recent' | 'starred'
+
+/** The chip that is on: the one chosen, or the context one until one is; All where the context holds nothing. */
+export function scopeInUse(chosen: ListScope | null, fallback: ListScope, contextApplies: boolean): ListScope {
+  const scope = chosen ?? fallback
+  return scope === 'context' && !contextApplies ? 'all' : scope
+}
+
+interface ScopeRowsInput<T> {
+  /** The rows the search found, best first. */
+  found: readonly T[]
+  scope: ListScope
+  keyOf: (row: T) => string
+  starred: ReadonlySet<string>
+  /** Newest first. */
+  recent: readonly string[]
+  inContext: (row: T) => boolean
+  /** The context rows lead the list rather than being the only ones in it. */
+  lead?: boolean
+  /** A search is typed: Recent keeps the search's order instead of newest first. */
+  searching: boolean
+}
+
+/** How many of the found rows each chip holds, and the rows of the chip that is on. */
+export function scopeRows<T>({ found, scope, keyOf, starred, recent, inContext, lead = false, searching }: ScopeRowsInput<T>): { counts: Record<ListScope, number>; rows: T[] } {
+  const rank = new Map(recent.map((key, index) => [key, index]))
+  const held: Record<ListScope, T[]> = {
+    context: found.filter(inContext),
+    all: [...found],
+    recent: found.filter((row) => rank.has(keyOf(row))),
+    starred: found.filter((row) => starred.has(keyOf(row))),
+  }
+  if (!searching) held.recent.sort((a, b) => rank.get(keyOf(a))! - rank.get(keyOf(b))!)
+  const counts = { context: held.context.length, all: held.all.length, recent: held.recent.length, starred: held.starred.length }
+  return { counts, rows: scope === 'context' && lead ? held.all : held[scope] }
+}
+
+export interface ScopeChip {
+  id: ListScope
+  label: string
+  /** How many rows it holds for what is typed. */
+  count: number
+  title: string
+  /** Nothing is behind it whatever is typed: dim, and not to be clicked. */
+  empty?: boolean
+}
+
+interface ScopeChipsProps {
+  chips: readonly ScopeChip[]
+  value: ListScope
+  onChange: (scope: ListScope) => void
+  label: string
+  testId: string
+}
+
+/** The chips under the search: one is on at a time, each with how many rows it holds. They wrap where the pane is narrow. */
+export function ScopeChips({ chips, value, onChange, label, testId }: ScopeChipsProps) {
+  return (
+    <div className="shrink-0 overflow-hidden border-b border-al-border" role="group" aria-label={label}>
+      <div className="al-bar al-chips" data-testid={testId}>
+        {chips.map(({ id, label: name, count, title, empty }) => {
+          const on = value === id
+          return (
+            <button
+              key={id}
+              type="button"
+              disabled={!on && (empty ?? count === 0)}
+              onClick={() => onChange(id)}
+              aria-pressed={on}
+              title={title}
+              className={`al-cell al-chip ${on ? 'al-cell--on' : ''}`}
+              data-testid={`${testId}-${id}`}
+            >
+              <span className="truncate">{name}</span>
+              <span className="font-mono text-[9px] opacity-70" data-testid="chip-count">{count}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+export interface KindCell {
+  key: string
+  label: string
+  /** How many rows of this kind the search and the chip leave. */
+  count: number
+}
+
+interface KindCellsProps {
+  kinds: readonly KindCell[]
+  /** The kind the list is narrowed to, if any. */
+  value: string | null
+  onChange: (key: string | null) => void
+  label: string
+  testId: string
+  /** The test id of one cell, from its key. */
+  cellTestId: (key: string) => string
+}
+
+/** One cell per kind with how many rows it holds now: a click shows that kind alone, another click all again. */
+export function KindCells({ kinds, value, onChange, label, testId, cellTestId }: KindCellsProps) {
+  return (
+    <div className="shrink-0 overflow-hidden border-b border-al-border" role="group" aria-label={label}>
+      <div className="al-bar al-kinds" data-testid={testId}>
+        {kinds.map(({ key, label: name, count }) => {
+          const on = value === key
+          return (
+            <button
+              key={key}
+              type="button"
+              disabled={!on && count === 0}
+              onClick={() => onChange(on ? null : key)}
+              aria-pressed={on}
+              title={on ? `Showing ${name} alone. Click to show every kind again.` : count === 0 ? `No ${name} here now` : `Show ${name} alone`}
+              className={`al-cell al-kind ${on ? 'al-cell--on' : ''}`}
+              data-testid={cellTestId(key)}
+            >
+              <span className="truncate">{name}</span>
+              <span className="font-mono text-[9px] opacity-70" data-testid="kind-count">{count}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+interface StarCellProps {
+  on: boolean
+  onToggle: () => void
+  /** The row's name, for the label. */
+  name: string
+  testId: string
+}
+
+/** The cell that ends a row: its star. It neither picks the row nor plays it. */
+export function StarCell({ on, onToggle, name, testId }: StarCellProps) {
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation()
+        onToggle()
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+      aria-label={on ? `Take the star off ${name}` : `Star ${name}`}
+      aria-pressed={on}
+      title={on ? 'Starred: it is listed under Starred. Click to take the star off.' : 'Star it, to find it again under Starred'}
+      className={`al-cell al-star w-5 border-r-0 px-0 ${on ? 'al-star--on' : ''}`}
+      data-testid={testId}
+    >
+      <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round">
+        <path d="M5 0.9L6.25 3.6L9.2 3.95L7 5.95L7.6 8.9L5 7.4L2.4 8.9L3 5.95L0.8 3.95L3.75 3.6Z" />
+      </svg>
+    </button>
+  )
+}
+
+interface MoreRowProps {
+  /** How many matches the chip that is on leaves out. */
+  count: number
+  /** Where they are: "in other instruments". */
+  where: string
+  onShowAll: () => void
+  testId: string
+}
+
+/** The last row while the context chip hides matches: how many, and a click that shows them all and keeps the search. */
+export function MoreRow({ count, where, onShowAll, testId }: MoreRowProps) {
+  return (
+    <button
+      type="button"
+      onClick={onShowAll}
+      title="Show every match: switches to All and keeps what is typed"
+      className="flex h-5 w-full items-center justify-between gap-1.5 border-b border-al-line pl-[26px] pr-1.5 text-left text-[10px] text-al-dim hover:bg-al-raised hover:text-al-text"
+      data-testid={testId}
+    >
+      <span className="min-w-0 truncate">{count} more {where}</span>
+      <span className="al-list__aside shrink-0 text-al-muted">show all</span>
+    </button>
   )
 }
 
@@ -184,4 +445,81 @@ export function FooterNote({ children }: { children: string }) {
       <span className="line-clamp-2">{children}</span>
     </p>
   )
+}
+
+interface ListKeysInput<T> {
+  /** The scrolling element that holds the rows: it takes the focus and the keys. */
+  container: RefObject<HTMLElement | null>
+  /** The rows on show, top to bottom; a folded group's are left out. */
+  rows: readonly T[]
+  /** Names a row: its element carries the same value in `data-row-key`. */
+  keyOf: (row: T) => string
+  /** The key of the row the arrows start from: the picked one. */
+  current: string | null
+  /** Up or down landed on a row: pick it, as a click on it does. */
+  onMove: (row: T) => void
+  /** Space: stop what sounds, or start the row's preview. No row when the list is empty: there is still something to stop. */
+  onToggle: (row: T | undefined) => void
+  /** Return: what a double-click on the row does. Left out, Return does nothing. */
+  onEnter?: (row: T) => void
+}
+
+/**
+ * A list's own keys while it has the focus: up and down walk the rows, each
+ * picked as it is landed on (so with Preview on it is heard), Space starts and
+ * stops the picked row's preview, Return does what a double-click does. A
+ * click anywhere in the list gives it the focus. The keys it takes stop here:
+ * Space elsewhere is the transport's, and the arrows nudge a stroke.
+ */
+export function useListKeys<T>({ container, rows, keyOf, current, onMove, onToggle, onEnter }: ListKeysInput<T>) {
+  // Only a move by key brings the row into view: a click is already on it.
+  const moved = useRef(false)
+  useEffect(() => {
+    if (!moved.current || current === null) return
+    moved.current = false
+    const row = [...(container.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find(
+      (element) => element.dataset.rowKey === current,
+    )
+    row?.scrollIntoView?.({ block: 'nearest' })
+  }, [container, current])
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    // With a modifier the key is someone else's: Shift+Space is still the transport's.
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    // A cell reached with Tab keeps its own Space and Return; the row's own
+    // name is not such a cell: on it the two mean what they mean on the list.
+    const target = event.target as HTMLElement
+    const onControl = target !== event.currentTarget && !target.hasAttribute('data-row-name')
+    const at = rows.findIndex((row) => keyOf(row) === current)
+    const take = () => {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      take()
+      const down = event.key === 'ArrowDown'
+      // An empty list still has the keys: nothing moves, and no stroke is nudged behind it.
+      const next = at < 0 ? (down ? 0 : rows.length - 1) : at + (down ? 1 : -1)
+      if (next < 0 || next >= rows.length) return
+      moved.current = true
+      onMove(rows[next])
+    } else if (event.key === ' ' && onControl) {
+      // The cell's own Space, and only that: it does not go on to start the transport.
+      event.stopPropagation()
+    } else if (event.key === ' ') {
+      take()
+      if (!event.repeat) onToggle(rows[Math.max(at, 0)])
+    } else if (event.key === 'Enter' && !onControl && onEnter && at >= 0) {
+      take()
+      onEnter(rows[at])
+    }
+  }
+
+  return {
+    tabIndex: 0,
+    onKeyDown,
+    // After a click on a row or a cell in it the keys are the list's. Taken on
+    // the way down: the play cell and the star keep their clicks from the row.
+    onClickCapture: () => container.current?.focus({ preventScroll: true }),
+  }
 }

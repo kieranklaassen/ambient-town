@@ -23,14 +23,15 @@
     "desktop:install": "npm --prefix desktop install",
     "desktop": "npm run standalone && npm --prefix desktop start",
     "desktop:test": "npm --prefix desktop test",
-    "bridge": "node bridge/cli.mjs"
+    "bridge": "node bridge/cli.mjs",
+    "desktop:package": "npm run standalone && npm --prefix desktop run package --"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/jost": "^5.3.0",
     "@inertiajs/react": "^3.6.1",
     "@inertiajs/vite": "^3.6.1",
-    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#c0782dea687f206c50b665c3ae8fef1de8635198",
+    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#ba0e1c02ad566e3f11ae7523150bed68e1ab552d",
     "@kieranklaassen/swiss-grid": "github:kieranklaassen/swiss-grid",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",

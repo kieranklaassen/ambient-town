@@ -181,6 +181,65 @@ describe('seek', () => {
   })
 })
 
+describe('set_tape_speed', () => {
+  it('pushes the tape and says how far off pitch that plays it', async () => {
+    const host = createTestHost({ engine })
+    host.page.transport = 'playing'
+    host.page.playheadSec = 4
+    expect(await call(host, 'set_tape_speed', { speed: 1.03 })).toEqual({
+      state: 'playing',
+      positionSec: 4,
+      placedSec: 0,
+      loop: true,
+      loopLengthSec: LOOP_LENGTH_SEC,
+      tapeSpeed: 1.03,
+      cents: 51.2,
+    })
+    expect(host.page.tapeSpeed).toBe(1.03)
+  })
+
+  it('pulls it, as far as a hand can, and lets it go again with 1', async () => {
+    const host = createTestHost({ engine })
+    expect(await call(host, 'set_tape_speed', { speed: 0.94 })).toMatchObject({ tapeSpeed: 0.94, cents: -107.1 })
+    expect(host.page.tapeSpeed).toBeCloseTo(0.94, 12)
+    expect(await call(host, 'set_tape_speed', { speed: 1 })).toMatchObject({ tapeSpeed: 1, cents: 0 })
+    expect(host.page.tapeSpeed).toBe(1)
+  })
+
+  it('holds the speed while the timeline is stopped, for when it plays', async () => {
+    const host = createTestHost({ engine })
+    expect(await call(host, 'set_tape_speed', { speed: 1.06 })).toMatchObject({ state: 'stopped', tapeSpeed: 1.06 })
+    expect(host.page.tapeSpeed).toBe(1.06)
+  })
+
+  it('refuses more than a hand can do instead of clamping it unheard', async () => {
+    const host = createTestHost({ engine })
+    for (const speed of [0.5, 0.93, 1.07, 2, 0, -1]) {
+      expect(await refusal(host, 'set_tape_speed', { speed })).toContain('speed')
+    }
+    expect(await refusal(host, 'set_tape_speed', {})).toContain('speed')
+    expect(await refusal(host, 'set_tape_speed', { speed: 'fast' })).toContain('speed')
+    expect(host.page.tapeSpeed).toBe(1)
+  })
+
+  it('leaves the tape at its own speed while a take is recorded, and says what to do', async () => {
+    const host = createTestHost({ engine })
+    host.page.recording = { state: 'recording', error: null }
+    const said = await refusal(host, 'set_tape_speed', { speed: 1.02 })
+    expect(said).toContain('while a take is being recorded')
+    expect(said).toContain('Stop the recording')
+    expect(host.page.tapeSpeed).toBe(1)
+    // Back to its own speed is never refused.
+    expect(await call(host, 'set_tape_speed', { speed: 1 })).toMatchObject({ tapeSpeed: 1 })
+  })
+
+  it('needs audio', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_tape_speed', { speed: 1.02 })).toBe(AUDIO_OFF)
+    expect(host.page.tapeSpeed).toBe(1)
+  })
+})
+
 describe('set_timeline_view', () => {
   it('reads the view when it is given nothing', async () => {
     const host = createTestHost()

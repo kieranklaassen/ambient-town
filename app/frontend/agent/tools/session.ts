@@ -3,6 +3,7 @@
 
 import { chordNames } from '@/audio/chords'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
 import { SCHEMES } from '@/pages/live/scheme-switch'
@@ -21,8 +22,71 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { AUDIO_HELD, AUDIO_OFF, describeDevice } from './shared'
+import {
+  AUDIO_HELD,
+  AUDIO_OFF,
+  describeDevice,
+  findDeviceDescriptor,
+  findPatch,
+  findSound,
+  listDevices,
+} from './shared'
 import { realignOf } from './transport'
+
+const MEGABYTE = 1024 * 1024
+const megabytes = (bytes: number): number => round(bytes / MEGABYTE, 1)
+const percent = (share: number | null): number | null => (share === null ? null : round(share * 100, 1))
+
+/** The meter's reading in the units its panel shows: percent of real time (or of a core), megabytes. */
+export function describePerformance(reading: PerformanceReading) {
+  const { audio, memory, system } = reading
+  return {
+    audio: {
+      loadPercent: percent(audio.load),
+      peakPercent: percent(audio.peak),
+      measures:
+        audio.source === 'devices'
+          ? 'the engine\'s instruments and effects'
+          : audio.source === 'render-capacity'
+            ? 'the whole audio render'
+            : null,
+      dropouts: audio.dropouts,
+      dropoutSec: audio.dropoutSec === null ? null : round(audio.dropoutSec, 2),
+      sampleRate: audio.sampleRate,
+      outputLatencyMs:
+        audio.outputLatencySec === null ? null : round(audio.outputLatencySec * 1000, 1),
+    },
+    computerPressure: reading.pressure,
+    devices: audio.devices.map((device) => ({
+      device: device.label,
+      count: device.count,
+      loadPercent: audio.load === null ? null : percent(device.load),
+      memoryMb: megabytes(device.memoryBytes),
+    })),
+    memory: {
+      shownMb: megabytes(shownMemoryBytes(reading)),
+      sounds: memory.sampleCount,
+      soundsMb: megabytes(memory.samplesBytes),
+      devicesMb: megabytes(memory.devicesBytes),
+      pageScriptMb: memory.heapBytes === null ? null : megabytes(memory.heapBytes),
+    },
+    system: system && {
+      appMemoryMb: megabytes(system.app.memoryBytes),
+      appPercentOfOneCore: percent(system.app.cpu),
+      pluginHost: system.host && {
+        memoryMb: megabytes(system.host.memoryBytes),
+        percentOfOneCore: percent(system.host.cpu),
+      },
+      computer: {
+        cores: system.system.cores,
+        percent: percent(system.system.cpu),
+        memoryMb: megabytes(system.system.memoryBytes),
+        freeMemoryMb: megabytes(system.system.freeMemoryBytes),
+      },
+    },
+    notes: performanceNotes(reading),
+  }
+}
 
 /** How long `start_audio` waits for the engine to be built. */
 export const START_AUDIO_TIMEOUT_MS = 6_000
@@ -71,7 +135,7 @@ function describeSaved(saved: SavedSummary) {
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
-  const { strokes, sounds, loopEnabled, depth, canUndo, canRedo } = host.arrangement.snapshot
+  const { strokes, sounds, loopEnabled, depth, age, canUndo, canRedo } = host.arrangement.snapshot
   const instrument = describeDevice(host)(state.instrumentId)
   const made = host.made.snapshot
   const hints: string[] = []
@@ -97,6 +161,7 @@ export function describeState(host: AgentHost) {
       state: state.transport,
       positionSec: round(state.playheadSec, 2),
       placedSec: round(state.startSec, 2),
+      tapeSpeed: round(state.tapeSpeed, 3),
       loop: loopEnabled,
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
@@ -109,6 +174,7 @@ export function describeState(host: AgentHost) {
       proposals: proposed,
       fieldRows: ROOM_ROWS,
       depth,
+      ageRows: age,
       sounds: sounds.map((sound) => ({ soundId: sound.sampleId, name: sound.name, strokes: sound.strokes })),
       canUndo,
       canRedo,
@@ -189,6 +255,40 @@ export function describeState(host: AgentHost) {
     server: host.server,
     hints,
   }
+}
+
+const PICK_KEY_FORMS =
+  '"device:<deviceId>" for an effect or an instrument, "preset:<deviceId>:<preset name>" for one of a device\'s own presets, "sound:<patchId>" for a preset of the browser\'s Presets list, "chain:<patchId>" for a chain, "sample:<soundId>" for a sample of the browser (a local file is "sample:local:<file name>", since its id is new on every visit)'
+
+/** Refuses a key that names nothing in the app, so a star never points at something that is not there. */
+function checkPickKey(host: AgentHost, key: string): void {
+  const [kind, ...rest] = key.split(':')
+  const id = rest.join(':')
+  if (kind === 'device' && id) {
+    findDeviceDescriptor(host, id)
+  } else if (kind === 'preset' && id) {
+    // A plug-in's id has colons of its own, so the device is the one whose preset the rest names.
+    const known = listDevices(host).some(
+      (device) =>
+        id.startsWith(`${device.id}:`) && id.slice(device.id.length + 1) in (device.presets ?? {}),
+    )
+    if (!known) fail(`"${key}" names no preset of a device. See get_device for a device's presets.`)
+  } else if (kind === 'sound' && id) {
+    if (findPatch(host, id).type !== 'preset') fail(`"${id}" is a chain, not a preset.`)
+  } else if (kind === 'chain' && id) {
+    if (findPatch(host, id).type !== 'chain') fail(`"${id}" is a preset, not a chain.`)
+  } else if (kind === 'sample' && /^\d+$/.test(id)) {
+    findSound(host, Number(id))
+  } else if (kind === 'sample' && id.startsWith('local:') && id.length > 'local:'.length) {
+    // A local file is starred under its name; whether the folder is open now does not matter to the star.
+  } else {
+    fail(`"${key}" is not a key. A key is ${PICK_KEY_FORMS}.`)
+  }
+}
+
+function describePicks(host: AgentHost) {
+  const { starred, recent } = host.picks.getSnapshot()
+  return { starred: [...starred], recent: [...recent] }
 }
 
 export const sessionTools: AgentTool[] = [
@@ -308,6 +408,37 @@ export const sessionTools: AgentTool[] = [
     },
   },
   {
+    name: 'get_picks',
+    title: 'Read what is starred and what was picked lately',
+    description:
+      `What the Starred and Recent chips of the pickers and of the browser's lists hold: the keys the person (or you) starred, and the last things added or loaded there, newest first. They are the person's own, kept in the browser like the colour scheme, not in the arrangement. A key is ${PICK_KEY_FORMS}.`,
+    area: 'session',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: (_args, host) => describePicks(host),
+  },
+  {
+    name: 'set_starred',
+    title: 'Star something, or take its star off',
+    description:
+      `Puts a star on an effect, an instrument, a preset, a chain or a sample, or takes it off: the star of its row in a picker or in the browser's lists. Starred things show under the Starred chip. It changes nothing in the music. A key is ${PICK_KEY_FORMS}. Returns what is starred now.`,
+    area: 'session',
+    input: object(
+      {
+        key: string('What to star, e.g. "device:shimmer" or "preset:ember:Warm Pad".'),
+        on: boolean('Star it (true) or take the star off (false).'),
+      },
+      ['key', 'on'],
+    ),
+    run: async (args: { key: string; on: boolean }, host) => {
+      // A star can always be taken off, even from something that has since gone.
+      if (args.on) checkPickKey(host, args.key)
+      host.picks.setStarred(args.key, args.on)
+      await host.settle()
+      return describePicks(host)
+    },
+  },
+  {
     name: 'set_outside_agent',
     title: 'Let an outside agent in',
     description:
@@ -334,6 +465,16 @@ export const sessionTools: AgentTool[] = [
       if (save === 'failed') fail('The browser refused to store the arrangement (storage full or blocked).')
       return { save }
     },
+  },
+  {
+    name: 'get_performance',
+    title: 'Processor and memory',
+    description:
+      'What the header\'s CPU and RAM cell and its panel show: the share of real time the audio engine takes, in total and by kind of device; whether the output has dropped out; what the app holds in memory. A figure the page cannot measure is null and `notes` says why: the engine\'s load is measured in the desktop app and the signed-in app, while the static build can only say how busy the whole computer is, in four steps. Load near 100 % means dropouts; removing or bypassing the costliest devices is what brings it down.',
+    area: 'session',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: (_args, host) => describePerformance(host.performance()),
   },
   {
     name: 'new_session',
@@ -370,7 +511,7 @@ export const sessionTools: AgentTool[] = [
     name: 'save_session',
     title: 'Save the session',
     description:
-      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, and the recipes of any made sounds it uses. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar, and Mod+S. Needs the Rails app and the person signed in.',
+      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds it uses and the audio of any recorded takes it uses, which is uploaded the first time. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar, and Mod+S. Needs the Rails app and the person signed in.',
     area: 'session',
     input: object({
       name: string('What to call it. Needed for a session that has never been saved, and with copy.', {
@@ -398,7 +539,7 @@ export const sessionTools: AgentTool[] = [
     name: 'open_session',
     title: 'Open a saved session',
     description:
-      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs the Rails app and the person signed in.',
+      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Takes it uses that this browser lacks are fetched and listed with the takes, perhaps under other sound ids than they were saved with. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs the Rails app and the person signed in.',
     area: 'session',
     input: object({ sessionId: integer('The saved session, as list_saved_sessions gives it.') }, ['sessionId']),
     consequential: true,

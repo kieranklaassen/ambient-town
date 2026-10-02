@@ -77,5 +77,5 @@ The app has no clipboard, no multiple selection, no split and no names to edit, 
 
 - The list of Live's keys was written from memory of Live 12's shortcut list; the manual could not be reached from where this was built.
 - Every key was pressed on the built app in headless Chromium on Linux (76 checks, by a script kept with the project's files rather than in the repository), where Mod is Ctrl. Nothing was pressed on a Mac.
-- A browser keeps some keys for itself. Chromium hands Ctrl+L, Ctrl+M, Ctrl+, and Ctrl+Shift+R to the page first, which is what the check saw; Safari keeps Cmd+L for its address bar. In the desktop app the keys are all the app's, but its menu also has Cmd+M (minimise) and Cmd+Shift+R (reload), and whether the page gets those first on a Mac has not been run.
+- A browser keeps some keys for itself. Chromium hands Ctrl+L, Ctrl+M, Ctrl+, and Ctrl+Shift+R to the page first, which is what the check saw; Safari keeps Cmd+L for its address bar. In the desktop app the keys are all the app's: its menu holds none of them (Minimize and Reload are there without Cmd+M and Cmd+R, and a test reads the menu to keep it so).
 - F1 to F8 and F9 need Fn on a Mac laptop unless the function keys are set to be function keys.
