@@ -517,6 +517,16 @@ describe('useLiveRecording', () => {
     expect(engine.loopRecorder).not.toHaveBeenCalled()
   })
 
+  it('says in the input\'s own words what it waits for, and records nothing', async () => {
+    const { hook, engine, ensureInput, changeTransport } = setup()
+    ensureInput.mockRejectedValueOnce(new Error('Nothing to record yet. Waiting for 1-Audio from Live on Link.'))
+    await act(() => hook.result.current.start())
+    expect(hook.result.current.state).toBe('idle')
+    expect(hook.result.current.error).toBe('Nothing to record yet. Waiting for 1-Audio from Live on Link.')
+    expect(engine.loopRecorder).not.toHaveBeenCalled()
+    expect(changeTransport).not.toHaveBeenCalled()
+  })
+
   it('lays a recorded layer on the field as a stroke of its own sound', async () => {
     const { hook, arrangement, ensureSound, onTake, layer, land } = setup()
     await act(() => hook.result.current.start())

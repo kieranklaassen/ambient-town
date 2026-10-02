@@ -192,6 +192,20 @@ export const LINK_INPUT_REFUSALS = {
   unsupported: `The plug-in host cannot receive Link audio. Build it again: ${HOST_REBUILD_COMMAND}.`,
 } as const
 
+/**
+ * Whether a Link channel can be the input here. A host that has not been
+ * heard from about Link yet, or that is away, is not one that cannot receive:
+ * the input is switched on and waits for it, and says so. Only a host that
+ * has said it cannot receive is refused.
+ */
+export function linkInputsHere(
+  hosted: boolean,
+  presence: { canReceive: boolean } | null,
+): 'absent' | 'unsupported' | 'available' {
+  if (!hosted) return 'absent'
+  return presence && !presence.canReceive ? 'unsupported' : 'available'
+}
+
 /** What the list of input devices says of a Link channel in it, in the info view. */
 export function linkEntryInfo({ name, peerName }: LinkChannelName): string {
   const what = peerName

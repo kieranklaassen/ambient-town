@@ -16,7 +16,7 @@ import type { LinkReceiveState } from '@/audio/link-sync'
 import type { LiveEngine } from '@/audio/live-engine'
 import AudioRows, { type AudioSettings } from '@/pages/live/audio-settings'
 import LiveInputControls, { type LiveInputSource, type LiveInputState } from '@/pages/live/live-input-controls'
-import { INPUT_SETTINGS_KEY, LINK_INPUT_REFUSALS } from '@/pages/live/live-input-settings'
+import { INPUT_SETTINGS_KEY, LINK_INPUT_REFUSALS, linkInputsHere } from '@/pages/live/live-input-settings'
 import { LinkOfferNote, useLinkOffers } from '@/pages/live/link-offer-note'
 import SettingsMenu, { linkReceiveLine, type LinkSettings } from '@/pages/live/settings-menu'
 import { linkInputDevice, useLiveInput, type LinkInputSource } from '@/pages/live/use-live-input'
@@ -405,6 +405,71 @@ describe('a Link channel as the live input', () => {
     await link.says({ status: 'playing', output: node(), delaySec: null })
     expect(input().capture).toMatchObject({ enabled: true, kind: 'link', deviceLabel: 'Main from Live' })
     expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it('leaves a waited-for channel listening when Record asks for the input, and says what it waits for', async () => {
+    const { input, link } = openHook({ link: { channels: [] }, stored: { deviceId: MAIN_ID } })
+    act(() => void input().enable())
+    await link.says({ status: 'waiting' })
+    expect(link.sync.listen).toHaveBeenCalledTimes(1)
+
+    await expect(input().ensure()).rejects.toThrow('Nothing to record yet. Waiting for Main from Live on Link.')
+    // Still the same listening: the channel attaches by itself when it appears.
+    expect(link.sync.listen).toHaveBeenCalledTimes(1)
+    expect(link.listeners[0]?.stopped).toBe(false)
+    expect(input().capture).toMatchObject({ waiting: true, notice: 'Waiting for Main from Live on Link.' })
+
+    await link.says({ status: 'playing', output: node(), delaySec: 0.05 })
+    expect(await input().ensure()).toBe(true)
+    expect(link.sync.listen).toHaveBeenCalledTimes(1)
+  })
+
+  it('says why to Record, in the same words, for a channel that stopped or a Link that is off', async () => {
+    const { input, link } = openHook({ stored: { deviceId: MAIN_ID } })
+    act(() => void input().enable())
+    await link.says({ status: 'link-off' })
+    await expect(input().ensure()).rejects.toThrow('Nothing to record yet. Link is off. Main from Live plays in once it is on.')
+    await link.says({ status: 'failed', during: 'playing', detail: 'socket closed' })
+    await expect(input().ensure()).rejects.toThrow(
+      'Nothing to record yet. Main from Live stopped on Link. It plays in again when the channel comes back.',
+    )
+    expect(link.sync.listen).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches a picked channel on for Record, and has it once it plays', async () => {
+    const { input, link, engine } = openHook({ stored: { deviceId: MAIN_ID } })
+    let ready: Promise<boolean> | null = null
+    act(() => {
+      ready = input().ensure()
+    })
+    const output = node()
+    await link.says({ status: 'playing', output, delaySec: 0.03 })
+    expect(await ready).toBe(true)
+    expect(engine.liveInputNode).toBe(output)
+    expect(link.sync.listen).toHaveBeenCalledTimes(1)
+  })
+
+  it('switches a picked channel on for Record and says what it waits for when it is not there', async () => {
+    const { input, link } = openHook({ link: { channels: [] }, stored: { deviceId: MAIN_ID } })
+    let ready: Promise<boolean> | null = null
+    act(() => {
+      ready = input().ensure()
+      void ready.catch(() => {})
+    })
+    await link.says({ status: 'waiting' })
+    await expect(ready).rejects.toThrow('Nothing to record yet. Waiting for Main from Live on Link.')
+    // The input stays on, as its power switch would have left it.
+    expect(link.listeners[0]?.stopped).toBe(false)
+    expect(input().capture).toMatchObject({ waiting: true, kind: 'link' })
+  })
+
+  it('refuses a channel only where the host has said it cannot receive', () => {
+    expect(linkInputsHere(false, null)).toBe('absent')
+    expect(linkInputsHere(false, { canReceive: true })).toBe('absent')
+    // Link not heard from yet, or the host away: the input waits, and nothing needs building again.
+    expect(linkInputsHere(true, null)).toBe('available')
+    expect(linkInputsHere(true, { canReceive: true })).toBe('available')
+    expect(linkInputsHere(true, { canReceive: false })).toBe('unsupported')
   })
 
   it('does not time a round trip for a channel', async () => {

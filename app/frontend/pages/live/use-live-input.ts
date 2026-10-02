@@ -185,6 +185,12 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   const linkWantedRef = useRef<LinkChannelName | null>(null)
   // How listening to that channel stands, as Link last said.
   const [linkStanding, setLinkStanding] = useState<LinkInputStanding>({ status: 'opening' })
+  // The same, known at once: Record asks before the screen has caught up.
+  const linkStandingRef = useRef<LinkInputStanding>({ status: 'opening' })
+  const standLink = useCallback((standing: LinkInputStanding) => {
+    linkStandingRef.current = standing
+    setLinkStanding(standing)
+  }, [])
   // Ends the listening in hand and takes its sound off the input.
   const stopLinkRef = useRef<(() => void) | null>(null)
   // `enable` waiting to hear whether the channel it asked for is playing in, with the asking it belongs to.
@@ -287,7 +293,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
     }
     if (!sync) {
       // The plug-in host is the Link peer: with none connected there is nothing to ask.
-      setLinkStanding({ status: 'no-host' })
+      standLink({ status: 'no-host' })
       settled(false)
       return
     }
@@ -325,7 +331,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
           standing.detail,
         )
       }
-      setLinkStanding(standing)
+      standLink(standing)
       if (standing.status !== 'opening') settled(standing.status === 'playing')
     })
     const stop = () => {
@@ -337,7 +343,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       if (stopLinkRef.current === stop) stopLinkRef.current = null
       stop()
     }
-  }, [engineRef, sync, linkWanted])
+  }, [engineRef, sync, linkWanted, standLink])
 
   // The master's chain can grow while a Link channel plays in (an effect put
   // on the master), so what it holds back is read again a few times a second.
@@ -380,11 +386,11 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
         linkSettledRef.current = { wanted, answer }
       })
       linkWantedRef.current = wanted
-      setLinkStanding({ status: 'opening' })
+      standLink({ status: 'opening' })
       setLinkWanted(wanted)
       return attached
     },
-    [hosted, leaveLink],
+    [hosted, leaveLink, standLink],
   )
 
   /**
@@ -463,6 +469,24 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
     },
     [engineRef, change, refreshDevices, enableLink, leaveLink],
   )
+
+  /**
+   * The input as Record needs it: on, with sound coming in. True once it is.
+   * A Link channel that is on and waited for is left listening, since asking
+   * for it again would only start the wait over, and what it waits for is
+   * thrown in the notice's words. Anything else is opened as `enable` opens it.
+   */
+  const ensure = useCallback(async (): Promise<boolean> => {
+    if (captureRef.current.enabled) return true
+    const standing = () => (linkWantedRef.current ? linkStandingRef.current.status : null)
+    const before = standing()
+    if ((before === null || before === 'opening') && (await enable())) return true
+    if (standing() === 'playing') return true
+    const wanted = linkWantedRef.current
+    const notice = wanted ? linkInputNotice(wanted, linkStandingRef.current) : null
+    if (notice) throw new Error(`Nothing to record yet. ${notice}`)
+    return false
+  }, [enable])
 
   /**
    * Picks the device to capture from; an input that is on moves to it at
@@ -598,6 +622,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
     /** Reads the list of inputs again: their names show once the microphone has been allowed. */
     refreshDevices,
     enable,
+    ensure,
     disable,
     setDevice,
     openDevice,

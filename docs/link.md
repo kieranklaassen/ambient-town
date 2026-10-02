@@ -175,6 +175,11 @@ while it plays (`Main from Live stopped on Link. It plays in again when the
 channel comes back.`). Switching the input off, or to another device, stops
 the listening.
 
+Record pressed while the input waits records nothing and says the same
+thing: `Nothing to record yet. Waiting for Main from Live on Link.` The
+listening is left as it is, so the channel still attaches by itself. An
+agent's `set_recording` gets that sentence as its refusal.
+
 **On the beat.** The channel plays here a little behind its sender: its
 receiver holds the audio back far enough to play it evenly, and says by how
 much (the **Link** line in the panel's latency readout; `settling` until the
@@ -197,7 +202,9 @@ other: monitor in one of them only.
 **A plug-in host that cannot receive.** Receiving is newer than the rest of
 Link in the host. A host binary built before it lists no channels, and
 Settings says in one line that it needs building again: `npm run
-desktop:host`.
+desktop:host`. Only a host that has said it cannot receive is refused that
+way: while Link has not been heard from yet, or the host is away, a channel
+can still be picked and the input waits for it.
 
 **For the agent.** `get_live_input` lists the channels after the hardware
 inputs (`kind: "link"`, with `channel` and `peerName`; `announced: true` on

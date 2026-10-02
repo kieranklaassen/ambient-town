@@ -98,6 +98,7 @@ import {
 import { lanePlayheads } from './lane-playheads'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
+import { linkInputsHere } from './live-input-settings'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
 import MapOverlay from './map-overlay'
@@ -1298,7 +1299,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (input.captureRef.current.enabled) return true
       // Record opens the input: show it, so its level and monitor are in reach.
       setDeviceChannel('input')
-      return input.enable()
+      return input.ensure()
     },
     latencySec: () => input.compensationRef.current.sec,
     layerFadeDb: input.layerFadeNow,
@@ -2452,7 +2453,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       notice: input.capture.notice,
       linkDelaySec: input.capture.linkDelaySec,
       // A browser tab has no plug-in host to hear Link through; the desktop app's may not be able to receive.
-      linkInputs: !pluginHost ? 'absent' : linkCanReceive ? 'available' : 'unsupported',
+      linkInputs: linkInputsHere(pluginHost !== null, linkPresence),
       linkOffers: linkOfferIds,
     },
     output: {
