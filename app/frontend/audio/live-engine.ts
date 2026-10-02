@@ -431,6 +431,8 @@ export class LiveEngine {
   private readonly answering = new WeakSet<InstrumentDevice>()
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
   private inputStream: MediaStream | null = null
+  // The node played in as the live input in place of a stream; it is its owner's to end.
+  private inputNode: AudioNode | null = null
   private inputFormat: InputFormat | null = null
   private inputModeValue: InputMode = 'stereo'
   private inputMeter: AnalyserNode | null = null
@@ -1319,11 +1321,21 @@ export class LiveEngine {
   enableLiveInput(stream: MediaStream, mode: InputMode = this.inputModeValue): void {
     this.dropInput()
     this.inputStream = stream
-    this.inputModeValue = mode
-    const source = this.context.createMediaStreamSource(stream)
-    this.inputFormat = new InputFormat(this.context, source, mode)
-    this.input.attach(this.inputFormat.output)
-    this.tapInput()
+    this.routeInput(this.context.createMediaStreamSource(stream), mode)
+  }
+
+  /**
+   * Route a node of this context into the mix as the live input, where a
+   * captured stream goes: through the input format, the input's effects,
+   * level and monitor switch, with the meter, the take recorder and the keep
+   * buffer on it. A Link Audio channel from another program comes in this
+   * way. A second call, or a stream, replaces it. The node stays its owner's:
+   * taking the input off again disconnects it and ends nothing.
+   */
+  enableLiveInputNode(node: AudioNode, mode: InputMode = this.inputModeValue): void {
+    this.dropInput()
+    this.inputNode = node
+    this.routeInput(node, mode)
   }
 
   /** Unwire the live input and release the capture device. */
@@ -1339,6 +1351,14 @@ export class LiveEngine {
   /** The stream being captured, or null: tells a device that went away from one that was replaced. */
   get liveInputStream(): MediaStream | null {
     return this.inputStream
+  }
+
+  /**
+   * The node played in as the live input, or null (a captured stream is not
+   * one): tells whoever owns a node whether it is still the input.
+   */
+  get liveInputNode(): AudioNode | null {
+    return this.inputNode
   }
 
   /** Which of the device's channels the input plays: the pair, their sum, or one of them from both sides. */
@@ -1738,18 +1758,40 @@ export class LiveEngine {
     else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
   }
 
+  /** Puts a source where the live input goes: the input format, then the input track, with the recorders on it. */
+  private routeInput(source: AudioNode, mode: InputMode): void {
+    this.inputModeValue = mode
+    this.inputFormat = new InputFormat(this.context, source, mode)
+    this.input.attach(this.inputFormat.output)
+    this.tapInput()
+  }
+
   private dropInput(): void {
     this.input.detach()
     this.inputMeter?.disconnect()
     this.inputMeter = null
+    // The format lets go of its source, which is all a node of somebody else's needs.
     this.inputFormat?.dispose()
     this.inputFormat = null
+    this.inputNode = null
     this.stopInputStream()
   }
 
   /** What the context reports about its own buffering. */
   latency(): ContextLatency {
     return describeContextLatency(this.context)
+  }
+
+  /**
+   * How long the master's own chain holds back everything that goes through
+   * it, in seconds: its limiter looks ahead, and a plug-in on it may too.
+   * What the transport plays now is heard this much after the output's own
+   * delay. Link keeps the field in step by it, and a take from a Link channel
+   * is placed by it.
+   */
+  masterLatencySec(): number {
+    const report = this.engine.latencyReport()
+    return report.sampleRate > 0 ? report.masterSamples / report.sampleRate : 0
   }
 
   /** The device the engine plays to; null while it is the system's own output. */

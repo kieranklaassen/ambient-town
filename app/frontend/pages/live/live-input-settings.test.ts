@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
+import { linkInputId } from '@/audio/link-receive'
+
 import {
   ASSUMED_INPUT_LATENCY_SEC,
   DEFAULT_INPUT_SETTINGS,
   INPUT_SETTINGS_KEY,
+  LINK_INPUT_REFUSALS,
+  linkInputNotice,
   microphoneRefusal,
   outputPath,
   readInputSettings,
   storeInputSettings,
   takeLatency,
+  type LinkInputStanding,
 } from './live-input-settings'
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -32,6 +37,13 @@ describe('input settings', () => {
     }
     storeInputSettings(storage, settings)
     expect(readInputSettings(storage)).toEqual(settings)
+  })
+
+  it('keep a Link channel as the device, by the id built from its names', () => {
+    const storage = memoryStorage()
+    const deviceId = linkInputId({ name: 'Main', peerName: 'Live' })
+    storeInputSettings(storage, { ...DEFAULT_INPUT_SETTINGS, deviceId })
+    expect(readInputSettings(storage).deviceId).toBe('link:Live/Main')
   })
 
   it('start from the defaults with nothing stored, no storage, or junk', () => {
@@ -123,6 +135,105 @@ describe('takeLatency', () => {
   it('assumes one capture buffer for an input the browser says nothing about', () => {
     const estimate = takeLatency({ measuredSec: null, context: null, trackLatencySec: null })
     expect(estimate).toEqual({ sec: ASSUMED_INPUT_LATENCY_SEC, source: 'estimated' })
+  })
+
+  it('places a take from a Link channel by the channel’s delay and the master’s chain, with nothing guessed', () => {
+    // The master limiter's 77 samples at 48 kHz, and a channel that plays 65 ms behind its sender.
+    const masterLatencySec = 77 / 48000
+    const placed = takeLatency({
+      measuredSec: null,
+      context,
+      trackLatencySec: null,
+      link: { delaySec: 0.065, masterLatencySec },
+    })
+    expect(placed.source).toBe('link')
+    expect(placed.settling).toBeUndefined()
+    expect(placed.sec).toBeCloseTo(0.065 + 77 / 48000, 12)
+    // The way out to the speakers is no part of it: Link already counts where the sound is heard.
+    const elsewhere = takeLatency({
+      measuredSec: null,
+      context: { sampleRate: 48000, baseLatencySec: 0.04, outputLatencySec: 0.2 },
+      trackLatencySec: 0.03,
+      link: { delaySec: 0.065, masterLatencySec },
+    })
+    expect(elsewhere.sec).toBe(placed.sec)
+  })
+
+  it('leaves a round trip measured on some device out of a Link channel’s takes', () => {
+    const placed = takeLatency({
+      measuredSec: 0.021,
+      context,
+      trackLatencySec: 0.004,
+      link: { delaySec: 0.01, masterLatencySec: 0 },
+    })
+    expect(placed).toEqual({ sec: 0.01, source: 'link' })
+  })
+
+  it('counts a Link channel’s delay as nothing while it is settling, and says so', () => {
+    const settling = takeLatency({
+      measuredSec: null,
+      context,
+      trackLatencySec: null,
+      link: { delaySec: null, masterLatencySec: 0.002 },
+    })
+    expect(settling).toEqual({ sec: 0.002, source: 'link', settling: true })
+    // A master that cannot say what it holds back counts as nothing too.
+    expect(
+      takeLatency({ measuredSec: null, context, trackLatencySec: null, link: { delaySec: null, masterLatencySec: NaN } }),
+    ).toEqual({ sec: 0, source: 'link', settling: true })
+  })
+
+  it('is a device’s again once the input is no Link channel', () => {
+    expect(takeLatency({ measuredSec: 0.021, context, trackLatencySec: 0.004, link: null }).source).toBe('measured')
+  })
+})
+
+describe('linkInputNotice', () => {
+  const main = { name: 'Main', peerName: 'Live' }
+  const output = {} as AudioNode
+
+  it('says what a Link input that is on and silent is waiting for', () => {
+    const standing: [LinkInputStanding, string][] = [
+      [{ status: 'waiting' }, 'Waiting for Main from Live on Link.'],
+      [{ status: 'link-off' }, 'Link is off. Main from Live plays in once it is on.'],
+      [{ status: 'no-host' }, 'The plug-in host is not running. Main from Live plays in once it is back.'],
+      [
+        { status: 'failed', during: 'opening', detail: 'WebSocket closed: 1006' },
+        'Main from Live could not be opened on Link. It is tried again when the channel comes back.',
+      ],
+      [
+        { status: 'failed', during: 'playing', detail: 'ECONNRESET' },
+        'Main from Live stopped on Link. It plays in again when the channel comes back.',
+      ],
+    ]
+    for (const [state, words] of standing) expect(linkInputNotice(main, state)).toBe(words)
+  })
+
+  it('never shows the library’s own words for a failure', () => {
+    for (const during of ['opening', 'playing'] as const) {
+      const notice = linkInputNotice(main, { status: 'failed', during, detail: 'TypeError: x is undefined' })
+      expect(notice).not.toContain('TypeError')
+    }
+  })
+
+  it('has nothing to say while the channel plays or is being opened', () => {
+    expect(linkInputNotice(main, { status: 'playing', output, delaySec: null })).toBeNull()
+    expect(linkInputNotice(main, { status: 'opening' })).toBeNull()
+    // A host that cannot receive is a refusal, not something to wait for.
+    expect(linkInputNotice(main, { status: 'unsupported' })).toBeNull()
+    expect(LINK_INPUT_REFUSALS.unsupported).toContain('npm run desktop:host')
+  })
+
+  it('uses no dash where a comma or a full stop will do', () => {
+    const all = [
+      ...Object.values(LINK_INPUT_REFUSALS),
+      linkInputNotice(main, { status: 'waiting' }),
+      linkInputNotice(main, { status: 'link-off' }),
+      linkInputNotice(main, { status: 'no-host' }),
+      linkInputNotice(main, { status: 'failed', during: 'opening', detail: '' }),
+      linkInputNotice(main, { status: 'failed', during: 'playing', detail: '' }),
+    ]
+    for (const words of all) expect(words).not.toMatch(/[—–]/)
   })
 })
 
