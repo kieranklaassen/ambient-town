@@ -491,6 +491,24 @@
     min-inline-size: 0;
   }
 
+  /*
+    A note with presses in it: as tall as its row, so its presses are cells
+    like the bar's own, with the words giving way to them. Under a one-row
+    bar the notes let a press through to the field; this one takes it.
+  */
+  .al-note-cells {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+    block-size: 100%;
+    pointer-events: auto;
+  }
+
+  .al-note-cells > .al-cell {
+    flex: 0 0 auto;
+    align-self: stretch;
+  }
+
   .al-topbar > .al-topbar__end {
     display: flex;
     flex: 0 1 auto;

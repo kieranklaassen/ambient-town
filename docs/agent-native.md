@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-171 things a person can do: 162 an agent can do too, through 121 tools, and 9 only a person can.
+172 things a person can do: 163 an agent can do too, through 121 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -386,6 +386,7 @@ A new control needs its tool and its row:
 | Monitor, level and pan of the input | Device strip, Input | `set_control` | Saved with the piece, as the input's effects are, and undone with the rest. |
 | Measure round-trip latency | Device strip, Input, Measure | `measure_latency` |  |
 | Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input; the device also in the Settings menu, Audio | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
+| Take another program's audio in as the live input: a channel it sends over Ableton Link | Top bar, the note that says a channel is on Link, Use as input; Device strip, Input, the device list; Settings menu, Audio, In (the desktop app, with Link on) | `get_live_input`, `set_input_source`, `set_live_input`, `get_state` | A Link Audio channel is an input device like any other, under an id that is the same from session to session. The note's press is set_input_source and then set_live_input; get_live_input marks the channels it is up for (announced), and get_state names them (appearedOnLink). No microphone is asked for; a channel that is not in the session is waited for. Its takes are placed by the beat Link carries, so measure_latency does not apply. Needs a plug-in host that can receive (npm run desktop:host). |
 | Pick the output device the sound goes to | Settings menu, Audio, Out | `set_audio_output`, `get_audio_output` | Where the browser can choose an output (Chrome and the desktop app). Device names show once the person has allowed the microphone, which Show device names asks for. Kept in the browser, not in the piece. |
 | Pick the buffer the output device is asked for, from the smallest to 2048 frames | Settings menu, Audio, Buf | `set_audio_output`, `get_audio_output` | A buffer is fixed when audio starts. A person's click starts the app again at once; the agent's choice waits for the next start (Start again, in the same rows), since starting again would end its conversation. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |

@@ -230,6 +230,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       recordWet: true,
       layerFadeDb: 0,
       takeLatency: { sec: 0.05, source: 'estimated' },
+      kind: 'device',
+      waiting: false,
+      notice: null,
+      linkDelaySec: null,
+      linkInputs: 'absent',
+      linkOffers: [],
     },
     output: {
       supported: true,

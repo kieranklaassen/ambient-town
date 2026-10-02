@@ -214,6 +214,26 @@ export interface AgentPageState {
     layerFadeDb: LayerFadeDb
     /** How far a take is moved earlier to sit where it was played. */
     takeLatency: TakeLatency
+    /** What is coming in: a device the browser opened, or a Link Audio channel another program sends. */
+    kind: 'device' | 'link'
+    /** A Link channel is switched on as the input and is not playing in: it attaches by itself when it can. */
+    waiting: boolean
+    /** What it is waiting for, in plain words. */
+    notice: string | null
+    /** How far behind its sender a Link channel plays, in seconds; null until its first audio has settled it. */
+    linkDelaySec: number | null
+    /**
+     * Whether a Link Audio channel can be the input here: `absent` in a
+     * browser tab, `unsupported` where the desktop app's plug-in host cannot
+     * receive Link Audio (it is missing, or was built before it could).
+     */
+    linkInputs: 'absent' | 'unsupported' | 'available'
+    /**
+     * The input ids of the Link channels the top bar is saying have appeared,
+     * the newest first: each has a note there with a press that makes it the
+     * input, until it is taken, put away or gone.
+     */
+    linkOffers: readonly string[]
   }
   /**
    * Where the sound goes out and the buffer its device is asked for. They are

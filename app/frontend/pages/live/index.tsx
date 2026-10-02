@@ -57,6 +57,8 @@ import {
   watchBrowserPressure,
 } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import { isLinkInputId, linkInputId } from '@/audio/link-receive'
+import { NO_LINK_CHANNELS } from '@/audio/link-sync'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import MakeRow from './make-row'
@@ -93,6 +95,7 @@ import {
   type ShortcutAction,
 } from './keymap'
 import { lanePlayheads } from './lane-playheads'
+import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
@@ -424,19 +427,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     output: audioOutput.open,
     onEngine: adoptAudio,
   })
-  // The live input's capture: its device, its channels and the latency around it.
-  const input = useLiveInput({
-    engineRef,
-    started,
-    storage: browserStorage(),
-    outputId: audioOutput.activeId,
-  })
-  // The context says where it plays once it runs, and a browser names its devices once the microphone is allowed.
-  const refreshOutputs = audioOutput.refresh
-  const inputOpen = input.capture.enabled
-  useEffect(() => {
-    if (started) void refreshOutputs()
-  }, [started, inputOpen, refreshOutputs])
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
@@ -724,10 +714,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               transport: engine.engine.transport,
               context: engine.context,
               master: engine.engine.master,
-              masterLatencySec: () => {
-                const report = engine.engine.latencyReport()
-                return report.masterSamples / report.sampleRate
-              },
+              masterLatencySec: () => engine.masterLatencySec(),
             }
           : null
       },
@@ -736,6 +723,28 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       setPlaying: (playing) => changeTransportRef.current(playing ? 'playing' : 'stopped'),
     },
   })
+
+  // The live input's capture: its device, its channels and the latency around
+  // it. A channel another program sends over Link is a device too, so this
+  // comes after Link: where the plug-in host can receive, its channels are on offer.
+  const linkCanReceive = linkPresence?.canReceive ?? false
+  const linkChannels = linkCanReceive && linkPresence ? linkPresence.channels : NO_LINK_CHANNELS
+  const input = useLiveInput({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    outputId: audioOutput.activeId,
+    link: { sync: link, channels: linkChannels, hosted: pluginHost !== null },
+  })
+  // A channel that appears on Link is said in the top bar too, with a press that takes it as the input.
+  const linkOffers = useLinkOffers(linkChannels, input.capture.kind === 'link' ? input.capture.deviceId : null)
+  const linkOfferIds = useMemo(() => linkOffers.showing.map(linkInputId), [linkOffers.showing])
+  // The context says where it plays once it runs, and a browser names its devices once the microphone is allowed.
+  const refreshOutputs = audioOutput.refresh
+  const inputOpen = input.capture.enabled
+  useEffect(() => {
+    if (started) void refreshOutputs()
+  }, [started, inputOpen, refreshOutputs])
 
   const {
     transport,
@@ -1266,11 +1275,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       error: input.capture.error,
       deviceLabel: input.capture.deviceLabel,
       trackLatencySec: input.capture.trackLatencySec,
+      // What the input is set to, on or off: a Link channel says so before it is switched on.
+      kind: input.capture.kind === 'link' || isLinkInputId(input.deviceId) ? 'link' : 'device',
+      waiting: input.capture.waiting,
+      notice: input.capture.notice,
+      linkDelaySec: input.capture.linkDelaySec,
       monitor: controls['input.monitor'] >= 0.5,
       level: controls['input.level'],
       pan: controls['input.pan'],
     }),
-    [input.capture, controls],
+    [input.capture, input.deviceId, controls],
   )
 
   // Recording the live input ---------------------------------------------------
@@ -2418,6 +2432,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       recordWet: input.recordWet,
       layerFadeDb: input.layerFadeDb,
       takeLatency: input.compensation,
+      kind: input.capture.kind,
+      waiting: input.capture.waiting,
+      notice: input.capture.notice,
+      linkDelaySec: input.capture.linkDelaySec,
+      // A browser tab has no plug-in host to hear Link through; the desktop app's may not be able to receive.
+      linkInputs: !pluginHost ? 'absent' : linkCanReceive ? 'available' : 'unsupported',
+      linkOffers: linkOfferIds,
     },
     output: {
       supported: audioOutput.supported,
@@ -2624,9 +2645,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
   agent.pageRef.current = page
 
-  // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload.
+  // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload,
+  // and a channel that has appeared on Link.
   const topBarNotes = (
     <>
+      <LinkOfferNote
+        showing={linkOffers.showing}
+        onUse={(deviceId) => {
+          // The channel becomes the input: show it, so its level and monitor are in reach.
+          setDeviceChannel('input')
+          void input.openDevice(deviceId)
+        }}
+        onDismiss={linkOffers.dismiss}
+      />
       {audioStatus === 'held' && (
         <p
           className="truncate px-1.5 text-[10px] text-al-muted"
@@ -3069,6 +3100,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                     audio: linkState.audio,
                     audioError: linkState.audioError,
                     onAudioChange: (on) => void changeLink({ audio: on }),
+                    canReceive: linkCanReceive,
                   }
                 : undefined
             }
