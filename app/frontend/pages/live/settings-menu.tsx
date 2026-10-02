@@ -331,11 +331,7 @@ export default function SettingsMenu({
             >
               Colour scheme
             </p>
-            <SchemeSwitch
-              scheme={scheme}
-              onSchemeChange={onSchemeChange}
-              className="al-bar h-5 border-b border-al-border"
-            />
+            <SchemeSwitch scheme={scheme} onSchemeChange={onSchemeChange} className="al-bar" />
             <button
               type="button"
               onClick={() => run(onShortcuts)}

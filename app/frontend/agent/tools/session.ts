@@ -346,7 +346,8 @@ export const sessionTools: AgentTool[] = [
   {
     name: 'set_theme',
     title: 'Change the colour scheme',
-    description: 'Switches the colour scheme of the whole app: graphite (dark), paper (light) or water.',
+    description:
+      'Switches the colour scheme of the whole app: graphite (dark), paper (light), water (green), dusk (indigo), night (darkest), sand (warm), groovebox (grey), chalk (white) or mist (pale).',
     area: 'session',
     input: object(
       { theme: choice('The scheme.', SCHEMES.map((entry) => entry.scheme)) },

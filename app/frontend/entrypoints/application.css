@@ -31,7 +31,7 @@
 
 /*
   Colour and type come from the live-mix kit's grid themes. The shell carries
-  `data-lm-theme` (graphite, paper or water), which sets every `--lm-*` token,
+  `data-lm-theme` (graphite, paper, water or another scheme), which sets every `--lm-*` token,
   and the `al-*` names the shell's own chrome is written in read those tokens.
   Structure: swiss-grid (sg-*) on a 20px cell, one row of the kit's 40 × 20
   module. Hairlines instead of gaps, square controls, regular-weight type.
@@ -107,6 +107,36 @@
 .workstation-shell[data-lm-theme='water'] {
   --color-al-key-white: #c9d8d2;
   --color-al-key-black: #132420;
+}
+
+.workstation-shell[data-lm-theme='dusk'] {
+  --color-al-key-white: #d8d4e4;
+  --color-al-key-black: #191822;
+}
+
+.workstation-shell[data-lm-theme='night'] {
+  --color-al-key-white: #a89e90;
+  --color-al-key-black: #1c1917;
+}
+
+.workstation-shell[data-lm-theme='sand'] {
+  --color-al-key-white: #f7f2e8;
+  --color-al-key-black: #43342a;
+}
+
+.workstation-shell[data-lm-theme='groovebox'] {
+  --color-al-key-white: #f5f4f1;
+  --color-al-key-black: #262626;
+}
+
+.workstation-shell[data-lm-theme='chalk'] {
+  --color-al-key-white: #ffffff;
+  --color-al-key-black: #1c1c1c;
+}
+
+.workstation-shell[data-lm-theme='mist'] {
+  --color-al-key-white: #fbfcfd;
+  --color-al-key-black: #3a4552;
 }
 
 /* The workstation is dense at every width: one row of the module per cell,
@@ -1030,10 +1060,11 @@
     block-size: 100%;
   }
 
+  /* Solo is a bright gold in every theme, so its letter is dark in every theme. */
   .al-cell--solo,
   .al-cell--solo:hover:not(:disabled) {
     background: var(--lm-solo);
-    color: var(--lm-bg);
+    color: color-mix(in srgb, black 82%, var(--lm-solo));
   }
 
   /*
