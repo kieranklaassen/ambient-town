@@ -120,8 +120,9 @@ export class SampleLoader {
 
   /**
    * Has the sound ready before it is asked for. With `near` it is taken into
-   * the engine; with `idle` it is, while there is room for predictions, and
-   * otherwise only rendered and kept where the next load reads it back.
+   * the engine; with `idle` it is, while there is room for predictions or the
+   * piece uses it, and otherwise only rendered and kept where the next load
+   * reads it back.
    */
   preload(sampleId: number, url: string, urgency: Exclude<Urgency, 'now'> = 'near'): void {
     const engine = this.host.engine()
@@ -130,7 +131,7 @@ export class SampleLoader {
       return
     }
     if (this.failed.has(`${sampleId} ${url}`)) return
-    if (urgency === 'idle' && !this.loading.has(sampleId) && !this.hasRoom()) {
+    if (urgency === 'idle' && !this.loading.has(sampleId) && !this.hasRoom() && !this.host.inUse(sampleId)) {
       // No room to hold it: it is still rendered and kept, so a later load only has to read it.
       const job = this.plainJob(sampleId, url)
       if (job) void this.host.renders()?.keep(job, 'idle').catch(() => {})
@@ -346,7 +347,8 @@ export class SampleLoader {
     }
     if (this.host.engine() !== engine) return null
     const already = engine.sample(sampleId)
-    if (!already && !entry.asked && entry.urgency === 'idle' && !this.hasRoom()) {
+    // A sound the piece uses is taken in however full the predictions are: its strokes wait on nothing else.
+    if (!already && !entry.asked && entry.urgency === 'idle' && !this.hasRoom() && !this.host.inUse(sampleId)) {
       // Background work with no room left to hold it: its render is kept, and that is enough.
       entry.leftOut = true
       return null

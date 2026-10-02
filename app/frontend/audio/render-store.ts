@@ -182,6 +182,8 @@ export class IndexedDbRenderStore implements RenderStore {
   private readonly now: () => number
   private readonly known = new Map<string, RenderEntry>()
   private readonly used = new Set<string>()
+  /** The renders still going in, by key: until one has, it has no entry to write a look on. */
+  private readonly writing = new Map<string, Promise<void>>()
   private usesTimer: ReturnType<typeof setTimeout> | null = null
 
   private constructor(database: IDBDatabase, options: RenderStoreOptions) {
@@ -292,13 +294,22 @@ export class IndexedDbRenderStore implements RenderStore {
     }
     transaction.objectStore(ENTRIES).put(entry)
     transaction.objectStore(AUDIO).put({ sampleRate: audio.sampleRate, channels: [...audio.channels] }, full)
-    await finished(transaction)
-    for (const gone of evicted) this.known.delete(gone.key)
-    this.known.set(full, entry)
+    const writing = finished(transaction).then(() => {
+      for (const gone of evicted) this.known.delete(gone.key)
+      this.known.set(full, entry)
+    })
+    this.writing.set(full, writing)
+    try {
+      await writing
+    } finally {
+      if (this.writing.get(full) === writing) this.writing.delete(full)
+    }
   }
 
   async setLook(key: string, look: SoundLook): Promise<void> {
     const full = this.prefix + key
+    // Its audio may still be going in: whoever rendered it does not wait for that, and the look follows at once.
+    await this.writing.get(full)?.catch(() => {})
     const entry = this.known.get(full)
     if (!entry) return
     const next = { ...entry, look }
