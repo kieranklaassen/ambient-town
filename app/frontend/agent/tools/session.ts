@@ -508,7 +508,7 @@ export const sessionTools: AgentTool[] = [
     name: 'save_session',
     title: 'Save the session',
     description:
-      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, and the recipes of any made sounds it uses. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar, and Mod+S. Needs the Rails app and the person signed in.',
+      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds it uses and the audio of any recorded takes it uses, which is uploaded the first time. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar, and Mod+S. Needs the Rails app and the person signed in.',
     area: 'session',
     input: object({
       name: string('What to call it. Needed for a session that has never been saved, and with copy.', {
@@ -536,7 +536,7 @@ export const sessionTools: AgentTool[] = [
     name: 'open_session',
     title: 'Open a saved session',
     description:
-      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs the Rails app and the person signed in.',
+      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Takes it uses that this browser lacks are fetched and listed with the takes, perhaps under other sound ids than they were saved with. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs the Rails app and the person signed in.',
     area: 'session',
     input: object({ sessionId: integer('The saved session, as list_saved_sessions gives it.') }, ['sessionId']),
     consequential: true,

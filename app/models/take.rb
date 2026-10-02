@@ -1,0 +1,40 @@
+# The audio of a take recorded in the app, kept in the account so that a saved
+# session that uses it sounds the same in another browser. The browser names
+# it with a uid of its own making and keeps everything else about it (its
+# name, its length) with the session; the server keeps the file.
+class Take < ApplicationRecord
+  UID = /\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
+  AUDIO_CONTENT_TYPES = %w[ audio/wav audio/x-wav audio/wave audio/vnd.wave ].freeze
+  # 32-bit float, as it was recorded: a minute of stereo at 48 kHz is 23 MB.
+  MAX_FILE_SIZE = 96.megabytes
+  # How long an upload may wait for the save that names it.
+  UNCLAIMED_FOR = 1.hour
+
+  belongs_to :user
+  has_one_attached :audio
+
+  validates :uid, format: { with: UID, message: "is not a take's id" }, uniqueness: { scope: :user_id }
+  validate :audio_must_be_an_attached_wav
+
+  # Uploaded a while ago and named by none of the account's saved sessions: the
+  # session it was for was deleted, saved again without it, or never saved.
+  def self.unclaimed_by(user)
+    claimed = user.arrangements.pluck(:takes).flatten.filter_map { |take| take["uid"] if take.is_a?(Hash) }
+    where(user: user, created_at: ...UNCLAIMED_FOR.ago).where.not(uid: claimed)
+  end
+
+  def self.prune(user)
+    unclaimed_by(user).destroy_all
+  end
+
+  private
+    def audio_must_be_an_attached_wav
+      unless audio.attached?
+        errors.add(:audio, "must be attached")
+        return
+      end
+
+      errors.add(:audio, "must be a WAV file") unless AUDIO_CONTENT_TYPES.include?(audio.content_type)
+      errors.add(:audio, "must be smaller than #{MAX_FILE_SIZE / 1.megabyte}MB") if audio.byte_size > MAX_FILE_SIZE
+    end
+end

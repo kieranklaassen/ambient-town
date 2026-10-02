@@ -72,8 +72,11 @@ each layer lands, so it can be changed while recording.
 - `loop-recorder.ts`: follows the transport and hands over one layer per pass.
 - `takes.ts` and `take-store.ts`: a take's sample id (three billion and up), its
   `take:<n>` url, and its audio in IndexedDB (`ambient-live-takes`). Takes are
-  kept in this browser only. If the browser refuses the store, the Takes tab
-  says they last until the page closes.
+  kept in this browser. If the browser refuses the store, the Takes tab says
+  they last until the page closes. A take used by a session saved to the
+  account goes there with it: it gets a `uid`, its audio is uploaded on Save
+  and fetched on Open in a browser that lacks it, under an id free there
+  (`app/frontend/pages/live/saved-sessions.ts`, `app/models/take.rb`).
 
 `app/frontend/pages/live/`: `use-live-input.ts` (device, mode, latency),
 `use-live-recording.ts` (layers to strokes), `use-takes.ts` (the list),
