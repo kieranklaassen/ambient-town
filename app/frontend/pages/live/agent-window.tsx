@@ -48,6 +48,7 @@ const CALLER_LABELS: Record<ToolCaller, string | null> = {
   window: null,
   webmcp: 'WebMCP',
   script: 'script',
+  bridge: 'outside',
 }
 
 interface Place {
@@ -118,7 +119,8 @@ interface ToolRowProps {
 function ToolRow({ activity, model, flush }: ToolRowProps) {
   const [open, setOpen] = useState(false)
   const { outcome } = activity
-  const caller = CALLER_LABELS[activity.caller]
+  // An agent that came over the bridge and said who it is goes by its own name.
+  const caller = activity.agent ?? CALLER_LABELS[activity.caller]
   const summary = summarizeArguments(activity.arguments)
   const undo = model.undoFor(activity)
   return (

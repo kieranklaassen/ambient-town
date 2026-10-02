@@ -61,7 +61,7 @@ const AUTOMATION = list(
   { maxItems: 64 },
 )
 
-const STROKE_FIELDS = {
+export const STROKE_FIELDS = {
   startSec: number(`Where it starts on the timeline, 0 to ${LOOP_LENGTH_SEC} seconds.`, {
     minimum: 0,
     maximum: LOOP_LENGTH_SEC,
@@ -90,7 +90,7 @@ const STROKE_FIELDS = {
   automation: AUTOMATION,
 }
 
-type StrokeFields = Partial<{
+export type StrokeFields = Partial<{
   startSec: number
   durationSec: number
   row: number
@@ -133,7 +133,7 @@ export function describeStroke(stroke: SampleRegion) {
  * the depth of the field. A stroke in front, or any stroke on a flat field,
  * has no place to speak of.
  */
-function describeIn(host: AgentHost) {
+export function describeIn(host: AgentHost) {
   const depth = host.arrangement.snapshot.depth
   return (stroke: SampleRegion) => {
     const place = strokePlace(stroke, depth)
@@ -166,13 +166,13 @@ function checkedAutomation(points: [number, number][]): AutomationPoint[] {
   return points.map(([t, value]): AutomationPoint => [t, value])
 }
 
-function rowLimit(host: AgentHost, rows: number): number {
+export function rowLimit(host: AgentHost, rows: number): number {
   const fieldRows = host.state().fieldRows
   return fieldRows === null ? Infinity : Math.max(0, fieldRows - rows)
 }
 
 /** The first row where a stroke of this span overlaps nothing; the top when the field is full there. */
-function freeRow(strokes: readonly SampleRegion[], startSec: number, endSec: number, rows: number, limit: number): number {
+export function freeRow(strokes: readonly SampleRegion[], startSec: number, endSec: number, rows: number, limit: number): number {
   const busy = strokes.filter((stroke) => stroke.startSec < endSec && clipEndSec(stroke) > startSec)
   const last = Number.isFinite(limit) ? limit : 64
   for (let row = 0; row <= last; row += 1) {
@@ -182,7 +182,7 @@ function freeRow(strokes: readonly SampleRegion[], startSec: number, endSec: num
 }
 
 /** Applies what a call gave to a stroke, through the same limits the handles on the field keep. */
-function withFields(host: AgentHost, stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
+export function withFields(host: AgentHost, stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
   let next = stroke
   if (fields.durationSec !== undefined) {
     const durationSec = snap ? Math.max(SNAP_SEC, snapSec(fields.durationSec)) : fields.durationSec
@@ -226,7 +226,7 @@ function withFields(host: AgentHost, stroke: SampleRegion, fields: StrokeFields,
 }
 
 /** How long one pass of a sound is, decoding it when there is an engine to do it. */
-async function sourceDuration(host: AgentHost, sound: SoundEntry): Promise<number | undefined> {
+export async function sourceDuration(host: AgentHost, sound: SoundEntry): Promise<number | undefined> {
   const known = host.state().sampleInfo.get(sound.id)?.durationSec
   if (known !== undefined) return known
   if (host.engine()) {

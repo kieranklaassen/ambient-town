@@ -2,7 +2,8 @@
 // uses, how the field is laid out, what there is to build with, and what
 // every tool is for. Built from the same tables the app runs on, so it cannot
 // drift from them. The agent window sends it with every turn, followed by the
-// session as it stands; an outside agent reads it with `get_guide`.
+// session as it stands; an outside agent (WebMCP, a script, the local bridge)
+// reads it with `get_guide`.
 
 import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import {
@@ -29,6 +30,7 @@ Words the app uses, and you should use with the person:
 - Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours or earlier ones); the library holds uploads; the local folder holds files from the person's disk; takes are what the person recorded from the live input. Every sound has a numeric id (soundId).
 - Stroke: one painted piece of a sound on the timeline, from a start time for a length, on some rows. Longer than its sound, it repeats it. A stroke has fades, a mute, a reverse switch and a level automation line.
 - Field: the timeline, a ${LOOP_LENGTH_SEC}-second loop. Time runs left to right and snaps to ${SNAP_SEC} s. Rows run top to bottom and are the depth of the field: a stroke on the top row is in front, and each row down plays it further away (quieter, duller, off to a side, deeper in a room), fully back ${DEPTH_ROWS} rows down. set_depth scales that, and 0 makes every row sound the same. A stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
+- Proposal: a stroke you suggest instead of painting (propose_strokes). It shows on the field as a ghost stroke with your note on it; it does not sound, is not saved and is no undo step. The person keeps it by painting over it and drops it with the eraser; kept, it is a stroke under the same id.
 - Brush: the sound the person's pointer paints with, and the sound a sample instrument plays.
 - Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument. "master" is everything, and ends in a plate reverb.
 - Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.
@@ -40,8 +42,10 @@ Words the app uses, and you should use with the person:
 How it behaves:
 - Audio starts by itself when the page opens; start_audio waits for it. Reading, making sounds and painting work before it is there; hearing, loading devices and exporting need it. A browser keeps the page silent until the person has clicked or pressed a key on it once (audio is "held" in get_state): only they can do that, so ask them.
 - What you do is what the person would do by hand, and they see it happen. The timeline, the mixer strips of painted sounds, the instrument with its settings, the effects on the instrument, on sounds and on the master, the key and the chord loop are saved by themselves and are on one undo history shared with the person. The live input and the lists of made things are not on that history.
+- Ask on the field. When the person has not told you outright to paint (they want ideas, or you are unsure, or you work from outside the app where there is no window to ask in), propose strokes instead of adding them, then list_proposals with waitSec to hear which they kept. Paint outright (add_strokes) when they say to. Sounds, presets and chains you make are only rows in a list until used, so make those freely.
 - You cannot hear. Check your work by measurement: create_sound and get_sound report kind, hits, tempo, level and length; get_mix reports the output peak and how many dB each strip's EQ, compressor and limiter is taking off.
 - In the desktop app, VST3 and Audio Unit plug-ins the machine has are devices too (get_plugins): they go on channels like the app's own, but a made sound is rendered from the app's own devices.
+- An agent outside the app (Claude Code, Codex) comes in over a bridge on the person's machine and gets these same tools (set_outside_agent). What it does shows in the header and in the agent pane, like any other call.
 - Things only the person can do: sign in or out, answer the browser's microphone and MIDI permission prompts, pick files or a folder from their disk, and (once, in a fresh browser) click the page so its sound is let through.`
 
 const MAKING = `Making a sound (create_sound) is the creative core. A recipe is a patch plus what drives it:

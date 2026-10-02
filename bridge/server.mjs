@@ -1,0 +1,413 @@
+// The bridge: a small HTTP server on this machine that stands between an
+// outside agent (Claude Code, Codex) and the Ambient Live page. The agent
+// speaks MCP to /mcp and shows a token; the page keeps a stream open on
+// /page/events, says which tools it has, and is sent each call to run.
+//
+//   agent  --POST /mcp (MCP, bearer token)-->  bridge  --event: request-->  page
+//   agent  <-------------result--------------  bridge  <--POST /page/reply--  page
+//
+// The page needs no token: a browser says which site a request comes from, and
+// only the app's own addresses are let in. The desktop app starts one of these
+// itself; `npm run bridge` (cli.mjs) starts one for the app in a browser tab.
+
+import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { createServer } from 'node:http'
+import { fileURLToPath } from 'node:url'
+
+import { NOT_OPEN, createMcp, rpcError } from './mcp.mjs'
+import { ensureToken, readState, stateFileOf, writeState } from './state.mjs'
+
+export { agentCommands } from './commands.mjs'
+
+/** The stdio server an agent is given as a command. */
+const STDIO = fileURLToPath(new URL('./stdio.mjs', import.meta.url))
+/** The desktop app's page. */
+const APP_ORIGIN = 'app://ambient-live'
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+/** The largest JSON body read; a tool list or a rendered result is far below it. */
+const MAX_BODY = 8 * 1024 * 1024
+const CLOSED = 'Ambient Live was closed before it answered.'
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+const span = (ms) => (ms >= 120_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms / 1000} seconds`)
+
+/**
+ * Whether a page at `origin` may talk to the bridge: the desktop app, the app
+ * served on this machine (any port), or an address in `extra` (a hosted copy).
+ */
+export function originAllowed(origin, extra = []) {
+  if (typeof origin !== 'string') return false
+  if (origin === APP_ORIGIN || extra.includes(origin)) return true
+  let url
+  try {
+    url = new URL(origin)
+  } catch {
+    return false
+  }
+  // An origin is a scheme, a host and a port and nothing else, which keeps
+  // "http://localhost@elsewhere.example" and its kind out.
+  return (
+    (url.protocol === 'http:' || url.protocol === 'https:') &&
+    LOCAL_HOSTS.has(url.hostname) &&
+    url.origin === origin
+  )
+}
+
+/** The body as text, or null when it is larger than the bridge reads. */
+function readBody(request) {
+  return new Promise((resolve, reject) => {
+    let chunks = []
+    let size = 0
+    request.on('data', (chunk) => {
+      size += chunk.length
+      // What is too large is read to its end and dropped: a client still
+      // sending would not see an answer given before it is done.
+      if (size > MAX_BODY) chunks = []
+      else chunks.push(chunk)
+    })
+    request.on('end', () => resolve(size > MAX_BODY ? null : Buffer.concat(chunks).toString('utf8')))
+    request.on('error', reject)
+  })
+}
+
+function plain(response, status, message, headers = {}) {
+  response.writeHead(status, { ...headers, 'Content-Type': 'text/plain; charset=utf-8' })
+  response.end(`${message}\n`)
+}
+
+function json(response, status, value) {
+  response.writeHead(status, { 'Content-Type': 'application/json' })
+  response.end(JSON.stringify(value))
+}
+
+/**
+ * Starts the bridge. Resolves `{ url, mcpUrl, port, token, command, stateFile,
+ * close() }` once it listens; rejects with the listen error (`EADDRINUSE` when
+ * another bridge has the port).
+ *
+ *   port            47447, or AMBIENT_LIVE_BRIDGE_PORT; 0 takes a free one
+ *   stateDir        where bridge.json is kept (see state.mjs)
+ *   origins         addresses of the app besides this machine's and the desktop app's
+ *   log             given one short line per event; never a tool's arguments
+ *   callTimeoutMs   how long the page has to answer a call
+ *   pingMs          how often an open stream or a waiting answer is kept alive
+ *   version         reported to the agent and the page
+ */
+export function startBridge(options = {}) {
+  const {
+    port = Number(process.env.AMBIENT_LIVE_BRIDGE_PORT) || 47447,
+    stateDir,
+    origins = [],
+    log = () => {},
+    callTimeoutMs = 15 * 60_000,
+    pingMs = 15_000,
+    version = '1',
+  } = options
+
+  return new Promise((resolve, reject) => {
+    const token = ensureToken(stateDir)
+    const expected = Buffer.from(token)
+    const command = ['node', STDIO]
+    // Set once the port is known.
+    let url = ''
+    let mcpUrl = ''
+    let hosts = new Set()
+
+    /** Open page streams, oldest first: `{ id, response, tools, instructions }`, `tools` null until hello. */
+    const pages = []
+    let pageCount = 0
+    /** Calls the page has not answered: request id to `{ page, resolve, timer }`. */
+    const pending = new Map()
+    let requestCount = 0
+    /** MCP sessions: session id to `{ name, version }` of the agent. */
+    const sessions = new Map()
+    // What the last page said it has, for when none is open.
+    const stored = readState(stateDir)
+    let cache = {
+      tools: Array.isArray(stored?.tools) ? stored.tools : [],
+      instructions: typeof stored?.instructions === 'string' ? stored.instructions : undefined,
+    }
+
+    /** The page that is asked: the newest one that has said what it has. */
+    const currentPage = () => pages.findLast((page) => page.tools !== null)
+    const agents = () => [...sessions.values()]
+
+    function emit(page, event, data) {
+      page.response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    }
+
+    function tellAgents() {
+      for (const page of pages) emit(page, 'agents', { agents: agents() })
+    }
+
+    function settle(id, outcome) {
+      const entry = pending.get(id)
+      if (!entry) return
+      pending.delete(id)
+      clearTimeout(entry.timer)
+      entry.resolve(outcome)
+    }
+
+    const mcp = createMcp({
+      version,
+      backend: {
+        tools: () => currentPage()?.tools ?? cache.tools,
+        instructions: () => (currentPage() ?? cache).instructions,
+        onInitialize(clientInfo, context) {
+          // A client that starts over is one agent, not two.
+          if (context.sessionId) sessions.delete(context.sessionId)
+          const name = typeof clientInfo.name === 'string' ? clientInfo.name : (context.clientName ?? null)
+          const sessionId = randomUUID()
+          sessions.set(sessionId, {
+            name,
+            version: typeof clientInfo.version === 'string' ? clientInfo.version : null,
+          })
+          log(`agent connected: ${name ?? 'unnamed'}`)
+          tellAgents()
+          return sessionId
+        },
+        call(name, args, context) {
+          const agent = sessions.get(context.sessionId)?.name ?? context.clientName ?? null
+          log(`call ${name} from ${agent ?? 'an unnamed agent'}`)
+          const page = currentPage()
+          if (!page) return { ok: false, error: NOT_OPEN }
+          const id = `r${++requestCount}`
+          return new Promise((answered) => {
+            const timer = setTimeout(
+              () => settle(id, { ok: false, error: `Ambient Live did not answer within ${span(callTimeoutMs)}.` }),
+              callTimeoutMs,
+            )
+            timer.unref()
+            pending.set(id, { page, resolve: answered, timer })
+            emit(page, 'request', { id, method: 'call', params: { name, arguments: args, agent } })
+          })
+        },
+      },
+    })
+
+    function authorized(request) {
+      const given = Buffer.from(/^Bearer (.+)$/i.exec(request.headers.authorization ?? '')?.[1] ?? '')
+      return given.length === expected.length && timingSafeEqual(given, expected)
+    }
+
+    async function onMcp(request, response) {
+      // There is no stream from the bridge to the agent to open with a GET.
+      if (request.method !== 'POST' && request.method !== 'DELETE') {
+        return plain(response, 405, 'The bridge answers POST and DELETE here.', { Allow: 'POST, DELETE' })
+      }
+      if (!authorized(request)) {
+        return plain(response, 401, 'The bridge needs its token: Authorization: Bearer <token>.', {
+          'WWW-Authenticate': 'Bearer',
+        })
+      }
+      const given = request.headers['mcp-session-id']
+      if (request.method === 'DELETE') {
+        if (sessions.delete(given)) tellAgents()
+        response.writeHead(204)
+        return response.end()
+      }
+
+      const body = await readBody(request)
+      if (body === null) return plain(response, 413, 'The bridge reads at most 8 MB.')
+      let messages
+      try {
+        messages = JSON.parse(body)
+      } catch {
+        return json(response, 400, rpcError(null, -32700, 'Parse error'))
+      }
+      const batch = Array.isArray(messages)
+      if (batch && messages.length === 0) return json(response, 200, rpcError(null, -32600, 'Invalid Request'))
+
+      response.setHeader('Content-Type', 'application/json')
+      // A call can wait minutes for the page, and an HTTP client gives up on a
+      // server that stays silent that long (fetch in Node: five minutes without
+      // headers). So a slow answer begins with its status and then a space now
+      // and then; spaces in front of a JSON body are still JSON.
+      const keepAlive = setInterval(() => {
+        if (!response.headersSent) response.writeHead(200)
+        response.write(' ')
+      }, pingMs)
+      response.on('close', () => clearInterval(keepAlive))
+
+      const context = { sessionId: given, clientName: request.headers['x-ambient-live-agent'] }
+      const answers = []
+      try {
+        for (const message of batch ? messages : [messages]) {
+          const answer = await mcp.handle(message, context)
+          if (answer) answers.push(answer)
+          // `initialize` made a session; the agent is told which in a header.
+          if (context.sessionId !== given && !response.headersSent) {
+            response.setHeader('Mcp-Session-Id', context.sessionId)
+          }
+        }
+      } finally {
+        clearInterval(keepAlive)
+      }
+      // Notifications only: accepted, and nothing to say.
+      if (answers.length === 0) {
+        if (!response.headersSent) {
+          response.removeHeader('Content-Type')
+          response.writeHead(202)
+        }
+        return response.end()
+      }
+      if (!response.headersSent) response.writeHead(200)
+      response.end(JSON.stringify(batch ? answers : answers[0]))
+    }
+
+    function openStream(request, response) {
+      const page = { id: `p${++pageCount}`, response, tools: null, instructions: undefined }
+      response.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-store',
+        'X-Accel-Buffering': 'no',
+      })
+      response.flushHeaders()
+      request.socket.setNoDelay(true)
+      pages.push(page)
+      emit(page, 'hello', { page: page.id, version, mcpUrl, command, agents: agents() })
+      log(`page ${page.id} connected`)
+      response.on('close', () => {
+        pages.splice(pages.indexOf(page), 1)
+        for (const [id, entry] of [...pending]) {
+          if (entry.page === page) settle(id, { ok: false, error: CLOSED })
+        }
+        log(`page ${page.id} left`)
+      })
+    }
+
+    function onHello(page, body, response) {
+      if (!Array.isArray(body.tools)) return plain(response, 400, 'hello needs "tools", a list.')
+      page.tools = body.tools.filter((tool) => isObject(tool) && typeof tool.name === 'string')
+      page.instructions = typeof body.instructions === 'string' ? body.instructions : undefined
+      cache = { tools: page.tools, instructions: page.instructions }
+      try {
+        // Kept for the next time no page is open: an agent can still see what the app does.
+        writeState(stateDir, cache)
+      } catch (error) {
+        log(`the tool list was not saved: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      response.writeHead(204)
+      response.end()
+    }
+
+    function onReply(page, body, response) {
+      // Only the page that was asked answers; an id nobody waits for is let go.
+      if (pending.get(body.id)?.page === page) {
+        settle(
+          body.id,
+          body.ok === true
+            ? { ok: true, result: body.result }
+            : { ok: false, error: typeof body.error === 'string' ? body.error : 'Ambient Live refused without saying why.' },
+        )
+      }
+      response.writeHead(204)
+      response.end()
+    }
+
+    async function onPage(request, response, pathname) {
+      const { origin } = request.headers
+      if (origin) {
+        // The page is on another origin (and the desktop app's is cross-origin
+        // isolated), so every answer says it is meant for it.
+        response.setHeader('Access-Control-Allow-Origin', origin)
+        response.setHeader('Vary', 'Origin')
+        response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+      }
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, {
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'content-type',
+          'Access-Control-Max-Age': '600',
+          // Chrome asks before a public page reaches into this machine.
+          ...(request.headers['access-control-request-private-network']
+            ? { 'Access-Control-Allow-Private-Network': 'true' }
+            : {}),
+        })
+        return response.end()
+      }
+      if (pathname === '/page/events') {
+        if (request.method === 'GET') return openStream(request, response)
+        return plain(response, 405, 'The stream is opened with GET.', { Allow: 'GET, OPTIONS' })
+      }
+      const handler = { '/page/hello': onHello, '/page/reply': onReply }[pathname]
+      if (!handler) return plain(response, 404, 'Not found')
+      if (request.method !== 'POST') return plain(response, 405, 'This takes a POST.', { Allow: 'POST, OPTIONS' })
+      const text = await readBody(request)
+      if (text === null) return plain(response, 413, 'The bridge reads at most 8 MB.')
+      let body
+      try {
+        body = JSON.parse(text)
+      } catch {
+        body = null
+      }
+      if (!isObject(body)) return plain(response, 400, 'The body is a JSON object.')
+      const page = pages.find((open) => open.id === body.page)
+      if (!page) return plain(response, 404, 'No such page is connected.')
+      return handler(page, body, response)
+    }
+
+    async function onRequest(request, response) {
+      // A page elsewhere that points a name of its own at 127.0.0.1 still sends that name here.
+      if (!hosts.has((request.headers.host ?? '').toLowerCase())) {
+        return plain(response, 403, 'The bridge answers to 127.0.0.1 only.')
+      }
+      const { origin } = request.headers
+      if (origin !== undefined && !originAllowed(origin, origins)) {
+        return plain(response, 403, 'This page may not use the bridge. Start it with --origin and the address of the page.')
+      }
+      const pathname = (request.url ?? '').split('?')[0]
+      if (pathname === '/mcp') return onMcp(request, response)
+      if (pathname.startsWith('/page/')) return onPage(request, response, pathname)
+      return plain(response, 404, 'Not found')
+    }
+
+    const server = createServer((request, response) => {
+      onRequest(request, response).catch((error) => {
+        // A client that went away mid-request, mostly; there is nobody left to tell.
+        if (!response.headersSent) plain(response, 500, error instanceof Error ? error.message : String(error))
+        else response.end()
+      })
+    })
+
+    // Comment lines mean nothing to the page; they keep the stream from looking dead.
+    const pinger = setInterval(() => {
+      for (const page of pages) page.response.write(': ping\n\n')
+    }, pingMs)
+    pinger.unref()
+
+    let closing = null
+    function close() {
+      closing ??= new Promise((closed) => {
+        clearInterval(pinger)
+        for (const id of [...pending.keys()]) settle(id, { ok: false, error: CLOSED })
+        for (const page of [...pages]) page.response.end()
+        server.close(() => closed())
+        // The streams, and whatever an agent keeps open, would hold it up otherwise.
+        server.closeAllConnections()
+      })
+      return closing
+    }
+
+    server.once('error', (error) => {
+      clearInterval(pinger)
+      reject(error)
+    })
+    server.listen(port, '127.0.0.1', () => {
+      const listening = server.address().port
+      url = `http://127.0.0.1:${listening}`
+      mcpUrl = `${url}/mcp`
+      hosts = new Set([`127.0.0.1:${listening}`, `localhost:${listening}`, `[::1]:${listening}`])
+      try {
+        // Only now: a bridge that did not get the port must not point agents away from the one that has it.
+        writeState(stateDir, { port: listening, token })
+      } catch (error) {
+        void close()
+        reject(error)
+        return
+      }
+      log(`listening on ${url}`)
+      resolve({ url, mcpUrl, port: listening, token, command, stateFile: stateFileOf(stateDir), close })
+    })
+  })
+}

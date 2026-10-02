@@ -1,0 +1,197 @@
+// Proposals: strokes an agent suggests instead of painting. A proposal shows
+// on the field as a ghost stroke. It does not sound, is not saved and is no
+// undo step until the person answers it on the field: painting over it keeps
+// it, the eraser drops it. That is how an agent that comes from outside, with
+// no chat window to ask in, puts a question to the person.
+
+import { clipEndSec } from '@/pages/live/timeline-clips'
+import type { AnsweredProposal, Proposal } from '@/pages/live/proposals'
+import { MAX_WAITING } from '@/pages/live/proposals'
+import { SNAP_SEC, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+
+import type { AgentHost, SoundEntry } from '../host'
+import { agentName, boolean, choice, fail, integer, list, object, string, type AgentTool } from '../tool'
+import { SOUND_ID, findSound } from './shared'
+import {
+  STROKE_FIELDS,
+  describeIn,
+  freeRow,
+  rowLimit,
+  sourceDuration,
+  withFields,
+  type StrokeFields,
+} from './strokes'
+
+/** The longest list_proposals waits for the person, in seconds. */
+export const PROPOSAL_WAIT_MAX_SEC = 120
+
+const PROPOSAL_ID = string('A proposal id from propose_strokes or list_proposals.')
+
+const NOTE = string(
+  'One short line on why, in plain words: the person reads it on the ghost ("a swell into the second half").',
+  { maxLength: 140 },
+)
+
+const HOW_TO_ANSWER =
+  'Nothing sounds or is saved yet. The person keeps a ghost by painting over it (or Keep all) and drops it with the eraser (or Drop all). list_proposals with waitSec waits for their answer.'
+
+/** A proposal as the tools hand it over: the stroke it would be, under the id it would keep. */
+function describeProposal(host: AgentHost) {
+  const describe = describeIn(host)
+  return (proposal: Proposal) => {
+    const { strokeId, ...stroke } = describe(proposal.stroke)
+    return {
+      proposalId: strokeId,
+      ...stroke,
+      ...(proposal.note ? { note: proposal.note } : {}),
+      proposedBy: proposal.by,
+    }
+  }
+}
+
+function describeAnswer(answer: AnsweredProposal) {
+  return {
+    proposalId: answer.id,
+    soundId: answer.soundId,
+    name: answer.name,
+    answer: answer.answer,
+    answeredBy: answer.by,
+    // Kept, it is a stroke under the same id: update_strokes and the rest take it.
+    ...(answer.answer === 'kept' ? { strokeId: answer.id } : {}),
+  }
+}
+
+function waitingIds(host: AgentHost, ids: readonly string[] | undefined): string[] {
+  const waiting = host.proposals.snapshot.waiting
+  if (ids === undefined) return waiting.map((proposal) => proposal.id)
+  const known = new Set(waiting.map((proposal) => proposal.id))
+  for (const id of ids) {
+    if (!known.has(id)) fail(`No proposal "${id}" is waiting. Call list_proposals for the ones that are, and what became of the rest.`)
+  }
+  return [...ids]
+}
+
+export const proposalTools: AgentTool[] = [
+  {
+    name: 'propose_strokes',
+    title: 'Propose strokes',
+    description: `Suggests strokes without painting them: each shows on the field as a ghost stroke, in place and at size, with your note on it. Nothing sounds, is saved or is an undo step until the person answers on the field: painting over a ghost keeps it (it is then a stroke under the same id), the eraser drops it. Use this whenever the person has not told you outright to paint: when they ask for ideas, when you come from outside the app, when you are unsure. Strokes take the same fields as add_strokes; left without a row each takes the first free one. Up to ${MAX_WAITING} can wait at once.`,
+    area: 'strokes',
+    input: object(
+      {
+        strokes: list(
+          'The strokes to propose.',
+          object({ soundId: SOUND_ID, ...STROKE_FIELDS, note: NOTE }, ['soundId', 'startSec']),
+          { minItems: 1, maxItems: MAX_WAITING },
+        ),
+        note: { ...NOTE, description: `${NOTE.description} For every stroke of this call that has no note of its own.` },
+        snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
+      },
+      ['strokes'],
+    ),
+    run: async (
+      args: {
+        strokes: (StrokeFields & { soundId: number; startSec: number; note?: string })[]
+        note?: string
+        snap?: boolean
+      },
+      host,
+      context,
+    ) => {
+      if (args.strokes.length > host.proposals.room) {
+        fail(
+          `Only ${MAX_WAITING} proposals can wait at once and ${host.proposals.snapshot.waiting.length} do. Wait for the person's answer (list_proposals with waitSec) or take some back (resolve_proposals, drop).`,
+        )
+      }
+      const snap = args.snap !== false
+      const proposed: { stroke: SampleRegion; note: string | null }[] = []
+      for (const { note, ...fields } of args.strokes) {
+        const sound: SoundEntry = findSound(host, fields.soundId)
+        const base = createSampleRegion({
+          sampleId: sound.id,
+          name: sound.name,
+          url: sound.url,
+          startSec: fields.startSec,
+          sourceDurationSec: await sourceDuration(host, sound),
+          rows: fields.rows,
+        })
+        let stroke = withFields(host, base, { ...fields, row: undefined }, snap)
+        // Clear of what is painted and of what is already proposed, so ghosts do not pile up.
+        const taken = [
+          ...host.arrangement.strokes,
+          ...host.proposals.snapshot.waiting.map((proposal) => proposal.stroke),
+          ...proposed.map((entry) => entry.stroke),
+        ]
+        const row =
+          fields.row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(host, stroke.rows))
+        stroke = { ...stroke, row: Math.min(row, rowLimit(host, stroke.rows)) }
+        proposed.push({ stroke, note: (note ?? args.note)?.trim() || null })
+      }
+      const added = host.proposals.propose(proposed, agentName(context))
+      await host.settle()
+      return {
+        proposed: added.map(describeProposal(host)),
+        waiting: host.proposals.snapshot.waiting.length,
+        note: HOW_TO_ANSWER,
+      }
+    },
+  },
+  {
+    name: 'list_proposals',
+    title: 'Read the proposals',
+    description: `The proposals waiting on the field as ghost strokes, and what became of the latest ones that were answered: kept (now a stroke under the same id) or dropped, and whether the person did it on the field or an agent did on their word. With waitSec it first waits, up to ${PROPOSAL_WAIT_MAX_SEC} seconds, until every proposal waiting now has an answer: call it after propose_strokes to hear what the person made of them, and again if it comes back with some still waiting.`,
+    area: 'strokes',
+    input: object({
+      waitSec: integer('Wait up to this many seconds for the person to answer what is waiting now.', {
+        minimum: 0,
+        maximum: PROPOSAL_WAIT_MAX_SEC,
+      }),
+    }),
+    readOnly: true,
+    run: async (args: { waitSec?: number }, host) => {
+      const before = host.proposals.snapshot.waiting.map((proposal) => proposal.id)
+      const waited = args.waitSec !== undefined && args.waitSec > 0 && before.length > 0
+      const allAnswered = waited ? await host.proposals.answered(before, args.waitSec! * 1000) : before.length === 0
+      const { waiting, answered } = host.proposals.snapshot
+      return {
+        waiting: waiting.map(describeProposal(host)),
+        answered: answered.map(describeAnswer),
+        ...(waited ? { waited: allAnswered ? 'every proposal was answered' : 'the wait ran out with proposals still waiting' } : {}),
+      }
+    },
+  },
+  {
+    name: 'resolve_proposals',
+    title: 'Keep or drop proposals',
+    description:
+      'Answers proposals for the person: "keep" makes them strokes, in one undo step, as painting over the ghosts or Keep all does; "drop" takes the ghosts away, as the eraser or Drop all does. Name the proposals, or leave proposalIds out for every one that waits. The answer is the person\'s to give: keep only when they have said so in words, and never your own proposals unasked (paint with add_strokes when no answer is needed). Dropping your own is always fine: do it when a proposal is out of date.',
+    area: 'strokes',
+    input: object(
+      {
+        answer: choice('What becomes of them.', ['keep', 'drop']),
+        proposalIds: list('Only these proposals; left out, every one that waits.', PROPOSAL_ID, { minItems: 1, maxItems: MAX_WAITING }),
+      },
+      ['answer'],
+    ),
+    run: async (args: { answer: 'keep' | 'drop'; proposalIds?: string[] }, host) => {
+      const ids = waitingIds(host, args.proposalIds)
+      if (ids.length === 0) fail('No proposals are waiting.')
+      if (args.answer === 'keep') host.keepProposals(ids, 'agent')
+      else host.dropProposals(ids, 'agent')
+      await host.settle()
+      const waiting = host.proposals.snapshot.waiting.length
+      if (args.answer === 'drop') return { dropped: ids.length, waiting }
+      const held = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      const describe = describeIn(host)
+      return {
+        kept: ids.flatMap((id) => {
+          const stroke = held.get(id)
+          return stroke ? [describe(stroke)] : []
+        }),
+        waiting,
+        total: host.arrangement.strokes.length,
+        ...(host.engine() ? {} : { note: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+      }
+    },
+  },
+]

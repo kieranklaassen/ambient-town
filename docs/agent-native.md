@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-94 things a person can do: 89 an agent can do too, through 81 tools, and 5 only a person can.
+100 things a person can do: 95 an agent can do too, through 85 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -146,6 +146,7 @@ A new control needs its tool and its row:
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
 | Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Save now | Mod+S (it also saves by itself) | `save_now` |  |
+| Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu | Header, Agent; header, gear; Mod+, opens the settings | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
@@ -206,6 +207,11 @@ A new control needs its tool and its row:
 | Delete | Toolbar; Delete | `remove_strokes` |  |
 | Erase part of a stroke | Erase tool | `erase_span` |  |
 | Clear the field | Settings menu, Clear | `clear_strokes` |  |
+| Suggest strokes without painting them | An agent's proposal (shows on the field as ghost strokes) | `propose_strokes` | New with the agent: a ghost does not sound, is not saved and is no undo step until it is kept. |
+| See what is proposed, who proposed it and why | Ghost strokes on the field; paint toolbar, the count and the hint line | `list_proposals` | With waitSec the agent waits for the person's answer, and reads which were kept and which dropped. |
+| Hear a proposed stroke's sound | Click a ghost with the select tool | `audition_sound` | The agent cannot hear; get_sound with analyze measures instead. |
+| Keep a proposed stroke, or all of them | Paint over the ghost, or drag the brush across several; paint toolbar, Keep all | `resolve_proposals` | The answer is the person's: the agent keeps only on their word. |
+| Drop a proposed stroke, or all of them | Erase the ghost; paint toolbar, Drop all | `resolve_proposals` |  |
 
 ### Mixing
 
@@ -290,6 +296,7 @@ A new control needs its tool and its row:
 | `start_audio` | Wait for audio |  |
 | `set_theme` | Change the colour scheme |  |
 | `set_layout` | Arrange the panes |  |
+| `set_outside_agent` | Let an outside agent in |  |
 | `save_now` | Save now |  |
 
 ### Transport and history
@@ -353,6 +360,9 @@ A new control needs its tool and its row:
 | `select_stroke` | Select a stroke |  |
 | `set_paint_tool` | Pick the paint tool |  |
 | `set_brush` | Pick the brush |  |
+| `propose_strokes` | Propose strokes |  |
+| `list_proposals` | Read the proposals | reads only |
+| `resolve_proposals` | Keep or drop proposals |  |
 
 ### Mixing
 

@@ -26,6 +26,8 @@ import {
   type PaintTool,
   type StrokeHover,
 } from './paint-tools'
+import ProposedStroke from './proposed-stroke'
+import { proposalAt, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type SampleDragPayload } from './sample-drag'
 import StrokeHandles, { AutomationGuide } from './stroke-handles'
 import TimelineClip from './timeline-clip'
@@ -89,7 +91,18 @@ export interface Brush {
 
 type Gesture =
   | { kind: 'paint'; pointerId: number; id: string; anchorSec: number; originX: number; moved: boolean }
-  | { kind: 'erase'; pointerId: number; fromSec: number; row: number; pressedId: string | null; originX: number }
+  /** The brush over a proposed stroke: every ghost the pointer passes is kept. */
+  | { kind: 'keep'; pointerId: number }
+  | {
+      kind: 'erase'
+      pointerId: number
+      fromSec: number
+      row: number
+      pressedId: string | null
+      /** The ghost the press landed on, which lies over any stroke there. */
+      proposalId: string | null
+      originX: number
+    }
   | {
       kind: 'automate'
       pointerId: number
@@ -174,6 +187,16 @@ interface TimelineProps {
   onPaintEnd: () => void
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
+  /** Strokes an agent has proposed: drawn as ghosts, silent until one is kept. */
+  proposals?: readonly Proposal[]
+  /** The brush went over a ghost: it becomes a stroke. Called inside a gesture, so one drag is one edit. */
+  onProposalKeep?: (proposalId: string) => void
+  /** The eraser went over a ghost: it goes. */
+  onProposalDrop?: (proposalId: string) => void
+  /** A ghost was clicked with the select tool: its sound is heard. */
+  onProposalPress?: (proposal: Proposal) => void
+  /** The ghost under the pointer changed; null when it is over none. */
+  onProposalHover?: (proposal: Proposal | null) => void
   /** The tool row above the ruler. */
   toolbar?: ReactNode
   /** Told how many rows the field shows once it is laid out, and when that changes. */
@@ -183,6 +206,7 @@ interface TimelineProps {
 }
 
 const NO_RECORDING: readonly RecordingStroke[] = []
+const NO_PROPOSALS: readonly Proposal[] = []
 
 export default function Timeline({
   regions,
@@ -213,6 +237,11 @@ export default function Timeline({
   onPaintStart,
   onPaintEnd,
   recording = NO_RECORDING,
+  proposals = NO_PROPOSALS,
+  onProposalKeep,
+  onProposalDrop,
+  onProposalPress,
+  onProposalHover,
   toolbar,
   onFieldRows,
   className = '',
@@ -243,6 +272,29 @@ export default function Timeline({
   const gestureRef = useRef<Gesture | null>(null)
   const regionsRef = useRef(regions)
   regionsRef.current = regions
+  const proposalsRef = useRef(proposals)
+  proposalsRef.current = proposals
+  // The ghost under the pointer, by id: the toolbar's hint line is about it.
+  const [hotProposal, setHotProposal] = useState<string | null>(null)
+  const hotProposalRef = useRef<string | null>(null)
+
+  function showProposal(next: Proposal | null) {
+    const id = next?.id ?? null
+    if (hotProposalRef.current === id) return
+    hotProposalRef.current = id
+    setHotProposal(id)
+    onProposalHover?.(next)
+  }
+
+  // A ghost answered under a still pointer takes its hint with it.
+  useEffect(() => {
+    const hot = hotProposalRef.current
+    if (hot === null || proposals.some((proposal) => proposal.id === hot)) return
+    hotProposalRef.current = null
+    setHotProposal(null)
+    onProposalHover?.(null)
+    // Only the proposals changing can orphan it.
+  }, [proposals])
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [eraseSpan, setEraseSpan] = useState<{ fromSec: number; toSec: number; row: number } | null>(
     null,
@@ -467,6 +519,8 @@ export default function Timeline({
     const at = locate(event)
     if (!at) return
     const pressed = strokeUnder(event.target)
+    // A ghost takes no pointer of its own: what a press on one means is the tool's.
+    const proposed = proposalAt(proposalsRef.current, at.sec, at.row)
 
     if (tool === 'erase') {
       onFollowHold('edit')
@@ -478,9 +532,22 @@ export default function Timeline({
         fromSec: at.sec,
         row: at.row,
         pressedId: pressed?.id ?? null,
+        proposalId: proposed?.id ?? null,
         originX: event.clientX,
       }
       setEraseSpan({ fromSec: at.sec, toSec: at.sec, row: at.row })
+      return
+    }
+
+    // The brush on a ghost keeps it, and every other ghost the drag passes
+    // over; it lays down no paint of its own, and needs no sound picked.
+    if (tool === 'paint' && proposed) {
+      onFollowHold('edit')
+      capture(event)
+      event.preventDefault()
+      gestureRef.current = { kind: 'keep', pointerId: event.pointerId }
+      onGestureStart()
+      onProposalKeep?.(proposed.id)
       return
     }
 
@@ -564,6 +631,12 @@ export default function Timeline({
       return
     }
 
+    // A ghost under the select tool is listened to, not edited: there is nothing of it to move yet.
+    if (tool === 'select' && proposed) {
+      onProposalPress?.(proposed)
+      return
+    }
+
     // Open field with the select tool: let go of the selection and move the playhead.
     onSelect(null)
     onSeek(at.sec)
@@ -573,9 +646,19 @@ export default function Timeline({
     const gesture = gestureRef.current
     // Off every stroke with nothing held: there is no part of one to point at.
     if (!gesture && !clipDrag.isDragging() && !strokeUnder(event.target)) showHover(null)
+    if (!gesture && !clipDrag.isDragging() && proposalsRef.current.length > 0) {
+      const over = locate(event)
+      showProposal(over ? proposalAt(proposalsRef.current, over.sec, over.row) : null)
+    }
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const at = locate(event)
     if (!at) return
+
+    if (gesture.kind === 'keep') {
+      const proposed = proposalAt(proposalsRef.current, at.sec, at.row)
+      if (proposed) onProposalKeep?.(proposed.id)
+      return
+    }
 
     if (gesture.kind === 'paint') {
       if (Math.abs(event.clientX - gesture.originX) > CLICK_SLOP_PX) gesture.moved = true
@@ -637,7 +720,7 @@ export default function Timeline({
       return
     }
 
-    if (gesture.kind === 'automate') {
+    if (gesture.kind === 'automate' || gesture.kind === 'keep') {
       onGestureEnd()
       return
     }
@@ -647,13 +730,18 @@ export default function Timeline({
       const at = locate(event)
       const dragged = Math.abs(event.clientX - gesture.originX) > CLICK_SLOP_PX
       if (!dragged || !at) {
-        // A click takes the whole stroke away.
-        if (gesture.pressedId) onClipRemove(gesture.pressedId)
+        // A click takes the whole stroke away: the ghost first, when one lies over it.
+        if (gesture.proposalId) onProposalDrop?.(gesture.proposalId)
+        else if (gesture.pressedId) onClipRemove(gesture.pressedId)
         return
       }
       const step = dragSnapSec(event)
       const from = snapSec(Math.min(gesture.fromSec, at.sec), step)
       const to = snapSec(Math.max(gesture.fromSec, at.sec), step)
+      // A ghost has no paint to cut a gap in: the eraser across it drops it whole.
+      for (const proposal of proposalsUnderErase(proposalsRef.current, gesture.row, from, to)) {
+        onProposalDrop?.(proposal.id)
+      }
       // One drag of the eraser is one edit, however many strokes it crosses.
       onGestureStart()
       for (const region of strokesUnderErase(regionsRef.current, gesture.row, from, to)) {
@@ -720,7 +808,16 @@ export default function Timeline({
   }
 
   const hoverPart = (clipId: string) => (hover?.clipId === clipId ? hover.part : null)
-  const fieldCursor = tool === 'paint' && brush ? 'crosshair' : tool === 'erase' ? 'cell' : 'default'
+  const fieldCursor =
+    tool === 'paint' && hotProposal !== null
+      ? 'copy'
+      : tool === 'paint' && brush
+        ? 'crosshair'
+        : tool === 'erase'
+          ? 'cell'
+          : tool === 'select' && hotProposal !== null
+            ? 'pointer'
+            : 'default'
 
   return (
     <section
@@ -796,11 +893,13 @@ export default function Timeline({
                 onPointerUp={handleFieldPointerUp}
                 onPointerCancel={handleFieldPointerUp}
                 onPointerLeave={() => {
-                  if (!gestureRef.current && !clipDrag.isDragging()) showHover(null)
+                  if (gestureRef.current || clipDrag.isDragging()) return
+                  showHover(null)
+                  showProposal(null)
                 }}
                 data-testid="timeline-surface"
               >
-                {regions.length === 0 && recording.length === 0 && (
+                {regions.length === 0 && recording.length === 0 && proposals.length === 0 && (
                   <p
                     // Over the part of the loop that is in the pane, however far in it is zoomed.
                     className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
@@ -885,6 +984,18 @@ export default function Timeline({
                       data-testid="recording-stroke"
                       data-landing={take.landing}
                       data-pass={take.pass}
+                    />
+                  ))}
+                {pxPerSec > 0 &&
+                  proposals.map((proposal) => (
+                    <ProposedStroke
+                      key={proposal.id}
+                      proposal={proposal}
+                      peaks={sampleInfo.get(proposal.stroke.sampleId)?.peaks ?? null}
+                      analysis={sampleInfo.get(proposal.stroke.sampleId)?.analysis ?? null}
+                      brush={brushColours.get(proposal.stroke.sampleId) ?? 1}
+                      pxPerSec={pxPerSec}
+                      hot={proposal.id === hotProposal}
                     />
                   ))}
                 {eraseSpan && (
