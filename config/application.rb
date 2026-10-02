@@ -28,5 +28,9 @@ module AmbientLive
     # saved sessions, the uploaded library and the agent. Set AMBIENT_OWNER_ONLY=true
     # to put the login page in front of all of it instead.
     config.x.owner_only = ENV["AMBIENT_OWNER_ONLY"] == "true"
+
+    # While the site is in early access, EARLY_ACCESS_PASSWORD is one password in
+    # front of all of it, the login page included. Left unset, nothing is asked.
+    config.x.early_access_password = ENV["EARLY_ACCESS_PASSWORD"].presence
   end
 end
