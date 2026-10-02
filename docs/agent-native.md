@@ -312,7 +312,7 @@ A new control needs its tool and its row:
 | `set_layout` | Arrange the panes |  |
 | `set_outside_agent` | Let an outside agent in |  |
 | `save_now` | Save now |  |
-| `get_performance` | Processor and memory |  |
+| `get_performance` | Processor and memory | reads only |
 | `new_session` | Start a new session | cannot be undone |
 | `list_saved_sessions` | List saved sessions | reads only |
 | `save_session` | Save the session |  |

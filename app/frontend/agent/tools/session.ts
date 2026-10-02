@@ -397,6 +397,7 @@ export const sessionTools: AgentTool[] = [
       'What the header\'s CPU and RAM cell and its panel show: the share of real time the audio engine takes, in total and by kind of device; whether the output has dropped out; what the app holds in memory. A figure the page cannot measure is null and `notes` says why: the engine\'s load is measured in the desktop app and the signed-in app, while the static build can only say how busy the whole computer is, in four steps. Load near 100 % means dropouts; removing or bypassing the costliest devices is what brings it down.',
     area: 'session',
     input: NO_ARGUMENTS,
+    readOnly: true,
     run: (_args, host) => describePerformance(host.performance()),
   },
   {
