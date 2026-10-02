@@ -238,6 +238,8 @@ interface Pinch {
   begun: boolean
   /** They have moved the view along, so following waits. */
   held: boolean
+  /** The view went with the playhead when they landed: a wait they bring on is theirs to give back. */
+  following: boolean
 }
 
 /** What the pointer is over: a stroke and the part of it a press would take hold of. */
@@ -432,6 +434,8 @@ interface TimelineProps {
   playing: boolean
   /** The view was scrolled by hand, or a stroke was taken hold of: following waits. */
   onFollowHold: (reason: 'scroll' | 'edit') => void
+  /** The hand's view change was given back, so following need wait on it no longer. */
+  onFollowResume?: () => void
   onDropSample: (sample: SampleDragPayload, startSec: number, row: number) => void
   /** A sample on its way here from the browser: it is drawn as the stroke it will be, where it would land. */
   dragged?: DraggedSample | null
@@ -507,6 +511,7 @@ export default function Timeline({
   follow,
   playing,
   onFollowHold,
+  onFollowResume,
   onDropSample,
   dragged = null,
   onClipAdd,
@@ -752,6 +757,7 @@ export default function Timeline({
       startScroll: view.scrollLeft,
       begun: false,
       held: false,
+      following: follow,
     }
   }
 
@@ -805,12 +811,15 @@ export default function Timeline({
     if (!pinch?.begun) return
     if (zoomRef.current === pinch.startZoom) {
       scrollViewTo(pinch.startScroll)
-      return
+    } else {
+      anchorRef.current = { sec: pinch.anchorSec, viewPx: pinch.startMidPx }
+      zoomRef.current = pinch.startZoom
+      // Laid out before the pen is asked where it is: its stroke begins on the loop as it will be drawn.
+      flushSync(() => onZoomChange(pinch.startZoom))
     }
-    anchorRef.current = { sec: pinch.anchorSec, viewPx: pinch.startMidPx }
-    zoomRef.current = pinch.startZoom
-    // Laid out before the pen is asked where it is: its stroke begins on the loop as it will be drawn.
-    flushSync(() => onZoomChange(pinch.startZoom))
+    // The view followed the playhead before the hand took it: it follows again
+    // from here, rather than waiting on a view change that has been given back.
+    if (pinch.following) onFollowResume?.()
   }
 
   // The room hears every finger before the field and its strokes do: a second
@@ -1363,6 +1372,9 @@ export default function Timeline({
     // may be the first of two that pinch, or about to drag the loop along, and
     // with the pencil on a hand rests here as often as it means something.
     if (kind === 'touch') {
+      // Held here, so the lift is heard where the finger leaves the field, or
+      // where what it came down on has gone by then.
+      capture(event)
       gestureRef.current = {
         kind: 'tap',
         pointerId: event.pointerId,

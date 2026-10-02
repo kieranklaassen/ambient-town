@@ -965,6 +965,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     [transportRef],
   )
+
+  /** The view change following was waiting on was given back: it follows from here. */
+  const resumeFollow = useCallback(() => setFollowHeld(false), [])
   const followState: FollowState = !follow ? 'off' : followHeld ? 'held' : 'on'
   const rendered = useRenderCount(started ? engineRef.current : null)
 
@@ -3119,6 +3122,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           follow={followState === 'on'}
           playing={transport === 'playing'}
           onFollowHold={holdFollow}
+          onFollowResume={resumeFollow}
           onDropSample={handleDropSample}
           dragged={sampleDrag}
           onClipAdd={addClip}
