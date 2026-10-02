@@ -120,6 +120,9 @@ async function launch(home, env = {}) {
     AMBIENT_LIVE_PLUGIN_FOLDERS: pluginFolder(home),
     // Any free port: a bridge already running on this machine is left alone.
     AMBIENT_LIVE_BRIDGE_PORT: '0',
+    // The plain piece every time: a start drawn for it would put other
+    // effects on the master, and a different one on each launch.
+    AMBIENT_LIVE_START: 'plain',
     ...env,
   }
   if (packaged) {

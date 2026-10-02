@@ -107,6 +107,17 @@ import {
   type LiveControlValues,
 } from '@/audio/live-controls'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
+import {
+  START_META,
+  clampSize,
+  drawStart,
+  plainOps,
+  readStart,
+  startOps,
+  type DrawOptions,
+  type PieceStart,
+  type StartOpsOptions,
+} from '@/audio/piece-start'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan } from '@/audio/realign'
 import { isTakeSampleId } from '@/audio/takes'
@@ -727,6 +738,8 @@ export interface ArrangementSnapshot {
   bpm: number
   /** The vibe of the piece: which one, and how much of it. */
   vibe: VibeSetting
+  /** What the piece started on (its space, key and seed as they were drawn), or null for a plain start. */
+  start: PieceStart | null
   /** Where the workstation's own knobs and faders stand: the master reverb, the Master, the keys, all painted sound, the live input. */
   controls: LiveControlValues
   canUndo: boolean
@@ -880,6 +893,7 @@ export class Arrangement {
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
   private readonly vibeEntry = new MetaEntry(VIBE_META, readVibe)
+  private readonly startEntry = new MetaEntry(START_META, readStart)
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
 
@@ -936,6 +950,7 @@ export class Arrangement {
       markers: this.markersEntry.of(score),
       bpm: tempoOf(score),
       vibe: this.vibeEntry.of(score),
+      start: this.startEntry.of(score),
       bars: barsOf(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
@@ -957,6 +972,7 @@ export class Arrangement {
       previous.markers === next.markers &&
       previous.bpm === next.bpm &&
       previous.vibe === next.vibe &&
+      previous.start === next.start &&
       previous.bars === next.bars &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&
@@ -1327,6 +1343,55 @@ export class Arrangement {
     const label = 'Change vibe amount'
     const op: Operation = { type: 'score.setMeta', patch: { [VIBE_META]: { ...next } } }
     this.document.apply(op, { gesture: this.gesture ?? VIBE_AMOUNT_GESTURE, label })
+  }
+
+  /**
+   * Puts the piece on a start (`audio/piece-start.ts`): its space in place of
+   * the one the last start gave it, the Master's EQ and compressor where it
+   * has none, and, unless only the space is asked for, its key and seed. One
+   * undo step for all of it, so the start before is one undo away.
+   */
+  setStart(start: PieceStart, options: StartOpsOptions = {}): void {
+    const ops = startOps(this.document.score, start, options)
+    const label = options.spaceOnly ? 'Another space' : 'Another start'
+    this.step({ type: 'batch', ops, label }, label)
+  }
+
+  /**
+   * Moves a piece nobody has touched yet onto another start, as if it had
+   * been drawn that way: no undo step, because there is nothing of anyone's
+   * to go back to.
+   */
+  redrawStart(start: PieceStart): void {
+    this.amend(startOps(this.document.score, start), 'Start')
+  }
+
+  /**
+   * Draws another start and puts the piece on it: never the space it has. An
+   * empty piece gets all of it, key and seed too. Once there are strokes on
+   * the field the key and the seed are the piece's, and only the space
+   * changes, unless `all` asks for the lot. Returns the start the piece is on.
+   */
+  anotherStart(
+    options: Omit<DrawOptions, 'after'> & { size?: number; all?: boolean; random?: () => number } = {},
+  ): PieceStart {
+    const { size, all = false, random = Math.random, ...draw } = options
+    const drawn = drawStart(random, { ...draw, after: this.snapshot.start })
+    const start = size === undefined ? drawn : { ...drawn, size: clampSize(size) }
+    this.setStart(start, { spaceOnly: !all && this.strokes.length > 0 })
+    return this.snapshot.start ?? start
+  }
+
+  /**
+   * Puts the piece back on a plain start: the plate as it always was, the
+   * Master's EQ and compressor off. One undo step; nothing when it is there
+   * already.
+   */
+  plainStart(): void {
+    const ops = plainOps(this.document.score)
+    if (ops.length === 0) return
+    const label = 'Plain start'
+    this.step(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, label)
   }
 
   /**

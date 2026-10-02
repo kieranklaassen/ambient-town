@@ -28,6 +28,8 @@ if (desktop) {
     pluginHostError: desktop.pluginHostError,
     // The only folders a scan looks in, when the shell was given some.
     pluginFolders: desktop.pluginFolders ?? null,
+    // "plain" when a new piece is to be the plain one and not drawn a start.
+    start: desktop.start ?? null,
     // What the app's processes, the plug-in host and the computer take of the
     // processor and of memory, as the system counts them; a page cannot see
     // that. Shares of the processor are since the last call.

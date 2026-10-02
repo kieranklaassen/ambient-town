@@ -5,6 +5,7 @@ import { chordNames } from '@/audio/chords'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
+import { PLUGIN_SPACE, START_SPACES, keyName } from '@/audio/piece-start'
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
@@ -21,6 +22,7 @@ import {
   choice,
   fail,
   integer,
+  number,
   object,
   round,
   string,
@@ -30,6 +32,7 @@ import {
   AUDIO_HELD,
   AUDIO_OFF,
   describeDevice,
+  describePieceStart,
   describeVibe,
   findDeviceDescriptor,
   findPatch,
@@ -190,7 +193,7 @@ function describeSaved(saved: SavedSummary) {
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
-  const { strokes, sounds, loopEnabled, depth, seed, age, vibe, canUndo, canRedo } = host.arrangement.snapshot
+  const { strokes, sounds, loopEnabled, depth, seed, age, vibe, start, canUndo, canRedo } = host.arrangement.snapshot
   const instrument = describeDevice(host)(state.instrumentId)
   const made = host.made.snapshot
   const hints: string[] = []
@@ -241,6 +244,8 @@ export function describeState(host: AgentHost) {
       depth,
       ageRows: age,
       vibe: describeVibe(vibe),
+      // What the piece started on: its space, key and seed as they were drawn (set_start). Null on a plain start.
+      start: describePieceStart(start),
       sounds: sounds.map((sound) => ({ soundId: sound.sampleId, name: sound.name, strokes: sound.strokes })),
       canUndo,
       canRedo,
@@ -627,7 +632,7 @@ export const sessionTools: AgentTool[] = [
     name: 'new_session',
     title: 'Start a new session',
     description:
-      'Clears the session and starts an empty one: every stroke and sound comes off the field, the instrument goes back to the built-in one, the effects, the key and the chords to how a session starts. The New cell in the top bar, which asks the person first; so ask them before calling this. It cannot be undone, and undo does not reach back past it. A session saved to the account stays there as it was last saved; changes since are lost (get_state says whether there are any, as session.unsavedChanges). The sounds in the browser, made sounds and takes are all kept.',
+      'Clears the session and starts an empty one: every stroke and sound comes off the field, the instrument goes back to the built-in one and the chords to how a session starts. The new session is on a start of its own, another reverb, key and seed than the last (set_start; get_state().timeline.start says which). The New cell in the top bar, which asks the person first; so ask them before calling this. It cannot be undone, and undo does not reach back past it. A session saved to the account stays there as it was last saved; changes since are lost (get_state says whether there are any, as session.unsavedChanges). The sounds in the browser, made sounds and takes are all kept.',
     area: 'session',
     input: NO_ARGUMENTS,
     consequential: true,
@@ -635,6 +640,49 @@ export const sessionTools: AgentTool[] = [
       await asked(() => host.newSession())
       await host.settle()
       return describeState(host).session
+    },
+  },
+  {
+    name: 'set_start',
+    title: 'Draw another start',
+    description: `A new piece does not start the same every time. It is given a space (a reverb on the master, from a small one to a large one: ${START_SPACES.map((space) => `"${space.id}"`).join(', ')}, and in the desktop app sometimes a hosted reverb, "${PLUGIN_SPACE}"), the Master's EQ and compressor on at gentle settings in front of the limiter, a key and a seed; the empty field says which. another: true draws again, as Another on the empty field does, and always lands on another space than the piece has; space names the one to land on, size how large it is (0 smallest, 1 largest). With strokes on the field only the space changes and the key and the seed stay, unless all is true. plain: true goes back to a plain start: the plate reverb as it always was and the Master's EQ and compressor off; key and seed stay. One undo step either way. Afterwards every part is an ordinary setting: the plate's knobs (set_control), the master's effects, the key (set_play_tools), the seed (set_seed). With no argument it reads what the piece started on; null is a plain start.`,
+    area: 'session',
+    input: object({
+      another: boolean('Draw another start.'),
+      space: choice('The space to land on.', [...START_SPACES.map((space) => space.id), PLUGIN_SPACE]),
+      size: number('How large the space is: 0 its smallest, 1 its largest.', { minimum: 0, maximum: 1 }),
+      all: boolean('With strokes on the field, draw another key and seed too.'),
+      plain: boolean('Go back to a plain start.'),
+    }),
+    run: async (
+      args: { another?: boolean; space?: string; size?: number; all?: boolean; plain?: boolean },
+      host,
+    ) => {
+      const drawing = args.another === true || args.space !== undefined || args.size !== undefined
+      if (args.plain && drawing) fail('Give plain, or another with space and size: not both.')
+      const before = host.arrangement.snapshot.start
+      if (args.plain) host.arrangement.plainStart()
+      else if (drawing) {
+        const plugins = host.startPlugins()
+        if (args.space === PLUGIN_SPACE && plugins.length === 0) {
+          fail('No hosted reverb is here to start in: that needs the desktop app with one of its reverbs installed and loaded once.')
+        }
+        host.arrangement.anotherStart({
+          plugins,
+          ...(args.space !== undefined ? { space: args.space } : {}),
+          ...(args.size !== undefined ? { size: args.size } : {}),
+          all: args.all === true,
+        })
+      }
+      await host.settle()
+      const start = describePieceStart(host.arrangement.snapshot.start)
+      return {
+        start,
+        ...(args.plain || drawing ? { was: describePieceStart(before) } : {}),
+        // What the piece has now, which a start with strokes on the field leaves alone.
+        key: keyName(host.arrangement.snapshot.key),
+        seed: host.arrangement.snapshot.seed,
+      }
     },
   },
   {

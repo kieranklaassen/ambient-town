@@ -315,7 +315,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_seed',
     title: 'Set the seed',
-    description: `The seed is the one number everything left to chance in the piece is drawn from: which passes a stroke with a chance sounds on, and how the chords drift. It is saved with the piece, ${SEED_MIN} to ${SEED_MAX}; a new piece has ${SEED_MIN}. One seed always plays the same passes, live and in an export; another seed is another take of the same piece. Give seed to set it (the Seed field), or another: true to have one picked (Reseed). One undo step. Call it with neither to read the seed and what this pass does with it.`,
+    description: `The seed is the one number everything left to chance in the piece is drawn from: which passes a stroke with a chance sounds on, and how the chords drift. It is saved with the piece, ${SEED_MIN} to ${SEED_MAX}; a new piece is given one of its own (set_start). One seed always plays the same passes, live and in an export; another seed is another take of the same piece. Give seed to set it (the Seed field), or another: true to have one picked (Reseed). One undo step. Call it with neither to read the seed and what this pass does with it.`,
     area: 'transport',
     input: object({
       seed: integer('The seed to set.', { minimum: SEED_MIN, maximum: SEED_MAX }),

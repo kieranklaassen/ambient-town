@@ -28,6 +28,7 @@ import type { LinkAudioState } from '@/audio/link-sync'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeSound } from '@/audio/made-sounds'
 import type { PerformanceReading } from '@/audio/performance'
+import type { StartPlugin } from '@/audio/piece-start'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { AgentKeyStatus } from './desktop'
@@ -324,6 +325,8 @@ export interface AgentHost {
   readonly noteRouter: NoteRouter
   /** The desktop app's plug-in host; null in a browser tab. */
   readonly plugins: PluginHost | null
+  /** The hosted reverbs a start can land on right now (`audio/start-plugins.ts`); none in a browser tab. */
+  startPlugins(): readonly StartPlugin[]
   /** What the person starred and what they picked lately, for the pickers' Starred and Recent. */
   readonly picks: PickPrefs
   /** An Ableton Push 2 or 3: whether one is connected, and what its pads and display are set to. */

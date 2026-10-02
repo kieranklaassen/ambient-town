@@ -1,0 +1,81 @@
+# A start of its own for every new piece
+
+A new piece does not open on the same thing twice. It is drawn a reverb, small
+to large, a key and a seed, and the Master's EQ and compressor are on at gentle
+settings in front of the limiter. The empty field says what was drawn:
+`Starts in E minor, a large Hall, seed 4821`.
+
+## What is drawn
+
+| | |
+|---|---|
+| A space | One of ten: Plate (the built-in plate, its own knobs set) and Hall more often; Wash, Tides and Expanse; and now and then Shimmer, Bloom, Choir, Cavern or Spring. All but Plate are an effect on the Master, first in its chain, with the plate turned down to 0. |
+| A size | From small to large. It sets the space's decay, pre-delay, damping and how far it is mixed in, between two settings each space names; never mixed in over 42%. |
+| A key | Any root, in major or minor most often, then dorian and lydian, then mixolydian and the two pentatonics. The factory sounds and the chords follow it as they follow any key. |
+| A seed | 1 to 9999. |
+| EQ and compressor | The Master's own tools at the settings their cells start on (`Master`, `Glue`), written out in the piece. The limiter stays last. |
+
+All of it is the piece's own and is saved with it: Key, Seed, the Reverb panel
+and the Master's chain change it like anything else. `meta.start` in the
+document says what was drawn and which device on the Master is the start's.
+
+## When
+
+- The app opens and the browser kept no piece, or the piece it kept is still
+  exactly its start (nobody has painted, played or turned anything). A piece
+  somebody has touched, or one that belongs to a saved session, opens as it is.
+- New.
+
+Opening a saved piece changes nothing in it.
+
+## Another, and Plain
+
+On the empty field, under its first line, with no brush picked (with a brush
+the field is for painting and the line is only read):
+
+- **Another** draws another start: never the space the piece is in. One undo
+  step.
+- **Plain** puts the plate back as it always was, takes the start's reverb off
+  and switches the EQ and compressor off. The key and the seed stay. One undo
+  step. The line then reads `A plain start` and offers `Draw a start`.
+
+The draw a new piece opens on is no undo step: there is nothing before it.
+
+An agent has both as `set_start`, which also takes a space and a size. With
+strokes on the field it changes only the space unless told `all`: the key and
+the seed are the piece's by then.
+
+## A hosted reverb (desktop app)
+
+About one start in four lands on a hosted plug-in instead, where there is one:
+ValhallaVintageVerb, ValhallaRoom or ValhallaPlate, by the name the host
+reports. No other plug-in is ever loaded for a start. The app looks at each of
+the three once, when audio first runs, to find its Mix parameter, and keeps
+that in the browser's storage (`ambient-live:start-plugins`); one with no Mix
+is left out. Only Mix is set, from 20% (small) to 36% (large); the rest is the
+plug-in's own default.
+
+Opened where the plug-in is missing, the piece plays with a stand-in that
+passes the sound through: dry on the Master, never silent. The plate is at 0
+and can be turned up.
+
+## Loudness
+
+Every space at its small, middle and large setting is rendered with the real
+modules in `piece-start.test.ts` and held to what the factory chains are held
+to (`CHAIN_LIMITS`), and closer: within 4 dB of the dry phrase, under 3.5 dB
+louder than a plain start, peaks under -6 dBFS. A hosted plug-in cannot be
+rendered there; its Mix range is what keeps it in bounds.
+
+## For a run that has to repeat
+
+A start drawn by chance makes two runs differ. Three places ask for the plain
+piece instead (the limiter alone on the Master, C major, seed 1):
+
+| | |
+|---|---|
+| The unit tests | `test/setup.ts` takes chance away; a test of the start hands its own numbers in (`setStartChance`). |
+| A page driven by a script | Set `ambient-live.start` to `plain` in the browser's storage before the page's script runs. `script/perf/rig.mjs` does unless told `plain: false`. |
+| The desktop app | Launch it with `AMBIENT_LIVE_START=plain`. The desktop test does. |
+
+None of these is a setting of the app.

@@ -62,6 +62,7 @@ describe('get_state', () => {
       depth: 1,
       ageRows: 0,
       vibe: { id: 'clean', name: 'Clean', amount: 0.7, heard: false, medium: null },
+      start: null,
       sounds: [],
       canUndo: false,
       canRedo: false,
@@ -892,6 +893,90 @@ describe('the session in get_state', () => {
       saved: null,
       unsavedChanges: false,
     })
+  })
+})
+
+describe('set_start', () => {
+  const VALHALLA = { id: 'VST3-ValhallaVintageVerb-1a2b-3c4d', name: 'ValhallaVintageVerb', mixParam: 'p48' }
+  const masterChain = (host: TestHost) => host.arrangement.score.master.inserts.map((device) => device.deviceId)
+
+  it('reads a plain start as null, and draws one on the space and size it is given', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_start')).toEqual({ start: null, key: 'C major', seed: 1 })
+
+    const drawn = await call(host, 'set_start', { space: 'cavern', size: 0.9 })
+    expect(drawn.start).toMatchObject({ space: 'cavern', name: 'Cavern', size: 0.9, sizeWord: 'large' })
+    expect(drawn.start.text).toBe(`${drawn.key}, a large Cavern, seed ${drawn.seed}`)
+    expect(drawn.was).toBeNull()
+    expect(masterChain(host)).toEqual(['swarm-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(host.arrangement.snapshot.seed).toBe(drawn.seed)
+    expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0)
+    expect((await call(host, 'get_state')).timeline.start).toEqual(drawn.start)
+    expect(await call(host, 'set_start')).toEqual({ start: drawn.start, key: drawn.key, seed: drawn.seed })
+  })
+
+  it('draws another space each time, as one undo step', async () => {
+    const host = createTestHost()
+    let last = (await call(host, 'set_start', { another: true })).start
+    for (let index = 0; index < 12; index += 1) {
+      const next = await call(host, 'set_start', { another: true })
+      expect(next.start.space).not.toBe(last.space)
+      expect(next.was).toEqual(last)
+      last = next.start
+    }
+    await call(host, 'undo')
+    expect((await call(host, 'set_start')).start.space).not.toBe(last.space)
+    for (let index = 0; index < 12; index += 1) await call(host, 'undo')
+    expect(await call(host, 'set_start')).toEqual({ start: null, key: 'C major', seed: 1 })
+    expect(masterChain(host)).toEqual(['ambient-limiter'])
+  })
+
+  it('changes only the space once there are strokes, unless all of it is asked for', async () => {
+    const host = createTestHost()
+    const first = await call(host, 'set_start', { space: 'hall' })
+    await call(host, 'add_strokes', { strokes: [{ soundId: FACTORY_SAMPLES[0].id, startSec: 0 }] })
+    const second = await call(host, 'set_start', { space: 'wash' })
+    expect(second.start).toMatchObject({ space: 'wash', key: first.key, seed: first.seed })
+    expect(second).toMatchObject({ key: first.key, seed: first.seed })
+    expect(masterChain(host)[0]).toBe('ether-reverb')
+
+    // Drawn until the key or the seed differs: one draw in a few thousand lands on both again.
+    const third = await call(host, 'set_start', { space: 'tides', all: true })
+    expect(third.start.space).toBe('tides')
+    expect(third.start.seed).toBe(host.arrangement.snapshot.seed)
+    expect(third.start.key).toBe(third.key)
+  })
+
+  it('goes back to a plain start, and undo brings the start back', async () => {
+    const host = createTestHost()
+    const drawn = await call(host, 'set_start', { space: 'shimmer', size: 0.2 })
+    const plain = await call(host, 'set_start', { plain: true })
+    expect(plain).toEqual({ start: null, was: drawn.start, key: drawn.key, seed: drawn.seed })
+    expect(masterChain(host)).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(host.arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([true, true, false])
+    expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0.35)
+    await call(host, 'undo')
+    expect((await call(host, 'set_start')).start).toEqual(drawn.start)
+    expect(masterChain(host)[0]).toBe('shimmer')
+  })
+
+  it('lands on a hosted reverb only where there is one', async () => {
+    expect(await refusal(createTestHost(), 'set_start', { space: 'plugin' })).toContain('No hosted reverb is here')
+    const host = createTestHost({ startPlugins: [VALHALLA] })
+    const drawn = await call(host, 'set_start', { space: 'plugin', size: 1 })
+    expect(drawn.start).toMatchObject({ space: 'plugin', name: 'ValhallaVintageVerb', sizeWord: 'large' })
+    expect(drawn.start.text).toContain('ValhallaVintageVerb, mixed in at 36%')
+    const [reverb] = host.arrangement.score.master.inserts
+    expect(reverb.deviceId).toBe(`native:${VALHALLA.id}`)
+    expect(reverb.params).toEqual({ p48: 0.36 })
+  })
+
+  it('refuses plain together with a draw, and a space or a size it does not know', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_start', { plain: true, another: true })).toContain('not both')
+    expect(await refusal(host, 'set_start', { space: 'cupboard' })).toContain('do not fit set_start')
+    expect(await refusal(host, 'set_start', { size: 2 })).toContain('do not fit set_start')
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 })
 
