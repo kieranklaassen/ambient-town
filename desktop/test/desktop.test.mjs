@@ -1419,7 +1419,8 @@ describe(
       // The dialog closed: nothing is written, and the session is still in no file.
       await page.keyboard.press(`${MOD}+s`)
       await asked(1)
-      assert.equal(await page.getByTestId('save-state').textContent(), 'Untitled')
+      // "Saving…" stands there until the closed dialog has answered.
+      await named('Untitled')
       assert.equal((await call('get_state')).session.unsavedChanges, true)
       assert.deepEqual(readdirSync(music), [])
 
