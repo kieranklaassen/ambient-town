@@ -128,6 +128,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     agentPane: 'docked',
     agentCols: DEFAULT_AGENT_COLS,
     agentOpen: false,
+    infoView: true,
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
@@ -298,6 +299,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setStripView: showView,
     setAgentPane: (pane) => {
       page.agentPane = pane
+    },
+    setInfoView: (shown) => {
+      page.infoView = shown
     },
     setShortcutsOpen: (open) => {
       page.shortcutsOpen = open

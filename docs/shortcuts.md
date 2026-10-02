@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-The keys are Ableton Live's wherever Live has a key for something the app does. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the sheet under **?** and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
+The keys are Ableton Live's wherever Live has a key for something the app does. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
 
 **Mod** is Cmd on a Mac and Ctrl elsewhere.
 
@@ -32,6 +32,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | Mod+Alt+M | Show and hide the mixer | The mixer in the bottom bar, or the chain again |
 | Mod+F | Search in the browser | The cursor goes to the browser's filter |
 | Mod+, | Preferences | The settings |
+| ? | Show and hide the Info View | The same: the info view in the bottom left corner, which says what the control under the pointer does |
 | F1 to F8 | Track activators of tracks 1 to 8 | Mute or unmute strips 1 to 8 of the mixer, in the order it draws them: each painted sound, then the keys, then the mic |
 | S | Solo the selected tracks | Solo the selected sound |
 | Mod+M | MIDI Map Mode | Show the Keys chain and open the MIDI map |
@@ -60,7 +61,7 @@ Live has no key for these, and leaves the keys free:
 | ` (the key left of 1) | Keep what was just played, on one key |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
-| ? | The shortcut sheet. (In Live this key shows and hides the Info View.) |
+| Mod+/ | The shortcut sheet |
 
 ## What changed from the app's earlier keys
 
@@ -70,6 +71,7 @@ Live has no key for these, and leaves the keys free:
 | Record | R | F9 |
 | Reverse | 9 | R |
 | Playhead to the start | Home or . | Home |
+| The shortcut sheet | ? | Mod+/. ? shows and hides the info view, as in Live. |
 
 ## Live keys with nothing behind them yet
 

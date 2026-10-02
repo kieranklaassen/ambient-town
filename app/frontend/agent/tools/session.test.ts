@@ -71,6 +71,7 @@ describe('get_state', () => {
       theme: 'graphite',
       browser: { mode: 'samples', tab: 'factory' },
       previewMode: true,
+      infoView: true,
       stripView: 'chain',
       agentPane: 'docked',
       agentCols: 19,
@@ -378,6 +379,16 @@ describe('set_layout', () => {
     expect((await call(host, 'set_layout', { previewMode: true })).previewMode).toBe(true)
   })
 
+  it('hides and shows the info view, and leaves it alone when not named', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).view.infoView).toBe(true)
+    expect((await call(host, 'set_layout', { infoView: false })).infoView).toBe(false)
+    expect(host.page.infoView).toBe(false)
+    expect((await call(host, 'set_layout', { stripView: 'mix' })).infoView).toBe(false)
+    expect((await call(host, 'set_layout', { infoView: true })).infoView).toBe(true)
+    expect(await refusal(host, 'set_layout', { infoView: 'on' })).toContain('do not fit set_layout')
+  })
+
   it('changes several things in one call and answers with the whole view', async () => {
     const host = createTestHost()
     host.page.scheme = 'water'
@@ -391,6 +402,7 @@ describe('set_layout', () => {
       theme: 'water',
       browser: { mode: 'samples', tab: 'local' },
       previewMode: true,
+      infoView: true,
       stripView: 'mix',
       agentPane: 'docked',
       agentCols: 19,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { infoProps } from '@kieranklaassen/live-mix/react'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { BOUNCE_BIT_DEPTH, BOUNCE_TAIL_MAX_SEC } from '@/audio/bounce'
 import { levelDb } from '@/audio/loudness'
@@ -24,6 +24,7 @@ import {
   type ExportSettings,
 } from './export-settings'
 import HeaderPanel, { PanelNote } from './header-panel'
+import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 
 /** Seventeen cells of the grid: a file's whole name fits beside its size and its cells. */
@@ -215,7 +216,8 @@ export default function ExportPanel({
       testId="export"
       title={`Export the piece to a file (${shortcutLabel('session.export')})`}
       cellClassName="relative w-20 border-l border-r-0"
-      cellProps={{ 'aria-busy': exporting ? 'true' : undefined, ...infoProps('Export', cellInfo) }}
+      cellProps={{ 'aria-busy': exporting ? 'true' : undefined }}
+      info={infoProps('Export', infoText(cellInfo, keyLine('session.export')))}
       label={
         exporting ? (
           <>
@@ -391,9 +393,12 @@ export default function ExportPanel({
             data-testid="export-run"
             {...infoProps(
               'Export',
-              enabled
-                ? `Renders ${lengthLine(settings)} of the piece through the same mix and effects, with held notes and playing chords, and saves ${kinds.length === 2 ? 'the two files' : 'the file'} to your downloads.`
-                : 'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.',
+              infoText(
+                enabled
+                  ? `Renders ${lengthLine(settings)} of the piece through the same mix and effects, with held notes and playing chords, and saves ${kinds.length === 2 ? 'the two files' : 'the file'} to your downloads.`
+                  : 'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.',
+                keyLine('session.export'),
+              ),
             )}
           >
             {kinds.length === 2 ? 'Export WAV and MP3' : `Export ${kinds[0].toUpperCase()}`}

@@ -1,11 +1,13 @@
 /**
  * Central live-page shortcut map — single source of truth for the handler,
- * the `?` cheat sheet and the keys the buttons' titles name.
+ * the cheat sheet, the keys the buttons' titles name and the key the info
+ * view prints under what a control does.
  *
  * The keys are Ableton Live's wherever Live has a key for what the app does
  * (docs/shortcuts.md lists them side by side). Where Live has none (the
  * select and erase tools, the chord control, the sheet itself) the app keeps
- * a key of its own that Live leaves free.
+ * a key of its own that Live leaves free. `?` shows and hides the info view,
+ * as it does in Live, so the sheet sits on Mod+/.
  *
  * Letters work as they do in Live: with the computer keyboard on (M), the
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
@@ -28,6 +30,7 @@ export type ShortcutAction =
   | 'view.mixer'
   | 'view.settings'
   | 'view.midiMap'
+  | 'view.info'
   | 'browser.focusFilter'
   | 'keyboard.toggle'
   | 'keyboard.octaveDown'
@@ -183,11 +186,12 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'view.mixer': 'Mod+Alt+M',
   'view.settings': 'Mod+,',
   'view.midiMap': 'Mod+M',
+  'view.info': '?',
   'browser.focusFilter': 'Mod+F',
   'keyboard.toggle': 'M',
   'keyboard.octaveDown': 'Z',
   'keyboard.octaveUp': 'X',
-  'overlay.shortcuts': '?',
+  'overlay.shortcuts': 'Mod+/',
   'overlay.dismiss': 'Esc',
   'tool.select': '1',
   'tool.paint': '2',
@@ -299,7 +303,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         own: true,
       },
       { keys: 'Mod+,', description: 'Open the settings' },
-      { keys: '?', description: 'Show keyboard shortcuts', own: true },
+      { keys: '?', description: 'Show or hide the info view: what the control under the pointer does' },
+      { keys: 'Mod+/', description: 'Show keyboard shortcuts', own: true },
       { keys: 'Esc', description: 'Dismiss overlays / blur active control' },
     ],
   },
@@ -437,6 +442,12 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
 
   // "?" can arrive as Shift+/ depending on layout — accept both key and code.
   if (bareKey(event) && (event.key === '?' || (event.code === 'Slash' && event.shiftKey))) {
+    return 'view.info'
+  }
+  // The sheet is the app's own: Mod+/ is free in Live and in the browsers. On
+  // the layouts that type "/" shifted, shift comes with the key; by place it
+  // must be bare, or Mod+Shift+/ would take the sheet from "?" on a US board.
+  if (mod && !event.altKey && (event.key === '/' || (event.code === 'Slash' && !event.shiftKey))) {
     return 'overlay.shortcuts'
   }
 
@@ -634,6 +645,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'view.zoomIn':
     case 'view.zoomOut':
     case 'view.zoomAll':
+    case 'view.info':
     case 'keyboard.toggle':
     case 'tool.select':
     case 'tool.paint':

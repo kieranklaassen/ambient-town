@@ -17,6 +17,7 @@ import {
   DEFAULT_AGENT_COLS,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
+  INFO_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
   STRIP_VIEW_STORAGE_KEY,
 } from '@/pages/live/workstation-layout'
@@ -254,5 +255,33 @@ describe('the agent pane', () => {
     const next = mount(storage, true)
     expect(next.panes.agentPane).toBe('floating')
     expect(next.panes.layout.agentCols).toBe(0)
+  })
+})
+
+describe('the info view', () => {
+  it('has the corner under the browser until it is hidden, and the bottom bar takes the corner then', () => {
+    const shell = mount()
+    expect(shell.panes.infoView).toBe(true)
+    expect(shell.panes.layout.infoCols).toBe(shell.panes.layout.browserCols)
+    act(() => shell.panes.setInfoView(false))
+    expect(shell.panes.infoView).toBe(false)
+    expect(shell.panes.layout.infoCols).toBe(0)
+  })
+
+  it('is as wide as the browser, and no wider than its text reads well at', () => {
+    const shell = mount()
+    act(() => shell.panes.setPanes({ browserCols: 10 }))
+    expect(shell.panes.layout.infoCols).toBe(10)
+    act(() => shell.panes.setPanes({ browserCols: 30 }))
+    expect(shell.panes.layout.infoCols).toBe(14)
+  })
+
+  it('stays hidden on the next visit once it was hidden', () => {
+    const storage = memoryStorage()
+    const first = mount(storage)
+    act(() => first.panes.setInfoView(false))
+    expect(storage.items.get(INFO_VIEW_STORAGE_KEY)).toBe('off')
+    cleanup()
+    expect(mount(storage).panes.infoView).toBe(false)
   })
 })

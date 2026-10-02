@@ -39,6 +39,7 @@ import ExportPanel, {
   resultLine,
   shapeLine,
 } from '@/pages/live/export-panel'
+import { formatShortcutKeys, isMacPlatform, shortcutKeys } from '@/pages/live/keymap'
 import {
   DEFAULT_EXPORT_SETTINGS,
   exportLengthSec,
@@ -47,6 +48,8 @@ import {
   storeExportChoices,
   type ExportSettings,
 } from '@/pages/live/export-settings'
+
+import { undescribedControls } from './info-coverage'
 
 afterEach(() => {
   cleanup()
@@ -337,10 +340,11 @@ describe('ExportPanel', () => {
     expect(text('upload-mp3')).toBe('2 to send')
   })
 
-  it('has a sentence for the info view on every control, in every state', () => {
+  it('says in the info view what every control does, in every state', () => {
     const states: Partial<PanelProps>[] = [
       {},
       { enabled: false },
+      { open: false },
       { settings: { format: 'both', shape: 'loop', passes: 3 } },
       { startedAt: 0, progress: { phase: 'encoding', fraction: 0.9, renderedSec: 64, totalSec: 64 } },
       { result: result() },
@@ -348,16 +352,20 @@ describe('ExportPanel', () => {
     ]
     for (const state of states) {
       const { view } = panel(state)
-      const controls = [...view.baseElement.querySelectorAll('button, input, [role="progressbar"]')]
-      expect(controls.length).toBeGreaterThan(5)
-      for (const control of controls) {
-        const described = control.closest('[data-lm-info]')
-        expect(described, control.outerHTML.slice(0, 120)).not.toBeNull()
-        expect(described?.getAttribute('data-lm-info')?.length).toBeGreaterThan(20)
-        expect(described?.getAttribute('data-lm-info')?.length).toBeLessThan(320)
+      // The panel hangs from the shell, outside the bar its cell is in.
+      expect(undescribedControls(view.baseElement), JSON.stringify(Object.keys(state))).toEqual([])
+      for (const described of view.baseElement.querySelectorAll('[data-lm-info]')) {
+        expect(described.getAttribute('data-lm-info')?.length, described.outerHTML.slice(0, 120)).toBeLessThan(420)
       }
       cleanup()
     }
+  })
+
+  it('names the keys that export on the cell and on the export itself', () => {
+    panel()
+    const keys = formatShortcutKeys(shortcutKeys('session.export'), isMacPlatform())
+    expect(button('export').getAttribute('data-lm-info')).toContain(`Key: ${keys}.`)
+    expect(button('export-run').getAttribute('data-lm-info')).toContain(`Key: ${keys}.`)
   })
 })
 
