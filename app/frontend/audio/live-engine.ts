@@ -368,11 +368,13 @@ export const LIVE_ENGINE_OPTIONS = {
     return { enabled: true, lengthSec: LOOP_LENGTH_SEC }
   },
   tickMs: SCHEDULE_TICK_MS,
-  // The sounds whose mixer row only sets a level send into one room between
-  // them instead of a convolver each: the same sound for about two thirds of
-  // the audio thread's work in a piece of many sounds. A sound with effects,
-  // EQ or Comp on, or a pan, keeps a room of its own.
-  sharedSpace: true,
+  // Every sound has a room of its own, ahead of its mixer row: a fader, a
+  // mute or a solo turns the room down with the sound, and a stroke whose
+  // level is pulled down takes what it has ringing with it. One room shared
+  // between the sounds costs a quarter less of the audio thread in a piece
+  // of many sounds, but can turn nothing in it down: a sound that was faded
+  // or muted went on ringing for seconds, and was not heard to follow the hand.
+  sharedSpace: false,
 } satisfies Omit<EngineOptions, 'context'>
 
 export type { ReverbParam }

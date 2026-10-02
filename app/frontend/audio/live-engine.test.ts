@@ -1056,7 +1056,11 @@ describe('LiveEngine follows the arrangement', () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))
     await addSound(live, 7)
-    await edit(live, { type: 'clip.add', track: 'brush-7', clip: { ...clip('a', 7, 0), durationSec: 4 } })
+    await edit(live, {
+      type: 'clip.add',
+      track: 'brush-7',
+      clip: { ...clip('a', 7, 0), durationSec: 4, pan: 0 },
+    })
     live.engine.transport.start()
     live.engine.scheduler.tick()
     ctx.currentTime = 1
@@ -1074,6 +1078,44 @@ describe('LiveEngine follows the arrangement', () => {
     await settled()
     expect(ctx.sources).toHaveLength(2)
     expect(ctx.sources[0].stopCalls.count).toBe(1)
+    await live.close()
+  })
+
+  it('a stroke without a place follows its level as it sounds, and is entered afresh when it is given one', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    await addSound(live, 7)
+    // As a stroke is with Depth at 0: a level and nothing else.
+    await edit(live, { type: 'clip.add', track: 'brush-7', clip: { ...clip('a', 7, 0), durationSec: 4 } })
+    live.engine.transport.start()
+    live.engine.scheduler.tick()
+    ctx.currentTime = 1
+    live.engine.scheduler.tick()
+    expect(ctx.sources).toHaveLength(1)
+    const panners = ctx.panners.length
+
+    // Turned down: the voice that sounds takes the level, and is not started again.
+    await edit(live, { type: 'clip.update', track: 'brush-7', id: 'a', patch: { gainDb: -9 } })
+    await settled()
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].stopCalls.count).toBe(0)
+    const trims = ctx.gains.filter(
+      (gain) => gain.gain.lastEvent('exponentialRampToValueAtTime')?.args[0] === 10 ** (-9 / 20),
+    )
+    expect(trims).toHaveLength(1)
+    expect(ctx.panners).toHaveLength(panners)
+
+    // Depth comes up: the stroke has a place now, and its voice no nodes to take it with.
+    await edit(live, {
+      type: 'clip.update',
+      track: 'brush-7',
+      id: 'a',
+      patch: { pan: 0.3, lowpassHz: 6000, spaceDb: -12 },
+    })
+    await settled()
+    expect(ctx.sources).toHaveLength(2)
+    expect(ctx.sources[0].stopCalls.count).toBe(1)
+    expect(ctx.panners).toHaveLength(panners + 1)
     await live.close()
   })
 
