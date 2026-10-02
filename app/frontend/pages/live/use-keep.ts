@@ -233,6 +233,9 @@ export function useKeep(options: UseKeepOptions) {
   heldRef.current = held
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null)
   const bufferRef = useRef<KeepBuffer | null>(null)
+  // Counts the sessions the buffer has listened to, so a Keep that was
+  // waiting for a ring when one left lands nothing in the one after it.
+  const sessionRef = useRef(0)
 
   /** The engine's buffer, made on first use; it starts listening as soon as it exists. */
   const buffer = useCallback(async (): Promise<KeepBuffer | null> => {
@@ -282,6 +285,17 @@ export function useKeep(options: UseKeepOptions) {
     [engineRef, storage],
   )
 
+  /**
+   * Another session is on the field: what the buffer holds was played in the
+   * one that left, so it is let go, ghosts and all, and a Keep still waiting
+   * on it keeps nothing.
+   */
+  const forget = useCallback(() => {
+    sessionRef.current += 1
+    bufferRef.current?.reset()
+    setHeld({ ghosts: [], keeping: null })
+  }, [])
+
   /** Keeps one section, the one a ghost names, or with none named everything the buffer holds. */
   const keep = useCallback(async (section?: number): Promise<KeepOutcome> => {
     const refuse = (reason: string, error = false): KeepOutcome => {
@@ -291,6 +305,7 @@ export function useKeep(options: UseKeepOptions) {
     // A button hands its click here: only a ghost names a section.
     const named = typeof section === 'number' ? section : undefined
     if (stateRef.current !== 'idle') return { kept: false, reason: 'A section is already being kept.' }
+    const session = sessionRef.current
     const engine = engineRef.current
     if (!engine) return refuse('Audio has not started yet.', true)
     const kept = sourceRef.current
@@ -304,6 +319,10 @@ export function useKeep(options: UseKeepOptions) {
       const rolling = await buffer()
       if (!rolling) return refuse('Audio has not started yet.', true)
       const cut = named === undefined ? await rolling.keepAll() : [await rolling.keep(named)]
+      // The session those sections were played in left while the ring was waited for.
+      if (sessionRef.current !== session) {
+        return { kept: false, reason: 'Another session is on the field now.' }
+      }
       const phrases = cut.filter(
         (phrase): phrase is KeptPhrase => phrase !== null && worthKeeping(phrase.durationSec, phrase.audio),
       )
@@ -416,6 +435,7 @@ export function useKeep(options: UseKeepOptions) {
     setSource,
     keep,
     keepAt,
+    forget,
     ghosts,
     sections,
     heldSec,

@@ -1238,6 +1238,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       'dropped',
       'person',
     )
+    // So was what the buffer holds: those ghosts are not this session's to keep.
+    keep.forget()
     setSelectedId(null)
     setUnplayableNote(null)
     setExportNote(null)
