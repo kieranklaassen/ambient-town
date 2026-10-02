@@ -740,6 +740,29 @@
     color: var(--lm-bg);
   }
 
+  /*
+    A strip's own tool (EQ, Comp, Limit). Filled while it is on, with a bar
+    along its foot that grows from the right with what it is taking off; one
+    that is there but switched off keeps a rule under its name.
+  */
+  .al-tool {
+    position: relative;
+  }
+
+  .al-tool--kept {
+    box-shadow: inset 0 -2px 0 var(--lm-muted);
+    color: var(--lm-text);
+  }
+
+  .al-tool__bar {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline-end: 0;
+    block-size: 3px;
+    background: var(--lm-bg);
+    pointer-events: none;
+  }
+
   .al-strip__readout {
     justify-content: space-between;
     font-size: 10px;

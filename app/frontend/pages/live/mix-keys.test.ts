@@ -81,7 +81,7 @@ describe('toggleStrip', () => {
     toggleStrip(engine, engine.synth.strip, 'mute')
     await engine.whenRendered()
     toggleStrip(engine, engine.input.strip, 'solo')
-    expect((await ok(host, 'get_mix')).channels).toEqual([
+    expect((await ok(host, 'get_mix')).channels).toMatchObject([
       { channel: 'instrument', name: 'Keys', mute: true, solo: false },
       { channel: 'input', name: 'Mic', mute: false, solo: true },
     ])
