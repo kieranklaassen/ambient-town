@@ -29,7 +29,7 @@ import { strokePlace } from '@/pages/live/paint-depth'
 import { regionToClip } from '@/pages/live/regions-to-clips'
 import SampleBrowser from '@/pages/live/sample-browser'
 import { TAKE_ROWS } from '@/pages/live/take-rows'
-import type { SampleRegion } from '@/pages/live/timeline-model'
+import { LOOP_LENGTH_SEC, type SampleRegion } from '@/pages/live/timeline-model'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Transport, { RECORD_TITLES, type TransportState } from '@/pages/live/transport'
 import { inputDevices } from '@/pages/live/use-live-input'
@@ -462,6 +462,18 @@ describe('useLiveRecording', () => {
     expect(looper.stop).toHaveBeenCalledTimes(1)
     expect(hook.result.current.state).toBe('idle')
     expect(changeTransport).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a layer that starts past the end: the piece was made shorter under it', async () => {
+    const { hook, arrangement, land, layer } = setup({ transport: 'playing' })
+    await act(() => hook.result.current.start())
+    await land(layer(0, LOOP_LENGTH_SEC + 2, 1))
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(hook.result.current.strokes).toEqual([])
+    // One that starts inside it lands, cut at the end.
+    await land(layer(1, LOOP_LENGTH_SEC - 1, 3))
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.strokes[0]!.durationSec).toBeCloseTo(1, 6)
   })
 
   it('leaves a loop that is already running as it is', async () => {

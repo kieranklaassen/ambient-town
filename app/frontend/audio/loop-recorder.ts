@@ -5,6 +5,15 @@
 //   record ──→ layer 0 ──┬─ the loop comes round ─→ layer 1 ──┬─→ … ──→ stop
 //                        └→ handed over, plays from here on    └→ handed over
 //
+// Record is a switch that stays on until it is pressed again or the transport
+// stops. Moving the playhead under a recording (a jump to a marker, a change
+// of the loop or the tempo, a nudge that keeps the field in step with a Link
+// session) ends the layer in hand where the playhead left, and the recording
+// carries on from where the playhead is now. The capture runs on underneath,
+// so the two layers are cut on one frame and nothing that came in is lost
+// between them. A layer cut by a change of tempo lands on the beat it was
+// played on, which by then is another second.
+//
 // This class owns the timing. It watches the transport and the scheduler's
 // clock, cuts the capture where a pass ends (`take-session.ts`), and hands
 // each layer over as audio with its place on the timeline. Keeping the take,
@@ -273,6 +282,12 @@ export interface LoopRecorderOptions {
    * can run at another speed is put back to the clock's here.
    */
   steady?: () => void
+  /**
+   * How long a beat is on the timeline right now. A layer is handed over where
+   * its beat is when it is handed over: the tempo can have changed since it
+   * was played. Left out, the timeline's seconds are taken to stay as they are.
+   */
+  beatSec?: () => number
   onLayer: (layer: RecordedLayer) => void
   onProgress?: (progress: RecordingProgress | null) => void
   /** The recording ended; `error` when it ended because something failed. */
@@ -334,6 +349,8 @@ class LivePeaks {
 interface Session {
   clock: TakeClock
   latencySec: number
+  /** How long a beat was when the recording began: the tempo `clock` counts in. */
+  beatSec: number | null
   /** Where the layer being recorded starts. */
   cutFrame: number
   pass: number
@@ -351,6 +368,11 @@ export class LoopRecorder {
   private readonly sampleRate: number
   private session: Session | null = null
   private stateValue: LoopRecorderState = 'idle'
+  // Record is on: a recording the playhead was moved under starts again where the playhead is.
+  private wanted = false
+  // A pass is told of by a number no earlier pass had, through every such start.
+  private passBase = 0
+  private passHigh = -1
   // Stand-ins handed over with their layers, until they have run out.
   private readonly bridges = new Set<TakeBridge>()
   private readonly unsubscribe: (() => void)[]
@@ -361,9 +383,10 @@ export class LoopRecorder {
     this.unsubscribe = [
       options.ticker.onTick(() => this.tick()),
       options.recorder.onChunk((chunk) => this.heard(chunk)),
-      // A recording follows one run of the transport. Anything that moves the
+      // A layer follows one run of the transport. Anything that moves the
       // playhead or changes the loop ends it where the transport was, and a
       // stand-in set for a time the playhead will no longer reach is stopped.
+      // The recording itself goes on while the transport still plays (`end`).
       options.transport.onChange((change) => {
         // A change of speed moves nothing; `steady` keeps one from happening under a recording.
         if (change.reason === 'start' || change.reason === 'rate') return
@@ -388,6 +411,16 @@ export class LoopRecorder {
 
   /** Begin recording from now. The transport has to be playing; false when it is not, or one is running. */
   start(): boolean {
+    if (!this.begin()) return false
+    this.wanted = true
+    return true
+  }
+
+  /**
+   * Begins a layer where the playhead is. `from` is the frame the layer before
+   * it was cut on, when the capture ran on from that one into this.
+   */
+  private begin(from: number | null = null): boolean {
     const { context, transport, recorder } = this.options
     if (this.stateValue !== 'idle' || transport.state !== 'playing') return false
     // Before the anchor is read: a change of speed pins a new one.
@@ -401,34 +434,62 @@ export class LoopRecorder {
     }
     const latencySec = Math.max(0, this.options.latencySec())
     const cutFrame = firstTakeFrame(
-      Math.ceil(context.currentTime * this.sampleRate),
+      from ?? Math.ceil(context.currentTime * this.sampleRate),
       this.sampleRate,
       clock,
       latencySec,
     )
+    const peaks = new LivePeaks(this.sampleRate)
+    if (from === null) {
+      recorder.start()
+    } else {
+      // What has arrived since the cut is the start of this layer's drawing.
+      const tail = recorder.slice(cutFrame, Math.max(cutFrame, recorder.endFrame))
+      peaks.add(tail, 0, tail[0]?.length ?? 0)
+      recorder.release(Math.min(cutFrame, recorder.endFrame))
+    }
     this.session = {
       clock,
       latencySec,
+      beatSec: this.beatSec(),
       cutFrame,
       pass: passOf(cutFrame, this.sampleRate, clock, latencySec),
-      peaks: new LivePeaks(this.sampleRate),
+      peaks,
       bridge: null,
       bridgedPass: -1,
       cutting: false,
       left: false,
     }
     this.stateValue = 'recording'
-    recorder.start()
     this.progress()
     return true
   }
 
-  /** End the recording here; what was played up to now is its last layer. The transport plays on. */
+  /** How long a beat is now, when the timeline was told of. */
+  private beatSec(): number | null {
+    const beat = this.options.beatSec?.()
+    return beat !== undefined && Number.isFinite(beat) && beat > 0 ? beat : null
+  }
+
+  /** Where a layer starts on the timeline as it is now: on the beat it was played on. */
+  private placed(session: Session, layer: TakeLayer): TakeLayer {
+    const now = this.beatSec()
+    if (now === null || session.beatSec === null || now === session.beatSec) return layer
+    return { ...layer, startSec: layer.startSec * (now / session.beatSec) }
+  }
+
+  /**
+   * End the recording here; what was played up to now is its last layer. The
+   * transport plays on. Pressed while a layer the playhead was moved under is
+   * still being handed over, the recording ends with that layer.
+   */
   stop(): Promise<void> {
+    this.wanted = false
     return this.finish(true)
   }
 
   dispose(): void {
+    this.wanted = false
     for (const unsubscribe of this.unsubscribe) unsubscribe()
     this.session?.bridge?.stop()
     for (const bridge of this.bridges) bridge.stop()
@@ -492,7 +553,7 @@ export class LoopRecorder {
     )
     if (to <= session.cutFrame) return null
     const head = { sampleRate: this.sampleRate, channels: recorder.slice(session.cutFrame, to) }
-    return new TakeBridge(context, bridgeOutput(session.pass, startSec), head, startsAt)
+    return new TakeBridge(context, bridgeOutput(this.told(session.pass), startSec), head, startsAt)
   }
 
   /** Hands over every layer whose pass has ended and whose audio is all in hand. */
@@ -525,7 +586,22 @@ export class LoopRecorder {
     const bridge = session.bridge
     session.bridge = null
     if (bridge) this.keep(bridge)
-    this.options.onLayer({ layer, audio, bridge, last })
+    this.options.onLayer({
+      layer: { ...this.placed(session, layer), pass: this.told(layer.pass) },
+      audio,
+      bridge,
+      last,
+    })
+  }
+
+  /**
+   * The number a pass is told of by. A layer counts its passes from the pin
+   * it was recorded under, so two layers either side of a move of the
+   * playhead would both be pass 0: told of, each has a number of its own.
+   */
+  private told(pass: number): number {
+    this.passHigh = Math.max(this.passHigh, pass)
+    return this.passBase + pass
   }
 
   /** Remembers a stand-in for as long as it can sound, so a stop of the transport can silence it. */
@@ -543,7 +619,7 @@ export class LoopRecorder {
     // Frames of the next pass can arrive before this layer is cut; it still ends where the loop does.
     const room = loop.enabled ? Math.max(0, loop.lengthSec - startSec) : Infinity
     this.options.onProgress?.({
-      pass: session.pass,
+      pass: this.told(session.pass),
       startSec,
       durationSec: Math.min(room, session.peaks.recordedFrames / this.sampleRate),
       peaks: session.peaks.snapshot(),
@@ -573,7 +649,15 @@ export class LoopRecorder {
     try {
       // What was played up to now is still on its way in.
       await (this.options.wait ?? wait)(latencySec * 1000)
-      await recorder.stop()
+      // Moved under a recording that is still on, the capture runs on: the
+      // next layer begins on the frame this one ends on.
+      let carries = this.carriesOn(!playingOn)
+      if (carries) {
+        await recorder.flush()
+        // Record can have been pressed off while that was awaited.
+        carries = this.carriesOn(true)
+      }
+      if (!carries) await recorder.stop()
       const to = Math.min(wanted, recorder.endFrame)
       const layers = takeLayers(session.cutFrame, to, this.sampleRate, clock, latencySec)
       layers.forEach((layer, index) => {
@@ -581,9 +665,10 @@ export class LoopRecorder {
         if (last && playingOn && !session.left && !layer.wrapped && !session.bridge) {
           session.bridge = this.lastBridge(session, layer)
         }
-        this.emit(session, layer, last)
+        // With more to follow from where the playhead is, the layer is not the last.
+        this.emit(session, layer, last && !carries)
       })
-      this.end(null)
+      this.end(null, carries ? Math.max(session.cutFrame, to) : null)
     } catch (error) {
       this.fail(error)
     }
@@ -602,7 +687,7 @@ export class LoopRecorder {
       sampleRate: this.sampleRate,
       channels: this.options.recorder.slice(layer.fromFrame, to),
     }
-    return new TakeBridge(context, bridgeOutput(layer.pass, layer.startSec), head, nextStart)
+    return new TakeBridge(context, bridgeOutput(this.told(layer.pass), layer.startSec), head, nextStart)
   }
 
   private fail(error: unknown): void {
@@ -610,11 +695,26 @@ export class LoopRecorder {
     this.end(error instanceof Error ? error : new Error(String(error)))
   }
 
-  private end(error: Error | null): void {
+  /** Whether a recording that was ended by a move of the playhead starts again: Record is still on, and the transport still plays. */
+  private carriesOn(moved: boolean): boolean {
+    return moved && this.wanted && this.options.transport.state === 'playing'
+  }
+
+  /** Ends the layer in hand. `carryFrom` is the frame it was cut on when the recording goes on from there. */
+  private end(error: Error | null, carryFrom: number | null = null): void {
     this.session?.bridge?.stop()
     this.session = null
     this.stateValue = 'idle'
+    // The passes told of so far keep their numbers.
+    this.passBase += this.passHigh + 1
+    this.passHigh = -1
+    // Nothing is in hand any more: what was drawn of it has landed or was dropped.
     this.options.onProgress?.(null)
+    // The playhead was moved and the transport plays on: so does the recording, from where the playhead is now.
+    if (!error && carryFrom !== null && this.begin(carryFrom)) return
+    // It did not: the capture that was left running for it stops here.
+    if (this.options.recorder.recording) void this.options.recorder.stop().catch(() => {})
+    this.wanted = false
     this.options.onEnd?.(error)
   }
 }
