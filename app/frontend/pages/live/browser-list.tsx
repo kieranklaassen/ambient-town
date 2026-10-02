@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 
 import { matchRanges } from './pick-search'
 
@@ -445,4 +445,73 @@ export function FooterNote({ children }: { children: string }) {
       <span className="line-clamp-2">{children}</span>
     </p>
   )
+}
+
+interface ListKeysInput<T> {
+  /** The scrolling element that holds the rows: it takes the focus and the keys. */
+  container: RefObject<HTMLElement | null>
+  /** The rows on show, top to bottom; a folded group's are left out. */
+  rows: readonly T[]
+  /** Names a row: its element carries the same value in `data-row-key`. */
+  keyOf: (row: T) => string
+  /** The key of the row the arrows start from: the picked one. */
+  current: string | null
+  /** Up or down landed on a row: pick it, as a click on it does. */
+  onMove: (row: T) => void
+  /** Space: start the row's preview, or stop it. */
+  onToggle: (row: T) => void
+  /** Return: what a double-click on the row does. Left out, Return does nothing. */
+  onEnter?: (row: T) => void
+}
+
+/**
+ * A list's own keys while it has the focus: up and down walk the rows, each
+ * picked as it is landed on (so with Preview on it is heard), Space starts and
+ * stops the picked row's preview, Return does what a double-click does. A
+ * click anywhere in the list gives it the focus. The keys it takes stop here:
+ * Space elsewhere is the transport's, and the arrows nudge a stroke.
+ */
+export function useListKeys<T>({ container, rows, keyOf, current, onMove, onToggle, onEnter }: ListKeysInput<T>) {
+  // Only a move by key brings the row into view: a click is already on it.
+  const moved = useRef(false)
+  useEffect(() => {
+    if (!moved.current || current === null) return
+    moved.current = false
+    const row = [...(container.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? [])].find(
+      (element) => element.dataset.rowKey === current,
+    )
+    row?.scrollIntoView?.({ block: 'nearest' })
+  }, [container, current])
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || rows.length === 0) return
+    // A cell reached with Tab keeps its own Space and Return.
+    const onControl = event.target !== event.currentTarget
+    const at = rows.findIndex((row) => keyOf(row) === current)
+    const take = () => {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      take()
+      const down = event.key === 'ArrowDown'
+      const next = at < 0 ? (down ? 0 : rows.length - 1) : at + (down ? 1 : -1)
+      if (next < 0 || next >= rows.length) return
+      moved.current = true
+      onMove(rows[next])
+    } else if (event.key === ' ' && !onControl) {
+      take()
+      if (!event.repeat) onToggle(rows[Math.max(at, 0)])
+    } else if (event.key === 'Enter' && !onControl && onEnter && at >= 0) {
+      take()
+      onEnter(rows[at])
+    }
+  }
+
+  return {
+    tabIndex: 0,
+    onKeyDown,
+    // After a click on a row or a cell in it the keys are the list's.
+    onClick: () => container.current?.focus({ preventScroll: true }),
+  }
 }

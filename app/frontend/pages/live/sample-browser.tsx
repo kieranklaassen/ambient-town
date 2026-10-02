@@ -1,6 +1,6 @@
 import { router, useForm } from '@inertiajs/react'
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useFolds, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
@@ -133,6 +133,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
 }
 
 export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+  const list = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
   const [ownView, setOwnView] = useState<BrowserView>(() => initialBrowserView(samples, factorySamples))
@@ -189,6 +190,22 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     { id: 'recent', label: 'Recent', count: counts.recent, title: 'The samples picked to paint with lately, newest first' },
     { id: 'starred', label: 'Starred', count: counts.starred, title: 'The samples you gave a star' },
   ]
+  // The rows as they stand on screen, for the arrow keys: a folded kind's are passed over.
+  const walkable = groups ? groups.flatMap((group) => (folded.has(group.kind) ? [] : group.rows)) : visible
+  const listKeys = useListKeys({
+    container: list,
+    rows: walkable,
+    keyOf: (sample: SampleItem) => String(sample.id),
+    current: brushSampleId === null ? null : String(brushSampleId),
+    // Walking the list is not picking each one to paint with: Recent is left alone.
+    onMove: (sample) => { onPickBrush(sample); if (previewMode && enabled) onPlay(sample) },
+    onToggle: (sample) => {
+      if (brushSampleId !== sample.id) onPickBrush(sample)
+      if (!enabled) return
+      if (playingSampleId === sample.id) onStop()
+      else onPlay(sample)
+    },
+  })
   // The row painting is done with, when this list has it: the footer says what it is.
   const brush = brushSampleId === null ? undefined : activeList.find((sample) => sample.id === brushSampleId)
 
@@ -248,7 +265,9 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   function row(sample: SampleItem) {
     const playing = playingSampleId === sample.id
     const isBrush = brushSampleId === sample.id
-    const colour = brushColours.get(sample.id)
+    // The dot is for the brush and for what is painted. A row only walked past
+    // with the arrows was given a colour too, and keeps it, but does not show it.
+    const colour = isBrush || !inPiece || inPiece.has(sample.id) ? brushColours.get(sample.id) : undefined
     const { described: factory, take, kind, bpm, durationSec } = describe(sample)
     const takeInUse = take !== undefined && takesInUse.has(sample.id)
     return (
@@ -261,6 +280,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field'}
         className={`group relative flex h-5 cursor-pointer items-stretch border-b border-al-line text-[11px] text-al-text ${isBrush ? LOADED_ROW : 'hover:bg-al-raised'}`}
         data-testid="sample-row"
+        data-row-key={sample.id}
       >
         <PlayCell playing={playing} disabled={!enabled} onClick={() => { if (playing) onStop(); else onPlay(sample) }} label={playing ? 'Stop' : 'Play'} testId="sample-play" />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
@@ -359,7 +379,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       {kinds && kinds.length > 1 && (
         <KindCells kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))} value={narrowed} onChange={(key) => setKind(key as SoundKind | null)} label="Kinds of samples" testId="sample-kinds" cellTestId={(key) => `sample-kind-${key}`} />
       )}
-      <div className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken">
+      <div ref={list} {...listKeys} aria-label="The samples: up and down pick, Space plays and stops" className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys">
         {visible.length === 0 ? (
           <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">{activeList.length === 0 ? EMPTY_LIST_HINTS[tab] : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (

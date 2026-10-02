@@ -554,6 +554,80 @@ describe('PatchBrowser', () => {
     expect(onStopPreview).not.toHaveBeenCalled()
   })
 
+  it('walks the rows with up and down, each picked and, with Preview on, heard as it is landed on', () => {
+    const { onPreview, onLoad } = setup({ previewMode: true })
+    const list = screen.getByTestId('preset-list')
+    const order = screen.getAllByTestId('preset-row').map((item) => item.dataset.patchId!)
+    const picked = () => screen.getAllByTestId('preset-row').find((item) => item.dataset.picked)?.dataset.patchId
+    expect(list.tabIndex).toBe(0)
+    // Nothing picked yet: down starts at the top.
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(picked()).toBe(order[0])
+    expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ id: order[0] }))
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(picked()).toBe(order[1])
+    expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ id: order[1] }))
+    fireEvent.keyDown(list, { key: 'ArrowUp' })
+    expect(picked()).toBe(order[0])
+    // The top is the top: up stays there and asks for nothing again.
+    fireEvent.keyDown(list, { key: 'ArrowUp' })
+    expect(picked()).toBe(order[0])
+    expect(onPreview).toHaveBeenCalledTimes(3)
+    expect(onLoad).not.toHaveBeenCalled()
+  })
+
+  it('passes over the rows of a folded group, and only picks while Preview is off', () => {
+    const { onPreview } = setup({ previewMode: false })
+    const list = screen.getByTestId('preset-list')
+    const all = screen.getAllByTestId('preset-row').map((item) => item.dataset.patchId!)
+    fireEvent.click(screen.getAllByTestId('preset-group')[0])
+    const left = screen.getAllByTestId('preset-row').map((item) => item.dataset.patchId!)
+    expect(left.length).toBeLessThan(all.length)
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(screen.getAllByTestId('preset-row').find((item) => item.dataset.picked)?.dataset.patchId).toBe(left[0])
+    expect(onPreview).not.toHaveBeenCalled()
+  })
+
+  it('plays and stops the picked row with Space in the list, loads it with Return, and keeps both from the page', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      const { onPreview, onStopPreview, onLoad, row } = setup({ previewMode: false })
+      const list = screen.getByTestId('preset-list')
+      fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
+      fireEvent.keyDown(list, { key: ' ', code: 'Space' })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'glass' }))
+      // Held down, it does not start over and over.
+      fireEvent.keyDown(list, { key: ' ', code: 'Space', repeat: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      fireEvent.keyDown(list, { key: 'Enter' })
+      expect(onLoad).toHaveBeenCalledTimes(1)
+      expect(onLoad).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'glass' }))
+      // The transport's Space and the stroke's arrows never hear of these.
+      fireEvent.keyDown(list, { key: 'ArrowDown' })
+      expect(page).not.toHaveBeenCalled()
+      // A key the list has no use for goes on to the page.
+      fireEvent.keyDown(list, { key: 'b' })
+      expect(page).toHaveBeenCalledTimes(1)
+      // Space on a cell reached with Tab is that cell's own.
+      fireEvent.keyDown(within(row('glass')).getByTestId('preset-star'), { key: ' ', code: 'Space' })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onStopPreview).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
+  })
+
+  it('stops with Space the row that sounds', () => {
+    const { onPreview, onStopPreview, row } = setup({ previewingId: 'glass' })
+    fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
+    onPreview.mockClear()
+    fireEvent.keyDown(screen.getByTestId('preset-list'), { key: ' ', code: 'Space' })
+    expect(onStopPreview).toHaveBeenCalledTimes(1)
+    expect(onPreview).not.toHaveBeenCalled()
+  })
+
   it('with Preview off, a click on a row only picks; the play cell still sounds it', () => {
     const { onPreview, row } = setup({ previewMode: false })
     fireEvent.click(within(row('warm')).getByTestId('preset-pick'))
@@ -1177,6 +1251,32 @@ describe('SampleBrowser with the factory bank', () => {
     fireEvent.click(within(sampleRows()[0]).getByTestId('sample-play'))
     expect(onStop).toHaveBeenCalledTimes(1)
     expect(onPlay).toHaveBeenCalledTimes(2)
+  })
+
+  it('walks the samples with up and down, each the brush and heard; Space stops and starts the one picked', () => {
+    const onPlay = vi.fn()
+    const onStop = vi.fn()
+    const onPickBrush = vi.fn()
+    const [first, second] = FACTORY_SAMPLE_ITEMS
+    const props = { ...base, samples: [], factorySamples: FACTORY_SAMPLE_ITEMS, onPlay, onStop, onPickBrush, previewMode: true }
+    const view = render(<SampleBrowser {...props} />)
+    const list = screen.getByTestId('sample-keys')
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(onPickBrush).toHaveBeenLastCalledWith(first)
+    expect(onPlay).toHaveBeenLastCalledWith(first)
+    view.rerender(<SampleBrowser {...props} brushSampleId={first.id} playingSampleId={first.id} />)
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(onPickBrush).toHaveBeenLastCalledWith(second)
+    expect(onPlay).toHaveBeenLastCalledWith(second)
+    // Walking the list is not painting with each: Recent stays empty.
+    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent0')
+    view.rerender(<SampleBrowser {...props} brushSampleId={second.id} playingSampleId={second.id} />)
+    fireEvent.keyDown(list, { key: ' ', code: 'Space' })
+    expect(onStop).toHaveBeenCalledTimes(1)
+    view.rerender(<SampleBrowser {...props} brushSampleId={second.id} playingSampleId={null} />)
+    fireEvent.keyDown(list, { key: ' ', code: 'Space' })
+    expect(onPlay).toHaveBeenCalledTimes(3)
+    expect(onPlay).toHaveBeenLastCalledWith(second)
   })
 
   it('with Preview off, a click on a row only picks; the play cell still plays', () => {

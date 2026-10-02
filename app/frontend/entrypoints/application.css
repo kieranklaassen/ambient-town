@@ -1029,6 +1029,13 @@
     container-type: inline-size;
   }
 
+  /* The list has the keys: up and down pick, Space plays. An accent line
+     along its top says so, after a click as much as after Tab. */
+  .al-list:focus {
+    outline: none;
+    box-shadow: inset 0 1px 0 var(--lm-accent);
+  }
+
   .al-row--tall {
     block-size: 40px;
   }

@@ -18,6 +18,7 @@ import {
   StarCell,
   countOf,
   scopeInUse,
+  useListKeys,
   scopeRows,
   useFolds,
   type ListScope,
@@ -291,6 +292,26 @@ export default function PatchBrowser<T extends Patch>({
   }
   const loadable = enabled && canLoad && loadingId === null
   const sounding = (id: string) => previewingId === id || renderingId === id
+  // The rows as they stand on screen, for the arrow keys: a folded group's are passed over.
+  const walkable = flat
+    ? shown
+    : ordered.flatMap((group) => (folded.has(groupKey(group)) ? [] : shown.filter((entry) => entry.group === group)))
+  const listKeys = useListKeys({
+    container: list,
+    rows: walkable,
+    keyOf: (entry: Entry<T>) => entry.row.patch.id,
+    current: pickedId,
+    onMove: (entry) => pick(entry.row.patch),
+    onToggle: ({ row: { patch } }) => {
+      setPickedId(patch.id)
+      if (!enabled) return
+      if (sounding(patch.id)) onStopPreview()
+      else onPreview(patch)
+    },
+    onEnter: ({ row: { patch } }) => {
+      if (loadable) load(patch)
+    },
+  })
 
   const chips: ScopeChip[] = [
     ...(context
@@ -319,6 +340,7 @@ export default function PatchBrowser<T extends Patch>({
         }`}
         data-testid={`${noun}-row`}
         data-patch-id={patch.id}
+        data-row-key={patch.id}
         data-picked={isPicked || undefined}
       >
         <PlayCell
@@ -437,6 +459,8 @@ export default function PatchBrowser<T extends Patch>({
       )}
       <div
         ref={list}
+        {...listKeys}
+        aria-label={`The ${plural}: up and down pick, Space plays and stops, Return loads`}
         className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
         data-testid={`${noun}-list`}
       >
