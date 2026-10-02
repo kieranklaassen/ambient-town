@@ -68,7 +68,7 @@ function spareMoment(): Promise<void> {
 /** What a row says of a file that is listed and cannot be had. */
 const GONE = 'The file could not be read. It may have been moved or deleted since it was listed.'
 
-async function fetchBytes(url: string): Promise<ArrayBuffer> {
+export async function fetchBytes(url: string): Promise<ArrayBuffer> {
   // Only a file of a folder (a blob) is gone for good when it will not be
   // had; anything over the network may be out of reach for a moment, which
   // says nothing about the file.
