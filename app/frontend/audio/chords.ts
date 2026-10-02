@@ -133,19 +133,36 @@ function scaleRow(steps: number[]): number {
   return found >= 0 ? found : scales.push(steps) - 1
 }
 
-const MINOR = { row: 0, name: 'minor' }
-const MAJOR = { row: 1, name: 'major' }
-const DORIAN = { row: 2, name: 'Dorian' }
-const LYDIAN = { row: scaleRow([0, 2, 4, 6, 7, 9, 11]), name: 'Lydian' }
-const MIXOLYDIAN = { row: scaleRow([0, 2, 4, 5, 7, 9, 10]), name: 'Mixolydian' }
-const PHRYGIAN = { row: scaleRow([0, 1, 3, 5, 7, 8, 10]), name: 'Phrygian' }
+/** The seven-note modes a key can be in: what the chords, and the sounds made for the key, are built from. */
+export type KeyMode = 'minor' | 'major' | 'dorian' | 'lydian' | 'mixolydian' | 'phrygian'
+
+interface ChordScale {
+  row: number
+  name: string
+  mode: KeyMode
+}
+
+const MINOR: ChordScale = { row: 0, name: 'minor', mode: 'minor' }
+const MAJOR: ChordScale = { row: 1, name: 'major', mode: 'major' }
+const DORIAN: ChordScale = { row: 2, name: 'Dorian', mode: 'dorian' }
+const LYDIAN: ChordScale = { row: scaleRow([0, 2, 4, 6, 7, 9, 11]), name: 'Lydian', mode: 'lydian' }
+const MIXOLYDIAN: ChordScale = {
+  row: scaleRow([0, 2, 4, 5, 7, 9, 10]),
+  name: 'Mixolydian',
+  mode: 'mixolydian',
+}
+const PHRYGIAN: ChordScale = {
+  row: scaleRow([0, 1, 3, 5, 7, 8, 10]),
+  name: 'Phrygian',
+  mode: 'phrygian',
+}
 
 /**
  * The seven-note scale chords are built from for each scale of the lock. The
  * five-note scales take the mode they are cut from, so locked keys always
  * fit the chords; whole tone has no such mode and takes the nearest, Lydian.
  */
-const CHORD_SCALES: Record<ScaleId, { row: number; name: string }> = {
+const CHORD_SCALES: Record<ScaleId, ChordScale> = {
   major: MAJOR,
   minor: MINOR,
   dorian: DORIAN,
@@ -156,6 +173,11 @@ const CHORD_SCALES: Record<ScaleId, { row: number; name: string }> = {
   hirajoshi: MINOR,
   'in-sen': PHRYGIAN,
   'whole-tone': LYDIAN,
+}
+
+/** The seven-note mode the chords are in: the lock's own, or the one a five-note scale is cut from. */
+export function keyMode(lock: ScaleLock): KeyMode {
+  return CHORD_SCALES[lock.scale].mode
 }
 
 /** The key the chords are in, as the panel names it: "D minor". */

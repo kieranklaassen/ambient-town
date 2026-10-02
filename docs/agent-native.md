@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-132 things a person can do: 127 an agent can do too, through 108 tools, and 5 only a person can.
+135 things a person can do: 130 an agent can do too, through 109 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -203,7 +203,9 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Make a sound from instruments, notes and effects, or from another sound | Agent window (shows under Browser, Samples, Made) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
-| Change a made sound | Agent window | `update_sound` |  |
+| Change a made sound | Agent window | `update_sound` | A generated sound changed this way is a sound made by hand from then on: it stops following the key. |
+| Generate a new sound in the key of the piece: a drone, a pad, a texture, a hit or a phrase, on any chord of the key or one chosen | Browser, Samples, Factory and Made: the row of kinds under the tabs, with the chord beside “New in” | `generate_sound` | A click draws a new seed. The agent can name the seed: the same seed, kind and chord in the same key is the same sound. |
+| Put another generated sound in the place of one | Made row of a generated sound, ↻ | `generate_sound` | With soundId: the same kind on the same chord from another seed. The strokes painted with the old one play the new. |
 | Delete a made sound | Made row, × | `delete_sound` |  |
 | Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` |  |
 | Search the presets and the chains, and narrow them to one kind | Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it | `list_patches` | The agent searches with query, type and category. What the field holds and which kind cell is lit are the person's view. |
@@ -289,6 +291,7 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Play notes | On-screen keys; computer keys | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
 | Latch; scale lock, key and scale | Keyboard bar | `set_play_tools` |  |
+| Set the key of the piece | Header, Key; the same two fields in the Play block of the bottom bar | `set_play_tools` | With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step. |
 | Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Chain, Keys, Play, Computer keys; M | `set_play_tools` | As in Ableton Live. The agent's notes are MIDI numbers and play either way. |
 | Read the chord loop and what each place could take | Chords panel grid | `get_chords` |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
@@ -386,6 +389,7 @@ A new control needs its tool and its row:
 | `create_sound` | Make a sound |  |
 | `update_sound` | Change a made sound |  |
 | `delete_sound` | Delete a made sound | cannot be undone |
+| `generate_sound` | Generate a sound |  |
 
 ### Presets and chains
 

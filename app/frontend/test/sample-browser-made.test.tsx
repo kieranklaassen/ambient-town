@@ -218,7 +218,7 @@ describe('SampleBrowser Made tab', () => {
     fireEvent.click(tab('made'))
     expect(screen.queryByTestId('sample-list')).toBeNull()
     expect(screen.getByTestId('sample-browser').textContent).toContain(
-      'Nothing made yet. Ask the agent for a sound: “a slow glassy pad in D”.',
+      'Nothing made yet. Press a kind above for a new sound in the key of the piece, or ask the agent for one: “a slow glassy pad in D”.',
     )
   })
 

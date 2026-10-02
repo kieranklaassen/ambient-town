@@ -811,6 +811,20 @@ export class Arrangement {
     this.settle()
   }
 
+  /**
+   * A sound goes by another name now (it was made again, or the key moved
+   * the note in its name): its strokes take the name. Not an undo step, since
+   * the name follows the sound and not what a person did to the timeline.
+   */
+  soundRenamed(sampleId: number, name: string): void {
+    const source = sourceOf(this.document.score, sampleId)
+    if (!source || soundMeta(source).name === name) return
+    this.amend(
+      [{ type: 'source.update', id: source.id, patch: { meta: { ...source.meta, name } } }],
+      'Sound renamed',
+    )
+  }
+
   setLoopEnabled(enabled: boolean): void {
     if (this.document.score.transport.loop.enabled === enabled) return
     this.amend([{ type: 'transport.loop', enabled }], 'Loop')
