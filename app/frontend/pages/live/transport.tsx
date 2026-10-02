@@ -15,6 +15,7 @@ import {
   loopLengthAt,
 } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
+import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
 import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
 import {
   KEEP_SOURCES,
@@ -48,7 +49,8 @@ export interface LinkCell {
 
 interface TransportProps {
   transport: TransportState
-  playheadSec: number
+  /** Where the playhead is: the readout listens to it, and the bar is not rendered again as it moves. */
+  playhead: PlayheadStore
   loopEnabled: boolean
   onTransportChange: (next: TransportState) => void
   onLoopEnabledChange: (enabled: boolean) => void
@@ -299,7 +301,7 @@ export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform(
 /** Play/stop/record/loop, follow, zoom and the playhead readout; sits centered in the control bar. */
 export default function Transport({
   transport,
-  playheadSec,
+  playhead,
   loopEnabled,
   onTransportChange,
   onLoopEnabledChange,
@@ -603,7 +605,7 @@ export default function Transport({
           'Where the playhead is, in seconds from the start of the loop, and after the slash how long the loop is. A click on the ruler or the open field puts the playhead there.',
         )}
       >
-        <span className="text-al-control-value">{playheadSec.toFixed(2).padStart(5, '0')}</span>
+        <PlayheadSeconds playhead={playhead} />
         <span className="px-1 text-al-dim">/</span>
         {drifting ? (
           // In the place of the loop's length, and as wide: how far off speed the tape runs.
@@ -752,4 +754,11 @@ export default function Transport({
       )}
     </div>
   )
+}
+
+const readoutOf = (sec: number) => sec.toFixed(2).padStart(5, '0')
+
+/** The playhead's seconds in the readout: this alone is rendered again as the playhead moves, when the hundredth changes. */
+function PlayheadSeconds({ playhead }: { playhead: PlayheadStore }) {
+  return <span className="text-al-control-value">{usePlayheadSelector(playhead, readoutOf)}</span>
 }

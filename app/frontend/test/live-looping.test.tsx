@@ -30,6 +30,7 @@ import { regionToClip } from '@/pages/live/regions-to-clips'
 import SampleBrowser from '@/pages/live/sample-browser'
 import { TAKE_ROWS } from '@/pages/live/take-rows'
 import type { SampleRegion } from '@/pages/live/timeline-model'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Transport, { RECORD_TITLES, type TransportState } from '@/pages/live/transport'
 import { inputDevices } from '@/pages/live/use-live-input'
 import {
@@ -199,7 +200,7 @@ describe('the record button', () => {
     render(
       <Transport
         transport="stopped"
-        playheadSec={0}
+        playhead={createPlayheadStore()}
         loopEnabled
         onTransportChange={vi.fn()}
         onLoopEnabledChange={vi.fn()}
@@ -243,7 +244,7 @@ describe('the record button', () => {
     render(
       <Transport
         transport="stopped"
-        playheadSec={0}
+        playhead={createPlayheadStore()}
         loopEnabled
         onTransportChange={vi.fn()}
         onLoopEnabledChange={vi.fn()}

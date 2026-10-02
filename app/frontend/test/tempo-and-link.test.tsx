@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import SettingsMenu, { linkAudioLabel, type LinkSettings } from '@/pages/live/settings-menu'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Transport, { linkInfo, linkLabel, linkTitle, type LinkCell } from '@/pages/live/transport'
 
 import { undescribedControls } from './info-coverage'
@@ -28,7 +29,7 @@ function renderBar(props: Partial<Parameters<typeof Transport>[0]> = {}) {
     return (
       <Transport
         transport="stopped"
-        playheadSec={0}
+        playhead={createPlayheadStore()}
         loopEnabled
         onTransportChange={vi.fn()}
         onLoopEnabledChange={vi.fn()}
@@ -85,7 +86,7 @@ describe('the tempo field', () => {
     render(
       <Transport
         transport="stopped"
-        playheadSec={0}
+        playhead={createPlayheadStore()}
         loopEnabled
         onTransportChange={vi.fn()}
         onLoopEnabledChange={vi.fn()}

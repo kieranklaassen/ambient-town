@@ -17,6 +17,7 @@ import { NO_VIBE } from '@/audio/vibes'
 import PaintToolbar from '@/pages/live/paint-toolbar'
 import { PENCIL_HINT, TOOL_HINTS, toolHint, type PaintTool } from '@/pages/live/paint-tools'
 import { PALM_AFTER_PEN_MS, penWatch, pressureLevel } from '@/pages/live/pen-input'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Timeline, { fieldInfo } from '@/pages/live/timeline'
 import { eraseSpan } from '@/pages/live/timeline-clips'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
@@ -116,7 +117,7 @@ function Field({
         brush={{ sampleId: 1, name: 'pad', url: '/u', rows: 2 }}
         selectedId={selectedId}
         depth={1}
-        playheadSec={0}
+        playhead={createPlayheadStore()}
         startSec={0}
         zoom={1}
         onZoomChange={() => {}}

@@ -63,7 +63,6 @@ import {
   watchBrowserPressure,
 } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
-import { nextMeetSec } from '@/audio/realign'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import type { TakeSummary } from '@/audio/take-store'
@@ -131,6 +130,7 @@ import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import { pickPrefs } from './pick-prefs'
 import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
+import { usePlayheadSelector } from './playhead-store'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
@@ -715,8 +715,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const {
     transport,
     transportRef,
-    playheadSec,
-    elapsedSec,
+    playhead,
     pass,
     setPass,
     startSec,
@@ -741,10 +740,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
   // Loops that never line up: where each sound that loops at a length of its
-  // own is, the lanes the Realign readout lists, and when they next all meet.
-  const laneHeads = useMemo(
-    () => lanePlayheads(sounds, brushColours, elapsedSec),
-    [sounds, brushColours, elapsedSec],
+  // own is, and the lanes the Realign readout lists. (Where they are moves
+  // with the playhead, so the timeline asks for it as the playhead moves.)
+  const laneHeads = useCallback(
+    (elapsedSec: number) => lanePlayheads(sounds, brushColours, elapsedSec),
+    [sounds, brushColours],
   )
   const ownLanes: readonly RealignLane[] = useMemo(
     () =>
@@ -753,7 +753,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         .map((sound) => ({ name: sound.name, lengthSec: sound.laneSec })),
     [sounds],
   )
-  const meetsInSec = nextMeetSec(meetsEverySec, elapsedSec)
   /**
    * The field's tempo. Every stroke stays on its beat, and so do the playhead
    * and what sounds; in a Link session a tempo set here is the session's.
@@ -853,17 +852,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
 
   // Stopped, the playhead can stand on a marker; playing, it only passes them.
-  const markerAtPlayhead = useMemo(
-    () => (transport === 'playing' ? null : markerAt(markers, playheadSec)),
-    [markers, playheadSec, transport],
+  const markerAtPlayhead = usePlayheadSelector(playhead, (sec) =>
+    transport === 'playing' ? null : markerAt(markers, sec),
   )
 
   /** Set, as in Live: a marker where the playhead is, or the one it stands on taken away. */
   function toggleMarkerAtPlayhead() {
     const playing = transportRef.current === 'playing'
-    const there = playing ? null : markerAt(arrangement.snapshot.markers, playheadSec)
+    const there = playing ? null : markerAt(arrangement.snapshot.markers, playhead.get())
     if (there) removeMarkerById(there.id)
-    else setMarkerAt(markerPlaceFor(playheadSec, playing))
+    else setMarkerAt(markerPlaceFor(playhead.get(), playing))
   }
 
   const jumpToMarker = useCallback((marker: Marker) => placePlayhead(marker.sec), [placePlayhead])
@@ -872,11 +870,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function stepMarker(direction: 1 | -1) {
     const list = arrangement.snapshot.markers
     if (direction > 0) {
-      const next = nextMarker(list, playheadSec)
+      const next = nextMarker(list, playhead.get())
       if (next) placePlayhead(next.sec)
       return
     }
-    const previous = previousMarker(list, playheadSec, transportRef.current === 'playing')
+    const previous = previousMarker(list, playhead.get(), transportRef.current === 'playing')
     placePlayhead(previous?.sec ?? 0)
   }
 
@@ -921,7 +919,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // scheduler leaves them silent. Both ask the same question of the seed, and
   // both ask it of the pass the stroke's own lane is on. The passes are kept
   // as text, so the set is only made again when one of them moves on.
-  const lanePasses = [...soundPasses(sounds, pass, elapsedSec)].join(' ')
+  const lanePasses = usePlayheadSelector(playhead, (_sec, elapsedSec) =>
+    [...soundPasses(sounds, pass, elapsedSec)].join(' '),
+  )
   const sittingOut = useMemo(() => {
     const passes = new Map(
       lanePasses.split(' ').map((entry): [number, number] => {
@@ -1908,7 +1908,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (moved !== selected) changeClip(moved)
       return
     }
-    const next = snapSec(playheadSec + direction * SNAP_SEC)
+    const next = snapSec(playhead.get() + direction * SNAP_SEC)
     placePlayhead(Math.min(LOOP_LENGTH_SEC - SNAP_SEC, Math.max(0, next)))
   }
 
@@ -2297,8 +2297,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     shortcutsOpen,
     browser: browserView,
     transport,
-    playheadSec,
-    elapsedSec,
+    // Read as they are asked for: the playhead moves on without the page being rendered again.
+    get playheadSec() {
+      return playhead.get()
+    },
+    get elapsedSec() {
+      return playhead.elapsed()
+    },
     startSec,
     pass,
     tapeSpeed: tape.speed,
@@ -2725,7 +2730,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </div>
           <Transport
             transport={transport}
-            playheadSec={playheadSec}
+            playhead={playhead}
             loopEnabled={loopEnabled}
             onTransportChange={changeTransport}
             onLoopEnabledChange={(enabled) => arrangement.setLoopEnabled(enabled)}
@@ -3091,7 +3096,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           brush={brush}
           selectedId={selectedId}
           depth={depth}
-          playheadSec={playheadSec}
+          playhead={playhead}
           startSec={startSec}
           lanePlayheads={laneHeads}
           bars={bars}
@@ -3201,7 +3206,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 value: realign,
                 onChange: (next) => arrangement.setRealign(next),
                 loopEnabled,
-                meetsInSec,
+                playhead,
+                meetsEverySec,
                 lanes: ownLanes,
               }}
               length={{ bars, onChange: changeBars, onDuplicate: duplicateLoop }}

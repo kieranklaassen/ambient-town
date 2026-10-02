@@ -30,6 +30,7 @@ import {
   type PaintTool,
 } from "./paint-tools";
 import { penWatch } from "./pen-input";
+import type { PlayheadStore } from "./playhead-store";
 import { proposedLabel } from "./proposals";
 import RealignField, { type RealignLane } from "./realign-field";
 import { gainTag } from "./timeline-clip";
@@ -83,8 +84,10 @@ interface PaintToolbarProps {
     value: Realign;
     onChange: (realign: Realign) => void;
     loopEnabled: boolean;
-    /** How long until every sound is at its start together again, in seconds. */
-    meetsInSec: number;
+    /** Where the playhead is: the countdown to when every sound is at its start together again listens to it. */
+    playhead: PlayheadStore;
+    /** How often every sound is at its start together, in seconds. */
+    meetsEverySec: number;
     /** The sounds whose lanes have a length of their own. */
     lanes: readonly RealignLane[];
   };
@@ -770,7 +773,8 @@ export default function PaintToolbar({
                 realign={realign.value}
                 onChange={realign.onChange}
                 loopEnabled={realign.loopEnabled}
-                meetsInSec={realign.meetsInSec}
+                playhead={realign.playhead}
+                meetsEverySec={realign.meetsEverySec}
                 lanes={realign.lanes}
               />
             )}

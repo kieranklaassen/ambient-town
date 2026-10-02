@@ -58,6 +58,7 @@ import {
   type PressureTrace,
   type Scratch,
 } from './pen-input'
+import { usePlayheadSec, usePlayheadSelector, type PlayheadStore } from './playhead-store'
 import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type DraggedSample, type SampleDragPayload } from './sample-drag'
@@ -373,11 +374,12 @@ interface TimelineProps {
   sittingOut?: ReadonlySet<string>
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
-  playheadSec: number
+  /** Where the playhead is: read and listened to, so that its moving renders only the playhead again. */
+  playhead: PlayheadStore
   /** Where the playhead was last put: where Space plays from and Stop returns to. */
   startSec: number
-  /** Where each sound that loops at a length of its own is, in its colour. */
-  lanePlayheads?: readonly LanePlayhead[]
+  /** Where each sound that loops at a length of its own is, in its colour, when the timeline has run `elapsedSec`. */
+  lanePlayheads?: (elapsedSec: number) => readonly LanePlayhead[]
   onSeek: (timeSec: number) => void
   /** How far in the loop is seen: 1 fits all of it in the pane. */
   zoom: number
@@ -457,9 +459,9 @@ export default function Timeline({
   selectedId,
   sittingOut,
   depth,
-  playheadSec,
+  playhead,
   startSec,
-  lanePlayheads = NO_LANE_PLAYHEADS,
+  lanePlayheads,
   onSeek,
   zoom,
   onZoomChange,
@@ -511,8 +513,6 @@ export default function Timeline({
   zoomRef.current = zoom
   // What a wheel zoom keeps under the pointer, until the new zoom is laid out.
   const anchorRef = useRef<ZoomAnchor | null>(null)
-  const playheadRef = useRef(playheadSec)
-  playheadRef.current = playheadSec
   const onZoomChangeRef = useRef(onZoomChange)
   onZoomChangeRef.current = onZoomChange
   const onFollowHoldRef = useRef(onFollowHold)
@@ -737,7 +737,7 @@ export default function Timeline({
     const pointed = anchorRef.current
     const anchor =
       pointed ??
-      zoomAnchor(playheadRef.current, (viewPx * previousZoom) / LOOP_LENGTH_SEC, ownScrollRef.current, viewPx)
+      zoomAnchor(playhead.get(), (viewPx * previousZoom) / LOOP_LENGTH_SEC, ownScrollRef.current, viewPx)
     anchorRef.current = null
     const contentPx = lane.clientWidth
     const scale = contentPx / LOOP_LENGTH_SEC
@@ -746,7 +746,7 @@ export default function Timeline({
     // Zooming in on a place pointed at is looking there by hand: where
     // following would leave it for the playhead, following waits, as after a scroll.
     const leaves = followScroll({
-      playheadPx: playheadRef.current * scale,
+      playheadPx: playhead.get() * scale,
       scrollLeft: view.scrollLeft,
       viewPx,
       contentPx,
@@ -831,11 +831,15 @@ export default function Timeline({
 
   // Following. Stopped, the view goes to a playhead that is out of sight.
   // Playing, it holds the playhead in the middle and the loop runs past.
-  useLayoutEffect(() => {
+  // (`FollowPlayhead` calls this as the playhead moves, so that its moving
+  // does not render the timeline again.)
+  const followPlayhead = (playheadSec: number) => {
     const view = viewRef.current
     if (!follow || !playing || !view || pxPerSec <= 0 || lengthDragging) followingRef.current = null
     // The pane is the drag's while the end of the brace is held.
     if (!follow || !view || pxPerSec <= 0 || lengthDragging) return
+    // The whole loop is in the pane: there is nowhere to go, and nothing to measure on every frame to find that out.
+    if (zoom <= ZOOM_MIN) return
     // Just laid out at another zoom: this runs again once the new width is known.
     if (roomRef.current?.clientWidth !== size.width) return
     const extent = {
@@ -855,7 +859,7 @@ export default function Timeline({
     if (next === null) return
     scrollViewTo(next.scrollLeft)
     followingRef.current = { ...next, scrollLeft: view.scrollLeft }
-  }, [follow, playing, playheadSec, pxPerSec, size.width, lengthDragging])
+  }
 
   function handleViewScroll() {
     const view = viewRef.current
@@ -878,10 +882,8 @@ export default function Timeline({
   // The whole room in the pane, however tall the pane is: nothing painted is ever under its edge.
   const rowPx = rowPxFor(size.height)
   const fieldPx = ROOM_ROWS * rowPx
-  // On a whole pixel, as the scroll is: followed, the playhead stands still to the pixel.
-  const playheadPx = Math.round(playheadSec * pxPerSec)
   // The place the playhead was put shows once it has run on from there.
-  const startMarked = Math.abs(startSec - playheadSec) > 0.005
+  const startMarked = usePlayheadSelector(playhead, (sec) => Math.abs(startSec - sec) > 0.005)
   const startPx = startSec * pxPerSec
 
   const crossfaded = useMemo(() => crossfadedEdges(regions, clipFades), [regions, clipFades])
@@ -1496,21 +1498,7 @@ export default function Timeline({
                     {...START_MARKER_INFO}
                   />
                 )}
-                {lanePlayheads.map((head) => (
-                  <div
-                    key={head.sampleId}
-                    className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-[3px] border-t-[5px] border-x-transparent"
-                    style={{
-                      left: Math.round(head.positionSec * pxPerSec),
-                      borderTopColor: `var(--lm-brush-${head.colour})`,
-                    }}
-                  />
-                ))}
-                <div
-                  className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
-                  style={{ left: playheadPx }}
-                  {...PLAYHEAD_INFO}
-                />
+                <RulerPlayheads playhead={playhead} lanePlayheads={lanePlayheads} pxPerSec={pxPerSec} />
                 <div
                   // The loop brace: the whole piece, lit while the loop is on.
                   className={`pointer-events-none absolute inset-x-0 top-0 h-1.5 border-x-2 border-t-2 ${
@@ -1762,27 +1750,7 @@ export default function Timeline({
                       {...START_MARKER_INFO}
                     />
                   )}
-                  {lanePlayheads.map((head) => (
-                    // A sound on a loop of its own length: its strokes sound as this line crosses them.
-                    <div
-                      key={head.sampleId}
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 z-10 w-px opacity-80"
-                      style={{
-                        left: Math.round(head.positionSec * pxPerSec),
-                        background: `var(--lm-brush-${head.colour})`,
-                      }}
-                      data-testid="lane-playhead"
-                      data-sample-id={head.sampleId}
-                    />
-                  ))}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
-                    style={{ left: playheadPx }}
-                    data-testid="playhead"
-                    {...PLAYHEAD_INFO}
-                  />
+                  <FieldPlayheads playhead={playhead} lanePlayheads={lanePlayheads} pxPerSec={pxPerSec} />
                 </PaintField>
               </div>
             </div>
@@ -1821,6 +1789,115 @@ export default function Timeline({
           />
         </FloatingStroke>
       )}
+      <FollowPlayhead
+        playhead={playhead}
+        onMove={followPlayhead}
+        follow={follow}
+        playing={playing}
+        pxPerSec={pxPerSec}
+        loopPx={size.width}
+        lengthDragging={lengthDragging}
+      />
     </section>
+  )
+}
+
+interface FollowPlayheadProps {
+  playhead: PlayheadStore
+  /** Has the view follow the playhead to where it now is. */
+  onMove: (playheadSec: number) => void
+  // What following goes by besides the playhead: it looks again when one of these is another.
+  follow: boolean
+  playing: boolean
+  pxPerSec: number
+  loopPx: number
+  lengthDragging: boolean
+}
+
+/**
+ * Has the timeline's view follow the playhead. It draws nothing: it is a
+ * component of its own so that the playhead's moving, on every frame while
+ * the transport plays, renders this and not the timeline. The view is moved
+ * once the playhead is drawn where it now is, in the same turn, as it was
+ * when the timeline did this itself.
+ */
+function FollowPlayhead({ playhead, onMove, follow, playing, pxPerSec, loopPx, lengthDragging }: FollowPlayheadProps) {
+  const playheadSec = usePlayheadSec(playhead)
+  useLayoutEffect(() => {
+    onMove(playheadSec)
+    // Only the playhead and what following goes by: the callback is the timeline's as it was last rendered.
+  }, [follow, playing, playheadSec, pxPerSec, loopPx, lengthDragging])
+  return null
+}
+
+interface PlayheadsProps {
+  playhead: PlayheadStore
+  lanePlayheads?: (elapsedSec: number) => readonly LanePlayhead[]
+  pxPerSec: number
+}
+
+const elapsedOf = (_sec: number, elapsedSec: number) => elapsedSec
+
+/**
+ * The playheads on the ruler: one for each sound that loops at a length of
+ * its own, and the playhead itself. They are a component of their own
+ * because they move on every frame while the transport plays: this is what
+ * is rendered again then, and the timeline around it is not.
+ */
+function RulerPlayheads({ playhead, lanePlayheads, pxPerSec }: PlayheadsProps) {
+  const playheadSec = usePlayheadSec(playhead)
+  const elapsedSec = usePlayheadSelector(playhead, elapsedOf)
+  const heads = lanePlayheads?.(elapsedSec) ?? NO_LANE_PLAYHEADS
+  return (
+    <>
+      {heads.map((head) => (
+        <div
+          key={head.sampleId}
+          className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-[3px] border-t-[5px] border-x-transparent"
+          style={{
+            left: Math.round(head.positionSec * pxPerSec),
+            borderTopColor: `var(--lm-brush-${head.colour})`,
+          }}
+        />
+      ))}
+      <div
+        className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
+        // On a whole pixel, as the scroll is: followed, the playhead stands still to the pixel.
+        style={{ left: Math.round(playheadSec * pxPerSec) }}
+        {...PLAYHEAD_INFO}
+      />
+    </>
+  )
+}
+
+/** The same playheads down the field, as lines: rendered again on every frame for the same reason. */
+function FieldPlayheads({ playhead, lanePlayheads, pxPerSec }: PlayheadsProps) {
+  const playheadSec = usePlayheadSec(playhead)
+  const elapsedSec = usePlayheadSelector(playhead, elapsedOf)
+  const heads = lanePlayheads?.(elapsedSec) ?? NO_LANE_PLAYHEADS
+  return (
+    <>
+      {heads.map((head) => (
+        // A sound on a loop of its own length: its strokes sound as this line crosses them.
+        <div
+          key={head.sampleId}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 z-10 w-px opacity-80"
+          style={{
+            left: Math.round(head.positionSec * pxPerSec),
+            background: `var(--lm-brush-${head.colour})`,
+          }}
+          data-testid="lane-playhead"
+          data-sample-id={head.sampleId}
+        />
+      ))}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
+        style={{ left: Math.round(playheadSec * pxPerSec) }}
+        data-testid="playhead"
+        {...PLAYHEAD_INFO}
+      />
+    </>
   )
 }
