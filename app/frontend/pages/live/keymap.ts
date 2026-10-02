@@ -437,8 +437,10 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
   if (bareKey(event) && (event.key === '?' || (event.code === 'Slash' && event.shiftKey))) {
     return 'view.info'
   }
-  // The sheet is the app's own: Mod+/ is free in Live and in the browsers.
-  if (mod && !event.shiftKey && !event.altKey && (event.key === '/' || event.code === 'Slash')) {
+  // The sheet is the app's own: Mod+/ is free in Live and in the browsers. On
+  // the layouts that type "/" shifted, shift comes with the key; by place it
+  // must be bare, or Mod+Shift+/ would take the sheet from "?" on a US board.
+  if (mod && !event.altKey && (event.key === '/' || (event.code === 'Slash' && !event.shiftKey))) {
     return 'overlay.shortcuts'
   }
 
