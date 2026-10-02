@@ -8,7 +8,8 @@
 // (`Soundcloud` in Ruby), so what this page lets through is what Rails takes.
 
 import { NOTE_NAMES, SCALES, type ScaleLock } from '@/audio/play-tools'
-import { localDay } from '../export-file'
+import { barsLabel, bpmLabel, loopLengthAt } from '@/audio/tempo'
+import { formatDuration, localDay } from '../export-file'
 import { isAudioFileName } from '../local-folder'
 
 export const TITLE_LIMIT = 100
@@ -36,7 +37,9 @@ export interface TextPiece {
   preset: string | null
   /** The arrangement's sounds, each with how many strokes it has on the field. */
   sounds: readonly { name: string; strokes: number }[]
-  loopLengthSec: number
+  /** How many bars the field is, and its tempo in beats a minute: the loop is that many bars of it. */
+  bars: number
+  bpm: number
   /** How many passes of the loop the export holds. */
   passes: number
   seed: number
@@ -58,6 +61,10 @@ export interface PieceFacts {
   sounds: { name: string; strokes: number }[]
   /** Every stroke on the field. */
   strokes: number
+  /** The loop as the field has it: so many bars at a tempo, to a hundredth of a beat a minute. */
+  bars: number
+  bpm: number
+  /** What those bars come to in seconds, to a hundredth: few tempos divide evenly. */
   loopSec: number
   passes: number
   seed: number
@@ -102,7 +109,9 @@ export function pieceFacts(piece: TextPiece): PieceFacts {
     preset: piece.preset,
     sounds,
     strokes: sounds.reduce((count, sound) => count + sound.strokes, 0),
-    loopSec: piece.loopLengthSec,
+    bars: piece.bars,
+    bpm: hundredths(piece.bpm),
+    loopSec: hundredths(loopLengthAt(piece.bpm, piece.bars)),
     passes: piece.passes,
     seed: piece.seed,
     date: localDay(piece.date),
@@ -126,6 +135,11 @@ function dayInWords(date: string): string {
   return `${day} ${MONTHS[month - 1]} ${year}`
 }
 
+/** A number as the facts carry it: no further than two places. */
+function hundredths(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
 /** "3 strokes", "1 pass". */
 function counted(count: number, noun: string, plural: string): string {
   return `${count} ${count === 1 ? noun : plural}`
@@ -134,6 +148,15 @@ function counted(count: number, noun: string, plural: string): string {
 /** The session's name; a piece never saved is called by its key and the day. */
 function titleFrom(facts: PieceFacts): string {
   return cut(facts.name ?? `${facts.key}, ${dayInWords(facts.date)}`, TITLE_LIMIT)
+}
+
+/**
+ * "4 passes of 16 bars at 120 bpm, 0:32 each": the loop in bars, which is what
+ * the field counts in, and in minutes and seconds as Export says a length.
+ */
+function lengthFrom(facts: PieceFacts): string {
+  const loop = `${barsLabel(facts.bars)} at ${bpmLabel(facts.bpm)} bpm, ${formatDuration(facts.loopSec)}`
+  return `${counted(facts.passes, 'pass', 'passes')} of ${loop}${facts.passes === 1 ? '' : ' each'}`
 }
 
 /** A sentence saying what it is, then one line for each fact the piece has. */
@@ -145,7 +168,7 @@ function descriptionFrom(facts: PieceFacts): string {
     facts.chords.length > 0 ? `Chords: ${facts.chords.join(', ')}` : null,
     `Instrument: ${facts.instrument}${facts.preset ? `, preset ${facts.preset}` : ''}`,
     sounds.length > 0 ? `Sounds: ${sounds.join(', ')}` : null,
-    `Length: ${counted(facts.passes, 'pass', 'passes')} of a ${facts.loopSec} second loop`,
+    `Length: ${lengthFrom(facts)}`,
     `Seed: ${facts.seed}`,
   ]
   return cut(lines.filter((line) => line !== null).join('\n'), DESCRIPTION_LIMIT)
