@@ -101,6 +101,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Select a stroke', where: 'Timeline click', tools: ['select_stroke'] },
       { action: 'Move, resize, repeat, trim a stroke; on or off the grid', where: 'Stroke body and edges; Alt+drag; left and right arrows', tools: ['update_strokes'], note: 'Up and down is also nearer and further away: the row sets a stroke\'s place in the depth.' },
       { action: 'Set how much a stroke\'s height on the field changes its sound', where: 'Paint toolbar, Depth', tools: ['set_depth'] },
+      { action: 'Set how fast strokes left alone sink through the room and fade', where: 'Paint toolbar, Age', tools: ['set_age'], note: 'Ageing happens as the loop plays, for a person and an agent alike; list_strokes says how many passes each stroke has left.' },
       { action: 'Fade in and out; crossfade two strokes of a sound', where: 'Stroke top corners; toolbar Fade in and Fade out', tools: ['update_strokes'], note: 'A crossfade is what overlapping strokes of one sound on shared rows do.' },
       { action: 'Set a stroke\'s own level', where: 'Grip on the stroke\'s line; toolbar Level', tools: ['update_strokes'], note: 'A sound\'s level for all of its strokes is its mixer strip.' },
       { action: 'Mute, reverse', where: 'Toolbar; 0, R', tools: ['update_strokes'] },

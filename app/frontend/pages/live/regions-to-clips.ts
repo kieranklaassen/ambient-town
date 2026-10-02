@@ -7,7 +7,7 @@
 // Where the stroke sits on the field is in the clip too (`paint-depth.ts`):
 // further down it plays quieter, duller, to a side and into the room.
 
-import type { Breakpoint, Clip } from '@kieranklaassen/live-mix'
+import { MAX_CLIP_GAIN_DB, type Breakpoint, type Clip } from '@kieranklaassen/live-mix'
 
 import { sampleSourceId } from '@/audio/arrangement-score'
 import { strokePlace } from './paint-depth'
@@ -58,6 +58,11 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region, de
     clip.pan = place.pan
     if (place.lowpassHz !== null) clip.lowpassHz = place.lowpassHz
     if (place.spaceDb !== null) clip.spaceDb = place.spaceDb
+  } else if (Math.abs(clip.gainDb ?? 0) > MAX_CLIP_GAIN_DB) {
+    // A clip that names no place has its level held to the range of a
+    // loudness trim. One turned further down than that (by hand, or by
+    // fading at the back wall) names the middle, so it plays as low as it says.
+    clip.pan = 0
   }
   if (region.reversed) clip.reversed = true
   const pass = passLengthSec(region)

@@ -11,6 +11,7 @@ import {
   strokePlace,
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
+import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
 import {
   MIN_CLIP_SEC,
   clipEndSec,
@@ -132,15 +133,19 @@ export function describeStroke(stroke: SampleRegion) {
 /**
  * A stroke as the tools hand it over: what it is, and where its row puts it in
  * the depth of the field. A stroke in front, or any stroke on a flat field,
- * has no place to speak of.
+ * has no place to speak of. While the piece ages its strokes, each also says
+ * how many more times the loop comes round before it is gone if nobody
+ * touches it.
  */
 export function describeIn(host: AgentHost) {
-  const depth = host.arrangement.snapshot.depth
+  const { depth, age } = host.arrangement.snapshot
   return (stroke: SampleRegion) => {
     const place = strokePlace(stroke, depth)
-    if (place.depth <= 0) return describeStroke(stroke)
+    const lasts = age > 0 ? { passesLeft: passesLeft(stroke, age) } : {}
+    if (place.depth <= 0) return { ...describeStroke(stroke), ...lasts }
     return {
       ...describeStroke(stroke),
+      ...lasts,
       place: {
         levelDb: place.levelDb,
         pan: place.pan,
@@ -243,6 +248,7 @@ function fieldOf(host: AgentHost) {
     snapSec: SNAP_SEC,
     fieldRows: ROOM_ROWS,
     depth: host.arrangement.snapshot.depth,
+    ageRows: host.arrangement.snapshot.age,
   }
 }
 
@@ -251,7 +257,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_strokes',
     title: 'List strokes',
     description:
-      'The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. Also the size of the field and its depth. Filter by sound or time span.',
+      'The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. Also the size of the field, its depth, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.',
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
@@ -497,6 +503,21 @@ export const strokeTools: AgentTool[] = [
       host.arrangement.setDepth(args.amount)
       await host.settle()
       return { depth: host.arrangement.snapshot.depth, strokes: host.arrangement.strokes.map(describeIn(host)) }
+    },
+  },
+  {
+    name: 'set_age',
+    title: 'Set how fast strokes age',
+    description: `Sets how fast the strokes on the field age: Age in the paint toolbar. While the loop plays, each time it comes round every stroke that was not painted or changed since the last time sinks this many rows back through the room, so it plays quieter, duller and further away as its row says (see set_depth). At the back wall (the last of the ${ROOM_ROWS} rows) it has nowhere to sink and fades instead, ${AGE_FADE_DB_PER_ROW} dB for each row it could not sink, and once its own level would pass ${STROKE_GAIN_MIN_DB} dB it is gone from the field. 0 keeps every stroke where it was put, which is how a new piece starts. Painting a stroke or changing one (update_strokes) keeps it where it is for the pass in which that was done, so what is being worked on stays in front; moving a stroke back up the field gives it its time again. Age itself is no undo step and undo does not bring back a stroke that aged away; setting the age is one. Nothing ages while the loop is stopped. list_strokes says how many passes each stroke has left.`,
+    area: 'strokes',
+    input: object(
+      { rows: choice('Rows a stroke left alone sinks each time the loop comes round; 0 keeps the strokes.', AGE_ROWS) },
+      ['rows'],
+    ),
+    run: async (args: { rows: number }, host) => {
+      host.arrangement.setAge(args.rows)
+      await host.settle()
+      return { ageRows: host.arrangement.snapshot.age, strokes: host.arrangement.strokes.map(describeIn(host)) }
     },
   },
   {
