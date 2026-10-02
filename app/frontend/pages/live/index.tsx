@@ -125,7 +125,6 @@ import { usePluginHost } from './use-plugin-host'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useRenderCount } from './use-render-count'
 import { useTakes } from './use-takes'
-import { DEFAULT_FIELD_ROWS } from './take-rows'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
 
@@ -216,7 +215,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const [browserView, setBrowserView] = useState<BrowserView>(() =>
     initialBrowserView(samples, FACTORY_SAMPLE_ITEMS),
   )
-  const [fieldRows, setFieldRows] = useState<number | null>(null)
   const agent = useAgent({ server: agentServer ?? null, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
   const {
@@ -715,10 +713,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
 
   // Recording the live input ---------------------------------------------------
 
-  // How many rows the field shows; a take is laid on the first free ones.
-  const fieldRowsRef = useRef(DEFAULT_FIELD_ROWS)
-  fieldRowsRef.current = fieldRows ?? DEFAULT_FIELD_ROWS
-
   const recording = useLiveRecording({
     engineRef,
     arrangement,
@@ -732,7 +726,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     layerFadeDb: input.layerFadeNow,
     transportRef,
     changeTransport,
-    fieldRows: () => fieldRowsRef.current,
     takeIds: takes.ids,
     takesReady: takes.ready,
     colourSample,
@@ -1380,7 +1373,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     startSec,
     zoom,
     follow: followState,
-    fieldRows,
     saveState,
     unplayable: unplayableNote,
     tool,
@@ -1785,7 +1777,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
-          onFieldRows={setFieldRows}
           recording={recording.strokes}
           toolbar={
             <PaintToolbar

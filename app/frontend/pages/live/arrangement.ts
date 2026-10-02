@@ -65,6 +65,7 @@ import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { applySourceDuration, effectiveFades, type ClipFades } from './timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
+  clampRow,
   clampRows,
   clampStrokeGainDb,
   type AutomationPoint,
@@ -109,9 +110,12 @@ function paintOf(clip: Clip): Paint {
   const paint: JsonObject =
     typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : {}
   const painted = raw !== undefined
+  const rows = clampRows(finite(paint.rows, DEFAULT_STROKE_ROWS))
   return {
-    row: Math.max(0, Math.round(finite(paint.row, 0))),
-    rows: clampRows(finite(paint.rows, DEFAULT_STROKE_ROWS)),
+    // Inside the room: a stroke saved on a row under it, when the field had as
+    // many rows as the window was tall, is brought up to the back wall.
+    row: clampRow(finite(paint.row, 0), rows),
+    rows,
     gainDb: clampStrokeGainDb(finite(paint.gain, 0)),
     z: finite(paint.z, 0),
     fadeInSec: Math.max(0, finite(paint.fadeIn, painted ? 0 : clip.fadeInSec)),

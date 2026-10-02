@@ -48,7 +48,7 @@ describe('get_state', () => {
     })
     expect(state.timeline).toEqual({
       strokes: 0,
-      fieldRows: 20,
+      fieldRows: 24,
       depth: 1,
       sounds: [],
       canUndo: false,

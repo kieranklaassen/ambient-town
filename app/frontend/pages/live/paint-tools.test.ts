@@ -24,6 +24,7 @@ import {
 } from './paint-tools'
 import {
   LOOP_LENGTH_SEC,
+  ROOM_ROWS,
   ROW_PX,
   createSampleRegion,
   type AutomationPoint,
@@ -87,31 +88,38 @@ describe('paintRow', () => {
   const y = (row: number) => row * ROW_PX + ROW_PX / 2
 
   it('puts the default two-row brush with its top row under the pointer', () => {
-    expect(paintRow(y(0), 2, 8)).toBe(0)
-    expect(paintRow(y(3), 2, 8)).toBe(3)
-    expect(paintRow(3 * ROW_PX, 2, 8)).toBe(3)
-    expect(paintRow(3 * ROW_PX - 1, 2, 8)).toBe(2)
+    expect(paintRow(y(0), 2)).toBe(0)
+    expect(paintRow(y(3), 2)).toBe(3)
+    expect(paintRow(3 * ROW_PX, 2)).toBe(3)
+    expect(paintRow(3 * ROW_PX - 1, 2)).toBe(2)
   })
 
   it('centres taller brushes on the pointer', () => {
-    expect(paintRow(y(3), 1, 8)).toBe(3)
-    expect(paintRow(y(3), 3, 8)).toBe(2)
-    expect(paintRow(y(3), 4, 8)).toBe(2)
+    expect(paintRow(y(3), 1)).toBe(3)
+    expect(paintRow(y(3), 3)).toBe(2)
+    expect(paintRow(y(3), 4)).toBe(2)
   })
 
-  it('keeps the whole stroke inside the field', () => {
-    expect(paintRow(y(0), 4, 8)).toBe(0)
-    expect(paintRow(-30, 2, 8)).toBe(0)
-    expect(paintRow(y(7), 2, 8)).toBe(6)
-    expect(paintRow(y(7), 4, 8)).toBe(4)
-    expect(paintRow(y(20), 1, 8)).toBe(7)
-    // A field shorter than the brush pins it to the top.
-    expect(paintRow(y(2), 4, 3)).toBe(0)
+  it('keeps the whole stroke inside the room', () => {
+    const last = ROOM_ROWS - 1
+    expect(paintRow(y(0), 4)).toBe(0)
+    expect(paintRow(-30, 2)).toBe(0)
+    expect(paintRow(y(last), 2)).toBe(ROOM_ROWS - 2)
+    expect(paintRow(y(last), 4)).toBe(ROOM_ROWS - 4)
+    expect(paintRow(y(40), 1)).toBe(last)
+  })
+
+  it('reads the pointer against rows as tall as they are drawn', () => {
+    // The room fitted into a short pane: rows 12 px tall.
+    expect(paintRow(3 * 12 + 6, 2, 12)).toBe(3)
+    expect(paintRow(ROOM_ROWS * 12 - 1, 2, 12)).toBe(ROOM_ROWS - 2)
+    // And into a tall one.
+    expect(paintRow(3 * 30 + 15, 1, 30)).toBe(3)
   })
 
   it('treats the brush size the way the stroke will be clamped', () => {
-    expect(paintRow(y(7), 9, 8)).toBe(paintRow(y(7), 4, 8))
-    expect(paintRow(y(7), 0, 8)).toBe(paintRow(y(7), 1, 8))
+    expect(paintRow(y(7), 9)).toBe(paintRow(y(7), 4))
+    expect(paintRow(y(7), 0)).toBe(paintRow(y(7), 1))
   })
 })
 

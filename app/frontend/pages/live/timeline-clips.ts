@@ -5,6 +5,7 @@
 import {
   DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
+  ROOM_ROWS,
   clampRows,
   clampStrokeGainDb,
   createRegionId,
@@ -152,9 +153,13 @@ export function trimClipStart(clip: SampleRegion, deltaSec: number): SampleRegio
 
 /**
  * Moves the stroke to other rows, keeping it whole inside the field.
- * `fieldRows` is how many rows the field shows.
+ * `fieldRows` is how many rows the field has: the whole room.
  */
-export function moveClipRows(clip: SampleRegion, deltaRows: number, fieldRows: number): SampleRegion {
+export function moveClipRows(
+  clip: SampleRegion,
+  deltaRows: number,
+  fieldRows: number = ROOM_ROWS,
+): SampleRegion {
   const row = clamp(clip.row + Math.round(deltaRows), 0, Math.max(0, fieldRows - clip.rows))
   if (row === clip.row) return clip
   return { ...clip, row }
