@@ -1740,7 +1740,7 @@ export default function Timeline({
 
   return (
     <section
-      className={`workstation-region flex flex-col border-l border-al-border bg-al-chrome ${className}`}
+      className={`workstation-region lm-pane al-field-pane flex flex-col border-l border-al-border bg-al-chrome ${className}`}
       style={style}
       data-testid="paint-timeline"
       aria-label="Paint field"
@@ -1880,7 +1880,7 @@ export default function Timeline({
                   rowPx={rowPx}
                   majorColumns={MAJOR_COLUMNS}
                   majorRows={2}
-                  className="touch-none border-b border-al-border select-none"
+                  className="al-surface touch-none border-b border-al-border select-none"
                   style={{ cursor: fieldCursor, height: fieldPx }}
                   data-rows={ROOM_ROWS}
                   data-row-px={rowPx}

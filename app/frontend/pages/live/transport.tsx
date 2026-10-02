@@ -346,7 +346,7 @@ export default function Transport({
           type="button"
           onClick={onLinkToggle}
           disabled={!linkable}
-          className={`al-cell min-w-10 border-l border-al-border ${link.status === 'on' ? 'al-cell--on' : ''} ${
+          className={`al-cell al-gap min-w-10 border-l border-al-border ${link.status === 'on' ? 'al-cell--on' : ''} ${
             link.status === 'on' && (link.unfollowedBpm !== null || link.offsetBeats !== 0) ? 'al-cell--target' : ''
           }`}
           aria-pressed={link.status === 'on'}
@@ -372,7 +372,7 @@ export default function Transport({
         onPointerUp={tape?.onPointerUp}
         onPointerCancel={tape?.onPointerUp}
         onLostPointerCapture={tape?.onPointerUp}
-        className={`al-cell relative w-10 in-data-menu:w-[30px] ${playing ? 'al-cell--on' : ''} ${tape ? 'touch-none' : ''} ${tape?.held ? 'cursor-ew-resize' : ''}`}
+        className={`al-cell al-gap relative w-10 in-data-menu:w-[30px] ${playing ? 'al-cell--on' : ''} ${tape ? 'touch-none' : ''} ${tape?.held ? 'cursor-ew-resize' : ''}`}
         data-testid="transport-play-pause"
         data-lead=""
         data-tape={
@@ -493,7 +493,7 @@ export default function Transport({
       <button
         type="button"
         onClick={() => onLoopEnabledChange(!loopEnabled)}
-        className={`al-cell w-10 ${loopEnabled ? 'al-cell--on' : ''}`}
+        className={`al-cell al-gap w-10 ${loopEnabled ? 'al-cell--on' : ''}`}
         aria-pressed={loopEnabled}
         aria-label="Loop"
         data-testid="transport-loop"
@@ -535,7 +535,7 @@ export default function Transport({
             type="button"
             onClick={markers.onPrevious}
             disabled={markers.count === 0}
-            className="al-cell w-5"
+            className="al-cell al-gap w-5"
             aria-label="Previous marker"
             data-testid="marker-previous"
             data-map-target="marker.previous"
@@ -678,7 +678,7 @@ export default function Transport({
             type="button"
             onClick={() => onZoomChange(stepZoom(zoom, -1, mostZoom))}
             disabled={zoom <= ZOOM_MIN}
-            className="al-cell w-5"
+            className="al-cell al-gap w-5"
             aria-label="Zoom out"
             data-testid="zoom-out"
             title="Zoom the timeline out (-)"

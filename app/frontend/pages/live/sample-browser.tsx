@@ -431,7 +431,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
 
   return (
-    <aside className={`workstation-region flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
+    <aside className={`workstation-region lm-pane al-browser flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
       {(presets || chains) && (
         <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Browser">
           {BROWSER_MODES.map(({ id, label }, index) => (
@@ -443,7 +443,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       {mode === 'presets' && presets}
       {mode === 'chains' && chains}
       {mode === 'samples' && (<>
-      <div className="al-bar flex h-5 shrink-0 border-b border-al-border" role="tablist" aria-label="Browser source">
+      <div className="al-bar al-browser__group-end flex h-5 shrink-0 border-b border-al-border" role="tablist" aria-label="Browser source">
         {factorySamples.length > 0 && (
           <button type="button" role="tab" aria-selected={tab === 'factory'} onClick={() => setTab('factory')} className={tabClass(tab === 'factory')} data-testid="browser-tab-factory" {...infoProps('Factory', TAB_INFO.factory)}>Factory</button>
         )}
@@ -459,7 +459,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       {tab === 'made' && make}
       {tab === 'factory' || tab === 'made' ? (
         generate && (
-          <div className="shrink-0 border-b border-al-border" data-testid="generate" {...infoProps('Generate', 'Makes a new sound in the key of the piece: press a kind. Each press draws a new seed, so each is another sound; it is kept under Made and becomes the brush.')}>
+          <div className="al-browser__group-end shrink-0 border-b border-al-border" data-testid="generate" {...infoProps('Generate', 'Makes a new sound in the key of the piece: press a kind. Each press draws a new seed, so each is another sound; it is kept under Made and becomes the brush.')}>
             <div className="al-bar flex h-5">
               <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted" title="A new sound from a seed, in the key of the piece. Change the key and the generated sounds are made again there." {...infoProps('Key of new sounds', 'The key of the piece, which new sounds are made in. Set it with Key in the header: generated sounds are made again in the new key, and factory sounds move to it.')}>New in {generate.keyName}</span>
               <select aria-label="Chord of the key" title="The chord of the key a new sound sits on" value={generateChord ?? ''} onChange={(event) => setGenerateChord(event.target.value === '' ? null : Number(event.target.value))} className="al-field w-20 border-l border-al-border" data-testid="generate-chord" {...infoProps('Chord', 'Which chord of the key a new sound sits on. Any chord leaves it to the draw, which lands on the key\'s own chord most often.')}>
