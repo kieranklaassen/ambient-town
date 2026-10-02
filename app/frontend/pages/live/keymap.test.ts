@@ -271,6 +271,10 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: '?', code: 'Slash', ctrlKey: true, shiftKey: true }))).not.toBe(
       'overlay.shortcuts',
     )
+    // German and the layouts like it type "/" on Shift+7.
+    expect(resolveShortcutAction(event({ key: '/', code: 'Digit7', ctrlKey: true, shiftKey: true }))).toBe(
+      'overlay.shortcuts',
+    )
   })
 
   it('suppresses shortcuts while typing except Escape', () => {
