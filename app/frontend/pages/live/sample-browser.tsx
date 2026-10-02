@@ -45,10 +45,10 @@ export interface TakeSampleItem extends SampleItem {
   durationSec: number
 }
 
-/** What an empty list says, by which list it is. */
+/** What an empty list says, by which list it is. The made list adds how to make one: `emptyMadeHint`. */
 export const EMPTY_LIST_HINTS: Record<BrowserTab, string> = {
   factory: 'No factory sounds.',
-  made: 'Nothing made yet. Say what you want in Make, above, or press a kind for a new sound in the key of the piece.',
+  made: 'Nothing made yet.',
   library: 'No samples yet. Upload one above, or open a folder under Local.',
   local: 'Open a folder of audio files to browse them here.',
   takes: 'Nothing recorded yet. Turn the live input on and press Record (F9): what you play lands on the field and is kept here.',
@@ -88,10 +88,38 @@ const ROW_TITLES: Record<BrowserTab, string> = {
   takes: 'Take',
 }
 
-/** What the info view says of an empty list, by which list it is. */
-const EMPTY_LIST_INFO: Record<BrowserTab, string> = {
+/** The ways a sound gets made from the pane, as far as each can be used here and now. */
+interface MadeWays {
+  /** The Make row is there and the agent behind it can be asked. */
+  make: boolean
+  /** The row of kinds is there. */
+  generate: boolean
+}
+
+/** What the empty Made list says: it points only at what can be used, so not at Make while Make is held. */
+export function emptyMadeHint({ make, generate }: MadeWays): string {
+  if (make && generate) return `${EMPTY_LIST_HINTS.made} Say what you want in Make, above, or press a kind for a new sound in the key of the piece.`
+  if (make) return `${EMPTY_LIST_HINTS.made} Say what you want in Make, above.`
+  if (generate) return `${EMPTY_LIST_HINTS.made} Press a kind above for a new sound in the key of the piece.`
+  return EMPTY_LIST_HINTS.made
+}
+
+/** The same for the info view. */
+function emptyMadeInfo({ make, generate }: MadeWays): string {
+  const how =
+    make && generate
+      ? 'Say what you want in Make, above, such as a slow glassy pad in D, or press a kind for a new one in the key of the piece. It is listed here to paint with.'
+      : make
+        ? 'Say what you want in Make, above, such as a slow glassy pad in D. It is listed here to paint with.'
+        : generate
+          ? 'Press a kind in the row above for a new one in the key of the piece. It is listed here to paint with.'
+          : 'What an agent makes is listed here to paint with.'
+  return `No sound has been made here yet. ${how}`
+}
+
+/** What the info view says of an empty list, by which list it is. The made list's goes by `emptyMadeInfo`. */
+const EMPTY_LIST_INFO: Record<Exclude<BrowserTab, 'made'>, string> = {
   factory: 'There are no factory sounds in this build. Sounds of your own go under Library or Local.',
-  made: 'No sound has been made here yet. Say what you want in Make, above, such as a slow glassy pad in D, or press a kind for a new one in the key of the piece. It is listed here to paint with.',
   library: 'Your library is empty. Upload an audio file with the row above, or open a folder of files under Local.',
   local: 'No folder is open. Open one with the button above and its audio files are listed here, without being uploaded.',
   takes: 'Nothing is recorded yet. Turn the live input on and press Record (R): what you play lands on the field as strokes, and each take is kept here.',
@@ -134,6 +162,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   generate?: GenerateControls
   /** The Make row: it heads the Made tab, and the preset and chain lists, where what it makes is kept. */
   make?: ReactNode
+  /** The Make row can be used now: the agent behind it is there. An empty Made list points at it only then. */
+  makeReady?: boolean
   /** Deletes a made sound: the × on its row. */
   onDeleteMade?: (sample: SampleItem) => void
   /** Made sounds that cannot be deleted now: on the timeline, or the source of another made sound. */
@@ -220,8 +250,9 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onGrab, onDragChange, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onGrab, onDragChange, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
+  const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
   const [ownView, setOwnView] = useState<BrowserView>(() => initialBrowserView(samples, factorySamples))
@@ -515,7 +546,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       )}
       <div ref={list} {...listKeys} aria-label="The samples: up and down pick, Space plays and stops" className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', 'The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it.')}>
         {visible.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? EMPTY_LIST_HINTS[tab] : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
+          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (tab === 'made' ? emptyMadeHint(madeWays) : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
           <div data-testid="sample-list">
             {groups ? groups.map((group) => {

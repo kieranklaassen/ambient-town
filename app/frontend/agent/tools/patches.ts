@@ -203,10 +203,10 @@ async function measurePatch(host: AgentHost, patch: Patch, soundId?: number): Pr
 }
 
 /** Measures a patch about to be kept, and refuses one nothing comes out of. */
-async function measuredToKeep(host: AgentHost, patch: Patch, type: 'preset' | 'chain'): Promise<Measured | Unmeasured> {
+async function measuredToKeep(host: AgentHost, patch: Patch, type: 'preset' | 'chain', soundId?: number): Promise<Measured | Unmeasured> {
   let tried: Awaited<ReturnType<typeof measurePatch>>
   try {
-    tried = await measurePatch(host, patch)
+    tried = await measurePatch(host, patch, soundId)
   } catch (error) {
     // The patch is sound (it was checked); what failed is the trial, and that does not stand in the way of keeping it.
     return { unmeasured: `The trial failed: ${error instanceof Error ? error.message : String(error)}` }
@@ -421,6 +421,10 @@ export const patchTools: AgentTool[] = [
         ),
         instrument: PATCH_DEVICE,
         effects: list('Effects after the instrument, in signal order.', PATCH_DEVICE, { maxItems: 12 }),
+        soundId: {
+          ...SOUND_ID,
+          description: 'The sound a sample instrument (granular, sampler) plays while it is measured. Needs audio running.',
+        },
       },
       ['name'],
     ),
@@ -432,6 +436,7 @@ export const patchTools: AgentTool[] = [
         category?: string
         instrument?: PatchDevice
         effects?: PatchDevice[]
+        soundId?: number
       },
       host,
     ) => {
@@ -453,7 +458,7 @@ export const patchTools: AgentTool[] = [
         instrument,
         effects: effects ?? [],
       })
-      const measured = await measuredToKeep(host, patch, 'preset')
+      const measured = await measuredToKeep(host, patch, 'preset', args.soundId)
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'presets' })
       await host.settle()
