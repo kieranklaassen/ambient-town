@@ -420,6 +420,13 @@ describe('LiveEngine instruments', () => {
     expect(bells.at(-1)).toBe(bell)
     expect(live.document.score).toBe(before)
 
+    // A preset of it, picked while it was still loading, lands all the same.
+    await expect(live.setInstrument('bells', { volume: 0.3 })).resolves.toBe(true)
+    expect(instrumentOf(live.document.score)).toMatchObject({
+      deviceId: 'bells',
+      params: { volume: 0.3 },
+    })
+
     const nodes = ctx.workletNodes.length
     await live.setInstrument(BUILT_IN_INSTRUMENT)
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
