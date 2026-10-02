@@ -5,12 +5,15 @@
 // band of rows that is free for its stretch of time: layers stack down the
 // field, one under the other, and each stays whole.
 
-import { DEFAULT_STROKE_ROWS, LOOP_LENGTH_SEC, type SampleRegion } from './timeline-model'
+import {
+  DEFAULT_STROKE_ROWS,
+  LOOP_LENGTH_SEC,
+  ROOM_ROWS,
+  type SampleRegion,
+} from './timeline-model'
 
 /** The rows a take is laid on: two plays it at the level it was recorded at. */
 export const TAKE_ROWS = DEFAULT_STROKE_ROWS
-/** What the field is taken to hold before it has been measured. */
-export const DEFAULT_FIELD_ROWS = 12
 
 type Placed = Pick<SampleRegion, 'startSec' | 'durationSec' | 'row' | 'rows'>
 
@@ -41,7 +44,7 @@ export function takeRow(
   strokes: readonly Placed[],
   startSec: number,
   durationSec: number,
-  fieldRows: number = DEFAULT_FIELD_ROWS,
+  fieldRows: number = ROOM_ROWS,
   rows: number = TAKE_ROWS,
 ): number {
   const endSec = Math.min(LOOP_LENGTH_SEC, startSec + Math.max(0, durationSec))

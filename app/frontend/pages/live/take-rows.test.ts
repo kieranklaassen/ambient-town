@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_FIELD_ROWS, TAKE_ROWS, takeRow } from './take-rows'
+import { TAKE_ROWS, takeRow } from './take-rows'
+import { ROOM_ROWS } from './timeline-model'
 
 const stroke = (row: number, startSec: number, durationSec: number, rows = 2) => ({
   row,
@@ -46,6 +47,6 @@ describe('takeRow', () => {
 
   it('measures a take to the end of the loop, not past it', () => {
     expect(takeRow([stroke(0, 30, 2)], 28, 10, 2)).toBe(0)
-    expect(DEFAULT_FIELD_ROWS % TAKE_ROWS).toBe(0)
+    expect(ROOM_ROWS % TAKE_ROWS).toBe(0)
   })
 })

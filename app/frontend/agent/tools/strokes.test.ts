@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
-import { DEFAULT_STROKE_ROWS, MAX_STROKE_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
+import {
+  DEFAULT_STROKE_ROWS,
+  MAX_STROKE_ROWS,
+  ROOM_ROWS,
+  SNAP_SEC,
+} from '@/pages/live/timeline-model'
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost, type TestHostOptions } from '../testing'
@@ -172,21 +177,13 @@ describe('add_strokes', () => {
 
   it('keeps a stroke on the field when its row is past the last one', async () => {
     const { host, long } = await setup()
-    host.page.fieldRows = 20
     const painted = await paint(host, [
       { soundId: long.soundId, startSec: 0, row: 99, rows: 4 },
-      { soundId: long.soundId, startSec: 0, row: 19, rows: 1 },
-      { soundId: long.soundId, startSec: 0, row: 19 },
+      { soundId: long.soundId, startSec: 0, row: ROOM_ROWS - 1, rows: 1 },
+      { soundId: long.soundId, startSec: 0, row: ROOM_ROWS - 1 },
     ])
-    expect(painted.map((stroke) => stroke.row)).toEqual([16, 19, 18])
-    for (const stroke of painted) expect(stroke.row + stroke.rows).toBeLessThanOrEqual(20)
-  })
-
-  it('takes any row while the field has not been laid out', async () => {
-    const { host, long } = await setup()
-    host.page.fieldRows = null
-    const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, row: 99 }])
-    expect(stroke.row).toBe(99)
+    expect(painted.map((stroke) => stroke.row)).toEqual([ROOM_ROWS - 4, ROOM_ROWS - 1, ROOM_ROWS - 2])
+    for (const stroke of painted) expect(stroke.row + stroke.rows).toBeLessThanOrEqual(ROOM_ROWS)
   })
 
   it('refuses a brush size outside 1 to the largest, and a row above the top', async () => {
@@ -449,7 +446,7 @@ describe('list_strokes', () => {
     expect(await call(host, 'list_strokes')).toEqual({
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
-      fieldRows: 20,
+      fieldRows: ROOM_ROWS,
       depth: 1,
       total: 0,
       selectedStrokeId: null,
@@ -591,8 +588,8 @@ describe('update_strokes', () => {
 
   it('keeps a stroke on the field when it is moved or grown past the last row', async () => {
     const { host, id } = await one()
-    expect((await update(host, id, { row: 50 })).row).toBe(18)
-    expect(await update(host, id, { rows: 4 })).toMatchObject({ row: 16, rows: 4 })
+    expect((await update(host, id, { row: 50 })).row).toBe(ROOM_ROWS - 2)
+    expect(await update(host, id, { rows: 4 })).toMatchObject({ row: ROOM_ROWS - 4, rows: 4 })
   })
 
   it('keeps a moved stroke inside the loop', async () => {

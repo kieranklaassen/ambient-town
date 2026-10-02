@@ -421,7 +421,6 @@ describe('useLiveRecording', () => {
         layerFadeDb: () => fade.db,
         transportRef,
         changeTransport,
-        fieldRows: () => 12,
         takeIds,
         takesReady: async () => {},
         colourSample: () => 1,
