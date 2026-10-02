@@ -66,8 +66,18 @@ const ISOLATION = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 }
 
-/** What the page may ask for: the microphone for live input, MIDI for controllers. */
-const PERMISSIONS = new Set(['media', 'midi', 'midiSysex'])
+/**
+ * What the page may ask for: the microphone for live input, MIDI for
+ * controllers (with sysex, which an Ableton Push takes its pad colours by),
+ * and USB for the display of a Push and nothing else.
+ */
+const PERMISSIONS = new Set(['media', 'midi', 'midiSysex', 'usb'])
+
+/** Ableton's USB vendor id, and the Push 2 and the Push 3 under it. */
+const ABLETON_USB_VENDOR = 0x2982
+const PUSH_USB_PRODUCTS = new Set([0x1967, 0x1969])
+const isPush = (device) =>
+  device?.vendorId === ABLETON_USB_VENDOR && PUSH_USB_PRODUCTS.has(device?.productId)
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -161,6 +171,20 @@ function allowPermissions() {
     }
     grant(true)
   })
+  // The Push display. A browser shows a chooser for `navigator.usb.requestDevice`;
+  // here the page only ever asks for a Push, so the one plugged in is the answer.
+  defaultSession.on('select-usb-device', (event, details, pick) => {
+    event.preventDefault()
+    const push = fromApp(details.frame?.url) ? details.deviceList.find(isPush) : undefined
+    // Called with nothing, the page's request ends as a chooser closed without a pick.
+    if (push) pick(push.deviceId)
+    else pick()
+  })
+  // And once picked it stays allowed, so the display comes back by itself.
+  defaultSession.setDevicePermissionHandler(
+    ({ deviceType, origin, device }) =>
+      deviceType === 'usb' && fromApp(`${origin}/`) && isPush(device),
+  )
 }
 
 function createWindow() {

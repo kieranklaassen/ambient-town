@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 
-import type { ControlSurface } from '@kieranklaassen/live-mix'
+import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
 import { DeviceChainView, DeviceFrame, type MeterSource } from '@kieranklaassen/live-mix/react'
 
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
@@ -14,8 +14,10 @@ import MidiMapPanel from './midi-map-panel'
 import MixView, { MixSide, type MixProps } from './mixer'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
+import PushPanel from './push-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { Flow, FlowLegend, Hint, InBlock, Level, OutBlock, useStripLevel } from './signal-flow'
+import type { PushHandle } from './use-push'
 import { useRenderCount } from './use-render-count'
 import { STRIP_VIEWS, type StripView } from './workstation-layout'
 
@@ -68,13 +70,20 @@ interface DeviceStripProps {
   onNoteOn: (noteId: number, frequency: number) => void
   onMidiNoteOn: (noteId: number, frequency: number, gain: number) => void
   onNoteOff: (noteId: number) => void
-  onMidiNoteOff: (noteId: number) => void
+  /** `gone`: the key's keyboard went away with the key down. */
+  onMidiNoteOff: (noteId: number, gone?: boolean) => void
+  /** A MIDI keyboard's sustain pedal went down or came up. */
+  onMidiSustain?: (down: boolean) => void
+  /** Where the MIDI block keeps its choice, so a keyboard is back on the next visit. */
+  storage?: StorageLike | null
   /** Latch and scale lock: the Play block, between the keys and MIDI and the chords. */
   play: PlayTools
   /** Generated chords, a note source in front of the instrument. */
   chords: ChordTools
   /** Where MIDI control events land; the map panel edits its table. */
   surface: ControlSurface
+  /** An Ableton Push as a note source and control surface; left out, the strip has no Push block. */
+  push?: PushHandle | null
   liveInput: LiveInputPanelProps
   instrumentId: string
   instrumentLoadingId: string | null
@@ -111,6 +120,9 @@ interface DeviceStripProps {
 }
 
 const CHAIN_PANEL = { knobSize: STRIP_KNOB_SIZE } as const
+
+/** A connected Push plays through its own script: its ports leave the MIDI picker. */
+const isPushPort = (name: string): boolean => parsePushPortName(name) !== null
 
 /** Rows of the module the legend under the channel list wants free; with one, it lies on a single row. */
 const LEGEND_ROWS = 2
@@ -188,9 +200,12 @@ export default function DeviceStrip({
   onMidiNoteOn,
   onNoteOff,
   onMidiNoteOff,
+  onMidiSustain,
+  storage = null,
   play,
   chords,
   surface,
+  push = null,
   liveInput,
   instrumentId,
   instrumentLoadingId,
@@ -404,10 +419,22 @@ export default function DeviceStrip({
                 surface={surface}
                 onNoteOn={onMidiNoteOn}
                 onNoteOff={onMidiNoteOff}
+                onSustain={onMidiSustain}
+                storage={storage}
+                hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
               >
                 <MidiMapPanel enabled={enabled} surface={surface} />
               </MidiControls>
             </DeviceFrame>
+            {push && (
+              <DeviceFrame
+                title="Push"
+                className={`w-60 shrink-0 ${LIST_FRAME} [&>:last-child]:overflow-y-auto`}
+                data-testid="device-push"
+              >
+                <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
+              </DeviceFrame>
+            )}
           </div>
           {keys && (
             <>
