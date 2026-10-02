@@ -26,6 +26,7 @@ import {
   type PaintTool,
   type StrokeHover,
 } from './paint-tools'
+import { KeepGhost } from './keep-ghost'
 import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type SampleDragPayload } from './sample-drag'
@@ -62,6 +63,7 @@ import {
   type ZoomAnchor,
 } from './timeline-view'
 import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
+import type { KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
 
 export type { TransportState } from './transport'
@@ -190,6 +192,10 @@ interface TimelineProps {
   onPaintEnd: () => void
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
+  /** What was just played and is still only in the keep buffer: drawn where it would land. */
+  played?: readonly KeepGhostStroke[]
+  /** A section of what was played was pressed: keep it. */
+  onKeepPlayed?: (section: number) => void
   /** Strokes an agent has proposed: drawn as ghosts, silent until one is kept. */
   proposals?: readonly Proposal[]
   /** The brush went over a ghost: it becomes a stroke. Called inside a gesture, so one drag is one edit. */
@@ -208,6 +214,8 @@ interface TimelineProps {
 
 const NO_RECORDING: readonly RecordingStroke[] = []
 const NO_PROPOSALS: readonly Proposal[] = []
+const NO_PLAYED: readonly KeepGhostStroke[] = []
+const NO_KEEP = () => {}
 
 export default function Timeline({
   regions,
@@ -239,6 +247,8 @@ export default function Timeline({
   onPaintStart,
   onPaintEnd,
   recording = NO_RECORDING,
+  played = NO_PLAYED,
+  onKeepPlayed = NO_KEEP,
   proposals = NO_PROPOSALS,
   onProposalKeep,
   onProposalDrop,
@@ -910,7 +920,7 @@ export default function Timeline({
                   }}
                   data-testid="timeline-surface"
                 >
-                  {regions.length === 0 && recording.length === 0 && proposals.length === 0 && (
+                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && (
                     <p
                       // Over the part of the loop that is in the pane, however far in it is zoomed.
                       className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
@@ -999,6 +1009,17 @@ export default function Timeline({
                         data-testid="recording-stroke"
                         data-landing={take.landing}
                         data-pass={take.pass}
+                      />
+                    ))}
+                  {pxPerSec > 0 &&
+                    played.map((ghost) => (
+                      <KeepGhost
+                        key={ghost.key}
+                        ghost={ghost}
+                        pxPerSec={pxPerSec}
+                        rowPx={rowPx}
+                        pressable={tool === 'select'}
+                        onKeep={onKeepPlayed}
                       />
                     ))}
                   {pxPerSec > 0 &&

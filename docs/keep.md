@@ -1,0 +1,160 @@
+# Keep: what was just played becomes paint
+
+Play the instrument, by the computer keys, a MIDI keyboard, a Push or the
+chords, and what is played shows on the paint field as it is played: the
+sound, with the notes drawn over it. Nothing is armed. If a section of it is
+worth having, press it and it is a stroke, in time with the loop, and it
+plays back from then on.
+
+## What is on the screen
+
+**The field.** Each section of what was just played is drawn as a ghost: a
+dashed outline with the sound's waveform faint inside it and its notes as
+bars over that, higher notes higher. It is drawn where the playhead was as it
+was played, on the first line of the field that is free for it, which is
+where it will land. The section still being played has the brighter outline.
+
+A ghost lasts one pass of the loop. As the playhead comes round to where it
+was played, it is taken away from the front: the buffer only ever holds the
+last 32 seconds.
+
+**Pressing a section.** With the select tool, anywhere on the ghost. With any
+other tool, the small corner at its top left (the field under the rest of the
+ghost is still there to paint on). The section becomes a take, `Keys 1`,
+`Keys 2` and so on, with its stroke where the ghost was. The other ghosts
+stay.
+
+**Keep.** The cell with four corners round a dot in the transport, the key
+left of **1** (`` ` ``), **Mod+Shift+C** (Capture MIDI in Ableton Live), and
+the middle or left pedal of a MIDI keyboard (controllers 66 and 67). It keeps
+everything that is drawn, each section as a take of its own, in one undo
+step. The cell lights when there is something to keep.
+
+**Keep from.** The picker beside the cell says which channel runs into the
+buffer:
+
+| | What is heard | What a Keep makes |
+|---|---|---|
+| Keys | The instrument after its effects and level: keys, MIDI, Push, the chords, an agent's notes | Strokes on the field, where they were played |
+| Input | The live input, as takes are recorded (with or without its effects, as the Input tab says) | Strokes on the field, where they were played |
+| Strokes | All painted sound, with every stroke's place and effects | One take, made the brush. No stroke is laid: it would play over the strokes it was made from |
+| Mix | Everything, as it leaves the master | One take, made the brush |
+
+Changing it empties the buffer. The choice is kept for the next visit.
+
+## What a section is
+
+A pause in the playing ends a section and the next note begins a new one. A
+pause is two seconds with no key down (a held note, the sustain pedal and the
+latch all count as down), or two seconds of silence on a channel that is not
+played with notes. Ambient sounds ring long after the hands have left the
+keys, which is why the notes decide and not the silence.
+
+Where the sound of one section still rings as the next begins, the two
+overlap by a fifth of a second and fade across each other there: the first
+ends on the note the second begins with, the second begins a fifth of a
+second before it. Kept together they lie on one line and add up to what was
+played. Kept alone, each has a short fade where the other was.
+
+Where the sound had died before the next note, the first section ends where
+its sound did and the second begins on its own first sound, with no fades.
+
+The chords' auto play has no pauses, so it is one section for as long as it
+runs.
+
+## Where a section lands
+
+- **The loop is running.** Where the playhead was as each sound was made. A
+  section that ran past the end of the loop is one take with two strokes: one
+  up to the end, one from the top that starts further into the take.
+- **The loop is stopped.** There is no clock to place anything by, so only
+  the newest section is held, and it is drawn and lands at the playhead, from
+  its first sound. Move the playhead and the ghost moves with it.
+- **The transport was started or the playhead moved.** What was played before
+  has no place under the new clock: the buffer starts afresh from there once
+  something is played. Stopping does not do this: what rings on past a stop
+  belongs to what was played before it.
+- **New, or a saved session opened.** What was played belonged to the session
+  that left: the ghosts go, a Keep that was waiting keeps nothing, and what
+  still rings of it is not heard as new playing (until it has died away, a
+  note is struck, or 8 seconds have passed).
+
+A section starts a fiftieth of a second ahead of its first sound and ends a
+twentieth after its last, so an attack is whole and a tail is not clipped.
+
+## Sound that is still ringing
+
+Keep pressed while the newest section still sounds waits for it: the cell
+stays lit and the ghost's outline goes solid until the sound has died away,
+and then it lands whole. The wait ends early when a note is struck (the
+section ends there and fades across into what is played next), when the
+transport is started or the playhead moved (it is cut there with a
+half-second fade), after 8 seconds, or when the section is as long as the
+loop.
+
+## How it is built
+
+- `app/frontend/audio/keep-plan.ts` is the rules, with no Web Audio in it:
+  given how loud each stretch of the capture got, what the transport was
+  doing, where the notes began anew and what has been kept already, it says
+  which sections there are.
+- `app/frontend/audio/keep-buffer.ts` owns a second `TakeRecorder` that never
+  stops. It lets go of what rolls out of the last pass, follows the
+  transport, remembers the notes, cuts sections out and tells the page what
+  to draw about eight times a second.
+- `LiveEngine.keepBuffer()` makes it on first use and taps it onto the
+  channel `setKeepSource` names. Notes reach it from `LiveEngine.noteOn` and
+  `noteOff`, which everything that plays the instrument goes through.
+- `app/frontend/pages/live/use-keep.ts` turns a kept section into a take and
+  its strokes, in one arrangement commit; `keep-ghost.tsx` draws a ghost.
+- A kept section is a take like a recorded one: audio in IndexedDB, a sound
+  under **Takes**, strokes in the arrangement. Its notes are drawn while it
+  is a ghost and counted in the result, but they are not stored with the
+  take: once kept it is audio.
+
+The capture is numbered in frames on the audio clock, and the transport's pin
+is on the same clock, so a frame's place on the timeline is arithmetic, with
+no latency to guess for sound made in the page. The live input is moved
+earlier by its round trip, as takes are (`docs/live-input-latency.md`).
+
+## For an agent
+
+`keep_played` keeps everything drawn, or with `at` (seconds on the loop) the
+section drawn there. `set_keep_source` picks the channel, and without
+arguments lists the sections drawn: where each would land, how long it is,
+how many notes are in it. `play_notes` followed by `keep_played` puts an
+agent's own playing on the timeline as audio.
+
+## What was checked, and what was not
+
+Checked on the built app in headless Chromium, by a script kept with the
+project's files (62 checks):
+
+- A phrase played while the loop ran, then kept: one pass later the output
+  with the stroke playing lined up with the output as it was played at a lag
+  of 0 frames, correlation 1.0000 (the plate reverb off and the field flat,
+  so the two could be laid over each other).
+- Two phrases through a long reverb, the first still ringing at −29 dB when
+  the second began: two sections, kept together, lined up with what was
+  played at 0 frames and 1.0000, across the join as well.
+- Past the end of the loop, stopped at the playhead, the wait for a ring, the
+  cut at the next note, the chords, the computer keyboard, the four channels,
+  the keys, undo, a reload, and New with a Keep waiting and a note ringing.
+
+Not checked:
+
+- Nothing was listened to.
+- No MIDI keyboard, pedal or Push was plugged in. The pedal's press is tested
+  as a function; the keyboard and Push reach the instrument by the same path
+  as the notes the check played.
+- Keep from Input was not run with sound coming in. It is cut by the same
+  rules and moved earlier by the same round trip as a recorded take
+  (`docs/live-looping.md`).
+- The ghost's look had no round on the design canvas.
+
+## Not built
+
+- A master tape of a whole sitting. The buffer is one pass long; an hour
+  wants to be written to disk as it goes.
+- Keep on a Push button, and Keep as a control that can be MIDI-mapped.
+- Keeping the notes with a take, so a kept section could be re-voiced.

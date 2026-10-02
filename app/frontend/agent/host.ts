@@ -40,6 +40,7 @@ import type { AgentPane, StripView } from '@/pages/live/workstation-layout'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
+import type { KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 
 import type { BridgeState } from './bridge'
@@ -152,6 +153,12 @@ export interface AgentPageState {
   }
   /** Recording the live input onto the field: where it stands, and what last went wrong. */
   recording: { state: RecordingState; error: string | null }
+  /**
+   * Keep: the channel its buffer listens to, whether a section is being kept,
+   * how many seconds the Keep button would keep now, and the sections drawn
+   * on the field (one entry per stroke each would lay).
+   */
+  keep: { state: KeepState; source: KeepSource; heldSec: number; sections: readonly KeepSection[] }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -320,6 +327,14 @@ export interface AgentHost {
   startRecording(): Promise<void>
   /** Ends the take where the playhead is; the loop plays on. */
   stopRecording(): Promise<void>
+  /**
+   * Keep: cuts a section of what was just played out of the buffer and lays
+   * it on the field, or makes it a brush. The newest section, or the one
+   * drawn at `atSec` on the loop: what pressing its ghost does.
+   */
+  keepPlayed(atSec?: number): Promise<KeepOutcome>
+  /** Points the keep buffer at another channel; what it held of the last one is let go. */
+  setKeepSource(source: KeepSource): void
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */
   deleteTake(sampleId: number): void
   /** Hands a take to the person's browser as a WAV file; false when its audio is gone. */
