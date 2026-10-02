@@ -110,7 +110,7 @@ The standalone build swaps Inertia for a stub and starts with an empty server li
 
 ### Desktop app: VST3 and Audio Unit plug-ins
 
-The Mac app to download is on the [Releases page](https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest) (`Ambient-Live-mac-universal.dmg`; unsigned, so the Mac asks once: [desktop/README.md](desktop/README.md#download)). From a checkout:
+The Mac app to download is on the [Releases page](https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest) (`Ambient-Town-mac-universal.dmg`; unsigned, so the Mac asks once: [desktop/README.md](desktop/README.md#download)). From a checkout:
 
 ```bash
 npm run desktop:install   # Electron, once
