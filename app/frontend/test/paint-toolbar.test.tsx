@@ -106,6 +106,9 @@ describe('PaintToolbar proposals', () => {
     expect(screen.getByTestId('proposals-count').textContent).toBe('3 proposed')
     expect(screen.getByTestId('proposals-keep').textContent).toBe('Keep all')
     expect(screen.getByTestId('proposals-drop').textContent).toBe('Drop all')
+    // On the row that scrolls, so the depth and the mix keep their room on a narrow field.
+    const row = screen.getByTestId('stroke-bar')
+    expect(row.contains(screen.getByTestId('proposals-bar'))).toBe(true)
 
     fireEvent.click(screen.getByTestId('proposals-keep'))
     expect(props.onKeepProposed).toHaveBeenCalledTimes(1)

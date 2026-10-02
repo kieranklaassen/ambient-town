@@ -593,6 +593,13 @@ export default function Timeline({
       return
     }
 
+    // A ghost under the select tool is listened to, not edited: there is
+    // nothing of it to move yet, and it lies over any stroke on that row.
+    if (tool === 'select' && proposed) {
+      onProposalPress?.(proposed)
+      return
+    }
+
     // The select tool edits a stroke that is pressed; the stroke's own handler
     // has already started that drag. The brush paints over whatever is there.
     if (pressed && tool === 'select') return
@@ -627,12 +634,6 @@ export default function Timeline({
       onClipAdd(region)
       onSelect(region.id)
       onPaintStart(brush.sampleId)
-      return
-    }
-
-    // A ghost under the select tool is listened to, not edited: there is nothing of it to move yet.
-    if (tool === 'select' && proposed) {
-      onProposalPress?.(proposed)
       return
     }
 
@@ -757,6 +758,10 @@ export default function Timeline({
   ) {
     // Paint, erase and automate work on the stroke through the field's handler.
     if (event.button !== 0 || tool !== 'select') return
+    // A ghost takes no pointer of its own, so a press on one lands on the
+    // stroke under it: that press is heard, not a drag. The field's handler has it.
+    const at = locate(event)
+    if (at && proposalAt(proposalsRef.current, at.sec, at.row)) return
     onFollowHold('edit')
     onSelect(clip.id)
     clipDrag.onPointerDown(event, clip, fades)

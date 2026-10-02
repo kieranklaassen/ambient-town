@@ -228,7 +228,7 @@ export default function PaintToolbar({
 }: PaintToolbarProps) {
   return (
     <div className="shrink-0 text-[11px]" data-testid="paint-toolbar">
-      {/* Two rows, so nothing is pushed off the end when the field is narrow: the tools, then the picked stroke. */}
+      {/* Two rows, so nothing is pushed off the end when the field is narrow: the tools, then what an agent has proposed and the picked stroke. */}
       <div className="al-bar flex h-5 items-stretch border-b border-al-border bg-al-panel">
         <div className="flex" role="radiogroup" aria-label="Tool">
           {PAINT_TOOLS.map((entry) => (
@@ -287,6 +287,35 @@ export default function PaintToolbar({
             </button>
           ))}
         </div>
+        {/* The hint takes what room is left and gives it up first when the bar is narrow. */}
+        <p
+          className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted"
+          title={hint}
+          aria-live={hintIsHover ? "off" : "polite"}
+          data-testid="tool-hint"
+        >
+          {hint}
+        </p>
+        <DepthField depth={depth} onChange={onDepthChange} />
+        <button
+          type="button"
+          aria-pressed={mixShown}
+          title={
+            mixShown
+              ? "Show the bottom bar as a chain again"
+              : "Show the mix in the bottom bar: a strip for every sound, the keys, the mic and the master"
+          }
+          onClick={() => onMixShownChange(!mixShown)}
+          className={`al-cell w-10 border-l border-r-0 ${mixShown ? "al-cell--on" : ""}`}
+          data-testid="mixer-toggle"
+        >
+          Mix
+        </button>
+      </div>
+      <div
+        className="al-bar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
+        data-testid="stroke-bar"
+      >
         {/* Only while an agent's proposals wait on the field as ghosts. */}
         {proposed > 0 && (
           <div className="flex shrink-0" data-testid="proposals-bar">
@@ -318,35 +347,6 @@ export default function PaintToolbar({
             </button>
           </div>
         )}
-        {/* The hint takes what room is left and gives it up first when the bar is narrow. */}
-        <p
-          className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted"
-          title={hint}
-          aria-live={hintIsHover ? "off" : "polite"}
-          data-testid="tool-hint"
-        >
-          {hint}
-        </p>
-        <DepthField depth={depth} onChange={onDepthChange} />
-        <button
-          type="button"
-          aria-pressed={mixShown}
-          title={
-            mixShown
-              ? "Show the bottom bar as a chain again"
-              : "Show the mix in the bottom bar: a strip for every sound, the keys, the mic and the master"
-          }
-          onClick={() => onMixShownChange(!mixShown)}
-          className={`al-cell w-10 border-l border-r-0 ${mixShown ? "al-cell--on" : ""}`}
-          data-testid="mixer-toggle"
-        >
-          Mix
-        </button>
-      </div>
-      <div
-        className="al-bar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
-        data-testid="stroke-bar"
-      >
         {selected ? (
           <>
             <span
