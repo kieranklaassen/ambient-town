@@ -125,23 +125,24 @@ function mount(storage: ReturnType<typeof memoryStorage> | null = null, agentOpe
 }
 
 describe('the bottom bar’s view and its height', () => {
-  it('starts on the chain at the chain’s height', () => {
+  it('starts on the mix at the mix’s height', () => {
     const shell = mount()
-    expect(shell.panes.stripView).toBe('chain')
-    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
-  })
-
-  it('gives the mix its own, taller height, and the chain keeps the one it had', () => {
-    const shell = mount()
-    act(() => shell.panes.setStripView('mix'))
     expect(shell.panes.stripView).toBe('mix')
     expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
+  })
+
+  it('gives the chain its own, lower height, and the mix keeps the one it had', () => {
+    const shell = mount()
     act(() => shell.panes.setStripView('chain'))
+    expect(shell.panes.stripView).toBe('chain')
     expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+    act(() => shell.panes.setStripView('mix'))
+    expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
   })
 
   it('remembers what each view was dragged to', () => {
     const shell = mount()
+    act(() => shell.panes.setStripView('chain'))
     shell.dragTo(9)
     expect(shell.rows).toBe(9)
     act(() => shell.panes.setStripView('mix'))
@@ -182,15 +183,15 @@ describe('the bottom bar’s view and its height', () => {
     const storage = memoryStorage()
     const first = mount(storage)
     expect(storage.items.has(STRIP_VIEW_STORAGE_KEY)).toBe(false)
-    act(() => first.panes.setStripView('mix'))
-    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
+    act(() => first.panes.setStripView('chain'))
+    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('chain')
     cleanup()
 
     const next = mount(storage)
-    expect(next.panes.stripView).toBe('mix')
-    expect(next.rows).toBe(DEFAULT_MIX_ROWS)
-    act(() => next.panes.setStripView('chain'))
-    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('chain')
+    expect(next.panes.stripView).toBe('chain')
+    expect(next.rows).toBe(DEFAULT_DEVICE_ROWS)
+    act(() => next.panes.setStripView('mix'))
+    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
   })
 })
 
