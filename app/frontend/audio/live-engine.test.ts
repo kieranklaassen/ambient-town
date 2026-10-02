@@ -1736,6 +1736,74 @@ describe('LiveEngine live input', () => {
     live.disableLiveInput()
     expect(live.liveInputLevel()).toBe(0)
   })
+
+  it('takes a node as the input where a stream goes: a Link channel has no stream', async () => {
+    const { ctx, live } = await build()
+    // What a Link Audio receiver hands over: a node of this context that its owner feeds.
+    const output = ctx.createGain()
+    const before = ctx.streamSources.length
+    live.enableLiveInputNode(output as unknown as AudioNode)
+    expect(live.liveInputEnabled).toBe(true)
+    expect(live.liveInputStream).toBeNull()
+    expect(live.liveInputNode).toBe(output)
+    // No microphone was opened for it.
+    expect(ctx.streamSources).toHaveLength(before)
+    // Through the input format and the input track, into the mix.
+    expect(output.isConnectedTo(live.input.gainNode as unknown as MockAudioNode)).toBe(false)
+    expect(output.reaches(live.input.gainNode as unknown as MockAudioNode)).toBe(true)
+    expect(output.reaches(ctx.destination)).toBe(true)
+    // The meter reads it ahead of the monitor switch, as it does a device.
+    const analysers = ctx.analysers.length
+    live.liveInputLevel()
+    expect(output.reaches(ctx.analysers[analysers])).toBe(true)
+
+    live.disableLiveInput()
+    expect(live.liveInputEnabled).toBe(false)
+    expect(live.liveInputNode).toBeNull()
+    expect(output.reaches(ctx.destination)).toBe(false)
+  })
+
+  it('plays a node in through the channel modes, in the mode last set', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    live.setLiveInputMode('left')
+    const output = ctx.createGain()
+    live.enableLiveInputNode(output as unknown as AudioNode)
+    expect(live.liveInputMode).toBe('left')
+    // The matrix is in the path: the node reaches the mix through a splitter.
+    expect(output.reaches(ctx.destination)).toBe(true)
+    const cells = ctx.gains.filter((gain) => gain.gain.lastEvent('setTargetAtTime')?.args[2] === 0.005)
+    expect(cells.length).toBeGreaterThanOrEqual(4)
+    live.enableLiveInputNode(output as unknown as AudioNode, 'mono')
+    expect(live.liveInputMode).toBe('mono')
+  })
+
+  it('swaps a device for a node and a node for a device, ending only what is its own', async () => {
+    const { ctx, live } = await build()
+    const microphone = mockStream()
+    live.enableLiveInput(microphone.stream)
+    const output = ctx.createGain()
+    live.enableLiveInputNode(output as unknown as AudioNode)
+    // The capture device is released; the node is the input.
+    expect(microphone.stopped).toEqual(['mic'])
+    expect(ctx.streamSources[0].reaches(ctx.destination)).toBe(false)
+    expect(output.reaches(ctx.destination)).toBe(true)
+
+    const second = mockStream()
+    live.enableLiveInput(second.stream)
+    expect(live.liveInputNode).toBeNull()
+    expect(live.liveInputStream).toBe(second.stream)
+    // Unwired, and left to whoever made it: nothing of the node's own was disconnected.
+    expect(output.reaches(ctx.destination)).toBe(false)
+    expect(ctx.streamSources[1].reaches(ctx.destination)).toBe(true)
+  })
+
+  it('says how long the master’s chain holds the sound back', async () => {
+    const { live } = await build()
+    const report = live.engine.latencyReport()
+    expect(live.masterLatencySec()).toBeCloseTo(report.masterSamples / report.sampleRate, 12)
+    expect(live.masterLatencySec()).toBeGreaterThanOrEqual(0)
+  })
 })
 
 describe('LiveEngine keeping what was played', () => {
@@ -1875,6 +1943,22 @@ describe('LiveEngine recording the live input', () => {
     expect(ctx.streamSources[1].reaches(node)).toBe(true)
     live.disableLiveInput()
     expect(ctx.streamSources[1].reaches(node)).toBe(false)
+  })
+
+  it('records a node played in as the input, with its effects or as it comes in', async () => {
+    const { ctx, live } = await build()
+    await live.loopRecorder(handlers, takeDevices)
+    const node = capture(ctx)
+    const output = ctx.createGain()
+    live.enableLiveInputNode(output as unknown as AudioNode)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    expect(fader.isConnectedTo(node)).toBe(true)
+    expect(output.reaches(node)).toBe(true)
+    live.setRecordWet(false)
+    expect(fader.isConnectedTo(node)).toBe(false)
+    expect(output.reaches(node)).toBe(true)
+    live.disableLiveInput()
+    expect(output.reaches(node)).toBe(false)
   })
 
   it('records in time with the transport the engine plays on', async () => {

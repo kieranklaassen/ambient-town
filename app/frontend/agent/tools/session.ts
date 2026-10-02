@@ -2,6 +2,7 @@
 // layout of the page, saving, and the sessions saved to the account.
 
 import { chordNames } from '@/audio/chords'
+import { linkSenderLabel, parseLinkInputId } from '@/audio/link-receive'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
@@ -201,6 +202,12 @@ function describeFile(file: SessionFile) {
 }
 
 /** The whole session in one object: what a person takes in at a glance. */
+/** A channel that has appeared on Link, as the top bar names it, with the id that makes it the input. */
+function linkOffer(deviceId: string) {
+  const channel = parseLinkInputId(deviceId)
+  return { deviceId, name: channel ? linkSenderLabel(channel) : deviceId }
+}
+
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
@@ -323,6 +330,10 @@ export function describeState(host: AgentHost) {
       device: state.input.deviceLabel,
       monitor: state.controls['input.monitor'] >= 0.5,
       error: state.input.error,
+      // A Link channel that is switched on and not in the session: it attaches by itself.
+      ...(state.input.waiting ? { waitingFor: state.input.notice ?? state.input.deviceLabel } : {}),
+      // Channels that have appeared on Link and are said in the top bar: set_input_source takes one.
+      ...(state.input.linkOffers.length > 0 ? { appearedOnLink: state.input.linkOffers.map(linkOffer) } : {}),
     },
     auditioning: { soundId: state.playingSampleId, patchId: state.previewingId },
     // What export_audio is set to, whether one is rendering, and what the last one wrote and measured.

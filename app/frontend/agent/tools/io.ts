@@ -18,11 +18,13 @@ import {
 } from '@/audio/audio-output'
 import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_MIN_SEC, BOUNCE_FADE_SEC } from '@/audio/bounce'
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
+import { parseLinkInputId } from '@/audio/link-receive'
 import { MP3_BITRATE_KBPS } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, MAX_EXPORT_SEC, maxExportPasses } from '@/audio/passes'
 import { LIVE_CONTROLS, liveControl, liveControlFor, type LiveControlId } from '@/audio/live-controls'
 import { EXPORT_FORMATS, EXPORT_SHAPES, type ExportSettings } from '@/pages/live/export-settings'
 import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
+import { LINK_INPUT_REFUSALS } from '@/pages/live/live-input-settings'
 import { KEEP_SOURCES, keepLands, type KeepSource } from '@/pages/live/use-keep'
 
 import type { AgentHost } from '../host'
@@ -46,6 +48,29 @@ const CONTROL_ID = choice(
   LIVE_CONTROLS.map((spec) => spec.id),
 )
 
+/**
+ * How the input stands when what it is set to is a Link Audio channel another
+ * program sends; nothing for a device. `state` is `playing` once its sound
+ * comes in, `opening` while its receiver is made, `waiting` while it is
+ * switched on and not there (`waitingFor` says for what), `off` otherwise.
+ */
+function describeLinkInput(host: AgentHost) {
+  const { input } = host.state()
+  const channel = parseLinkInputId(input.deviceId)
+  if (!channel) return {}
+  const state = input.enabled ? 'playing' : input.busy ? 'opening' : input.waiting ? 'waiting' : 'off'
+  return {
+    link: {
+      channel: channel.name,
+      peerName: channel.peerName,
+      state,
+      ...(input.notice ? { waitingFor: input.notice } : {}),
+      // How far behind its sender the channel plays; null until its first audio has settled it.
+      ...(input.enabled ? { delayMs: input.linkDelaySec === null ? null : round(input.linkDelaySec * 1000, 1) } : {}),
+    },
+  }
+}
+
 function describeInput(host: AgentHost) {
   const state = host.state()
   const round3 = (value: number | null | undefined) => (value == null ? null : round(value * 1000, 1))
@@ -53,7 +78,15 @@ function describeInput(host: AgentHost) {
     enabled: state.input.enabled,
     device: state.input.deviceLabel,
     deviceId: state.input.deviceId,
-    devices: state.input.devices.map(({ id, label }) => ({ deviceId: id, name: label })),
+    devices: state.input.devices.map(({ id, label, link }) => ({
+      deviceId: id,
+      name: label,
+      // A Link Audio channel another program sends: the channel's name and the program's.
+      ...(link ? { kind: 'link', channel: link.name, peerName: link.peerName } : {}),
+      // The top bar is saying this one has appeared, with a press that takes it as the input.
+      ...(state.input.linkOffers.includes(id) ? { announced: true } : {}),
+    })),
+    ...describeLinkInput(host),
     channels: state.input.mode,
     monitor: state.controls['input.monitor'] >= 0.5,
     level: round(state.controls['input.level'], 3),
@@ -64,6 +97,7 @@ function describeInput(host: AgentHost) {
       layerFadeDb: state.input.layerFadeDb,
       movedEarlierMs: round3(state.input.takeLatency.sec),
       movedEarlierBy: state.input.takeLatency.source,
+      ...(state.input.takeLatency.settling ? { settling: true } : {}),
     },
     latency: state.latency
       ? {
@@ -194,7 +228,7 @@ export const ioTools: AgentTool[] = [
     name: 'set_live_input',
     title: 'Live input on or off',
     description:
-      'Turns the microphone or instrument input on or off: the switch on the Mic channel ("input"). Turning it on makes the browser ask the person for the microphone the first time; only they can answer that. Its level, pan and monitoring are set_control\'s input.level, input.pan and input.monitor.',
+      'Turns the microphone or instrument input on or off: the switch on the Mic channel ("input"). Turning it on makes the browser ask the person for the microphone the first time; only they can answer that. When the device is a Link Audio channel (set_input_source) no microphone is asked for: the channel plays in if it is in the Link session, and is otherwise waited for (link.state "waiting", with what for) and attaches by itself when it appears. Its level, pan and monitoring are set_control\'s input.level, input.pan and input.monitor.',
     area: 'input',
     input: object({ enabled: boolean('Capture the input.') }, ['enabled']),
     needsAudio: true,
@@ -204,7 +238,10 @@ export const ioTools: AgentTool[] = [
       else host.disableLiveInput()
       await host.settle()
       const input = describeInput(host)
-      if (args.enabled && !input.enabled) {
+      const { waiting, busy, kind } = host.state().input
+      // A Link channel that is not there yet is switched on and waited for: that is not a failure.
+      if (args.enabled && !input.enabled && !waiting && !busy) {
+        if (kind === 'link') fail(`The live input did not start: ${(input.error ?? 'the Link channel could not be listened to').replace(/\.$/, '')}.`)
         fail(`The live input did not start: ${(input.error ?? 'the browser did not give a microphone').replace(/\.$/, '')}. The person has to allow the microphone for this page.`)
       }
       return input
@@ -214,7 +251,7 @@ export const ioTools: AgentTool[] = [
     name: 'get_live_input',
     title: 'Read the live input',
     description:
-      'The live input as its panel shows it: on or off, the device and the devices there are to choose from, which channels are used, monitoring, level and pan, how takes are recorded (with the input\'s effects or not, how far earlier layers fade each pass, how far a take is moved earlier to sit where it was played), and the latency figures (the audio context\'s own, and the measured round trip once measure_latency has run).',
+'The live input as its panel shows it: on or off, the device and the devices there are to choose from, which channels are used, monitoring, level and pan, how takes are recorded (with the input\'s effects or not, how far earlier layers fade each pass, how far a take is moved earlier to sit where it was played), and the latency figures (the audio context\'s own, and the measured round trip once measure_latency has run). In the desktop app with Ableton Link on (set_link), the audio channels other Link programs send (Ableton Live 12.4 or later, for one) are listed after the hardware inputs, marked kind "link" with the channel and the program that sends it. One marked announced has just appeared, and the top bar offers it to the person with a press that does what set_input_source and then set_live_input do. While the input is set to one, link says how it stands (playing, opening, waiting and what for, or off) and delayMs how far behind its sender it plays, and its takes are movedEarlierBy "link": placed by the beat Link carries, exactly, with nothing measured.',
     area: 'input',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -224,7 +261,7 @@ export const ioTools: AgentTool[] = [
     name: 'set_input_source',
     title: 'Choose the input device and how takes are recorded',
     description:
-      'Sets what the live input listens to and how it is recorded; give only what should change. deviceId picks the device (from get_live_input; "default" is whatever the browser offers first, and names only show once the person has allowed the microphone). channels: stereo keeps inputs 1 and 2 left and right, mono sums them into the middle, left and right take input 1 or 2 alone, in the middle (a microphone or guitar on one socket of an interface). recordWithEffects: takes carry the input channel\'s effects and level (true), or the input as it comes in (false). layerFadeDb makes the looper a tape loop: each time the loop lays down a new layer, the earlier layers of that recording drop by this many dB on their mixer rows (0 keeps them).',
+'Sets what the live input listens to and how it is recorded; give only what should change. deviceId picks the device (from get_live_input; "default" is whatever the browser offers first, and names only show once the person has allowed the microphone). A deviceId of kind "link" is another program\'s audio sent over Ableton Link: it needs no microphone, comes in where a microphone would (heard, recorded as takes on the beat, painted with), and stays the same id from session to session; one that is not in the session now is waited for once the input is on. channels: stereo keeps inputs 1 and 2 left and right, mono sums them into the middle, left and right take input 1 or 2 alone, in the middle (a microphone or guitar on one socket of an interface). recordWithEffects: takes carry the input channel\'s effects and level (true), or the input as it comes in (false). layerFadeDb makes the looper a tape loop: each time the loop lays down a new layer, the earlier layers of that recording drop by this many dB on their mixer rows (0 keeps them).',
     area: 'input',
     input: object({
       deviceId: string('A deviceId from get_live_input, or "default".'),
@@ -239,7 +276,11 @@ export const ioTools: AgentTool[] = [
       if (args.deviceId !== undefined) {
         const state = host.state()
         const known = args.deviceId === 'default' || state.input.devices.some((device) => device.id === args.deviceId)
-        if (!known) fail(`There is no input device "${args.deviceId}". get_live_input lists the ones there are; "default" always works.`)
+        // A Link channel is named by an id that outlasts the session, so one that is not there now can be asked for.
+        const channel = parseLinkInputId(args.deviceId)
+        if (channel && state.input.linkInputs === 'absent') fail(LINK_INPUT_REFUSALS.browser)
+        if (channel && state.input.linkInputs === 'unsupported') fail(LINK_INPUT_REFUSALS.unsupported)
+        if (!known && !channel) fail(`There is no input device "${args.deviceId}". get_live_input lists the ones there are; "default" always works.`)
         host.setInputDevice(args.deviceId === 'default' ? null : args.deviceId)
       }
       if (args.channels !== undefined) host.setInputMode(args.channels)
@@ -386,12 +427,15 @@ export const ioTools: AgentTool[] = [
     name: 'measure_latency',
     title: 'Measure round-trip latency',
     description:
-      'Plays a short chirp and times its return through the live input (speakers to microphone, or a loopback cable): the Measure button. The input has to be on. Returns the round trip in milliseconds, or says no loopback was heard.',
+'Plays a short chirp and times its return through the live input (speakers to microphone, or a loopback cable): the Measure button. The input has to be on. Returns the round trip in milliseconds, or says no loopback was heard. Not for a Link Audio channel: its sound takes no way out and back in, and its takes are placed by the beat Link carries.',
     area: 'input',
     input: NO_ARGUMENTS,
     needsAudio: true,
     run: async (_args, host) => {
       needEngine(host)
+      if (parseLinkInputId(host.state().input.deviceId)) {
+        fail('The input is a Link channel, which has no round trip to measure: its takes are placed by the beat Link carries (get_live_input says by how much).')
+      }
       if (!host.state().input.enabled) fail('Turn the live input on first (set_live_input).')
       await host.measureLatency()
       await host.settle()

@@ -13,12 +13,13 @@ import AudioRows, { type AudioSettings } from './audio-settings'
 import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
 import type { LinkAudioState } from '@/audio/link-sync'
+import { HOST_REBUILD_COMMAND } from './live-input-settings'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import type { KeyPassed, KeySource } from '@/agent/desktop'
 import type { AgentKey } from './use-agent-key'
 import type { OutsideAgent } from './use-outside-agent'
 
-/** Ableton Link's two switches, as the panel shows them. */
+/** Ableton Link's two switches, as the panel shows them, and whether audio can come in over it. */
 export interface LinkSettings {
   /** Link is on: the switches only do something then, and say so otherwise. */
   on: boolean
@@ -27,6 +28,29 @@ export interface LinkSettings {
   audio: LinkAudioState
   audioError: string | null
   onAudioChange: (on: boolean) => void
+  /**
+   * The plug-in host can receive Link Audio, so the channels other programs
+   * send are among the input devices. One built before it could cannot, and
+   * the panel says how to build it again. Left out, it is taken as able.
+   */
+  canReceive?: boolean
+}
+
+/** The line under the Link switches: where audio from Link comes in, or what stands in its way. */
+export function linkReceiveLine(link: Pick<LinkSettings, 'on' | 'canReceive'>): string {
+  if (link.canReceive === false) return `To take audio in from Link, build the plug-in host again: ${HOST_REBUILD_COMMAND}`
+  return link.on ? 'Audio from Link: pick a channel under In.' : 'Audio from Link shows under In once Link is on.'
+}
+
+/** The same at more length, for the info view. */
+function linkReceiveInfo(link: Pick<LinkSettings, 'on' | 'canReceive'>): string {
+  if (link.canReceive === false) {
+    return `This plug-in host was built before the app could take audio in over Link, so the channels other programs send are not offered as inputs. Run ${HOST_REBUILD_COMMAND} in the app folder and start the app again. Sending audio to Link works as it is.`
+  }
+  return infoText(
+    'A channel another Link program sends, Ableton Live for one, is listed among the input devices: under In above, and in the Mic tab. Picked and switched on, it is heard, recorded and painted with like a microphone.',
+    !link.on && 'The channels show once Link is on: the Link cell in the transport.',
+  )
 }
 
 /** What the Link Audio row says at its right edge. */
@@ -684,6 +708,15 @@ export default function SettingsMenu({
                     {linkAudioLabel(link.audio)}
                   </span>
                 </button>
+                <p
+                  className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+                  role="status"
+                  data-testid="link-receive"
+                  data-can-receive={link.canReceive !== false}
+                  {...infoProps('Audio from Link', linkReceiveInfo(link))}
+                >
+                  {linkReceiveLine(link)}
+                </p>
               </>
             )}
             <button

@@ -22,7 +22,9 @@
 //   start/stop   When that is switched on here and in the peer: Play and Stop
 //                in either start and stop both.
 //   audio        Link Audio: the master as a channel peers can listen to, on
-//                the beat (Live records or monitors it like an input).
+//                the beat (Live records or monitors it like an input). And the
+//                other way: the channels peers send are listed, and one of
+//                them can be listened to and played in as the live input.
 //
 // A hand on the tape (the transport's rate off 1) is left alone: nothing is
 // pulled back while it is held, and when it lets go the field keeps the
@@ -43,6 +45,15 @@ import {
   type NativeLinkState,
 } from '@kieranklaassen/live-mix/native'
 
+import {
+  hostReceivesLinkAudio,
+  linkInputId,
+  openLinkReceiver,
+  sameLinkChannel,
+  type LinkAudioReceiverLike,
+  type LinkChannel,
+  type LinkChannelName,
+} from './link-receive'
 import { BEAT_SEC, BEATS_PER_BAR, MAX_BPM, MIN_BPM, clampBpm } from './tempo'
 
 /** Where the Link choices are kept. */
@@ -72,6 +83,7 @@ interface StorageLike {
 export interface LinkPreferences {
   enabled: boolean
   startStopSync: boolean
+  /** The master is sent to the session as a channel. Hearing the session's channels does not wait for it. */
   audio: boolean
 }
 
@@ -106,12 +118,37 @@ export type LinkStatus =
   | 'off'
   | 'on'
 
-/** Link Audio, as the settings show it. */
+/** Sending the master over Link Audio, as the settings show it. */
 export type LinkAudioState =
   | 'off'
   /** Switched on, and waiting for Link or for the audio engine. */
   | 'waiting'
   | LinkAudioStatus
+
+/** No channel to listen to: the one list every state without channels shares. */
+export const NO_LINK_CHANNELS: readonly LinkChannel[] = Object.freeze([])
+
+/** How listening to one channel of the session stands, as whoever asked for it is told. */
+export type LinkReceiveState =
+  /** The plug-in host cannot receive Link Audio: it was built before it could, or without Link. */
+  | { status: 'unsupported' }
+  /** Link is off, so there is no session to hear. */
+  | { status: 'link-off' }
+  /** The channel is not in the session: not yet, or not any more. */
+  | { status: 'waiting' }
+  /** The channel is there and its receiver is being made. */
+  | { status: 'opening' }
+  /**
+   * The channel's sound comes out of `output`. `delaySec` is how far behind
+   * its sender it plays; null until the first audio has settled it.
+   */
+  | { status: 'playing'; output: AudioNode; delaySec: number | null }
+  /**
+   * The receiver could not be made (`opening`) or closed while it played
+   * (`playing`). It is tried again when the channel comes back. `detail` is
+   * the library's own text: for the log, not for the screen.
+   */
+  | { status: 'failed'; during: 'opening' | 'playing'; detail: string }
 
 export interface LinkSyncState {
   status: LinkStatus
@@ -123,6 +160,14 @@ export interface LinkSyncState {
   audio: LinkAudioState
   /** Why Link Audio is not sending, when it should be. */
   audioError: string | null
+  /** The plug-in host can receive Link Audio; one built before it could cannot. */
+  canReceive: boolean
+  /**
+   * The channels of the session a person could listen to: the ones peers
+   * send (the host never lists this app's own). Empty while Link is off. The
+   * same array for as long as the channels are the same.
+   */
+  channels: readonly LinkChannel[]
   /** The session's tempo when it is one the field cannot take, and so does not follow; null otherwise. */
   unfollowedBpm: number | null
   /** Play was pressed and the transport is waiting for its place in the bar. */
@@ -174,6 +219,13 @@ export interface LinkSyncOptions {
     client: NativeHostClient,
     link: NativeLink,
   ) => Promise<LinkAudioSenderLike>
+  /** Replaces `openLinkReceiver` in tests. */
+  createReceiver?: (
+    context: AudioContext,
+    client: NativeHostClient,
+    link: NativeLink,
+    channelId: string,
+  ) => Promise<LinkAudioReceiverLike>
 }
 
 /** The slice of `LinkAudioSender` this module uses. */
@@ -199,6 +251,18 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Whether two tellings of how listening stands say the same thing. */
+function sameReceiveState(one: LinkReceiveState, other: LinkReceiveState): boolean {
+  if (one.status !== other.status) return false
+  if (one.status === 'playing' && other.status === 'playing') {
+    return one.output === other.output && one.delaySec === other.delaySec
+  }
+  if (one.status === 'failed' && other.status === 'failed') {
+    return one.during === other.during && one.detail === other.detail
+  }
+  return true
+}
+
 export class LinkSync {
   private readonly link: NativeLink
   private readonly client: NativeHostClient
@@ -206,6 +270,8 @@ export class LinkSync {
   private readonly storage: StorageLike | null
   private readonly now: () => number
   private readonly createSender: NonNullable<LinkSyncOptions['createSender']>
+  private readonly createReceiver: NonNullable<LinkSyncOptions['createReceiver']>
+  private readonly canReceive: boolean
   private readonly listeners = new Set<() => void>()
   private preferences: LinkPreferences
   private current: LinkSyncState
@@ -231,6 +297,22 @@ export class LinkSync {
   private tapped: LinkEngine['master'] | null = null
   private senderOpening: Promise<void> | null = null
   private audioError: string | null = null
+  // The channels a person could listen to, kept so the same list is the same array.
+  private channels: readonly LinkChannel[] = NO_LINK_CHANNELS
+  // The channel that is listened to, who is told how that stands, and what they were last told.
+  private listening: {
+    wanted: LinkChannelName
+    heard: (state: LinkReceiveState) => void
+    told: LinkReceiveState | null
+  } | null = null
+  // The receiver that plays that channel in, with the id the channel had when it was opened.
+  private receiver: { channelId: string; node: LinkAudioReceiverLike } | null = null
+  // The id a receiver is being made for.
+  private receiverOpening: string | null = null
+  // The id a receiver failed on: not tried again until the channel has gone and come back, or has a new id.
+  private receiverFailed: string | null = null
+  // Bumped whenever a receiver is let go or another is asked for, so one that was being made knows it is stale.
+  private receives = 0
   // The session's tempo while it is one the field cannot take.
   private unfollowedBpm: number | null = null
   // Play was pressed and the transport has not yet reached its place in the bar.
@@ -253,6 +335,8 @@ export class LinkSync {
       options.createSender ??
       ((context, host, session) =>
         LinkAudioSender.create(context, host, session, { name: LINK_AUDIO_CHANNEL }))
+    this.createReceiver = options.createReceiver ?? openLinkReceiver
+    this.canReceive = link.available && hostReceivesLinkAudio(client)
     this.preferences = readLinkPreferences(this.storage)
     this.current = this.describe()
     this.unsubscribe = link.onChange((state, previous) => this.sessionChanged(state, previous))
@@ -302,6 +386,7 @@ export class LinkSync {
       this.held = false
     }
     this.announce()
+    this.settleReceiver()
   }
 
   /** Whether Play and Stop are shared with peers that share theirs. */
@@ -312,15 +397,42 @@ export class LinkSync {
     this.announce()
   }
 
-  /** Whether the master is sent as a Link Audio channel. It is sent while Link is on. */
+  /**
+   * Whether the master is sent as a Link Audio channel. It is sent while Link
+   * is on. Link Audio itself stays on in the host for as long as Link is, so
+   * that the channels peers send are listed whether or not this app sends.
+   */
   async setAudio(audio: boolean): Promise<void> {
     if (!this.link.available) return
     this.remember({ audio })
     this.audioError = null
-    if (this.link.state.enabled) await this.link.set({ audio })
     if (audio) await this.startAudio()
     else this.stopAudio()
     this.announce()
+  }
+
+  /**
+   * Listens to one channel of the session and plays it in, for the live
+   * input. The channel is named as a person knows it, since its id is another
+   * in the next session. `heard` is told how it stands, now and each time
+   * that changes: while the channel plays it is handed the node its sound
+   * comes out of, to connect on. A channel that is not there is waited for
+   * and opened when it appears; one that goes away is waited for again. One
+   * channel is listened to at a time: asking for another lets the first go.
+   * Returns the function that stops listening, after which `heard` is told
+   * nothing more and the node is no longer fed.
+   */
+  listen(wanted: LinkChannelName, heard: (state: LinkReceiveState) => void): () => void {
+    this.letReceiverGo()
+    const listening = { wanted, heard, told: null }
+    this.listening = listening
+    this.receiverFailed = null
+    this.settleReceiver()
+    return () => {
+      if (this.listening !== listening) return
+      this.listening = null
+      this.letReceiverGo()
+    }
   }
 
   /** The field's tempo was changed here, by hand or by a tool: the session takes it. */
@@ -405,6 +517,7 @@ export class LinkSync {
   /** The audio engine exists now: Link Audio that was waiting for it starts. */
   engineStarted(): void {
     if (this.preferences.audio && this.link.state.enabled) void this.startAudio()
+    this.settleReceiver()
   }
 
   /**
@@ -467,6 +580,8 @@ export class LinkSync {
     this.watched?.stop()
     this.watched = null
     this.stopAudio()
+    this.listening = null
+    this.letReceiverGo()
     this.unsubscribe()
     this.link.dispose()
     this.listeners.clear()
@@ -486,7 +601,9 @@ export class LinkSync {
         startStopSync: this.preferences.startStopSync,
       })
     }
-    await this.link.set({ enabled: true, audio: this.preferences.audio })
+    // Link Audio is on for as long as Link is, whether or not the master is
+    // sent: the host lists the channels peers send only while it is.
+    await this.link.set({ enabled: true, audio: true })
     if (this.preferences.audio) await this.startAudio()
     this.announce()
   }
@@ -498,6 +615,8 @@ export class LinkSync {
       if (state.startStopSync && state.playing !== previous.playing) this.followPlaying(state.playing)
     }
     this.announce()
+    // A channel that came, went or came back under another id.
+    this.settleReceiver()
   }
 
   private followTempo(state: NativeLinkState): void {
@@ -616,6 +735,145 @@ export class LinkSync {
     sender.dispose()
   }
 
+  /**
+   * Brings the receiver in line with what is listened to and what the session
+   * holds now: opens it when the channel is there, lets it go when the
+   * channel or Link is not, and tells whoever listens how it stands.
+   */
+  private settleReceiver(): void {
+    const listening = this.listening
+    if (!listening || this.disposed) return
+    if (!this.canReceive) {
+      this.tell({ status: 'unsupported' })
+      return
+    }
+    if (!this.link.state.enabled) {
+      this.receiverFailed = null
+      this.tell({ status: 'link-off' })
+      this.letReceiverGo()
+      return
+    }
+    const channel = this.channelsNow().find((each) => sameLinkChannel(each, listening.wanted))
+    if (!channel) {
+      this.receiverFailed = null
+      this.tell({ status: 'waiting' })
+      this.letReceiverGo()
+      return
+    }
+    // Playing already, being opened, or failed on this very id: nothing new to do.
+    if (this.receiver?.channelId === channel.id) return
+    if (this.receiverOpening === channel.id || this.receiverFailed === channel.id) return
+    const engine = this.field.engine()
+    if (!engine) {
+      // No audio engine to play it into yet: `engineStarted` comes back here.
+      this.tell({ status: 'opening' })
+      return
+    }
+    // The same two names under another id: the channel came back in a new session.
+    this.tell({ status: 'opening' })
+    this.letReceiverGo()
+    void this.openReceiver(engine, channel.id)
+  }
+
+  private async openReceiver(engine: LinkEngine, channelId: string): Promise<void> {
+    const token = ++this.receives
+    this.receiverOpening = channelId
+    try {
+      const node = await this.createReceiver(engine.context, this.client, this.link, channelId)
+      // Let go, or asked for another, while it was being made.
+      if (token !== this.receives) {
+        node.dispose()
+        return
+      }
+      this.receiverOpening = null
+      if (node.status === 'closed') {
+        node.dispose()
+        throw new Error('The receiver closed as it opened.')
+      }
+      node.onStatus = (status, reason) => {
+        if (status === 'closed') this.receiverClosed(node, reason)
+      }
+      node.onDelay = () => this.tellPlaying(node)
+      this.receiver = { channelId, node }
+      this.tellPlaying(node)
+    } catch (error) {
+      if (token !== this.receives) return
+      this.receiverOpening = null
+      this.receiverFailed = channelId
+      this.tell({ status: 'failed', during: 'opening', detail: message(error) })
+    }
+  }
+
+  /** A receiver's connection ended under it: the channel is waited for again. */
+  private receiverClosed(node: LinkAudioReceiverLike, reason: string | undefined): void {
+    const held = this.receiver
+    if (held?.node !== node) return
+    this.receiverFailed = held.channelId
+    this.tell({ status: 'failed', during: 'playing', detail: reason ?? '' })
+    this.letReceiverGo()
+    // The channel may have gone from the session already.
+    this.settleReceiver()
+  }
+
+  private tellPlaying(node: LinkAudioReceiverLike): void {
+    if (this.receiver?.node !== node) return
+    this.tell({ status: 'playing', output: node.output, delaySec: node.delaySec })
+  }
+
+  /** Tells whoever listens how it stands, once for each change. */
+  private tell(state: LinkReceiveState): void {
+    const listening = this.listening
+    if (!listening) return
+    if (listening.told && sameReceiveState(listening.told, state)) return
+    listening.told = state
+    listening.heard(state)
+  }
+
+  /**
+   * Ends the receiver, and any that is still being made. Whoever listens has
+   * been told before this is called, so its node is off the graph by now.
+   */
+  private letReceiverGo(): void {
+    this.receives += 1
+    this.receiverOpening = null
+    const held = this.receiver
+    this.receiver = null
+    if (!held) return
+    held.node.onStatus = null
+    held.node.onDelay = null
+    held.node.dispose()
+  }
+
+  /**
+   * The channels a person could listen to: every channel the host lists,
+   * which is every peer's and never this app's own. Nothing is left out by
+   * name: "Main" from "Ambient Town" is this app on another machine, and can
+   * be heard like any other. Two channels with the same two names cannot be
+   * told apart by a person or by a remembered choice, so the first stands
+   * for both.
+   */
+  private channelsNow(): readonly LinkChannel[] {
+    const state = this.link.state
+    const listed = state.available && state.enabled ? (state.channels ?? []) : []
+    const seen = new Set<string>()
+    const next: LinkChannel[] = []
+    for (const { id, name, peerName } of listed) {
+      const key = linkInputId({ name, peerName })
+      if (seen.has(key)) continue
+      seen.add(key)
+      next.push({ id, name, peerName })
+    }
+    const previous = this.channels
+    const same =
+      next.length === previous.length &&
+      next.every((channel, index) => {
+        const before = previous[index]
+        return channel.id === before.id && sameLinkChannel(channel, before)
+      })
+    if (!same) this.channels = next.length === 0 ? NO_LINK_CHANNELS : next
+    return this.channels
+  }
+
   private remember(change: Partial<LinkPreferences>): void {
     this.preferences = { ...this.preferences, ...change }
     storeLinkPreferences(this.storage, this.preferences)
@@ -633,6 +891,8 @@ export class LinkSync {
       startStopSync: this.preferences.startStopSync,
       audio,
       audioError: this.audioError,
+      canReceive: this.canReceive,
+      channels: this.channelsNow(),
       unfollowedBpm: on ? this.unfollowedBpm : null,
       waiting: on && this.waiting,
       offsetBeats: on ? this.offsetBeats : 0,
