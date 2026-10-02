@@ -218,6 +218,7 @@ describe('the record button', () => {
 
     function renderRefused(props: Partial<Parameters<typeof Transport>[0]> = {}) {
       const onShowInput = vi.fn()
+      const onRecordErrorDismiss = vi.fn()
       const base = {
         transport: 'playing' as TransportState,
         playhead: createPlayheadStore(),
@@ -227,7 +228,9 @@ describe('the record button', () => {
         recording: 'idle' as const,
         recordEnabled: true,
         onRecordToggle: vi.fn(),
+        recordFault: 'input' as const,
         onShowInput,
+        onRecordErrorDismiss,
       }
       const shell = (extra: Partial<Parameters<typeof Transport>[0]>) => (
         <div data-lm-theme="graphite">
@@ -240,7 +243,7 @@ describe('the record button', () => {
         </div>
       )
       const view = render(shell({}))
-      return { onShowInput, rerender: (extra: Partial<Parameters<typeof Transport>[0]>) => view.rerender(shell(extra)) }
+      return { onShowInput, onRecordErrorDismiss, rerender: (extra: Partial<Parameters<typeof Transport>[0]>) => view.rerender(shell(extra)) }
     }
 
     it('says why under the button, in full, and rings the button', () => {
@@ -265,20 +268,25 @@ describe('the record button', () => {
     })
 
     it('goes to the Input tab from there, and shuts', () => {
-      const { onShowInput } = renderRefused()
+      const { onShowInput, onRecordErrorDismiss } = renderRefused()
       const show = screen.getByTestId('record-note-input')
       expect(show.getAttribute('data-lm-info')).toContain('Input tab')
       fireEvent.click(show)
       expect(onShowInput).toHaveBeenCalledTimes(1)
       expect(screen.queryByTestId('record-note')).toBeNull()
-      // The button stays ringed until the next press: the reason is still in its title.
-      expect(screen.getByTestId('transport-record').hasAttribute('data-refused')).toBe(true)
+      // Shut is read: the page is told to let the reason go, and nothing stays ringed.
+      expect(onRecordErrorDismiss).toHaveBeenCalledTimes(1)
+      const record = screen.getByTestId('transport-record') as HTMLButtonElement
+      expect(record.hasAttribute('data-refused')).toBe(false)
+      expect(record.title).toBe(RECORD_TITLES.idle)
     })
 
     it('shuts on Close, on Escape from inside it and on a press anywhere else', () => {
-      const { rerender } = renderRefused()
+      const { rerender, onRecordErrorDismiss } = renderRefused()
       fireEvent.click(screen.getByTestId('record-note-close'))
       expect(screen.queryByTestId('record-note')).toBeNull()
+      expect(screen.getByTestId('transport-record').hasAttribute('data-refused')).toBe(false)
+      expect(onRecordErrorDismiss).toHaveBeenCalledTimes(1)
 
       // The next press on Record clears the reason; a second refusal says it again.
       rerender({ recordError: null })
@@ -291,6 +299,7 @@ describe('the record button', () => {
       rerender({ recordError: WHY })
       fireEvent.pointerDown(screen.getByTestId('elsewhere'))
       expect(screen.queryByTestId('record-note')).toBeNull()
+      expect(onRecordErrorDismiss).toHaveBeenCalledTimes(3)
     })
 
     it('stays for a press on the record button itself, which is the next try', () => {
@@ -312,6 +321,22 @@ describe('the record button', () => {
       renderRefused({ onShowInput: undefined })
       expect(screen.queryByTestId('record-note-input')).toBeNull()
       expect(screen.getByTestId('record-note-close')).toBeTruthy()
+    })
+
+    it('says a take was cut short when one did start, and sends nobody to the Input tab for it', () => {
+      const WHY_CUT = 'The take could not be laid on the field.'
+      renderRefused({ recordError: WHY_CUT, recordFault: 'take' })
+      const record = screen.getByTestId('transport-record') as HTMLButtonElement
+      expect(record.title).toBe(`Recording was cut short: ${WHY_CUT}`)
+      expect(record.getAttribute('data-lm-info')).toContain('The last take was cut short.')
+      expect(screen.getByTestId('record-note').getAttribute('aria-label')).toBe('Recording was cut short')
+      expect(screen.queryByTestId('record-note-input')).toBeNull()
+    })
+
+    it('says a take did not start without pointing at the input when the input was not the trouble', () => {
+      renderRefused({ recordError: 'Recording could not start: the loop is not running.', recordFault: 'start' })
+      expect(screen.getByTestId('record-note').getAttribute('aria-label')).toBe('Recording did not start')
+      expect(screen.queryByTestId('record-note-input')).toBeNull()
     })
   })
 
@@ -611,6 +636,8 @@ describe('useLiveRecording', () => {
     expect(looper.start).toHaveBeenCalledTimes(1)
     expect(hook.result.current.state).toBe('idle')
     expect(hook.result.current.error).toMatch(/the loop is not running/)
+    // Nothing to do with the input: the note under the button says so and sends nobody there.
+    expect(hook.result.current.fault).toBe('start')
   })
 
   it('goes back to idle without a word when the loop is stopped while it waits', async () => {
@@ -630,6 +657,7 @@ describe('useLiveRecording', () => {
     await act(() => hook.result.current.start())
     expect(hook.result.current.state).toBe('idle')
     expect(hook.result.current.error).toMatch(/input could not be opened/)
+    expect(hook.result.current.fault).toBe('input')
     expect(engine.loopRecorder).not.toHaveBeenCalled()
   })
 
@@ -646,12 +674,18 @@ describe('useLiveRecording', () => {
     expect(hook.result.current.state).toBe('recording')
   })
 
-  it('lets go of the reason when told the input is on after all', async () => {
+  it('lets go of the reason when told the input is on after all, or that it has been read', async () => {
     const { hook } = setup({ input: false, refusal: 'No input.' })
+    await act(() => hook.result.current.start())
+    expect(hook.result.current.error).toBe('No input.')
+    act(() => hook.result.current.clearInputFault())
+    expect(hook.result.current.error).toBeNull()
+    expect(hook.result.current.fault).toBeNull()
     await act(() => hook.result.current.start())
     expect(hook.result.current.error).toBe('No input.')
     act(() => hook.result.current.clearError())
     expect(hook.result.current.error).toBeNull()
+    expect(hook.result.current.fault).toBeNull()
   })
 
   it('says in the input\'s own words what it waits for, and records nothing', async () => {
@@ -660,6 +694,7 @@ describe('useLiveRecording', () => {
     await act(() => hook.result.current.start())
     expect(hook.result.current.state).toBe('idle')
     expect(hook.result.current.error).toBe('Nothing to record yet. Waiting for 1-Audio from Live on Link.')
+    expect(hook.result.current.fault).toBe('input')
     expect(engine.loopRecorder).not.toHaveBeenCalled()
     expect(changeTransport).not.toHaveBeenCalled()
   })
@@ -827,5 +862,12 @@ describe('useLiveRecording', () => {
     expect(stop).toHaveBeenCalledTimes(1)
     expect(arrangement.commit).not.toHaveBeenCalled()
     expect(hook.result.current.error).toBe('Out of memory')
+    // The take did start: it was cut short, not refused the input.
+    expect(hook.result.current.fault).toBe('take')
+    // The input coming on does not unsay it; the note being shut does.
+    act(() => hook.result.current.clearInputFault())
+    expect(hook.result.current.error).toBe('Out of memory')
+    act(() => hook.result.current.clearError())
+    expect(hook.result.current.error).toBeNull()
   })
 })
