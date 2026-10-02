@@ -45,6 +45,8 @@ export function useClipTransport({
   const startRef = useRef(0)
 
   // Wall-clock transport for the pre-audio playhead; the engine's replaces it.
+  // Last frame's drawn playhead, while it plays (see playhead-clock).
+  const drawnRef = useRef<DrawnPlayhead | null>(null)
   const wallTransportRef = useRef<Transport | null>(null)
   if (wallTransportRef.current === null) {
     wallTransportRef.current = new Transport({
@@ -67,6 +69,9 @@ export function useClipTransport({
     const onChange = (change: TransportChange) => {
       transportRef.current = change.state
       setTransport(change.state)
+      // Put somewhere else, however near: the drawn playhead starts again
+      // from there instead of easing over to it.
+      if (change.reason !== 'loop') drawnRef.current = null
       if (change.reason === 'stop' || change.reason === 'seek' || change.reason === 'end') {
         setPlayheadSec(Math.round(change.position.positionSec * 100) / 100)
       }
@@ -83,11 +88,12 @@ export function useClipTransport({
   useEffect(() => {
     if (transport !== 'playing') return
     let frame = 0
-    let drawn: DrawnPlayhead | null = null
+    drawnRef.current = null
     const tick = () => {
       if (transportRef.current !== 'playing') return
       const position = activeTransport().position()
-      drawn = position.finished ? null : drawPlayhead(position.positionSec, performance.now(), drawn)
+      const drawn = position.finished ? null : drawPlayhead(position.positionSec, performance.now(), drawnRef.current)
+      drawnRef.current = drawn
       const positionSec = Math.min(LOOP_LENGTH_SEC, drawn?.positionSec ?? position.positionSec)
       // To the millisecond: a timeline zoomed in to 16x moves 6 px in the
       // readout's 0.01 s, too coarse a step to scroll evenly. Frames that
