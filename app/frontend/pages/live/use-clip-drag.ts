@@ -44,6 +44,8 @@ export const LEVEL_GRAB_PX = 4
 export const LEVEL_PAD_PX = 4
 /** Clear space between a stroke's name and the level grip beside it. */
 export const LEVEL_NAME_GAP_PX = 3
+/** How much further than a mouse a finger reaches for a handle, in px: a fingertip covers what it points at. */
+export const FINGER_REACH_PX = 8
 /** What one px of drag on the grip adds to the level, in dB: the same on a stroke of any height. */
 export const LEVEL_DB_PER_PX = 0.5
 
@@ -61,10 +63,26 @@ export interface ClipHit {
   gainDb?: number
   /** Where the name the stroke shows ends, in px from its left edge; without one it shows none. */
   nameEndPx?: number
+  /** How much further out than drawn each handle is taken hold of: none for a mouse or a pen. */
+  reachPx?: number
+  /** The press takes no handle, only the stroke itself: a finger on a stroke that shows none. */
+  bodyOnly?: boolean
 }
 
 /** A stroke as it is drawn, as far as its handles go: everything of a `ClipHit` but the pointer. */
-export type ClipShape = Omit<ClipHit, 'offsetXPx' | 'offsetYPx'>
+export type ClipShape = Omit<ClipHit, 'offsetXPx' | 'offsetYPx' | 'reachPx' | 'bodyOnly'>
+
+/** How a pointer takes hold of a stroke: what of a `ClipHit` is the pointer's own and not where it is. */
+export type ClipHand = Pick<ClipHit, 'reachPx' | 'bodyOnly'>
+
+/**
+ * A finger's hand on a stroke. It has no hover to show it the handles, so it
+ * takes hold of them only on the stroke that is selected and shows them, and
+ * reaches further for them there; any other stroke it moves.
+ */
+export function fingerHand(selected: boolean): ClipHand {
+  return selected ? { reachPx: FINGER_REACH_PX } : { bodyOnly: true }
+}
 
 /** Where a stroke's handles are, in px from its left edge. */
 export interface ClipHandles {
@@ -188,9 +206,10 @@ export function clipShape(
  * (`clipHandles`), and everything around it still moves the stroke.
  */
 export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
-  if (!hit.trimmable) return 'move'
+  if (!hit.trimmable || hit.bodyOnly) return 'move'
 
   const handles = clipHandles(hit)
+  if ((hit.reachPx ?? 0) > 0) return reachedDragTarget(hit, handles, hit.reachPx ?? 0)
   if (hit.offsetYPx <= FADE_HANDLE_PX) {
     if (Math.abs(hit.offsetXPx - handles.fadeInX) <= FADE_HANDLE_PX) return 'fade-in'
     if (Math.abs(hit.offsetXPx - handles.fadeOutX) <= FADE_HANDLE_PX) return 'fade-out'
@@ -206,6 +225,44 @@ export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
 
   if (hit.offsetXPx <= handles.edgePx) return 'trim-start'
   if (hit.offsetXPx >= hit.widthPx - handles.edgePx) return 'trim-end'
+  return 'move'
+}
+
+/**
+ * The same for a finger, which reaches `reachPx` further for every handle.
+ * Reached for like that the handles lie over each other, so the nearest one
+ * to the press is the one taken; the trim strips are wider by as much, and a
+ * third of the stroke is still left to move it by.
+ */
+function reachedDragTarget(hit: ClipHit, handles: ClipHandles, reachPx: number): ClipDragTarget {
+  const near: { target: ClipDragTarget; distance: number }[] = []
+  const fade = FADE_HANDLE_PX + reachPx
+  if (hit.offsetYPx <= fade) {
+    // A fade is taken hold of on the top edge.
+    const fades = [
+      ['fade-in', handles.fadeInX],
+      ['fade-out', handles.fadeOutX],
+    ] as const
+    for (const [target, x] of fades) {
+      if (Math.abs(hit.offsetXPx - x) > fade) continue
+      near.push({ target, distance: Math.hypot(hit.offsetXPx - x, hit.offsetYPx) })
+    }
+  }
+  if (
+    handles.level?.grip &&
+    Math.abs(hit.offsetXPx - handles.level.x) <= LEVEL_GRIP_HALF_PX + reachPx &&
+    Math.abs(hit.offsetYPx - handles.level.y) <= LEVEL_GRAB_PX + reachPx
+  ) {
+    near.push({
+      target: 'gain',
+      distance: Math.hypot(hit.offsetXPx - handles.level.x, hit.offsetYPx - handles.level.y),
+    })
+  }
+  if (near.length > 0) return near.reduce((best, next) => (next.distance < best.distance ? next : best)).target
+
+  const edgePx = Math.min(handles.edgePx + reachPx, hit.widthPx / 3)
+  if (hit.offsetXPx <= edgePx) return 'trim-start'
+  if (hit.offsetXPx >= hit.widthPx - edgePx) return 'trim-end'
   return 'move'
 }
 
@@ -301,7 +358,7 @@ export function useClipDrag({
   const [dragTarget, setDragTarget] = useState<ClipDragTarget | null>(null)
 
   const onPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades) => {
+    (event: ReactPointerEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades, hand: ClipHand = {}) => {
       const lane = laneRef.current?.getBoundingClientRect()
       const laneWidth = lane?.width ?? 0
       const bounds = event.currentTarget.getBoundingClientRect()
@@ -311,6 +368,7 @@ export function useClipDrag({
       const target = resolveClipDragTarget({
         offsetXPx: event.clientX - bounds.left,
         offsetYPx: event.clientY - bounds.top,
+        ...hand,
         ...clipShape(
           clip,
           fades,
@@ -385,6 +443,7 @@ export function useClipDrag({
       event: ReactPointerEvent<HTMLElement> | ReactMouseEvent<HTMLElement>,
       clip: SampleRegion,
       fades: ClipFades,
+      hand: ClipHand = {},
     ): ClipDragTarget | null => {
       const laneWidth = laneRef.current?.getBoundingClientRect().width ?? 0
       const bounds = event.currentTarget.getBoundingClientRect()
@@ -393,6 +452,7 @@ export function useClipDrag({
       return resolveClipDragTarget({
         offsetXPx: event.clientX - bounds.left,
         offsetYPx: event.clientY - bounds.top,
+        ...hand,
         ...clipShape(
           clip,
           fades,

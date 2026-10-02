@@ -61,6 +61,15 @@ export function wheelZoom(zoom: number, deltaY: number): number {
   return clampZoom(zoom * Math.exp(-deltaY * WHEEL_ZOOM_RATE))
 }
 
+/** Two fingers nearer each other than this are measured as this far apart, so a pinch that closes does not run away. */
+export const PINCH_MIN_GAP_PX = 24
+
+/** The zoom two fingers make: as much further in as they are further apart than when they landed. */
+export function pinchZoom(startZoom: number, startGapPx: number, gapPx: number, max: number = zoomMax()): number {
+  const from = Math.max(PINCH_MIN_GAP_PX, startGapPx)
+  return clampZoom(startZoom * (Math.max(PINCH_MIN_GAP_PX, gapPx) / from), max)
+}
+
 /** What the zoom reads as: "1×", "2.8×". */
 export function zoomLabel(zoom: number): string {
   return `${Number.isInteger(zoom) ? zoom : zoom.toFixed(1)}×`

@@ -2,8 +2,10 @@
 //
 // The pen and the hand on the paint field: a pen paints whatever tool is
 // picked, a finger selects, a palm is not heard, a scratch rubs paint out,
-// pressure draws the stroke's level, and the eraser end of a pen erases. And
-// the Pencil cell of the paint toolbar, with the tool a finger lends the pen.
+// pressure draws the stroke's level, and the eraser end of a pen erases. Two
+// fingers pinch the loop in and out and carry it along, and one reaches
+// further than a mouse for the handles of the selected stroke. And the Pencil
+// cell of the paint toolbar, with the tool a finger lends the pen.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
@@ -32,10 +34,18 @@ const PX_PER_SEC = 25
 let clock = 0
 /** The strokes on the field, for the rectangles jsdom does not lay out. */
 let onField: readonly SampleRegion[] = []
+/** How far in the field is zoomed: the loop is that many panes wide. */
+let zoomNow = 1
+
+/** How far along the loop the pane has been moved, in px. */
+function scrolled(): number {
+  return document.querySelector<HTMLElement>('[data-testid="timeline-view"]')?.scrollLeft ?? 0
+}
 
 beforeEach(() => {
   clock = 10_000
   onField = []
+  zoomNow = 1
   penWatch.reset()
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   // jsdom holds no pointers: nothing is ever captured.
@@ -44,21 +54,26 @@ beforeEach(() => {
     releasePointerCapture: () => {},
     hasPointerCapture: () => false,
   })
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(FIELD.width)
+  // The pane stays as wide as it is; the loop inside it is as many times that as the zoom.
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.dataset.testid === 'timeline-view' ? FIELD.width : FIELD.width * zoomNow
+  })
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(FIELD.height)
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const stroke = onField.find((region) => region.id === this.dataset.region)
     const box =
-      this.dataset.testid === 'timeline-surface'
+      this.dataset.testid === 'timeline-view'
         ? { left: 0, top: 0, ...FIELD }
-        : stroke
-          ? {
-              left: stroke.startSec * PX_PER_SEC,
-              top: stroke.row * ROW_PX,
-              width: stroke.durationSec * PX_PER_SEC,
-              height: stroke.rows * ROW_PX,
-            }
-          : { left: 0, top: 0, width: 0, height: 0 }
+        : this.dataset.testid === 'timeline-surface'
+          ? { left: -scrolled(), top: 0, width: FIELD.width * zoomNow, height: FIELD.height }
+          : stroke
+            ? {
+                left: stroke.startSec * PX_PER_SEC * zoomNow - scrolled(),
+                top: stroke.row * ROW_PX,
+                width: stroke.durationSec * PX_PER_SEC * zoomNow,
+                height: stroke.rows * ROW_PX,
+              }
+            : { left: 0, top: 0, width: 0, height: 0 }
     return { ...box, right: box.left + box.width, bottom: box.top + box.height } as DOMRect
   })
 })
@@ -87,6 +102,7 @@ interface Spies {
   onGestureEnd: ReturnType<typeof vi.fn>
   onPaintStart: ReturnType<typeof vi.fn>
   onPaintEnd: ReturnType<typeof vi.fn>
+  onFollowHold: ReturnType<typeof vi.fn>
 }
 
 /** The field with strokes that change as the page would change them. */
@@ -94,16 +110,20 @@ function Field({
   initial,
   tool,
   pencil,
+  zoom: initialZoom,
   spies,
 }: {
   initial: readonly SampleRegion[]
   tool: PaintTool
   pencil: boolean
+  zoom: number
   spies: Spies
 }) {
   const [regions, setRegions] = useState(initial)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [zoom, setZoom] = useState(initialZoom)
   onField = regions
+  zoomNow = zoom
   return (
     <>
       <Timeline
@@ -118,11 +138,11 @@ function Field({
         depth={1}
         playheadSec={0}
         startSec={0}
-        zoom={1}
-        onZoomChange={() => {}}
+        zoom={zoom}
+        onZoomChange={setZoom}
         follow={false}
         playing={false}
-        onFollowHold={() => {}}
+        onFollowHold={spies.onFollowHold}
         onDropSample={() => {}}
         onSeek={spies.onSeek}
         onSelect={(id) => {
@@ -156,7 +176,8 @@ function field({
   initial = [],
   tool = 'select',
   pencil = true,
-}: { initial?: readonly SampleRegion[]; tool?: PaintTool; pencil?: boolean } = {}) {
+  zoom = 1,
+}: { initial?: readonly SampleRegion[]; tool?: PaintTool; pencil?: boolean; zoom?: number } = {}) {
   const spies: Spies = {
     onSeek: vi.fn(),
     onSelect: vi.fn(),
@@ -167,8 +188,9 @@ function field({
     onGestureEnd: vi.fn(),
     onPaintStart: vi.fn(),
     onPaintEnd: vi.fn(),
+    onFollowHold: vi.fn(),
   }
-  const view = render(<Field initial={initial} tool={tool} pencil={pencil} spies={spies} />)
+  const view = render(<Field initial={initial} tool={tool} pencil={pencil} zoom={zoom} spies={spies} />)
   return { spies, view, surface: screen.getByTestId('timeline-surface') }
 }
 
@@ -198,6 +220,12 @@ function draw(
   if (lift) fireEvent.pointerUp(surface, { ...PEN, clientX: xs[xs.length - 1], clientY: y, pressure: 0, buttons: 0 })
 }
 
+/** The pen has been on the screen, and is long gone. */
+function penSeen() {
+  penWatch.note({ type: 'pointerdown', ...PEN }, clock - 5000)
+  penWatch.note({ type: 'pointerup', ...PEN }, clock - 4900)
+}
+
 describe('Before a pen has been seen', () => {
   it('has a finger do what the tool that is picked does, as on a phone', () => {
     const { spies, surface } = field({ tool: 'paint' })
@@ -210,10 +238,16 @@ describe('Before a pen has been seen', () => {
     expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
   })
 
-  it('puts the playhead where a finger lands with the select tool, at once', () => {
-    const { spies, surface } = field({ tool: 'select' })
+  it('puts the playhead where a finger taps with the select tool, when it lifts', () => {
+    const { spies, surface } = field({ tool: 'select', pencil: false })
     fireEvent.pointerDown(surface, { ...FINGER, clientX: 200, clientY: 50 })
+    // Not yet: it may be the first of two fingers that pinch.
+    expect(spies.onSeek).not.toHaveBeenCalled()
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 200, clientY: 50 })
     expect(spies.onSeek).toHaveBeenCalledWith(8)
+    // A mouse still puts it there as it presses.
+    fireEvent.pointerDown(surface, { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 400, clientY: 50 })
+    expect(spies.onSeek).toHaveBeenLastCalledWith(16)
   })
 
   it('shows no sign of the pencil on the field', () => {
@@ -353,12 +387,6 @@ describe('Pressure', () => {
 })
 
 describe('The hand selects', () => {
-  /** The pen has been on the screen, and is long gone. */
-  function penSeen() {
-    penWatch.note({ type: 'pointerdown', ...PEN }, clock - 5000)
-    penWatch.note({ type: 'pointerup', ...PEN }, clock - 4900)
-  }
-
   it('takes hold of a stroke with Paint picked, and moves it', () => {
     const clip = stroke()
     const { spies } = field({ tool: 'paint', initial: [clip] })
@@ -543,6 +571,8 @@ describe('A palm', () => {
     const clip = stroke()
     const { spies } = field({ tool: 'select', pencil: false, initial: [clip, stroke({ id: 'other', startSec: 20, row: 10 })] })
     fireEvent.pointerDown(drawn(clip.id), { ...FINGER, clientX: 200, clientY: 70 })
+    // Well after the first: landing with it, the two would be a pinch.
+    clock += 400
     fireEvent.pointerDown(drawn('other'), { ...PALM, clientX: 550, clientY: 210 })
     fireEvent.pointerMove(drawn('other'), { ...PALM, clientX: 600, clientY: 210 })
     fireEvent.pointerUp(drawn('other'), { ...PALM, clientX: 600, clientY: 210 })
@@ -552,6 +582,284 @@ describe('A palm', () => {
     expect(spies.onSelect).toHaveBeenCalledTimes(1)
     expect(spies.onGestureStart).toHaveBeenCalledTimes(1)
     expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Two fingers', () => {
+  const view = () => screen.getByTestId('timeline-view')
+  const zoomed = () => Number(view().dataset.zoom)
+
+  /** Two fingers down together on the open field, at one height. */
+  function land(surface: HTMLElement, a: number, b: number, y = 100) {
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: a, clientY: y })
+    clock += 40
+    fireEvent.pointerDown(surface, { ...PALM, clientX: b, clientY: y })
+  }
+
+  /** Both moved, one after the other as a tablet reports them. */
+  function spread(surface: HTMLElement, a: number, b: number, y = 100) {
+    clock += 16
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: a, clientY: y })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: b, clientY: y })
+  }
+
+  function lift(surface: HTMLElement, a: number, b: number, y = 100) {
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: a, clientY: y })
+    fireEvent.pointerUp(surface, { ...PALM, clientX: b, clientY: y })
+  }
+
+  it('pinch the loop in around the place between them, and out again', () => {
+    const { spies, surface } = field({ pencil: false })
+    // Second 16 of the loop is between them.
+    land(surface, 300, 500)
+    spread(surface, 200, 600)
+    expect(zoomed()).toBe(2)
+    // It still is: the loop is 1600 px wide now, and second 16 is in the middle of the pane.
+    expect(scrolled()).toBe(400)
+    spread(surface, 350, 450)
+    expect(zoomed()).toBe(1)
+    expect(scrolled()).toBe(0)
+    lift(surface, 350, 450)
+    expect(spies.onSeek).not.toHaveBeenCalled()
+    expect(spies.onSelect).not.toHaveBeenCalled()
+    expect(spies.onGestureStart).not.toHaveBeenCalled()
+  })
+
+  it('carry the loop along when they move together, and following waits', () => {
+    const { spies, surface } = field({ zoom: 2 })
+    act(penSeen)
+    // Second 8 of the loop is between them, 400 px into a loop of 1600.
+    land(surface, 300, 500)
+    spread(surface, 200, 400)
+    expect(zoomed()).toBe(2)
+    expect(scrolled()).toBe(100)
+    expect(spies.onFollowHold).toHaveBeenCalledWith('scroll')
+    spread(surface, 100, 300)
+    expect(scrolled()).toBe(200)
+    lift(surface, 100, 300)
+    expect(spies.onSeek).not.toHaveBeenCalled()
+  })
+
+  it('take back the stroke the first of them had begun to paint', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 300, clientY: 100 })
+    expect(onField).toHaveLength(1)
+    clock += 60
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 320, clientY: 100 })
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 520, clientY: 100 })
+    expect(onField).toHaveLength(0)
+    expect(spies.onPaintEnd).toHaveBeenCalledTimes(1)
+    expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+    spread(surface, 220, 620)
+    expect(zoomed()).toBe(2)
+    lift(surface, 220, 620)
+    expect(onField).toHaveLength(0)
+    expect(spies.onClipAdd).toHaveBeenCalledTimes(1)
+    expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('let go of the stroke the first of them had taken hold of, with what was selected before', () => {
+    const clip = stroke()
+    const other = stroke({ id: 'other', startSec: 20, row: 10 })
+    const { spies, surface } = field({ pencil: false, initial: [clip, other] })
+    fireEvent.pointerDown(drawn('other'), { ...FINGER, clientX: 550, clientY: 210 })
+    fireEvent.pointerUp(drawn('other'), { ...FINGER, clientX: 550, clientY: 210 })
+    expect(screen.getByTestId('selected').textContent).toBe('other')
+    clock += 1000
+    fireEvent.pointerDown(drawn(clip.id), { ...FINGER, clientX: 200, clientY: 90 })
+    clock += 30
+    fireEvent.pointerMove(drawn(clip.id), { ...FINGER, clientX: 230, clientY: 90 })
+    expect(onField[0].startSec).not.toBe(4)
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 430, clientY: 300 })
+    expect(onField[0]).toEqual(clip)
+    expect(screen.getByTestId('selected').textContent).toBe('other')
+    expect(spies.onGestureEnd).toHaveBeenCalledTimes(spies.onGestureStart.mock.calls.length)
+    // The stroke stays where it is while the two of them move.
+    fireEvent.pointerMove(drawn(clip.id), { ...FINGER, clientX: 130, clientY: 90 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 530, clientY: 300 })
+    expect(onField[0]).toEqual(clip)
+    expect(zoomed()).toBeGreaterThan(1)
+  })
+
+  it('are no pinch for a hand that is laid on the field and does not move', () => {
+    const { spies, surface } = field()
+    act(penSeen)
+    land(surface, 300, 500)
+    spread(surface, 303, 497)
+    spread(surface, 298, 503)
+    expect(zoomed()).toBe(1)
+    lift(surface, 298, 503)
+    expect(spies.onSeek).not.toHaveBeenCalled()
+    expect(spies.onSelect).not.toHaveBeenCalled()
+  })
+
+  it('are no pinch when the second lands well after the first: that one keeps what it is doing', () => {
+    const { surface } = field({ tool: 'paint', pencil: false })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 300, clientY: 100 })
+    clock += 400
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 350, clientY: 100 })
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 550, clientY: 100 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 700, clientY: 100 })
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 400, clientY: 100 })
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 700, clientY: 100 })
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 400, clientY: 100 })
+    expect(zoomed()).toBe(1)
+    expect(onField).toHaveLength(1)
+    expect(onField[0]).toMatchObject({ startSec: 12, durationSec: 4 })
+  })
+
+  it('leave the one that stays down with nothing to do until it lifts, and a third none at all', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false })
+    land(surface, 300, 500)
+    spread(surface, 200, 600)
+    // A third finger joins: it is not heard.
+    fireEvent.pointerDown(surface, { pointerType: 'touch', pointerId: 23, button: 0, clientX: 700, clientY: 300 })
+    fireEvent.pointerMove(surface, { pointerType: 'touch', pointerId: 23, button: 0, clientX: 760, clientY: 300 })
+    fireEvent.pointerUp(surface, { pointerType: 'touch', pointerId: 23, button: 0, clientX: 760, clientY: 300 })
+    expect(zoomed()).toBe(2)
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 600, clientY: 100 })
+    // The other moves on alone: no zoom, and no paint.
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 100, clientY: 100 })
+    expect(zoomed()).toBe(2)
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 100, clientY: 100 })
+    // Only what the first finger began before the second joined it, and that was taken back.
+    expect(spies.onClipAdd).toHaveBeenCalledTimes(1)
+    expect(onField).toHaveLength(0)
+    // The next finger paints as it always did.
+    clock += 1000
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 100, clientY: 100 })
+    expect(spies.onClipAdd).toHaveBeenCalledTimes(2)
+    expect(onField).toHaveLength(1)
+  })
+
+  it('pinch again when a finger comes back beside the one that stayed down', () => {
+    const { surface } = field({ pencil: false })
+    land(surface, 300, 500)
+    spread(surface, 200, 600)
+    expect(zoomed()).toBe(2)
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 600, clientY: 100 })
+    clock += 2000
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 600, clientY: 100 })
+    spread(surface, 300, 500)
+    expect(zoomed()).toBe(1)
+  })
+
+  it('give the view back when the pen comes down: they were the hand that holds it', () => {
+    const { surface } = field({ tool: 'select' })
+    act(penSeen)
+    land(surface, 500, 700, 400)
+    spread(surface, 400, 800, 400)
+    expect(zoomed()).toBe(2)
+    draw(surface, [100, 150, 200], 50)
+    expect(zoomed()).toBe(1)
+    expect(scrolled()).toBe(0)
+    // The pen painted on the loop as it was before the hand came down.
+    expect(onField).toHaveLength(1)
+    expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 4 })
+    // And the hand, still down, moves nothing.
+    spread(surface, 300, 900, 400)
+    expect(zoomed()).toBe(1)
+  })
+
+  it('are the palm, and no pinch, while the pen is on the screen', () => {
+    const { surface } = field({ tool: 'select' })
+    act(penSeen)
+    draw(surface, [100, 150], 50, { lift: false })
+    land(surface, 500, 700, 400)
+    spread(surface, 400, 800, 400)
+    expect(zoomed()).toBe(1)
+    lift(surface, 400, 800, 400)
+    fireEvent.pointerUp(surface, { ...PEN, clientX: 150, clientY: 50, pressure: 0 })
+    expect(onField).toHaveLength(1)
+  })
+})
+
+describe('One finger on the open field', () => {
+  const view = () => screen.getByTestId('timeline-view')
+
+  it('carries the loop along when it is zoomed in, and is no tap', () => {
+    const { spies, surface } = field({ zoom: 2 })
+    act(penSeen)
+    act(() => {
+      view().scrollLeft = 300
+    })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 400, clientY: 300 })
+    clock += 30
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 380, clientY: 300 })
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 300, clientY: 300 })
+    // From where it began to carry it: 80 px to the left, so the loop is 80 px further along.
+    expect(scrolled()).toBe(380)
+    expect(spies.onFollowHold).toHaveBeenCalledWith('scroll')
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 340, clientY: 300 })
+    expect(scrolled()).toBe(340)
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 340, clientY: 300 })
+    expect(spies.onSeek).not.toHaveBeenCalled()
+    expect(spies.onSelect).not.toHaveBeenCalled()
+  })
+
+  it('does the same with the select tool where no pen has been seen', () => {
+    const { surface } = field({ zoom: 4, pencil: false })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 400, clientY: 300 })
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 380, clientY: 300 })
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 180, clientY: 300 })
+    expect(scrolled()).toBe(200)
+  })
+
+  it('has nowhere to carry a loop that is all in the pane', () => {
+    const { spies, surface } = field({ pencil: false })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 400, clientY: 300 })
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 200, clientY: 300 })
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 200, clientY: 300 })
+    expect(scrolled()).toBe(0)
+    expect(spies.onFollowHold).not.toHaveBeenCalled()
+    expect(spies.onSeek).not.toHaveBeenCalled()
+  })
+
+  it('stops carrying it when the pen comes down', () => {
+    const { surface } = field({ zoom: 2 })
+    act(penSeen)
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 600, clientY: 400 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 580, clientY: 400 })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 500, clientY: 400 })
+    expect(scrolled()).toBe(80)
+    draw(surface, [100, 150], 50, { lift: false })
+    fireEvent.pointerMove(surface, { ...PALM, clientX: 300, clientY: 400 })
+    expect(scrolled()).toBe(80)
+  })
+})
+
+describe('A finger on a stroke', () => {
+  it('moves a stroke that is not selected by its end, where a mouse would trim it', () => {
+    const clip = stroke()
+    field({ pencil: false, initial: [clip] })
+    // 4 px inside the stroke's right end.
+    fireEvent.pointerDown(drawn(clip.id), { ...FINGER, clientX: 296, clientY: 90 })
+    fireEvent.pointerMove(drawn(clip.id), { ...FINGER, clientX: 346, clientY: 90 })
+    fireEvent.pointerUp(drawn(clip.id), { ...FINGER, clientX: 346, clientY: 90 })
+    expect(onField[0]).toMatchObject({ startSec: 6, durationSec: 8 })
+  })
+
+  it('trims the selected stroke from further inside its end than a mouse reaches', () => {
+    const clip = stroke()
+    field({ pencil: false, initial: [clip] })
+    const element = drawn(clip.id)
+    // A tap selects it.
+    fireEvent.pointerDown(element, { ...FINGER, clientX: 200, clientY: 90 })
+    fireEvent.pointerUp(element, { ...FINGER, clientX: 200, clientY: 90 })
+    expect(screen.getByTestId('selected').textContent).toBe(clip.id)
+    clock += 1000
+    // 15 px inside the right end: past the 10 px a mouse has, within a finger's 18.
+    fireEvent.pointerDown(element, { ...FINGER, clientX: 285, clientY: 90 })
+    fireEvent.pointerMove(element, { ...FINGER, clientX: 235, clientY: 90 })
+    fireEvent.pointerUp(element, { ...FINGER, clientX: 235, clientY: 90 })
+    expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 6 })
+    // A mouse there moves the stroke.
+    const MOUSE = { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1 }
+    const at = onField[0].startSec * PX_PER_SEC + onField[0].durationSec * PX_PER_SEC - 15
+    fireEvent.pointerDown(element, { ...MOUSE, clientX: at, clientY: 90 })
+    fireEvent.pointerMove(element, { ...MOUSE, clientX: at + 50, clientY: 90 })
+    fireEvent.pointerUp(element, { ...MOUSE, clientX: at + 50, clientY: 90 })
+    expect(onField[0]).toMatchObject({ startSec: 6, durationSec: 6 })
   })
 })
 
