@@ -1295,7 +1295,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     engineRef,
     arrangement,
     ensureInput: async () => {
-      if (input.captureRef.current.enabled) return true
+      const capture = input.captureRef.current
+      // A Link channel that is switched on and waiting is open already: it attaches by itself.
+      if (capture.enabled || capture.waiting) return true
       // Record opens the input: show it, so its level and monitor are in reach.
       setDeviceChannel('input')
       return input.enable()
@@ -2452,7 +2454,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       notice: input.capture.notice,
       linkDelaySec: input.capture.linkDelaySec,
       // A browser tab has no plug-in host to hear Link through; the desktop app's may not be able to receive.
-      linkInputs: !pluginHost ? 'absent' : linkCanReceive ? 'available' : 'unsupported',
+      // While Link is being opened, or a host that went away comes back, that is not yet known: a channel
+      // chosen then is waited for, which is not a host that cannot receive.
+      linkInputs: !pluginHost ? 'absent' : linkPresence && !linkPresence.canReceive ? 'unsupported' : 'available',
       linkOffers: linkOfferIds,
     },
     output: {
