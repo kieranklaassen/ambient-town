@@ -64,7 +64,9 @@ The static build, the desktop app and the try-it page have no server to hold the
 
 ## Agents
 
-An agent has `get_soundcloud`, `set_soundcloud` (the text, the sharing, the cover) and `upload_to_soundcloud`. The upload tool always sends a private track and refuses while the panel is set to Public: publishing publicly is your own press. Connecting and disconnecting are yours alone. See `docs/agent-native.md`.
+An agent has three tools for the panel. `get_soundcloud` reads it, and can wait for a running upload to end or for you to connect. `set_soundcloud` sets the text, the sharing and which cover is used, presses Draft, and saves the cover to your downloads. `upload_to_soundcloud` is Upload, Upload anyway and Send again. It always sends a private track and refuses while the panel is set to Public: publishing publicly is your own press. After a cut-off it sends nothing again until you have looked on SoundCloud. Connecting and disconnecting are yours alone. See `docs/agent-native.md`.
+
+The Draft's request to the model has only been checked against a stand-in (`test/support/fake_anthropic.rb`), like the rest of this page.
 
 ## Trying it with no account
 
