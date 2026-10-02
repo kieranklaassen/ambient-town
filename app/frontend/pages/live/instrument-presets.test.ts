@@ -26,10 +26,12 @@ const GLASS = preset('Glass pad', { cutoff: 6000, mix: 0.3 })
 const DRY = preset('Dry', { mix: 0.3 })
 
 describe('presetIsOn', () => {
-  it('is on while every knob it names has its value, whatever the others are', () => {
-    expect(presetIsOn(WARM, { cutoff: 750, mix: 0.3, drive: 0.9 }, SPECS)).toBe(true)
+  it('is on while every knob is where it puts it: the ones it names, and the rest where they start', () => {
+    expect(presetIsOn(WARM, { cutoff: 750, mix: 0.3, drive: 0 }, SPECS)).toBe(true)
     expect(presetIsOn(WARM, { cutoff: 751, mix: 0.3, drive: 0 }, SPECS)).toBe(true)
     expect(presetIsOn(WARM, { cutoff: 900, mix: 0.3, drive: 0 }, SPECS)).toBe(false)
+    // A knob the preset does not name has left it behind once it is turned.
+    expect(presetIsOn(WARM, { cutoff: 750, mix: 0.3, drive: 0.9 }, SPECS)).toBe(false)
   })
 
   it('takes a value as the device keeps it: in single precision, and inside the knob’s range', () => {
@@ -51,11 +53,14 @@ describe('currentPreset', () => {
   })
 
   it('of two that fit, takes the one picked last, else the one that names more knobs', () => {
-    const values = { cutoff: 750, mix: 0.3, drive: 0 }
-    expect(currentPreset(presets, values, SPECS)?.name).toBe('Warm pad')
-    expect(currentPreset(presets, values, SPECS, 'Dry')?.name).toBe('Dry')
+    // The same sound written twice: once with the knob it leaves alone spelled out.
+    const spelled = preset('Dry, spelled out', { cutoff: 1000, mix: 0.3 })
+    const both = [DRY, spelled, GLASS]
+    const values = { cutoff: 1000, mix: 0.3, drive: 0 }
+    expect(currentPreset(both, values, SPECS)?.name).toBe('Dry, spelled out')
+    expect(currentPreset(both, values, SPECS, 'Dry')?.name).toBe('Dry')
     // One that was picked and no longer fits does not count.
-    expect(currentPreset(presets, values, SPECS, 'Glass pad')?.name).toBe('Warm pad')
+    expect(currentPreset(both, values, SPECS, 'Glass pad')?.name).toBe('Dry, spelled out')
   })
 })
 
