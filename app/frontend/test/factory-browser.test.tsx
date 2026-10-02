@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
 // The browser's Presets and Chains lists, the Factory tab of its samples, and
-// the hooks behind them: a click on a row loads, Play is heard first and
-// loads nothing.
+// the hooks behind them: the play cell that leads a row is heard first and
+// loads nothing, a click picks the row, and the footer's one action loads it.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -17,9 +17,9 @@ import { CHAINS, PRESETS, SINE_PRESETS, instrumentName, type ChainPatch, type Pr
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
-import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from '@/pages/live/factory-browser'
-import PatchBrowser, { groupPatches, matchesPatch, type PatchRow } from '@/pages/live/patch-browser'
-import SampleBrowser from '@/pages/live/sample-browser'
+import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser, chainSteps } from '@/pages/live/factory-browser'
+import PatchBrowser, { groupPatches, litJump, matchesPatch, type PatchRow } from '@/pages/live/patch-browser'
+import SampleBrowser, { formatLength, groupByKind } from '@/pages/live/sample-browser'
 import { chainTargetKey, useFactory } from '@/pages/live/use-factory'
 import { useFactoryPreview, type FactoryPreview } from '@/pages/live/use-factory-preview'
 
@@ -51,10 +51,14 @@ const ROWS: PatchRow<Patch>[] = [
 const IDLE_PREVIEW: FactoryPreview = {
   previewingId: null,
   renderingId: null,
+  durationSec: null,
   error: null,
   play: async () => {},
   stop: () => {},
 }
+
+const NOWHERE: ReadonlyMap<string, string> = new Map()
+const on = (id: string, where = 'Keys') => new Map([[id, where]])
 
 describe('groupPatches and matchesPatch', () => {
   it('puts rows under their category in the bank\u2019s order and leaves empty ones out', () => {
@@ -90,20 +94,26 @@ describe('PatchBrowser', () => {
         rows={ROWS}
         categories={CATEGORIES}
         enabled
-        loadedId={null}
+        loadedOn={NOWHERE}
         loadingId={null}
         previewingId={null}
         renderingId={null}
         onLoad={onLoad}
         onPreview={onPreview}
         onStopPreview={onStopPreview}
-        loadHint="Click to load"
+        loadLabel="Load onto Keys"
+        loadHint="Puts it on Keys"
         {...overrides}
       />,
     )
     const row = (id: string) =>
       view.container.querySelector<HTMLElement>(`[data-patch-id="${id}"]`)!
-    return { onLoad, onPreview, onStopPreview, row, ...view }
+    /** Picks the row, as a click on it does: the footer's action is then its load. */
+    const pick = (id: string) => {
+      fireEvent.click(within(row(id)).getByTestId('preset-pick'))
+      return screen.getByTestId('preset-load') as HTMLButtonElement
+    }
+    return { onLoad, onPreview, onStopPreview, row, pick, ...view }
   }
 
   it('lists the rows by category with what each is played on', () => {
@@ -119,61 +129,258 @@ describe('PatchBrowser', () => {
     ])
     expect(row('felt').textContent).toContain('Felt upright')
     expect(row('felt').textContent).toContain('Felt Piano')
-    expect(within(row('felt')).getByTestId('preset-load').title).toBe(
-      'Click to load. A soft piano with the felt down.',
-    )
+    expect(within(row('felt')).getByTestId('preset-pick').title).toBe('A soft piano with the felt down.')
   })
 
-  it('loads on a click on the row and previews on Play, each its own gesture', () => {
-    const { onLoad, onPreview, onStopPreview, row } = setup()
+  it('leads each row with its play cell, ahead of the name', () => {
+    const { row } = setup()
+    for (const item of screen.getAllByTestId('preset-row')) {
+      expect((item.firstElementChild as HTMLElement).dataset.testid).toBe('preset-play')
+    }
+    const play = within(row('warm')).getByTestId('preset-play')
+    expect(play.getAttribute('aria-label')).toBe('Play Warm pad')
+    expect(play.dataset.state).toBe('idle')
+    expect(play.querySelector('svg path')).not.toBeNull()
+  })
+
+  it('previews from the play cell, picks on a click on the row, and loads from the footer\u2019s one action', () => {
+    const { onLoad, onPreview, onStopPreview, row, pick } = setup()
+    // Nothing is picked to begin with: the footer says how to.
+    expect(screen.getByTestId('preset-footer-hint').textContent).toContain('Pick a preset')
+    expect(screen.queryByTestId('preset-load')).toBeNull()
+
     fireEvent.click(within(row('glass')).getByTestId('preset-play'))
     expect(onPreview).toHaveBeenCalledWith(ROWS[2].patch)
     expect(onLoad).not.toHaveBeenCalled()
 
-    fireEvent.click(within(row('glass')).getByTestId('preset-load'))
+    const load = pick('glass')
+    // Picking loads nothing, and with Preview off sounds nothing.
+    expect(onLoad).not.toHaveBeenCalled()
+    expect(onPreview).toHaveBeenCalledTimes(1)
+    expect(row('glass').dataset.picked).toBe('true')
+    expect(row('warm').dataset.picked).toBeUndefined()
+    expect(load.textContent).toBe('Load onto Keys')
+    expect(load.title).toBe('Puts it on Keys')
+    fireEvent.click(load)
+    expect(onLoad).toHaveBeenCalledTimes(1)
     expect(onLoad).toHaveBeenCalledWith(ROWS[2].patch)
     expect(onPreview).toHaveBeenCalledTimes(1)
     expect(onStopPreview).not.toHaveBeenCalled()
+    // One action: the only other cell in the footer hears the row.
+    expect(screen.getAllByTestId('preset-load')).toHaveLength(1)
   })
 
-  it('turns Play into Stop for the row that sounds or is still rendering', () => {
+  it('opens the picked row at the foot: its name, what it is and how it sounds', () => {
+    const rows: PatchRow<Patch>[] = [{ ...ROWS[0], meta: 'Felt Piano \u00b7 Keys' }, ROWS[1]]
+    const { pick, onPreview, onStopPreview, rerender } = setup({ rows })
+    pick('felt')
+    const footer = screen.getByTestId('preset-footer')
+    expect(footer.textContent).toContain('Felt upright')
+    expect(footer.textContent).toContain('Felt Piano \u00b7 Keys')
+    expect(footer.textContent).toContain('A soft piano with the felt down.')
+    // A preset has no chain of effects to draw.
+    expect(screen.queryByTestId('preset-steps')).toBeNull()
+
+    const audition = screen.getByTestId('preset-audition')
+    expect(audition.textContent).toBe('Audition')
+    fireEvent.click(audition)
+    expect(onPreview).toHaveBeenCalledWith(rows[0].patch)
+
+    rerender(
+      <PatchBrowser
+        noun="preset"
+        rows={rows}
+        categories={CATEGORIES}
+        enabled
+        loadedOn={NOWHERE}
+        loadingId={null}
+        previewingId="felt"
+        renderingId={null}
+        onLoad={() => {}}
+        onPreview={onPreview}
+        onStopPreview={onStopPreview}
+        loadLabel="Load onto Keys"
+        loadHint="Puts it on Keys"
+      />,
+    )
+    expect(screen.getByTestId('preset-audition').textContent).toBe('Stop')
+    fireEvent.click(screen.getByTestId('preset-audition'))
+    expect(onStopPreview).toHaveBeenCalledTimes(1)
+    expect(onPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads outright on a double-click on a row', () => {
+    const { onLoad, row } = setup()
+    fireEvent.doubleClick(within(row('warm')).getByTestId('preset-pick'))
+    expect(onLoad).toHaveBeenCalledWith(ROWS[1].patch)
+  })
+
+  it('turns the play cell into stop for the row that sounds or is still rendering', () => {
     const { onPreview, onStopPreview, row } = setup({ previewingId: 'warm', renderingId: 'felt' })
     const warmPlay = within(row('warm')).getByTestId('preset-play')
-    expect(warmPlay.textContent).toBe('Stop')
+    expect(warmPlay.dataset.state).toBe('playing')
+    expect(warmPlay.getAttribute('aria-label')).toBe('Stop Warm pad')
     expect(warmPlay.getAttribute('aria-pressed')).toBe('true')
-    expect(within(row('felt')).getByTestId('preset-play').textContent).toBe('\u2026')
-    expect(within(row('glass')).getByTestId('preset-play').textContent).toBe('Play')
+    expect(warmPlay.querySelector('svg rect')).not.toBeNull()
+    const feltPlay = within(row('felt')).getByTestId('preset-play')
+    expect(feltPlay.dataset.state).toBe('rendering')
+    expect(feltPlay.textContent).toBe('\u2026')
+    expect(within(row('glass')).getByTestId('preset-play').dataset.state).toBe('idle')
 
     fireEvent.click(warmPlay)
-    fireEvent.click(within(row('felt')).getByTestId('preset-play'))
+    fireEvent.click(feltPlay)
     expect(onStopPreview).toHaveBeenCalledTimes(2)
     expect(onPreview).not.toHaveBeenCalled()
   })
 
-  it('marks the loaded row and holds the others while one loads', () => {
-    const { row } = setup({ loadedId: 'warm', loadingId: 'glass' })
+  it('runs a line along the row that sounds, as long as the preview is', () => {
+    const { row } = setup({ previewingId: 'warm', renderingId: 'felt', previewSec: 6.5 })
+    const lines = screen.getAllByTestId('row-progress')
+    expect(lines).toHaveLength(1)
+    expect(row('warm').contains(lines[0])).toBe(true)
+    expect(lines[0].style.animationDuration).toBe('6.5s')
+  })
+
+  it('has no line for a preview whose length is not known', () => {
+    setup({ previewingId: 'warm' })
+    expect(screen.queryByTestId('row-progress')).toBeNull()
+  })
+
+  it('marks the loaded row with where it is loaded, and holds the action while one loads', () => {
+    const { row, pick } = setup({ loadedOn: on('warm'), loadingId: 'glass' })
     expect(row('warm').getAttribute('aria-current')).toBe('true')
+    expect(within(row('warm')).getByTestId('preset-where').textContent).toBe('on Keys')
     expect(row('glass').getAttribute('aria-current')).toBeNull()
-    for (const button of screen.getAllByTestId('preset-load')) {
-      expect((button as HTMLButtonElement).disabled).toBe(true)
-    }
+    expect(within(row('glass')).queryByTestId('preset-where')).toBeNull()
+    expect(pick('felt').disabled).toBe(true)
+    expect(pick('glass').textContent).toBe('Loading\u2026')
     // A preview is still one click away while something loads.
     expect((within(row('felt')).getByTestId('preset-play') as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('reads before audio starts but loads and plays nothing', () => {
-    const { onLoad, onPreview, row } = setup({ enabled: false })
+    const { onLoad, onPreview, row, pick } = setup({ enabled: false, previewMode: true })
     expect(screen.getAllByTestId('preset-row')).toHaveLength(3)
-    fireEvent.click(within(row('warm')).getByTestId('preset-load'))
+    fireEvent.click(pick('warm'))
+    fireEvent.doubleClick(within(row('warm')).getByTestId('preset-pick'))
     fireEvent.click(within(row('warm')).getByTestId('preset-play'))
+    fireEvent.click(screen.getByTestId('preset-audition'))
     expect(onLoad).not.toHaveBeenCalled()
     expect(onPreview).not.toHaveBeenCalled()
   })
 
-  it('keeps Play when there is nowhere to load to', () => {
-    const { row } = setup({ canLoad: false })
-    expect((within(row('warm')).getByTestId('preset-load') as HTMLButtonElement).disabled).toBe(true)
+  it('keeps the play cell when there is nowhere to load to', () => {
+    const { row, pick, onLoad } = setup({ canLoad: false })
+    expect(pick('warm').disabled).toBe(true)
+    fireEvent.doubleClick(within(row('warm')).getByTestId('preset-pick'))
+    expect(onLoad).not.toHaveBeenCalled()
     expect((within(row('warm')).getByTestId('preset-play') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('counts the rows of each group in its header, and all that show beside the filter', () => {
+    setup()
+    expect(screen.getByTestId('patch-count').textContent).toBe('3')
+    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual(['2', '1'])
+    fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'glass' } })
+    expect(screen.getByTestId('patch-count').textContent).toBe('1')
+  })
+
+  it('folds a group under its header and opens it again, the count staying', () => {
+    const { row } = setup()
+    const [pads, keys] = screen.getAllByTestId('preset-group')
+    expect(pads.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(pads)
+    expect(pads.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getAllByTestId('preset-row').map((item) => item.dataset.patchId)).toEqual(['felt'])
+    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual(['2', '1'])
+    expect(keys.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(pads)
+    expect(row('warm')).not.toBeNull()
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(3)
+  })
+
+  it('shows every match while a filter is typed, folded or not', () => {
+    setup()
+    const [pads] = screen.getAllByTestId('preset-group')
+    fireEvent.click(pads)
+    fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'glass' } })
+    expect(screen.getAllByTestId('preset-row').map((item) => item.dataset.patchId)).toEqual(['glass'])
+    // Nothing folds while the filter holds the groups open.
+    expect((screen.getByTestId('preset-group') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: '' } })
+    expect(screen.getAllByTestId('preset-row').map((item) => item.dataset.patchId)).toEqual(['felt'])
+  })
+
+  it('has a row of jump cells where asked for: one shows its group alone, All opens every group', () => {
+    const none = setup()
+    expect(screen.queryByTestId('preset-jump')).toBeNull()
+    none.unmount()
+
+    setup({ jump: true })
+    const cells = within(screen.getByTestId('preset-jump')).getAllByRole('button')
+    expect(cells.map((cell) => cell.textContent)).toEqual(['All', 'Pads', 'Keys'])
+    const lit = () => cells.filter((cell) => cell.getAttribute('aria-pressed') === 'true').map((cell) => cell.textContent)
+    const rowIds = () => screen.getAllByTestId('preset-row').map((item) => item.dataset.patchId)
+    expect(lit()).toEqual(['All'])
+
+    fireEvent.click(screen.getByTestId('preset-jump-bank-keys'))
+    expect(lit()).toEqual(['Keys'])
+    expect(rowIds()).toEqual(['felt'])
+    // The other groups are folded, not gone.
+    expect(headings()).toEqual(['Pads', 'Keys'])
+
+    fireEvent.click(screen.getByTestId('preset-jump-bank-pad'))
+    expect(lit()).toEqual(['Pads'])
+    expect(rowIds()).toEqual(['warm', 'glass'])
+
+    fireEvent.click(screen.getByTestId('preset-jump-all'))
+    expect(lit()).toEqual(['All'])
+    expect(rowIds()).toEqual(['warm', 'glass', 'felt'])
+  })
+
+  it('lights the jump cell the folds add up to', () => {
+    const keys = ['made', 'bank-pad', 'bank-keys']
+    expect(litJump(keys, new Set())).toBe('all')
+    expect(litJump(keys, new Set(['made', 'bank-keys']))).toBe('bank-pad')
+    expect(litJump(keys, new Set(['made']))).toBeNull()
+    expect(litJump(keys, new Set(keys))).toBeNull()
+  })
+
+  it('with Preview on, a click on a row picks it and sounds it; a click on another switches', () => {
+    const { onPreview, onLoad, onStopPreview, row } = setup({ previewMode: true })
+    fireEvent.click(within(row('warm')).getByTestId('preset-pick'))
+    expect(row('warm').dataset.picked).toBe('true')
+    expect(onPreview).toHaveBeenLastCalledWith(ROWS[1].patch)
+    // The page's preview plays one thing at a time: asking for another replaces the first.
+    fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
+    expect(row('glass').dataset.picked).toBe('true')
+    expect(onPreview).toHaveBeenCalledTimes(2)
+    expect(onPreview).toHaveBeenLastCalledWith(ROWS[2].patch)
+    expect(onLoad).not.toHaveBeenCalled()
+    expect(onStopPreview).not.toHaveBeenCalled()
+  })
+
+  it('with Preview off, a click on a row only picks; the play cell still sounds it', () => {
+    const { onPreview, row } = setup({ previewMode: false })
+    fireEvent.click(within(row('warm')).getByTestId('preset-pick'))
+    expect(row('warm').dataset.picked).toBe('true')
+    expect(onPreview).not.toHaveBeenCalled()
+    fireEvent.click(within(row('warm')).getByTestId('preset-play'))
+    expect(onPreview).toHaveBeenCalledWith(ROWS[1].patch)
+  })
+
+  it('has the Preview cell beside the filter where the page holds the setting', () => {
+    const without = setup()
+    expect(screen.queryByTestId('preview-mode')).toBeNull()
+    without.unmount()
+
+    const onPreviewModeChange = vi.fn()
+    setup({ previewMode: true, onPreviewModeChange })
+    const cell = screen.getByTestId('preview-mode')
+    expect(cell.getAttribute('aria-pressed')).toBe('true')
+    expect(cell.title).toContain('a click on a row plays it')
+    fireEvent.click(cell)
+    expect(onPreviewModeChange).toHaveBeenCalledWith(false)
   })
 
   it('filters the list and says when nothing matches', () => {
@@ -241,20 +448,20 @@ describe('PatchBrowser', () => {
     listed.unmount()
 
     const onDelete = vi.fn()
-    const { row } = setup({ made: MADE, onDelete, enabled: false })
-    expect((within(row('made-tape-pad')).getByTestId('preset-load') as HTMLButtonElement).disabled).toBe(true)
+    const { row, pick } = setup({ made: MADE, onDelete, enabled: false })
+    expect(pick('made-tape-pad').disabled).toBe(true)
     fireEvent.click(within(row('made-tape-pad')).getByTestId('preset-delete'))
     expect(onDelete).toHaveBeenCalledWith(MADE[0].patch)
   })
 
   it('loads and previews a made row like any other, and marks it the same way', () => {
-    const { onLoad, onPreview, row, rerender } = setup({ made: MADE, onDelete: vi.fn() })
+    const { onLoad, onPreview, row, pick, rerender } = setup({ made: MADE, onDelete: vi.fn() })
     const made = row('made-tape-pad')
-    expect(within(made).getByTestId('preset-load').title).toBe('Click to load. A pad through worn tape.')
+    expect(within(made).getByTestId('preset-pick').title).toBe('A pad through worn tape.')
     fireEvent.click(within(made).getByTestId('preset-play'))
     expect(onPreview).toHaveBeenCalledWith(MADE[0].patch)
     expect(onLoad).not.toHaveBeenCalled()
-    fireEvent.click(within(made).getByTestId('preset-load'))
+    fireEvent.click(pick('made-tape-pad'))
     expect(onLoad).toHaveBeenCalledWith(MADE[0].patch)
     expect(onPreview).toHaveBeenCalledTimes(1)
 
@@ -266,19 +473,20 @@ describe('PatchBrowser', () => {
         made={MADE}
         categories={CATEGORIES}
         enabled
-        loadedId="made-tape-pad"
+        loadedOn={on('made-tape-pad')}
         loadingId={null}
         previewingId="made-tape-pad"
         renderingId={null}
         onLoad={onLoad}
         onPreview={onPreview}
         onStopPreview={onStopPreview}
-        loadHint="Click to load"
+        loadLabel="Load onto Keys"
+        loadHint="Puts it on Keys"
       />,
     )
     expect(row('made-tape-pad').getAttribute('aria-current')).toBe('true')
     const play = within(row('made-tape-pad')).getByTestId('preset-play')
-    expect(play.textContent).toBe('Stop')
+    expect(play.dataset.state).toBe('playing')
     fireEvent.click(play)
     expect(onStopPreview).toHaveBeenCalledTimes(1)
   })
@@ -340,14 +548,31 @@ describe('PresetBrowser and ChainBrowser', () => {
     const library = PRESETS[SINE_PRESETS.length]
     const libraryRow = view.container.querySelector<HTMLElement>(`[data-patch-id="${library.id}"]`)!
     expect(libraryRow.textContent).toContain(instrumentName(library.instrument.deviceId))
+    // A preset is on Keys, and the row says so.
+    expect(within(sine).getByTestId('preset-where').textContent).toBe('on Keys')
+    expect(screen.getAllByTestId('preset-where')).toHaveLength(1)
 
-    fireEvent.click(within(libraryRow).getByTestId('preset-load'))
+    fireEvent.click(within(libraryRow).getByTestId('preset-pick'))
+    const load = screen.getByTestId('preset-load')
+    expect(load.textContent).toBe('Load onto Keys')
+    fireEvent.click(load)
     fireEvent.click(within(libraryRow).getByTestId('preset-play'))
     expect(onLoad).toHaveBeenCalledWith(library)
     expect(onPreview).toHaveBeenCalledWith(library)
+    // The footer says what the picked preset is played on and which group it is of.
+    const category = FACTORY_PRESET_CATEGORIES.find((entry) => entry.id === library.category)!.label
+    expect(screen.getByTestId('preset-footer').textContent).toContain(
+      `${instrumentName(library.instrument.deviceId)} \u00b7 ${category}`,
+    )
+    // The groups can be jumped between.
+    expect(within(screen.getByTestId('preset-jump')).getAllByRole('button')[0].textContent).toBe('All')
   })
 
-  function chains(sound: ActiveSound | null, channel: 'instrument' | 'sound' = 'instrument') {
+  function chains(
+    sound: ActiveSound | null,
+    channel: DeviceChannel = 'instrument',
+    loadedOn: Partial<Record<DeviceChannel, string>> = {},
+  ) {
     const onChannelChange = vi.fn()
     const onLoad = vi.fn()
     render(
@@ -356,7 +581,7 @@ describe('PresetBrowser and ChainBrowser', () => {
         channel={channel}
         onChannelChange={onChannelChange}
         sound={sound}
-        loadedId={null}
+        loadedOn={loadedOn}
         loadingId={null}
         preview={IDLE_PREVIEW}
         error={null}
@@ -373,27 +598,78 @@ describe('PresetBrowser and ChainBrowser', () => {
     const known = new Set(FACTORY_CHAIN_CATEGORIES.map((category) => category.label))
     for (const heading of screen.getAllByRole('heading')) expect(known.has(heading.textContent!)).toBe(true)
 
-    const target = screen.getByTestId('chain-target') as HTMLSelectElement
-    expect(target.value).toBe('instrument')
-    expect(Array.from(target.options).map((option) => option.textContent)).toEqual([
-      'Keys',
-      'Strokes: Rain',
-      'Mic',
-      'Master',
-    ])
-    fireEvent.change(target, { target: { value: 'master' } })
+    const target = screen.getByTestId('chain-target')
+    expect(target.textContent).toBe('OntoKeysStrokesMicMaster')
+    const cells = within(target).getAllByRole('radio')
+    expect(cells.map((cell) => cell.textContent)).toEqual(['Keys', 'Strokes', 'Mic', 'Master'])
+    expect(cells.map((cell) => cell.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
+    fireEvent.click(screen.getByTestId('chain-target-master'))
     expect(onChannelChange).toHaveBeenCalledWith('master')
+    // Onto Keys, there is no sound to name.
+    expect(screen.queryByTestId('chain-onto-sound')).toBeNull()
 
-    fireEvent.click(screen.getAllByTestId('chain-load')[0])
+    fireEvent.click(screen.getAllByTestId('chain-pick')[0])
+    const load = screen.getByTestId('chain-load')
+    expect(load.textContent).toBe('Load onto Keys')
+    expect(load.title).toBe('Replaces the effects on Keys with this chain')
+    fireEvent.click(load)
     expect(onLoad).toHaveBeenCalledTimes(1)
+    expect(onLoad).toHaveBeenCalledWith(CHAINS[0])
+  })
+
+  it('spells each chain out as its effects in order, on the row and in the footer', () => {
+    chains(null)
+    const two = CHAINS.find((chain) => chain.effects.length > 1)!
+    const steps = chainSteps(two)
+    expect(steps).toHaveLength(two.effects.length)
+    const row = screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === two.id)!
+    expect(row.textContent).toBe(`${two.name}${steps.join(' \u203a ')}`)
+
+    fireEvent.click(within(row).getByTestId('chain-pick'))
+    expect(screen.getByTestId('chain-steps').textContent).toBe(steps.join(''))
+    const footer = screen.getByTestId('chain-footer')
+    expect(footer.textContent).toContain(`${steps.length} effects`)
+    expect(footer.textContent).toContain(two.description)
+
+    const one = CHAINS.find((chain) => chain.effects.length === 1)!
+    fireEvent.click(within(screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === one.id)!).getByTestId('chain-pick'))
+    expect(screen.getByTestId('chain-footer').textContent).toContain('1 effect')
+    expect(screen.getByTestId('chain-footer').textContent).not.toContain('1 effects')
+  })
+
+  it('names the action after the channel lit in Onto, and the sound a chain goes onto', () => {
+    chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'sound')
+    expect(screen.getByTestId('chain-target-sound').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('chain-onto-sound').textContent).toBe('Rain')
+    fireEvent.click(screen.getAllByTestId('chain-pick')[0])
+    expect(screen.getByTestId('chain-load').textContent).toBe('Load onto Strokes')
+    expect(screen.getByTestId('chain-load').title).toBe('Replaces the effects on Strokes (Rain) with this chain')
+  })
+
+  it('marks a chain with every channel it is on, whichever one Onto shows', () => {
+    const [first, second, third] = CHAINS
+    chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'sound', {
+      instrument: first.id,
+      master: first.id,
+      sound: second.id,
+    })
+    const row = (id: string) => screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === id)!
+    expect(within(row(first.id)).getByTestId('chain-where').textContent).toBe('on Keys, Master')
+    expect(within(row(second.id)).getByTestId('chain-where').textContent).toBe('on Strokes')
+    expect(row(first.id).getAttribute('aria-current')).toBe('true')
+    expect(within(row(third.id)).queryByTestId('chain-where')).toBeNull()
+    expect(row(third.id).getAttribute('aria-current')).toBeNull()
   })
 
   it('asks for a sound before a chain can go onto the Sound channel', () => {
     const { onLoad } = chains(null, 'sound')
     expect(screen.getByTestId('chain-needs-sound').textContent).toContain('Pick a sound first')
-    const [load] = screen.getAllByTestId('chain-load') as HTMLButtonElement[]
+    const [pick] = screen.getAllByTestId('chain-pick')
+    fireEvent.click(pick)
+    const load = screen.getByTestId('chain-load') as HTMLButtonElement
     expect(load.disabled).toBe(true)
     fireEvent.click(load)
+    fireEvent.doubleClick(pick)
     expect(onLoad).not.toHaveBeenCalled()
     expect((screen.getAllByTestId('chain-play')[0] as HTMLButtonElement).disabled).toBe(false)
   })
@@ -429,7 +705,8 @@ describe('PresetBrowser and ChainBrowser', () => {
     // Only what was made can be deleted.
     expect(screen.getAllByTestId('preset-delete')).toHaveLength(1)
 
-    fireEvent.click(within(row).getByTestId('preset-load'))
+    fireEvent.click(within(row).getByTestId('preset-pick'))
+    fireEvent.click(screen.getByTestId('preset-load'))
     expect(onLoad).toHaveBeenCalledWith(made)
     fireEvent.click(within(row).getByTestId('preset-play'))
     expect(onPreview).toHaveBeenCalledWith(made)
@@ -450,7 +727,7 @@ describe('PresetBrowser and ChainBrowser', () => {
         channel="sound"
         onChannelChange={() => {}}
         sound={sound}
-        loadedId={null}
+        loadedOn={{}}
         loadingId={null}
         preview={IDLE_PREVIEW}
         error={null}
@@ -469,7 +746,8 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(screen.getAllByTestId('chain-delete')).toHaveLength(1)
 
     // No sound picked: the made chain waits like the others, but can be heard and deleted.
-    expect((within(row()).getByTestId('chain-load') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(row()).getByTestId('chain-pick'))
+    expect((screen.getByTestId('chain-load') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(within(row()).getByTestId('chain-play'))
     expect(onPreview).toHaveBeenCalledWith(made)
     fireEvent.click(within(row()).getByTestId('chain-delete'))
@@ -477,7 +755,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(within(row()).getByTestId('chain-delete').title).toBe('Delete this chain')
 
     view.rerender(browser({ sampleId: 7, name: 'Rain', colour: 2 }))
-    fireEvent.click(within(row()).getByTestId('chain-load'))
+    fireEvent.click(screen.getByTestId('chain-load'))
     expect(onLoad).toHaveBeenCalledWith(made)
   })
 
@@ -549,6 +827,141 @@ describe('SampleBrowser with the factory bank', () => {
     expect(screen.queryByTestId('sample-upload-form')).toBeNull()
     fireEvent.click(screen.getByTestId('browser-tab-library'))
     expect(screen.getByTestId('sample-upload-form')).toBeTruthy()
+  })
+
+  const factory = (overrides: Partial<Parameters<typeof SampleBrowser>[0]> = {}) =>
+    render(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} {...overrides} />)
+  const sampleRows = () => screen.getAllByTestId('sample-row')
+
+  it('leads each row with its play cell, which plays without picking the brush', () => {
+    const onPlay = vi.fn()
+    const onStop = vi.fn()
+    const onPickBrush = vi.fn()
+    const [first, second] = FACTORY_SAMPLE_ITEMS
+    factory({ onPlay, onStop, onPickBrush, playingSampleId: second.id })
+    for (const item of sampleRows()) {
+      expect((item.firstElementChild as HTMLElement).dataset.testid).toBe('sample-play')
+    }
+    const [idle, sounding] = screen.getAllByTestId('sample-play')
+    expect(idle.dataset.state).toBe('idle')
+    expect(sounding.dataset.state).toBe('playing')
+    expect(sounding.getAttribute('aria-label')).toBe('Stop')
+    fireEvent.click(idle)
+    expect(onPlay).toHaveBeenCalledWith(first)
+    fireEvent.click(sounding)
+    expect(onStop).toHaveBeenCalledTimes(1)
+    expect(onPickBrush).not.toHaveBeenCalled()
+    // The row that sounds carries the line, as long as the sound is.
+    const line = screen.getByTestId('row-progress')
+    expect(sampleRows()[1].contains(line)).toBe(true)
+    expect(line.style.animationDuration).toBe(`${second.durationSec}s`)
+  })
+
+  it('with Preview on, a click on a row picks the brush and plays it; a click on another switches', () => {
+    const onPlay = vi.fn()
+    const onStop = vi.fn()
+    const onPickBrush = vi.fn()
+    const [first, second] = FACTORY_SAMPLE_ITEMS
+    const view = factory({ onPlay, onStop, onPickBrush, previewMode: true })
+    fireEvent.click(sampleRows()[0])
+    expect(onPickBrush).toHaveBeenLastCalledWith(first)
+    expect(onPlay).toHaveBeenLastCalledWith(first)
+
+    // The page plays one sample at a time: the next row takes the first one's place.
+    view.rerender(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPlay={onPlay} onStop={onStop} onPickBrush={onPickBrush} previewMode playingSampleId={first.id} brushSampleId={first.id} />)
+    fireEvent.click(sampleRows()[1])
+    expect(onPickBrush).toHaveBeenLastCalledWith(second)
+    expect(onPlay).toHaveBeenCalledTimes(2)
+    expect(onPlay).toHaveBeenLastCalledWith(second)
+    expect(onStop).not.toHaveBeenCalled()
+    // The sounding row's play cell stops it.
+    fireEvent.click(within(sampleRows()[0]).getByTestId('sample-play'))
+    expect(onStop).toHaveBeenCalledTimes(1)
+    expect(onPlay).toHaveBeenCalledTimes(2)
+  })
+
+  it('with Preview off, a click on a row only picks; the play cell still plays', () => {
+    const onPlay = vi.fn()
+    const onPickBrush = vi.fn()
+    const [first] = FACTORY_SAMPLE_ITEMS
+    factory({ onPlay, onPickBrush, previewMode: false })
+    fireEvent.click(sampleRows()[0])
+    expect(onPickBrush).toHaveBeenCalledWith(first)
+    expect(onPlay).not.toHaveBeenCalled()
+    fireEvent.click(within(sampleRows()[0]).getByTestId('sample-play'))
+    expect(onPlay).toHaveBeenCalledWith(first)
+  })
+
+  it('picks without playing while nothing can sound, Preview on or not', () => {
+    const onPlay = vi.fn()
+    const onPickBrush = vi.fn()
+    factory({ onPlay, onPickBrush, previewMode: true, enabled: false })
+    fireEvent.click(sampleRows()[0])
+    expect(onPickBrush).toHaveBeenCalledTimes(1)
+    expect(onPlay).not.toHaveBeenCalled()
+  })
+
+  it('has the Preview cell beside the filter, lit while it is on', () => {
+    const onPreviewModeChange = vi.fn()
+    const view = factory({ previewMode: true, onPreviewModeChange })
+    const cell = () => screen.getByTestId('preview-mode')
+    expect(cell().textContent).toBe('Preview')
+    expect(cell().getAttribute('aria-pressed')).toBe('true')
+    expect(cell().title).toContain('a click on a row plays it')
+    fireEvent.click(cell())
+    expect(onPreviewModeChange).toHaveBeenLastCalledWith(false)
+
+    view.rerender(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} previewMode={false} onPreviewModeChange={onPreviewModeChange} />)
+    expect(cell().getAttribute('aria-pressed')).toBe('false')
+    expect(cell().title).toContain('only picks it')
+    fireEvent.click(cell())
+    expect(onPreviewModeChange).toHaveBeenLastCalledWith(true)
+  })
+
+  it('puts the factory sounds under their kind, each header counting its rows and folding', () => {
+    factory()
+    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sample.kind)
+    expect(groups.reduce((count, group) => count + group.rows.length, 0)).toBe(FACTORY_SAMPLE_ITEMS.length)
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(groups.map((group) => group.label))
+    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual(groups.map((group) => String(group.rows.length)))
+    expect(screen.getByTestId('sample-count').textContent).toBe(String(FACTORY_SAMPLE_ITEMS.length))
+
+    const [first] = screen.getAllByTestId('sample-group')
+    fireEvent.click(first)
+    expect(first.getAttribute('aria-expanded')).toBe('false')
+    expect(sampleRows()).toHaveLength(FACTORY_SAMPLE_ITEMS.length - groups[0].rows.length)
+    // A filter shows every match, folded or not.
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: groups[0].rows[0].name } })
+    expect(sampleRows()[0].textContent).toContain(groups[0].rows[0].name)
+  })
+
+  it('lists the other tabs flat, with no headers', () => {
+    render(<SampleBrowser {...base} samples={[{ id: 1, name: 'Mine', url: '/a.wav' }]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} />)
+    expect(screen.queryByTestId('sample-group')).toBeNull()
+    expect(sampleRows()).toHaveLength(1)
+  })
+
+  it('marks the brush row, shows its dot once it has a colour, and says what it is at the foot', () => {
+    const [first, second] = FACTORY_SAMPLE_ITEMS
+    const none = factory()
+    expect(screen.queryByTestId('sample-footer')).toBeNull()
+    expect(screen.queryByTestId('sample-dot')).toBeNull()
+    none.unmount()
+
+    factory({ brushSampleId: second.id, brushColours: new Map([[second.id, 3]]) })
+    expect(sampleRows()[1].getAttribute('aria-current')).toBe('true')
+    expect(sampleRows()[0].getAttribute('aria-current')).toBeNull()
+    const dots = screen.getAllByTestId('sample-dot')
+    expect(dots).toHaveLength(1)
+    expect(sampleRows()[1].contains(dots[0])).toBe(true)
+    expect(dots[0].style.background).toBe('var(--lm-brush-3)')
+    const footer = screen.getByTestId('sample-footer')
+    expect(footer.textContent).toContain(second.name)
+    expect(footer.textContent).toContain(formatLength(second.durationSec))
+    expect(footer.textContent).toContain(second.description)
+    expect(footer.textContent).not.toContain(first.name)
+    // What the sound is, not something to press.
+    expect(within(footer).queryAllByRole('button')).toHaveLength(0)
   })
 
   it('opens on the library when it has samples, and has no Factory tab without a bank', () => {
@@ -636,6 +1049,15 @@ describe('useFactoryPreview', () => {
     await act(() => hook.result.current.play({ id: 'warm', cacheKey: 'preset:warm', render }))
     expect(render).toHaveBeenCalledTimes(1)
     expect(engine.playPreview).toHaveBeenCalledTimes(2)
+  })
+
+  it('says how long what sounds is, for the line along its row', async () => {
+    const { hook } = setup()
+    expect(hook.result.current.durationSec).toBeNull()
+    const twoSeconds: PlanarAudio = { sampleRate: 48000, channels: [new Float32Array(96000)] }
+    await act(() => hook.result.current.play({ id: 'warm', cacheKey: 'long', render: async () => twoSeconds }))
+    expect(hook.result.current.previewingId).toBe('warm')
+    expect(hook.result.current.durationSec).toBe(2)
   })
 
   it('shows what is rendering, and lets a second Play take over from the first', async () => {
@@ -808,6 +1230,32 @@ describe('useFactory', () => {
     // An effect taken out by hand, or the load undone: the row is no longer what is loaded.
     act(() => engine.setEffects('master', []))
     expect(hook.result.current.chainId).toBeNull()
+  })
+
+  it('says which chain is on every channel, not only the one shown', async () => {
+    const { engine, hook } = setup({ channel: 'master', sound: RAIN })
+    expect(hook.result.current.chainsOn).toEqual({})
+    await act(() => hook.result.current.loadChain(chain))
+    await act(() => hook.result.current.loadChain(otherChain, { channel: 'sound', sound: RAIN }))
+    await act(() => hook.result.current.loadChain(chain, { channel: 'instrument', sound: null }))
+    expect(hook.result.current.chainsOn).toEqual({
+      master: chain.id,
+      sound: otherChain.id,
+      instrument: chain.id,
+    })
+
+    // Showing another channel moves the one mark the strip follows, not the others.
+    hook.rerender({ channel: 'input', sound: RAIN })
+    expect(hook.result.current.chainId).toBeNull()
+    expect(hook.result.current.chainsOn.master).toBe(chain.id)
+
+    // The Strokes mark is the sound's own: another sound has no chain on it.
+    hook.rerender({ channel: 'input', sound: { sampleId: 8, name: 'Bell', colour: null } })
+    expect(hook.result.current.chainsOn).toEqual({ master: chain.id, instrument: chain.id })
+
+    // Taken off a channel that is not shown, the mark goes from there alone.
+    act(() => engine.setEffects('instrument', []))
+    expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
   })
 
   it('gives a sound its track before a chain goes onto it, and needs a sound to do so', async () => {

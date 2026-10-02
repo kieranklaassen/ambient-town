@@ -3,19 +3,24 @@ import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import {
+  DEFAULT_AGENT_COLS,
   DEFAULT_BROWSER_COLS,
   DEFAULT_VIEW_ROWS,
   WORKSTATION_CELL,
+  agentPaneFits,
   layoutWorkstation,
+  readStoredAgentPane,
   readStoredStripView,
   snapCount,
+  storeAgentPane,
   storeStripView,
+  type AgentPane,
   type StripView,
   type WorkstationLayout,
 } from './workstation-layout'
 
 interface DragState {
-  axis: 'x' | 'y'
+  pane: 'browser' | 'devices' | 'agent'
   pointerId: number
 }
 
@@ -30,12 +35,21 @@ export interface WorkstationPanes {
    * Sets a pane's size in cells, as a drag of its divider does; the layout
    * keeps it within what fits. `deviceRows` is the height of the view that shows.
    */
-  setPanes: (panes: { browserCols?: number; deviceRows?: number }) => void
+  setPanes: (panes: { browserCols?: number; deviceRows?: number; agentCols?: number }) => void
+  /** Where the agent was last put: docked at the right of the field, or floating. */
+  agentPane: AgentPane
+  /** The docked agent pane's width in cells: what it has now, or what it comes back to. */
+  agentCols: number
+  setAgentPane: (pane: AgentPane) => void
+  /** The shell is wide enough for the agent pane beside the browser and the field. */
+  agentFits: boolean
   dragging: boolean
   startBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
   moveBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
   startDeviceDrag: (event: PointerEvent<HTMLButtonElement>) => void
   moveDeviceDrag: (event: PointerEvent<HTMLButtonElement>) => void
+  startAgentDrag: (event: PointerEvent<HTMLButtonElement>) => void
+  moveAgentDrag: (event: PointerEvent<HTMLButtonElement>) => void
   endDrag: (event: PointerEvent<HTMLButtonElement>) => void
 }
 
@@ -51,8 +65,12 @@ interface StripPane {
   rows: Readonly<Record<StripView, number>>
 }
 
-/** `storage` is where the picked view is kept between visits; null keeps it for this one. */
-export function useWorkstationPanes(storage: StorageLike | null = null): WorkstationPanes {
+/**
+ * `storage` is where the picked view and the agent's place are kept between
+ * visits; null keeps them for this one. `agentOpen` is whether the agent
+ * shows at all: only an open, docked agent takes columns from the field.
+ */
+export function useWorkstationPanes(storage: StorageLike | null = null, agentOpen = false): WorkstationPanes {
   const shellRef = useRef<HTMLElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const [cellPx, setCellPx] = useState(WORKSTATION_CELL)
@@ -78,6 +96,15 @@ export function useWorkstationPanes(storage: StorageLike | null = null): Worksta
     },
     [storage],
   )
+  const [agentCols, setAgentCols] = useState(DEFAULT_AGENT_COLS)
+  const [agentPane, setAgentPaneState] = useState<AgentPane>(() => readStoredAgentPane(storage))
+  const setAgentPane = useCallback(
+    (pane: AgentPane) => {
+      setAgentPaneState(pane)
+      storeAgentPane(storage, pane)
+    },
+    [storage],
+  )
   const [dragging, setDragging] = useState(false)
 
   const measure = useCallback(() => {
@@ -99,23 +126,28 @@ export function useWorkstationPanes(storage: StorageLike | null = null): Worksta
 
   const layout = layoutWorkstation(
     { widthPx: shellSize.widthPx, heightPx: shellSize.heightPx, cellPx },
-    { browserCols, deviceRows },
+    { browserCols, deviceRows, agentCols: agentOpen && agentPane === 'docked' ? agentCols : 0 },
   )
 
-  const beginDrag = useCallback((event: PointerEvent<HTMLButtonElement>, axis: 'x' | 'y') => {
+  const beginDrag = useCallback((event: PointerEvent<HTMLButtonElement>, pane: DragState['pane']) => {
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    dragRef.current = { axis, pointerId: event.pointerId }
+    dragRef.current = { pane, pointerId: event.pointerId }
     setDragging(true)
   }, [])
 
   const startBrowserDrag = useCallback(
-    (event: PointerEvent<HTMLButtonElement>) => beginDrag(event, 'x'),
+    (event: PointerEvent<HTMLButtonElement>) => beginDrag(event, 'browser'),
     [beginDrag],
   )
 
   const startDeviceDrag = useCallback(
-    (event: PointerEvent<HTMLButtonElement>) => beginDrag(event, 'y'),
+    (event: PointerEvent<HTMLButtonElement>) => beginDrag(event, 'devices'),
+    [beginDrag],
+  )
+
+  const startAgentDrag = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => beginDrag(event, 'agent'),
     [beginDrag],
   )
 
@@ -123,7 +155,7 @@ export function useWorkstationPanes(storage: StorageLike | null = null): Worksta
     (event: PointerEvent<HTMLButtonElement>) => {
       const drag = dragRef.current
       const shell = shellRef.current
-      if (!drag || drag.axis !== 'x' || drag.pointerId !== event.pointerId || !shell) return
+      if (!drag || drag.pane !== 'browser' || drag.pointerId !== event.pointerId || !shell) return
       const next = snapCount(event.clientX - shell.getBoundingClientRect().left, cellPx)
       setBrowserCols((current) => (current === next ? current : next))
     },
@@ -134,10 +166,22 @@ export function useWorkstationPanes(storage: StorageLike | null = null): Worksta
     (event: PointerEvent<HTMLButtonElement>) => {
       const drag = dragRef.current
       const shell = shellRef.current
-      if (!drag || drag.axis !== 'y' || drag.pointerId !== event.pointerId || !shell) return
+      if (!drag || drag.pane !== 'devices' || drag.pointerId !== event.pointerId || !shell) return
       setDeviceRows(snapCount(shell.getBoundingClientRect().bottom - event.clientY, cellPx))
     },
     [cellPx, setDeviceRows],
+  )
+
+  // The agent pane's divider is its left edge: its width is measured from the shell's right.
+  const moveAgentDrag = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      const drag = dragRef.current
+      const shell = shellRef.current
+      if (!drag || drag.pane !== 'agent' || drag.pointerId !== event.pointerId || !shell) return
+      const next = snapCount(shell.getBoundingClientRect().right - event.clientX, cellPx)
+      setAgentCols((current) => (current === next ? current : next))
+    },
+    [cellPx],
   )
 
   const endDrag = useCallback((event: PointerEvent<HTMLButtonElement>) => {
@@ -151,9 +195,10 @@ export function useWorkstationPanes(storage: StorageLike | null = null): Worksta
   }, [])
 
   const setPanes = useCallback(
-    (panes: { browserCols?: number; deviceRows?: number }) => {
+    (panes: { browserCols?: number; deviceRows?: number; agentCols?: number }) => {
       if (panes.browserCols !== undefined) setBrowserCols(Math.round(panes.browserCols))
       if (panes.deviceRows !== undefined) setDeviceRows(Math.round(panes.deviceRows))
+      if (panes.agentCols !== undefined) setAgentCols(Math.round(panes.agentCols))
     },
     [setDeviceRows],
   )
@@ -164,11 +209,17 @@ export function useWorkstationPanes(storage: StorageLike | null = null): Worksta
     stripView: strip.view,
     setStripView,
     setPanes,
+    agentPane,
+    agentCols: layout.agentCols || agentCols,
+    setAgentPane,
+    agentFits: agentPaneFits(layout.colCount),
     dragging,
     startBrowserDrag,
     moveBrowserDrag,
     startDeviceDrag,
     moveDeviceDrag,
+    startAgentDrag,
+    moveAgentDrag,
     endDrag,
   }
 }

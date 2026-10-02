@@ -22,9 +22,11 @@ import {
   type WireToolCall,
 } from '@/agent/chat'
 import type { AgentHost } from '@/agent/host'
-import { runTool } from '@/agent/run'
+import { runTool, type ToolActivity } from '@/agent/run'
 import { createTestHost, memoryStorage } from '@/agent/testing'
+import { agentTool } from '@/agent/tools'
 import { describeState } from '@/agent/tools/session'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import {
   AGENT_WINDOW_KEY,
   useAgent,
@@ -36,6 +38,7 @@ import {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 type Reply = TurnReply | ((request: TurnRequest, signal: AbortSignal) => TurnReply | Promise<TurnReply>)
@@ -141,6 +144,7 @@ describe('useAgent: the agent window', () => {
       server,
       entries: [],
       busy: false,
+      progress: null,
       canResume: false,
       usage: { input: 0, output: 0 },
     })
@@ -427,6 +431,116 @@ describe('useAgent: the agent window', () => {
 
     await page.say('Hello')
     expect(requests[1].messages.map((message) => message.role)).toEqual(['user'])
+  })
+
+  it('says how far it is while it works: the calls done, and the one that runs now', async () => {
+    const saved: (() => void)[] = []
+    vi.spyOn(agentTool('save_now')!, 'run').mockImplementation(
+      () => new Promise<void>((resolve) => saved.push(resolve)),
+    )
+    const answered: ((reply: TurnReply) => void)[] = []
+    const { send } = fakeSend(
+      {
+        message: {
+          role: 'assistant',
+          tool_calls: [call('call_1', 'set_theme', { theme: 'paper' }), call('call_2', 'save_now')],
+        },
+      },
+      () => new Promise<TurnReply>((resolve) => answered.push(resolve)),
+    )
+    const page = setup({ send })
+    expect(page.model.progress).toBeNull()
+
+    act(() => page.model.send('Make it light and save'))
+    // The model has not answered yet: nothing done, nothing running.
+    expect(page.model.progress).toEqual({ done: 0, running: null })
+
+    // The first call is over and the second waits on the page.
+    await waitFor(() => expect(saved).toHaveLength(1))
+    await waitFor(() =>
+      expect(page.model.progress).toEqual({
+        done: 1,
+        running: { tool: 'save_now', title: agentTool('save_now')!.title, arguments: {} },
+      }),
+    )
+
+    // Both are done and the model is asked what comes next. It never said how many there would be.
+    await act(async () => saved[0]())
+    await waitFor(() => expect(answered).toHaveLength(1))
+    expect(page.model.progress).toEqual({ done: 2, running: null })
+
+    await act(async () => answered[0](says('Done.')))
+    await waitFor(() => expect(page.model.busy).toBe(false))
+    expect(page.model.progress).toBeNull()
+  })
+
+  it('does not count a call made from outside as one of its own steps', async () => {
+    const host = createTestHost()
+    const { send } = fakeSend(hangs)
+    const page = setup({ page: host, send })
+    act(() => page.model.send('Make a pad'))
+    await act(async () => void (await runTool(host, 'get_state', {}, 'script')))
+    expect(page.model.progress).toEqual({ done: 0, running: null })
+    act(() => page.model.stop())
+    await waitFor(() => expect(page.model.busy).toBe(false))
+  })
+
+  it('takes a step back with every change made after it, and knows a step that is gone', async () => {
+    const host = createTestHost()
+    const sound = FACTORY_SAMPLES[0].id
+    const { send } = fakeSend(
+      {
+        message: {
+          role: 'assistant',
+          tool_calls: [
+            call('call_1', 'add_strokes', { strokes: [{ soundId: sound, startSec: 0 }] }),
+            call('call_2', 'set_theme', { theme: 'paper' }),
+            call('call_3', 'add_strokes', { strokes: [{ soundId: sound, startSec: 16 }] }),
+          ],
+        },
+      },
+      says('Painted.'),
+    )
+    const page = setup({ page: host, send })
+    await page.say('Paint it twice')
+    const [first, theme, second] = page.model.entries
+      .filter((entry) => entry.kind === 'tool')
+      .map((entry) => (entry as { activity: ToolActivity }).activity)
+    expect(host.arrangement.strokes).toHaveLength(2)
+
+    expect(page.model.undoFor(first)).toEqual({ changes: 2 })
+    expect(page.model.undoFor(second)).toEqual({ changes: 1 })
+    // The colour scheme is not in the arrangement's history: there is nothing to take back.
+    expect(page.model.undoFor(theme)).toBeNull()
+    act(() => page.model.undo(theme))
+    expect(host.arrangement.strokes).toHaveLength(2)
+
+    // The person's own edit after the agent's goes with a step taken back from under it.
+    await runTool(host, 'set_depth', { amount: 0.5 }, 'script')
+    expect(page.model.undoFor(second)).toEqual({ changes: 2 })
+    act(() => page.model.undo(second))
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect(host.arrangement.snapshot.depth).toBe(1)
+    expect(page.model.undoFor(second)).toBe('undone')
+    expect(page.model.undoFor(first)).toEqual({ changes: 1 })
+
+    // Undo on a step that is gone does nothing; redo from the header brings it back within reach.
+    act(() => page.model.undo(second))
+    expect(host.arrangement.strokes).toHaveLength(1)
+    host.arrangement.redo()
+    expect(page.model.undoFor(second)).toEqual({ changes: 1 })
+
+    act(() => page.model.undo(first))
+    expect(host.arrangement.strokes).toHaveLength(0)
+    expect(page.model.undoFor(first)).toBe('undone')
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('has no undo to offer before the page has handed over its host', () => {
+    const page = setup({ page: null })
+    const activity = { id: 1, caller: 'script', tool: 'add_strokes', title: 'Paint strokes', arguments: {}, outcome: { ok: true, result: null }, at: 0, steps: [3] } satisfies ToolActivity
+    expect(page.model.undoFor(activity)).toBeNull()
+    expect(() => page.model.undo(activity)).not.toThrow()
   })
 
   it('stops the request when the page goes away', () => {

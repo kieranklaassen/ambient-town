@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  AGENT_PANE_STORAGE_KEY,
+  DEFAULT_AGENT_COLS,
+  DEFAULT_AGENT_PANE,
   DEFAULT_BROWSER_COLS,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
@@ -9,11 +12,16 @@ import {
   FALLBACK_LAYOUT,
   HEADER_ROWS,
   STRIP_VIEW_STORAGE_KEY,
+  MIN_AGENT_COLS,
   WORKSTATION_CELL,
+  agentPaneFits,
+  isAgentPane,
   isStripView,
   layoutWorkstation,
+  readStoredAgentPane,
   readStoredStripView,
   snapCount,
+  storeAgentPane,
   storeStripView,
 } from './workstation-layout'
 
@@ -74,6 +82,38 @@ describe('the bottom bar\'s view', () => {
   })
 })
 
+describe('the agent\'s place', () => {
+  it('is docked until it is floated, at a width a suggestion fits on one row of', () => {
+    expect(DEFAULT_AGENT_PANE).toBe('docked')
+    expect(DEFAULT_AGENT_COLS * WORKSTATION_CELL).toBe(380)
+    expect(['docked', 'floating'].every(isAgentPane)).toBe(true)
+    expect([null, undefined, '', 'dock', 'Docked', 0].some(isAgentPane)).toBe(false)
+  })
+
+  it('is kept in the browser\'s storage and read back on the next visit', () => {
+    const kept = storage()
+    expect(readStoredAgentPane(kept)).toBe('docked')
+    storeAgentPane(kept, 'floating')
+    expect(kept.items.get(AGENT_PANE_STORAGE_KEY)).toBe('floating')
+    expect(readStoredAgentPane(kept)).toBe('floating')
+    storeAgentPane(kept, 'docked')
+    expect(readStoredAgentPane(kept)).toBe('docked')
+  })
+
+  it('falls back to docked on a value it does not know, and without storage', () => {
+    expect(readStoredAgentPane(storage({ [AGENT_PANE_STORAGE_KEY]: 'left' }))).toBe('docked')
+    expect(readStoredAgentPane(null)).toBe('docked')
+    expect(readStoredAgentPane(storage({ [AGENT_PANE_STORAGE_KEY]: 'floating' }, true))).toBe('docked')
+    expect(() => storeAgentPane(storage({}, true), 'floating')).not.toThrow()
+    expect(() => storeAgentPane(null, 'floating')).not.toThrow()
+  })
+
+  it('fits a shell that leaves the browser and the field their least beside it', () => {
+    expect(agentPaneFits(30)).toBe(true)
+    expect(agentPaneFits(29)).toBe(false)
+  })
+})
+
 describe('snapCount', () => {
   it('rounds to the nearest cell', () => {
     expect(snapCount(36, 24)).toBe(2)
@@ -92,6 +132,42 @@ describe('layoutWorkstation', () => {
     expect(layout.headerRows + layout.contentRows + layout.deviceRows).toBe(45)
     expect(layout.deviceStart + layout.deviceRows - 1).toBe(45)
     expect(layout.timelineCol).toBe(13)
+    // No agent pane: the field runs to the shell's edge.
+    expect(layout.agentCols).toBe(0)
+    expect(layout.timelineCols).toBe(60)
+  })
+
+  it('docks the agent pane at the right of the field, which gives up its columns', () => {
+    const layout = layoutWorkstation(
+      { widthPx: 1440, heightPx: 900, cellPx: 20 },
+      { browserCols: 12, deviceRows: 6, agentCols: 19 },
+    )
+    expect(layout.agentCols).toBe(19)
+    expect(layout.timelineCols).toBe(41)
+    expect(layout.browserCols + layout.timelineCols + layout.agentCols).toBe(layout.colCount)
+    // The pane starts on the column after the field's last.
+    expect(layout.timelineCol + layout.timelineCols).toBe(54)
+  })
+
+  it('keeps the docked agent pane between its least and what the field can give', () => {
+    const size = { widthPx: 1280, heightPx: 800, cellPx: 20 }
+    expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, agentCols: 3 }).agentCols).toBe(MIN_AGENT_COLS)
+    const wide = layoutWorkstation(size, { browserCols: 12, deviceRows: 6, agentCols: 200 })
+    expect(wide.agentCols).toBe(40)
+    expect(wide.timelineCols).toBe(12)
+    // The browser is sized first and leaves the pane its least.
+    const both = layoutWorkstation(size, { browserCols: 200, deviceRows: 6, agentCols: 200 })
+    expect(both).toMatchObject({ browserCols: 40, timelineCols: 12, agentCols: MIN_AGENT_COLS })
+  })
+
+  it('does not dock the agent pane in a shell too narrow for it', () => {
+    const layout = layoutWorkstation(
+      { widthPx: 580, heightPx: 800, cellPx: 20 },
+      { browserCols: 12, deviceRows: 6, agentCols: 19 },
+    )
+    expect(layout.colCount).toBe(29)
+    expect(layout.agentCols).toBe(0)
+    expect(layout.timelineCols).toBe(17)
   })
 
   it('clamps the browser so the timeline keeps a minimum span', () => {
@@ -117,5 +193,12 @@ describe('layoutWorkstation', () => {
     expect(layoutWorkstation({ widthPx: 0, heightPx: 0, cellPx: 20 }, { browserCols: 12, deviceRows: 6 })).toEqual(
       FALLBACK_LAYOUT,
     )
+  })
+
+  it('keeps a docked agent pane in the fallback, so the first render already has it', () => {
+    const unmeasured = { widthPx: 0, heightPx: 0, cellPx: 20 }
+    const layout = layoutWorkstation(unmeasured, { browserCols: 12, deviceRows: 6, agentCols: 19 })
+    expect(layout).toEqual({ ...FALLBACK_LAYOUT, agentCols: 19, timelineCols: 17 })
+    expect(layoutWorkstation(unmeasured, { browserCols: 12, deviceRows: 6, agentCols: 200 }).timelineCols).toBe(12)
   })
 })

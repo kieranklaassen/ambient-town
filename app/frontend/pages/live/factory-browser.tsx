@@ -8,12 +8,14 @@ import {
 import {
   CHAINS,
   PRESETS,
+  describeFactoryDevice,
   instrumentName,
   type ChainPatch,
   type PresetPatch,
 } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
+import type { PreviewModeProps } from './browser-list'
 import PatchBrowser, { type PatchRow } from './patch-browser'
 import type { FactorySampleItem } from './sample-browser'
 import type { FactoryPreview } from './use-factory-preview'
@@ -30,17 +32,43 @@ export const FACTORY_SAMPLE_ITEMS: readonly FactorySampleItem[] = FACTORY_SAMPLE
   }),
 )
 
+const CATEGORY_LABELS = new Map(
+  [...FACTORY_PRESET_CATEGORIES, ...FACTORY_CHAIN_CATEGORIES].map(({ id, label }) => [id, label]),
+)
+
 function presetRow(patch: PresetPatch): PatchRow<PresetPatch> {
-  return { patch, detail: instrumentName(patch.instrument.deviceId) }
+  const instrument = instrumentName(patch.instrument.deviceId)
+  const category = CATEGORY_LABELS.get(patch.category) ?? patch.category
+  return { patch, detail: instrument, meta: `${instrument} · ${category}` }
+}
+
+/** A chain's effects by name, in the order the signal runs through them. */
+export function chainSteps(patch: ChainPatch): string[] {
+  return patch.effects.map((effect) => describeFactoryDevice(effect.deviceId)?.name ?? effect.deviceId)
+}
+
+/** A chain spelled out as its devices in order, e.g. "Shimmer › Hall". */
+function chainRow(patch: ChainPatch): PatchRow<ChainPatch> {
+  const steps = chainSteps(patch)
+  return {
+    patch,
+    detail: steps.join(' › '),
+    meta: `${steps.length} ${steps.length === 1 ? 'effect' : 'effects'}`,
+    steps,
+  }
 }
 
 const PRESET_ROWS: PatchRow<PresetPatch>[] = PRESETS.map(presetRow)
 
-const CHAIN_ROWS: PatchRow<ChainPatch>[] = CHAINS.map((patch) => ({ patch }))
+const CHAIN_ROWS: PatchRow<ChainPatch>[] = CHAINS.map(chainRow)
+
+const channelLabel = (id: DeviceChannel) => DEVICE_CHANNELS.find((channel) => channel.id === id)!.label
+
+const NOTHING_LOADED: ReadonlyMap<string, string> = new Map()
 
 const NONE_MADE: readonly never[] = []
 
-interface PresetBrowserProps {
+interface PresetBrowserProps extends PreviewModeProps {
   enabled: boolean
   /** False while an instrument is loading: a preset waits its turn. */
   canLoad?: boolean
@@ -56,7 +84,7 @@ interface PresetBrowserProps {
   onDelete?: (preset: PresetPatch) => void
 }
 
-/** Instrument presets: a click puts the instrument and its effects on the Instrument channel. */
+/** Instrument presets: the picked one loads, instrument and effects, onto the Keys channel. */
 export function PresetBrowser({
   enabled,
   canLoad,
@@ -68,8 +96,15 @@ export function PresetBrowser({
   onPreview,
   made = NONE_MADE,
   onDelete,
+  previewMode,
+  onPreviewModeChange,
 }: PresetBrowserProps) {
   const madeRows = useMemo(() => made.map(presetRow), [made])
+  const keys = channelLabel('instrument')
+  const loadedOn = useMemo(
+    () => (loadedId ? new Map([[loadedId, keys]]) : NOTHING_LOADED),
+    [loadedId, keys],
+  )
   return (
     <PatchBrowser
       noun="preset"
@@ -79,28 +114,33 @@ export function PresetBrowser({
       categories={FACTORY_PRESET_CATEGORIES}
       enabled={enabled}
       canLoad={canLoad}
-      loadedId={loadedId}
+      loadedOn={loadedOn}
       loadingId={loadingId}
       previewingId={preview.previewingId}
       renderingId={preview.renderingId}
+      previewSec={preview.durationSec}
       onLoad={onLoad}
       onPreview={onPreview}
       onStopPreview={preview.stop}
-      loadHint="Click to load the instrument with its effects"
+      loadLabel={`Load onto ${keys}`}
+      loadHint={`Puts this instrument and its effects on ${keys}, in place of what is there`}
       error={error ?? preview.error}
+      jump
+      previewMode={previewMode}
+      onPreviewModeChange={onPreviewModeChange}
     />
   )
 }
 
-interface ChainBrowserProps {
+interface ChainBrowserProps extends PreviewModeProps {
   enabled: boolean
   /** The channel shown in the device strip: where a chain goes. */
   channel: DeviceChannel
   onChannelChange: (channel: DeviceChannel) => void
   /** The sound the Sound channel edits, if there is one. */
   sound: ActiveSound | null
-  /** The chain last loaded onto the channel shown. */
-  loadedId: string | null
+  /** The chain on each channel now, where one was loaded and is still there. */
+  loadedOn: Readonly<Partial<Record<DeviceChannel, string>>>
   loadingId: string | null
   preview: FactoryPreview
   error: string | null
@@ -111,13 +151,13 @@ interface ChainBrowserProps {
   onDelete?: (chain: ChainPatch) => void
 }
 
-/** Effect chains: a click replaces the effects of the channel named in the bar. */
+/** Effect chains: the picked one replaces the effects of the channel lit in the Onto bar. */
 export function ChainBrowser({
   enabled,
   channel,
   onChannelChange,
   sound,
-  loadedId,
+  loadedOn,
   loadingId,
   preview,
   error,
@@ -125,9 +165,23 @@ export function ChainBrowser({
   onPreview,
   made = NONE_MADE,
   onDelete,
+  previewMode,
+  onPreviewModeChange,
 }: ChainBrowserProps) {
   const needsSound = channel === 'sound' && !sound
-  const madeRows = useMemo(() => made.map((patch) => ({ patch })), [made])
+  const madeRows = useMemo(() => made.map(chainRow), [made])
+  // A chain on two channels says both: "on Keys, Master".
+  const where = useMemo(() => {
+    const places = new Map<string, string>()
+    for (const { id, label } of DEVICE_CHANNELS) {
+      const chainId = loadedOn[id]
+      if (!chainId) continue
+      const before = places.get(chainId)
+      places.set(chainId, before ? `${before}, ${label}` : label)
+    }
+    return places
+  }, [loadedOn])
+  const target = channelLabel(channel)
   return (
     <PatchBrowser
       noun="chain"
@@ -137,35 +191,63 @@ export function ChainBrowser({
       categories={FACTORY_CHAIN_CATEGORIES}
       enabled={enabled}
       canLoad={!needsSound}
-      loadedId={loadedId}
+      loadedOn={where}
       loadingId={loadingId}
       previewingId={preview.previewingId}
       renderingId={preview.renderingId}
+      previewSec={preview.durationSec}
       onLoad={onLoad}
       onPreview={onPreview}
       onStopPreview={preview.stop}
-      loadHint="Click to replace the channel's effects with this chain"
+      loadLabel={`Load onto ${target}`}
+      loadHint={`Replaces the effects on ${channel === 'sound' && sound ? `${target} (${sound.name})` : target} with this chain`}
       error={error ?? preview.error}
+      previewMode={previewMode}
+      onPreviewModeChange={onPreviewModeChange}
     >
       <div className="shrink-0 border-b border-al-border">
-        <label className="al-bar flex h-5 items-stretch text-[11px]">
+        <div
+          className="al-bar flex h-5 items-stretch text-[10px]"
+          role="radiogroup"
+          aria-label="Onto"
+          title="The channel a chain goes on: the one shown in the device strip"
+          data-testid="chain-target"
+          data-channel={channel}
+        >
           <span className="flex w-10 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted">
             Onto
           </span>
-          <select
-            value={channel}
-            onChange={(event) => onChannelChange(event.target.value as DeviceChannel)}
-            title="The channel a chain goes on: the one shown in the device strip"
-            className="al-field min-w-0 flex-1"
-            data-testid="chain-target"
+          {DEVICE_CHANNELS.map(({ id, label }, index) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={channel === id}
+              onClick={() => onChannelChange(id)}
+              className={`al-cell min-w-0 flex-1 text-[10px] ${channel === id ? 'al-cell--on' : ''} ${
+                index === DEVICE_CHANNELS.length - 1 ? 'border-r-0' : ''
+              }`}
+              data-testid={`chain-target-${id}`}
+            >
+              <span className="truncate">{label}</span>
+            </button>
+          ))}
+        </div>
+        {channel === 'sound' && sound && (
+          <p
+            className="flex h-5 items-center gap-1.5 border-t border-al-line px-1.5 text-[10px] text-al-muted"
+            data-testid="chain-onto-sound"
           >
-            {DEVICE_CHANNELS.map(({ id, label }) => (
-              <option key={id} value={id}>
-                {id === 'sound' && sound ? `${label}: ${sound.name}` : label}
-              </option>
-            ))}
-          </select>
-        </label>
+            <span
+              aria-hidden="true"
+              className="size-2 shrink-0 rounded-full border border-al-hairline"
+              style={
+                sound.colour ? { background: `var(--lm-brush-${sound.colour})`, borderColor: 'transparent' } : undefined
+              }
+            />
+            <span className="truncate">{sound.name}</span>
+          </p>
+        )}
         {needsSound && (
           <p className="px-1.5 text-[10px] leading-5 text-al-dim" data-testid="chain-needs-sound">
             Pick a sound first, then load a chain onto it.
