@@ -47,7 +47,7 @@ export const EMPTY_LIST_HINTS: Record<BrowserTab, string> = {
   made: 'Nothing made yet. Ask the agent for a sound: “a slow glassy pad in D”.',
   library: 'No samples yet. Upload one above, or open a folder under Local.',
   local: 'Open a folder of audio files to browse them here.',
-  takes: 'Nothing recorded yet. Turn the live input on and press Record (R): what you play lands on the field and is kept here.',
+  takes: 'Nothing recorded yet. Turn the live input on and press Record (F9): what you play lands on the field and is kept here.',
 }
 
 interface SampleBrowserProps extends PreviewModeProps {

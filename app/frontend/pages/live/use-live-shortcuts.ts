@@ -4,19 +4,22 @@ import {
   isTypingTarget,
   resolveShortcutAction,
   shouldPreventDefault,
+  takesArrowKeys,
   type ShortcutAction,
 } from './keymap'
 
 export interface LiveShortcutHandlers {
   onAction: (action: ShortcutAction) => void
   overlayOpen: boolean
+  /** The computer keyboard plays notes, so its letters are not shortcuts. */
+  computerKeys: boolean
 }
 
 /**
  * Single window keydown listener for the live page.
  * Cleans up on unmount; uses the latest handlers via useEffectEvent.
  */
-export function useLiveShortcuts({ onAction, overlayOpen }: LiveShortcutHandlers): void {
+export function useLiveShortcuts({ onAction, overlayOpen, computerKeys }: LiveShortcutHandlers): void {
   const handleAction = useEffectEvent((action: ShortcutAction) => {
     onAction(action)
   })
@@ -33,6 +36,8 @@ export function useLiveShortcuts({ onAction, overlayOpen }: LiveShortcutHandlers
         repeat: event.repeat,
         typing: isTypingTarget(event.target),
         overlayOpen,
+        computerKeys,
+        arrowsTaken: takesArrowKeys(event.target),
       })
       if (!action) return
       if (shouldPreventDefault(action)) event.preventDefault()
@@ -41,5 +46,5 @@ export function useLiveShortcuts({ onAction, overlayOpen }: LiveShortcutHandlers
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [overlayOpen, handleAction])
+  }, [overlayOpen, computerKeys, handleAction])
 }

@@ -3,17 +3,26 @@ import { describe, expect, it } from 'vitest'
 import {
   applyKeyboardOctave,
   chordPickDegree,
+  COMPUTER_KEYS,
   isChordPick,
+  isMixerMute,
+  isNoteKey,
   formatShortcutKeys,
   isTypingTarget,
   keyboardNoteLabel,
   KEYBOARD_OCTAVE_MAX,
   KEYBOARD_OCTAVE_MIN,
+  mixerMuteIndex,
   resolveShortcutAction,
   SHORTCUT_HELP,
+  SHORTCUT_SECTIONS,
+  shortcutKeys,
+  shortcutLabel,
   shouldPreventDefault,
   shiftKeyboardOctave,
+  takesArrowKeys,
   type KeyEventDescriptor,
+  type ShortcutAction,
 } from './keymap'
 
 function event(partial: Partial<KeyEventDescriptor>): KeyEventDescriptor {
@@ -27,6 +36,8 @@ function event(partial: Partial<KeyEventDescriptor>): KeyEventDescriptor {
     repeat: false,
     typing: false,
     overlayOpen: false,
+    computerKeys: true,
+    arrowsTaken: false,
     ...partial,
   }
 }
@@ -39,26 +50,134 @@ describe('resolveShortcutAction', () => {
     )
   })
 
-  it('maps a bare R to record, and leaves it alone with a modifier', () => {
-    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR' }))).toBe('transport.record')
-    expect(resolveShortcutAction(event({ key: 'R', code: 'KeyR' }))).toBe('transport.record')
-    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', metaKey: true }))).not.toBe(
-      'transport.record',
-    )
-    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', ctrlKey: true }))).not.toBe(
-      'transport.record',
-    )
+  it('records on F9, as Live does, and reverses on R', () => {
+    expect(resolveShortcutAction(event({ key: 'F9', code: 'F9' }))).toBe('transport.record')
+    expect(resolveShortcutAction(event({ key: 'F9', code: 'F9', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'F9', code: 'F9', metaKey: true }))).toBeNull()
     expect(shouldPreventDefault('transport.record')).toBe(true)
+    // R is Live's Reverse, and no note key: it works whatever the computer keyboard does.
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', computerKeys }))).toBe('stroke.reverse')
+      expect(resolveShortcutAction(event({ key: 'R', code: 'KeyR', computerKeys }))).toBe('stroke.reverse')
+    }
+    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', metaKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', ctrlKey: true }))).toBeNull()
+    // The digit that used to reverse is free again.
+    expect(resolveShortcutAction(event({ key: '9', code: 'Digit9' }))).toBeNull()
   })
 
-  it('maps Home and period to transport.home', () => {
+  it('maps Home to transport.home, and no longer the period', () => {
     expect(resolveShortcutAction(event({ key: 'Home', code: 'Home' }))).toBe('transport.home')
-    expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).toBe('transport.home')
+    expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).toBeNull()
   })
 
-  it('maps L to loop.toggle and ignores bare F (synth collision)', () => {
-    expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL' }))).toBe('loop.toggle')
+  it('loops on Mod+L, and leaves a bare L and F to the notes', () => {
+    expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', metaKey: true }))).toBe('loop.toggle')
+    expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', ctrlKey: true }))).toBe('loop.toggle')
+    expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', computerKeys: false }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF' }))).toBeNull()
+    expect(shouldPreventDefault('loop.toggle')).toBe(true)
+  })
+
+  it('mutes the first eight strips on F1 to F8', () => {
+    const actions = [1, 2, 3, 4, 5, 6, 7, 8].map((n) =>
+      resolveShortcutAction(event({ key: `F${n}`, code: `F${n}` })),
+    )
+    expect(actions).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `mixer.mute.${n}`))
+    for (const [index, action] of actions.entries()) {
+      if (!action || !isMixerMute(action)) throw new Error(`no mute for F${index + 1}`)
+      expect(mixerMuteIndex(action)).toBe(index)
+      // F1, F3 and F5 are the browser's own unless they are kept from it.
+      expect(shouldPreventDefault(action)).toBe(true)
+      expect(shortcutKeys(action)).toBe(`F${index + 1}`)
+    }
+    expect(isMixerMute('stroke.mute')).toBe(false)
+    expect(resolveShortcutAction(event({ key: 'F10', code: 'F10' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'F12', code: 'F12' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'F5', code: 'F5', ctrlKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'F2', code: 'F2', typing: true }))).toBeNull()
+  })
+
+  it('switches the computer keyboard on M, either way round', () => {
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', computerKeys }))).toBe('keyboard.toggle')
+    }
+    expect(resolveShortcutAction(event({ key: 'M', code: 'KeyM', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', typing: true }))).toBeNull()
+  })
+
+  it('takes B for draw mode whatever the computer keyboard does', () => {
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'b', code: 'KeyB', computerKeys }))).toBe('tool.drawMode')
+    }
+    expect(resolveShortcutAction(event({ key: 'b', code: 'KeyB', metaKey: true }))).toBeNull()
+  })
+
+  it('gives the note letters to shortcuts only while the computer keyboard is off', () => {
+    const off = { computerKeys: false }
+    expect(resolveShortcutAction(event({ key: 'a', code: 'KeyA', ...off }))).toBe('tool.automationMode')
+    expect(resolveShortcutAction(event({ key: 's', code: 'KeyS', ...off }))).toBe('mixer.solo')
+    expect(resolveShortcutAction(event({ key: 'w', code: 'KeyW', ...off }))).toBe('view.zoomAll')
+    // On, every one of them is a note, and so is each key of the layout.
+    for (const { key } of COMPUTER_KEYS) {
+      expect(isNoteKey(key)).toBe(true)
+      expect(resolveShortcutAction(event({ key, code: `Key${key.toUpperCase()}` })), key).toBeNull()
+    }
+    // Off, the octave keys do nothing: Live zooms on them, which the app does not do.
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', ...off }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'x', code: 'KeyX', ...off }))).toBeNull()
+    // The letters that are no shortcut stay quiet.
+    expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD', ...off }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'a', code: 'KeyA', typing: true, ...off }))).toBeNull()
+  })
+
+  it('lays the computer keyboard out as Live does', () => {
+    expect(COMPUTER_KEYS.filter((entry) => !entry.black).map((entry) => entry.key).join('')).toBe('asdfghjkl')
+    expect(COMPUTER_KEYS.filter((entry) => entry.black).map((entry) => entry.key).join('')).toBe('wetyuop')
+    // Chromatic from C3: every key a semitone above the last.
+    expect(COMPUTER_KEYS.map((entry) => entry.note)).toEqual(
+      Array.from({ length: COMPUTER_KEYS.length }, (_, index) => 48 + index),
+    )
+    expect(isNoteKey('L')).toBe(true)
+    for (const key of ['b', 'm', 'r', 'z', 'x', 'q']) expect(isNoteKey(key), key).toBe(false)
+  })
+
+  it('nudges on the left and right arrows, unless a control is using them', () => {
+    expect(resolveShortcutAction(event({ key: 'ArrowLeft', code: 'ArrowLeft' }))).toBe('nudge.left')
+    expect(resolveShortcutAction(event({ key: 'ArrowRight', code: 'ArrowRight' }))).toBe('nudge.right')
+    expect(
+      resolveShortcutAction(event({ key: 'ArrowLeft', code: 'ArrowLeft', arrowsTaken: true })),
+    ).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'ArrowRight', code: 'ArrowRight', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'ArrowRight', code: 'ArrowRight', altKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'ArrowUp', code: 'ArrowUp' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'ArrowLeft', code: 'ArrowLeft', typing: true }))).toBeNull()
+    // The page would scroll sideways otherwise.
+    expect(shouldPreventDefault('nudge.left')).toBe(true)
+  })
+
+  it('opens the mixer, the settings, the MIDI map and the export where Live has them', () => {
+    expect(
+      resolveShortcutAction(event({ key: 'µ', code: 'KeyM', metaKey: true, altKey: true })),
+    ).toBe('view.mixer')
+    expect(
+      resolveShortcutAction(event({ key: 'm', code: 'KeyM', ctrlKey: true, altKey: true })),
+    ).toBe('view.mixer')
+    expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', metaKey: true }))).toBe('view.midiMap')
+    expect(resolveShortcutAction(event({ key: ',', code: 'Comma', metaKey: true }))).toBe('view.settings')
+    expect(resolveShortcutAction(event({ key: ',', code: 'Comma', ctrlKey: true }))).toBe('view.settings')
+    expect(resolveShortcutAction(event({ key: ',', code: 'Comma' }))).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: 'R', code: 'KeyR', metaKey: true, shiftKey: true })),
+    ).toBe('session.export')
+    expect(
+      resolveShortcutAction(event({ key: 'R', code: 'KeyR', ctrlKey: true, shiftKey: true })),
+    ).toBe('session.export')
+    for (const action of ['view.mixer', 'view.settings', 'view.midiMap', 'session.export'] as const) {
+      // Each is something the browser does too: minimise, its own settings, a hard reload.
+      expect(shouldPreventDefault(action), action).toBe(true)
+    }
   })
 
   it('maps Z/X to octave down/up and leaves Mod+Z to undo', () => {
@@ -174,7 +293,6 @@ describe('resolveShortcutAction', () => {
 
   it('maps 0 to stroke.mute and Delete / Backspace to stroke.delete', () => {
     expect(resolveShortcutAction(event({ key: '0', code: 'Digit0' }))).toBe('stroke.mute')
-    expect(resolveShortcutAction(event({ key: '9', code: 'Digit9' }))).toBe('stroke.reverse')
     expect(resolveShortcutAction(event({ key: 'Delete', code: 'Delete' }))).toBe('stroke.delete')
     expect(resolveShortcutAction(event({ key: 'Backspace', code: 'Backspace' }))).toBe(
       'stroke.delete',
@@ -273,9 +391,13 @@ describe('shouldPreventDefault', () => {
       'tool.paint',
       'tool.erase',
       'tool.automate',
+      'tool.drawMode',
+      'tool.automationMode',
       'stroke.delete',
       'stroke.mute',
       'stroke.reverse',
+      'mixer.solo',
+      'keyboard.toggle',
     ] as const) {
       expect(shouldPreventDefault(action), action).toBe(false)
     }
@@ -287,6 +409,66 @@ describe('SHORTCUT_HELP', () => {
 
   it('lists the tool keys', () => {
     expect(entry('1 / 2 / 3 / 4')?.description).toBe('Select, paint, erase or automate')
+    // Live has no key for these four: the sheet says they are the app's own.
+    expect(entry('1 / 2 / 3 / 4')?.own).toBe(true)
+    expect(entry('B')?.own).toBeUndefined()
+  })
+
+  it('lists Live\'s key for everything it resolves', () => {
+    const listed = SHORTCUT_HELP.map((help) => help.keys).join(' | ')
+    const actions: ShortcutAction[] = [
+      'transport.spaceStop',
+      'transport.continue',
+      'transport.home',
+      'transport.record',
+      'loop.toggle',
+      'view.follow',
+      'view.zoomAll',
+      'view.mixer',
+      'view.settings',
+      'view.midiMap',
+      'browser.focusFilter',
+      'keyboard.toggle',
+      'keyboard.octaveDown',
+      'keyboard.octaveUp',
+      'overlay.shortcuts',
+      'overlay.dismiss',
+      'tool.drawMode',
+      'tool.automationMode',
+      'stroke.delete',
+      'stroke.mute',
+      'stroke.reverse',
+      'stroke.duplicate',
+      'nudge.left',
+      'nudge.right',
+      'mixer.solo',
+      'history.undo',
+      'history.redo',
+      'session.save',
+      'session.export',
+    ]
+    for (const action of actions) {
+      expect(shortcutKeys(action), action).not.toBe('')
+      expect(listed, action).toContain(shortcutKeys(action))
+    }
+  })
+
+  it('marks the letters that need the computer keyboard off', () => {
+    const asleep = SHORTCUT_HELP.filter((help) => help.keysOff).map((help) => help.keys)
+    expect(asleep).toEqual(['A', 'W', 'S'])
+    for (const keys of asleep) expect(isNoteKey(keys), keys).toBe(true)
+  })
+
+  it('groups the sheet under headings, each key in one group', () => {
+    expect(SHORTCUT_SECTIONS.map((section) => section.title)).toEqual([
+      'Transport',
+      'Editing',
+      'Tools',
+      'View',
+      'Mixer and MIDI',
+      'Playing',
+    ])
+    expect(SHORTCUT_SECTIONS.flatMap((section) => section.entries)).toEqual(SHORTCUT_HELP)
   })
 
   it('lists the stroke keys as active bindings', () => {
@@ -338,6 +520,19 @@ describe('formatShortcutKeys / isTypingTarget', () => {
   it('substitutes Mod for the platform', () => {
     expect(formatShortcutKeys('Mod+F', true)).toBe('⌘+F')
     expect(formatShortcutKeys('Mod+F', false)).toBe('Ctrl+F')
+    expect(formatShortcutKeys('Mod+Alt+M', true)).toBe('⌘+⌥+M')
+    expect(formatShortcutKeys('Mod+Alt+M', false)).toBe('Ctrl+Alt+M')
+  })
+
+  it('labels an action with its keys on this platform', () => {
+    expect(shortcutLabel('loop.toggle', true)).toBe('⌘+L')
+    expect(shortcutLabel('loop.toggle', false)).toBe('Ctrl+L')
+    expect(shortcutLabel('transport.record', true)).toBe('F9')
+    expect(shortcutLabel('chord.pick.2', false)).toBe('Shift+3')
+  })
+
+  it('leaves the arrows to nothing that is not an element', () => {
+    expect(takesArrowKeys(null)).toBe(false)
   })
 
   it('treats null / non-elements as non-typing', () => {

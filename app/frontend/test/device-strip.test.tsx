@@ -244,6 +244,7 @@ function Strip({
   const [scaleOn, setScaleOn] = useState(false)
   const [scale, setScale] = useState<ScaleLock>(DEFAULT_SCALE_LOCK)
   const [latched, setLatched] = useState<readonly number[]>([])
+  const [computerKeys, setComputerKeys] = useState(true)
   useEffect(() => router.onLatchedChange(() => setLatched(router.latched)), [router])
   useEffect(() => {
     router.lock = scaleOn ? scale : null
@@ -308,6 +309,8 @@ function Strip({
           scale,
           onScaleChange: setScale,
           latched,
+          computerKeys,
+          onComputerKeysChange: setComputerKeys,
         }}
         chords={chords.tools}
         surface={surface}
@@ -730,6 +733,45 @@ describe('Playing tools on the keyboard', () => {
     fireEvent.keyDown(window, { key: letter })
     fireEvent.keyUp(window, { key: letter })
   }
+
+  it('lays the letters out as Ableton Live does: A to L, with O and P above', () => {
+    const notes: string[] = []
+    render(<Strip enabled notes={notes} />)
+    for (const letter of ['k', 'o', 'l', 'p']) tap(letter)
+    expect(notes).toEqual(['on 60', 'off 60', 'on 61', 'off 61', 'on 62', 'off 62', 'on 63', 'off 63'])
+    // Each has a key on screen too, named for the note it plays.
+    expect(key('l').getAttribute('data-note')).toBe('62')
+    expect(key('p').getAttribute('data-note')).toBe('63')
+  })
+
+  it('stops playing the letters while the computer keyboard is off, and plays them again once it is on', () => {
+    const notes: string[] = []
+    render(<Strip enabled notes={notes} />)
+    const toggle = screen.getByTestId('computer-keys-toggle')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    tap('a')
+    tap('l')
+    expect(notes).toEqual([])
+    // The keys on screen stay there to be played by hand.
+    expect(key('a').hasAttribute('disabled')).toBe(false)
+    fireEvent.click(toggle)
+    tap('a')
+    expect(notes).toEqual(['on 48', 'off 48'])
+  })
+
+  it('lets go of a letter that is held when the computer keyboard is turned off', () => {
+    const notes: string[] = []
+    render(<Strip enabled notes={notes} />)
+    fireEvent.keyDown(window, { key: 'd' })
+    expect(notes).toEqual(['on 52'])
+    fireEvent.click(screen.getByTestId('computer-keys-toggle'))
+    expect(notes).toEqual(['on 52', 'off 52'])
+    // Its key-up, when it comes, has nothing left to end.
+    fireEvent.keyUp(window, { key: 'd' })
+    expect(notes).toEqual(['on 52', 'off 52'])
+  })
 
   it('plays the keys as they are until the scale lock is on', () => {
     const notes: string[] = []

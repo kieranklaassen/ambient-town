@@ -42,18 +42,20 @@ import {
 import {
   LOOP_LENGTH_SEC,
   ROW_PX,
-  SNAP_SEC,
+  dragSnapSec,
   createSampleRegion,
   snapSec,
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
 import {
+  followPlaying,
   followScroll,
   rulerStepSec,
   scrollForAnchor,
   wheelZoom,
   zoomAnchor,
+  type Following,
   type ZoomAnchor,
 } from './timeline-view'
 import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
@@ -147,8 +149,13 @@ interface TimelineProps {
   /** How far in the loop is seen: 1 fits all of it in the pane. */
   zoom: number
   onZoomChange: (zoom: number) => void
-  /** The view keeps the playhead in sight, turning the page as it runs off. */
+  /**
+   * The view goes with the playhead: playing, it holds it in the middle and
+   * the loop scrolls past; stopped, it only keeps it in sight.
+   */
   follow: boolean
+  /** The transport is running, so the playhead is moving. */
+  playing: boolean
   /** The view was scrolled by hand, or a stroke was taken hold of: following waits. */
   onFollowHold: (reason: 'scroll' | 'edit') => void
   onDropSample: (sample: SampleDragPayload, startSec: number, row: number) => void
@@ -192,6 +199,7 @@ export default function Timeline({
   zoom,
   onZoomChange,
   follow,
+  playing,
   onFollowHold,
   onDropSample,
   onClipAdd,
@@ -227,6 +235,11 @@ export default function Timeline({
   onZoomChangeRef.current = onZoomChange
   const onFollowHoldRef = useRef(onFollowHold)
   onFollowHoldRef.current = onFollowHold
+  // The playhead is being held in the middle: a zoom keeps it there.
+  const centringRef = useRef(false)
+  centringRef.current = follow && playing
+  // What following left behind last frame, while it plays.
+  const followingRef = useRef<Following | null>(null)
   const gestureRef = useRef<Gesture | null>(null)
   const regionsRef = useRef(regions)
   regionsRef.current = regions
@@ -342,7 +355,10 @@ export default function Timeline({
         const lane = laneRef.current
         const viewPx = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left))
         const pxPerSec = (lane?.clientWidth ?? 0) / LOOP_LENGTH_SEC
-        anchorRef.current = pxPerSec > 0 ? { sec: (view.scrollLeft + viewPx) / pxPerSec, viewPx } : null
+        // While the view scrolls along with the playhead there is no place to
+        // point at: the zoom keeps the playhead where it is instead.
+        anchorRef.current =
+          pxPerSec > 0 && !centringRef.current ? { sec: (view.scrollLeft + viewPx) / pxPerSec, viewPx } : null
         // Several wheel steps can land before the next render: each builds on the last.
         zoomRef.current = next
         onZoomChangeRef.current(next)
@@ -358,20 +374,32 @@ export default function Timeline({
 
   const pxPerSec = size.width > 0 ? size.width / LOOP_LENGTH_SEC : 0
 
-  // Following: when the playhead leaves the view, the view goes to it.
+  // Following. Stopped, the view goes to a playhead that is out of sight.
+  // Playing, it holds the playhead in the middle and the loop runs past.
   useLayoutEffect(() => {
     const view = viewRef.current
+    if (!follow || !playing || !view || pxPerSec <= 0) followingRef.current = null
     if (!follow || !view || pxPerSec <= 0) return
     // Just laid out at another zoom: this runs again once the new width is known.
     if (laneRef.current?.clientWidth !== size.width) return
-    const next = followScroll({
-      playheadPx: playheadSec * pxPerSec,
+    const extent = {
+      playheadPx: Math.round(playheadSec * pxPerSec),
       scrollLeft: view.scrollLeft,
       viewPx: view.clientWidth,
       contentPx: size.width,
-    })
-    if (next !== null) scrollViewTo(next)
-  }, [follow, playheadSec, pxPerSec, size.width])
+    }
+    if (!playing) {
+      const next = followScroll(extent)
+      if (next !== null) scrollViewTo(next)
+      return
+    }
+    // Moved by hand since this last looked: the scroll event that makes following wait is on its way.
+    if (Math.abs(view.scrollLeft - ownScrollRef.current) >= 1) return
+    const next = followPlaying(extent, pxPerSec, performance.now(), followingRef.current)
+    if (next === null) return
+    scrollViewTo(next.scrollLeft)
+    followingRef.current = { ...next, scrollLeft: view.scrollLeft }
+  }, [follow, playing, playheadSec, pxPerSec, size.width])
 
   function handleViewScroll() {
     const view = viewRef.current
@@ -391,7 +419,8 @@ export default function Timeline({
   useEffect(() => {
     if (laidOut) onFieldRows?.(fieldRows)
   }, [laidOut, fieldRows, onFieldRows])
-  const playheadPx = playheadSec * pxPerSec
+  // On a whole pixel, as the scroll is: followed, the playhead stands still to the pixel.
+  const playheadPx = Math.round(playheadSec * pxPerSec)
   // The place the playhead was put shows once it has run on from there.
   const startMarked = Math.abs(startSec - playheadSec) > 0.005
   const startPx = startSec * pxPerSec
@@ -506,7 +535,7 @@ export default function Timeline({
       onFollowHold('edit')
       capture(event)
       event.preventDefault()
-      const stepSec = event.altKey ? 0 : SNAP_SEC
+      const stepSec = dragSnapSec(event)
       const span = paintedSpan(at.sec, at.sec, stepSec)
       const info = sampleInfo.get(brush.sampleId)
       const region = createSampleRegion({
@@ -553,7 +582,7 @@ export default function Timeline({
       if (!gesture.moved) return
       const clip = regionsRef.current.find((region) => region.id === gesture.id)
       if (!clip) return
-      const span = paintedSpan(gesture.anchorSec, at.sec, event.altKey ? 0 : SNAP_SEC)
+      const span = paintedSpan(gesture.anchorSec, at.sec, dragSnapSec(event))
       if (span.startSec === clip.startSec && span.durationSec === clip.durationSec) return
       onClipChange({ ...clip, ...span })
       return
@@ -622,7 +651,7 @@ export default function Timeline({
         if (gesture.pressedId) onClipRemove(gesture.pressedId)
         return
       }
-      const step = event.altKey ? 0 : SNAP_SEC
+      const step = dragSnapSec(event)
       const from = snapSec(Math.min(gesture.fromSec, at.sec), step)
       const to = snapSec(Math.max(gesture.fromSec, at.sec), step)
       // One drag of the eraser is one edit, however many strokes it crosses.

@@ -52,11 +52,15 @@ The wiring is `app/frontend/pages/live/use-chords.ts`, the panel `chords-panel.t
 
 ### Live input and looping
 
-The **Input** tab of the device strip picks the audio interface and its channels (stereo, mono, or one input alone), with a level meter and its own effect chain. **Record** (the red dot, or **R**) records what is played onto the field as a stroke, in time with the loop: each time the loop comes round the take is laid down and the next pass is played over it, on rows of its own. Takes are listed under **Takes** in the browser, are brushes like any other sound, and are in the export. A take is a stroke on a field with depth, so the layers of a recording stack away from the listener, and dragging one down pushes it back. **Layers** turns the looper into a tape loop: each new layer turns the earlier ones down a little. An agent has it all as tools (`set_input_source`, `set_recording`, `save_take`, `delete_take`). How takes are timed, stored and checked: `docs/live-looping.md`.
+The **Input** tab of the device strip picks the audio interface and its channels (stereo, mono, or one input alone), with a level meter and its own effect chain. **Record** (the red dot, or **F9**, as in Ableton Live) records what is played onto the field as a stroke, in time with the loop: each time the loop comes round the take is laid down and the next pass is played over it, on rows of its own. Takes are listed under **Takes** in the browser, are brushes like any other sound, and are in the export. A take is a stroke on a field with depth, so the layers of a recording stack away from the listener, and dragging one down pushes it back. **Layers** turns the looper into a tape loop: each new layer turns the earlier ones down a little. An agent has it all as tools (`set_input_source`, `set_recording`, `save_take`, `delete_take`). How takes are timed, stored and checked: `docs/live-looping.md`.
 
 ### MIDI keyboards
 
 **Connect MIDI** in the MIDI block of the Keys channel, once: after that every keyboard that is plugged in plays the instrument, by how hard its keys are hit, and the block connects by itself on the next visit. The picker can narrow it to one input. The sustain pedal holds notes. The mod wheel, pitch bend and any knob or fader can be mapped to a control with **Map**; pitch bend does not bend notes yet. More in `docs/midi-mapping.md`.
+
+### Keyboard shortcuts
+
+The keys are Ableton Live's wherever Live has one for what the app does: Space and Shift+Space, F9 to record, Mod+L for the loop, R to reverse, 0 to mute, B for the paint tool, F1 to F8 on the mixer's strips, Mod+Shift+R to export, and the rest. **M** switches the computer keyboard as it does in Live: on, the letters A to L and the row above play the instrument; off, they are shortcuts (A automate, S solo, W the whole loop). **?** shows the sheet. The whole list beside Live's, the app's own keys, and what has not been checked: `docs/shortcuts.md`.
 
 ### Ableton Push
 

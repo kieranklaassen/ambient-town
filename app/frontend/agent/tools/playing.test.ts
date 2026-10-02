@@ -45,6 +45,7 @@ describe('note_on', () => {
       latch: false,
       heldNotes: [],
       scaleLock: C_MAJOR,
+      computerKeys: true,
     })
     expect(host.log).toEqual(['note on 64', 'note on 60'])
   })
@@ -146,6 +147,7 @@ describe('note_off', () => {
       latch: false,
       heldNotes: [],
       scaleLock: C_MAJOR,
+      computerKeys: true,
     })
     expect(host.log.slice(3).sort()).toEqual(['note off 60', 'note off 64', 'note off 67'])
   })
@@ -373,6 +375,7 @@ describe('set_play_tools', () => {
       latch: true,
       heldNotes: [],
       scaleLock: C_MAJOR,
+      computerKeys: true,
     })
     expect(host.page.latch).toBe(true)
     expect(host.noteRouter.latch).toBe(true)
@@ -416,6 +419,7 @@ describe('set_play_tools', () => {
       latch: false,
       heldNotes: [],
       scaleLock: { on: true, root: 2, rootName: 'D', scale: 'major' },
+      computerKeys: true,
     })
     // C is not in D major; C sharp is.
     await call(host, 'note_on', { notes: [61, 60] })
@@ -433,7 +437,23 @@ describe('set_play_tools', () => {
 
   it('wants something to set', async () => {
     const host = createTestHost()
-    expect(await refusal(host, 'set_play_tools')).toBe('Give latch, scaleLock, root or scale.')
+    expect(await refusal(host, 'set_play_tools')).toBe('Give latch, scaleLock, computerKeys, root or scale.')
+  })
+
+  it('turns the person\'s computer keyboard off and on: its letters are shortcuts, or notes', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'set_play_tools', { computerKeys: false })).computerKeys).toBe(false)
+    expect(host.page.computerKeys).toBe(false)
+    expect((await call(host, 'get_state')).playing).toMatchObject({ computerKeys: false })
+    expect((await call(host, 'set_play_tools', { computerKeys: true })).computerKeys).toBe(true)
+    expect(host.page.computerKeys).toBe(true)
+  })
+
+  it('plays the agent\'s notes whichever way the computer keyboard is set', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_play_tools', { computerKeys: false })
+    await call(host, 'note_on', { notes: [60] })
+    expect(host.log).toEqual(['note on 60'])
   })
 
   it('refuses a key or a scale there is none of', async () => {
