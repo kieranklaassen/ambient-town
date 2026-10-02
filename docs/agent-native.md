@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-93 things a person can do: 88 an agent can do too, through 81 tools, and 5 only a person can.
+94 things a person can do: 89 an agent can do too, through 81 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -144,6 +144,7 @@ A new control needs its tool and its row:
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
+| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Header, Info; I key; the box's own close cell | `set_layout` | What a control does is the agent's through get_guide and each tool's own description. |
 | Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | Every shortcut is one of the tools in this table. |
 | Save now | Mod+S (it also saves by itself) | `save_now` |  |
 | Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |

@@ -137,6 +137,15 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: '?', code: 'Slash' }))).toBe('overlay.shortcuts')
   })
 
+  it('maps I to view.info, bare only', () => {
+    expect(resolveShortcutAction(event({ key: 'i', code: 'KeyI' }))).toBe('view.info')
+    expect(resolveShortcutAction(event({ key: 'I', code: 'KeyI' }))).toBe('view.info')
+    expect(resolveShortcutAction(event({ key: 'i', code: 'KeyI', metaKey: true }))).not.toBe('view.info')
+    expect(resolveShortcutAction(event({ key: 'I', code: 'KeyI', shiftKey: true }))).not.toBe('view.info')
+    expect(resolveShortcutAction(event({ key: 'i', code: 'KeyI', typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'i', code: 'KeyI', overlayOpen: true }))).toBeNull()
+  })
+
   it('suppresses shortcuts while typing except Escape', () => {
     expect(resolveShortcutAction(event({ key: ' ', code: 'Space', typing: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', typing: true }))).toBeNull()
@@ -269,6 +278,7 @@ describe('shouldPreventDefault', () => {
 
   it('leaves the tool and stroke keys their default', () => {
     for (const action of [
+      'view.info',
       'tool.select',
       'tool.paint',
       'tool.erase',
@@ -297,6 +307,11 @@ describe('SHORTCUT_HELP', () => {
     for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Mod+D', 'Alt+drag']) {
       expect(entry(keys)?.deferred, keys).toBeUndefined()
     }
+  })
+
+  it('lists the info view key', () => {
+    expect(entry('I')?.description).toContain('info view')
+    expect(entry('I')?.deferred).toBeUndefined()
   })
 
   it('shows Mod+D with the platform modifier', () => {
