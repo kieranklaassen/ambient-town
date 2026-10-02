@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import type { LinkSync } from '@/audio/link-sync'
 import { drawPlayhead, type DrawnPlayhead } from './playhead-clock'
 import type { TransportState } from './transport'
 
@@ -13,6 +14,11 @@ interface UseClipTransportOptions {
   loopEnabled: boolean
   /** Called as the transport is set playing, so an audition from the browser can stop: the loop is heard on its own. */
   onPlay?: () => void
+  /**
+   * The Ableton Link session, in the desktop app once it is joined: Play then
+   * starts on the session's bar, and Stop is told to it.
+   */
+  linkRef?: RefObject<Pick<LinkSync, 'play' | 'halted'> | null>
 }
 
 /**
@@ -37,12 +43,16 @@ interface UseClipTransportOptions {
  *
  * The timeline can be pushed and pulled like tape (`setTapeSpeed`): it runs a
  * little faster or slower against the clock, and the playhead with it.
+ *
+ * Every time here is in seconds at the field's tempo. When the tempo changes
+ * the page calls `retime`, and what this hook holds moves with the beats.
  */
 export function useClipTransport({
   engineRef,
   started,
   loopEnabled,
   onPlay,
+  linkRef,
 }: UseClipTransportOptions) {
   const onPlayRef = useRef(onPlay)
   onPlayRef.current = onPlay
@@ -92,8 +102,12 @@ export function useClipTransport({
   }, [activeTransport, started])
 
   useEffect(() => {
-    activeTransport().setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
-  }, [activeTransport, loopEnabled, started])
+    // The engine's transport takes the loop's length from the arrangement, in
+    // the same turn as the strokes take their places (a tempo change): only
+    // whether it loops is said here.
+    if (engineRef.current) activeTransport().setLoop({ enabled: loopEnabled })
+    else activeTransport().setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
+  }, [activeTransport, engineRef, loopEnabled, started])
 
   // Drawn playhead: read the position off the active transport each frame,
   // and even out the audio clock's grain (see playhead-clock).
@@ -162,27 +176,32 @@ export function useClipTransport({
   const changeTransport = useCallback(
     (next: TransportState) => {
       const target = activeTransport()
+      const before = transportRef.current
       // Sync the ref before the re-render so shortcut handlers see Stop/Pause
       // immediately instead of one tick late.
       transportRef.current = next
       switch (next) {
         case 'playing':
           onPlayRef.current?.()
-          target.start()
+          // In a Link session the session starts it, on its bar.
+          if (!linkRef?.current?.play(target)) target.start()
           break
         case 'paused':
           target.pause()
+          linkRef?.current?.halted()
           break
         case 'stopped': {
           // Ableton Stop: back to where the playhead was last put, and from
           // there, on a second Stop, to 0. The transport's own stop returns
           // to 0 (and tells the engine to fall silent); the seek puts it back.
-          const again = target.state === 'stopped'
+          // (A Play still waiting on the Link session is not a second Stop.)
+          const again = target.state === 'stopped' && before === 'stopped'
           if (again) {
             startRef.current = 0
             setStartSec(0)
           }
           target.stop()
+          linkRef?.current?.halted()
           if (startRef.current > 0) target.seek(startRef.current)
           setPlayheadSec(startRef.current)
           break
@@ -194,7 +213,25 @@ export function useClipTransport({
       }
       setTransport(next)
     },
-    [activeTransport],
+    [activeTransport, linkRef],
+  )
+
+  /**
+   * The field's tempo changed, and every time on the timeline with it: `ratio`
+   * is the old tempo over the new one. The playhead and the place it was last
+   * put stay on their beats. The engine's transport is moved by the engine,
+   * with the strokes (`LiveEngine.retime`); before audio has started, the
+   * wall-clock one is moved here. Call it once the tempo has changed.
+   */
+  const retime = useCallback(
+    (ratio: number) => {
+      if (!engineRef.current) (wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
+      startRef.current *= ratio
+      setStartSec(startRef.current)
+      drawnRef.current = null
+      setPlayheadSec((previous) => Math.round(previous * ratio * 1000) / 1000)
+    },
+    [engineRef],
   )
 
   /**
@@ -262,5 +299,6 @@ export function useClipTransport({
     setTapeSpeed,
     resetSchedule,
     adoptEngine,
+    retime,
   }
 }

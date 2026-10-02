@@ -1,4 +1,11 @@
-export const LOOP_LENGTH_SEC = 32
+import { LOOP_LENGTH_SEC, SNAP_SEC } from '@/audio/tempo'
+
+/**
+ * The loop's length and the grid's step, in seconds at the field's tempo:
+ * sixteen bars, and one beat. Live values (`audio/tempo.ts`): read them where
+ * they are used, never keep one.
+ */
+export { LOOP_LENGTH_SEC, SNAP_SEC }
 export const PLACEHOLDER_DURATION_SEC = 2
 
 /**
@@ -14,8 +21,6 @@ export const MIN_ROW_PX = 6
 /** The brush size a new stroke gets: two rows plays the sample at its own level. */
 export const DEFAULT_STROKE_ROWS = 2
 export const MAX_STROKE_ROWS = 4
-/** Strokes land on half seconds unless the snap is held off. */
-export const SNAP_SEC = 0.5
 /** How far a stroke's own level goes, in dB: down to nearly gone, and a little over the sample's level. */
 export const STROKE_GAIN_MIN_DB = -36
 export const STROKE_GAIN_MAX_DB = 6

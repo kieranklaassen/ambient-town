@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { soundingPasses } from '@/audio/passes'
+import { DEFAULT_BPM, MAX_LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
@@ -61,6 +62,11 @@ async function update(host: TestHost, strokeId: string, fields: Row, extra: Row 
   const { strokes } = await call(host, 'update_strokes', { updates: [{ strokeId, ...fields }], ...extra })
   return strokes[0]
 }
+
+// A test that changes the field's tempo leaves it as it found it.
+afterEach(() => {
+  setFieldTempo(DEFAULT_BPM)
+})
 
 describe('add_strokes', () => {
   it('paints one pass of a sound from list_sounds where it was asked', async () => {
@@ -232,15 +238,31 @@ describe('add_strokes', () => {
     const { host, long } = await setup()
     for (const fields of [
       { startSec: -1 },
-      { startSec: LOOP_LENGTH_SEC + 1 },
       { startSec: 0, durationSec: 0 },
-      { startSec: 0, durationSec: LOOP_LENGTH_SEC + 1 },
+      // Past the longest the loop ever is, at the slowest tempo.
+      { startSec: MAX_LOOP_LENGTH_SEC + 1 },
     ]) {
       expect(await refusal(host, 'add_strokes', { strokes: [{ soundId: long.soundId, ...fields }] })).toContain(
         'do not fit add_strokes',
       )
     }
+    // Past the loop as long as it is at this tempo: the tool says how long that is.
+    for (const fields of [{ startSec: LOOP_LENGTH_SEC + 1 }, { startSec: 0, durationSec: LOOP_LENGTH_SEC + 1 }]) {
+      expect(await refusal(host, 'add_strokes', { strokes: [{ soundId: long.soundId, ...fields }] })).toContain(
+        'past the end of the loop, which is 32 seconds at 120 bpm',
+      )
+    }
     expect(host.arrangement.snapshot.strokes).toEqual([])
+  })
+
+  it('takes a start that only fits the loop at the tempo the field has', async () => {
+    const { host, long } = await setup()
+    host.setTempo(60)
+    const [late] = await paint(host, [{ soundId: long.soundId, startSec: 40, durationSec: 2 }])
+    expect(late.startSec).toBe(40)
+    expect(await refusal(host, 'add_strokes', { strokes: [{ soundId: long.soundId, startSec: 65 }] })).toContain(
+      'past the end of the loop, which is 64 seconds at 60 bpm',
+    )
   })
 
   it('paints a stroke with its fades, mute and level line already set', async () => {
@@ -445,6 +467,7 @@ describe('list_strokes', () => {
   it('describes an empty field', async () => {
     const { host } = await setup()
     expect(await call(host, 'list_strokes')).toEqual({
+      bpm: 120,
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
       fieldRows: ROOM_ROWS,
