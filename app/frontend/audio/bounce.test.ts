@@ -145,15 +145,23 @@ function withoutLimiter(): ScoreDocument {
 /** What the mocks "render": the same level on both channels, frame by frame. */
 function rendered(ctx: MockOfflineAudioContext, shape: (frame: number) => number): MockAudioBuffer {
   const buffer = new MockAudioBuffer(2, ctx.length, ctx.sampleRate)
-  const channel = Float32Array.from({ length: ctx.length }, (_, frame) => shape(frame))
+  // A plain loop: `Float32Array.from` with a function takes far longer over a render's frames.
+  const channel = new Float32Array(ctx.length)
+  for (let frame = 0; frame < channel.length; frame += 1) channel[frame] = shape(frame)
   buffer.copyToChannel(channel, 0)
   buffer.copyToChannel(channel, 1)
   return buffer
 }
 
-/** One second of sound, so a bounce has something to end on. */
-const blip = (ctx: MockOfflineAudioContext): MockAudioBuffer =>
-  rendered(ctx, (frame) => (frame < SAMPLE_RATE ? 0.25 : 0))
+/**
+ * One second of sound, so a bounce has something to end on. Filled where it
+ * lies: a render of many passes is millions of frames of silence after it.
+ */
+const blip = (ctx: MockOfflineAudioContext): MockAudioBuffer => {
+  const buffer = new MockAudioBuffer(2, ctx.length, ctx.sampleRate)
+  for (const channel of [0, 1]) buffer.getChannelData(channel).fill(0.25, 0, SAMPLE_RATE)
+  return buffer
+}
 
 let offline: MockOfflineAudioContext[] = []
 /** Fills in the rendered audio; a test may set its own. */
@@ -1318,6 +1326,9 @@ describe('holdRender', () => {
 
 describe('trimToSound', () => {
   const second = SAMPLE_RATE
+  /** Whether two channels hold the same samples; `toEqual` takes seconds over this many. */
+  const sameSamples = (a: Float32Array, b: Float32Array): boolean =>
+    a.length === b.length && a.every((sample, frame) => sample === b[frame])
 
   it('ends after the last frame above the floor, plus the margin', () => {
     // Audible for 6 s, then just under the floor.
@@ -1365,13 +1376,15 @@ describe('trimToSound', () => {
     const channel = tone(10 * second, (frame) => (frame < 6 * second ? 0.1 : 0))
     const kept = trimToSound(planar(channel), { marginSec: 0.5 })
     const view = trimToSound(planar(channel), { marginSec: 0.5, inPlace: true })
-    expect(view.channels[0]).toEqual(kept.channels[0])
+    expect(view.channels[0]).toHaveLength(6.5 * second)
+    expect(sameSamples(view.channels[0], kept.channels[0])).toBe(true)
     expect(view.channels[0].buffer).toBe(channel.buffer)
     expect(kept.channels[0].buffer).not.toBe(channel.buffer)
     // A tail cut by the cap is faded in the audio itself.
     const cut = tone(10 * second, () => 0.2)
     const faded = trimToSound(planar(cut), { fadeSec: 2, inPlace: true })
-    expect(faded.channels[0]).toEqual(trimToSound(planar(tone(10 * second, () => 0.2)), { fadeSec: 2 }).channels[0])
+    const copied = trimToSound(planar(tone(10 * second, () => 0.2)), { fadeSec: 2 })
+    expect(sameSamples(faded.channels[0], copied.channels[0])).toBe(true)
     expect(Math.abs(cut[10 * second - 1])).toBeLessThan(1e-6)
   })
 

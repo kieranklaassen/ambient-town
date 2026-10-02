@@ -2,10 +2,11 @@ import { useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } 
 
 import { presetParams, resolvePreset, type Device, type DeviceRegistry } from '@kieranklaassen/live-mix'
 import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
-import { useDevice } from '@kieranklaassen/live-mix/react'
+import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 
 import type { PresetPatch } from '@/audio/factory'
 import { LOADED_ROW, PlayCell } from './browser-list'
+import { keysLine } from './info-keys'
 import type { InstrumentChoice } from './instrument-rack'
 import {
   atDefaults,
@@ -15,7 +16,7 @@ import {
   presetSlug,
   stepPreset,
 } from './instrument-presets'
-import { deviceKey, presetKey } from './pick-prefs'
+import { RECENT_LIMIT, deviceKey, presetKey } from './pick-prefs'
 import { matchRanges, searchRows, searchScore } from './pick-search'
 import {
   ActionCell,
@@ -247,7 +248,13 @@ export default function InstrumentBlock(props: InstrumentBlockProps) {
   return props.device ? (
     <LoadedBlock {...props} device={props.device} />
   ) : (
-    <BlockView name={props.name} preset="No preset" position="" disabled />
+    <BlockView
+      name={props.name}
+      preset="No preset"
+      position=""
+      disabled
+      offInfo="Sound is off, so there is no instrument to change yet. Sound turns on with your first click on the page."
+    />
   )
 }
 
@@ -264,6 +271,8 @@ interface BlockViewProps {
   channelLabel?: string
   onOpen?: (event: ReactMouseEvent<HTMLButtonElement>, pane: 'left' | 'right') => void
   onStep?: (delta: 1 | -1) => void
+  /** Why the names and the cells are off, for the info view. */
+  offInfo?: string
 }
 
 function BlockView({
@@ -277,6 +286,7 @@ function BlockView({
   channelLabel = 'Keys',
   onOpen,
   onStep,
+  offInfo,
 }: BlockViewProps) {
   const popup = {
     'aria-haspopup': 'dialog',
@@ -290,6 +300,13 @@ function BlockView({
       aria-label="Instrument"
       data-open={open || undefined}
       data-testid="device-instrument"
+      {...infoProps(
+        'Instrument block',
+        infoText(
+          `What ${channelLabel} plays: the instrument, and under it the preset it is on. Either name opens the picker for every instrument and preset; the two cells step through the presets.`,
+          offInfo,
+        ),
+      )}
     >
       <div className="al-inst__head">
         <button
@@ -299,6 +316,14 @@ function BlockView({
           title={`${name} is what ${channelLabel} plays. Click to search every instrument and preset and pick another.`}
           className="al-inst__name"
           data-testid="instrument-name"
+          {...infoProps(
+            'Instrument',
+            open
+              ? `${name} is what ${channelLabel} plays. The picker is open: a press on the name that opened it closes it.`
+              : offInfo
+                ? infoText(`${name} is what ${channelLabel} plays.`, offInfo)
+                : `${name} is what ${channelLabel} plays. A press opens the picker on the instruments, to search every instrument and preset and load another.`,
+          )}
         >
           <span className="min-w-0 truncate">{name}</span>
           <ChevronDown />
@@ -313,6 +338,16 @@ function BlockView({
           title={`The preset ${name} is on. Click to search every instrument and preset and pick another.`}
           className="al-inst__name"
           data-testid="instrument-preset"
+          {...infoProps(
+            'Preset',
+            open
+              ? `Names the preset ${name} is on. The picker is open: a press on the name that opened it closes it.`
+              : offInfo
+                ? infoText(`Names the preset ${name} is on.`, offInfo)
+                : canStep
+                  ? `Names the preset ${name} is on: Default while every knob is where the instrument starts, No preset when the knobs fit none. A press opens the picker with the cursor among the presets.`
+                  : `${name} has no presets of its own. A press opens the picker, to search every instrument and preset.`,
+          )}
         >
           <span className="min-w-0 truncate">{preset}</span>
           <ChevronDown />
@@ -325,6 +360,12 @@ function BlockView({
           title={`Step to the preset before this one, without opening the list`}
           className="al-cell w-5 border-r-0 border-l border-al-line px-0"
           data-testid="preset-previous"
+          {...infoProps(
+            'Previous preset',
+            disabled || !canStep
+              ? (offInfo ?? `${name} has no presets to step through.`)
+              : `Steps ${name} to the preset before this one, without opening the picker. From the first it goes round to the last, and with no preset on it takes the last.`,
+          )}
         >
           <ChevronLeft />
         </button>
@@ -336,11 +377,26 @@ function BlockView({
           title={`Step to the next preset, without opening the list`}
           className="al-cell w-5 border-r-0 border-l border-al-line px-0"
           data-testid="preset-next"
+          {...infoProps(
+            'Next preset',
+            disabled || !canStep
+              ? (offInfo ?? `${name} has no presets to step through.`)
+              : `Steps ${name} to the next preset, without opening the picker. From the last it goes round to the first, and with no preset on it takes the first.`,
+          )}
         >
           <ChevronRight />
         </button>
       </div>
-      <p className="flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-line px-1.5 text-[10px] text-al-muted">
+      <p
+        className="flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-line px-1.5 text-[10px] text-al-muted"
+        {...infoProps(
+          'Preset position',
+          offInfo ??
+            (canStep
+              ? `Which of the presets of ${name} is on, counted in the order the two cells step through, out of how many it has. A dash stands for none of them.`
+              : `${name} has no presets of its own, so there is nothing to count.`),
+        )}
+      >
         <span className="shrink-0">Preset</span>
         <span className="min-w-0 truncate font-mono" data-testid="preset-position">
           {position}
@@ -349,6 +405,55 @@ function BlockView({
     </section>
   )
 }
+
+/** What a filter chip does now, for the info view; `count` is the number on it, left out when it holds nothing. */
+function filterInfo(id: Exclude<SoundFilter, null>, on: boolean, count: number | undefined): string {
+  switch (id) {
+    case 'instruments':
+      return infoText(
+        on
+          ? 'On now: the search looks at the names of instruments only, so no preset answers it. A press lets it find presets again.'
+          : 'Makes the search look at the names of instruments only, not at their presets. With nothing typed the lists stay as they are.',
+        'The number counts the instruments the search and the lit chip leave.',
+      )
+    case 'presets':
+      return infoText(
+        on
+          ? 'On now: the search looks at the names of presets only, so an instrument is found by its presets and not by its own name. A press lets it find instruments by name again.'
+          : 'Makes the search look at the names of presets only, not at the names of instruments. With nothing typed the lists stay as they are.',
+        'The number counts the presets the search and the lit chip leave.',
+      )
+    case 'recent':
+      return infoText(
+        on
+          ? 'On now: only the instruments and presets loaded lately are listed, an instrument staying for a preset of its own. A press lists everything again.'
+          : count === undefined
+            ? 'None of these instruments or presets was loaded lately, so it would list nothing. What is loaded onto the channel shows under it.'
+            : 'Narrows both columns to the instruments and presets loaded lately; an instrument stays for a preset of its own.',
+        count !== undefined && `The number counts them. The page remembers its last ${RECENT_LIMIT} picks, in this browser.`,
+      )
+    case 'starred':
+      return infoText(
+        on
+          ? 'On now: only the starred instruments and presets are listed, an instrument staying for a starred preset of its own. A press lists everything again.'
+          : count === undefined
+            ? 'Nothing here is starred yet, so it would list nothing. The star on a row keeps the row under it.'
+            : 'Narrows both columns to the instruments and presets you starred; an instrument stays for a starred preset of its own.',
+        count !== undefined && 'The number counts them.',
+      )
+    case 'plugins':
+      return infoText(
+        on
+          ? 'On now: only the plug-in instruments found on this machine are listed. A press lists the built-in ones again.'
+          : 'Narrows the instruments to the plug-ins found on this machine, leaving the built-in ones out.',
+        'The number counts those plug-ins.',
+      )
+  }
+}
+
+/** An instrument's own line for the info view, where it has one and the box has `room` for it. */
+const aboutInstrument = (instrument: PickInstrument, room: number) =>
+  instrument.description !== instrument.name && instrument.description.length <= room ? instrument.description : null
 
 /** Which column the arrows walk: the instruments, or the presets beside them. */
 type Pane = 'left' | 'right'
@@ -505,6 +610,7 @@ function LoadedBlock({
       }}
       title={title}
       testId={`sound-filter-${id}`}
+      info={infoProps(label, filterInfo(id, filter === id, count))}
     />
   )
 
@@ -527,6 +633,11 @@ function LoadedBlock({
     const rendering = preview?.renderingId === previewId
     const selected = onPresets && index === rightAt
     const loaded = instrument.id === device.id && preset === on?.name
+    // What loading the row does, for the info view.
+    const loads =
+      instrument.id === device.id
+        ? `puts it on ${instrument.name} at once`
+        : `loads ${instrument.name} onto ${channelLabel} already on this preset, in one step that one undo takes back`
     return (
       <div
         key={presetRowKey(row)}
@@ -543,6 +654,17 @@ function LoadedBlock({
         }}
         className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? LOADED_ROW : ''}`}
         data-testid={`preset-row-${slug}`}
+        {...infoProps(
+          'Preset',
+          infoText(
+            loaded
+              ? `${instrument.name} is on ${preset} now: it is what ${channelLabel} plays.`
+              : selected
+                ? `The cursor is on ${preset}: Return ${loads}, as a double-click does, and closes the panel.`
+                : `Puts the cursor on ${preset}. A double-click ${loads}, and closes the panel.`,
+            !row.match && 'Dimmed: the search did not find it. It is listed with the rest of its instrument.',
+          ),
+        )}
       >
         {preview && (
           <PlayCell
@@ -556,6 +678,13 @@ function LoadedBlock({
                 : `Hear ${instrument.name} on ${preset} for a few seconds, without loading it`
             }
             testId={`preset-play-${slug}`}
+            info={
+              rendering
+                ? 'Calls the preview off while it is still being rendered.'
+                : playing
+                  ? 'Stops the preview. Nothing else changes.'
+                  : `Plays a short phrase on ${instrument.name} with ${preset}, without loading it: what ${channelLabel} plays stays as it is.`
+            }
           />
         )}
         <span className={`min-w-0 flex-1 truncate px-1.5 ${row.match ? 'text-al-text' : 'text-al-muted'}`}>
@@ -598,6 +727,7 @@ function LoadedBlock({
           const next = stepPreset(d.presets, on?.name ?? null, delta)
           if (next) applyPreset(next.name)
         }}
+        offInfo={loading ? 'An instrument is loading. The names and the cells are held until it is ready.' : undefined}
       />
       <PickerPanel
         open={open}
@@ -630,6 +760,10 @@ function LoadedBlock({
         }}
         onEnter={load}
         testId="sound-picker"
+        info={infoProps(
+          'Instrument picker',
+          `Every instrument and all their presets under one search: instruments at the left, the presets of the one shown at the right. Return loads what the cursor is on onto ${channelLabel}. Escape or a press outside closes it.`,
+        )}
       >
         <PickerSearch
           inputRef={searchRef}
@@ -643,6 +777,16 @@ function LoadedBlock({
           controls={`${panelId}-instruments ${panelId}-presets`}
           activeId={activeId}
           testId="sound-search"
+          info={infoProps(
+            'Search',
+            'Finds instruments and presets by name as you type, both at once, and lights the letters it found. The cursor goes to the best match: an instrument found by name, else the first preset found. Up and Down move it, Left and Right change column, Return loads.',
+          )}
+          countInfo={infoProps(
+            'Count',
+            results.instrumentCount + results.presetCount === results.total
+              ? `Instruments and presets counted together: ${results.total} in all. With a search typed or a chip lit it counts the ones they leave, out of this number.`
+              : `How many instruments and presets the search and the lit chip leave, counted together, out of the ${results.total} there are.`,
+          )}
         />
         <ChipRow
           label="What to list"
@@ -650,6 +794,10 @@ function LoadedBlock({
             plugins > 0 &&
             filterChip('plugins', 'Plug-ins', 'Only the plug-in instruments found on this machine', plugins)
           }
+          info={infoProps(
+            'What to list',
+            `Chips for what the two columns list. On ${channelLabel} pins what plays now at the top of the presets. Of the others one is on at a time, and a second press puts it out.`,
+          )}
         >
           <Chip
             label={`On ${channelLabel}`}
@@ -661,6 +809,12 @@ function LoadedBlock({
                 : `Click to keep what ${channelLabel} plays now at the top of the presets.`
             }
             testId="sound-on-channel"
+            info={infoProps(
+              `On ${channelLabel}`,
+              onKeys
+                ? `Keeps what ${channelLabel} plays now in a row at the top of the presets, whatever is searched, to compare against. It is on: a press takes the row away.`
+                : `Puts what ${channelLabel} plays now in a row at the top of the presets and keeps it there whatever is searched. It is off now.`,
+            )}
           />
           {filterChip('instruments', 'Instruments', 'Search the names of instruments only', results.instrumentCount)}
           {filterChip('presets', 'Presets', 'Search the names of presets only', results.presetCount)}
@@ -674,6 +828,10 @@ function LoadedBlock({
             aria-label="Instrument"
             className="al-pick__list w-[220px] shrink-0 border-r border-al-border"
             data-testid="instrument-list"
+            {...infoProps(
+              'Instruments',
+              `The instruments ${channelLabel} can play. With a search typed the ones that match lead and the rest follow under No match. A press on a row shows its presets at the right; the number on a row counts them.`,
+            )}
           >
             {[true, false].map((match) => {
               const rows = left.filter((row) => row.match === match)
@@ -683,12 +841,48 @@ function LoadedBlock({
                   <PickGroup
                     label={!searching ? 'Instruments' : match ? 'Instruments that match' : 'No match'}
                     count={rows.length}
+                    info={
+                      !searching
+                        ? infoProps(
+                            'Instruments',
+                            'Heads the instruments listed now: all of them, or what a lit chip leaves. The number counts them.',
+                          )
+                        : match
+                          ? infoProps(
+                              'Instruments that match',
+                              'Heads the instruments that answer the search: the ones found by their own name first, then the ones with a preset that was found, most presets first. The number counts them.',
+                            )
+                          : infoProps(
+                              'No match',
+                              'Heads the instruments the search found nothing in, by name or by preset. They stay listed and can still be shown and loaded. The number counts them.',
+                            )
+                    }
                   />
                   {rows.map((row) => {
                     const { instrument } = row
                     const index = left.indexOf(row)
                     const isShown = instrument === shown
                     const playing = instrument.id === device.id
+                    // What the row is and does now, for the info view.
+                    const aside =
+                      instrument.id === loadingId
+                        ? `, which is loading onto ${channelLabel} now,`
+                        : playing
+                          ? `, which ${channelLabel} plays now,`
+                          : ''
+                    const does = [
+                      isShown
+                        ? `The presets of ${instrument.name}${aside} are shown at the right.`
+                        : `Shows the presets of ${instrument.name}${aside} at the right.`,
+                      aside
+                        ? ''
+                        : `${isShown && !onPresets ? 'The cursor is on it: Return or a double-click' : 'A double-click'} loads it onto ${channelLabel} as it is, with no preset, and closes the panel.`,
+                      searching && !row.byName && instrument.presets.length > 0
+                        ? 'The numbers say how many of its presets the search found.'
+                        : 'The number counts its presets.',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')
                     return (
                       <div
                         key={instrument.id}
@@ -707,6 +901,7 @@ function LoadedBlock({
                         className={`al-pick__row ${isShown ? (onPresets ? 'al-pick__row--shown' : 'al-pick__row--cursor') : ''}`}
                         data-loaded={playing || undefined}
                         data-testid={`instrument-${instrument.id}`}
+                        {...infoProps('Instrument', infoText(does, aboutInstrument(instrument, 299 - does.length)))}
                       >
                         <StarCell
                           on={starred.has(deviceKey(instrument.id))}
@@ -732,7 +927,21 @@ function LoadedBlock({
               )
             })}
             {left.length === 0 && (
-              <p className="p-1.5 text-[10px] leading-4 text-al-dim" data-testid="sound-empty">
+              <p
+                className="p-1.5 text-[10px] leading-4 text-al-dim"
+                data-testid="sound-empty"
+                {...(filter === 'starred'
+                  ? infoProps(
+                      'Nothing starred',
+                      'No instrument and no preset is starred yet. The star on a row keeps the row under the Starred chip; a second press on the chip lists everything again.',
+                    )
+                  : filter === 'recent'
+                    ? infoProps(
+                        'Nothing recent',
+                        'No instrument and no preset was loaded lately. What is loaded from this picker, or stepped to with the two preset cells, shows under the Recent chip; a second press on the chip lists everything again.',
+                      )
+                    : infoProps('No instruments', 'There is no instrument to list here.'))}
+              >
                 {filter === 'starred'
                   ? 'Nothing starred yet. The star on a row keeps it here.'
                   : filter === 'recent'
@@ -747,6 +956,10 @@ function LoadedBlock({
             aria-label="Preset"
             className="al-pick__list min-w-0 flex-1"
             data-testid="preset-list"
+            {...infoProps(
+              'Presets',
+              'The presets of the instrument shown at the left. With a search typed the ones it found lead, the rest follow dimmed, and what it found in other instruments comes under them. A double-click on a row loads it.',
+            )}
           >
             {onKeys && (
               <div
@@ -754,6 +967,10 @@ function LoadedBlock({
                 className={`al-pick__row cursor-default ${LOADED_ROW}`}
                 title={`What ${channelLabel} plays now`}
                 data-testid="sound-on-row"
+                {...infoProps(
+                  `On ${channelLabel}`,
+                  `What ${channelLabel} plays now, kept at the top of the presets while the On ${channelLabel} chip is lit. It is there to read: a press on it does nothing.`,
+                )}
               >
                 <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">{on?.name ?? name}</span>
                 <span className="flex shrink-0 items-center gap-1.5 pr-1.5 text-[9px] text-al-dim">
@@ -764,10 +981,29 @@ function LoadedBlock({
             )}
             {shown && (
               <div role="group" aria-label={shown.name}>
-                <PickGroup label={shown.name} count={own.length} testId="preset-group-own" />
+                <PickGroup
+                  label={shown.name}
+                  count={own.length}
+                  testId="preset-group-own"
+                  info={infoProps(
+                    'Shown instrument',
+                    `Heads the presets of ${shown.name}, the instrument shown at the left. The number counts the presets listed under it.`,
+                  )}
+                />
                 {own.map((row, index) => presetRow(row, index))}
                 {own.length === 0 && (
-                  <p className="border-b border-al-line p-1.5 text-[10px] leading-4 text-al-dim">
+                  <p
+                    className="border-b border-al-line p-1.5 text-[10px] leading-4 text-al-dim"
+                    {...(shown.presets.length === 0
+                      ? infoProps(
+                          'No presets',
+                          `${shown.name} has no presets of its own: it loads as it is, from its row at the left.`,
+                        )
+                      : infoProps(
+                          'No presets here',
+                          `${shown.name} is listed for itself: none of its presets is ${filter === 'recent' ? 'among the ones loaded lately' : 'starred'}.`,
+                        ))}
+                  >
                     {shown.presets.length === 0
                       ? `${shown.name} has no presets of its own. Return loads it as it is.`
                       : `None of ${shown.name}’s presets is ${filter === 'recent' ? 'under Recent' : 'starred'}.`}
@@ -777,14 +1013,30 @@ function LoadedBlock({
             )}
             {others.length > 0 && (
               <div role="group" aria-label="In other instruments">
-                <PickGroup label="In other instruments" count={others.length} testId="preset-group-others" />
+                <PickGroup
+                  label="In other instruments"
+                  count={others.length}
+                  testId="preset-group-others"
+                  info={infoProps(
+                    'In other instruments',
+                    `Heads presets of instruments other than the one shown: ${
+                      searching ? 'the ones the search found' : filter === 'recent' ? 'the ones loaded lately' : 'the starred ones'
+                    }. Each row names its instrument, and loading one swaps the instrument and puts the preset on in one step.`,
+                  )}
+                />
                 {others.map((row, index) => presetRow(row, own.length + index))}
               </div>
             )}
           </div>
         </div>
         <div className="flex h-5 shrink-0 items-stretch justify-between border-t border-al-rule bg-al-panel">
-          <p className="flex min-w-0 items-center px-1.5 text-[9px] text-al-dim">
+          <p
+            className="flex min-w-0 items-center px-1.5 text-[9px] text-al-dim"
+            {...infoProps(
+              'Keys of the picker',
+              'Up and Down move the cursor, Left and Right change column. Return loads what the cursor is on and closes the panel; with Shift held the panel stays open. A letter typed anywhere in the panel goes to the search, and Escape closes it.',
+            )}
+          >
             <span className="truncate">
               Type to search instruments and their presets together. Up and down move, return loads.
             </span>
@@ -801,6 +1053,25 @@ function LoadedBlock({
             }
             testId="sound-action"
             className="max-w-[60%] shrink-0"
+            info={infoProps(
+              'Load',
+              infoText(
+                loading
+                  ? 'Held while the instrument picked before is still loading.'
+                  : target
+                    ? target.instrument.id === device.id
+                      ? `Puts the preset ${target.preset} on ${target.instrument.name}, which ${channelLabel} plays already, and closes the panel.`
+                      : `Loads ${target.instrument.name} onto ${channelLabel} already on its preset ${target.preset}, in one step, and closes the panel.`
+                    : shown && shown.id !== device.id
+                      ? `Loads ${shown.name} onto ${channelLabel} as it is, with no preset, and closes the panel.`
+                      : shown
+                        ? `${shown.name} plays on ${channelLabel} already, so there is nothing to load. Move the cursor to another instrument, or to a preset at the right.`
+                        : 'Nothing is listed, so there is nothing to load.',
+                !loading &&
+                  (target || (shown && shown.id !== device.id)) &&
+                  `${keysLine('Enter')} With Shift held the panel stays open.`,
+              ),
+            )}
           >
             {action}
           </ActionCell>

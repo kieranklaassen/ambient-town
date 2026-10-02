@@ -1254,6 +1254,28 @@ describe('strokes that age', () => {
     ])
   })
 
+  it('counts a change of a stroke’s chance as work on it: it sits the pass out, and so does its undo', () => {
+    const arrangement = aging()
+    arrangement.age()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, chance: 0.5 } : item)),
+      'Sounds',
+    )
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 8],
+    ])
+    // Taking the chance back is work on the stroke too.
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => item.chance)).toEqual([1, 1])
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 10],
+    ])
+  })
+
   it('forgets what was touched during a pass the piece kept its strokes through', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')

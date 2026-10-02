@@ -1,6 +1,9 @@
 import { useState } from 'react'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
 import { MAX_EXPORT_PASSES, SEED_MAX, SEED_MIN, clampExportPasses, clampSeed } from '@/audio/passes'
+import { keyLine } from './info-keys'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 
 interface SeedControlProps {
@@ -52,6 +55,10 @@ export function SeedControl({ seed, onSeedChange, onNewSeed }: SeedControlProps)
           className={`${NUMBER_FIELD} w-9`}
           aria-label="Seed"
           data-testid="seed-field"
+          {...infoProps(
+            'Seed',
+            `The number everything left to chance is drawn from: which passes a stroke sounds on, and how the chords drift. One seed always plays the same way; another is another take of the same piece. ${SEED_MIN} to ${SEED_MAX}, saved with the piece.`,
+          )}
         />
       </label>
       <button
@@ -62,6 +69,13 @@ export function SeedControl({ seed, onSeedChange, onNewSeed }: SeedControlProps)
         }}
         className="al-cell w-11 border-l border-r-0 max-[1159px]:hidden"
         data-testid="seed-new"
+        {...infoProps(
+          'Reseed',
+          infoText(
+            'Picks another seed for you: another take of the same piece, with other passes sat out and another drift.',
+            `Undo brings the last one back. ${keyLine('history.undo')}`,
+          ),
+        )}
         title="Another seed: another take of the same piece. Undo brings the last one back"
       >
         Reseed
@@ -103,6 +117,12 @@ export function ExportPasses({ passes, onPassesChange, disabled = false }: Expor
         className={`${NUMBER_FIELD} w-7`}
         aria-label="Passes to export"
         data-testid="export-passes"
+        {...infoProps(
+          'Passes to export',
+          disabled
+            ? 'How many passes of the loop the export holds. Held while there is nothing to export or an export is running.'
+            : `How many passes of the loop Export writes, from the piece's first: ${passes} now, ${passes * LOOP_LENGTH_SEC} s and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live. 1 to ${MAX_EXPORT_PASSES}.`,
+        )}
       />
     </label>
   )

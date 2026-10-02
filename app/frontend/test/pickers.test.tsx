@@ -27,6 +27,8 @@ import type { PresetPreview } from '@/pages/live/instrument-picker'
 import InstrumentRack from '@/pages/live/instrument-rack'
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, resetPickPrefs } from '@/pages/live/pick-prefs'
 
+import { undescribedControls } from './info-coverage'
+
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 
@@ -832,5 +834,62 @@ describe('The instrument and preset picker', () => {
     render(<Keys live={live} />)
     fireEvent.click(screen.getByTestId('instrument-name'))
     expect(screen.queryByTestId('preset-play-pad-loud')).toBeNull()
+  })
+})
+
+describe('The pickers in the info view', () => {
+  /** What the info view would say with the pointer on the element with this test id. */
+  const said = (testId: string) => screen.getByTestId(testId).closest('[data-lm-info]')?.getAttribute('data-lm-info') ?? ''
+  // A picker hangs in the page, outside what opened it: the whole page is looked through.
+  const missing = () => undescribedControls(document.body)
+
+  it('says what every cell, chip and row of the Add effect picker does, as the list is narrowed', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    expect(missing()).toEqual([])
+    expect(said('instrument-chain-add')).toMatch(/Opens/)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    expect(missing()).toEqual([])
+    expect(said('pick-search')).not.toBe('')
+    expect(said('pick-row-echo')).not.toBe('')
+    expect(said('pick-action')).toMatch(/Key: Enter\./)
+
+    // A row starred, the Starred chip on, and a search that finds nothing.
+    fireEvent.click(screen.getByTestId('pick-star-echo'))
+    expect(said('pick-star-echo')).toMatch(/starred/i)
+    fireEvent.click(screen.getByTestId('instrument-chain-add-context-starred'))
+    expect(missing()).toEqual([])
+    type(search(), 'no effect is called this')
+    expect(screen.getByTestId('pick-empty')).toBeTruthy()
+    expect(missing()).toEqual([])
+    expect(said('pick-empty')).not.toBe('')
+    fireEvent.click(screen.getByTestId('instrument-chain-add-context-all'))
+    type(search(), 'echo')
+    expect(missing()).toEqual([])
+  })
+
+  it('says what the Instrument block and every cell, chip and row of its picker do', async () => {
+    const { live } = await withInstruments()
+    const preview: PresetPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    render(<Keys live={live} preview={preview} />)
+    expect(missing()).toEqual([])
+    for (const id of ['instrument-name', 'instrument-preset', 'preset-previous', 'preset-next']) {
+      expect(said(id), id).not.toBe('')
+    }
+
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    expect(missing()).toEqual([])
+    expect(said('sound-search')).not.toBe('')
+    expect(said('instrument-pad')).not.toBe('')
+    expect(said('preset-play-pad-loud')).toMatch(/without loading/)
+
+    for (const filter of ['sound-filter-presets', 'sound-filter-starred', 'sound-filter-instruments']) {
+      fireEvent.click(screen.getByTestId(filter))
+      expect(missing(), filter).toEqual([])
+    }
+    type(soundSearch(), 'Glassy')
+    expect(missing()).toEqual([])
+    type(soundSearch(), 'no sound is called this')
+    expect(missing()).toEqual([])
   })
 })

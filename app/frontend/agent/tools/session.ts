@@ -250,6 +250,7 @@ export function describeState(host: AgentHost) {
       agentPane: state.agentPane,
       agentCols: state.agentCols,
       agentOpen: state.agentOpen,
+      infoView: state.infoView,
       shortcutsOpen: state.shortcutsOpen,
       ...state.panes,
     },
@@ -358,7 +359,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
-      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "chain": one channel drawn as a signal chain; "mix": the mixer, an upright strip for every painted sound, the keys, the mic and the master), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "chain": one channel drawn as a signal chain; "mix": the mixer, an upright strip for every painted sound, the keys, the mic and the master), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
       browserMode: choice('What the browser lists.', ['samples', 'presets', 'chains']),
@@ -369,6 +370,7 @@ export const sessionTools: AgentTool[] = [
       stripView: choice('What the bottom bar shows.', ['chain', 'mix']),
       agentPane: choice('Where the agent sits while it is open.', ['docked', 'floating']),
       agentCols: integer('Width in cells of the agent pane while it is docked.', { minimum: 12, maximum: 60 }),
+      infoView: boolean('Show the info view in the bottom left corner: it names the control under the pointer and says what it does. The person\'s own setting, kept across visits.'),
       shortcutsOpen: boolean('Show the keyboard-shortcut sheet.'),
     }),
     run: async (
@@ -381,6 +383,7 @@ export const sessionTools: AgentTool[] = [
         stripView?: 'chain' | 'mix'
         agentPane?: 'docked' | 'floating'
         agentCols?: number
+        infoView?: boolean
         shortcutsOpen?: boolean
       },
       host,
@@ -404,6 +407,7 @@ export const sessionTools: AgentTool[] = [
         })
       }
       if (args.previewMode !== undefined) host.setPreviewMode(args.previewMode)
+      if (args.infoView !== undefined) host.setInfoView(args.infoView)
       if (args.shortcutsOpen !== undefined) host.setShortcutsOpen(args.shortcutsOpen)
       await host.settle()
       return describeState(host).view

@@ -8,6 +8,8 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
+import type { InfoProps } from '@kieranklaassen/live-mix/react'
+
 interface HeaderPanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -27,6 +29,8 @@ interface HeaderPanelProps {
   align?: 'left' | 'right'
   testId: string
   cellProps?: Record<string, string | undefined>
+  /** What the info view says of the cell: `infoProps(…)`. */
+  info?: InfoProps
   children: ReactNode
 }
 
@@ -66,6 +70,7 @@ export default function HeaderPanel({
   align = 'left',
   testId,
   cellProps,
+  info,
   children,
 }: HeaderPanelProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -148,6 +153,7 @@ export default function HeaderPanel({
         className={`al-cell ${cellClassName} ${open ? 'al-cell--on' : ''}`}
         data-testid={testId}
         {...cellProps}
+        {...info}
       >
         {label}
       </button>
