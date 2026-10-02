@@ -40,8 +40,21 @@ interface TransportProps {
   /** How far the timeline is zoomed in; left out, the bar has no zoom. */
   zoom?: number
   onZoomChange?: (zoom: number) => void
+  /**
+   * The counted pass of the loop, 0 the first time through; left out, the bar
+   * has no pass counter. In a narrow window the − and + are left off and the
+   * count alone stays (a click on it still goes back to the first pass).
+   */
+  pass?: number
+  onPassChange?: (pass: number) => void
   /** Play held as tape: pushed and pulled by a drag; left out, Play is only a button. */
   tape?: TapeHold
+}
+
+/** What the pass readout says: which pass it is, and what the count is for. */
+export function passTitle(pass: number): string {
+  const back = pass > 0 ? ' Click to go back to pass 1.' : ''
+  return `Pass ${pass + 1} of the loop, counted from Stop. Strokes left to chance and drifting chords are the same on a pass every time, for one seed.${back}`
 }
 
 /** What the play button says it does, with the tape under it when there is one. */
@@ -122,6 +135,8 @@ export default function Transport({
   onFollowToggle,
   zoom,
   onZoomChange,
+  pass,
+  onPassChange,
   tape,
 }: TransportProps) {
   const playing = transport === 'playing'
@@ -292,6 +307,43 @@ export default function Transport({
           `${LOOP_LENGTH_SEC}s`
         )}
       </span>
+      {pass !== undefined && onPassChange && (
+        <>
+          <button
+            type="button"
+            onClick={() => onPassChange(pass - 1)}
+            disabled={pass <= 0}
+            className="al-cell w-5 max-[1269px]:hidden"
+            aria-label="Previous pass"
+            data-testid="pass-back"
+            title="Go back a pass: hear what it had"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={() => onPassChange(0)}
+            className="al-cell w-[52px] font-mono text-[10px] tabular-nums"
+            aria-label={`Pass ${pass + 1}: go back to pass 1`}
+            data-testid="pass-readout"
+            data-pass={pass + 1}
+            title={passTitle(pass)}
+          >
+            <span className="pr-1 text-al-dim">Pass</span>
+            <span className="text-al-control-value">{pass + 1}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onPassChange(pass + 1)}
+            className="al-cell w-5 max-[1269px]:hidden"
+            aria-label="Next pass"
+            data-testid="pass-forward"
+            title="Go on a pass: hear what it will have"
+          >
+            +
+          </button>
+        </>
+      )}
       {zoom !== undefined && onZoomChange && (
         <>
           <button

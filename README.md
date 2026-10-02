@@ -54,15 +54,26 @@ Only the loop's own end coming round to its start is a pass: nothing ages while 
 The Chords device in front of the instrument plays a loop of four chords in the key set in the Play block. One bar across its top holds the actions: Play, Hold and Drift, the two ways to new chords, the arrows, and the key. Under it a grid has the loop's four places down the side, each with its number, its chord and the chord's notes, and the key's seven chords across with their numerals, in a ring of thirds, so the chords next to one another share two notes. A click on the grid puts that chord in that place, and the chord that sounds changes there and then; it is the row with a line filling along its foot. An empty cell has up to three pips, one for each note its chord shares with the one before its place. The settings are a row each at the right: Feel, Rhythm, Each chord (its length), Octave and Notes.
 
 - **Hold** keeps the loop on one chord. The four names become pads: a click moves to that chord, and a click on the grid changes the chord being held.
-- **Drift** replaces one of chords 2 to 4 each time the four have played through, chosen to fit its neighbours. The first chord stays as home. Moving the timeline or changing the chord length starts the count again. A drift is saved but is no undo step.
+- **Drift** replaces one of chords 2 to 4 each time the four have played through, chosen to fit its neighbours. The first chord stays as home. Which chord comes is drawn from the piece's seed and the round the four are on, counted from the start of the piece, so the drift is the same every time the piece is played and in every export (see Seed and passes). The piece keeps the chords the drift starts from and whether Drift is on (an undo step); where it has drifted to is worked out, not written down, and the panel shows the chords as they sound. An edit by hand is made to those, and the drift goes on from them. Hold keeps the loop where it had drifted to, and turning Drift off leaves the chords there.
 - **New chord** composes a new chord for one place, **New four** for all four. The arrows, or **[** and **]**, move a chord to its neighbour on the ring; **Shift+1** to **Shift+7** put the first to seventh chord of the key there. They act on the chord that is held, else the one clicked by name, else the one that sounds.
 - Each chord has its own colour (triad, sus 2, 6th, 7th, add 9, 9th): **Notes** sets all four, and the row under it (**Chord 2 only**) the one chord the arrows act on.
 
 The wiring is `app/frontend/pages/live/use-chords.ts`, the panel `chords-panel.tsx`, the choices `app/frontend/audio/chords.ts`.
 
+### Seed and passes
+
+A loop that never plays twice the same way can still be played back exactly. Every pass of the loop is counted, and everything the piece leaves to chance is drawn from one **seed** saved with it (`app/frontend/audio/passes.ts`; the counting and the draws are live-mix's, `Transport.pass` and `soundsOnPass`).
+
+- **Pass** in the transport says which time round the loop it is, counted from Stop. A pause, a click on the timeline and the loop switch stay in the pass; Stop goes back to pass 1. The − and + beside it go to another pass where the playhead is, and a click on the count goes back to the first.
+- **Seed** in the header is a number from 1 to 9999; a new piece has 1. The same seed gives the same passes every time, so pass 14 is pass 14 today, tomorrow and in the file. **Reseed** beside it picks another seed, which is another take of the same piece, and undo brings the last one back.
+- **Sounds** in the toolbar leaves the selected stroke to chance: every pass, or 3 in 4, 2 in 3, 1 in 2, 1 in 3, 1 in 4. On a pass it sits out it is silent from start to end and drawn faint, with its share written on it. Raising the share only adds passes to the ones it had.
+- Chords that **Drift** move on by the same seed (see Chords).
+
+An agent has `set_pass`, `set_seed`, the `chance` of a stroke in `add_strokes` and `update_strokes`, and reads which passes a stroke sounds on from `list_strokes`.
+
 ### Export
 
-**Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: one pass of the timeline from its start through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`). The instrument is in the file for what plays it by itself: notes the latch holds sound from the start, the generated chords play from their first chord (or the one chord Hold keeps them on), and both are let go at the end of the pass, which is then one loop long (32 s) unless the strokes reach further. What is played by hand (keys, MIDI, the live input) is not in the file; recorded takes and kept sections are strokes, so they are.
+**Export** in the header renders the arrangement to a 24-bit WAV, faster than real time: the timeline from the piece's first pass through the same mixer, effect chains and reverb, with the tail rung out and the file ending where the sound does. **Passes** beside it is how many times round the loop the file holds, 1 to 40: over several passes the strokes left to chance come and go and the chords drift as they do live, the same in every export for one seed, with reverb and delay tails carrying across each pass into the next. It runs the engine a second time on an offline context (`app/frontend/audio/bounce.ts`), with the passes laid end to end. The instrument is in the file for what plays it by itself: notes the latch holds sound from the start, the generated chords play from their first chord (or the one chord Hold keeps them on), and both are let go at the end of the last pass; a pass is then one loop long (32 s), and one pass reaches as far as its strokes do. What is played by hand (keys, MIDI, the live input) is not in the file; recorded takes and kept sections are strokes, so they are.
 
 ### Live input and looping
 
@@ -103,7 +114,7 @@ The standalone build swaps Inertia for a stub and starts with an empty server li
 
 ### Desktop app: VST3 and Audio Unit plug-ins
 
-The Mac app to download is on the [Releases page](https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest) (`Ambient-Live-mac-universal.dmg`; unsigned, so the Mac asks once: [desktop/README.md](desktop/README.md#download)). From a checkout:
+The Mac app to download is on the [Releases page](https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest) (`Ambient-Town-mac-universal.dmg`; unsigned, so the Mac asks once: [desktop/README.md](desktop/README.md#download)). From a checkout:
 
 ```bash
 npm run desktop:install   # Electron, once

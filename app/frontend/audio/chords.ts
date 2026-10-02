@@ -21,6 +21,7 @@ import {
   scales,
   voiceChords,
 } from './lilt/music'
+import { driftRandom } from './passes'
 import { NOTE_NAMES, type ScaleId, type ScaleLock } from './play-tools'
 
 /** The loop is four chords, as in Lilt. */
@@ -70,6 +71,12 @@ export interface ChordSetup {
   octave: number
   /** The four chords, as scale degrees 0 to 6. */
   degrees: readonly number[]
+  /**
+   * Drift is on: each time the four have played through, one of chords 2 to
+   * 4 moves on (`chordDrift`). `degrees` stay the chords the drift starts
+   * from. Absent is off.
+   */
+  drift?: boolean
 }
 
 /**
@@ -349,11 +356,34 @@ export function driftChords(
   return { ...setup, degrees: generateChords(setup, lock, slot, random) }
 }
 
+/** The chords after so many rounds of drift; round 0 is the setup itself. */
+export type ChordDrift = (round: number) => ChordSetup
+
+/**
+ * The whole drift of a setup, as a function of the round: how many times the
+ * four chords have played through. Each round's choice is drawn from the
+ * piece's seed and the round alone, so one seed always gives one sequence:
+ * it can be played again, gone back into and exported. A choice is made with
+ * the chords the rounds before left in mind, so a round is worked out from
+ * the first on, once, and kept.
+ */
+export function chordDrift(setup: ChordSetup, lock: ScaleLock, seed: number): ChordDrift {
+  const rounds: ChordSetup[] = [setup]
+  return (round) => {
+    const wanted = Number.isFinite(round) ? Math.max(0, Math.floor(round)) : 0
+    while (rounds.length <= wanted) {
+      const next = rounds.length
+      rounds.push(driftChords(rounds[next - 1], lock, next, driftRandom(seed, next)))
+    }
+    return rounds[wanted]
+  }
+}
+
 // --- Saved with the arrangement -----------------------------------------------------------
 
 /** The setup as the arrangement document keeps it. */
 export function chordsToJson(setup: ChordSetup): JsonObject {
-  return {
+  const json: JsonObject = {
     feel: setup.feel,
     colours: [...setup.colours],
     rhythm: setup.rhythm,
@@ -361,6 +391,13 @@ export function chordsToJson(setup: ChordSetup): JsonObject {
     octave: setup.octave,
     degrees: [...setup.degrees],
   }
+  if (setup.drift) json.drift = true
+  return json
+}
+
+/** Two setups the document would keep as the same one. */
+export function sameChords(a: ChordSetup, b: ChordSetup): boolean {
+  return a === b || JSON.stringify(chordsToJson(a)) === JSON.stringify(chordsToJson(b))
 }
 
 function oneOf(value: JsonValue | undefined, allowed: readonly number[], fallback: number): number {
@@ -400,5 +437,6 @@ export function chordsFromJson(value: JsonValue | undefined): ChordSetup {
     ),
     octave: oneOf(value.octave, CHORD_OCTAVES, DEFAULT_CHORDS.octave),
     degrees: fourOf(value.degrees, [0, 1, 2, 3, 4, 5, 6], DEFAULT_CHORDS.degrees),
+    ...(value.drift === true ? { drift: true } : {}),
   }
 }

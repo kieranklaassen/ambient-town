@@ -1412,16 +1412,19 @@ describe('LiveEngine tape speed', () => {
     live.setSpeed('tape', 1.04)
     expect(transport.anchor!.iteration).toBe(first! + 1)
     expect(live.runPass).toBe(first)
-    expect(timelineSeconds(transport, 40, live.runPass ?? undefined)).toBeCloseTo(40, 9)
+    // What follows the piece (the chords) counts its passes from Stop, and that count holds too.
+    expect(transport.pass()).toBe(1)
+    expect(timelineSeconds(transport, 40)).toBeCloseTo(40, 9)
     live.setSpeed('tape', 1)
     expect(live.runPass).toBe(first)
-    // Moved: the count starts again from there.
+    // Moved: a new run, in the same pass of the piece.
     transport.seek(4)
     expect(live.runPass).toBe(transport.anchor!.iteration)
     expect(live.runPass).not.toBe(first)
-    expect(timelineSeconds(transport, 40, live.runPass ?? undefined)).toBeCloseTo(4, 9)
+    expect(timelineSeconds(transport, 40)).toBeCloseTo(32 + 4, 9)
     transport.stop()
     expect(live.runPass).toBeNull()
+    expect(transport.pass()).toBe(0)
     await live.close()
   })
 

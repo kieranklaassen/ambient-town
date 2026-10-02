@@ -735,8 +735,9 @@ describe('export_wav', () => {
   /** A page that writes the file when asked, as the Export button does. */
   function hostThatExports(): TestHost {
     const host = createTestHost({ engine })
-    host.exportWav = async () => {
-      host.log.push('export')
+    const exportWav = host.exportWav
+    host.exportWav = async (passes) => {
+      await exportWav(passes)
       host.page.exportNote = { kind: 'done', text: 'Saved ambient-live-2026-10-01-1454.wav (0:38)' }
     }
     return host
@@ -759,9 +760,25 @@ describe('export_wav', () => {
     await paint(host)
     expect(await call(host, 'export_wav')).toEqual({
       exported: 'Saved ambient-live-2026-10-01-1454.wav (0:38)',
+      passes: 1,
+      seed: 1,
       where: "The person's downloads",
     })
     expect(host.log).toEqual(['export'])
+  })
+
+  it('exports as many passes as it is given, which the Passes field then shows', async () => {
+    const host = hostThatExports()
+    await paint(host)
+    await call(host, 'set_seed', { seed: 7 })
+    expect(await call(host, 'export_wav', { passes: 10 })).toMatchObject({ passes: 10, seed: 7 })
+    expect(host.page.exportPasses).toBe(10)
+    // Left out, the field's number stands.
+    expect(await call(host, 'export_wav')).toMatchObject({ passes: 10 })
+    expect(host.log).toEqual(['export 10 passes', 'export 10 passes'])
+    for (const passes of [0, 41, 2.5]) {
+      expect(await refusal(host, 'export_wav', { passes })).toContain('do not fit export_wav')
+    }
   })
 
   it('has nothing to export from an empty timeline with nothing held', async () => {

@@ -44,12 +44,15 @@ describe('get_state', () => {
       tapeSpeed: 1,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
+      pass: 1,
+      seed: 1,
       snapSec: SNAP_SEC,
       follow: 'on',
       zoom: 1,
     })
     expect(state.timeline).toEqual({
       strokes: 0,
+      strokesLeftToChance: 0,
       proposals: 0,
       fieldRows: 24,
       depth: 1,

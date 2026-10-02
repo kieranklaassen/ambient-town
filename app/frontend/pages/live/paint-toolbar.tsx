@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { SoundKind } from "@kieranklaassen/live-mix";
 import { SOUND_KIND_LABELS, SoundIcon } from "@kieranklaassen/live-mix/react";
 
+import { CHANCE_CHOICES, chanceChoice } from "@/audio/passes";
 import { shortcutLabel } from "./keymap";
 import {
   PAINT_TOOLS,
@@ -41,6 +42,8 @@ interface PaintToolbarProps {
   /** Fade lengths of the selected stroke, in seconds. */
   onFadeInSelected: (sec: number) => void;
   onFadeOutSelected: (sec: number) => void;
+  /** How often the selected stroke sounds: its chance per pass, 0 to 1. */
+  onChanceSelected: (chance: number) => void;
   /** The selected stroke's own level, in dB. */
   onLevelSelected: (gainDb: number) => void;
   /** Switches to the automate tool with the stroke still selected. */
@@ -160,6 +163,37 @@ function LevelField({ gainDb, onChange }: LevelFieldProps) {
 /** What one press of the depth field's arrows adds, in percent. */
 const DEPTH_STEP = 10;
 
+interface ChanceFieldProps {
+  chance: number;
+  onChange: (chance: number) => void;
+}
+
+/** How often the selected stroke sounds: on every pass of the loop, or on a share of them. */
+function ChanceField({ chance, onChange }: ChanceFieldProps) {
+  const choice = chanceChoice(chance);
+  return (
+    <label
+      className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
+      title="How often the selected stroke sounds: on every pass of the loop, or on a share of them. Which passes is drawn from the piece's seed, so it is the same every time; a stroke is drawn faint on a pass it sits out."
+    >
+      <span className="pr-1 whitespace-nowrap">Sounds</span>
+      <select
+        value={String(choice.value)}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="al-field"
+        aria-label="How often the selected stroke sounds"
+        data-testid="stroke-chance"
+      >
+        {CHANCE_CHOICES.map(({ value, label }) => (
+          <option key={label} value={String(value)}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 interface DepthFieldProps {
   depth: number;
   onChange: (depth: number) => void;
@@ -259,6 +293,7 @@ export default function PaintToolbar({
   onClearAutomation,
   onFadeInSelected,
   onFadeOutSelected,
+  onChanceSelected,
   onLevelSelected,
   onAutomateSelected,
   depth,
@@ -425,6 +460,10 @@ export default function PaintToolbar({
                 key={`level-${selected.id}`}
                 gainDb={selected.gainDb}
                 onChange={onLevelSelected}
+              />
+              <ChanceField
+                chance={selected.chance}
+                onChange={onChanceSelected}
               />
               <button
                 type="button"

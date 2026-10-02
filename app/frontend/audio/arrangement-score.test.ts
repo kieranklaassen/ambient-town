@@ -85,6 +85,23 @@ describe('arrangement score', () => {
     expect(upgradeOps(score)).toEqual([])
   })
 
+  it('starts on seed 1, and gives an arrangement saved before there was a seed the same one', () => {
+    const score = createArrangementScore()
+    expect(score.transport.seed).toBe(1)
+    const old = parseScore(serializeScore(withSound(7).score))
+    delete old.transport.seed
+    const document = new ScoreDocument(old)
+    expect(upgradeOps(document.score)).toEqual([{ type: 'transport.seed', seed: 1 }])
+    for (const op of upgradeOps(document.score)) document.apply(op)
+    expect(document.score.transport.seed).toBe(1)
+    expect(validateScore(document.score, { devices })).toEqual([])
+    expect(upgradeOps(document.score)).toEqual([])
+    // A seed the piece has is left alone.
+    document.apply({ type: 'transport.seed', seed: 77 })
+    expect(upgradeOps(document.score)).toEqual([])
+    expect(document.score.transport.seed).toBe(77)
+  })
+
   it('gives an arrangement saved before the instrument was in it the same track, first', () => {
     const saved = withSound(7)
     const old = parseScore(serializeScore(saved.score))

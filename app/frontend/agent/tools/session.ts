@@ -134,7 +134,7 @@ function describeSaved(saved: SavedSummary) {
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
-  const { strokes, sounds, loopEnabled, depth, age, canUndo, canRedo } = host.arrangement.snapshot
+  const { strokes, sounds, loopEnabled, depth, seed, age, canUndo, canRedo } = host.arrangement.snapshot
   const instrument = describeDevice(host)(state.instrumentId)
   const made = host.made.snapshot
   const hints: string[] = []
@@ -163,12 +163,16 @@ export function describeState(host: AgentHost) {
       tapeSpeed: round(state.tapeSpeed, 3),
       loop: loopEnabled,
       loopLengthSec: LOOP_LENGTH_SEC,
+      // Counted from Stop; with the seed it fixes everything the piece leaves to chance (set_pass, set_seed).
+      pass: state.pass + 1,
+      seed,
       snapSec: SNAP_SEC,
       follow: state.follow,
       zoom: round(state.zoom, 2),
     },
     timeline: {
       strokes: strokes.length,
+      strokesLeftToChance: strokes.filter((stroke) => stroke.chance < 1).length,
       proposals: proposed,
       fieldRows: ROOM_ROWS,
       depth,

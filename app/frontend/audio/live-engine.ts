@@ -629,8 +629,9 @@ export class LiveEngine {
   /**
    * The loop pass the timeline was on when it last started or was moved; null
    * while it does not play. The transport's anchor says the same until the
-   * speed changes, which pins it again on the pass the timeline is in. What
-   * counts passes since the timeline set off (the chords) counts from this.
+   * speed changes, which pins it again on the pass the timeline is in. The
+   * chords do not count from this any more: they follow the transport's own
+   * counted pass, which holds through a change of speed as well.
    */
   get runPass(): number | null {
     return this.runPassValue

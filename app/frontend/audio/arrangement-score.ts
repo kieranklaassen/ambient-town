@@ -15,6 +15,7 @@
 //   lane   brush-<id>-level      the strokes' level automation, in dB
 //   meta   key, chords           the key of the scale bar and the chord loop
 //   meta   depth                 how much a stroke's height on the field does to its sound
+//   transport.seed               what everything left to chance is drawn from
 //
 // A sound's source, track and lane are made together the first time the sound
 // is used and stay for good, so a mixer setting or an effect survives taking
@@ -72,6 +73,9 @@ export const DEPTH_META = 'depth'
  * says what that does.
  */
 export const AGE_META = 'age'
+
+/** The seed a piece starts on (`audio/passes.ts` says what it is drawn for). */
+export const NEW_PIECE_SEED = 1
 
 /** The track the keys play. */
 export const SYNTH_TRACK = 'synth'
@@ -131,6 +135,7 @@ function synthTrack(score: Score): ScoreInstrumentTrack {
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Live' })
   score.transport.loop = { enabled: true, lengthSec: LOOP_LENGTH_SEC }
+  score.transport.seed = NEW_PIECE_SEED
   score.groups = [
     { id: CLIPS_GROUP, name: 'Clips', destination: masterDestination(), strip: defaultStrip() },
   ]
@@ -146,11 +151,18 @@ export function instrumentOf(score: Score): ScoreDevice | null {
 
 /**
  * What it takes to bring a document written by an earlier build up to this
- * one: the synth track, when it has none. Nothing for a current document.
+ * one: the synth track and the seed, when it has none. Nothing for a current
+ * document.
  */
 export function upgradeOps(score: Score): Operation[] {
-  if (findTrack(score, SYNTH_TRACK)) return []
-  return [{ type: 'track.add', track: synthTrack(score), index: 0 }]
+  const ops: Operation[] = []
+  if (!findTrack(score, SYNTH_TRACK)) {
+    ops.push({ type: 'track.add', track: synthTrack(score), index: 0 })
+  }
+  if (score.transport.seed === undefined) {
+    ops.push({ type: 'transport.seed', seed: NEW_PIECE_SEED })
+  }
+  return ops
 }
 
 /** True for a document this app wrote: anything else is not loaded over the arrangement. */

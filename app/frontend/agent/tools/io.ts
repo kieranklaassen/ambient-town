@@ -9,6 +9,8 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
+import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { MAX_EXPORT_PASSES } from '@/audio/passes'
 import { LIVE_CONTROLS, liveControl, liveControlFor, type LiveControlId } from '@/audio/live-controls'
 import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
 import { KEEP_SOURCES, keepLands, type KeepSource } from '@/pages/live/use-keep'
@@ -359,11 +361,13 @@ export const ioTools: AgentTool[] = [
     name: 'export_wav',
     title: 'Export a WAV file',
     description:
-      'Renders one pass of the timeline, through the same mixer and effects, with the tail rung out, to a 24-bit WAV and hands it to the person\'s browser as a download: the Export button. Held (latched) notes and playing chords are in the file. Returns the file name, its length and whether it clips.',
+      `Renders the timeline, through the same mixer and effects, with the tail rung out, to a 24-bit WAV and hands it to the person's browser as a download: the Export button. passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (${LOOP_LENGTH_SEC} s each), always from the piece's first pass: the Passes field beside the button, which this sets; left out, as many as that field says. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. Returns the file name, its length and whether it clips.`,
     area: 'input',
-    input: NO_ARGUMENTS,
+    input: object({
+      passes: integer('How many passes of the loop to render.', { minimum: 1, maximum: MAX_EXPORT_PASSES }),
+    }),
     needsAudio: true,
-    run: async (_args, host) => {
+    run: async (args: { passes?: number }, host) => {
       needEngine(host)
       if (host.state().exporting) fail('An export is already rendering.')
       const audible =
@@ -371,12 +375,17 @@ export const ioTools: AgentTool[] = [
         host.state().latched.length > 0 ||
         host.state().chordsPlaying
       if (!audible) fail('There is nothing to export: paint a stroke, hold a note with the latch on, or play the chords.')
-      await host.exportWav()
+      await host.exportWav(args.passes)
       await host.settle()
       const note = host.state().exportNote
       if (!note) fail('The export did not finish.')
       if (note.kind === 'error') fail(`The export failed: ${note.text}`)
-      return { exported: note.text, where: "The person's downloads" }
+      return {
+        exported: note.text,
+        passes: host.state().exportPasses,
+        seed: host.arrangement.snapshot.seed,
+        where: "The person's downloads",
+      }
     },
   },
 ]
