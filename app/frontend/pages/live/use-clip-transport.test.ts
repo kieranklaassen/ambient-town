@@ -3,6 +3,8 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { Transport } from '@kieranklaassen/live-mix'
+
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
 import { useClipTransport } from './use-clip-transport'
@@ -293,6 +295,33 @@ describe('useClipTransport', () => {
       act(() => hook.result.current.changeTransport('playing'))
       act(() => hook.result.current.changeTransport('stopped'))
       expect(hook.result.current.playheadSec).toBe(40)
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
+  it('takes the run of the timeline onto the new beats when the tempo changes', async () => {
+    const { DEFAULT_BPM, setFieldTempo } = await import('@/audio/tempo')
+    const loopBefore = LOOP_LENGTH_SEC
+    const transport = new Transport({ now: () => 0, loop: { enabled: true, lengthSec: loopBefore } })
+    const engine = { engine: { transport }, setSpeed: () => true } as unknown as LiveEngine
+    const engineRef = { current: engine }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: true, loopEnabled: true }))
+    try {
+      act(() => hook.result.current.setPass(2))
+      act(() => hook.result.current.locate(8))
+      expect(hook.result.current.elapsedSec).toBe(2 * loopBefore + 8)
+
+      // 120 to 60 bpm while it does not play: the engine rescales its transport
+      // a render later, so the run is doubled here to stay in the playhead's
+      // seconds, and that rescale says the same when it comes.
+      act(() => {
+        setFieldTempo(60)
+        hook.result.current.retime(2)
+      })
+      expect(hook.result.current.elapsedSec).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
+      act(() => transport.rescale(2, LOOP_LENGTH_SEC))
+      expect(hook.result.current.elapsedSec).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
     } finally {
       setFieldTempo(DEFAULT_BPM)
     }

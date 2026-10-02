@@ -239,7 +239,15 @@ export function useClipTransport({
    */
   const retime = useCallback(
     (ratio: number) => {
-      if (!engineRef.current) (wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
+      if (engineRef.current) {
+        // The engine rescales its transport with the strokes, a render later:
+        // until that loop change says how far the timeline had run when the
+        // pass began, keep the run in the playhead's seconds.
+        setPassStartSec((previous) => Math.round(previous * ratio * 1000) / 1000)
+      } else {
+        // Heard at once, as a loop change: that says the run itself.
+        ;(wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
+      }
       startRef.current *= ratio
       setStartSec(startRef.current)
       drawnRef.current = null
