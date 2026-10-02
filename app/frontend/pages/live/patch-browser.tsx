@@ -542,21 +542,22 @@ export default function PatchBrowser<T extends Patch>({
       : ROWS_AT_A_TIME
   // The groups as they are drawn: each with all it holds, for its count, and the rows of it that are in the page.
   let room = drawn
+  // What the groups above hold back. A folded group draws none of its own rows, so its header shows as soon as nothing before it waits; one still out of reach keeps all it holds waiting.
+  let held = 0
   const sections = flat
     ? []
     : ordered.map((group) => {
         const inside = shown.filter((entry) => entry.group === group)
         const open = !folded.has(groupKey(group))
-        const reached = room > 0
+        const reached = open ? room > 0 : held === 0
         const entries = open ? inside.slice(0, room) : []
         room -= entries.length
+        if (open || !reached) held += inside.length - entries.length
         return { group, inside, open, reached, entries }
       })
   // The rows as they stand on screen, for the arrow keys: a folded group's are passed over, and so is what is not drawn yet.
   const walkable = flat ? shown.slice(0, drawn) : sections.flatMap((section) => section.entries)
-  const waiting =
-    (flat ? shown.length : sections.reduce((sum, section) => sum + (section.open ? section.inside.length : 0), 0)) -
-    walkable.length
+  const waiting = flat ? shown.length - walkable.length : held
   const drawMore = (by: number) => setMore({ rows, filter, scope, kind: narrowed, count: drawn + by })
   const drawMoreRef = useRef(drawMore)
   drawMoreRef.current = drawMore
