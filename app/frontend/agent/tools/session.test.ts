@@ -43,6 +43,7 @@ describe('get_state', () => {
       placedSec: 0,
       tapeSpeed: 1,
       loop: true,
+      bpm: 120,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       seed: 1,
@@ -264,7 +265,7 @@ describe('start_audio', () => {
 describe('set_theme', () => {
   it('switches to each colour scheme', async () => {
     const host = createTestHost()
-    for (const theme of ['paper', 'water', 'graphite']) {
+    for (const theme of ['paper', 'water', 'dusk', 'night', 'sand', 'groovebox', 'chalk', 'mist', 'graphite']) {
       expect(await call(host, 'set_theme', { theme })).toEqual({ theme })
       expect(host.page.scheme).toBe(theme)
     }

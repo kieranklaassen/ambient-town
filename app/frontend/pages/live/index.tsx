@@ -22,7 +22,8 @@ import {
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
-import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
+import { clampBpm } from '@/audio/tempo'
+import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
 import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
@@ -57,7 +58,7 @@ import {
   type LoadedSample,
 } from '@/audio/live-engine'
 import { renderMadeSound } from '@/audio/made-render'
-import { madeSampleIdFromUrl } from '@/audio/made-sounds'
+import { madeSampleIdFromUrl, type MadeSound } from '@/audio/made-sounds'
 import {
   PerformanceMonitor,
   browserHeapBytes,
@@ -121,6 +122,7 @@ import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
 import { keyLine } from './info-keys'
 import InfoPane from './info-pane'
+import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
@@ -168,7 +170,7 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport from './transport'
+import Transport, { type TransportState } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
@@ -177,7 +179,9 @@ import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
+import { useLink } from './use-link'
 import { useFactory } from './use-factory'
+import { useGenerate } from './use-generate'
 import { useLiveInput } from './use-live-input'
 import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
@@ -300,6 +304,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     seed,
     age,
     markers,
+    bpm,
     canUndo,
     canRedo,
     saveState,
@@ -356,6 +361,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [agentServer, signedIn],
   )
   const agent = useAgent({ server: agentAccess, storage: browserStorage() })
+  // New sounds from the browser's Generate row, and the key of the piece as
+  // the key its generated and factory sounds are in.
+  const generate = useGenerate(scale, madeLibrary.sounds, agent.host)
+  const factoryItems = generate.factoryItems
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
@@ -394,7 +403,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [tool, setTool] = useState<PaintTool>('select')
   // What the pointer is over on the field, for the toolbar's hint line.
   const [strokeHover, setStrokeHover] = useState<StrokeHover | null>(null)
-  const [brushSample, setBrushSample] = useState<SampleItem | null>(null)
+  // Every sound there is to paint with, by id, as it is listed now.
+  const library = useMemo(
+    () =>
+      new Map(
+        [...factoryItems, ...madeSamples, ...samples, ...localSamples, ...takes.takes].map((sample) => [
+          sample.id,
+          sample,
+        ]),
+      ),
+    [factoryItems, madeSamples, samples, localSamples, takes.takes],
+  )
+  const [brushPick, setBrushSample] = useState<SampleItem | null>(null)
+  // The brush as its sound is now: one that was made again in another key goes by its new name.
+  const brushSample = useMemo(
+    () => (brushPick ? (library.get(brushPick.id) ?? brushPick) : null),
+    [brushPick, library],
+  )
   const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
   // A sound keeps the colour it was first given: the arrangement remembers
   // the ones it uses, and a brush picked but not yet painted holds its own here.
@@ -583,16 +608,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Where a sound's audio comes from now: the library as it is today, else
   // where it was first fetched from. A local file has no address until its
   // folder is opened again.
-  const library = useMemo(
-    () =>
-      new Map(
-        [...FACTORY_SAMPLE_ITEMS, ...madeSamples, ...samples, ...localSamples, ...takes.takes].map((sample) => [
-          sample.id,
-          sample,
-        ]),
-      ),
-    [madeSamples, samples, localSamples, takes.takes],
-  )
   const sampleUrl = useCallback(
     (sampleId: number): string | null =>
       library.get(sampleId)?.url ||
@@ -609,6 +624,40 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [sounds],
   )
 
+  // Ableton Link, in the desktop app: the plug-in host is the peer, and the
+  // field follows the session it is in. What Link asks of the page it asks
+  // through these two, which are filled in further down.
+  const changeTempoRef = useRef<(bpm: number, from: 'here' | 'session') => number>(() => arrangement.bpm)
+  const changeTransportRef = useRef<(next: TransportState) => void>(() => {})
+  const {
+    link,
+    ref: linkRef,
+    state: linkPresence,
+  } = useLink({
+    host: pluginHost,
+    hostState: pluginState,
+    storage: browserStorage(),
+    field: {
+      engine: () => {
+        const engine = engineRef.current
+        return engine
+          ? {
+              transport: engine.engine.transport,
+              context: engine.context,
+              master: engine.engine.master,
+              masterLatencySec: () => {
+                const report = engine.engine.latencyReport()
+                return report.masterSamples / report.sampleRate
+              },
+            }
+          : null
+      },
+      bpm: () => arrangement.bpm,
+      setTempo: (next) => void changeTempoRef.current(next, 'session'),
+      setPlaying: (playing) => changeTransportRef.current(playing ? 'playing' : 'stopped'),
+    },
+  })
+
   const {
     transport,
     transportRef,
@@ -622,7 +671,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setTapeSpeed,
     resetSchedule,
     adoptEngine,
-  } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+    retime,
+  } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions, linkRef })
+  changeTransportRef.current = changeTransport
   // Play, held, is a hand on the tape: dragged, it pushes and pulls the timeline's speed.
   const { tape, hold: holdTape } = useTape({
     transportRef,
@@ -633,6 +684,58 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
+
+  /**
+   * The field's tempo. Every stroke stays on its beat, and so do the playhead
+   * and what sounds; in a Link session a tempo set here is the session's.
+   * Returns the tempo the field now has.
+   */
+  const changeTempo = useCallback(
+    (next: number, from: 'here' | 'session' = 'here'): number => {
+      const before = arrangement.bpm
+      const wanted = clampBpm(next)
+      if (wanted === before) return before
+      const ratio = before / wanted
+      const engine = engineRef.current
+      if (engine) engine.retime(ratio, () => arrangement.setTempo(wanted))
+      else arrangement.setTempo(wanted)
+      retime(ratio)
+      proposals.tempoChanged(before, wanted)
+      if (from === 'here') linkRef.current?.tempoChanged(wanted)
+      return wanted
+    },
+    [arrangement, linkRef, proposals, retime],
+  )
+  changeTempoRef.current = changeTempo
+
+  // What the header's Link cell, the settings and the agent are shown.
+  const linkState: AgentLinkState = useMemo(() => {
+    if (!linkPresence) {
+      return {
+        // A browser tab has no plug-in host to be the Link peer; the desktop app's can be missing.
+        status: pluginHost ? 'unavailable' : 'absent',
+        peers: 0,
+        waiting: false,
+        unfollowedBpm: null,
+        offsetBeats: 0,
+        sessionBpm: bpm,
+        startStopSync: false,
+        audio: 'off',
+        audioError: null,
+      }
+    }
+    const { bpm: sessionBpm, ...rest } = linkPresence
+    return { ...rest, sessionBpm }
+  }, [linkPresence, pluginHost, bpm])
+  const changeLink = useCallback(
+    async (change: { enabled?: boolean; startStopSync?: boolean; audio?: boolean }) => {
+      if (!link) return
+      if (change.startStopSync !== undefined) await link.setStartStopSync(change.startStopSync)
+      if (change.enabled !== undefined) await link.setEnabled(change.enabled)
+      if (change.audio !== undefined) await link.setAudio(change.audio)
+    },
+    [link],
+  )
 
   // Play picks the view up again: following that was waiting follows from here.
   useEffect(() => {
@@ -875,6 +978,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       setUnplayableNote('The saved arrangement could not be played here. A copy was kept.')
     }
     adoptEngine(engine)
+    // Link Audio that was waiting for an engine has one now.
+    linkRef.current?.engineStarted()
   }
 
   useEffect(
@@ -1164,18 +1269,30 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const takeId = takeSampleIdFromUrl(url)
       let loaded: LoadedSample
       if (recipe) {
-        const audio = await renderMadeSound(recipe, {
-          sampleRate: engine.context.sampleRate,
-          ...(source ? { source: planarFromSample(source.buffer) } : {}),
-        })
+        const render = (from: MadeSound) =>
+          renderMadeSound(from, {
+            sampleRate: engine.context.sampleRate,
+            ...(source ? { source: planarFromSample(source.buffer) } : {}),
+          })
+        // A generated sound follows the key, and only its recipe does while it has no audio:
+        // render the recipe it has by now, and again when the key moved while it rendered.
+        let rendered = (recipe.generated && made.sound(recipe.sampleId)) || recipe
+        let audio = await render(rendered)
+        for (let now = made.sound(recipe.sampleId); now?.generated && now !== rendered; now = made.sound(recipe.sampleId)) {
+          rendered = now
+          audio = await render(rendered)
+        }
         loaded = await engine.adoptSample(sampleId, audio)
       } else if (takeId !== null) {
         const audio = await takes.audio(takeId)
         if (!audio) throw new Error('This take is no longer kept in this browser.')
         loaded = await engine.adoptSample(sampleId, audio)
       } else if (sound) {
-        const audio = await renderSound(sound, { sampleRate: engine.context.sampleRate })
+        // In the key of the piece: the bank's own key moved there.
+        const shift = generate.shift()
+        const audio = await renderSound(sound, { sampleRate: engine.context.sampleRate }, shift)
         loaded = await engine.adoptSample(sampleId, audio)
+        generate.noteFactoryRender(sampleId, shift)
       } else {
         const response = await fetch(url)
         if (!response.ok) {
@@ -1522,7 +1639,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     noteRouter.releaseLatched()
     changeTransport('stopped')
     placePlayhead(0)
+    const tempoBefore = arrangement.bpm
     arrangement.replace(playable)
+    // The field is as long as the new one's tempo makes it.
+    if (arrangement.bpm !== tempoBefore) retime(tempoBefore / arrangement.bpm)
+    // In a Link session with others in it, the session's tempo is the one that stays.
+    linkRef.current?.fieldReplaced()
     resetSchedule()
     // What an agent proposed was for the session that is leaving.
     proposals.answer(
@@ -1924,13 +2046,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   const soundEntries: readonly SoundEntry[] = useMemo(
     () => [
-      ...FACTORY_SAMPLE_ITEMS.map((sample) => ({ ...sample, source: 'factory' as const })),
+      ...factoryItems.map((sample) => ({ ...sample, source: 'factory' as const })),
       ...madeSamples.map((sample) => ({ ...sample, source: 'made' as const })),
       ...samples.map((sample) => ({ ...sample, source: 'library' as const })),
       ...localSamples.map((sample) => ({ ...sample, source: 'local' as const })),
       ...takes.takes.map((sample) => ({ ...sample, source: 'take' as const })),
     ],
-    [madeSamples, samples, localSamples, takes.takes],
+    [factoryItems, madeSamples, samples, localSamples, takes.takes],
   )
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
@@ -1952,6 +2074,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     tapeSpeed: tape.speed,
     zoom,
     follow: followState,
+    link: linkState,
     saveState,
     session: {
       account: saved.account?.email ?? null,
@@ -2061,6 +2184,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
+    setTempo: changeTempo,
+    setLink: changeLink,
     loadSample: ensureSampleLoaded,
     adoptSample: adoptMadeSample,
     removeMadeSound,
@@ -2184,8 +2309,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             'Playing and recording on the left, then undo and redo. On the right: export, upload, the output level, the info view, the agent and the settings. Notes about the audio, exports and uploads show in between.',
           )}
         >
+          {/* Under 1840 px the bar is full: the name gives its place to Link and the tempo, and the light stays. */}
           <div
-            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1"
+            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1 max-[1840px]:w-auto"
             {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
           >
             <span
@@ -2195,7 +2321,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
             <h1
-              className="truncate text-[11px] font-normal text-al-text"
+              className="truncate text-[11px] font-normal text-al-text max-[1840px]:hidden"
               {...infoProps(
                 'Ambient Town',
                 'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
@@ -2229,7 +2355,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onPrevious: () => stepMarker(-1),
               onNext: () => stepMarker(1),
             }}
+            bpm={bpm}
+            onBpmChange={changeTempo}
+            link={linkState}
+            onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
           />
+          <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           <HistoryControls
             canUndo={canUndo}
             canRedo={canRedo}
@@ -2497,6 +2628,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 setSessionError(error instanceof Error ? error.message : String(error))
               })
             }}
+            link={
+              link && linkState.status !== 'unavailable'
+                ? {
+                    on: linkState.status === 'on',
+                    startStopSync: linkState.startStopSync,
+                    onStartStopSyncChange: (on) => void changeLink({ startStopSync: on }),
+                    audio: linkState.audio,
+                    audioError: linkState.audioError,
+                    onAudioChange: (on) => void changeLink({ audio: on }),
+                  }
+                : undefined
+            }
           />
         </header>
 
@@ -2509,8 +2652,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             rows: layout.contentRows,
           })}
           samples={samples}
-          factorySamples={FACTORY_SAMPLE_ITEMS}
+          factorySamples={factoryItems}
           madeSamples={madeSamples}
+          generate={generate.controls}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}

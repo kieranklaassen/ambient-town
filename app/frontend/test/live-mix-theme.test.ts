@@ -1,6 +1,6 @@
 // The live-mix React kit is themed through `--lm-*` custom properties, and its
 // stylesheet sets every one per grid theme on `[data-lm-theme]`. The
-// workstation shell carries that attribute (graphite, paper or water) and
+// workstation shell carries that attribute (one of the nine schemes) and
 // `.workstation-shell` maps the app's own `al-*` palette FROM those tokens, so
 // the shell's chrome follows whichever kit theme is active. The `@theme`
 // defaults are graphite, for the pages outside the shell.
@@ -103,15 +103,27 @@ describe('application.css live-mix theme', () => {
 })
 
 describe('kit themes behind the schemes', () => {
-  it('exports graphite, paper and water, each setting every token', () => {
-    for (const name of ['graphite', 'paper', 'water'] as const) {
+  const GRID_THEMES = [
+    'graphite',
+    'paper',
+    'water',
+    'dusk',
+    'night',
+    'sand',
+    'groovebox',
+    'chalk',
+    'mist',
+  ] as const
+
+  it('exports a theme per scheme, each setting every token', () => {
+    for (const name of GRID_THEMES) {
       expect(themes, name).toHaveProperty(name)
       expect(LM_TOKENS.filter((token) => !themes[name][token])).toEqual([])
     }
   })
 
   it('has a theme for every scheme the switch offers', () => {
-    expect(SCHEMES.map((entry) => entry.scheme)).toEqual(['graphite', 'paper', 'water'])
+    expect(SCHEMES.map((entry) => entry.scheme)).toEqual(GRID_THEMES)
     for (const { scheme } of SCHEMES) {
       expect(Object.keys(themes), scheme).toContain(scheme)
       // The stylesheet is what applies it: `data-lm-theme` on the shell.

@@ -461,4 +461,37 @@ describe('isMadeSound', () => {
       expect(isMadeSound({ ...whole, [field]: Number.POSITIVE_INFINITY }), field).toBe(false)
     }
   })
+
+  it('takes a generated sound with the whole of what it was made from', () => {
+    const generated = {
+      seed: 42,
+      kind: 'pad',
+      degree: 3,
+      key: { root: 4, mode: 'minor' },
+      chord: 'Am9',
+      pitched: true,
+    }
+    const whole = { ...sound(MADE_SAMPLE_ID_BASE), generated }
+    expect(isMadeSound(whole)).toBe(true)
+    expect(isMadeSound({ ...whole, generated: { ...generated, kind: 'oneshot', pitched: false } })).toBe(true)
+
+    expect(isMadeSound({ ...whole, generated: null })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: {} })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: { ...generated, seed: '42' } })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: { ...generated, kind: 'loud' } })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: { ...generated, degree: undefined } })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: { ...generated, chord: 7 } })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: { ...generated, pitched: 'yes' } })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: { ...generated, key: null } })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: { ...generated, key: { root: 4, mode: 'locrian' } } })).toBe(false)
+    expect(isMadeSound({ ...whole, generated: { ...generated, key: { mode: 'minor' } } })).toBe(false)
+  })
+
+  it('keeps what a generated sound was made from over a reload', () => {
+    const { storage } = memoryStorage()
+    const generated = { seed: 7, kind: 'drone', degree: 0, key: { root: 0, mode: 'major' }, chord: 'C', pitched: true } as const
+    const library = new MadeLibrary(storage)
+    library.saveSound({ ...sound(MADE_SAMPLE_ID_BASE), generated })
+    expect(new MadeLibrary(storage).sound(MADE_SAMPLE_ID_BASE)?.generated).toEqual(generated)
+  })
 })

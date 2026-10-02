@@ -13,10 +13,10 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import { CHORD_FEELS } from '@/audio/chords'
-import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { DEFAULT_BPM, loopLengthAt } from '@/audio/tempo'
 import { MADE_SOUND_MAX_SEC } from '@/audio/made-sounds'
 import { SCALES } from '@/audio/play-tools'
-import { MAX_STROKE_ROWS, ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
+import { MAX_STROKE_ROWS, ROOM_ROWS } from '@/pages/live/timeline-model'
 
 import type { AgentHost } from './host'
 import { AGENT_TOOLS, TOOL_AREAS } from './tools'
@@ -26,9 +26,9 @@ import { DEVICES } from './tools/shared'
 const WORDS = `Ambient Town is a workstation for ambient music. The person paints sound onto a timeline, plays an instrument over it, shapes both with effects, and exports the result.
 
 Words the app uses, and you should use with the person:
-- Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours or earlier ones); the library holds uploads; the local folder holds files from the person's disk; takes are what the person recorded from the live input. Every sound has a numeric id (soundId).
+- Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours, or generate_sound's from a seed in the key); the library holds uploads; the local folder holds files from the person's disk; takes are what the person recorded from the live input. Every sound has a numeric id (soundId).
 - Stroke: one painted piece of a sound on the timeline, from a start time for a length, on some rows. Longer than its sound, it repeats it. A stroke has fades, a mute, a reverse switch and a level automation line.
-- Field: the timeline, a ${LOOP_LENGTH_SEC}-second loop. Time runs left to right and snaps to ${SNAP_SEC} s. Rows run top to bottom and are the depth of the field, a room of ${ROOM_ROWS} rows whatever the size of the window: a stroke on the top row is in front, and each row down plays it further away (quieter, duller, off to a side, deeper in a room), fully back at the last row. set_depth scales that, and 0 makes every row sound the same. A piece can age its strokes (set_age): while the loop plays, each time it comes round the strokes nobody painted or changed since sink a step down the field, and at the last row they fade and are gone, so a field left alone thins itself out and what is painted last is in front. A stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
+- Field: the timeline, a ${loopLengthAt(DEFAULT_BPM)} s loop at ${DEFAULT_BPM} bpm (set_tempo). Time runs left to right and snaps to beats. Rows run top to bottom and are the depth of the field, a room of ${ROOM_ROWS} rows whatever the size of the window: a stroke on the top row is in front, and each row down plays it further away (quieter, duller, off to a side, deeper in a room), fully back at the last row. set_depth scales that, and 0 makes every row sound the same. A piece can age its strokes (set_age): while the loop plays, each time it comes round the strokes nobody painted or changed since sink a step down the field, and at the last row they fade and are gone, so a field left alone thins itself out and what is painted last is in front. A stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
 - Proposal: a stroke you suggest instead of painting (propose_strokes). It shows on the field as a ghost stroke with your note on it; it does not sound, is not saved and is no undo step. The person keeps it by painting over it and drops it with the eraser; kept, it is a stroke under the same id.
 - Brush: the sound the person's pointer paints with, and the sound a sample instrument plays.
 - Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument. "master" is everything, and ends in a plate reverb.
@@ -48,7 +48,7 @@ How it behaves:
 - In the desktop app, VST3 and Audio Unit plug-ins the machine has are devices too (get_plugins): they go on channels like the app's own, but a made sound is rendered from the app's own devices.
 - Markers are places on the timeline to send the playhead to (set_marker, go_to_marker). Any button, marker or mappable knob can be given a key of the computer keyboard or a MIDI controller (get_map, map_control): a mapped key is then no longer a shortcut or a note.
 - An agent outside the app (Claude Code, Codex) comes in over a bridge on the person's machine and gets these same tools (set_outside_agent). What it does shows in the header and in the agent pane, like any other call.
-- Things only the person can do: sign in or out, answer the browser's microphone and MIDI permission prompts, pick files or a folder from their disk, and (once, in a fresh browser) click the page so its sound is let through.`
+- Things only the person can do: sign in or out, answer the browser's microphone and MIDI permission prompts, and pick files or a folder from their disk.`
 
 const MAKING = `Making a sound (create_sound) is the creative core. A recipe is a patch plus what drives it:
 - An instrument (or an instrument preset) playing notes through effects. Notes are MIDI numbers (60 = middle C) with a start, a length and a velocity. Ambient material is usually few, long, overlapping notes: a pad is 3 to 5 notes held for most of the length; a drone is 1 or 2 low notes; a bell line is short notes far apart with a long reverb after them.

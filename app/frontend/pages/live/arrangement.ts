@@ -37,6 +37,17 @@
 // makes takes those clips out as part of its own step, and opening a saved
 // arrangement drops them.
 //
+// The tempo is the document's own tempo map, and the loop is sixteen bars of
+// it. A stroke belongs to its beat: when the tempo moves, every stroke's start
+// is rewritten to where that beat now is, and its sound plays at the speed and
+// pitch it always had. The tempo is not an undo step. It can come from an
+// Ableton Link session, and an undo that took the field out of the session's
+// tempo would be put straight back; so undo leaves it alone, and a stroke an
+// undo brings back from another tempo is put on its beat (`settle`). The
+// beats are an entry of the document's `meta` (`beats`, by clip id), written
+// in the same step as the clips: a stroke moved changes its clip's start and
+// its beat there, and nothing else the field knows about the clip.
+//
 // Some clip fields and one lane are derived from the strokes: the fades
 // after crossfades, the gain from the brush size, the stroke's level and the
 // depth, the stroke's place (pan, top end, room) from its row, `loop` and the
@@ -61,6 +72,7 @@ import {
 
 import {
   AGE_META,
+  BEATS_META,
   CHORDS_META,
   DEPTH_META,
   KEY_META,
@@ -72,11 +84,14 @@ import {
   sampleSourceId,
   soundMeta,
   soundOps,
+  tempoOf,
+  tempoOps,
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
+import { DEFAULT_BPM, beatSecAt, clampBpm, roundBeat, setFieldTempo } from '@/audio/tempo'
 import { markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
@@ -111,6 +126,12 @@ interface Paint {
   /** It aged away: not on the field any more. */
   gone: boolean
 }
+
+/**
+ * How far a clip's start may be from its beat and still be that beat: float
+ * dust, far under a sample. Anything more is a clip written at another tempo.
+ */
+const ON_BEAT_SEC = 1e-7
 
 function finite(value: JsonValue | undefined, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
@@ -157,7 +178,37 @@ function isGone(clip: Clip): boolean {
   return paintOf(clip).gone
 }
 
-function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined): SampleRegion {
+const NO_BEATS: JsonObject = {}
+
+/** The beat every stroke starts on, by clip id: empty in a document saved before the field had a tempo. */
+function beatsOf(score: Score): JsonObject {
+  const entry = score.meta?.[BEATS_META]
+  return typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : NO_BEATS
+}
+
+/** The beat a clip starts on, or null when the document does not say. */
+function beatOf(beats: JsonObject, clip: Clip): number | null {
+  const beat = beats[clip.id]
+  return typeof beat === 'number' && Number.isFinite(beat) ? Math.max(0, beat) : null
+}
+
+/**
+ * Where a clip starts at `bpm`: where it says, unless that is not its beat
+ * (an undo brought it back from another tempo), and then where its beat is.
+ */
+function startOf(clip: Clip, beat: number | null, bpm: number): number {
+  if (beat === null) return clip.startSec
+  const onBeat = beat * beatSecAt(bpm)
+  return Math.abs(onBeat - clip.startSec) <= ON_BEAT_SEC ? clip.startSec : onBeat
+}
+
+function strokeOf(
+  clip: Clip,
+  sampleId: number,
+  source: ScoreSource | undefined,
+  bpm: number,
+  beat: number | null,
+): SampleRegion {
   const paint = paintOf(clip)
   const reversed = clip.reversed === true
   return {
@@ -165,7 +216,7 @@ function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined)
     sampleId,
     name: soundMeta(source).name ?? `Sample ${sampleId}`,
     url: source?.url ?? '',
-    startSec: clip.startSec,
+    startSec: startOf(clip, beat, bpm),
     durationSec: clip.durationSec,
     offsetSec: reversed ? (paint.offsetSec ?? 0) : clip.offsetSec,
     sourceDurationSec: paint.pending ? null : (source?.durationSec ?? null),
@@ -185,17 +236,24 @@ function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined)
 
 // A stroke is rebuilt only when its clip or its sound changed, so React keeps
 // every other stroke as it was while one is dragged.
-const strokeCache = new WeakMap<Clip, { source: ScoreSource | undefined; stroke: SampleRegion }>()
+const strokeCache = new WeakMap<
+  Clip,
+  { source: ScoreSource | undefined; bpm: number; beat: number | null; stroke: SampleRegion }
+>()
 
 function cachedStroke(
   clip: Clip,
   sampleId: number,
   source: ScoreSource | undefined,
+  bpm: number,
+  beat: number | null,
 ): SampleRegion {
   const cached = strokeCache.get(clip)
-  if (cached && cached.source === source) return cached.stroke
-  const stroke = strokeOf(clip, sampleId, source)
-  strokeCache.set(clip, { source, stroke })
+  if (cached && cached.source === source && cached.bpm === bpm && cached.beat === beat) {
+    return cached.stroke
+  }
+  const stroke = strokeOf(clip, sampleId, source, bpm, beat)
+  strokeCache.set(clip, { source, bpm, beat, stroke })
   return stroke
 }
 
@@ -210,12 +268,17 @@ function sourceOf(score: Score, sampleId: number): ScoreSource | undefined {
  */
 export function strokesOf(score: Score): SampleRegion[] {
   const stacked: { z: number; stroke: SampleRegion }[] = []
+  const bpm = tempoOf(score)
+  const beats = beatsOf(score)
   for (const { sampleId, track } of brushTracksOf(score)) {
     const source = sourceOf(score, sampleId)
     for (const clip of track.clips) {
       const paint = paintOf(clip)
       if (paint.gone) continue
-      stacked.push({ z: paint.z, stroke: cachedStroke(clip, sampleId, source) })
+      stacked.push({
+        z: paint.z,
+        stroke: cachedStroke(clip, sampleId, source, bpm, beatOf(beats, clip)),
+      })
     }
   }
   return stacked
@@ -368,8 +431,9 @@ function goneOp(track: string, clip: Clip): Operation {
  * removed and changed on their sounds' tracks, with the crossfades and level
  * lanes that follow from them. Empty when the document already does. Every
  * sound in `next` needs its track first (`soundOps`); strokes of a sound
- * without one are left out. `depth` is the depth the clips are written for:
- * the document's own, unless the same edit is changing it.
+ * without one are left out. `depth` is the depth the clips are written for,
+ * and `bpm` the tempo `next` is in seconds of: the document's own, unless the
+ * same edit is changing them.
  *
  * `aged` names the strokes missing from `next` because they aged away with
  * this change: their clips stay, muted and marked `gone`, so an undo step
@@ -381,6 +445,7 @@ export function arrangementOps(
   next: readonly SampleRegion[],
   depth: number = depthAmountOf(score),
   aged?: ReadonlySet<string>,
+  bpm: number = tempoOf(score),
 ): Operation[] {
   const ops: Operation[] = []
   const fades = effectiveFades(next)
@@ -434,7 +499,42 @@ export function arrangementOps(
       ops.push({ type: 'lane.setBreakpoints', id: lane.id, breakpoints })
     }
   }
+
+  const beats = beatsFor(score, next, aged, bpm)
+  if (!sameJson(beatsOf(score), beats)) {
+    ops.push({ type: 'score.setMeta', patch: { [BEATS_META]: beats } })
+  }
   return ops
+}
+
+/**
+ * The beat of every clip the document has once it holds `next`, given in
+ * seconds at `bpm`: the strokes of `next`, and the clips of strokes that
+ * aged away (`aged` with this change, the others earlier), which keep the
+ * beat they had.
+ */
+function beatsFor(
+  score: Score,
+  next: readonly SampleRegion[],
+  aged: ReadonlySet<string> | undefined,
+  bpm: number,
+): JsonObject {
+  const current = beatsOf(score)
+  const beatSec = beatSecAt(bpm)
+  const beats: JsonObject = {}
+  const tracks = brushTracksOf(score)
+  const sounds = new Set(tracks.map(({ sampleId }) => sampleId))
+  for (const stroke of next) {
+    if (sounds.has(stroke.sampleId)) beats[stroke.id] = roundBeat(stroke.startSec / beatSec)
+  }
+  const was = beatSecAt(tempoOf(score))
+  for (const { track } of tracks) {
+    for (const clip of track.clips) {
+      if (clip.id in beats || !(isGone(clip) || aged?.has(clip.id))) continue
+      beats[clip.id] = beatOf(current, clip) ?? roundBeat(clip.startSec / was)
+    }
+  }
+  return beats
 }
 
 /**
@@ -443,12 +543,20 @@ export function arrangementOps(
  * step puts them back for the steps before it; the app's own amendments
  * never remove them.
  */
-export function sweepOps(score: Score): Operation[] {
+export function sweepOps(score: Score, beats: JsonObject = beatsOf(score)): Operation[] {
   const ops: Operation[] = []
+  const left: JsonObject = { ...beats }
   for (const { track } of brushTracksOf(score)) {
     for (const clip of track.clips) {
-      if (isGone(clip)) ops.push({ type: 'clip.remove', track: track.id, id: clip.id })
+      if (!isGone(clip)) continue
+      ops.push({ type: 'clip.remove', track: track.id, id: clip.id })
+      delete left[clip.id]
     }
+  }
+  // Their beats go with them. `beats` is what the document would otherwise
+  // hold: its own, or what the rest of the same step leaves there.
+  if (Object.keys(left).length !== Object.keys(beats).length) {
+    ops.push({ type: 'score.setMeta', patch: { [BEATS_META]: left } })
   }
   return ops
 }
@@ -485,11 +593,34 @@ export interface ArrangementSnapshot {
   age: AgeRows
   /** The places on the timeline the playhead can be sent to, from the left. */
   markers: readonly Marker[]
+  /** The field's tempo, in beats a minute: the loop is sixteen bars of it. */
+  bpm: number
   canUndo: boolean
   canRedo: boolean
 }
 
 /** A value read from a `meta` entry, rebuilt only when the entry's JSON changed. */
+/**
+ * The markers entry with every marker on the beat it stands on, in seconds at
+ * `bpm`; null when its seconds are at that tempo already. The entry says
+ * which tempo its seconds are at (`bpm`; one written before the field had a
+ * tempo is at 120), so markers an undo brings back from another tempo can be
+ * put on their beats, as strokes are.
+ */
+function markersAtTempo(score: Score, bpm: number): JsonObject | null {
+  const entry = score.meta?.[MARKERS_META]
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
+  const from = clampBpm(finite(entry.bpm, DEFAULT_BPM))
+  if (from === bpm || !Array.isArray(entry.list)) return null
+  const list = entry.list.map((marker): JsonValue => {
+    if (typeof marker !== 'object' || marker === null || Array.isArray(marker)) return marker
+    const { sec } = marker
+    if (typeof sec !== 'number' || !Number.isFinite(sec)) return marker
+    return { ...marker, sec: roundBeat(sec / beatSecAt(from)) * beatSecAt(bpm) }
+  })
+  return { ...entry, list, bpm }
+}
+
 class MetaEntry<T> {
   private json: JsonValue | undefined
   private value: T | null = null
@@ -530,6 +661,9 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
     })
   )
 }
+
+/** How many tempo changes fit between two undo steps in `editMark`. */
+const TEMPO_EDITS_PER_SEQ = 2 ** 20
 
 /** The gesture depth changes share when no other one is open. */
 const DEPTH_GESTURE = 'depth'
@@ -586,6 +720,8 @@ export class Arrangement {
    * pass it holds up: what is let go of stays where it was put.
    */
   private readonly held = new Set<string>()
+  // Tempo changes since this arrangement was put here; see `editMark`.
+  private tempoEdits = 0
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
@@ -594,6 +730,10 @@ export class Arrangement {
 
   constructor(score: Score = createArrangementScore()) {
     this.document = new ScoreDocument(score)
+    // The field is read at this document's tempo from here on (`audio/tempo.ts`).
+    const bpm = tempoOf(this.document.score)
+    setFieldTempo(bpm)
+    this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     this.tidy()
     this.settle()
   }
@@ -631,6 +771,7 @@ export class Arrangement {
       seed: seedOf(score),
       age: ageRowsOf(score),
       markers: this.markersEntry.of(score),
+      bpm: tempoOf(score),
       canUndo,
       canRedo,
     }
@@ -646,6 +787,7 @@ export class Arrangement {
       previous.seed === next.seed &&
       previous.age === next.age &&
       previous.markers === next.markers &&
+      previous.bpm === next.bpm &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
     this.snapshotValue = unchanged ? previous : next
@@ -681,10 +823,11 @@ export class Arrangement {
     this.touch(this.strokes, next)
     this.prepare(next)
     // `also` rides in the same step: what an edit changes besides the strokes.
-    const changes = [...arrangementOps(this.document.score, next), ...also]
+    const score = this.document.score
+    const changes = [...arrangementOps(score, next), ...also]
     if (changes.length === 0) return
     // And so does clearing out the strokes that have aged away since the last one.
-    const ops = [...changes, ...sweepOps(this.document.score)]
+    const ops = [...changes, ...sweepOps(score, beatsFor(score, next, undefined, tempoOf(score)))]
     const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
     if (this.gesture) {
       this.document.apply(op, { gesture: this.gesture, label })
@@ -725,6 +868,20 @@ export class Arrangement {
       )
     }
     this.settle()
+  }
+
+  /**
+   * A sound goes by another name now (it was made again, or the key moved
+   * the note in its name): its strokes take the name. Not an undo step, since
+   * the name follows the sound and not what a person did to the timeline.
+   */
+  soundRenamed(sampleId: number, name: string): void {
+    const source = sourceOf(this.document.score, sampleId)
+    if (!source || soundMeta(source).name === name) return
+    this.amend(
+      [{ type: 'source.update', id: source.id, patch: { meta: { ...source.meta, name } } }],
+      'Sound renamed',
+    )
   }
 
   setLoopEnabled(enabled: boolean): void {
@@ -780,6 +937,41 @@ export class Arrangement {
     this.document.apply(op, { gesture: this.gesture ?? DEPTH_GESTURE, label })
   }
 
+  /** The field's tempo, in beats a minute. */
+  get bpm(): number {
+    return tempoOf(this.document.score)
+  }
+
+  /**
+   * The field's tempo. Every stroke stays on its beat: its start is rewritten
+   * to where that beat is at the new tempo, in the same change as the tempo
+   * and the loop's new length. Lengths stay as they are, since the sound
+   * plays at its own speed, so a stroke near the end can ring past it. Not an
+   * undo step (see the top of this file). Returns the tempo the field now has.
+   */
+  setTempo(bpm: number): number {
+    const score = this.document.score
+    const from = tempoOf(score)
+    const next = clampBpm(bpm)
+    if (next === from) return from
+    const beat = beatSecAt(next)
+    const moved = settledStrokes(score).map((stroke) => ({
+      ...stroke,
+      startSec: roundBeat(stroke.startSec / beatSecAt(from)) * beat,
+    }))
+    const ops = [
+      ...tempoOps(score, next),
+      ...arrangementOps(score, moved, depthAmountOf(score), undefined, next),
+    ]
+    const markers = markersAtTempo(score, next)
+    if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
+    this.tempoEdits += 1
+    // Before the document says it changed: whoever hears that reads the field at the new tempo.
+    setFieldTempo(next)
+    this.amend(ops, 'Change tempo')
+    return next
+  }
+
   /**
    * How fast strokes age: the rows one left alone sinks each time the loop
    * comes round, 0 to keep them where they are. An undo step, like the depth.
@@ -795,9 +987,11 @@ export class Arrangement {
    * open, so a marker dragged along the lane is one step however far it went.
    */
   setMarkers(markers: readonly Marker[], label: string): void {
+    const score = this.document.score
     const next = markersToJson(markers)
-    if (sameJson(markersToJson(this.markersEntry.of(this.document.score)), next)) return
-    this.setMeta(MARKERS_META, next, label)
+    if (sameJson(markersToJson(this.markersEntry.of(score)), next)) return
+    // With the tempo their seconds are at: a change of tempo keeps them on their beats.
+    this.setMeta(MARKERS_META, { ...next, bpm: tempoOf(score) }, label)
   }
 
   /**
@@ -863,14 +1057,20 @@ export class Arrangement {
   /**
    * Puts another arrangement in place of this one: a saved session opened,
    * or an empty one for a new session. History starts over, so undo does not
-   * reach back into what was there before.
+   * reach back into what was there before, and the field takes the tempo the
+   * new one was saved at.
    */
   replace(score: Score = createArrangementScore()): void {
     this.gesture = null
     this.touched.clear()
     this.held.clear()
     this.owed = []
+    this.tempoEdits = 0
     this.document.load(score)
+    // The field is read at the new document's tempo from here on.
+    const bpm = tempoOf(this.document.score)
+    setFieldTempo(bpm)
+    this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     this.tidy()
     this.settle()
   }
@@ -880,10 +1080,14 @@ export class Arrangement {
    * changes with every edit a person or an agent makes and comes back to what
    * it was when that edit is undone, so two readings that match mean nothing
    * was changed in between. What the app works out for itself (a decoded
-   * length) leaves it alone, as does the loop switch.
+   * length) leaves it alone, as does the loop switch. A change of tempo moves
+   * it for good: undo does not take the tempo back.
    */
   get editMark(): number {
-    return this.document.history.peekUndo()?.lastSeq ?? 0
+    // A tempo change is no undo step and still an edit: it counts in the fraction.
+    return (
+      (this.document.history.peekUndo()?.lastSeq ?? 0) + this.tempoEdits / TEMPO_EDITS_PER_SEQ
+    )
   }
 
   // Internals -------------------------------------------------------------------
@@ -992,7 +1196,10 @@ export class Arrangement {
    */
   private settle(): void {
     const score = this.document.score
-    this.amend(arrangementOps(score, settledStrokes(score)), 'Settle')
+    const ops = arrangementOps(score, settledStrokes(score))
+    const markers = markersAtTempo(score, tempoOf(score))
+    if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
+    this.amend(ops, 'Settle')
   }
 
   private setMeta(entry: string, value: JsonObject, label: string): void {

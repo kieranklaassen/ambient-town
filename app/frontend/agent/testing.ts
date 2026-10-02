@@ -35,7 +35,7 @@ import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
 import { PushConnection } from '@/push/connection'
 
-import type { AgentHost, AgentPageState, SoundEntry } from './host'
+import { ABSENT_LINK, type AgentHost, type AgentPageState, type SoundEntry } from './host'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const libraryWasm = join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm')
@@ -144,6 +144,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     tapeSpeed: 1,
     zoom: 1,
     follow: 'on',
+    link: { ...ABSENT_LINK },
     saveState: 'saved',
     // Whether it has changed since it was saved follows the arrangement, as on the page.
     get session() {
@@ -412,6 +413,22 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'
+    },
+    setTempo: (bpm) => {
+      const before = arrangement.bpm
+      const next = arrangement.setTempo(bpm)
+      // The playhead and where it was put stay on their beats.
+      page.playheadSec = (page.playheadSec * before) / next
+      page.startSec = (page.startSec * before) / next
+      return next
+    },
+    // A session of one, as the desktop app's host gives it: the switches take, and nobody else is there.
+    setLink: async (change) => {
+      if (page.link.status === 'absent' || page.link.status === 'unavailable') return
+      if (change.enabled !== undefined) page.link.status = change.enabled ? 'on' : 'off'
+      if (change.startStopSync !== undefined) page.link.startStopSync = change.startStopSync
+      if (change.audio !== undefined) page.link.audio = change.audio ? 'waiting' : 'off'
+      page.link.sessionBpm = arrangement.bpm
     },
     loadSample: async (sampleId) => engine?.sample(sampleId) ?? null,
     adoptSample: async (sampleId, audio, replacing) => {
