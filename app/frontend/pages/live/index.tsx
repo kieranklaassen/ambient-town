@@ -884,6 +884,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     changeTransport,
     takeIds: takes.ids,
     takesReady: takes.ready,
+    madeFrom: () => made.snapshot.sounds.flatMap((sound) => (sound.source === null ? [] : [sound.source])),
     colourSample,
     ensureSound,
     onTake: keepTake,

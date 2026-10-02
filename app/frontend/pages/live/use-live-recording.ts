@@ -85,6 +85,8 @@ interface UseLiveRecordingOptions {
   /** Every take id in use, and a promise that the stored ones are among them. */
   takeIds: RefObject<Set<number>>
   takesReady: () => Promise<void>
+  /** The takes the made sounds are made from, read when a take is begun. */
+  madeFrom: () => readonly number[]
   colourSample: (sampleId: number) => number
   ensureSound: (sampleId: number, name: string, url: string) => void
   /** A take has been recorded and decoded: list it, keep it, show its waveform. */
@@ -123,11 +125,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
 
   /** Gives a pass its take: the next number, a colour, and the first free rows for the rest of the loop. */
   const begin = useCallback((pass: number, startSec: number): RecordingStroke => {
-    const { arrangement, takeIds, colourSample } = optionsRef.current
-    // A take the field names is in use even with nothing behind it (a session
-    // opened here without its audio): its strokes stay silent, they do not
-    // start playing what is recorded now.
-    const named = arrangement.strokes.map((stroke) => stroke.sampleId)
+    const { arrangement, takeIds, madeFrom, colourSample } = optionsRef.current
+    // A take the field names, or that a made sound is made from, is in use
+    // even with nothing behind it (a session opened here without its audio):
+    // its strokes stay silent, they do not start playing what is recorded now.
+    const named = [...arrangement.strokes.map((stroke) => stroke.sampleId), ...madeFrom()]
     const sampleId = nextTakeSampleId([...takeIds.current, ...named])
     takeIds.current.add(sampleId)
     // Layers on their way to the field hold their rows too.
