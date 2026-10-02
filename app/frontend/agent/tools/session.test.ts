@@ -70,6 +70,7 @@ describe('get_state', () => {
     expect(state.devices.effects).toBeNull()
     expect(state.devices.instrument).toMatchObject({ deviceId: 'sine', loading: null, error: null })
     expect(state.made).toEqual({ sounds: 0, presets: 0, chains: 0 })
+    expect(state.export).toEqual({ format: 'wav', shape: 'one-shot', passes: 1, maxPasses: 40, rendering: false, last: null })
     expect(state.view).toEqual({
       theme: 'graphite',
       browser: { mode: 'samples', tab: 'factory' },
@@ -112,6 +113,16 @@ describe('get_state', () => {
     host.arrangement.setLoopEnabled(false)
     const { transport } = await call(host, 'get_state')
     expect(transport).toMatchObject({ state: 'playing', positionSec: 7.13, loop: false })
+  })
+
+  it('says after how many passes a loop export comes round, only while lanes have lengths of their own', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).export).not.toHaveProperty('meetsAfterPasses')
+    host.page.exportMeetsAfterPasses = 19
+    expect((await call(host, 'get_state')).export).toMatchObject({ passes: 1, meetsAfterPasses: 19 })
+    // Lanes that do not meet within what an export holds.
+    host.page.exportMeetsAfterPasses = null
+    expect((await call(host, 'get_state')).export).toMatchObject({ meetsAfterPasses: null })
   })
 
   it('says how fast the tape runs while a hand pushes it', async () => {

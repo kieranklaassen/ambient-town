@@ -309,7 +309,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Alt+drag', description: 'Move or trim a stroke off the beat grid' },
       { keys: 'Mod+Z', description: 'Undo the last edit to the arrangement' },
       { keys: 'Mod+Shift+Z', description: 'Redo (Ctrl+Y too)' },
-      { keys: 'Mod+Shift+R', description: 'Export the loop as a WAV file' },
+      { keys: 'Mod+Shift+R', description: 'Open the export panel; with it open, export' },
     ],
   },
   {

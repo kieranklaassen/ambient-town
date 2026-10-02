@@ -690,6 +690,8 @@ describe('set_length', () => {
     }
     expect(host.arrangement.bars).toBe(16)
     await call(host, 'set_length', { bars: 200 })
+    // 200 bars are 400 s a pass: an export of 64 minutes has room for nine.
+    expect((await call(host, 'get_state')).export).toMatchObject({ maxPasses: 9 })
     expect(await refusal(host, 'set_length', { duplicate: true })).toContain('past the 256')
     expect(host.arrangement.bars).toBe(200)
   })

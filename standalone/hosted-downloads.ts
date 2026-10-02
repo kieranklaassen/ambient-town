@@ -1,10 +1,14 @@
 // The app saves a file by clicking an <a download> at a blob: URL. A page
 // hosted as a Claude artifact has that click swallowed by its sandbox and is
 // given a `downloads` capability instead, which asks the viewer before saving
-// and takes only a short list of extensions. So when that capability is
-// there, a download click is handed to it, with the file wrapped in a zip.
-// Anywhere else (a plain static host, the local preview) nothing changes.
-import { zipOne } from './zip'
+// and takes only a short list of extensions: no .wav and no .mp3 among them.
+// So when that capability is there, a download click is handed to it, with
+// the file wrapped in a zip. The host shows one prompt at a time and turns a
+// second away, so files asked for together (the WAV and the MP3 of one
+// export) go into one zip under one prompt, and what is asked for meanwhile
+// waits its turn. Anywhere else (a plain static host, the local preview)
+// nothing changes.
+import { zipFiles } from './zip'
 
 interface HostedDownloads {
   save(request: { filename: string; data: Blob }): Promise<unknown>
@@ -41,31 +45,56 @@ export function installHostedDownloads(): void {
   const asked = host.use('downloads').catch(() => null)
 
   const click = HTMLAnchorElement.prototype.click
+  // The downloads asked for in this turn of the page, and the prompts still to be answered.
+  let together: Download[] = []
+  let waiting: Promise<void> = Promise.resolve()
+
+  const hand = (): void => {
+    const files = together
+    together = []
+    waiting = waiting.then(async () => {
+      const downloads = await asked
+      if (downloads) await offer(downloads, files)
+      else for (const file of files) click.call(file.link)
+    })
+  }
+
   HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
     const blob = this.download ? blobs.get(this.href) : undefined
     if (!blob) {
       click.call(this)
       return
     }
-    const name = this.download
-    void asked.then((downloads) => {
-      if (!downloads) {
-        click.call(this)
-        return
-      }
-      return offer(downloads, name, blob)
-    })
+    if (together.length === 0) setTimeout(hand, 0)
+    together.push({ name: this.download, blob, link: this })
   }
 }
 
-async function offer(downloads: HostedDownloads, name: string, blob: Blob): Promise<void> {
+interface Download {
+  name: string
+  blob: Blob
+  /** The link that was clicked, for a page that turns out to have no capability after all. */
+  link: HTMLAnchorElement
+}
+
+/** The zip's name for files asked for together: the first one's, since one export names its files alike. */
+export function archiveName(names: readonly string[]): string {
+  return `${(names[0] ?? 'download').replace(/\.[^.]+$/, '')}.zip`
+}
+
+async function offer(downloads: HostedDownloads, files: readonly Download[]): Promise<void> {
   try {
-    if (SAVED_AS_IS.test(name)) {
-      await downloads.save({ filename: name, data: blob })
+    if (files.length === 1 && SAVED_AS_IS.test(files[0].name)) {
+      await downloads.save({ filename: files[0].name, data: files[0].blob })
       return
     }
-    const zipped = zipOne(name, new Uint8Array(await blob.arrayBuffer()))
-    await downloads.save({ filename: name.replace(/\.[^.]+$/, '') + '.zip', data: zipped })
+    const entries = await Promise.all(
+      files.map(async ({ name, blob }) => ({ name, bytes: new Uint8Array(await blob.arrayBuffer()) })),
+    )
+    await downloads.save({
+      filename: archiveName(files.map((file) => file.name)),
+      data: zipFiles(entries),
+    })
   } catch (error) {
     // Declining the prompt is a normal outcome; anything else is worth a trace.
     if ((error as { code?: string } | null)?.code !== 'declined') console.warn('Save was not completed', error)

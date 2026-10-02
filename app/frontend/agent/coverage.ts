@@ -218,7 +218,12 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Connect and disconnect an Ableton Push 2 or 3, and its screen', where: 'Chain, Keys, Push', tools: ['set_push', 'get_push'], note: 'The first time, the browser asks the person for MIDI, and for the screen they click Connect screen: a browser shows its USB chooser only on a click.' },
       { action: 'Set what the Push pads and display are: notes or chords, the page, the layout, the octave, accent', where: 'Push block, Pads; the buttons on the Push', tools: ['set_push'] },
       { action: 'See what the Push display shows', where: 'Push block; the Push itself', tools: ['get_push'], note: 'Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person\'s hands.' },
-      { action: 'Export a WAV file of one pass of the loop or many', where: 'Header, Passes and Export; Mod+Shift+R', tools: ['export_wav'], note: 'The file lands in the person\'s downloads. Many passes are rendered from the piece\'s first, with chance and drift as the seed has them.' },
+      { action: 'Export the piece to a file, of one pass of the loop or many', where: 'Header, Export; Mod+Shift+R opens the panel, and again exports', tools: ['export_audio'], note: 'The files land in the person\'s downloads. Many passes are rendered from the piece\'s first, with chance and drift as the seed has them.' },
+      { action: 'Choose what an export writes: a WAV, an MP3 or both', where: 'Export panel, Format', tools: ['export_audio'], note: 'The choice is the export\'s own argument; it stays set in the panel.' },
+      { action: 'Choose an export\'s shape: a one shot with its tail, or a loop that ends on the loop\'s edge', where: 'Export panel, Shape', tools: ['export_audio'] },
+      { action: 'Set how many passes an export holds', where: 'Export panel, Length', tools: ['export_audio'] },
+      { action: 'See how far an export is, and how loud the file came out', where: 'Export cell and panel', tools: ['get_state', 'export_audio'], note: 'get_state says whether one is rendering and what the last one measured; the tool returns when the files are written.' },
+      person('Play an exported file back, or save it again', 'Export panel, a file\'s Play and Save', 'Listening is the person\'s, and a second download is theirs to ask for. An agent exports again.'),
     ],
   },
 ]
