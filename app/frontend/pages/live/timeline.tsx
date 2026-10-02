@@ -106,6 +106,7 @@ import {
 } from './timeline-view'
 import { fingerHand, useClipDrag, type ClipDragTarget, type ClipHand } from './use-clip-drag'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from './use-length-drag'
+import { createValueStore, useValue, type ValueStore } from './value-store'
 import type { KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
 
@@ -546,7 +547,9 @@ export default function Timeline({
   const viewRef = useRef<HTMLDivElement>(null)
   // What the pane scrolls over: as wide as the zoom makes the loop.
   const extentRef = useRef<HTMLDivElement>(null)
-  const [scrollPx, setScrollPx] = useState(0)
+  // How far the pane is scrolled, for the two things that show it. It is kept
+  // out of this component's state: following a playhead scrolls on every frame.
+  const [scroll] = useState(() => createValueStore(0))
   // The scroll this component last set, so a scroll event can tell a hand from its own.
   const ownScrollRef = useRef(0)
   const viewZoomRef = useRef(zoom)
@@ -927,7 +930,7 @@ export default function Timeline({
     onHold: () => onFollowHold('edit'),
     onScroll: (scrollLeft) => {
       ownScrollRef.current = scrollLeft
-      setScrollPx(scrollLeft)
+      scroll.set(scrollLeft)
     },
   })
   const lengthView = lengthDrag.view
@@ -971,7 +974,7 @@ export default function Timeline({
     if (!view) return
     view.scrollLeft = px
     ownScrollRef.current = view.scrollLeft
-    setScrollPx(view.scrollLeft)
+    scroll.set(view.scrollLeft)
   }
 
   useLayoutEffect(() => {
@@ -987,7 +990,7 @@ export default function Timeline({
       const view = viewRef.current
       if (view) {
         ownScrollRef.current = view.scrollLeft
-        setScrollPx(view.scrollLeft)
+        scroll.set(view.scrollLeft)
       }
     }
     measure()
@@ -1114,7 +1117,7 @@ export default function Timeline({
       view.scrollLeft = Math.max(0, room.clientWidth - held)
     }
     ownScrollRef.current = view.scrollLeft
-    setScrollPx(view.scrollLeft)
+    scroll.set(view.scrollLeft)
   }, [lengthDragging])
 
   // Following. Stopped, the view goes to a playhead that is out of sight.
@@ -1152,7 +1155,7 @@ export default function Timeline({
   function handleViewScroll() {
     const view = viewRef.current
     if (!view) return
-    setScrollPx(view.scrollLeft)
+    scroll.set(view.scrollLeft)
     if (Math.abs(view.scrollLeft - ownScrollRef.current) < 1) return
     ownScrollRef.current = view.scrollLeft
     onFollowHold('scroll')
@@ -1884,18 +1887,13 @@ export default function Timeline({
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
                   {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && !carried.place && (
-                    <p
-                      // Over the part of the loop that is in the pane, however far in it is zoomed.
-                      className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
-                      style={{ left: scrollPx, width: Math.min(loopPx, size.width / zoom) }}
-                      data-testid="timeline-empty"
-                    >
+                    <EmptyFieldHint scroll={scroll} widthPx={Math.min(loopPx, size.width / zoom)}>
                       <span className="bg-al-sunken px-2">
                         {brush
                           ? 'Drag across the field to paint the brush onto the loop'
                           : 'Pick a sample as your brush, or drag one here'}
                       </span>
-                    </p>
+                    </EmptyFieldHint>
                   )}
                   {pxPerSec > 0 &&
                     regions.map((region) => (
@@ -2078,10 +2076,7 @@ export default function Timeline({
                 'The part of the loop that is in view while zoomed in: the whole width stands for the whole loop.',
               )}
             >
-              <div
-                className="absolute inset-y-0 bg-al-muted"
-                style={{ left: `${(scrollPx / size.width) * 100}%`, width: `${100 / zoom}%` }}
-              />
+              <ViewWindow scroll={scroll} contentPx={size.width} zoom={zoom} />
             </div>
           )}
         </div>
@@ -2111,6 +2106,43 @@ export default function Timeline({
         lengthDragging={lengthDragging}
       />
     </section>
+  )
+}
+
+/**
+ * The line that says how to begin, on an empty field. It listens for the
+ * pane's scroll itself, so that a scroll does not render the timeline again.
+ */
+function EmptyFieldHint({
+  scroll,
+  widthPx,
+  children,
+}: {
+  scroll: ValueStore<number>
+  widthPx: number
+  children: ReactNode
+}) {
+  const scrollPx = useValue(scroll)
+  return (
+    <p
+      // Over the part of the loop that is in the pane, however far in it is zoomed.
+      className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
+      style={{ left: scrollPx, width: widthPx }}
+      data-testid="timeline-empty"
+    >
+      {children}
+    </p>
+  )
+}
+
+/** The part of the loop that is in the pane, on the line that stands for the whole loop. It listens for the scroll as the hint does. */
+function ViewWindow({ scroll, contentPx, zoom }: { scroll: ValueStore<number>; contentPx: number; zoom: number }) {
+  const scrollPx = useValue(scroll)
+  return (
+    <div
+      className="absolute inset-y-0 bg-al-muted"
+      style={{ left: `${(scrollPx / contentPx) * 100}%`, width: `${100 / zoom}%` }}
+    />
   )
 }
 

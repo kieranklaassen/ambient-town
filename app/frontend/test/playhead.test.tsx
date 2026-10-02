@@ -9,7 +9,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
 
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -194,6 +194,47 @@ describe('Following the playhead', () => {
       again({ playing: false })
     })
     expect(view().scrollLeft).toBe(2320)
+  })
+
+  it('scrolls a pane zoomed far in on every frame without rendering the timeline again: only the line that says what is in view moves', () => {
+    // At a zoom of 8 the loop is 6400 px, 200 px a second.
+    const { playhead } = timeline({ zoom: 8, follow: true, playing: true })
+    const inView = () => screen.getByTestId('timeline-window').firstElementChild as HTMLElement
+    expect(inView().className).toBe('absolute inset-y-0 bg-al-muted')
+    expect(inView().style.left).toBe('0%')
+    expect(inView().style.width).toBe('12.5%')
+
+    // 20 s is 4000 px in: the view goes there, playhead in the middle, and the line with it.
+    act(() => playhead.set(20))
+    expect(view().scrollLeft).toBe(3600)
+    expect(inView().style.left).toBe('56.25%')
+
+    const before = strokes.renders
+    // Near the end of the loop the view stops at its last pane.
+    act(() => playhead.set(31))
+    expect(view().scrollLeft).toBe(5600)
+    expect(inView().style.left).toBe('87.5%')
+    expect(inView().style.width).toBe('12.5%')
+    expect(strokes.renders).toBe(before)
+  })
+
+  it('moves that line and the hint on an empty field with a scroll by hand, which following still waits for', () => {
+    const { onFollowHold } = timeline({ zoom: 4, follow: true, regions: [] })
+    const hint = screen.getByTestId('timeline-empty')
+    expect(hint.parentElement).toBe(screen.getByTestId('timeline-surface'))
+    expect(hint.className).toBe('pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim')
+    expect(hint.textContent).toBe('Pick a sample as your brush, or drag one here')
+    // Over the part of the loop that is in the pane: a pane's width of a loop of four.
+    expect(hint.style.left).toBe('0px')
+    expect(hint.style.width).toBe('800px')
+
+    view().scrollLeft = 1200
+    fireEvent.scroll(view())
+    expect(screen.getByTestId('timeline-empty')).toBe(hint)
+    expect(hint.style.left).toBe('1200px')
+    expect(hint.style.width).toBe('800px')
+    expect((screen.getByTestId('timeline-window').firstElementChild as HTMLElement).style.left).toBe('37.5%')
+    expect(onFollowHold).toHaveBeenCalledExactlyOnceWith('scroll')
   })
 
   it('leaves the pane alone when following is off, and measures nothing while the whole loop is in it', () => {
