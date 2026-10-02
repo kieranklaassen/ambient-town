@@ -2,7 +2,7 @@ import type { Device } from '@kieranklaassen/live-mix'
 import { DEVICE_SKINS } from '@kieranklaassen/live-mix/react'
 import { describe, expect, it } from 'vitest'
 
-import { platesOf } from './mixer'
+import { platesOf, READING_FLOOR_DB, readingText } from './mixer'
 
 const device = (id: string, extra: Partial<Device> = {}) => ({ id, ...extra }) as Device
 
@@ -17,5 +17,20 @@ describe('the plate colours a strip shows on its Chain row', () => {
       null,
       DEVICE_SKINS['tape-echo'].plate,
     ])
+  })
+})
+
+describe('a meter reading as a number', () => {
+  it('is the dB to one decimal', () => {
+    expect(readingText(-11.56)).toBe('−11.6')
+    expect(readingText(0)).toBe('0.0')
+  })
+
+  it('is −∞ for silence and for a tail too quiet to hear', () => {
+    expect(readingText(-Infinity)).toBe('−∞')
+    expect(readingText(NaN)).toBe('−∞')
+    expect(readingText(-226.7)).toBe('−∞')
+    expect(readingText(READING_FLOOR_DB)).toBe('−∞')
+    expect(readingText(READING_FLOOR_DB + 0.5)).toBe('−89.5')
   })
 })
