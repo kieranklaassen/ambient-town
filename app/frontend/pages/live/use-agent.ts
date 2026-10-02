@@ -77,6 +77,8 @@ export interface Agent {
    * its controls call, as they are now.
    */
   pageRef: RefObject<AgentHost | null>
+  /** What a tool runs against, from wherever it is called; null until the page has rendered once. */
+  host: () => AgentHost | null
   /** Resolves once the page shows what was just changed. */
   settle: () => Promise<void>
   window: AgentWindowModel
@@ -130,9 +132,10 @@ function hostThrough(page: RefObject<AgentHost | null>): AgentHost {
 }
 
 /**
- * The agent's side of the page: the host its tools act on, the two doors for
- * outside agents (WebMCP and `window.ambientLive`), and the agent window's
- * conversation. Every tool call from any of the three shows in the window.
+ * The agent's side of the page: the host its tools act on, the two doors in
+ * the page for outside agents (WebMCP and `window.ambientLive`), and the agent
+ * window's conversation. Every tool call shows in the window, whichever way
+ * it came, the local bridge (`use-outside-agent.ts`) included.
  */
 export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
   const pageRef = useRef<AgentHost | null>(null)
@@ -297,6 +300,7 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
 
   return {
     pageRef,
+    host: currentHost,
     settle,
     window: {
       open,

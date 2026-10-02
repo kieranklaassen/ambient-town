@@ -35,6 +35,10 @@
 /app/assets/builds/*
 !/app/assets/builds/.keep
 /public/assets
+/public/vite*
+/standalone/dist
+/desktop/node_modules/
+/desktop/build/
 
 # Ignore CI service files.
 /.github

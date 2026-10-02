@@ -65,6 +65,7 @@ import { MadeLibrary, madeSampleItem } from './made-library'
 import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import PaintToolbar from './paint-toolbar'
+import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import PaneSplitter from './pane-splitter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
@@ -123,9 +124,9 @@ import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useLiveShortcuts } from './use-live-shortcuts'
+import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
 import { useTakes } from './use-takes'
-import { DEFAULT_FIELD_ROWS } from './take-rows'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
 
@@ -216,8 +217,18 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const [browserView, setBrowserView] = useState<BrowserView>(() =>
     initialBrowserView(samples, FACTORY_SAMPLE_ITEMS),
   )
-  const [fieldRows, setFieldRows] = useState<number | null>(null)
+  // What an agent has proposed and the person has not answered: ghosts on the
+  // field, beside the arrangement and not in it, so they neither sound nor save.
+  const [proposals] = useState(() => new Proposals())
+  const proposed = useSyncExternalStore(
+    useCallback((listener: () => void) => proposals.onChange(listener), [proposals]),
+    () => proposals.snapshot,
+  ).waiting
+  // The ghost under the pointer: the toolbar's hint line is about it.
+  const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
   const agent = useAgent({ server: agentServer ?? null, storage: browserStorage() })
+  // An agent that is not in the app at all comes in over the local bridge.
+  const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
   const {
     started,
@@ -648,7 +659,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     for (const sound of sounds) {
       if (sound.strokes > 0) void loadSound(sound.sampleId)
     }
-  }, [started, sounds, library])
+    // A ghost shows its sound's wave too, and is listened to with a click.
+    for (const sampleId of new Set(proposed.map((proposal) => proposal.stroke.sampleId))) {
+      void loadSound(sampleId)
+    }
+  }, [started, sounds, library, proposed])
 
   const noteOn = useCallback((noteId: number) => noteRouter.press('keys', noteId, null), [noteRouter])
   const noteOff = useCallback((noteId: number) => noteRouter.release('keys', noteId), [noteRouter])
@@ -715,10 +730,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
 
   // Recording the live input ---------------------------------------------------
 
-  // How many rows the field shows; a take is laid on the first free ones.
-  const fieldRowsRef = useRef(DEFAULT_FIELD_ROWS)
-  fieldRowsRef.current = fieldRows ?? DEFAULT_FIELD_ROWS
-
   const recording = useLiveRecording({
     engineRef,
     arrangement,
@@ -732,7 +743,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     layerFadeDb: input.layerFadeNow,
     transportRef,
     changeTransport,
-    fieldRows: () => fieldRowsRef.current,
     takeIds: takes.ids,
     takesReady: takes.ready,
     colourSample,
@@ -748,7 +758,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     arrangement,
     storage: browserStorage(),
     inputLatencySec: () => input.compensationRef.current.sec,
-    fieldRows: () => fieldRowsRef.current,
     takeIds: takes.ids,
     takesReady: takes.ready,
     nextColour: (brushColours.size % BRUSH_COLOURS) + 1,
@@ -793,6 +802,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       return next
     })
     if (brushSample?.id === take.id) setBrushSample(null)
+    proposals.dropSound(take.id)
     void takes.remove(take.id)
   }
 
@@ -985,6 +995,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     resetSchedule()
     forgetSampleInfo(sampleId)
     if (brushSample?.id === sampleId) setBrushSample(null)
+    proposals.dropSound(sampleId)
   }
 
   /** The local folder's files changed: opened, opened again, or cleared. */
@@ -1059,7 +1070,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     if (failedLoadsRef.current.has(attempt)) return
     try {
       const loaded = await ensureSampleLoaded(sampleId, url)
-      if (loaded) arrangement.sourceLoaded(sampleId, loaded.durationSec)
+      if (loaded) {
+        arrangement.sourceLoaded(sampleId, loaded.durationSec)
+        proposals.sourceLoaded(sampleId, loaded.durationSec)
+      }
     } catch {
       // Unreachable sample: its strokes stay on the field, silent, at the length they have.
       failedLoadsRef.current.add(attempt)
@@ -1114,6 +1128,37 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     },
     [arrangement],
   )
+
+  /**
+   * Proposed strokes become strokes: what painting over the ghosts does, and
+   * Keep all. However many are kept at once, they are one undo step.
+   */
+  const keepProposals = useCallback(
+    (ids: readonly string[], by: ProposalAnswerer = 'person') => {
+      const kept = proposals.answer(ids, 'kept', by)
+      if (kept.length === 0) return
+      for (const { stroke } of kept) ensureSound(stroke.sampleId, stroke.name, stroke.url)
+      arrangement.commit(
+        [...arrangement.strokes, ...kept.map((proposal) => proposal.stroke)],
+        kept.length === 1 ? 'Keep proposed stroke' : 'Keep proposed strokes',
+      )
+    },
+    [arrangement, ensureSound, proposals],
+  )
+
+  const dropProposals = useCallback(
+    (ids: readonly string[], by: ProposalAnswerer = 'person') => {
+      proposals.answer(ids, 'dropped', by)
+    },
+    [proposals],
+  )
+
+  /** A click on a ghost with the select tool: its sound is heard, as from the browser. */
+  function hearProposal(proposal: Proposal) {
+    const { sampleId, name, url } = proposal.stroke
+    if (playingSampleId === sampleId) stopSample()
+    else void playSample(library.get(sampleId) ?? { id: sampleId, name, url })
+  }
 
   function duplicateSelected() {
     if (!selected) return
@@ -1397,7 +1442,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     startSec,
     zoom,
     follow: followState,
-    fieldRows,
     saveState,
     unplayable: unplayableNote,
     tool,
@@ -1449,11 +1493,19 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     sampleInfo,
     brushColours,
     patchError: factory.error ?? factory.preview.error,
+    outsideAgent: {
+      on: outsideAgent.on,
+      status: outsideAgent.status,
+      agents: outsideAgent.agents,
+      commands: outsideAgent.commands,
+      desktop: outsideAgent.desktop,
+    },
   }
   const page: AgentHost = {
     server: agentServer !== undefined,
     arrangement,
     made,
+    proposals,
     surface,
     noteRouter,
     plugins: pluginHost,
@@ -1470,6 +1522,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setStripView,
     setAgentPane,
     setShortcutsOpen,
+    setOutsideAgent: outsideAgent.setOn,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
     setTransport: changeTransport,
@@ -1490,6 +1543,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setTool,
     select: setSelectedId,
     ensureSound,
+    keepProposals,
+    dropProposals,
     // A channel is shown as a chain: the mix gives way to it.
     showChannel: (channel) => {
       setDeviceChannel(channel)
@@ -1650,6 +1705,17 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
                 {unplayableNote}
               </p>
             )}
+            {outsideAgent.note && (
+              // An agent from outside has no window to speak in: what it does is said here.
+              <p
+                className="truncate px-1.5 text-[10px] text-al-muted"
+                title={outsideAgent.note}
+                role="status"
+                data-testid="outside-agent-note"
+              >
+                {outsideAgent.note}
+              </p>
+            )}
             {exportNote && (
               <p
                 className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}
@@ -1696,6 +1762,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             scheme={scheme}
             onSchemeChange={changeScheme}
             onShortcuts={() => setShortcutsOpen(true)}
+            outsideAgent={outsideAgent}
             canClear={regions.length > 0}
             onClear={clearField}
             onSignOut={() => router.delete('/session')}
@@ -1816,16 +1883,24 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
-          onFieldRows={setFieldRows}
           recording={recording.strokes}
-          ghosts={keep.ghosts}
-          onKeepGhost={keepGhost}
+          played={keep.ghosts}
+          onKeepPlayed={keepGhost}
+          proposals={proposed}
+          onProposalKeep={(id) => keepProposals([id])}
+          onProposalDrop={(id) => dropProposals([id])}
+          onProposalPress={hearProposal}
+          onProposalHover={setProposalHover}
           toolbar={
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}
-              hint={toolHint(tool, strokeHover, { hasBrush: brushSample !== null })}
-              hintIsHover={strokeHover !== null}
+              hint={
+                proposalHover
+                  ? proposalHint(proposalHover, tool)
+                  : toolHint(tool, strokeHover, { hasBrush: brushSample !== null })
+              }
+              hintIsHover={strokeHover !== null || proposalHover !== null}
               brushName={brushSample?.name ?? null}
               brushColour={brushSample ? (brushColours.get(brushSample.id) ?? null) : null}
               brushKind={
@@ -1852,6 +1927,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               mixShown={stripView === 'mix'}
               onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
+              proposed={proposed.length}
+              onKeepProposed={() => keepProposals(proposed.map((proposal) => proposal.id))}
+              onDropProposed={() => dropProposals(proposed.map((proposal) => proposal.id))}
             />
           }
         />

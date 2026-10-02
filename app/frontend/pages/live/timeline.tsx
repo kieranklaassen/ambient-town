@@ -26,6 +26,9 @@ import {
   type PaintTool,
   type StrokeHover,
 } from './paint-tools'
+import { KeepGhost } from './keep-ghost'
+import ProposedStroke from './proposed-stroke'
+import { proposalAt, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type SampleDragPayload } from './sample-drag'
 import StrokeHandles, { AutomationGuide } from './stroke-handles'
 import TimelineClip from './timeline-clip'
@@ -41,14 +44,14 @@ import {
 } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
-  ROW_PX,
+  ROOM_ROWS,
   dragSnapSec,
   createSampleRegion,
+  rowPxFor,
   snapSec,
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
-import { KeepGhost } from './keep-ghost'
 import {
   followPlaying,
   followScroll,
@@ -91,7 +94,18 @@ export interface Brush {
 
 type Gesture =
   | { kind: 'paint'; pointerId: number; id: string; anchorSec: number; originX: number; moved: boolean }
-  | { kind: 'erase'; pointerId: number; fromSec: number; row: number; pressedId: string | null; originX: number }
+  /** The brush over a proposed stroke: every ghost the pointer passes is kept. */
+  | { kind: 'keep'; pointerId: number }
+  | {
+      kind: 'erase'
+      pointerId: number
+      fromSec: number
+      row: number
+      pressedId: string | null
+      /** The ghost the press landed on, which lies over any stroke there. */
+      proposalId: string | null
+      originX: number
+    }
   | {
       kind: 'automate'
       pointerId: number
@@ -177,19 +191,28 @@ interface TimelineProps {
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
   /** What was just played and is still only in the keep buffer: drawn where it would land. */
-  ghosts?: readonly KeepGhostStroke[]
-  /** A ghost was pressed: keep its section. */
-  onKeepGhost?: (section: number) => void
+  played?: readonly KeepGhostStroke[]
+  /** A section of what was played was pressed: keep it. */
+  onKeepPlayed?: (section: number) => void
+  /** Strokes an agent has proposed: drawn as ghosts, silent until one is kept. */
+  proposals?: readonly Proposal[]
+  /** The brush went over a ghost: it becomes a stroke. Called inside a gesture, so one drag is one edit. */
+  onProposalKeep?: (proposalId: string) => void
+  /** The eraser went over a ghost: it goes. */
+  onProposalDrop?: (proposalId: string) => void
+  /** A ghost was clicked with the select tool: its sound is heard. */
+  onProposalPress?: (proposal: Proposal) => void
+  /** The ghost under the pointer changed; null when it is over none. */
+  onProposalHover?: (proposal: Proposal | null) => void
   /** The tool row above the ruler. */
   toolbar?: ReactNode
-  /** Told how many rows the field shows once it is laid out, and when that changes. */
-  onFieldRows?: (rows: number) => void
   className?: string
   style?: CSSProperties
 }
 
 const NO_RECORDING: readonly RecordingStroke[] = []
-const NO_GHOSTS: readonly KeepGhostStroke[] = []
+const NO_PROPOSALS: readonly Proposal[] = []
+const NO_PLAYED: readonly KeepGhostStroke[] = []
 const NO_KEEP = () => {}
 
 export default function Timeline({
@@ -221,14 +244,21 @@ export default function Timeline({
   onPaintStart,
   onPaintEnd,
   recording = NO_RECORDING,
-  ghosts = NO_GHOSTS,
-  onKeepGhost = NO_KEEP,
+  played = NO_PLAYED,
+  onKeepPlayed = NO_KEEP,
+  proposals = NO_PROPOSALS,
+  onProposalKeep,
+  onProposalDrop,
+  onProposalPress,
+  onProposalHover,
   toolbar,
-  onFieldRows,
   className = '',
   style,
 }: TimelineProps) {
   const laneRef = useRef<HTMLDivElement>(null)
+  // The room the pane has for the field: as wide as the loop is drawn, and as
+  // tall as there is. The field is fitted into it, every row of the room.
+  const roomRef = useRef<HTMLDivElement>(null)
   // The pane the loop is seen through; zoomed in, the loop scrolls inside it.
   const viewRef = useRef<HTMLDivElement>(null)
   const [scrollPx, setScrollPx] = useState(0)
@@ -253,6 +283,29 @@ export default function Timeline({
   const gestureRef = useRef<Gesture | null>(null)
   const regionsRef = useRef(regions)
   regionsRef.current = regions
+  const proposalsRef = useRef(proposals)
+  proposalsRef.current = proposals
+  // The ghost under the pointer, by id: the toolbar's hint line is about it.
+  const [hotProposal, setHotProposal] = useState<string | null>(null)
+  const hotProposalRef = useRef<string | null>(null)
+
+  function showProposal(next: Proposal | null) {
+    const id = next?.id ?? null
+    if (hotProposalRef.current === id) return
+    hotProposalRef.current = id
+    setHotProposal(id)
+    onProposalHover?.(next)
+  }
+
+  // A ghost answered under a still pointer takes its hint with it.
+  useEffect(() => {
+    const hot = hotProposalRef.current
+    if (hot === null || proposals.some((proposal) => proposal.id === hot)) return
+    hotProposalRef.current = null
+    setHotProposal(null)
+    onProposalHover?.(null)
+    // Only the proposals changing can orphan it.
+  }, [proposals])
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [eraseSpan, setEraseSpan] = useState<{ fromSec: number; toSec: number; row: number } | null>(
     null,
@@ -297,13 +350,13 @@ export default function Timeline({
   }
 
   useLayoutEffect(() => {
-    const lane = laneRef.current
-    if (!lane) return
+    const room = roomRef.current
+    if (!room) return
     const measure = () => {
       setSize((previous) =>
-        previous.width === lane.clientWidth && previous.height === lane.clientHeight
+        previous.width === room.clientWidth && previous.height === room.clientHeight
           ? previous
-          : { width: lane.clientWidth, height: lane.clientHeight },
+          : { width: room.clientWidth, height: room.clientHeight },
       )
       // A pane made narrower can push the scroll back by itself; that is no hand on it.
       const view = viewRef.current
@@ -315,7 +368,7 @@ export default function Timeline({
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
-    observer.observe(lane)
+    observer.observe(room)
     return () => observer.disconnect()
   }, [])
 
@@ -324,7 +377,7 @@ export default function Timeline({
   // what was looked at where it was.
   useLayoutEffect(() => {
     const view = viewRef.current
-    const lane = laneRef.current
+    const lane = roomRef.current
     const previousZoom = viewZoomRef.current
     viewZoomRef.current = zoom
     if (!view || !lane || previousZoom === zoom) return
@@ -362,7 +415,7 @@ export default function Timeline({
         const next = wheelZoom(zoomRef.current, event.deltaY * lines)
         if (next === zoomRef.current) return
         const bounds = view.getBoundingClientRect()
-        const lane = laneRef.current
+        const lane = roomRef.current
         const viewPx = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left))
         const pxPerSec = (lane?.clientWidth ?? 0) / LOOP_LENGTH_SEC
         // While the view scrolls along with the playhead there is no place to
@@ -391,7 +444,7 @@ export default function Timeline({
     if (!follow || !playing || !view || pxPerSec <= 0) followingRef.current = null
     if (!follow || !view || pxPerSec <= 0) return
     // Just laid out at another zoom: this runs again once the new width is known.
-    if (laneRef.current?.clientWidth !== size.width) return
+    if (roomRef.current?.clientWidth !== size.width) return
     const extent = {
       playheadPx: Math.round(playheadSec * pxPerSec),
       scrollLeft: view.scrollLeft,
@@ -424,11 +477,9 @@ export default function Timeline({
     const step = pxPerSec > 0 ? rulerStepSec(pxPerSec) : MAJOR_SEC
     return Array.from({ length: LOOP_LENGTH_SEC / step }, (_, i) => i * step)
   }, [pxPerSec])
-  const fieldRows = Math.max(1, Math.floor(size.height / ROW_PX))
-  const laidOut = size.height > 0
-  useEffect(() => {
-    if (laidOut) onFieldRows?.(fieldRows)
-  }, [laidOut, fieldRows, onFieldRows])
+  // The whole room in the pane, however tall the pane is: nothing painted is ever under its edge.
+  const rowPx = rowPxFor(size.height)
+  const fieldPx = ROOM_ROWS * rowPx
   // On a whole pixel, as the scroll is: followed, the playhead stands still to the pixel.
   const playheadPx = Math.round(playheadSec * pxPerSec)
   // The place the playhead was put shows once it has run on from there.
@@ -446,7 +497,7 @@ export default function Timeline({
     return {
       sec: (x / bounds.width) * LOOP_LENGTH_SEC,
       y,
-      row: Math.min(fieldRows - 1, Math.floor(y / ROW_PX)),
+      row: Math.min(ROOM_ROWS - 1, Math.floor(y / rowPx)),
     }
   }
 
@@ -469,7 +520,7 @@ export default function Timeline({
     const payload = readSampleDragData(event.dataTransfer)
     const at = locate(event)
     if (!payload || !at) return
-    onDropSample(payload, snapSec(at.sec), paintRow(at.y, brush?.rows ?? 2, fieldRows))
+    onDropSample(payload, snapSec(at.sec), paintRow(at.y, brush?.rows ?? 2, rowPx))
   }
 
   function handleFieldPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -477,6 +528,8 @@ export default function Timeline({
     const at = locate(event)
     if (!at) return
     const pressed = strokeUnder(event.target)
+    // A ghost takes no pointer of its own: what a press on one means is the tool's.
+    const proposed = proposalAt(proposalsRef.current, at.sec, at.row)
 
     if (tool === 'erase') {
       onFollowHold('edit')
@@ -488,9 +541,22 @@ export default function Timeline({
         fromSec: at.sec,
         row: at.row,
         pressedId: pressed?.id ?? null,
+        proposalId: proposed?.id ?? null,
         originX: event.clientX,
       }
       setEraseSpan({ fromSec: at.sec, toSec: at.sec, row: at.row })
+      return
+    }
+
+    // The brush on a ghost keeps it, and every other ghost the drag passes
+    // over; it lays down no paint of its own, and needs no sound picked.
+    if (tool === 'paint' && proposed) {
+      onFollowHold('edit')
+      capture(event)
+      event.preventDefault()
+      gestureRef.current = { kind: 'keep', pointerId: event.pointerId }
+      onGestureStart()
+      onProposalKeep?.(proposed.id)
       return
     }
 
@@ -555,7 +621,7 @@ export default function Timeline({
         startSec: span.startSec,
         durationSec: span.durationSec,
         sourceDurationSec: info?.durationSec,
-        row: paintRow(at.y, brush.rows, fieldRows),
+        row: paintRow(at.y, brush.rows, rowPx),
         rows: brush.rows,
         fixedLength: true,
       })
@@ -574,6 +640,12 @@ export default function Timeline({
       return
     }
 
+    // A ghost under the select tool is listened to, not edited: there is nothing of it to move yet.
+    if (tool === 'select' && proposed) {
+      onProposalPress?.(proposed)
+      return
+    }
+
     // Open field with the select tool: let go of the selection and move the playhead.
     onSelect(null)
     onSeek(at.sec)
@@ -583,9 +655,19 @@ export default function Timeline({
     const gesture = gestureRef.current
     // Off every stroke with nothing held: there is no part of one to point at.
     if (!gesture && !clipDrag.isDragging() && !strokeUnder(event.target)) showHover(null)
+    if (!gesture && !clipDrag.isDragging() && proposalsRef.current.length > 0) {
+      const over = locate(event)
+      showProposal(over ? proposalAt(proposalsRef.current, over.sec, over.row) : null)
+    }
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const at = locate(event)
     if (!at) return
+
+    if (gesture.kind === 'keep') {
+      const proposed = proposalAt(proposalsRef.current, at.sec, at.row)
+      if (proposed) onProposalKeep?.(proposed.id)
+      return
+    }
 
     if (gesture.kind === 'paint') {
       if (Math.abs(event.clientX - gesture.originX) > CLICK_SLOP_PX) gesture.moved = true
@@ -647,7 +729,7 @@ export default function Timeline({
       return
     }
 
-    if (gesture.kind === 'automate') {
+    if (gesture.kind === 'automate' || gesture.kind === 'keep') {
       onGestureEnd()
       return
     }
@@ -657,13 +739,18 @@ export default function Timeline({
       const at = locate(event)
       const dragged = Math.abs(event.clientX - gesture.originX) > CLICK_SLOP_PX
       if (!dragged || !at) {
-        // A click takes the whole stroke away.
-        if (gesture.pressedId) onClipRemove(gesture.pressedId)
+        // A click takes the whole stroke away: the ghost first, when one lies over it.
+        if (gesture.proposalId) onProposalDrop?.(gesture.proposalId)
+        else if (gesture.pressedId) onClipRemove(gesture.pressedId)
         return
       }
       const step = dragSnapSec(event)
       const from = snapSec(Math.min(gesture.fromSec, at.sec), step)
       const to = snapSec(Math.max(gesture.fromSec, at.sec), step)
+      // A ghost has no paint to cut a gap in: the eraser across it drops it whole.
+      for (const proposal of proposalsUnderErase(proposalsRef.current, gesture.row, from, to)) {
+        onProposalDrop?.(proposal.id)
+      }
       // One drag of the eraser is one edit, however many strokes it crosses.
       onGestureStart()
       for (const region of strokesUnderErase(regionsRef.current, gesture.row, from, to)) {
@@ -730,7 +817,16 @@ export default function Timeline({
   }
 
   const hoverPart = (clipId: string) => (hover?.clipId === clipId ? hover.part : null)
-  const fieldCursor = tool === 'paint' && brush ? 'crosshair' : tool === 'erase' ? 'cell' : 'default'
+  const fieldCursor =
+    tool === 'paint' && hotProposal !== null
+      ? 'copy'
+      : tool === 'paint' && brush
+        ? 'crosshair'
+        : tool === 'erase'
+          ? 'cell'
+          : tool === 'select' && hotProposal !== null
+            ? 'pointer'
+            : 'default'
 
   return (
     <section
@@ -743,7 +839,8 @@ export default function Timeline({
       <div className="flex min-h-0 flex-1">
         <DepthRuler
           amount={depth}
-          heightPx={size.height}
+          heightPx={size.height > 0 ? fieldPx : 0}
+          rowPx={rowPx}
           marked={regions.find((region) => region.id === selectedId) ?? null}
         />
         <div className="relative flex min-w-0 flex-1 flex-col">
@@ -788,152 +885,180 @@ export default function Timeline({
                   style={{ left: playheadPx }}
                 />
               </div>
-              <PaintField
-                ref={laneRef}
-                columnPx={pxPerSec > 0 ? pxPerSec : undefined}
-                rowPx={ROW_PX}
-                majorColumns={MAJOR_SEC}
-                majorRows={2}
-                className="min-h-0 flex-1 touch-none select-none"
-                style={{ cursor: fieldCursor }}
-                onDragOver={(event) => {
-                  event.preventDefault()
-                  event.dataTransfer.dropEffect = 'copy'
-                }}
-                onDrop={handleDrop}
-                onPointerDown={handleFieldPointerDown}
-                onPointerMove={handleFieldPointerMove}
-                onPointerUp={handleFieldPointerUp}
-                onPointerCancel={handleFieldPointerUp}
-                onPointerLeave={() => {
-                  if (!gestureRef.current && !clipDrag.isDragging()) showHover(null)
-                }}
-                data-testid="timeline-surface"
+              <div
+                ref={roomRef}
+                // What the rows do not fill (under a row's worth each) stays empty under the back of the room.
+                className="min-h-0 flex-1 overflow-hidden bg-al-panel"
+                data-testid="timeline-room"
               >
-                {regions.length === 0 && recording.length === 0 && ghosts.length === 0 && (
-                  <p
-                    // Over the part of the loop that is in the pane, however far in it is zoomed.
-                    className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
-                    style={{ left: scrollPx, width: size.width / zoom }}
-                    data-testid="timeline-empty"
-                  >
-                    <span className="bg-al-sunken px-2">
-                      {brush
-                        ? 'Drag across the field to paint the brush onto the loop'
-                        : 'Pick a sample as your brush, or drag one here'}
-                    </span>
-                  </p>
-                )}
-                {pxPerSec > 0 &&
-                  regions.map((region) => (
-                    <TimelineClip
-                      key={region.id}
-                      clip={region}
-                      fades={clipFades.get(region.id) ?? region}
-                      crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
-                      peaks={sampleInfo.get(region.sampleId)?.peaks ?? null}
-                      analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
-                      brush={brushColours.get(region.sampleId) ?? 1}
-                      pxPerSec={pxPerSec}
-                      selected={region.id === selectedId}
-                      cursor={strokeCursor(
-                        tool,
-                        hoverPart(region.id),
-                        region.id === selectedId ? clipDrag.dragTarget : null,
-                      )}
-                      onPointerDown={handleStrokePointerDown}
-                      onPointerMove={handleStrokePointerMove}
-                      onPointerUp={clipDrag.onPointerUp}
-                      onDoubleClick={handleStrokeDoubleClick}
-                    />
-                  ))}
-                {pxPerSec > 0 &&
-                  tool === 'select' &&
-                  regions
-                    .filter((region) => region.id === selectedId || region.id === hover?.clipId)
-                    .map((region) => {
-                      // A press selects the stroke it lands on, so a drag in flight is the selection's.
-                      const dragging = region.id === selectedId ? clipDrag.dragTarget : null
-                      return (
-                        <StrokeHandles
-                          key={region.id}
-                          clip={region}
-                          fades={clipFades.get(region.id) ?? region}
-                          pxPerSec={pxPerSec}
-                          hot={dragging ?? dragPart(hoverPart(region.id))}
-                          dragging={dragging}
-                        />
-                      )
-                    })}
-                {pxPerSec > 0 &&
-                  tool === 'automate' &&
-                  regions
-                    .filter((region) => region.automation.length === 0 || region.id === hover?.clipId)
-                    .map((region) => (
-                      <AutomationGuide
+                <PaintField
+                  ref={laneRef}
+                  columnPx={pxPerSec > 0 ? pxPerSec : undefined}
+                  rowPx={rowPx}
+                  majorColumns={MAJOR_SEC}
+                  majorRows={2}
+                  className="touch-none border-b border-al-border select-none"
+                  style={{ cursor: fieldCursor, height: fieldPx }}
+                  data-rows={ROOM_ROWS}
+                  data-row-px={rowPx}
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    event.dataTransfer.dropEffect = 'copy'
+                  }}
+                  onDrop={handleDrop}
+                  onPointerDown={handleFieldPointerDown}
+                  onPointerMove={handleFieldPointerMove}
+                  onPointerUp={handleFieldPointerUp}
+                  onPointerCancel={handleFieldPointerUp}
+                  onPointerLeave={() => {
+                    if (gestureRef.current || clipDrag.isDragging()) return
+                    showHover(null)
+                    showProposal(null)
+                  }}
+                  data-testid="timeline-surface"
+                >
+                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && (
+                    <p
+                      // Over the part of the loop that is in the pane, however far in it is zoomed.
+                      className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
+                      style={{ left: scrollPx, width: size.width / zoom }}
+                      data-testid="timeline-empty"
+                    >
+                      <span className="bg-al-sunken px-2">
+                        {brush
+                          ? 'Drag across the field to paint the brush onto the loop'
+                          : 'Pick a sample as your brush, or drag one here'}
+                      </span>
+                    </p>
+                  )}
+                  {pxPerSec > 0 &&
+                    regions.map((region) => (
+                      <TimelineClip
                         key={region.id}
                         clip={region}
+                        fades={clipFades.get(region.id) ?? region}
+                        crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
+                        peaks={sampleInfo.get(region.sampleId)?.peaks ?? null}
+                        analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
+                        brush={brushColours.get(region.sampleId) ?? 1}
                         pxPerSec={pxPerSec}
-                        ghost={hover?.clipId === region.id ? hover.ghost : null}
-                        hotNode={hover?.clipId === region.id ? hover.node : -1}
+                        rowPx={rowPx}
+                        selected={region.id === selectedId}
+                        cursor={strokeCursor(
+                          tool,
+                          hoverPart(region.id),
+                          region.id === selectedId ? clipDrag.dragTarget : null,
+                        )}
+                        onPointerDown={handleStrokePointerDown}
+                        onPointerMove={handleStrokePointerMove}
+                        onPointerUp={clipDrag.onPointerUp}
+                        onDoubleClick={handleStrokeDoubleClick}
                       />
                     ))}
-                {pxPerSec > 0 &&
-                  recording.map((take) => (
-                    <Stroke
-                      key={`${take.pass}-${take.sampleId}`}
+                  {pxPerSec > 0 &&
+                    tool === 'select' &&
+                    regions
+                      .filter((region) => region.id === selectedId || region.id === hover?.clipId)
+                      .map((region) => {
+                        // A press selects the stroke it lands on, so a drag in flight is the selection's.
+                        const dragging = region.id === selectedId ? clipDrag.dragTarget : null
+                        return (
+                          <StrokeHandles
+                            key={region.id}
+                            clip={region}
+                            fades={clipFades.get(region.id) ?? region}
+                            pxPerSec={pxPerSec}
+                            rowPx={rowPx}
+                            hot={dragging ?? dragPart(hoverPart(region.id))}
+                            dragging={dragging}
+                          />
+                        )
+                      })}
+                  {pxPerSec > 0 &&
+                    tool === 'automate' &&
+                    regions
+                      .filter((region) => region.automation.length === 0 || region.id === hover?.clipId)
+                      .map((region) => (
+                        <AutomationGuide
+                          key={region.id}
+                          clip={region}
+                          pxPerSec={pxPerSec}
+                          rowPx={rowPx}
+                          ghost={hover?.clipId === region.id ? hover.ghost : null}
+                          hotNode={hover?.clipId === region.id ? hover.node : -1}
+                        />
+                      ))}
+                  {pxPerSec > 0 &&
+                    recording.map((take) => (
+                      <Stroke
+                        key={`${take.pass}-${take.sampleId}`}
+                        aria-hidden="true"
+                        className="al-recording-stroke"
+                        style={{ position: 'absolute', left: take.startSec * pxPerSec, top: take.row * rowPx }}
+                        // Never thinner than a hairline, so the first moment of a take shows.
+                        width={Math.max(take.durationSec * pxPerSec, 2)}
+                        height={take.rows * rowPx}
+                        brush={take.colour}
+                        name={take.durationSec * pxPerSec >= 72 ? take.name : undefined}
+                        peaks={take.peaks}
+                        tags={take.landing ? undefined : RECORDING_TAGS}
+                        data-testid="recording-stroke"
+                        data-landing={take.landing}
+                        data-pass={take.pass}
+                      />
+                    ))}
+                  {pxPerSec > 0 &&
+                    played.map((ghost) => (
+                      <KeepGhost
+                        key={ghost.key}
+                        ghost={ghost}
+                        pxPerSec={pxPerSec}
+                        rowPx={rowPx}
+                        pressable={tool === 'select'}
+                        onKeep={onKeepPlayed}
+                      />
+                    ))}
+                  {pxPerSec > 0 &&
+                    proposals.map((proposal) => (
+                      <ProposedStroke
+                        key={proposal.id}
+                        proposal={proposal}
+                        peaks={sampleInfo.get(proposal.stroke.sampleId)?.peaks ?? null}
+                        analysis={sampleInfo.get(proposal.stroke.sampleId)?.analysis ?? null}
+                        brush={brushColours.get(proposal.stroke.sampleId) ?? 1}
+                        pxPerSec={pxPerSec}
+                        rowPx={rowPx}
+                        hot={proposal.id === hotProposal}
+                      />
+                    ))}
+                  {eraseSpan && (
+                    <div
                       aria-hidden="true"
-                      className="al-recording-stroke"
-                      style={{ left: take.startSec * pxPerSec, top: take.row * ROW_PX }}
-                      // Never thinner than a hairline, so the first moment of a take shows.
-                      width={Math.max(take.durationSec * pxPerSec, 2)}
-                      height={take.rows * ROW_PX}
-                      brush={take.colour}
-                      name={take.durationSec * pxPerSec >= 72 ? take.name : undefined}
-                      peaks={take.peaks}
-                      tags={take.landing ? undefined : RECORDING_TAGS}
-                      data-testid="recording-stroke"
-                      data-landing={take.landing}
-                      data-pass={take.pass}
+                      className="pointer-events-none absolute z-10 border-x border-al-danger bg-al-danger/20"
+                      style={{
+                        left: Math.min(eraseSpan.fromSec, eraseSpan.toSec) * pxPerSec,
+                        width: Math.abs(eraseSpan.toSec - eraseSpan.fromSec) * pxPerSec,
+                        top: eraseSpan.row * rowPx,
+                        height: rowPx,
+                      }}
+                      data-testid="erase-span"
                     />
-                  ))}
-                {pxPerSec > 0 &&
-                  ghosts.map((ghost) => (
-                    <KeepGhost
-                      key={ghost.key}
-                      ghost={ghost}
-                      pxPerSec={pxPerSec}
-                      pressable={tool === 'select'}
-                      onKeep={onKeepGhost}
+                  )}
+                  {startMarked && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-al-muted/60"
+                      style={{ left: startPx }}
                     />
-                  ))}
-                {eraseSpan && (
+                  )}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute z-10 border-x border-al-danger bg-al-danger/20"
-                    style={{
-                      left: Math.min(eraseSpan.fromSec, eraseSpan.toSec) * pxPerSec,
-                      width: Math.abs(eraseSpan.toSec - eraseSpan.fromSec) * pxPerSec,
-                      top: eraseSpan.row * ROW_PX,
-                      height: ROW_PX,
-                    }}
-                    data-testid="erase-span"
+                    className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
+                    style={{ left: playheadPx }}
+                    data-testid="playhead"
                   />
-                )}
-                {startMarked && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-al-muted/60"
-                    style={{ left: startPx }}
-                  />
-                )}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
-                  style={{ left: playheadPx }}
-                  data-testid="playhead"
-                />
-              </PaintField>
+                </PaintField>
+              </div>
             </div>
           </div>
           {zoom > 1 && size.width > 0 && (

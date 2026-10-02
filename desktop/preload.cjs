@@ -1,6 +1,7 @@
 // Runs in the page before its own scripts, in the desktop app only. It tells
 // the page where the plug-in host listens: `liveMixHost` is the name live-mix
 // looks for (`findNativeHost`), and with it the page shows its Plug-ins tab.
+// `ambientLiveBridge` is where the outside-agent bridge listens (`bridge/`).
 // It also lets the page finish its last save before the window closes.
 // CommonJS because a sandboxed preload script cannot be a module.
 
@@ -16,6 +17,9 @@ if (desktop) {
       url: desktop.host.url,
       token: desktop.host.token,
     })
+  }
+  if (desktop.bridge) {
+    contextBridge.exposeInMainWorld('ambientLiveBridge', { url: desktop.bridge.url })
   }
   contextBridge.exposeInMainWorld('ambientLiveDesktop', {
     platform: process.platform,

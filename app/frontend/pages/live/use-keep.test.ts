@@ -105,7 +105,7 @@ describe('keptStrokes', () => {
 describe('keepGhostStrokes', () => {
   it('draws each section on the first line that is free for it, where it would land', () => {
     const strokes = [painted(0, 0, 8)]
-    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(900, 12, 2, { newest: true })], null, strokes, 12, 3)
+    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(900, 12, 2, { newest: true })], null, strokes, 3)
     expect(drawn.map((stroke) => [stroke.section, stroke.row, stroke.startSec, stroke.newest])).toEqual([
       [100, 2, 2, false],
       [900, 0, 12, true],
@@ -122,7 +122,6 @@ describe('keepGhostStrokes', () => {
       ],
       500,
       strokes,
-      12,
       1,
     )
     expect(drawn.map((stroke) => stroke.row)).toEqual([2, 2])
@@ -136,16 +135,16 @@ describe('keepGhostStrokes', () => {
   })
 
   it('draws sections of one playing on one line, where they fade across each other', () => {
-    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(700, 4.8, 4, { newest: true })], null, [], 12, 1)
+    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(700, 4.8, 4, { newest: true })], null, [], 1)
     expect(drawn.map((stroke) => stroke.row)).toEqual([0, 0])
     // And the second stays on it once the first is a stroke.
     const kept = [painted(0, 2, 3)]
-    expect(keepGhostStrokes([ghost(700, 4.8, 4, { newest: true })], null, kept, 12, 1)[0]!.row).toBe(0)
+    expect(keepGhostStrokes([ghost(700, 4.8, 4, { newest: true })], null, kept, 1)[0]!.row).toBe(0)
     expect(KEEP_MEET_SEC).toBeGreaterThan(0.2)
   })
 
   it('has no scale for a section without notes', () => {
-    expect(keepGhostStrokes([ghost(1, 0, 1)], null, [], 12, 1)[0]!.pitches).toBeNull()
+    expect(keepGhostStrokes([ghost(1, 0, 1)], null, [], 1)[0]!.pitches).toBeNull()
   })
 })
 

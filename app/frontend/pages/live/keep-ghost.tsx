@@ -2,7 +2,6 @@ import { memo, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { Stroke } from '@kieranklaassen/live-mix/react'
 
-import { ROW_PX } from './timeline-model'
 import type { KeepGhostStroke } from './use-keep'
 
 /** A section never shows its notes over fewer semitones than this: one held note is a line, not a slab. */
@@ -52,6 +51,8 @@ export function ghostNoteBoxes(
 interface KeepGhostProps {
   ghost: KeepGhostStroke
   pxPerSec: number
+  /** How tall a row of the room is drawn. */
+  rowPx: number
   /** The whole ghost takes a press: the select tool. Other tools reach the field through it. */
   pressable: boolean
   onKeep: (section: number) => void
@@ -62,10 +63,10 @@ interface KeepGhostProps {
  * faint stroke, the notes over it, where the section would land. Its corner
  * keeps it with any tool; with the select tool a press anywhere on it does.
  */
-export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, pressable, onKeep }: KeepGhostProps) {
+export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, rowPx, pressable, onKeep }: KeepGhostProps) {
   // Never thinner than a hairline, so the first moment of what is played shows.
   const width = Math.max(ghost.durationSec * pxPerSec, 2)
-  const height = ghost.rows * ROW_PX
+  const height = ghost.rows * rowPx
   const notes = ghostNoteBoxes(ghost, pxPerSec, width, height)
   const seconds = ghost.durationSec.toFixed(1)
   const label = `Keep this section: ${seconds} s${ghost.notes.length > 0 ? `, ${ghost.notes.length} notes` : ''}`
@@ -77,7 +78,7 @@ export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, pressable, o
   return (
     <div
       className="al-keep-ghost"
-      style={{ left: ghost.startSec * pxPerSec, top: ghost.row * ROW_PX, width, height }}
+      style={{ left: ghost.startSec * pxPerSec, top: ghost.row * rowPx, width, height }}
       onPointerDown={pressable ? hold : undefined}
       onClick={pressable ? keep : undefined}
       title={pressable ? label : undefined}

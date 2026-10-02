@@ -10,7 +10,7 @@ import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import type { Arrangement } from './arrangement'
 import type { SampleItem } from './sample-library'
 import { TAKE_ROWS, phraseRow } from './take-rows'
-import { LOOP_LENGTH_SEC, createSampleRegion, type SampleRegion } from './timeline-model'
+import { LOOP_LENGTH_SEC, ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 import { worthKeeping } from './use-live-recording'
 
 export { KEEP_SOURCES, type KeepSource }
@@ -110,12 +110,11 @@ export interface KeepSection {
   newest: boolean
 }
 
-/** The ghosts of what the buffer holds, each section on the first line of the field that is free for it. */
+/** The ghosts of what the buffer holds, each section on the first line of the room that is free for it. */
 export function keepGhostStrokes(
   ghosts: readonly KeepGhost[],
   keeping: number | null,
   strokes: readonly SampleRegion[],
-  fieldRows: number,
   colour: number,
 ): KeepGhostStroke[] {
   const sections = new Map<number, KeepGhost[]>()
@@ -127,7 +126,7 @@ export function keepGhostStrokes(
   const drawn: KeepGhostStroke[] = []
   for (const [section, pieces] of sections) {
     // Where it is drawn is where it lands: the same line `keep` picks.
-    const row = phraseRow(strokes, pieces, fieldRows, TAKE_ROWS, KEEP_MEET_SEC)
+    const row = phraseRow(strokes, pieces, ROOM_ROWS, TAKE_ROWS, KEEP_MEET_SEC)
     let low = Infinity
     let high = -Infinity
     for (const piece of pieces) {
@@ -197,8 +196,6 @@ interface UseKeepOptions {
   storage: Pick<Storage, 'getItem' | 'setItem'> | null
   /** How far the live input's capture is moved earlier, as takes are. */
   inputLatencySec: () => number
-  /** How many rows the paint field shows. */
-  fieldRows: () => number
   /** Every take id in use, and a promise that the stored ones are among them. */
   takeIds: RefObject<Set<number>>
   takesReady: () => Promise<void>
@@ -317,7 +314,7 @@ export function useKeep(options: UseKeepOptions) {
             : 'That section is no longer in the buffer.',
         )
       }
-      const { takeIds, takesReady, ensureSound, onTake, fieldRows, pickBrush } = optionsRef.current
+      const { takeIds, takesReady, ensureSound, onTake, pickBrush } = optionsRef.current
       await takesReady()
       const takes: KeptTake[] = []
       const laid: SampleRegion[] = []
@@ -347,7 +344,7 @@ export function useKeep(options: UseKeepOptions) {
           const row = phraseRow(
             [...arrangement.strokes, ...laid],
             phrase.layers,
-            fieldRows(),
+            ROOM_ROWS,
             TAKE_ROWS,
             KEEP_MEET_SEC,
           )
@@ -394,11 +391,10 @@ export function useKeep(options: UseKeepOptions) {
   // What the buffer holds, drawn where it would land. A fold has no place on the field.
   const strokes = arrangement.strokes
   const { nextColour } = options
-  const fieldRows = options.fieldRows()
   const ghosts: readonly KeepGhostStroke[] = useMemo(() => {
     if (!keepLands(source) || held.ghosts.length === 0) return NO_GHOSTS
-    return keepGhostStrokes(held.ghosts, held.keeping, strokes, fieldRows, nextColour)
-  }, [source, held, strokes, fieldRows, nextColour])
+    return keepGhostStrokes(held.ghosts, held.keeping, strokes, nextColour)
+  }, [source, held, strokes, nextColour])
 
   /** Seconds of everything the buffer holds: what the Keep button would keep right now. */
   const heldSec = held.ghosts.reduce((total, ghost) => total + ghost.durationSec, 0)

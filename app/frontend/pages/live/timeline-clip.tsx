@@ -32,6 +32,8 @@ interface TimelineClipProps {
   /** Brush colour of the stroke's sample, 1 … 6. */
   brush: number
   pxPerSec: number
+  /** How tall a row of the field is drawn. */
+  rowPx: number
   selected: boolean
   cursor: string
   onPointerDown: (
@@ -49,8 +51,12 @@ interface TimelineClipProps {
 }
 
 /** A stroke's drawn size: its length is time, its height the brush size; never too thin to see. */
-export function strokeSize(clip: SampleRegion, pxPerSec: number): { width: number; height: number } {
-  return { width: Math.max(clip.durationSec * pxPerSec, 8), height: clip.rows * ROW_PX }
+export function strokeSize(
+  clip: SampleRegion,
+  pxPerSec: number,
+  rowPx: number = ROW_PX,
+): { width: number; height: number } {
+  return { width: Math.max(clip.durationSec * pxPerSec, 8), height: clip.rows * rowPx }
 }
 
 /** Hits of one pass of the source as fractions of that pass, thinned to what the width can show. */
@@ -94,6 +100,7 @@ export default function TimelineClip({
   analysis,
   brush,
   pxPerSec,
+  rowPx,
   selected,
   cursor,
   onPointerDown,
@@ -101,7 +108,7 @@ export default function TimelineClip({
   onPointerUp,
   onDoubleClick,
 }: TimelineClipProps) {
-  const { width, height } = strokeSize(clip, pxPerSec)
+  const { width, height } = strokeSize(clip, pxPerSec, rowPx)
   const pass = passLengthSec(clip)
   const repeats = clipRepeats(clip)
   // Where in the source one pass lies; the stroke draws it mirrored when reversed.
@@ -150,7 +157,7 @@ export default function TimelineClip({
       style={{
         position: 'absolute',
         left: clip.startSec * pxPerSec,
-        top: clip.row * ROW_PX,
+        top: clip.row * rowPx,
         cursor,
         zIndex: selected ? 2 : 1,
       }}

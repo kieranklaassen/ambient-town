@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_FIELD_ROWS, TAKE_ROWS, phraseRow, takeRow } from './take-rows'
+import { TAKE_ROWS, phraseRow, takeRow } from './take-rows'
+import { ROOM_ROWS } from './timeline-model'
 
 const stroke = (row: number, startSec: number, durationSec: number, rows = 2) => ({
   row,
@@ -46,7 +47,7 @@ describe('takeRow', () => {
 
   it('measures a take to the end of the loop, not past it', () => {
     expect(takeRow([stroke(0, 30, 2)], 28, 10, 2)).toBe(0)
-    expect(DEFAULT_FIELD_ROWS % TAKE_ROWS).toBe(0)
+    expect(ROOM_ROWS % TAKE_ROWS).toBe(0)
   })
 })
 
@@ -70,8 +71,8 @@ describe('phraseRow', () => {
     const strokes = [stroke(0, 0, 5)]
     // Two sections of one playing overlap by their crossfade.
     expect(phraseRow(strokes, [span(4.8, 4)])).toBe(2)
-    expect(phraseRow(strokes, [span(4.8, 4)], DEFAULT_FIELD_ROWS, TAKE_ROWS, 0.25)).toBe(0)
-    expect(phraseRow(strokes, [span(4.5, 4)], DEFAULT_FIELD_ROWS, TAKE_ROWS, 0.25)).toBe(2)
+    expect(phraseRow(strokes, [span(4.8, 4)], ROOM_ROWS, TAKE_ROWS, 0.25)).toBe(0)
+    expect(phraseRow(strokes, [span(4.5, 4)], ROOM_ROWS, TAKE_ROWS, 0.25)).toBe(2)
   })
 
   it('takes the band with the least in the way of all its strokes when the field is full', () => {
