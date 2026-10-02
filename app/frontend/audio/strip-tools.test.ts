@@ -246,6 +246,18 @@ describe('setStripTools: several tools in one call', () => {
     expect(await setStripTools(engine, { channel: 'master', tools: { eq: true, limit: true } })).toBe('unchanged')
   })
 
+  it('adds two in front of one already there, each in signal order', async () => {
+    const { engine } = await audio()
+    await setStripTools(engine, { channel: 'master', tools: { limit: true } })
+    expect(await setStripTools(engine, { channel: 'master', tools: { eq: true, comp: true } })).toBe('changed')
+    expect(engine.effectIds('master')).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(engine.arbiter.score.master.inserts.map((device) => device.deviceId)).toEqual([
+      'ambient-eq',
+      'ambient-comp',
+      'ambient-limiter',
+    ])
+  })
+
   it('changes nothing when the person holds one of the tools: the others are not switched either', async () => {
     const made = await audio()
     await withTrack(made)
