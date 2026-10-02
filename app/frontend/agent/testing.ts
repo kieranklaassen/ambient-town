@@ -555,6 +555,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const key = page.agentKey
       if (key && key !== 'looking' && automatic !== undefined) page.agentKey = { ...key, automatic }
     },
+    // As the desktop app keeps it: the pick is the model in use from then on.
+    setAgentModel: async (id) => {
+      const key = page.agentKey
+      if (key && key !== 'looking') page.agentKey = { ...key, model: id, modelFrom: 'chosen' }
+    },
     showBrowser: (view) => {
       page.browser = { ...page.browser, ...view }
     },

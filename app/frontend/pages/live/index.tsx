@@ -2518,6 +2518,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setOutsideAgent: outsideAgent.setOn,
     lookForAgentKey: async (automatic) =>
       automatic === undefined ? agentKey.key?.lookAgain() : agentKey.key?.setAutomatic(automatic),
+    setAgentModel: async (id) => agentKey.key?.setModel(id),
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
     newSession: saved.startNew,

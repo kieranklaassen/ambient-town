@@ -210,7 +210,7 @@ describe('a login shell', () => {
 describe('what the person tells the app', () => {
   it('keeps a given key in a file only its owner can read', () => {
     writeGiven(stateDir, { key: KEY })
-    assert.deepEqual(readGiven(stateDir), { key: KEY, automatic: true })
+    assert.deepEqual(readGiven(stateDir), { key: KEY, automatic: true, model: null })
     assert.equal(statSync(join(stateDir, 'agent.json')).mode & 0o777, 0o600)
     assert.equal(statSync(stateDir).mode & 0o777, 0o700)
   })
@@ -233,7 +233,7 @@ describe('what the person tells the app', () => {
   it('does not take a login token someone wrote into the file by hand', () => {
     mkdirSync(stateDir, { recursive: true })
     writeFileSync(join(stateDir, 'agent.json'), JSON.stringify({ key: LOGIN }))
-    assert.deepEqual(readGiven(stateDir), { key: null, automatic: true })
+    assert.deepEqual(readGiven(stateDir), { key: null, automatic: true, model: null })
   })
 })
 

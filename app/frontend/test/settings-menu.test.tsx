@@ -41,6 +41,11 @@ const NO_KEY: AgentKeyStatus = {
   automatic: true,
   passed: [],
   model: 'claude-test',
+  modelFrom: 'default',
+  models: [
+    { id: 'claude-test', name: 'Test', note: 'the one the tests ask' },
+    { id: 'claude-other', name: 'Other', note: 'another, slower' },
+  ],
 }
 const SHELL_KEY: AgentKeyStatus = { ...NO_KEY, available: true, source: 'shell', hint: '…0001' }
 const GIVEN_KEY: AgentKeyStatus = { ...NO_KEY, available: true, source: 'given', hint: '…0002' }
@@ -81,6 +86,7 @@ function setup({
     lookAgain: vi.fn(() => Promise.resolve()),
     useClipboard: vi.fn(() => Promise.resolve()),
     forget: vi.fn(() => Promise.resolve()),
+    setModel: vi.fn(() => Promise.resolve()),
   }
 
   function Shell() {
@@ -347,6 +353,17 @@ describe('SettingsMenu', () => {
       { initiallyOpen: true, agentKey: { status: SHELL_KEY, busy: true } },
       { initiallyOpen: true, agentKey: { status: { ...GIVEN_KEY, automatic: false } } },
       { initiallyOpen: true, agentKey: { status: NO_KEY, note: 'No API key on the clipboard.' } },
+      {
+        initiallyOpen: true,
+        agentKey: {
+          status: {
+            ...SHELL_KEY,
+            model: 'claude-named',
+            modelFrom: 'environment' as const,
+            models: [...NO_KEY.models, { id: 'claude-named', name: 'claude-named' }],
+          },
+        },
+      },
     ]) {
       setup(state)
       expect(screen.queryByTestId('settings-panel') !== null, JSON.stringify(state)).toBe(state.initiallyOpen === true)
@@ -493,6 +510,57 @@ describe('SettingsMenu, agent key', () => {
     }
     expect(key.setAutomatic).not.toHaveBeenCalled()
     expect(key.useClipboard).not.toHaveBeenCalled()
+    const models = screen.getByTestId('agent-model-select') as HTMLSelectElement
+    expect(models.disabled).toBe(true)
+    expect(models.options).toHaveLength(0)
+  })
+
+  it('lists the models there are, with the one asked picked, and asks for another', () => {
+    const { toggle, key } = setup({ agentKey: { status: SHELL_KEY } })
+    fireEvent.click(toggle)
+    const models = screen.getByTestId('agent-model-select') as HTMLSelectElement
+    expect([...models.options].map((option) => [option.value, option.textContent])).toEqual([
+      ['claude-test', 'Test'],
+      ['claude-other', 'Other'],
+    ])
+    expect(models.value).toBe('claude-test')
+    expect(models.disabled).toBe(false)
+    const info = models.getAttribute('data-lm-info') ?? ''
+    expect(info).toContain('Test: the one the tests ask.')
+    expect(info).toContain('Other: another, slower.')
+    expect(info).not.toContain('AMBIENT_LIVE_AGENT_MODEL')
+
+    fireEvent.change(models, { target: { value: 'claude-other' } })
+    expect(key.setModel).toHaveBeenCalledWith('claude-other')
+  })
+
+  it('can pick a model with no key yet, and not while the app is busy', () => {
+    const none = setup({ agentKey: { status: NO_KEY } })
+    fireEvent.click(none.toggle)
+    expect((screen.getByTestId('agent-model-select') as HTMLSelectElement).disabled).toBe(false)
+    cleanup()
+
+    const busy = setup({ agentKey: { status: SHELL_KEY, busy: true } })
+    fireEvent.click(busy.toggle)
+    expect((screen.getByTestId('agent-model-select') as HTMLSelectElement).disabled).toBe(true)
+  })
+
+  it('offers a model the environment names beside its own, and says a pick comes before it', () => {
+    const status = {
+      ...SHELL_KEY,
+      model: 'claude-named',
+      modelFrom: 'environment' as const,
+      models: [...NO_KEY.models, { id: 'claude-named', name: 'claude-named' }],
+    }
+    const { toggle } = setup({ agentKey: { status } })
+    fireEvent.click(toggle)
+    const models = screen.getByTestId('agent-model-select') as HTMLSelectElement
+    expect(models.value).toBe('claude-named')
+    expect(models.selectedOptions[0].textContent).toBe('claude-named')
+    const info = models.getAttribute('data-lm-info') ?? ''
+    expect(info).toContain('AMBIENT_LIVE_AGENT_MODEL names the one in use, claude-named; a model picked here comes before it.')
+    // A model the list does not know has nothing said of it.
+    expect(info).not.toContain('claude-named:')
   })
 
   it('says where the key stands in a line, the last press first', () => {

@@ -901,7 +901,8 @@ async function standInModel() {
     let body = ''
     request.on('data', (chunk) => (body += chunk))
     request.on('end', () => {
-      requests.push({ key: request.headers['x-api-key'], body: JSON.parse(body) })
+      const asked = JSON.parse(body)
+      requests.push({ key: request.headers['x-api-key'], body: asked })
       const content = replies.shift() ?? [{ type: 'text', text: 'The stand-in has nothing left to say.' }]
       response.writeHead(200, { 'Content-Type': 'application/json' })
       response.end(
@@ -909,7 +910,8 @@ async function standInModel() {
           id: `msg_${requests.length}`,
           type: 'message',
           role: 'assistant',
-          model: 'claude-sonnet-5-5',
+          // As the model asked for would answer.
+          model: asked.model,
           content,
           stop_reason: content.some((block) => block.type === 'tool_use') ? 'tool_use' : 'end_turn',
           usage: { input_tokens: 120, output_tokens: 30 },
@@ -1093,6 +1095,69 @@ describe(
           model: 'claude-sonnet-5-5',
         },
       )
+    })
+
+    it('asks the model picked in Settings from the next message on, and keeps the pick beside the key', async () => {
+      await openSettings()
+      const models = page.getByTestId('agent-model-select')
+      assert.equal(await models.inputValue(), 'claude-sonnet-5-5')
+      assert.deepEqual(await models.locator('option').allTextContents(), ['Sonnet 5.5', 'Opus 5.5', 'Fable 5.1', 'Haiku 4.5'])
+      assert.match(await models.getAttribute('data-lm-info'), /Opus 5\.5: more able/)
+
+      await models.selectOption('claude-opus-5-5')
+      await page.waitForFunction(() => {
+        const select = document.querySelector('[data-testid="agent-model-select"]')
+        return select.value === 'claude-opus-5-5' && !select.disabled
+      })
+      assert.deepEqual(JSON.parse(readFileSync(join(home, '.ambient-live', 'agent.json'), 'utf8')), {
+        version: 1,
+        automatic: true,
+        model: 'claude-opus-5-5',
+        key: GIVEN,
+      })
+      // The key is the same one, and the line above still says so.
+      assert.equal(await keyLine().textContent(), 'Using the key you gave · …0001')
+      await closeSettings()
+
+      model.replies.push([{ type: 'text', text: 'Opus here, and I can see what was said before.' }])
+      await page.getByTestId('agent-input').fill('Who is answering now?')
+      await page.getByTestId('agent-send').click()
+      await page.getByTestId('agent-said-agent').filter({ hasText: 'Opus here' }).waitFor({ timeout: 20000 })
+      const asked = model.requests.at(-1)
+      assert.equal(asked.body.model, 'claude-opus-5-5')
+      assert.equal(asked.key, GIVEN)
+      // The conversation under way went with it: the earlier messages are all there.
+      assert.match(asked.body.messages[0].content, /^What is on the timeline\?/)
+      assert.ok(asked.body.messages.length > 3)
+    })
+
+    it('lets an agent pick the model too, and asks each model in the way it takes', async () => {
+      const picked = await page.evaluate(() => globalThis.ambientLive.call('set_agent_model', { model: 'claude-haiku-4-5' }))
+      assert.equal(picked.ok, true)
+      assert.deepEqual(
+        [picked.result.model, picked.result.modelFrom, picked.result.models.map((offered) => offered.id)],
+        ['claude-haiku-4-5', 'chosen', ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1', 'claude-haiku-4-5']],
+      )
+
+      // Opus was asked to think for itself; Haiku is asked plainly.
+      assert.equal(model.requests.at(-1).body.thinking?.type, 'adaptive')
+      model.replies.push([{ type: 'text', text: 'Haiku, briefly.' }])
+      await page.getByTestId('agent-input').fill('And now?')
+      await page.getByTestId('agent-send').click()
+      await page.getByTestId('agent-said-agent').filter({ hasText: 'Haiku, briefly.' }).waitFor({ timeout: 20000 })
+      assert.equal(model.requests.at(-1).body.model, 'claude-haiku-4-5')
+      assert.equal(model.requests.at(-1).body.thinking, undefined)
+
+      const refused = await page.evaluate(() => globalThis.ambientLive.call('set_agent_model', { model: 'gpt-9' }))
+      assert.equal(refused.ok, false)
+
+      // Back to the one the app asks by itself: nothing of a pick is kept.
+      const back = await page.evaluate(() => globalThis.ambientLive.call('set_agent_model', { model: 'claude-sonnet-5-5' }))
+      assert.deepEqual([back.result.model, back.result.modelFrom], ['claude-sonnet-5-5', 'default'])
+      assert.equal(JSON.parse(readFileSync(join(home, '.ambient-live', 'agent.json'), 'utf8')).model, undefined)
+      await openSettings()
+      assert.equal(await page.getByTestId('agent-model-select').inputValue(), 'claude-sonnet-5-5')
+      await closeSettings()
     })
 
     it('forgets the given key when asked, and the window says there is none again', async () => {
