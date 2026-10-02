@@ -1667,13 +1667,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /**
    * How long the piece is, in bars: the end of the brace on the ruler, and
-   * Bars above it. A stroke cut off by a nearer end is no longer selected.
+   * Bars above it. The selection is left alone: a stroke a nearer end cuts off
+   * is not on the field, so nothing is selected while it is gone, and a drag
+   * back out, or an undo, brings it back selected as it was.
    */
   function changeBars(next: number) {
     arrangement.setBars(next)
-    if (selectedId !== null && !arrangement.strokes.some((stroke) => stroke.id === selectedId)) {
-      setSelectedId(null)
-    }
   }
 
   /** Twice the piece, with everything painted again in the second half: Live's Duplicate Time. */
@@ -2145,7 +2144,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     tool,
     brush: brushSample,
     brushRows,
-    selectedId,
+    // (The stroke that is selected and on the field: an id whose stroke is gone names nothing.)
+    selectedId: selected?.id ?? null,
     selectedMarkerId: selectedMarker?.id ?? null,
     map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
