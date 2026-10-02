@@ -647,3 +647,24 @@ describe('DepthRuler', () => {
     expect(screen.queryByTestId('depth-marker')).toBeNull()
   })
 })
+
+describe('PaintToolbar Realign', () => {
+  it('sits with Depth and Age, and hands over the choice picked', () => {
+    const onChange = vi.fn()
+    toolbar({ realign: { value: '10m', onChange, loopEnabled: true, meetsInSec: 581.4, lanes: [] } })
+    const select = screen.getByTestId('realign') as HTMLSelectElement
+    expect(select.value).toBe('10m')
+    expect(screen.getByTestId('realign-meets').textContent).toBe('meets in9:41')
+    fireEvent.change(select, { target: { value: 'never' } })
+    expect(onChange).toHaveBeenCalledWith('never')
+    // After the age, before the Mix cell.
+    const order = (testId: string) => screen.getByTestId(testId).compareDocumentPosition(select)
+    expect(order('age-field') & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(order('mixer-toggle') & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  })
+
+  it('is left out where nothing sets it', () => {
+    toolbar()
+    expect(screen.queryByTestId('realign')).toBeNull()
+  })
+})

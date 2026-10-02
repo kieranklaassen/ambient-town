@@ -4,6 +4,7 @@ import type { SoundKind } from "@kieranklaassen/live-mix";
 import { SOUND_KIND_LABELS, SoundIcon } from "@kieranklaassen/live-mix/react";
 
 import { CHANCE_CHOICES, chanceChoice } from "@/audio/passes";
+import type { Realign } from "@/audio/realign";
 import { shortcutLabel } from "./keymap";
 import {
   PAINT_TOOLS,
@@ -12,6 +13,7 @@ import {
   type PaintTool,
 } from "./paint-tools";
 import { proposedLabel } from "./proposals";
+import RealignField, { type RealignLane } from "./realign-field";
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, type AgeRows } from "./stroke-age";
 import {
   MAX_STROKE_ROWS,
@@ -54,6 +56,19 @@ interface PaintToolbarProps {
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows;
   onAgeChange: (rows: AgeRows) => void;
+  /**
+   * How long before the piece comes round to the same place, with what its
+   * readout shows; left out, the bar has no realign.
+   */
+  realign?: {
+    value: Realign;
+    onChange: (realign: Realign) => void;
+    loopEnabled: boolean;
+    /** How long until every sound is at its start together again, in seconds. */
+    meetsInSec: number;
+    /** The sounds whose lanes have a length of their own. */
+    lanes: readonly RealignLane[];
+  };
   /** Whether the bottom bar shows the mix; the Mix cell switches it with the chain. */
   mixShown: boolean;
   onMixShownChange: (shown: boolean) => void;
@@ -276,7 +291,7 @@ function AgeField({ age, onChange }: AgeFieldProps) {
   );
 }
 
-/** One row above the ruler: the tools, the brush and its size, what can be done to the selection, and the field's depth and age. */
+/** One row above the ruler: the tools, the brush and its size, what can be done to the selection, and the field's depth, age and realign. */
 export default function PaintToolbar({
   tool,
   onToolChange,
@@ -300,6 +315,7 @@ export default function PaintToolbar({
   onDepthChange,
   age,
   onAgeChange,
+  realign,
   mixShown,
   onMixShownChange,
   proposed,
@@ -411,6 +427,15 @@ export default function PaintToolbar({
         </p>
         <DepthField depth={depth} onChange={onDepthChange} />
         <AgeField age={age} onChange={onAgeChange} />
+        {realign && (
+          <RealignField
+            realign={realign.value}
+            onChange={realign.onChange}
+            loopEnabled={realign.loopEnabled}
+            meetsInSec={realign.meetsInSec}
+            lanes={realign.lanes}
+          />
+        )}
         <button
           type="button"
           aria-pressed={mixShown}

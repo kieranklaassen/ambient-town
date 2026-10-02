@@ -88,6 +88,7 @@ import { pickPrefs } from './pick-prefs'
 import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
+import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
@@ -137,7 +138,7 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport, { type TransportLane } from './transport'
+import Transport from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
@@ -558,12 +559,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
   // Loops that never line up: where each sound that loops at a length of its
-  // own is, the lanes the transport bar lists, and when they next all meet.
+  // own is, the lanes the Realign readout lists, and when they next all meet.
   const laneHeads = useMemo(
     () => lanePlayheads(sounds, brushColours, elapsedSec),
     [sounds, brushColours, elapsedSec],
   )
-  const transportLanes: readonly TransportLane[] = useMemo(
+  const ownLanes: readonly RealignLane[] = useMemo(
     () =>
       sounds
         .filter((sound) => sound.strokes > 0 && sound.laneSec !== LOOP_LENGTH_SEC)
@@ -1931,10 +1932,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             loopEnabled={loopEnabled}
             onTransportChange={changeTransport}
             onLoopEnabledChange={(enabled) => arrangement.setLoopEnabled(enabled)}
-            realign={realign}
-            onRealignChange={(next) => arrangement.setRealign(next)}
-            lanes={transportLanes}
-            meetsInSec={meetsInSec}
             recording={recording.state}
             recordEnabled={started}
             onRecordToggle={recording.toggle}
@@ -2266,6 +2263,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
+              realign={{
+                value: realign,
+                onChange: (next) => arrangement.setRealign(next),
+                loopEnabled,
+                meetsInSec,
+                lanes: ownLanes,
+              }}
               mixShown={stripView === 'mix'}
               onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
               proposed={proposed.length}

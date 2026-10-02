@@ -4,29 +4,18 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { REALIGN_CHOICES } from '@/audio/realign'
-import Transport, { laneLengthLabel, meetsTitle, realignTitle } from '@/pages/live/transport'
+import RealignField, { laneLengthLabel, meetsTitle, realignTitle } from '@/pages/live/realign-field'
+import Transport from '@/pages/live/transport'
 
 afterEach(cleanup)
 
-function renderBar(props: Partial<Parameters<typeof Transport>[0]> = {}) {
-  const onRealignChange = vi.fn()
-  render(
-    <Transport
-      transport="stopped"
-      playheadSec={0}
-      loopEnabled
-      onTransportChange={vi.fn()}
-      onLoopEnabledChange={vi.fn()}
-      realign="off"
-      onRealignChange={onRealignChange}
-      meetsInSec={32}
-      {...props}
-    />,
-  )
-  return onRealignChange
+function renderBar(props: Partial<Parameters<typeof RealignField>[0]> = {}) {
+  const onChange = vi.fn()
+  render(<RealignField realign="off" onChange={onChange} loopEnabled meetsInSec={32} {...props} />)
+  return onChange
 }
 
-describe('Realign on the transport bar', () => {
+describe('Realign on the bar above the ruler', () => {
   it('offers every choice and hands over the one picked', () => {
     const onRealignChange = renderBar()
     const select = screen.getByTestId('realign') as HTMLSelectElement
@@ -66,7 +55,7 @@ describe('Realign on the transport bar', () => {
     expect(screen.queryByTestId('realign-meets')).toBeNull()
   })
 
-  it('is left out where nothing sets it', () => {
+  it('is not on the header, which has no room for it', () => {
     render(
       <Transport transport="stopped" playheadSec={0} loopEnabled onTransportChange={vi.fn()} onLoopEnabledChange={vi.fn()} />,
     )
