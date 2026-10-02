@@ -28,6 +28,7 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
+import { packPresetById } from './factory-packs'
 import { SINE_DESCRIPTOR } from './instrument'
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 
@@ -118,15 +119,16 @@ export const SINE_PRESETS: readonly FactoryPreset[] = [
   },
 ]
 
-/** Every instrument preset the browser lists: the sine's, then the library's. */
+/** The instrument presets that come with the page: the sine's, then the library's bank. The packs' follow them (factory-packs.ts). */
 export const PRESETS: readonly FactoryPreset[] = [...SINE_PRESETS, ...FACTORY_PRESETS]
 export const CHAINS: readonly FactoryChain[] = FACTORY_CHAINS
 
 const presetsById = new Map(PRESETS.map((preset) => [preset.id, preset]))
 const chainsById = new Map(CHAINS.map((chain) => [chain.id, chain]))
 
+/** A preset of the bank, or of a pack once the packs have arrived (factory-packs.ts). */
 export function presetById(id: string): FactoryPreset | undefined {
-  return presetsById.get(id)
+  return presetsById.get(id) ?? packPresetById(id)
 }
 
 export function chainById(id: string): FactoryChain | undefined {

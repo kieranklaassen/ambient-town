@@ -8,6 +8,8 @@ import {
   FACTORY_PRESET_CATEGORIES,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { PRESETS } from '@/audio/factory'
+import { PACKS, packById } from '@/audio/factory-packs'
 import { checkPatch } from '@/audio/made-render'
 import { madePatchId } from '@/pages/live/made-library'
 
@@ -40,7 +42,11 @@ import {
 
 const PATCH_ID = string('A preset or chain id from list_patches.')
 
-function describePatch({ patch, type, made }: PatchEntry) {
+/** What list_patches calls the factory presets that belong to no pack. */
+const FACTORY_PACK = 'factory'
+
+function describePatch(entry: PatchEntry) {
+  const { patch, type, made } = entry
   return {
     patchId: patch.id,
     type,
@@ -49,6 +55,7 @@ function describePatch({ patch, type, made }: PatchEntry) {
     description: patch.description,
     ...(patch.instrument ? { instrument: patch.instrument.deviceId } : {}),
     effects: patch.effects.map((effect) => effect.deviceId),
+    ...(entry.type === 'preset' && entry.pack ? { pack: entry.pack } : {}),
     ...(made ? { made: true } : {}),
   }
 }
@@ -83,33 +90,79 @@ export const patchTools: AgentTool[] = [
     name: 'list_patches',
     title: 'List presets and chains',
     description:
-      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, and the devices it is built from.',
+      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, and the devices it is built from. There are thousands of presets: narrow with pack, instrument, category or query, and page with offset.',
     area: 'patches',
     input: object({
       type: choice('Only presets, or only chains.', ['preset', 'chain']),
       category: string(
         `Only this category. Presets: ${PRESET_CATEGORY_IDS.join(', ')}. Chains: ${CHAIN_CATEGORY_IDS.join(', ')}.`,
       ),
+      pack: string(`Only the presets of this pack, by its id from list_packs; "${FACTORY_PACK}" for the presets that belong to no pack.`),
+      instrument: string('Only presets of this instrument, by its device id.'),
       made: boolean('Only made ones (true) or only factory ones (false).'),
       query: string('Only patches whose name, description or devices have every one of these words.'),
       limit: integer('At most this many (default 80).', { minimum: 1, maximum: 400 }),
+      offset: integer('Leave out this many from the start, to read on where the last call stopped (default 0).', { minimum: 0 }),
     }),
     readOnly: true,
     run: (
-      args: { type?: 'preset' | 'chain'; category?: string; made?: boolean; query?: string; limit?: number },
+      args: {
+        type?: 'preset' | 'chain'
+        category?: string
+        pack?: string
+        instrument?: string
+        made?: boolean
+        query?: string
+        limit?: number
+        offset?: number
+      },
       host,
     ) => {
+      if (args.pack !== undefined && args.pack !== FACTORY_PACK && !packById(args.pack)) {
+        fail(`There is no pack "${args.pack}". Call list_packs for the ids there are.`)
+      }
+      const inPack = (entry: PatchEntry) => {
+        if (args.pack === undefined) return true
+        if (entry.type !== 'preset' || entry.made) return false
+        return args.pack === FACTORY_PACK ? entry.pack === undefined : entry.pack === args.pack
+      }
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
       const rows = allPatches(host)
         .filter((entry) => !args.type || entry.type === args.type)
         .filter((entry) => !args.category || entry.patch.category === args.category)
+        .filter(inPack)
+        .filter((entry) => !args.instrument || entry.patch.instrument?.deviceId === args.instrument)
         .filter((entry) => args.made === undefined || entry.made === args.made)
         .map(describePatch)
         .filter((row) => {
           const text = `${row.name} ${row.description} ${row.instrument ?? ''} ${row.effects.join(' ')}`.toLowerCase()
           return words.every((word) => text.includes(word))
         })
-      return { total: rows.length, patches: rows.slice(0, args.limit ?? 80) }
+      const offset = args.offset ?? 0
+      return { total: rows.length, offset, patches: rows.slice(offset, offset + (args.limit ?? 80)) }
+    },
+  },
+  {
+    name: 'list_packs',
+    title: 'List the preset packs',
+    description:
+      'The packs of instrument presets: each a hundred presets across every instrument that share one idea of sound, with its id, its name, a line on what it is and how many presets it holds. The Pack bar of the Presets list. list_patches with pack reads one pack\'s presets.',
+    area: 'patches',
+    input: object({}),
+    readOnly: true,
+    run: (_args: Record<string, never>, host) => {
+      const loaded = new Set(allPatches(host).flatMap((entry) => (entry.type === 'preset' && entry.pack ? [entry.pack] : [])))
+      return {
+        packs: PACKS.map(({ id, name, description, count }) => ({
+          pack: id,
+          name,
+          description,
+          presets: count,
+          // False only when the packs could not be fetched (the page is offline): list_patches then has none of its presets.
+          ...(loaded.has(id) ? {} : { fetched: false }),
+        })),
+        factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length },
+      }
     },
   },
   {

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import {
   FACTORY_CHAIN_CATEGORIES,
@@ -15,6 +15,7 @@ import {
   type ChainPatch,
   type PresetPatch,
 } from '@/audio/factory'
+import { PACKS, PACK_PRESET_COUNT, loadPacks, packById } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'
@@ -22,6 +23,7 @@ import PatchBrowser, { type PatchContext, type PatchRow } from './patch-browser'
 import { chainKey, soundKey } from './pick-prefs'
 import type { FactorySampleItem } from './sample-browser'
 import type { FactoryPreview } from './use-factory-preview'
+import { usePackPresets } from './use-pack-presets'
 
 /** The factory sounds as the Samples tab lists them: kind and length are known before one is rendered. */
 export const FACTORY_SAMPLE_ITEMS: readonly FactorySampleItem[] = FACTORY_SAMPLES.map(
@@ -66,6 +68,29 @@ function presetRow(patch: PresetPatch): PatchRow<PresetPatch> {
   return { patch, detail: instrument, meta: `${instrument} · ${category}` }
 }
 
+/** A pack's preset as a row: found by its pack's name too, which the footer says. */
+function packRow(patch: PresetPatch & { pack?: string }): PatchRow<PresetPatch> {
+  const pack = patch.pack === undefined ? undefined : packById(patch.pack)
+  return { ...presetRow(patch), source: pack?.name }
+}
+
+/** Which presets the list holds: every one, the bank's own, or one pack's by its id. */
+export type PackChoice = string
+export const ALL_PACKS: PackChoice = 'all'
+export const FACTORY_ONLY: PackChoice = 'factory'
+export const PACK_CHOICE_STORAGE_KEY = 'ambient-live.preset-pack'
+
+/** The pack chosen on the last visit, if it is still one the library has. */
+function storedPackChoice(): PackChoice {
+  try {
+    const stored = window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)
+    if (stored === FACTORY_ONLY || (stored !== null && packById(stored))) return stored
+  } catch {
+    // Storage blocked: the list starts on every pack.
+  }
+  return ALL_PACKS
+}
+
 /** A chain's effects by name, in the order the signal runs through them. */
 export function chainSteps(patch: ChainPatch): string[] {
   return patch.effects.map((effect) => describeFactoryDevice(effect.deviceId)?.name ?? effect.deviceId)
@@ -82,6 +107,7 @@ function chainRow(patch: ChainPatch): PatchRow<ChainPatch> {
 }
 
 const PRESET_ROWS: PatchRow<PresetPatch>[] = PRESETS.map(presetRow)
+const NO_ROWS: PatchRow<PresetPatch>[] = []
 
 const CHAIN_ROWS: PatchRow<ChainPatch>[] = CHAINS.map(chainRow)
 
@@ -151,6 +177,31 @@ export function PresetBrowser({
 }: PresetBrowserProps) {
   const madeRows = useMemo(() => made.map(presetRow), [made])
   const keys = channelLabel('instrument')
+  const packPresets = usePackPresets()
+  const [pack, setPack] = useState<PackChoice>(storedPackChoice)
+  const [packsFailed, setPacksFailed] = useState(false)
+  // The packs are fetched when the page is up (index.tsx); a list that opens before that, or after a fetch that failed, asks again.
+  const fetchPacks = () => {
+    setPacksFailed(false)
+    loadPacks().catch(() => setPacksFailed(true))
+  }
+  useEffect(fetchPacks, [])
+  const choosePack = (choice: PackChoice) => {
+    setPack(choice)
+    try {
+      window.localStorage.setItem(PACK_CHOICE_STORAGE_KEY, choice)
+    } catch {
+      // Storage full or blocked: the choice holds for this visit only.
+    }
+  }
+  const rows = useMemo(() => {
+    if (pack === FACTORY_ONLY || packPresets.length === 0) return pack === FACTORY_ONLY || pack === ALL_PACKS ? PRESET_ROWS : NO_ROWS
+    if (pack === ALL_PACKS) return [...PRESET_ROWS, ...packPresets.map(packRow)]
+    // Inside one pack every row is from it: the footer need not say so.
+    return packPresets.filter((preset) => preset.pack === pack).map(presetRow)
+  }, [pack, packPresets])
+  const chosenPack = packById(pack)
+  const packsWaiting = PACKS.length > 0 && packPresets.length === 0
   // The sounds made for the instrument that is loaded: the chip is on until another is picked.
   const context = useMemo((): PatchContext<PresetPatch> | undefined => {
     if (instrumentId === undefined) return undefined
@@ -172,7 +223,7 @@ export function PresetBrowser({
       thing="sound"
       pickKey={soundKey}
       context={context}
-      rows={PRESET_ROWS}
+      rows={rows}
       made={madeRows}
       onDelete={onDelete}
       categories={FACTORY_PRESET_CATEGORIES}
@@ -195,7 +246,76 @@ export function PresetBrowser({
       error={error ?? preview.error}
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}
-    />
+    >
+      {PACKS.length > 0 && (
+        <div className="shrink-0 border-b border-al-border" data-testid="preset-packs" data-pack={pack}>
+          <div
+            className="al-bar flex h-5 items-stretch text-[10px]"
+            title="Which presets the list holds: every pack, the factory presets, or one pack"
+          >
+            <span className="flex w-10 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted">Pack</span>
+            <select
+              aria-label="Pack"
+              value={pack}
+              onChange={(event) => choosePack(event.target.value)}
+              className="al-field min-w-0 flex-1"
+              data-testid="preset-pack"
+              {...infoProps(
+                'Pack',
+                chosenPack
+                  ? `The list holds the ${chosenPack.count} presets of ${chosenPack.name}: ${chosenPack.description} All packs shows every preset again.`
+                  : pack === FACTORY_ONLY
+                    ? `The list holds the ${PRESETS.length} factory presets alone, five for each instrument. All packs adds the ${PACKS.length} packs, a hundred presets each.`
+                    : `Which presets the list holds. A pack is a hundred presets across every instrument that share one idea of sound; there are ${PACKS.length}. All packs shows them with the factory presets, ${PRESETS.length + PACK_PRESET_COUNT} in all.`,
+              )}
+            >
+              <option value={ALL_PACKS}>All packs · {PRESETS.length + PACK_PRESET_COUNT}</option>
+              <option value={FACTORY_ONLY}>Factory · {PRESETS.length}</option>
+              {PACKS.map(({ id, name, count }) => (
+                <option key={id} value={id}>
+                  {name} · {count}
+                </option>
+              ))}
+            </select>
+          </div>
+          {chosenPack && (
+            <p
+              className="border-t border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-muted"
+              title={chosenPack.description}
+              data-testid="preset-pack-note"
+              {...infoProps(chosenPack.name, `What this pack is: ${chosenPack.description}`)}
+            >
+              <span className="line-clamp-3">{chosenPack.description}</span>
+            </p>
+          )}
+          {packsWaiting && pack !== FACTORY_ONLY && (
+            <p className="flex h-5 items-center border-t border-al-line text-[10px] text-al-dim" data-testid="preset-packs-waiting">
+              {packsFailed ? (
+                <button
+                  type="button"
+                  onClick={fetchPacks}
+                  className="al-cell h-full min-w-0 flex-1 justify-start border-r-0 px-1.5 text-left"
+                  data-testid="preset-packs-retry"
+                  {...infoProps(
+                    'Fetch the packs',
+                    'The presets of the packs did not arrive, as when the page is offline. A press fetches them again. The factory presets are here meanwhile.',
+                  )}
+                >
+                  <span className="truncate">The packs did not arrive. Press to fetch them again.</span>
+                </button>
+              ) : (
+                <span
+                  className="truncate px-1.5"
+                  {...infoProps('Fetching the packs', 'The presets of the packs are fetched once the page is up, and kept from then on. The factory presets are here meanwhile.')}
+                >
+                  Fetching the packs…
+                </span>
+              )}
+            </p>
+          )}
+        </div>
+      )}
+    </PatchBrowser>
   )
 }
 

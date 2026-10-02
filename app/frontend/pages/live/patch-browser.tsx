@@ -41,6 +41,8 @@ export interface PatchRow<T extends Patch> {
   meta?: string
   /** A chain's effects by name, in signal order: the footer draws them as the bottom bar does. */
   steps?: readonly string[]
+  /** Where the row comes from, when the list holds rows from several places: the name of its pack. A search finds it by this, and the footer says it. */
+  source?: string
 }
 
 export interface PatchGroup<T extends Patch> {
@@ -84,7 +86,7 @@ export function groupPatches<T extends Patch>(
 export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: string): Searchable {
   return {
     name: row.patch.name,
-    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.patch.description],
+    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description],
   }
 }
 
@@ -152,6 +154,13 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
 }
 
 const NOTHING_MADE: readonly PatchRow<never>[] = []
+
+/**
+ * How many rows a list draws at first, and how many more each time its end
+ * comes into view. A list of thousands is searched and counted whole, but
+ * only what is being looked at is in the page.
+ */
+export const ROWS_AT_A_TIME = 200
 
 /** One row with the group it is in, as the search reads it. */
 interface Entry<T extends Patch> extends Searchable {
@@ -227,6 +236,9 @@ export default function PatchBrowser<T extends Patch>({
   const [chosen, setChosen] = useState<ListScope | null>(null)
   const [kind, setKind] = useState<string | null>(null)
   const { folded, toggle } = useFolds()
+  // How many rows are drawn, for the list as it stood when more were asked for: another search, chip, kind or set of rows starts from the first lot again.
+  const [more, setMore] = useState<{ rows: readonly PatchRow<T>[]; filter: string; scope: ListScope; kind: string | null; count: number } | null>(null)
+  const rest = useRef<HTMLButtonElement>(null)
   const { starred, recent, prefs } = usePickPrefs()
   // With a finger, the × of a made row asks twice.
   const twoPresses = useTwoPresses()
@@ -301,7 +313,7 @@ export default function PatchBrowser<T extends Patch>({
   // What the list shows changed under it: it starts from its top again.
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
-  }, [filter, scope, narrowed])
+  }, [filter, scope, narrowed, rows])
 
   // With Preview on, picking a row sounds it too, through the play cell's own path.
   function pick(patch: T) {
@@ -324,10 +336,43 @@ export default function PatchBrowser<T extends Patch>({
         : previewingId === id
           ? 'Stops the preview. Nothing else changes.'
           : infoText(idle, auditionInfo)
-  // The rows as they stand on screen, for the arrow keys: a folded group's are passed over.
-  const walkable = flat
-    ? shown
-    : ordered.flatMap((group) => (folded.has(groupKey(group)) ? [] : shown.filter((entry) => entry.group === group)))
+  const drawn =
+    more && more.rows === rows && more.filter === filter && more.scope === scope && more.kind === narrowed
+      ? more.count
+      : ROWS_AT_A_TIME
+  // The groups as they are drawn: each with all it holds, for its count, and the rows of it that are in the page.
+  let room = drawn
+  const sections = flat
+    ? []
+    : ordered.map((group) => {
+        const inside = shown.filter((entry) => entry.group === group)
+        const open = !folded.has(groupKey(group))
+        const reached = room > 0
+        const entries = open ? inside.slice(0, room) : []
+        room -= entries.length
+        return { group, inside, open, reached, entries }
+      })
+  // The rows as they stand on screen, for the arrow keys: a folded group's are passed over, and so is what is not drawn yet.
+  const walkable = flat ? shown.slice(0, drawn) : sections.flatMap((section) => section.entries)
+  const waiting =
+    (flat ? shown.length : sections.reduce((sum, section) => sum + (section.open ? section.inside.length : 0), 0)) -
+    walkable.length
+  const drawMore = () => setMore({ rows, filter, scope, kind: narrowed, count: drawn + ROWS_AT_A_TIME })
+  const drawMoreRef = useRef(drawMore)
+  drawMoreRef.current = drawMore
+  // The end of what is drawn coming into view draws the next lot, so scrolling never meets it.
+  useEffect(() => {
+    const row = rest.current
+    if (!row || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (seen) => {
+        if (seen.some((entry) => entry.isIntersecting)) drawMoreRef.current()
+      },
+      { root: list.current, rootMargin: '200px 0px' },
+    )
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [waiting > 0, drawn])
   const listKeys = useListKeys({
     container: list,
     rows: walkable,
@@ -564,14 +609,13 @@ export default function PatchBrowser<T extends Patch>({
           </p>
         ) : flat ? (
           <ul role="list" data-testid={`${noun}-found`}>
-            {shown.map(renderRow)}
+            {walkable.map(renderRow)}
           </ul>
         ) : (
-          ordered.map((group) => {
-            const inside = shown.filter((entry) => entry.group === group)
-            if (inside.length === 0) return null
+          sections.map(({ group, inside, open, reached, entries }) => {
+            // A group the drawn rows have not reached yet waits with them.
+            if (inside.length === 0 || !reached) return null
             const key = groupKey(group)
-            const open = !folded.has(key)
             return (
               <section
                 key={key}
@@ -591,10 +635,27 @@ export default function PatchBrowser<T extends Patch>({
                       : `One category of the factory ${plural}.`
                   }
                 />
-                {open && <ul role="list">{inside.map(renderRow)}</ul>}
+                {open && <ul role="list">{entries.map(renderRow)}</ul>}
               </section>
             )
           })
+        )}
+        {waiting > 0 && (
+          <button
+            ref={rest}
+            type="button"
+            onClick={drawMore}
+            title="Draws the next rows; scrolling to here does the same"
+            className="flex h-5 w-full items-center justify-between gap-1.5 border-b border-al-line pl-[26px] pr-1.5 text-left text-[10px] text-al-dim hover:bg-al-raised hover:text-al-text"
+            data-testid={`${noun}-rest`}
+            {...infoProps(
+              'More rows',
+              `The list draws ${ROWS_AT_A_TIME} rows at a time, and ${waiting} more are waiting below. Scrolling to here draws the next ones, and so does a press. The search and the counts always go by every one of the ${plural}.`,
+            )}
+          >
+            <span className="min-w-0 truncate">{waiting} more below</span>
+            <span className="al-list__aside shrink-0 text-al-muted">show more</span>
+          </button>
         )}
         {hidden > 0 && (
           <MoreRow
@@ -617,6 +678,16 @@ export default function PatchBrowser<T extends Patch>({
         {picked ? (
           <>
             <FooterTitle name={picked.patch.name} meta={picked.meta} />
+            {picked.source && (
+              <p
+                className="flex h-5 shrink-0 items-center gap-1.5 overflow-hidden border-b border-al-line px-1.5 text-[10px] text-al-muted"
+                data-testid={`${noun}-source`}
+                {...infoProps('Pack', `The pack this ${noun} belongs to. The Pack bar above the list narrows the list to one pack and says what the pack is.`)}
+              >
+                <span className="shrink-0 text-al-dim">Pack</span>
+                <span className="min-w-0 truncate">{picked.source}</span>
+              </p>
+            )}
             {picked.steps && picked.steps.length > 0 && (
               <div
                 className="flex h-5 shrink-0 items-center overflow-hidden border-b border-al-line px-1.5"
