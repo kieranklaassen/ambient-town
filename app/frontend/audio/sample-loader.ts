@@ -23,6 +23,7 @@ import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
 import { renderJobKey, type JobAudio, type RenderJob } from './render-jobs'
 import type { SoundLook } from './render-store'
 import { NotInBackground, type Renders } from './renders'
+import type { SoundReader } from './sound-look'
 import { takeSampleIdFromUrl } from './takes'
 import { moreUrgent, type Urgency } from './warmer'
 
@@ -30,8 +31,9 @@ import { moreUrgent, type Urgency } from './warmer'
 export interface SampleEngine {
   readonly context: { sampleRate: number }
   sample(sampleId: number): LoadedSample | undefined
-  adoptSample(sampleId: number, audio: PlanarAudio): Promise<LoadedSample>
-  loadSample(sampleId: number, encoded: ArrayBuffer): Promise<LoadedSample>
+  /** `read` has audio that comes without its look read for it somewhere the page is not held up (live-engine.ts). */
+  adoptSample(sampleId: number, audio: PlanarAudio, read?: SoundReader): Promise<LoadedSample>
+  loadSample(sampleId: number, encoded: ArrayBuffer, read?: SoundReader): Promise<LoadedSample>
   forgetSample(sampleId: number): void
 }
 
@@ -338,9 +340,16 @@ export class SampleLoader {
     // The audio is in hand: nothing is left to hurry but taking it in.
     entry.raise = () => {}
 
-    // Taking a sound in reads all of it once, on the page's own thread: for a
-    // sound nobody waits for, that is left to a moment the page has to spare,
-    // unless somebody asks for it meanwhile.
+    // Taking in a sound that was not rendered (a file, a take) reads all of
+    // it once. A long one is read by a worker, as badly wanted as the sound
+    // is by then; a short one on the page's own thread, as is everything
+    // where there are no workers: for a sound nobody waits for, that is left
+    // to a moment the page has to spare, unless somebody asks for it
+    // meanwhile.
+    const read: SoundReader = (heard) => {
+      entry.raise = (urgency) => void renders.read(heard, urgency)
+      return renders.read(heard, entry.asked ? 'now' : entry.urgency)
+    }
     if (!entry.asked) {
       await Promise.race([
         this.host.spare(),
@@ -359,7 +368,10 @@ export class SampleLoader {
     }
     const loaded =
       already ??
-      (audio ? await engine.adoptSample(sampleId, audio) : await engine.loadSample(sampleId, encoded!))
+      (audio
+        ? await engine.adoptSample(sampleId, audio, read)
+        : await engine.loadSample(sampleId, encoded!, read))
+    entry.raise = () => {}
 
     if (entry.asked) this.predicted.delete(sampleId)
     else this.predicted.set(sampleId, loaded.bytes)

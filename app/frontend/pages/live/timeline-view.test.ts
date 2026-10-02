@@ -27,6 +27,8 @@ import {
   zoomAnchor,
   zoomLabel,
   type Following,
+  gridColumnBeats,
+  zoomMax,
 } from './timeline-view'
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -270,5 +272,39 @@ describe('the view, kept for the next visit', () => {
     expect(readStoredFollow(blockedStorage)).toBe(true)
     expect(() => storeZoom(blockedStorage, 2)).not.toThrow()
     expect(() => storeFollow(blockedStorage, false)).not.toThrow()
+  })
+})
+
+describe('a piece longer or shorter than sixteen bars', () => {
+  it('zooms in to a sixteenth of the piece, and in a longer one as far as a bar', () => {
+    expect(zoomMax(16)).toBe(16)
+    expect(zoomMax(4)).toBe(16)
+    expect(zoomMax(64)).toBe(64)
+    expect(zoomMax(256)).toBe(256)
+    expect(clampZoom(40, zoomMax(64))).toBe(40)
+    expect(clampZoom(400, zoomMax(64))).toBe(64)
+    expect(clampZoom(40, zoomMax(16))).toBe(16)
+    // Left out, the piece is the field as long as it is now: sixteen bars here.
+    expect(clampZoom(40)).toBe(16)
+  })
+
+  it('keeps the ruler\'s labels apart however many bars are in the pane', () => {
+    // 256 bars in a 1000 px pane are about 1 px a beat: a label every 16 bars, not 128 of them on top of each other.
+    const pxPerBeat = 1000 / (256 * 4)
+    const step = rulerStepBeats(pxPerBeat)
+    expect(step).toBe(64)
+    expect(step * pxPerBeat).toBeGreaterThanOrEqual(36)
+    expect(rulerStepBeats(1000 / (64 * 4))).toBe(16)
+    // Sixteen bars seen whole are labelled as they were.
+    expect(rulerStepBeats(1000 / 64)).toBe(8)
+    expect(rulerStepBeats(0)).toBe(8)
+  })
+
+  it('keeps the grid\'s lines apart too: two beats a column until they would run together', () => {
+    expect(gridColumnBeats(1000 / 64)).toBe(2)
+    expect(gridColumnBeats(4)).toBe(2)
+    expect(gridColumnBeats(3.9)).toBe(4)
+    expect(gridColumnBeats(1000 / (256 * 4))).toBe(16)
+    expect(gridColumnBeats(0)).toBe(2)
   })
 })

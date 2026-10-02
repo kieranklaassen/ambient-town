@@ -783,6 +783,20 @@ describe('export_audio', () => {
     expect(host.log).toEqual(['export'])
   })
 
+  it('refuses more passes than an export of a long piece has room for, and says how many there is', async () => {
+    const host = hostThatExports()
+    await paint(host)
+    try {
+      // 256 bars at 120 bpm are 512 s a pass: seven fit the 64 minutes an export holds.
+      await call(host, 'set_length', { bars: 256 })
+      expect(await refusal(host, 'export_audio', { passes: 8 })).toContain('has room for: 7')
+      expect(host.log).toEqual([])
+      expect(await call(host, 'export_audio', { passes: 7 })).toMatchObject({ passes: 7 })
+    } finally {
+      await call(host, 'set_length', { bars: 16 })
+    }
+  })
+
   it('exports the format and the shape it is given, which the panel then shows', async () => {
     const host = hostThatExports()
     await paint(host)

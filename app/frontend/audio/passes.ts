@@ -126,11 +126,26 @@ export function driftRandom(seed: number, round: number): () => number {
 
 /** How many passes one export may hold: the render is one buffer in memory. */
 export const MAX_EXPORT_PASSES = 40
+/**
+ * How long one export may be, the tail aside: what forty passes of sixteen
+ * bars come to at the slowest tempo, which was the longest there was before a
+ * piece could be made longer.
+ */
+export const MAX_EXPORT_SEC = 3840
+
+/**
+ * The most passes an export of a piece this long may hold: forty, or as many
+ * as fit the longest export when the piece is long. Always at least the one.
+ */
+export function maxExportPasses(loopSec: number = LOOP_LENGTH_SEC): number {
+  if (!(loopSec > 0)) return MAX_EXPORT_PASSES
+  return Math.min(MAX_EXPORT_PASSES, Math.max(1, Math.floor(MAX_EXPORT_SEC / loopSec + 1e-9)))
+}
 
 /** A number of passes to export, from anything typed: a whole number from 1 to the most there may be. */
-export function clampExportPasses(passes: number): number {
+export function clampExportPasses(passes: number, most: number = maxExportPasses()): number {
   if (!Number.isFinite(passes)) return 1
-  return Math.min(MAX_EXPORT_PASSES, Math.max(1, Math.round(passes)))
+  return Math.min(most, Math.max(1, Math.round(passes)))
 }
 
 const EXPORT_PASSES_KEY = 'ambient-live.export-passes'
@@ -144,7 +159,8 @@ interface PassStorage {
 export function readStoredExportPasses(storage: PassStorage | null): number {
   try {
     const kept = storage?.getItem(EXPORT_PASSES_KEY)
-    return kept == null ? 1 : clampExportPasses(Number(kept))
+    // What was chosen, not what the piece that is open has room for: the page shows the fewer of the two.
+    return kept == null ? 1 : clampExportPasses(Number(kept), MAX_EXPORT_PASSES)
   } catch {
     return 1
   }
@@ -152,7 +168,7 @@ export function readStoredExportPasses(storage: PassStorage | null): number {
 
 export function storeExportPasses(storage: PassStorage | null, passes: number): void {
   try {
-    storage?.setItem(EXPORT_PASSES_KEY, String(clampExportPasses(passes)))
+    storage?.setItem(EXPORT_PASSES_KEY, String(clampExportPasses(passes, MAX_EXPORT_PASSES)))
   } catch {
     // Storage that cannot be written (a private window): the field keeps its value for the session.
   }

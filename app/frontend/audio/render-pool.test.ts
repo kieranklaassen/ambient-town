@@ -4,7 +4,13 @@ import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { CHAINS } from './factory'
 import type { RenderJob } from './render-jobs'
-import { WorkerRenderPool, renderLanes, type RenderRunner, type RenderWorker } from './render-pool'
+import {
+  InlineRenderRunner,
+  WorkerRenderPool,
+  renderLanes,
+  type RenderRunner,
+  type RenderWorker,
+} from './render-pool'
 import type { RenderAnswer, RenderAsk } from './render-worker'
 import { knownLook, type SoundLook } from './sound-look'
 
@@ -12,17 +18,21 @@ vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-proc
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
 
 const job = (soundId: string): RenderJob => ({ kind: 'sound', soundId })
-const soundOf = (ask: RenderAsk) => (ask.job.kind === 'sound' ? ask.job.soundId : '')
+const soundOf = (ask: RenderAsk) => ('job' in ask && ask.job.kind === 'sound' ? ask.job.soundId : '')
+const LOOK: SoundLook = { peaks: null, analysis: null, durationSec: 2 }
 
 /** A worker the test answers by hand. */
 class FakeWorker implements RenderWorker {
   onmessage: ((event: { data: RenderAnswer }) => void) | null = null
   onerror: ((event: unknown) => void) | null = null
   readonly asks: RenderAsk[] = []
+  /** What was given away with each ask instead of copied. */
+  readonly given: Transferable[][] = []
   terminated = false
 
-  postMessage(message: RenderAsk): void {
+  postMessage(message: RenderAsk, transfer: Transferable[] = []): void {
     this.asks.push(message)
+    this.given.push(transfer)
   }
 
   terminate(): void {
@@ -31,9 +41,15 @@ class FakeWorker implements RenderWorker {
 
   answer(value = 0.5, look?: SoundLook): void {
     const ask = this.asks.at(-1)!
+    if (!('job' in ask)) throw new Error('The last ask was no render.')
     this.onmessage?.({
       data: { id: ask.id, ok: true, sampleRate: ask.sampleRate, channels: [Float32Array.of(value)], look },
     })
+  }
+
+  /** Answers the last ask, a sound to read, with its look. */
+  describe(look: SoundLook = LOOK): void {
+    this.onmessage?.({ data: { id: this.asks.at(-1)!.id, ok: true, read: look } })
   }
 
   refuse(error: string): void {
@@ -47,6 +63,7 @@ function pool(lanes: number) {
     lanes: 1,
     offThread: false,
     run: vi.fn(async (): Promise<PlanarAudio> => ({ sampleRate: 1, channels: [Float32Array.of(9)] })),
+    read: vi.fn(async (): Promise<SoundLook> => ({ peaks: null, analysis: null, durationSec: 9 })),
     dispose: () => {},
   }
   const renders = new WorkerRenderPool(
@@ -70,6 +87,15 @@ describe('renderLanes', () => {
     // A browser that does not say is taken to have four.
     expect(renderLanes(undefined)).toBe(3)
     expect(renderLanes(1)).toBe(1)
+  })
+})
+
+describe('InlineRenderRunner', () => {
+  it('reads a sound for its look on the calling thread', async () => {
+    const look = await new InlineRenderRunner().read({ sampleRate: 48000, channels: [new Float32Array(24000)] })
+    expect(look.durationSec).toBe(0.5)
+    expect(look.peaks?.min).toHaveLength(512)
+    expect(look.analysis?.kind).toBe('texture')
   })
 })
 
@@ -156,6 +182,7 @@ describe('WorkerRenderPool', () => {
       lanes: 1,
       offThread: false,
       run: vi.fn(async (): Promise<PlanarAudio> => ({ sampleRate: 1, channels: [] })),
+      read: vi.fn(async (): Promise<SoundLook> => LOOK),
       dispose: () => {},
     }
     const renders = new WorkerRenderPool(
@@ -223,6 +250,58 @@ describe('WorkerRenderPool', () => {
     expect(sent.kind === 'chain' && sent.input?.key).toBe('sound:pad:1')
     workers[0].answer()
     await running
+  })
+
+  it('gives a worker a sound to read for its look, in turn with the renders', async () => {
+    const { renders, workers, inline } = pool(1)
+    const rendering = renders.run(job('a'), 48000)
+    const file = { sampleRate: 48000, channels: [new Float32Array(8), new Float32Array(8)] }
+    const reading = renders.read(file)
+    // One worker, one thing at a time: the read waits for the render before it.
+    expect(workers[0].asks).toHaveLength(1)
+    workers[0].answer()
+    await rendering
+    expect(workers[0].asks.at(-1)).toMatchObject({ read: file })
+    // The audio is given to the worker, not copied to it.
+    expect(workers[0].given.at(-1)).toEqual(file.channels.map((channel) => channel.buffer))
+    workers[0].describe()
+    expect(await reading).toBe(LOOK)
+    expect(inline.read).not.toHaveBeenCalled()
+  })
+
+  it('fails a read whose worker was lost: the audio went with it', async () => {
+    const { renders, workers, inline } = pool(1)
+    const proving = renders.run(job('a'), 48000)
+    workers[0].answer()
+    await proving
+    const lost = renders.read({ sampleRate: 48000, channels: [new Float32Array(8)] })
+    workers[0].onerror?.(new Event('error'))
+    await expect(lost).rejects.toThrow('lost')
+    expect(inline.read).not.toHaveBeenCalled()
+    // The pool goes on with another worker.
+    const next = renders.read({ sampleRate: 48000, channels: [new Float32Array(8)] })
+    workers[1].describe()
+    expect(await next).toBe(LOOK)
+  })
+
+  it('reads on the calling thread once the workers were given up on', async () => {
+    const { renders, workers, inline } = pool(1)
+    const first = renders.read({ sampleRate: 48000, channels: [new Float32Array(8)] })
+    // No worker could be loaded: the read that was sent is given up, and whoever asked reads what it kept.
+    workers[0].onerror?.(new Event('error'))
+    await expect(first).rejects.toThrow('lost')
+    expect(renders.inline).toBe(true)
+    expect((await renders.read({ sampleRate: 48000, channels: [new Float32Array(8)] })).durationSec).toBe(9)
+    expect(inline.read).toHaveBeenCalledTimes(1)
+  })
+
+  it('passes on a read the worker could not make, and a closed pool reads nothing', async () => {
+    const { renders, workers } = pool(1)
+    const refused = renders.read({ sampleRate: 48000, channels: [new Float32Array(8)] })
+    workers[0].refuse('Out of memory.')
+    await expect(refused).rejects.toThrow('Out of memory')
+    renders.dispose()
+    await expect(renders.read({ sampleRate: 48000, channels: [new Float32Array(8)] })).rejects.toThrow('closed')
   })
 
   it('stops its workers and fails what was under way when it is closed', async () => {

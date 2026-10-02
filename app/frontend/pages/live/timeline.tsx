@@ -21,12 +21,12 @@ import {
   type InfoEntry,
 } from '@kieranklaassen/live-mix/react'
 
-import { BEATS_PER_BAR, FIELD_BARS, FIELD_BEATS } from '@/audio/tempo'
+import { BEATS_PER_BAR, FIELD_BARS, MAX_BARS, MIN_BARS, barsLabel } from '@/audio/tempo'
 
 import DepthRuler from './depth-ruler'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
-import { formatShortcutKeys, isMacPlatform } from './keymap'
+import { formatShortcutKeys, isMacPlatform, shortcutLabel } from './keymap'
 import {
   PAINT_TOOLS,
   automationAt,
@@ -73,6 +73,7 @@ import {
   followPlaying,
   followScroll,
   barLabel,
+  gridColumnBeats,
   rulerStepBeats,
   scrollForAnchor,
   wheelZoom,
@@ -81,16 +82,16 @@ import {
   type ZoomAnchor,
 } from './timeline-view'
 import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
+import { LENGTH_SHIFT_STEP, useLengthDrag } from './use-length-drag'
 import type { KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
 
 export type { TransportState } from './transport'
 
-/** One column of the field's grid is this many beats: a second, at 120 bpm. */
-const COLUMN_BEATS = 2
-/** The field draws its stronger line every fourth column, which is every second bar; zoomed out, the ruler labels those. */
+/** The field draws its stronger line every fourth column of its grid: every second bar, until a long piece seen whole spreads the columns out. */
 const MAJOR_COLUMNS = 4
-const MAJOR_BEATS = COLUMN_BEATS * MAJOR_COLUMNS
+/** The ruler's stronger marks: every second bar. */
+const MAJOR_BEATS = 2 * BEATS_PER_BAR
 /** A wheel that reports lines, not pixels, moves about this much a line. */
 const WHEEL_LINE_PX = 16
 /** What a take says on itself while it is still being played. */
@@ -352,6 +353,15 @@ interface TimelineProps {
   onProposalPress?: (proposal: Proposal) => void
   /** The ghost under the pointer changed; null when it is over none. */
   onProposalHover?: (proposal: Proposal | null) => void
+  /** How many bars the piece is: the ruler, the grid and the brace along the top of the ruler run to its end. */
+  bars?: number
+  /** The loop is on: the brace is lit. */
+  loopEnabled?: boolean
+  /**
+   * The end of the brace was dragged or stepped to this many bars. A drag is
+   * one gesture, every length it passes through; left out, the end does not move.
+   */
+  onBarsChange?: (bars: number) => void
   /** The tool row above the ruler. */
   toolbar?: ReactNode
   /** The markers, in their lane under the ruler; left out, the timeline has no lane. */
@@ -405,17 +415,23 @@ export default function Timeline({
   onProposalDrop,
   onProposalPress,
   onProposalHover,
+  bars = FIELD_BARS,
+  loopEnabled = true,
+  onBarsChange,
   toolbar,
   markers,
   className = '',
   style,
 }: TimelineProps) {
+  const fieldBeats = bars * BEATS_PER_BAR
   const laneRef = useRef<HTMLDivElement>(null)
   // The room the pane has for the field: as wide as the loop is drawn, and as
   // tall as there is. The field is fitted into it, every row of the room.
   const roomRef = useRef<HTMLDivElement>(null)
   // The pane the loop is seen through; zoomed in, the loop scrolls inside it.
   const viewRef = useRef<HTMLDivElement>(null)
+  // What the pane scrolls over: as wide as the zoom makes the loop.
+  const extentRef = useRef<HTMLDivElement>(null)
   const [scrollPx, setScrollPx] = useState(0)
   // The scroll this component last set, so a scroll event can tell a hand from its own.
   const ownScrollRef = useRef(0)
@@ -478,6 +494,26 @@ export default function Timeline({
     null,
   )
   const clipDrag = useClipDrag({ laneRef, onClipChange, onGestureStart, onGestureEnd })
+  // The end of the brace, dragged: for as long as it is, the scale stands still (see `use-length-drag`).
+  const lengthDrag = useLengthDrag({
+    viewRef,
+    extentRef,
+    bars,
+    pxPerBeat: size.width > 0 ? size.width / fieldBeats : 0,
+    onBarsChange,
+    onGestureStart,
+    onGestureEnd,
+    onHold: () => onFollowHold('edit'),
+    onScroll: (scrollLeft) => {
+      ownScrollRef.current = scrollLeft
+      setScrollPx(scrollLeft)
+    },
+  })
+  const lengthView = lengthDrag.view
+  const lengthDraggingRef = useRef(false)
+  lengthDraggingRef.current = lengthView !== null
+  // How wide the loop is drawn: what the pane measured, or while the end is dragged, its bars at the scale the drag began at.
+  const loopPx = lengthView ? fieldBeats * lengthView.pxPerBeat : size.width
   const [hover, setHover] = useState<Hover | null>(null)
   const hoverRef = useRef<Hover | null>(null)
 
@@ -579,6 +615,8 @@ export default function Timeline({
       const lines = event.deltaMode === 1 ? WHEEL_LINE_PX : 1
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault()
+        // The scale stands still while the end of the brace is dragged.
+        if (lengthDraggingRef.current) return
         const next = wheelZoom(zoomRef.current, event.deltaY * lines)
         if (next === zoomRef.current) return
         const bounds = view.getBoundingClientRect()
@@ -602,14 +640,31 @@ export default function Timeline({
     return () => view.removeEventListener('wheel', onWheel)
   }, [])
 
-  const pxPerSec = size.width > 0 ? size.width / LOOP_LENGTH_SEC : 0
+  const pxPerSec = loopPx > 0 ? loopPx / LOOP_LENGTH_SEC : 0
+  const lengthDragging = lengthView !== null
+
+  // The end of the brace was let go: the loop is fitted to the pane again, so
+  // measure it now, not a frame later with the strokes drawn at the drag's scale.
+  useLayoutEffect(() => {
+    const room = roomRef.current
+    const view = viewRef.current
+    if (lengthDragging || !room || !view) return
+    setSize((previous) =>
+      previous.width === room.clientWidth && previous.height === room.clientHeight
+        ? previous
+        : { width: room.clientWidth, height: room.clientHeight },
+    )
+    ownScrollRef.current = view.scrollLeft
+    setScrollPx(view.scrollLeft)
+  }, [lengthDragging])
 
   // Following. Stopped, the view goes to a playhead that is out of sight.
   // Playing, it holds the playhead in the middle and the loop runs past.
   useLayoutEffect(() => {
     const view = viewRef.current
-    if (!follow || !playing || !view || pxPerSec <= 0) followingRef.current = null
-    if (!follow || !view || pxPerSec <= 0) return
+    if (!follow || !playing || !view || pxPerSec <= 0 || lengthDragging) followingRef.current = null
+    // The pane is the drag's while the end of the brace is held.
+    if (!follow || !view || pxPerSec <= 0 || lengthDragging) return
     // Just laid out at another zoom: this runs again once the new width is known.
     if (roomRef.current?.clientWidth !== size.width) return
     const extent = {
@@ -629,7 +684,7 @@ export default function Timeline({
     if (next === null) return
     scrollViewTo(next.scrollLeft)
     followingRef.current = { ...next, scrollLeft: view.scrollLeft }
-  }, [follow, playing, playheadSec, pxPerSec, size.width])
+  }, [follow, playing, playheadSec, pxPerSec, size.width, lengthDragging])
 
   function handleViewScroll() {
     const view = viewRef.current
@@ -642,11 +697,13 @@ export default function Timeline({
 
   // The ruler counts bars, and the grid under it is beats: both keep their
   // places on the pane when the tempo changes, and the seconds between them do not.
-  const pxPerBeat = size.width > 0 ? size.width / FIELD_BEATS : 0
+  const pxPerBeat = loopPx > 0 ? loopPx / fieldBeats : 0
   const rulerMarks = useMemo(() => {
     const step = pxPerBeat > 0 ? rulerStepBeats(pxPerBeat) : MAJOR_BEATS
-    return Array.from({ length: FIELD_BEATS / step }, (_, i) => i * step)
-  }, [pxPerBeat])
+    return Array.from({ length: Math.ceil(fieldBeats / step) }, (_, i) => i * step)
+  }, [pxPerBeat, fieldBeats])
+  // In a long piece seen whole the grid's columns are whole bars, then pairs of them: its lines never run together.
+  const columnBeats = gridColumnBeats(pxPerBeat)
   // The whole room in the pane, however tall the pane is: nothing painted is ever under its edge.
   const rowPx = rowPxFor(size.height)
   const fieldPx = ROOM_ROWS * rowPx
@@ -1029,7 +1086,7 @@ export default function Timeline({
       aria-label="Paint field"
       {...infoProps(
         'Paint field',
-        `The loop as a field to paint on: ${FIELD_BARS} bars from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
+        `The loop as a field to paint on: ${barsLabel(bars)} from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
       )}
     >
       {toolbar}
@@ -1056,7 +1113,18 @@ export default function Timeline({
             data-testid="timeline-view"
             data-zoom={zoom}
           >
-            <div className="flex min-h-0 flex-1 flex-col" style={{ width: `${zoom * 100}%` }}>
+            <div
+              // While the end of the brace is dragged the pane scrolls over this, which only grows; otherwise it is nothing.
+              ref={extentRef}
+              aria-hidden="true"
+              className="h-0 shrink-0"
+              style={{ width: lengthView ? lengthView.extentPx : 0 }}
+            />
+            <div
+              className="relative flex min-h-0 flex-1 flex-col"
+              style={{ width: lengthView ? loopPx : `${zoom * 100}%` }}
+              data-testid="timeline-loop"
+            >
               <div
                 className="relative h-5 shrink-0 cursor-pointer border-b border-al-border bg-al-panel"
                 onClick={(event) => {
@@ -1069,7 +1137,8 @@ export default function Timeline({
                 {...infoProps(
                   'Time ruler',
                   infoText(
-                    `The bars of the loop, 1 to ${FIELD_BARS}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
+                    `The bars of the loop, 1 to ${bars}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
+                    'The brace along the top is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
                     startMarked && 'The triangle left behind marks where the playhead was last put.',
                   ),
@@ -1081,7 +1150,7 @@ export default function Timeline({
                     className={`absolute inset-y-0 border-l pl-1 font-mono text-[9px] leading-5 tabular-nums ${
                       beat % MAJOR_BEATS === 0 ? 'border-al-rule text-al-dim' : 'border-al-border text-al-dim/70'
                     }`}
-                    style={{ left: `${(beat / FIELD_BEATS) * 100}%` }}
+                    style={{ left: `${(beat / fieldBeats) * 100}%` }}
                     data-beat={beat}
                   >
                     {barLabel(beat, BEATS_PER_BAR)}
@@ -1110,7 +1179,43 @@ export default function Timeline({
                   style={{ left: playheadPx }}
                   {...PLAYHEAD_INFO}
                 />
+                <div
+                  // The loop brace: the whole piece, lit while the loop is on.
+                  className={`pointer-events-none absolute inset-x-0 top-0 h-1.5 border-x-2 border-t-2 ${
+                    loopEnabled ? 'border-al-accent' : 'border-al-muted/40'
+                  }`}
+                  data-testid="loop-brace"
+                  data-lit={loopEnabled}
+                  data-bars={bars}
+                />
               </div>
+              {onBarsChange && (
+                <div
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Length of the piece"
+                  aria-orientation="horizontal"
+                  aria-valuemin={MIN_BARS}
+                  aria-valuemax={MAX_BARS}
+                  aria-valuenow={bars}
+                  aria-valuetext={barsLabel(bars)}
+                  // The post at the end of the brace: always drawn, so there is something to take hold of.
+                  className={`absolute top-0 right-0 z-10 h-5 w-2.5 cursor-ew-resize touch-none border-r-4 ${
+                    loopEnabled ? 'border-al-accent' : 'border-al-muted/60'
+                  } ${lengthDragging ? 'bg-al-accent/40' : 'hover:bg-al-accent/30 focus-visible:bg-al-accent/30'}`}
+                  title={`The piece is ${barsLabel(bars)}: drag to make it longer or shorter`}
+                  data-testid="loop-brace-end"
+                  {...lengthDrag.handleProps}
+                  {...infoProps(
+                    'Loop brace',
+                    infoText(
+                      `The brace along the top of the ruler is the loop: the whole piece, ${barsLabel(bars)}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}).`,
+                      'Drag its end to make the piece longer or shorter, to the bar. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.',
+                      `With the end focused the arrow keys step it a bar, Shift ${LENGTH_SHIFT_STEP}. Bars above the ruler types the length, and ×2 there duplicates the loop.`,
+                    ),
+                  )}
+                />
+              )}
               {markers && <MarkerLane {...markers} />}
               <div
                 ref={roomRef}
@@ -1120,7 +1225,7 @@ export default function Timeline({
               >
                 <PaintField
                   ref={laneRef}
-                  columnPx={pxPerBeat > 0 ? pxPerBeat * COLUMN_BEATS : undefined}
+                  columnPx={pxPerBeat > 0 ? pxPerBeat * columnBeats : undefined}
                   rowPx={rowPx}
                   majorColumns={MAJOR_COLUMNS}
                   majorRows={2}
@@ -1150,7 +1255,7 @@ export default function Timeline({
                     <p
                       // Over the part of the loop that is in the pane, however far in it is zoomed.
                       className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
-                      style={{ left: scrollPx, width: size.width / zoom }}
+                      style={{ left: scrollPx, width: Math.min(loopPx, size.width / zoom) }}
                       data-testid="timeline-empty"
                     >
                       <span className="bg-al-sunken px-2">
@@ -1346,7 +1451,7 @@ export default function Timeline({
               </div>
             </div>
           </div>
-          {zoom > 1 && size.width > 0 && (
+          {zoom > 1 && size.width > 0 && !lengthDragging && (
             // Which part of the loop is in the pane: the whole width is the whole loop.
             <div
               aria-hidden="true"
