@@ -17,7 +17,7 @@ import {
 import { strokePlace } from './paint-depth'
 import { automationBreakpoints } from './regions-to-clips'
 import { effectiveFades, eraseSpan, reverseClip, strokeGainDb } from './timeline-clips'
-import { createSampleRegion, type SampleRegion } from './timeline-model'
+import { ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 
 // 3..7 s on the timeline, entering a 10 s source at 1.5 s.
 function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
@@ -218,6 +218,26 @@ describe('strokes in the document', () => {
       strokeGainDb(4) + strokePlace({ row: 0, rows: 4 }).levelDb,
     )
     expect(track(opened.score, 7).clips[0].meta).toEqual({ paint: { row: 0, rows: 4, z: 0 } })
+  })
+
+  it('brings a stroke saved on a row under the room up to the back wall', () => {
+    const made = new Arrangement()
+    made.commit([stroke(), stroke({ id: 'b', startSec: 12, rows: 1 })], 'Paint')
+    const saved = JSON.parse(made.serialize()) as Score
+    const [a, b] = track(saved, 7).clips
+    // As the field wrote it when it had as many rows as the window was tall.
+    a.meta = { paint: { row: 31, rows: 2, z: 0 } }
+    b.meta = { paint: { row: ROOM_ROWS, rows: 1, z: 1 } }
+
+    const opened = new Arrangement(saved)
+    expect(opened.strokes.map((item) => [item.id, item.row])).toEqual([
+      ['a', ROOM_ROWS - 2],
+      ['b', ROOM_ROWS - 1],
+    ])
+    // The document says so too, and plays the stroke where it now is.
+    const clip = track(opened.score, 7).clips[0]
+    expect(clip.meta).toEqual({ paint: { row: ROOM_ROWS - 2, rows: 2, z: 0 } })
+    expect(clip.gainDb).toBe(strokeGainDb(2) + strokePlace({ row: ROOM_ROWS - 2, rows: 2 }).levelDb)
   })
 
   it('reads a level it cannot make sense of as 0 dB, and one past the range as the end of it', () => {

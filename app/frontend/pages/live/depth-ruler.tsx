@@ -30,14 +30,15 @@ function levelLabel(db: number): string {
 }
 
 /**
- * The level marks that fit a field `heightPx` tall: one where a stroke on the
- * top row has its middle, then every few rows down to the back. A flat field
- * has the one at the top, since every row plays the same.
+ * The level marks down a field `heightPx` tall with rows `rowPx` tall: one
+ * where a stroke on the top row has its middle, then every few rows down to
+ * the back. A flat field has the one at the top, since every row plays the
+ * same.
  */
-export function depthMarks(heightPx: number, amount: number): DepthMark[] {
+export function depthMarks(heightPx: number, amount: number, rowPx: number = ROW_PX): DepthMark[] {
   const marks: DepthMark[] = []
   for (let down = 0; down <= DEPTH_ROWS; down += MARK_ROWS) {
-    const y = (down + 1) * ROW_PX
+    const y = (down + 1) * rowPx
     if (y > heightPx) break
     marks.push({ y, label: levelLabel(placeAt(down + 1, amount).levelDb) })
     if (amount <= 0) break
@@ -51,11 +52,11 @@ export function panX(pan: number): number {
 }
 
 /** The line a stroke's pan follows down a field `heightPx` tall, as SVG path data. */
-export function depthWeavePath(heightPx: number, amount: number): string {
+export function depthWeavePath(heightPx: number, amount: number, rowPx: number = ROW_PX): string {
   const points: string[] = []
   for (let y = 0; y < heightPx + WEAVE_STEP_PX; y += WEAVE_STEP_PX) {
     const at = Math.min(y, heightPx)
-    const x = panX(placeAt(at / ROW_PX, amount).pan)
+    const x = panX(placeAt(at / rowPx, amount).pan)
     points.push(`${points.length === 0 ? 'M' : 'L'}${x.toFixed(1)} ${at}`)
   }
   return points.join(' ')
@@ -64,13 +65,19 @@ export function depthWeavePath(heightPx: number, amount: number): string {
 interface DepthRulerProps {
   /** How much the depth does, 0..1. */
   amount: number
-  /** Height of the field, in px. */
+  /** Height of the field, in px, and of one of its rows. */
   heightPx: number
+  rowPx?: number
   /** The stroke whose place is pointed out: the selected one. */
   marked: StrokeRows | null
 }
 
-export default function DepthRuler({ amount, heightPx, marked }: DepthRulerProps) {
+export default function DepthRuler({
+  amount,
+  heightPx,
+  rowPx = ROW_PX,
+  marked,
+}: DepthRulerProps) {
   const markedRow = marked ? strokeCentreRow(marked) : null
   const markedPlace = markedRow === null ? null : placeAt(markedRow, amount)
   return (
@@ -86,7 +93,7 @@ export default function DepthRuler({ amount, heightPx, marked }: DepthRulerProps
         Depth
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {depthMarks(heightPx, amount).map((mark) => (
+        {depthMarks(heightPx, amount, rowPx).map((mark) => (
           <span
             key={mark.y}
             className="absolute left-0 w-4 border-t border-al-rule pl-1 font-mono text-[9px] leading-[11px] text-al-dim tabular-nums"
@@ -112,7 +119,7 @@ export default function DepthRuler({ amount, heightPx, marked }: DepthRulerProps
               strokeWidth={1}
             />
             <path
-              d={depthWeavePath(heightPx, amount)}
+              d={depthWeavePath(heightPx, amount, rowPx)}
               fill="none"
               className="stroke-al-muted"
               strokeWidth={1}
@@ -121,7 +128,7 @@ export default function DepthRuler({ amount, heightPx, marked }: DepthRulerProps
             {markedRow !== null && markedPlace && (
               <circle
                 cx={panX(markedPlace.pan)}
-                cy={Math.min(heightPx, markedRow * ROW_PX)}
+                cy={Math.min(heightPx, markedRow * rowPx)}
                 r={2.5}
                 className="fill-al-text"
                 data-testid="depth-marker"
