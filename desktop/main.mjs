@@ -50,6 +50,7 @@ import { startBridge } from '../bridge/server.mjs'
 import { AgentKey } from './agent-key.mjs'
 import { chooseModel, modelNow } from './agent-model.mjs'
 import { TurnFailed, answerTurn } from './agent-turn.mjs'
+import { permits, restrictedPick } from './permissions.mjs'
 import { SESSION_EXTENSION, SESSION_KIND, SessionFiles, sessionFileAmong } from './session-files.mjs'
 import { UsageMeter } from './usage.mjs'
 
@@ -99,13 +100,6 @@ const ISOLATION = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
   'Cross-Origin-Resource-Policy': 'same-origin',
 }
-
-/**
- * What the page may ask for: the microphone for live input, MIDI for
- * controllers (with sysex, which an Ableton Push takes its pad colours by),
- * and USB for the display of a Push and nothing else.
- */
-const PERMISSIONS = new Set(['media', 'midi', 'midiSysex', 'usb'])
 
 /** Ableton's USB vendor id, and the Push 2 and the Push 3 under it. */
 const ABLETON_USB_VENDOR = 0x2982
@@ -241,11 +235,13 @@ const fromApp = (url) => typeof url === 'string' && url.startsWith(`${ORIGIN}/`)
 
 function allowPermissions() {
   const { defaultSession } = session
+  // What the page may ask for is in permissions.mjs: the microphone, MIDI, the
+  // display of a Push, and reading a folder of sounds the person picked.
   defaultSession.setPermissionCheckHandler(
-    (_contents, permission, origin) => PERMISSIONS.has(permission) && fromApp(`${origin}/`),
+    (_contents, permission, origin, details) => permits(permission, details) && fromApp(`${origin}/`),
   )
-  defaultSession.setPermissionRequestHandler((contents, permission, grant) => {
-    if (!PERMISSIONS.has(permission) || !fromApp(contents.getURL())) {
+  defaultSession.setPermissionRequestHandler((contents, permission, grant, details) => {
+    if (!permits(permission, details) || !fromApp(contents.getURL())) {
       grant(false)
       return
     }
@@ -255,6 +251,11 @@ function allowPermissions() {
       return
     }
     grant(true)
+  })
+  // A folder of sounds picked for the Local tab that a browser would keep a web
+  // page out of, such as Downloads. Electron waits for this answer.
+  defaultSession.on('file-system-access-restricted', (_event, details, answer) => {
+    answer(fromApp(`${String(details.origin).replace(/\/$/, '')}/`) ? restrictedPick(details) : 'deny')
   })
   // The Push display. A browser shows a chooser for `navigator.usb.requestDevice`;
   // here the page only ever asks for a Push, so the one plugged in is the answer.

@@ -1536,3 +1536,120 @@ describe(
     })
   },
 )
+
+/** A whole number in `width` bytes, the big end first. */
+const bigEndian = (value, width) => {
+  const bytes = Buffer.alloc(width)
+  bytes.writeUIntBE(value >>> 0, 0, width)
+  return bytes
+}
+
+/** A sine as an AIFF file: 16-bit, one channel, 44.1 kHz, which a Mac writes and Chromium has no reader for. */
+function aiffTone(seconds = 0.4) {
+  const frames = Math.round(seconds * 44100)
+  const samples = Buffer.alloc(frames * 2)
+  for (let i = 0; i < frames; i += 1) samples.writeInt16BE(Math.round(Math.sin((i / 44100) * 2 * Math.PI * 330) * 16384), i * 2)
+  // 44100 as the 80-bit float an AIFF says its rate in.
+  const rate = Buffer.from([0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0])
+  const comm = Buffer.concat([bigEndian(1, 2), bigEndian(frames, 4), bigEndian(16, 2), rate])
+  const ssnd = Buffer.concat([bigEndian(0, 4), bigEndian(0, 4), samples])
+  const body = Buffer.concat([
+    Buffer.from('AIFF'),
+    Buffer.from('COMM'),
+    bigEndian(comm.length, 4),
+    comm,
+    Buffer.from('SSND'),
+    bigEndian(ssnd.length, 4),
+    ssnd,
+  ])
+  return Buffer.concat([Buffer.from('FORM'), bigEndian(body.length, 4), body])
+}
+
+describe(
+  'Ambient Town desktop and a folder of sounds',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let folder
+    let app
+    let page
+    let problems
+
+    const call = (tool, args = {}) =>
+      page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      folder = join(home, 'Music', 'Sounds')
+      mkdirSync(folder, { recursive: true })
+      // One of each kind the encoders here make, as they are in the checkout.
+      cpSync(join(desktop, 'test', 'sounds'), folder, { recursive: true })
+      writeFileSync(join(folder, 'tone.aif'), aiffTone())
+      writeFileSync(join(folder, 'notes.wav'), 'this is not audio at all')
+      // What a Mac leaves beside a file on a drive that is not its own.
+      writeFileSync(join(folder, '._tone.mp3'), 'Mac OS X        ')
+      writeFileSync(join(folder, 'cover.jpg'), 'not listed')
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      await page.getByTestId('audio-started').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('lists the audio files of a folder, in the order of their names', async () => {
+      await page.getByTestId('browser-tab-local').click()
+      // Driven as this test drives it, the page takes its files from a file input; a person gets the system's folder dialog.
+      const chooser = page.waitForEvent('filechooser')
+      await page.getByTestId('open-local-folder').click()
+      await (await chooser).setFiles(folder)
+      await page.getByTestId('clear-local-folder').waitFor()
+      const listed = await call('list_sounds', { source: 'local' })
+      assert.deepEqual(
+        listed.result.sounds.map((sound) => sound.name),
+        ['lossless.m4a', 'notes.wav', 'tone.aif', 'tone.flac', 'tone.m4a', 'tone.mp3', 'tone.ogg', 'tone.opus'],
+      )
+    })
+
+    it('decodes MP3, AAC in M4A, FLAC, Ogg, Opus and AIFF', async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      for (const name of ['tone.mp3', 'tone.m4a', 'tone.flac', 'tone.ogg', 'tone.opus', 'tone.aif']) {
+        const heard = await call('get_sound', { soundId: sounds.find((sound) => sound.name === name).soundId, analyze: true })
+        assert.equal(heard.ok, true, `${name}: ${heard.error}`)
+        // Four tenths of a second of a sine at half scale, whatever it was packed as.
+        assert.ok(Math.abs(heard.result.durationSec - 0.4) < 0.1, `${name} is ${heard.result.durationSec} s long`)
+        assert.ok(heard.result.level.peakDb > -9 && heard.result.level.peakDb < -3, `${name} peaks at ${heard.result.level.peakDb} dB`)
+      }
+    })
+
+    it('says on its row why a file cannot be read, and lists it all the same', async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      const reasons = {
+        'lossless.m4a': 'Apple Lossless (ALAC) cannot be decoded here. AAC in an M4A file can, and so can FLAC.',
+        'notes.wav': 'This is not an audio file the app knows, whatever its name says.',
+      }
+      for (const [name, reason] of Object.entries(reasons)) {
+        const heard = await call('get_sound', { soundId: sounds.find((sound) => sound.name === name).soundId, analyze: true })
+        assert.equal(heard.ok, false, name)
+        assert.ok(heard.error.endsWith(reason), heard.error)
+      }
+      const rows = page.locator('[data-testid="sample-row"][data-unreadable]')
+      await assert.doesNotReject(rows.nth(1).waitFor())
+      assert.equal(await rows.count(), 2)
+      assert.deepEqual(await rows.getByTestId('sample-unreadable').allTextContents(), ['unreadable', 'unreadable'])
+      assert.equal(await rows.first().getAttribute('title'), reasons['lossless.m4a'])
+      // The agent reads the same sentence, and the rest of the list is as it was.
+      const after = (await call('list_sounds', { source: 'local' })).result.sounds
+      assert.deepEqual(
+        after.filter((sound) => sound.unreadable).map((sound) => [sound.name, sound.unreadable]),
+        Object.entries(reasons),
+      )
+      assert.equal(after.length, 8)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)

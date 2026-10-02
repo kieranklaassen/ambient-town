@@ -128,6 +128,21 @@ describe('list_sounds', () => {
     ])
   })
 
+  it('says why a file that was tried and could not be read is silent, on its row and when asked of it', async () => {
+    const host = createTestHost()
+    const [lossless, fine] = withLocalFiles(host, 'lossless.m4a', 'rain.aif')
+    const why = 'Apple Lossless (ALAC) cannot be decoded here. AAC in an M4A file can, and so can FLAC.'
+    const state = host.state
+    host.state = () => ({ ...state(), sampleFaults: new Map([[lossless.id, why]]) })
+    const { sounds } = await call(host, 'list_sounds', { source: 'local' })
+    expect(sounds).toEqual([
+      { soundId: lossless.id, name: lossless.name, source: 'local', kind: null, durationSec: null, strokes: 0, unreadable: why },
+      { soundId: fine.id, name: fine.name, source: 'local', kind: null, durationSec: null, strokes: 0 },
+    ])
+    expect((await call(host, 'get_sound', { soundId: lossless.id })).unreadable).toBe(why)
+    expect((await call(host, 'get_sound', { soundId: fine.id })).unreadable).toBeUndefined()
+  })
+
   it('filters by where a sound is from', async () => {
     const host = createTestHost({ library: [FERRY, GULLS] })
     host.made.saveSound(MADE)

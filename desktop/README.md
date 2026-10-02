@@ -105,6 +105,17 @@ the host. Auto follows the audio device; raise it if a plug-in crackles. It
 adds that much latency to the channel the plug-in is on, and takes effect for
 plug-ins added afterwards.
 
+## Folders of sounds
+
+**Open folder** on the Local tab of the browser pane shows the system's folder
+panel, and the page is let read the folder that was picked and what is under
+it, nothing else, and never write to it (`permissions.mjs`). Chromium holds
+some folders back from a web page (the home folder, Downloads, Documents, the
+Desktop) and asks before handing one over; here the person picking it in the
+panel is the answer, so those open like any other. A single file from such a
+place is not handed over that way. The README of the app has the kinds of
+file that are read.
+
 ## Ableton Push
 
 The app gives the page MIDI with sysex and the USB device of an Ableton Push

@@ -90,7 +90,6 @@ import {
   type ParamLane,
   type Patch,
   type PatchInsertHost,
-  type KnownSample,
   type PlanarAudio,
   type Score,
   type ScoreRenderer,
@@ -146,6 +145,7 @@ import {
   type OutputOptions,
   type SinkContext,
 } from './audio-output'
+import { decodeAudioFile } from './audio-file'
 import { preferPlaybackSession } from './audio-session'
 import { InputFormat, type InputMode } from './input-format'
 import { KEEP_SECTION_GAP_SEC } from './keep-plan'
@@ -1839,19 +1839,18 @@ export class LiveEngine {
   // is what the codec-free core receives when auditioned. Decoding runs on
   // the engine's context so the PCM is already at the core's sample rate.
   //
-  // The store reads all of what it decodes for its waveform and its kind, on
-  // this thread. With `read`, the file is decoded here first and read for
-  // that look wherever `read` has it read (a worker), and the store takes
-  // the look with the audio.
+  // The file is decoded here and not by the store: a kind the browser has no
+  // reader for (an AIFF, a CAF) goes through as the WAV of its samples, and
+  // one that cannot be decoded is refused with the reason (audio-file.ts).
+  //
+  // The store reads all of what it is given for its waveform and its kind,
+  // on this thread. With `read`, the audio is read for that look wherever
+  // `read` has it read (a worker), and the store takes the look with the
+  // audio.
   async loadSample(sampleId: number, encoded: ArrayBuffer, read?: SoundReader): Promise<LoadedSample> {
-    let source: ArrayBuffer | AudioBuffer = encoded
-    let known: KnownSample | undefined
-    if (read) {
-      const buffer = await this.context.decodeAudioData(encoded)
-      source = buffer
-      known = knownSample(await lookFrom(read, wholeBuffer(buffer)))
-    }
-    const loaded = await this.engine.samples.load(String(sampleId), source, known)
+    const buffer = await decodeAudioFile(this.context, encoded)
+    const known = read ? knownSample(await lookFrom(read, wholeBuffer(buffer))) : undefined
+    const loaded = await this.engine.samples.load(String(sampleId), buffer, known)
     if (sampleId === this.instrumentSampleId) this.feedInstrument()
     return loaded
   }

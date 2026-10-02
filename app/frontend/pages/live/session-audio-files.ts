@@ -23,6 +23,7 @@
 import { decodeWav, planarFromAudioBuffer, readWavInfo, type PlanarAudio, type Score } from '@kieranklaassen/live-mix'
 
 import { brushLaneId, brushTrackName, brushTrimId, sampleSourceId } from '@/audio/arrangement-score'
+import { audioExtension, audioExtensionOf, audioTypeOf, decodeAudioFile } from '@/audio/audio-file'
 import { FACTORY_SAMPLE_ID_BASE } from '@/audio/factory-sounds'
 import { nextTakeSampleId, takeUrl } from '@/audio/takes'
 
@@ -76,33 +77,6 @@ export function isSavedSoundFile(value: unknown): value is SavedSoundFile {
 
 // What kind of file it is ------------------------------------------------------------
 
-/**
- * The kinds of audio file the app takes in (local-folder.ts, and what the
- * Rails app lets into the Library), each extension with a media type it goes
- * by. The first row of an extension has its usual type, and the first row of
- * a type its usual extension.
- */
-const KINDS: readonly (readonly [extension: string, type: string])[] = [
-  ['wav', 'audio/wav'],
-  ['wave', 'audio/wav'],
-  ['wav', 'audio/wave'],
-  ['mp3', 'audio/mpeg'],
-  ['mp3', 'audio/mp3'],
-  ['m4a', 'audio/mp4'],
-  ['m4a', 'audio/m4a'],
-  ['aac', 'audio/aac'],
-  ['flac', 'audio/flac'],
-  ['ogg', 'audio/ogg'],
-  ['aif', 'audio/aiff'],
-  ['aiff', 'audio/aiff'],
-]
-
-/** A file name's extension when it is one of an audio file's, in lower case. */
-function audioExtension(name: string): string | null {
-  const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
-  return name.includes('.') && KINDS.some(([known]) => known === extension) ? extension : null
-}
-
 /** A media type as it is compared: without its parameters, in lower case. */
 function bareType(type: string): string {
   return type.split(';')[0].trim().toLowerCase()
@@ -116,7 +90,7 @@ export function soundFileType(name: string, served: string): string {
   const type = bareType(served)
   if (type !== '' && type !== 'application/octet-stream') return type
   const extension = audioExtension(name)
-  return KINDS.find(([known]) => known === extension)?.[1] ?? type
+  return (extension && audioTypeOf(extension)) ?? type
 }
 
 /**
@@ -125,9 +99,7 @@ export function soundFileType(name: string, served: string): string {
  * none), else `bin`.
  */
 export function soundFileExtension(sound: Pick<SavedSoundFile, 'name' | 'type'>): string {
-  // `audio/x-wav` and `audio/wav` are the same kind.
-  const type = bareType(sound.type).replace('/x-', '/')
-  return audioExtension(sound.name) ?? KINDS.find(([, known]) => known === type)?.[0] ?? 'bin'
+  return audioExtension(sound.name) ?? audioExtensionOf(sound.type) ?? 'bin'
 }
 
 /** How much of the hash is the uid: 32 hex digits, half of a SHA-256. */
@@ -186,10 +158,10 @@ function plainWav(bytes: ArrayBuffer): PlanarAudio | null {
 
 /**
  * The audio in a file. A plain WAV is read as it is; anything else (an MP3,
- * a FLAC, a WAV of another kind) is decoded by the browser, on `context`
- * when the page has one (the engine's, which is how every other sample is
- * decoded) and otherwise on one made for it. The browser's decoder gives the
- * audio at its context's rate. Throws for a file it cannot read.
+ * a FLAC, an AIFF, a WAV of another kind) is decoded as every sample is
+ * (audio-file.ts), on `context` when the page has one (the engine's) and
+ * otherwise on one made for it. The browser's decoder gives the audio at its
+ * context's rate. Throws for a file it cannot read, saying why.
  */
 export async function decodeSoundFile(bytes: ArrayBuffer, context?: BaseAudioContext | null): Promise<PlanarAudio> {
   const wav = plainWav(bytes)
@@ -197,7 +169,7 @@ export async function decodeSoundFile(bytes: ArrayBuffer, context?: BaseAudioCon
   const decoder = context ?? (typeof OfflineAudioContext === 'undefined' ? null : new OfflineAudioContext(1, 1, 48_000))
   if (!decoder) throw new Error('This browser cannot decode audio files.')
   // The decoder takes the bytes for its own: it is handed a copy.
-  return planarFromAudioBuffer(await decoder.decodeAudioData(bytes.slice(0)))
+  return planarFromAudioBuffer(await decodeAudioFile(decoder, bytes, { keep: true }))
 }
 
 /** What a browser does by itself: nothing is listed, a file is fetched, and decoded with no engine to decode on. */
