@@ -12,6 +12,12 @@
 // the field's end. The first sound's lane is exactly the field's length, so
 // the main playhead is always one lane's playhead.
 //
+// A lane is at most a quarter longer than the field while a length that near
+// is left. A time that holds few passes of the field (ten minutes of a slow
+// or a long piece is nine passes, or five) has only one or two of them, so
+// the sounds after those take the next longer ones, up to twice the field,
+// before any two share a length.
+//
 //   off     every lane is the field's loop, as before
 //   a time  the horizon is that time rounded to whole passes of the field
 //           (H = M passes). A lane's length is H / n for a whole number n of
@@ -45,8 +51,10 @@ const REALIGN_SECONDS: Record<Exclude<Realign, 'off' | 'never'>, number> = {
   '8h': 28800,
 }
 
-/** The longest a lane gets, as a multiple of the field: at most a fifth of a lane is blank tape. */
+/** The longest a lane gets while a length that near is left, as a multiple of the field: at most a fifth of a lane is blank tape. */
 export const LANE_STRETCH_MAX = 1.25
+/** The longest a lane gets at all, once a time of few passes has no nearer length left: half of it is blank tape. */
+export const LANE_STRETCH_WIDE = 2
 /** Lengths are spread over the range by the golden ratio, so the first few lanes are well apart. */
 const GOLDEN = (Math.sqrt(5) - 1) / 2
 
@@ -111,36 +119,39 @@ function samePlan(lanes: number, loopSec: number): RealignPlan {
 /**
  * Every lane makes a whole number of passes in `passes` passes of the field.
  * Each takes the count nearest the length it would like that shares no factor
- * with one already taken; when none is left, the nearest that is free; when
- * every count is taken, lanes share lengths from the first again.
+ * with one already taken; when none is left, the nearest that is free. When
+ * every count that near the field is taken, it takes the next longer length,
+ * up to `LANE_STRETCH_WIDE` fields; when those are taken too, lanes share
+ * lengths from the first again.
  */
 function horizonPlan(passes: number, lanes: number, loopSec: number): RealignPlan {
   const horizonSec = passes * loopSec
   const lowest = Math.ceil(passes / LANE_STRETCH_MAX)
+  const widest = Math.ceil(passes / LANE_STRETCH_WIDE)
   const counts: number[] = []
   const taken = new Set<number>()
-  for (let lane = 0; lane < lanes; lane += 1) {
-    if (lane === 0) {
-      counts.push(passes)
-      taken.add(passes)
-      continue
-    }
-    const wanted = targetSec(lane, loopSec)
+  /** The free count from `from` up to `to` whose lane is nearest `wantedSec`, one that shares no factor first. */
+  const nearest = (from: number, to: number, wantedSec: number): number | null => {
     let best: { count: number; coprime: boolean; apart: number } | null = null
-    for (let count = lowest; count < passes; count += 1) {
+    for (let count = from; count < to; count += 1) {
       if (taken.has(count)) continue
       const coprime = [...taken].every((other) => gcd(count, other) === 1)
-      const apart = Math.abs(horizonSec / count - wanted)
+      const apart = Math.abs(horizonSec / count - wantedSec)
       if (!best || (coprime && !best.coprime) || (coprime === best.coprime && apart < best.apart)) {
         best = { count, coprime, apart }
       }
     }
-    if (best) {
-      counts.push(best.count)
-      taken.add(best.count)
-    } else {
-      counts.push(counts[lane % taken.size])
-    }
+    return best ? best.count : null
+  }
+  for (let lane = 0; lane < lanes; lane += 1) {
+    const count =
+      lane === 0
+        ? passes
+        : (nearest(lowest, passes, targetSec(lane, loopSec)) ??
+          nearest(widest, lowest, loopSec * LANE_STRETCH_MAX) ??
+          counts[lane % taken.size])
+    counts.push(count)
+    taken.add(count)
   }
   return {
     // A lane that makes every pass with the field is the field's length to the

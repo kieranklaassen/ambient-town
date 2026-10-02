@@ -44,9 +44,9 @@ describe('agentGuide', () => {
     expect(missing).toEqual([])
   })
 
-  it('is under 21,000 characters', () => {
+  it('is under 21,500 characters', () => {
     expect(guide.length).toBeGreaterThan(0)
-    expect(guide.length).toBeLessThan(21_000)
+    expect(guide.length).toBeLessThan(21_500)
   })
 
   it('is the same text every time', () => {

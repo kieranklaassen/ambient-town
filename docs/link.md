@@ -16,7 +16,8 @@ The number next to **Link** in the transport is the field's tempo: 40 to 240
 beats a minute, 120 until it is changed. Type one, or step it with the arrow
 keys.
 
-The field is sixteen bars of four beats at any tempo. The ruler counts the
+The field is whole bars of four beats at any tempo, sixteen of them until the
+piece is made longer or shorter (Bars, above the ruler). The ruler counts the
 bars, the grid lines are beats, and strokes and the chords snap to the beat.
 What changes with the tempo is how long that is in seconds: 32 seconds at
 120, 64 at 60.

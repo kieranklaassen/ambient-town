@@ -431,9 +431,13 @@ describe('resolveShortcutAction', () => {
       'stroke.duplicate',
     )
     expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD' }))).toBeNull()
+    // With Shift it is the loop that is duplicated, a stroke selected or not.
     expect(
       resolveShortcutAction(event({ key: 'D', code: 'KeyD', metaKey: true, shiftKey: true })),
-    ).toBeNull()
+    ).toBe('loop.duplicate')
+    expect(
+      resolveShortcutAction(event({ key: 'D', code: 'KeyD', ctrlKey: true, shiftKey: true })),
+    ).toBe('loop.duplicate')
     expect(
       resolveShortcutAction(event({ key: 'd', code: 'KeyD', ctrlKey: true, altKey: true })),
     ).toBeNull()
@@ -567,7 +571,9 @@ describe('SHORTCUT_HELP', () => {
   it('lists the stroke keys as active bindings', () => {
     expect(entry('Delete')?.description).toBe('Remove the selected stroke or marker')
     expect(entry('0')?.description).toBe('Mute or unmute the selected stroke')
-    expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke')
+    expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke; with none selected, the whole loop')
+    expect(entry('Mod+Shift+D')?.description).toMatch(/^Duplicate the loop: the piece is twice as long/)
+    expect(shortcutKeys('loop.duplicate')).toBe('Mod+Shift+D')
     expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke off the beat grid')
     for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Mod+D', 'Alt+drag']) {
       expect(entry(keys)?.deferred, keys).toBeUndefined()
