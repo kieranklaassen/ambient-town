@@ -237,7 +237,7 @@ describe('Following the playhead', () => {
     const { onFollowHold } = timeline({ zoom: 4, follow: true, regions: [] })
     const hint = screen.getByTestId('timeline-empty')
     expect(hint.parentElement).toBe(screen.getByTestId('timeline-surface'))
-    expect(hint.className).toBe('pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim')
+    expect(hint.className).toBe('pointer-events-none absolute inset-y-0 flex items-center justify-center text-center text-[11px] text-al-dim')
     expect(hint.textContent).toBe('Pick a sample as your brush, or drag one here')
     // Over the part of the loop that is in the pane: a pane's width of a loop of four.
     expect(hint.style.left).toBe('0px')

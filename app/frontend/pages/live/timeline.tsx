@@ -2275,12 +2275,13 @@ function EmptyFieldHint({
   return (
     <p
       // Over the part of the loop that is in the pane, however far in it is zoomed.
-      className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
+      className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-center text-[11px] text-al-dim"
       style={{ left: scrollPx, width: widthPx }}
       data-testid="timeline-empty"
     >
       {note ? (
-        <span className="flex flex-col items-center gap-2">
+        // No wider than the field: on a narrow one the lines break and the note folds.
+        <span className="flex max-w-full min-w-0 flex-col items-center gap-2 px-2">
           {children}
           {note}
         </span>

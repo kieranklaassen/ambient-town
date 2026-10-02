@@ -41,6 +41,10 @@ the field is for painting and the line is only read):
 
 The draw a new piece opens on is no undo step: there is nothing before it.
 
+On a field too narrow for one row (a phone, a wide browser pane) the two
+buttons go under the sentence and a sentence still too long breaks, so the
+line is never wider than the field. Under a finger the buttons are 30 px tall.
+
 An agent has both as `set_start`, which also takes a space and a size. With
 strokes on the field it changes only the space unless told `all`: the key and
 the seed are the piece's by then.
