@@ -38,8 +38,6 @@ export interface RecordingStroke {
   peaks: WaveformPeaks | null
   /** Recorded and on its way onto the field; false while it is still being played. */
   landing: boolean
-  /** Not being recorded: what Keep would lay down, still only in its buffer (use-keep.ts). */
-  ghost?: boolean
 }
 
 /** A layer shorter than this is a slip of the record button, not a take. */

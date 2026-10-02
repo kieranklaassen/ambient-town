@@ -77,6 +77,21 @@ const SUSTAIN_CONTROLLER = 64
 /** The sostenuto and the soft pedal: the instruments here do nothing with them, so a press of either is Keep. */
 export const KEEP_CONTROLLERS: readonly number[] = [66, 67]
 
+/**
+ * Whether a message from a pedal that keeps is a press of it. Going down is
+ * the press; a pedal that sends its travel says so many times, and counts
+ * once until it has come up. `down` holds the pedals that are down.
+ */
+export function keepPedalPressed(down: Set<number>, controller: number, value: number): boolean {
+  if (value < 64) {
+    down.delete(controller)
+    return false
+  }
+  if (down.has(controller)) return false
+  down.add(controller)
+  return true
+}
+
 export const MIDI_STORAGE_KEY = 'ambient-live:midi'
 
 /** What is kept between visits: that MIDI was connected, and the input by name (ids differ between browsers). */
@@ -257,13 +272,7 @@ export default function MidiControls({
             controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
           if (taken) return
           if (keeps) {
-            // Going down is the press; a pedal that sends its travel says so many times.
-            const down = holds().keeping
-            if (message.value < 64) down.delete(message.controller)
-            else if (!down.has(message.controller)) {
-              down.add(message.controller)
-              onKeepRef.current?.()
-            }
+            if (keepPedalPressed(holds().keeping, message.controller, message.value)) onKeepRef.current?.()
             return
           }
           // The sustain is down while any keyboard's pedal is.

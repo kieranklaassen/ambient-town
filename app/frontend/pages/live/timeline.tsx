@@ -48,6 +48,7 @@ import {
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
+import { KeepGhost } from './keep-ghost'
 import {
   followPlaying,
   followScroll,
@@ -59,6 +60,7 @@ import {
   type ZoomAnchor,
 } from './timeline-view'
 import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
+import type { KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
 
 export type { TransportState } from './transport'
@@ -174,6 +176,10 @@ interface TimelineProps {
   onPaintEnd: () => void
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
+  /** What was just played and is still only in the keep buffer: drawn where it would land. */
+  ghosts?: readonly KeepGhostStroke[]
+  /** A ghost was pressed: keep its section. */
+  onKeepGhost?: (section: number) => void
   /** The tool row above the ruler. */
   toolbar?: ReactNode
   /** Told how many rows the field shows once it is laid out, and when that changes. */
@@ -183,6 +189,8 @@ interface TimelineProps {
 }
 
 const NO_RECORDING: readonly RecordingStroke[] = []
+const NO_GHOSTS: readonly KeepGhostStroke[] = []
+const NO_KEEP = () => {}
 
 export default function Timeline({
   regions,
@@ -213,6 +221,8 @@ export default function Timeline({
   onPaintStart,
   onPaintEnd,
   recording = NO_RECORDING,
+  ghosts = NO_GHOSTS,
+  onKeepGhost = NO_KEEP,
   toolbar,
   onFieldRows,
   className = '',
@@ -800,7 +810,7 @@ export default function Timeline({
                 }}
                 data-testid="timeline-surface"
               >
-                {regions.length === 0 && recording.length === 0 && (
+                {regions.length === 0 && recording.length === 0 && ghosts.length === 0 && (
                   <p
                     // Over the part of the loop that is in the pane, however far in it is zoomed.
                     className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
@@ -881,11 +891,20 @@ export default function Timeline({
                       brush={take.colour}
                       name={take.durationSec * pxPerSec >= 72 ? take.name : undefined}
                       peaks={take.peaks}
-                      tags={take.landing || take.ghost ? undefined : RECORDING_TAGS}
-                      data-testid={take.ghost ? 'keep-ghost' : 'recording-stroke'}
+                      tags={take.landing ? undefined : RECORDING_TAGS}
+                      data-testid="recording-stroke"
                       data-landing={take.landing}
-                      data-ghost={take.ghost ? 'true' : undefined}
                       data-pass={take.pass}
+                    />
+                  ))}
+                {pxPerSec > 0 &&
+                  ghosts.map((ghost) => (
+                    <KeepGhost
+                      key={ghost.key}
+                      ghost={ghost}
+                      pxPerSec={pxPerSec}
+                      pressable={tool === 'select'}
+                      onKeep={onKeepGhost}
                     />
                   ))}
                 {eraseSpan && (

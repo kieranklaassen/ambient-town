@@ -593,12 +593,16 @@ export class LiveEngine {
   }
 
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
-    // A Keep waiting for the keys to ring out ends its phrase at the next note.
-    if (this.keepSourceValue === 'keys') this.keepBufferValue?.struck()
+    // What is played is remembered with its sound, so the field can show the
+    // notes; a Keep waiting for the keys to ring out ends at the next one.
+    if (this.keepSourceValue === 'keys') {
+      this.keepBufferValue?.noteOn(noteId, 69 + 12 * Math.log2(frequency / 440), gain)
+    }
     this.synth.noteOn(noteId, frequency, gain)
   }
 
   noteOff(noteId: number): void {
+    if (this.keepSourceValue === 'keys') this.keepBufferValue?.noteOff(noteId)
     this.synth.noteOff(noteId)
   }
 

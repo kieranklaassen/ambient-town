@@ -758,11 +758,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   })
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
-  // The stroke being recorded and the ghost of what Keep holds are drawn the same way.
-  const fieldRecording = useMemo(
-    () => (keep.ghosts.length === 0 ? recording.strokes : [...recording.strokes, ...keep.ghosts]),
-    [recording.strokes, keep.ghosts],
-  )
+  // A ghost on the field was pressed: that section is the one to keep.
+  const keepGhost = useCallback((section: number) => void keepNow(section), [keepNow])
 
   /** A take has just been recorded: list it, keep it, and show its waveform. */
   function keepTake(summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) {
@@ -1437,7 +1434,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       takeLatency: input.compensation,
     },
     recording: { state: recording.state, error: recording.error },
-    keep: { state: keep.state, source: keep.source, heldSec: keep.heldSec },
+    keep: { state: keep.state, source: keep.source, heldSec: keep.heldSec, sections: keep.sections },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -1522,7 +1519,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setLayerFade: input.setLayerFadeDb,
     startRecording: recording.start,
     stopRecording: recording.stop,
-    keepPlayed: keep.keep,
+    keepPlayed: keep.keepAt,
     setKeepSource: keep.setSource,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
@@ -1820,7 +1817,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
           onFieldRows={setFieldRows}
-          recording={fieldRecording}
+          recording={recording.strokes}
+          ghosts={keep.ghosts}
+          onKeepGhost={keepGhost}
           toolbar={
             <PaintToolbar
               tool={tool}

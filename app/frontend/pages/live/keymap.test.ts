@@ -71,6 +71,26 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).toBeNull()
   })
 
+  it('keeps what was just played on Live\'s Capture MIDI, and on the key left of 1', () => {
+    expect(
+      resolveShortcutAction(event({ key: 'C', code: 'KeyC', metaKey: true, shiftKey: true })),
+    ).toBe('transport.keep')
+    expect(
+      resolveShortcutAction(event({ key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })),
+    ).toBe('transport.keep')
+    // One key, by its place on the keyboard, whatever the computer keyboard plays.
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: '`', code: 'Backquote', computerKeys }))).toBe('transport.keep')
+    }
+    expect(resolveShortcutAction(event({ key: '§', code: 'Backquote' }))).toBe('transport.keep')
+    // Copy stays the browser's, and a tilde is not Keep.
+    expect(resolveShortcutAction(event({ key: 'c', code: 'KeyC', metaKey: true }))).not.toBe('transport.keep')
+    expect(resolveShortcutAction(event({ key: '~', code: 'Backquote', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '`', code: 'Backquote', typing: true }))).toBeNull()
+    expect(shouldPreventDefault('transport.keep')).toBe(true)
+    expect(shortcutLabel('transport.keep', true)).toBe('⌘+Shift+C')
+  })
+
   it('loops on Mod+L, and leaves a bare L and F to the notes', () => {
     expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', metaKey: true }))).toBe('loop.toggle')
     expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', ctrlKey: true }))).toBe('loop.toggle')
@@ -421,6 +441,7 @@ describe('SHORTCUT_HELP', () => {
       'transport.continue',
       'transport.home',
       'transport.record',
+      'transport.keep',
       'loop.toggle',
       'view.follow',
       'view.zoomAll',

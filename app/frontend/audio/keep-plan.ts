@@ -12,20 +12,28 @@
 //     before it, until it has died away.
 //   - With the loop stopped, what was played lands at the playhead, from its
 //     first sound.
-//   - The newest of these with anything in it is the phrase.
+//   - The newest of these with anything in it is what the buffer holds.
 //
-// A phrase is then cut into layers where a pass of the loop ends, the way a
-// take is (take-session.ts), so it lands as strokes that play in time.
+// What it holds is cut into sections where the playing paused: each is a
+// phrase that can be kept by itself. Under a running loop every section of
+// the pass has its place; with the loop stopped only the newest has one, at
+// the playhead. What has been kept already is on the field and no longer in
+// the buffer: it is left out, and what sounds on after it is a section of
+// its own. A section is then cut into layers where a pass of the loop ends,
+// the way a take is (take-session.ts), so it lands as strokes that play in
+// time.
 
-import { frameAt, takeLayers, type TakeClock, type TakeLayer } from './take-session'
+import { takeLayers, type TakeClock, type TakeLayer } from './take-session'
 
 /** A stretch never louder than this (−60 dB) has nothing in it. */
 export const KEEP_SILENCE_PEAK = 0.001
 /** Silence this long ends what was ringing: what sounds after it was played anew. */
 export const KEEP_GAP_SEC = 0.3
-/** How much is kept ahead of a phrase's first sound, so its attack is whole. */
+/** Silence this long is a pause in the playing: what follows is the next section. */
+export const KEEP_SECTION_GAP_SEC = 2
+/** How much is kept ahead of a section's first sound, so its attack is whole. */
 export const KEEP_LEAD_SEC = 0.02
-/** How much is kept after a phrase's last sound, where it is already below hearing. */
+/** How much is kept after a section's last sound, where it is already below hearing. */
 export const KEEP_TAIL_SEC = 0.05
 
 /** How loud a run of captured frames got: its highest sample, either side. */
@@ -48,18 +56,24 @@ export interface KeepSegment {
   clock: TakeClock
 }
 
-/** What Keep would lay down: a run of capture frames and the clock that places them. */
+/** A section of what was played: a run of capture frames and the clock that places them. */
 export interface KeepPhrase {
   fromFrame: number
-  /** One past the phrase's last frame. */
+  /** One past the section's last frame. */
   toFrame: number
   clock: TakeClock
-  /** The phrase begins in the middle of a sound: the buffer, or the transport, starts there. */
+  /** It begins in the middle of a sound: the buffer, the transport, or a kept section starts there. */
   cutIn: boolean
-  /** The phrase ends in the middle of a sound, because the playhead was moved there. */
+  /** It ends in the middle of a sound, because the playhead was moved there. */
   cutOut: boolean
-  /** The phrase runs to the end of the window and had not died away there: more of it may come. */
+  /** It runs to the end of the window and had not died away there: more of it may come. */
   ringing: boolean
+}
+
+/** A run of capture frames, `to` one past the last. */
+export interface FrameRange {
+  from: number
+  to: number
 }
 
 export interface KeepPlanOptions {
@@ -68,40 +82,57 @@ export interface KeepPlanOptions {
   latencySec?: number
   silencePeak?: number
   gapSec?: number
+  sectionGapSec?: number
+  /** What has been kept already: no section holds any of it. */
+  taken?: readonly FrameRange[]
   /**
    * The first frame in `from`…`to` that sounds, read off the audio itself, or
-   * null when none does. With it a phrase begins on its first sound to the
+   * null when none does. With it a section begins on its first sound to the
    * frame; left out, where its first sounding block begins.
    */
   onset?: (from: number, to: number) => number | null
 }
 
+/** A stretch that sounds: `firstEnd` is where the block its first sound is in ends. */
+export interface SoundingRun {
+  first: number
+  firstEnd: number
+  /** One past the last frame that sounds. */
+  last: number
+}
+
 /**
- * The first and one past the last frame in `from`…`to` that sounds, as fine
- * as the blocks are, or null when none does. `firstEnd` is where the block
- * the first sound is in ends.
+ * The stretches of `from`…`to` that sound, as fine as the blocks are, split
+ * wherever silence lasts `gapFrames` or more.
  */
-export function soundingSpan(
+export function soundingRuns(
   blocks: readonly LevelBlock[],
   from: number,
   to: number,
+  gapFrames: number,
   silencePeak: number = KEEP_SILENCE_PEAK,
-): { first: number; firstEnd: number; last: number } | null {
-  let first = -1
-  let firstEnd = -1
-  let last = -1
+): SoundingRun[] {
+  const runs: SoundingRun[] = []
   for (const block of blocks) {
     if (block.peak < silencePeak) continue
     const begin = Math.max(from, block.startFrame)
     const end = Math.min(to, block.startFrame + block.frames)
     if (end <= begin) continue
-    if (first < 0) {
-      first = begin
-      firstEnd = end
-    }
-    last = end
+    const run = runs[runs.length - 1]
+    if (run && begin - run.last < gapFrames) run.last = end
+    else runs.push({ first: begin, firstEnd: end, last: end })
   }
-  return first < 0 ? null : { first, firstEnd, last }
+  return runs
+}
+
+/** The first and one past the last frame in `from`…`to` that sounds, or null when none does. */
+export function soundingSpan(
+  blocks: readonly LevelBlock[],
+  from: number,
+  to: number,
+  silencePeak: number = KEEP_SILENCE_PEAK,
+): SoundingRun | null {
+  return soundingRuns(blocks, from, to, Infinity, silencePeak)[0] ?? null
 }
 
 /**
@@ -134,23 +165,42 @@ interface Span {
   to: number
 }
 
+/** What is left of `from`…`to` with the `taken` ranges out of it, in order. */
+export function untaken(from: number, to: number, taken: readonly FrameRange[]): FrameRange[] {
+  const left: FrameRange[] = []
+  let at = from
+  for (const range of [...taken].sort((a, b) => a.from - b.from)) {
+    if (range.to <= at) continue
+    if (range.from >= to) break
+    if (range.from > at) left.push({ from: at, to: range.from })
+    at = range.to
+  }
+  if (at < to) left.push({ from: at, to })
+  return left
+}
+
 /**
- * The phrase in capture frames `fromFrame` up to `toFrame`: the newest
- * stretch of the transport with something played in it, or null when the
- * window is silent. `blocks` say how loud the capture got, in any block size;
- * the phrase's ends are as fine as the blocks are.
+ * The sections in capture frames `fromFrame` up to `toFrame`, oldest first:
+ * what was played in the newest stretch of the transport that has anything
+ * in it, cut where the playing paused. Empty when the window is silent.
+ * `blocks` say how loud the capture got, in any block size.
  */
-export function planPhrase(
+export function planSections(
   blocks: readonly LevelBlock[],
   segments: readonly KeepSegment[],
   fromFrame: number,
   toFrame: number,
   options: KeepPlanOptions,
-): KeepPhrase | null {
+): KeepPhrase[] {
   const { sampleRate } = options
   const latencySec = options.latencySec ?? 0
   const silencePeak = options.silencePeak ?? KEEP_SILENCE_PEAK
+  const taken = options.taken ?? []
   const gapFrames = Math.max(1, Math.round((options.gapSec ?? KEEP_GAP_SEC) * sampleRate))
+  const sectionGap = Math.max(
+    gapFrames,
+    Math.round((options.sectionGapSec ?? KEEP_SECTION_GAP_SEC) * sampleRate),
+  )
   const lead = Math.round(KEEP_LEAD_SEC * sampleRate)
   const tail = Math.round(KEEP_TAIL_SEC * sampleRate)
 
@@ -162,11 +212,10 @@ export function planPhrase(
   })
 
   const sounds = (from: number, to: number) => soundingSpan(blocks, from, to, silencePeak)
-  /** A phrase's first sound, to the frame where the audio can be asked. */
-  const onsetOf = (own: { first: number; firstEnd: number }) =>
-    options.onset?.(own.first, own.firstEnd) ?? own.first
   /** Whether `span` was still sounding where it ends. */
   const ringingAt = (span: Span) => sounds(Math.max(span.from, span.to - gapFrames), span.to) !== null
+  /** A section's first sound, to the frame where the audio can be asked. */
+  const onsetOf = (run: SoundingRun) => options.onset?.(run.first, run.firstEnd) ?? run.first
 
   for (let index = spans.length - 1; index >= 0; index -= 1) {
     const span = spans[index]!
@@ -174,56 +223,81 @@ export function planPhrase(
     const after = spans[index + 1]
 
     if (span.segment.running) {
-      const own = sounds(span.from, span.to)
-      if (!own) continue
+      if (!sounds(span.from, span.to)) continue
       // A start or a jump of the playhead ends it there. What rings on past
-      // a stop is still this phrase, until it has died away.
+      // a stop is still this stretch's, until it has died away.
       const moved = after?.segment.running === true
       let end = span.to
       if (after && !moved && ringingAt(span)) {
         end = ringsUntil(blocks, after.from, after.to, gapFrames, silencePeak)
       }
-      const last = sounds(span.from, end)!.last
-      const first = onsetOf(own)
-      const from = Math.max(span.from, first - lead)
-      const cutOut = moved && ringingAt(span)
-      return {
-        fromFrame: from,
-        toFrame: cutOut ? span.to : Math.min(toFrame, Math.max(last + tail, from + 1)),
-        clock: span.segment.clock,
-        cutIn: first - span.from < lead,
-        cutOut,
-        ringing: !moved && end === toFrame && toFrame - last < gapFrames,
-      }
+      const runs = untaken(span.from, end, taken).flatMap((piece) =>
+        soundingRuns(blocks, piece.from, piece.to, sectionGap, silencePeak).map((run) => ({ run, piece })),
+      )
+      // All of it has been kept: what came before it under another clock is not brought back.
+      return runs.map(({ run, piece }, at) => {
+        const newest = at === runs.length - 1
+        const first = onsetOf(run)
+        const from = Math.max(piece.from, first - lead)
+        const cutOut = newest && moved && span.to - run.last < gapFrames
+        // A section does not run on into one that was kept.
+        const limit = piece.to < end ? piece.to : toFrame
+        return {
+          fromFrame: from,
+          toFrame: cutOut ? span.to : Math.min(limit, Math.max(run.last + tail, from + 1)),
+          clock: span.segment.clock,
+          // The buffer, the transport or a kept section starts in the middle of its sound.
+          cutIn: first - piece.from < lead,
+          cutOut,
+          ringing: newest && !moved && end === toFrame && toFrame - run.last < gapFrames,
+        }
+      })
     }
 
     // Stopped: what a running transport left ringing is not this stretch's.
     let ownFrom = span.from
+    let cut = ownFrom === fromFrame
     if (before?.segment.running && ringingAt(before)) {
       ownFrom = ringsUntil(blocks, span.from, span.to, gapFrames, silencePeak)
+      cut = false
     }
-    const own = sounds(ownFrom, span.to)
-    if (!own) continue
-    const first = onsetOf(own)
+    // Nor is what has been kept, or anything before it: that was laid at the playhead.
+    for (const range of taken) {
+      if (range.from < span.to && range.to > ownFrom) {
+        ownFrom = range.to
+        cut = true
+      }
+    }
+    // With no clock running only the newest section has a place: the playhead.
+    const runs = soundingRuns(blocks, ownFrom, span.to, sectionGap, silencePeak)
+    const run = runs[runs.length - 1]
+    if (!run) {
+      // Its newest was kept: an older stretch is not put under the playhead in its place.
+      if (taken.some((range) => range.from < span.to && range.to > span.from)) return []
+      continue
+    }
+    const first = onsetOf(run)
     const from = Math.max(ownFrom, first - lead)
-    return {
-      fromFrame: from,
-      toFrame: Math.min(toFrame, Math.max(own.last + tail, from + 1)),
-      // The phrase's first frame is played where the playhead stood.
-      clock: {
-        contextTime: from / sampleRate - latencySec,
-        positionSec: span.segment.clock.positionSec,
-        loop: span.segment.clock.loop,
+    return [
+      {
+        fromFrame: from,
+        toFrame: Math.min(toFrame, Math.max(run.last + tail, from + 1)),
+        // Its first frame is played where the playhead stood.
+        clock: {
+          contextTime: from / sampleRate - latencySec,
+          positionSec: span.segment.clock.positionSec,
+          loop: span.segment.clock.loop,
+        },
+        cutIn: cut && runs.length === 1 && first - ownFrom < lead,
+        cutOut: false,
+        ringing: span.to === toFrame && toFrame - run.last < gapFrames,
       },
-      cutIn: first - ownFrom < lead && ownFrom === fromFrame,
-      cutOut: false,
-      ringing: span.to === toFrame && toFrame - own.last < gapFrames,
-    }
+    ]
   }
-  return null
+  return []
 }
 
-/** The layers a phrase makes: one, or two where it runs past the end of the loop. */
+/** The layers a section makes: one, or two where it runs past the end of the loop. */
 export function phraseLayers(phrase: KeepPhrase, options: KeepPlanOptions): TakeLayer[] {
   return takeLayers(
     phrase.fromFrame,
@@ -237,9 +311,4 @@ export function phraseLayers(phrase: KeepPhrase, options: KeepPlanOptions): Take
 /** The capture frame that holds what is played at audio-clock time `time`. */
 export function captureFrame(time: number, sampleRate: number, latencySec = 0): number {
   return Math.round((time + latencySec) * sampleRate)
-}
-
-/** The capture frame a running transport's pin falls on: nothing before it has a place. */
-export function pinFrame(clock: TakeClock, sampleRate: number, latencySec = 0): number {
-  return frameAt(clock.positionSec, sampleRate, clock, latencySec)
 }

@@ -161,7 +161,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       takeLatency: { sec: 0.05, source: 'estimated' },
     },
     recording: { state: 'idle', error: null },
-    keep: { state: 'idle', source: 'keys', heldSec: 0 },
+    keep: { state: 'idle', source: 'keys', heldSec: 0, sections: [] },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
       const isTake = (sampleId: number | null) => takes.some((take) => take.id === sampleId)
@@ -414,18 +414,28 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     // The keep button without a buffer behind it: it keeps as many seconds
     // as the page says it holds, as a take, and says so when it holds none.
-    keepPlayed: async () => {
-      log.push('keep')
-      const { heldSec } = page.keep
+    keepPlayed: async (atSec) => {
+      log.push(atSec === undefined ? 'keep' : `keep at ${atSec}`)
+      const section = page.keep.sections.find(
+        (held) => atSec !== undefined && atSec >= held.startSec && atSec <= held.startSec + held.durationSec,
+      )
+      if (atSec !== undefined && !section) {
+        return { kept: false, reason: `No section of what was played is drawn at ${atSec.toFixed(1)} s.` }
+      }
+      const heldSec = section?.durationSec ?? page.keep.heldSec
       if (heldSec <= 0) return { kept: false, reason: 'Nothing sounded on Keys in the last 32 seconds.' }
       const soundId = nextTakeSampleId(takes.map((take) => take.id))
       const name = `Keys ${takeNumber(soundId)}`
       takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: heldSec })
-      page.keep = { ...page.keep, heldSec: 0 }
-      return { kept: true, soundId, name, durationSec: heldSec, strokes: [] }
+      page.keep = {
+        ...page.keep,
+        heldSec: section ? page.keep.heldSec : 0,
+        sections: page.keep.sections.filter((held) => (section ? held !== section : !held.newest)),
+      }
+      return { kept: true, soundId, name, durationSec: heldSec, strokes: [], notes: section?.notes ?? 0 }
     },
     setKeepSource: (source) => {
-      page.keep = { state: 'idle', source, heldSec: 0 }
+      page.keep = { state: 'idle', source, heldSec: 0, sections: [] }
     },
     deleteTake: (sampleId) => {
       const at = takes.findIndex((take) => take.id === sampleId)
