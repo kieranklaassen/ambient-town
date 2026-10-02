@@ -71,7 +71,9 @@ stay.
   ended the recording without a word, which with Link on could happen by
   itself.
 - **A change of tempo.** The layer it cuts lands on the beat it was played
-  on, which at the new tempo is another second; it is as long as it sounded.
+  on, which at the new tempo is another second; it is as long as it sounded,
+  and its line is found again there, so it does not share one with a stroke
+  it now lies over.
   (Before, it landed at the old tempo's second, and one from late in the
   loop could land past the end of a loop the faster tempo had made shorter,
   with a length below nothing, which the arrangement then refused to play.)
