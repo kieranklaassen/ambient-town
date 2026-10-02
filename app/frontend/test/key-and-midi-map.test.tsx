@@ -1,0 +1,487 @@
+// @vitest-environment jsdom
+//
+// Key Map and MIDI Map as a person meets them: what on the page can be given
+// a key or a controller, how a key is given in the mode and what it does out
+// of it, and the list that names every mapping.
+
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { MidiDecoder, controlTargetKey, type ControlEvent, type ControlTarget } from '@kieranklaassen/live-mix'
+
+import { memoryStorage } from '@/agent/testing'
+import { KEY_MAP_STORAGE_KEY, createLiveControlSurface } from '@/audio/live-controls'
+import MapOverlay from '@/pages/live/map-overlay'
+import MapPanel, { mapHint } from '@/pages/live/map-panel'
+import {
+  MAP_LABELS_STORAGE_KEY,
+  fallbackTargetLabel,
+  findMapSpots,
+  mapSpotAt,
+  mapTargetFor,
+  mappableKeyCode,
+  markerJumpAction,
+  markerJumpNumber,
+  markerMapTargets,
+  readMapLabels,
+  shortSourceLabel,
+  uiAction,
+} from '@/pages/live/map-targets'
+import { useMapping } from '@/pages/live/use-mapping'
+import { undescribedControls } from './info-coverage'
+
+afterEach(cleanup)
+
+const decoder = new MidiDecoder({ pair14Bit: false })
+const pad = (note: number, velocity = 100): ControlEvent =>
+  decoder.decode(Uint8Array.from([0x90, note, velocity]))[0]
+
+/** A key going down on the page, as the shortcut listener hands it over. */
+function press(code: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const key = code.startsWith('Digit') ? code.slice(5) : code.startsWith('Key') ? code.slice(3).toLowerCase() : code
+  return new KeyboardEvent('keydown', { code, key, bubbles: true, cancelable: true, ...init })
+}
+
+const action = (id: string): ControlTarget => ({ kind: 'action', id })
+
+/** A piece of the page with one of everything map mode knows. */
+function Page({ onLoop = () => {} }: { onLoop?: () => void }) {
+  return (
+    <div className="workstation-shell">
+      <button type="button" data-testid="transport-loop" aria-label="Loop" onClick={onLoop}>
+        Loop
+      </button>
+      <button type="button" data-testid="marker-set" data-map-target="marker.set" aria-label="Set a marker at the playhead">
+        Set
+      </button>
+      <button type="button" data-testid="marker-2" data-map-target="marker.jump.2" aria-label="Marker 2, Bridge">
+        Bridge
+      </button>
+      <section className="al-strip" aria-label="Rain strip" data-testid="mixer-strip-7">
+        <div data-testid="mixer-strip-7-name">Rain</div>
+        <div data-testid="mixer-strip-7-pan" />
+        <button type="button" data-testid="mixer-strip-7-mute" aria-label="Mute Rain">
+          M
+        </button>
+        <div data-testid="mixer-strip-7-fader" />
+      </section>
+      <section className="al-strip" aria-label="Keys strip" data-testid="mixer-strip-keys">
+        <div data-testid="mixer-strip-keys-fader" />
+      </section>
+      <section className="al-strip" aria-label="Master strip" data-testid="mixer-strip-master">
+        <div data-testid="mixer-strip-master-fader" />
+        <button type="button" data-testid="mixer-strip-master-mute">
+          M
+        </button>
+      </section>
+      <div data-testid="reverb-decay" />
+      <p data-testid="playhead-readout">0:04</p>
+      <aside data-map-skip="">
+        <button type="button" data-testid="map-done">
+          Done
+        </button>
+      </aside>
+      <button type="button" data-testid="save-disabled" disabled>
+        Save
+      </button>
+    </div>
+  )
+}
+
+describe('what can be mapped', () => {
+  it('is what the page says a control is: an action by name, a strip’s parts, a button by its test id', () => {
+    render(<Page />)
+    const target = (testId: string) => mapTargetFor(screen.getByTestId(testId), null)
+    expect(target('marker-set')).toEqual({ target: action('marker.set'), label: 'Set a marker at the playhead' })
+    expect(target('marker-2')).toEqual({ target: action('marker.jump.2'), label: 'Marker 2, Bridge' })
+    expect(target('transport-loop')).toEqual({ target: action('ui:transport-loop'), label: 'Loop' })
+    expect(target('mixer-strip-7-fader')).toEqual({
+      target: { kind: 'strip', track: 'brush-7', control: 'level' },
+      label: 'Rain level',
+    })
+    expect(target('mixer-strip-7-pan')?.target).toEqual({ kind: 'strip', track: 'brush-7', control: 'pan' })
+    expect(target('mixer-strip-7-mute')).toEqual({
+      target: { kind: 'strip', track: 'brush-7', control: 'mute' },
+      label: 'Rain mute',
+    })
+    expect(target('mixer-strip-keys-fader')?.target).toEqual({ kind: 'strip', track: 'synth', control: 'level' })
+    expect(target('mixer-strip-master-fader')?.target).toEqual({ kind: 'master', control: 'level' })
+    expect(target('reverb-decay')).toMatchObject({ target: { kind: 'device', device: 'reverb', param: 'decay' } })
+  })
+
+  it('is not a readout, a name, a part the master does not have, or map mode’s own controls', () => {
+    render(<Page />)
+    const target = (testId: string) => mapTargetFor(screen.getByTestId(testId), null)
+    expect(target('playhead-readout')).toBeNull()
+    expect(target('mixer-strip-7-name')).toBeNull()
+    expect(target('mixer-strip-master-mute')).toBeNull()
+    expect(target('map-done')).toBeNull()
+  })
+
+  it('finds each control once, and the control a press landed in', () => {
+    const { container } = render(<Page />)
+    const keys = findMapSpots(container, null).map((spot) => spot.key)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(keys).toContain('action:marker.jump.2')
+    expect(keys).toContain('action:ui:transport-loop')
+    expect(keys).toContain(controlTargetKey({ kind: 'strip', track: 'brush-7', control: 'mute' }))
+    expect(keys).not.toContain('action:ui:map-done')
+    expect(mapSpotAt(screen.getByTestId('mixer-strip-7-mute'), null)?.label).toBe('Rain mute')
+    expect(mapSpotAt(screen.getByTestId('mixer-strip-7-name'), null)).toBeNull()
+  })
+
+  it('presses a button by its test id while it is there to be pressed', () => {
+    const onLoop = vi.fn()
+    const { unmount } = render(<Page onLoop={onLoop} />)
+    uiAction('ui:transport-loop')?.()
+    expect(onLoop).toHaveBeenCalledTimes(1)
+    expect(uiAction('ui:save-disabled')).toBeUndefined()
+    expect(uiAction('ui:nowhere')).toBeUndefined()
+    expect(uiAction('marker.set')).toBeUndefined()
+    unmount()
+    expect(uiAction('ui:transport-loop')).toBeUndefined()
+  })
+
+  it('names the markers by number, and whatever else by what it is', () => {
+    expect(markerJumpAction(3)).toBe('marker.jump.3')
+    expect(markerJumpNumber('marker.jump.3')).toBe(3)
+    expect(markerJumpNumber('marker.jump.0')).toBeNull()
+    expect(markerJumpNumber('marker.jump.99')).toBeNull()
+    expect(markerJumpNumber('marker.set')).toBeNull()
+    expect(markerMapTargets().map((item) => item.label)).toEqual([
+      ...Array.from({ length: 9 }, (_, index) => `Marker ${index + 1}`),
+      'Set marker',
+      'Previous marker',
+      'Next marker',
+    ])
+    expect(fallbackTargetLabel(action('marker.jump.12'))).toBe('Marker 12')
+    expect(fallbackTargetLabel(action('marker.next'))).toBe('Next marker')
+    expect(fallbackTargetLabel(action('ui:transport-loop'))).toBe('transport loop')
+    expect(shortSourceLabel({ kind: 'key', code: 'Digit1' })).toBe('1')
+    expect(shortSourceLabel({ kind: 'cc', channel: 1, controller: 21 })).toMatch(/21/)
+  })
+
+  it('takes a bare key for a mapping, and leaves the keys the app needs', () => {
+    const bare = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false }
+    expect(mappableKeyCode({ code: 'Digit1', ...bare })).toBe('Digit1')
+    expect(mappableKeyCode({ code: 'KeyQ', ...bare })).toBe('KeyQ')
+    expect(mappableKeyCode({ code: 'Space', ...bare })).toBe('Space')
+    expect(mappableKeyCode({ code: 'Escape', ...bare })).toBeNull()
+    expect(mappableKeyCode({ code: 'Delete', ...bare })).toBeNull()
+    expect(mappableKeyCode({ code: 'ShiftLeft', ...bare })).toBeNull()
+    expect(mappableKeyCode({ code: '', ...bare })).toBeNull()
+    for (const held of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey'] as const) {
+      expect(mappableKeyCode({ code: 'KeyK', ...bare, [held]: true })).toBeNull()
+    }
+  })
+})
+
+/** The two maps of a page, and what its actions did. */
+function setup(options: { blocked?: boolean } = {}) {
+  const storage = memoryStorage()
+  const done: string[] = []
+  const run = (id: string) => () => void done.push(id)
+  const keys = createLiveControlSurface(() => null, { storage, key: KEY_MAP_STORAGE_KEY, action: run })
+  const midi = createLiveControlSurface(() => null, { storage, action: run })
+  const hook = renderHook(
+    ({ blocked }: { blocked: boolean }) => useMapping({ keys, midi, storage, blocked }),
+    { initialProps: { blocked: options.blocked ?? false } },
+  )
+  return { storage, done, keys, midi, hook, model: () => hook.result.current }
+}
+
+const MARKER_2 = { target: action('marker.jump.2'), label: 'Bridge' }
+const LOOP = { target: action('ui:transport-loop'), label: 'Loop' }
+
+describe('Key Map mode', () => {
+  it('gives the next key pressed to the control that was picked', () => {
+    const { model, keys, storage } = setup()
+    act(() => model().toggle('key'))
+    expect(model().mode).toBe('key')
+    // With nothing picked a key is nobody's yet.
+    expect(model().takeKey(press('Digit2'))).toBe(false)
+    act(() => model().select(MARKER_2))
+    let taken = false
+    act(() => {
+      taken = model().takeKey(press('Digit2'))
+    })
+    expect(taken).toBe(true)
+    expect(keys.table).toHaveLength(1)
+    expect(keys.table[0]).toMatchObject({ source: { kind: 'key', code: 'Digit2' }, target: MARKER_2.target })
+    expect(model().keyTable).toHaveLength(1)
+    expect(model().labelFor(MARKER_2.target)).toBe('Bridge')
+    // The name is kept for the list of a later visit, when the marker may not be on the page.
+    expect(readMapLabels(storage)).toEqual({ 'action:marker.jump.2': 'Bridge' })
+    expect(storage.getItem(MAP_LABELS_STORAGE_KEY)).toContain('Bridge')
+  })
+
+  it('does not do what a mapped key does while the mode is on', () => {
+    const { model, done } = setup()
+    act(() => model().toggle('key'))
+    act(() => model().select(MARKER_2))
+    act(() => void model().takeKey(press('Digit2')))
+    act(() => model().select(null))
+    expect(model().takeKey(press('Digit2'))).toBe(false)
+    expect(done).toEqual([])
+  })
+
+  it('leaves a press with a modifier to the shortcuts, so Mod+K still leaves the mode', () => {
+    const { model, keys } = setup()
+    act(() => model().toggle('key'))
+    act(() => model().select(LOOP))
+    expect(model().takeKey(press('KeyK', { ctrlKey: true }))).toBe(false)
+    expect(model().takeKey(press('KeyK', { metaKey: true }))).toBe(false)
+    expect(keys.table).toEqual([])
+  })
+
+  it('takes the key away with Delete, and leaves with Esc', () => {
+    const { model, keys } = setup()
+    act(() => model().toggle('key'))
+    act(() => model().select(LOOP))
+    act(() => void model().takeKey(press('KeyQ')))
+    expect(keys.table).toHaveLength(1)
+    act(() => void model().takeKey(press('Delete')))
+    expect(keys.table).toEqual([])
+    let taken = false
+    act(() => {
+      taken = model().takeKey(press('Escape'))
+    })
+    expect(taken).toBe(true)
+    expect(model().mode).toBeNull()
+    expect(model().selected).toBeNull()
+  })
+
+  it('gives the digits to the markers in one go', () => {
+    const { model, keys, done } = setup()
+    act(() => model().mapDigitsToMarkers())
+    expect(keys.table.map((mapping) => [mapping.source, mapping.target])).toEqual(
+      Array.from({ length: 9 }, (_, index) => [
+        { kind: 'key', code: `Digit${index + 1}` },
+        action(`marker.jump.${index + 1}`),
+      ]),
+    )
+    act(() => void model().takeKey(press('Digit7')))
+    expect(done).toEqual(['marker.jump.7'])
+  })
+})
+
+describe('a mapped key, out of the mode', () => {
+  function mapped() {
+    const made = setup()
+    act(() => made.model().map('key', { kind: 'key', code: 'Digit2' }, MARKER_2))
+    return made
+  }
+
+  it('does what it was given and is nobody else’s', () => {
+    const { model, done } = mapped()
+    expect(model().takeKey(press('Digit2'))).toBe(true)
+    expect(done).toEqual(['marker.jump.2'])
+    // A key nobody mapped is still a shortcut or a note.
+    expect(model().takeKey(press('Digit3'))).toBe(false)
+  })
+
+  it('does it once however long it is held', () => {
+    const { model, done } = mapped()
+    model().takeKey(press('Digit2'))
+    expect(model().takeKey(press('Digit2', { repeat: true }))).toBe(true)
+    expect(done).toEqual(['marker.jump.2'])
+  })
+
+  it('is a shortcut still with a modifier held', () => {
+    const { model, done } = mapped()
+    expect(model().takeKey(press('Digit2', { shiftKey: true }))).toBe(false)
+    expect(model().takeKey(press('Digit2', { metaKey: true }))).toBe(false)
+    expect(done).toEqual([])
+  })
+
+  it('is typed, not done, in a text field', () => {
+    const { model, done } = mapped()
+    const field = document.createElement('input')
+    document.body.append(field)
+    const event = press('Digit2')
+    Object.defineProperty(event, 'target', { value: field })
+    expect(model().takeKey(event)).toBe(false)
+    expect(done).toEqual([])
+    field.remove()
+  })
+
+  it('waits while a sheet or a dialog is open', () => {
+    const { model, done, hook } = mapped()
+    hook.rerender({ blocked: true })
+    expect(model().takeKey(press('Digit2'))).toBe(false)
+    hook.rerender({ blocked: false })
+    expect(model().takeKey(press('Digit2'))).toBe(true)
+    expect(done).toEqual(['marker.jump.2'])
+  })
+
+  it('is its shortcut again once the mapping is removed', () => {
+    const { model } = mapped()
+    act(() => model().unmap('key', MARKER_2.target))
+    expect(model().takeKey(press('Digit2'))).toBe(false)
+    act(() => model().map('key', { kind: 'key', code: 'Digit2' }, MARKER_2))
+    act(() => model().clear('key'))
+    expect(model().takeKey(press('Digit2'))).toBe(false)
+  })
+})
+
+describe('MIDI Map mode', () => {
+  it('gives the next thing moved on the controller to the control that was picked', () => {
+    const { model, midi, keys, done } = setup()
+    act(() => model().toggle('midi'))
+    expect(model().waiting).toBe(false)
+    act(() => model().select(MARKER_2))
+    expect(model().waiting).toBe(true)
+    act(() => void midi.handle(pad(36)))
+    expect(model().waiting).toBe(false)
+    expect(model().midiTable).toHaveLength(1)
+    expect(model().midiTable[0]).toMatchObject({ source: { kind: 'note', note: 36 }, target: MARKER_2.target })
+    expect(keys.table).toEqual([])
+    // The pad that was learned from was not also the jump.
+    expect(done).toEqual([])
+    act(() => void midi.handle(pad(36)))
+    expect(done).toEqual(['marker.jump.2'])
+  })
+
+  it('does not give a key of the computer keyboard to a control', () => {
+    const { model, keys, midi } = setup()
+    act(() => model().toggle('midi'))
+    act(() => model().select(LOOP))
+    expect(model().takeKey(press('KeyQ'))).toBe(false)
+    expect(keys.table).toEqual([])
+    expect(midi.table).toEqual([])
+  })
+
+  it('takes the controller away with Delete and goes on waiting for another', () => {
+    const { model, midi } = setup()
+    act(() => model().toggle('midi'))
+    act(() => model().select(LOOP))
+    act(() => void midi.handle(pad(40)))
+    expect(midi.table).toHaveLength(1)
+    act(() => void model().takeKey(press('Backspace')))
+    expect(midi.table).toEqual([])
+    expect(model().waiting).toBe(true)
+  })
+
+  it('stops waiting when the mode is left, or the other mode is entered', () => {
+    const { model, midi } = setup()
+    act(() => model().toggle('midi'))
+    act(() => model().select(LOOP))
+    act(() => model().toggle('midi'))
+    expect(model().mode).toBeNull()
+    act(() => void midi.handle(pad(40)))
+    expect(midi.table).toEqual([])
+    act(() => model().enter('midi'))
+    act(() => model().select(LOOP))
+    act(() => model().enter('key'))
+    expect(model().mode).toBe('key')
+    expect(model().selected).toBeNull()
+    act(() => void midi.handle(pad(40)))
+    expect(midi.table).toEqual([])
+  })
+})
+
+describe('the list of mappings', () => {
+  const surfaces = () => {
+    const storage = memoryStorage()
+    return {
+      storage,
+      keys: createLiveControlSurface(() => null, { storage, key: KEY_MAP_STORAGE_KEY }),
+      midi: createLiveControlSurface(() => null, { storage }),
+    }
+  }
+  let current = surfaces()
+  /** The list over the two maps of `current`. */
+  function Panel({ kind }: { kind: 'key' | 'midi' }) {
+    return <MapPanel model={useMapping({ ...current, blocked: false })} kind={kind} />
+  }
+
+  it('says what to do next', () => {
+    expect(mapHint('key', null, false)).toMatch(/Click a control, then press the key/)
+    expect(mapHint('key', 'Loop', false)).toMatch(/^Loop: press a key/)
+    expect(mapHint('midi', null, false)).toMatch(/move a knob or fader or hit a pad/)
+    expect(mapHint('midi', 'Loop', true)).toMatch(/^Loop: move a knob/)
+    expect(mapHint('midi', 'Loop', false)).toMatch(/^Loop: mapped/)
+  })
+
+  it('offers the markers before there is one, and gives them the digits at a click', () => {
+    current = surfaces()
+    render(<Panel kind="key" />)
+    expect(screen.getByTestId('map-panel').getAttribute('data-map-kind')).toBe('key')
+    const rows = () => screen.getAllByTestId('map-row')
+    expect(rows()).toHaveLength(12)
+    expect(screen.getByTestId('map-count').textContent).toBe('0')
+    expect(screen.getByTestId('map-empty')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('map-digits-to-markers'))
+    expect(current.keys.table).toHaveLength(9)
+    expect(screen.getByTestId('map-count').textContent).toBe('9')
+    expect(rows()[2].textContent).toContain('Marker 3')
+    expect(rows()[2].querySelector('[data-testid="map-row-source"]')?.textContent).toBe('3')
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('picks a row, lists what else is mapped, and takes a mapping off or all of them', () => {
+    current = surfaces()
+    current.keys.map({ source: { kind: 'key', code: 'KeyQ' }, target: action('ui:transport-loop') })
+    current.keys.map({ source: { kind: 'key', code: 'Digit1' }, target: action('marker.jump.1') })
+    render(<Panel kind="key" />)
+    const others = screen.getByTestId('map-mapped').querySelectorAll('[data-testid="map-row"]')
+    expect(others).toHaveLength(1)
+    expect(others[0].textContent).toContain('transport loop')
+    expect(others[0].querySelector('[data-testid="map-row-source"]')?.textContent).toBe('Q')
+    fireEvent.click(others[0].querySelector('[data-testid="map-row-pick"]')!)
+    expect(screen.getByTestId('map-hint').textContent).toContain('transport loop: press a key')
+    fireEvent.click(others[0].querySelector('[data-testid="map-row-unmap"]')!)
+    expect(current.keys.table).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('map-clear'))
+    expect(current.keys.table).toEqual([])
+    expect((screen.getByTestId('map-clear') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('has no digits cell in MIDI Map, and shows the controllers', () => {
+    current = surfaces()
+    current.midi.map({ source: { kind: 'cc', channel: 1, controller: 21 }, target: action('marker.next') })
+    render(<Panel kind="midi" />)
+    expect(screen.queryByTestId('map-digits-to-markers')).toBeNull()
+    const next = screen.getAllByTestId('map-row').find((row) => row.textContent?.includes('Next marker'))
+    expect(next?.querySelector('[data-testid="map-row-source"]')?.textContent).toMatch(/21/)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
+describe('the boxes over the page', () => {
+  it('keeps a press from the control it lands on and picks the control instead', () => {
+    const onLoop = vi.fn()
+    const onSelect = vi.fn()
+    render(
+      <>
+        <Page onLoop={onLoop} />
+        <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={onSelect} />
+      </>,
+    )
+    fireEvent.click(screen.getByTestId('transport-loop'))
+    expect(onLoop).not.toHaveBeenCalled()
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0][0]).toMatchObject({ target: action('ui:transport-loop'), label: 'Loop' })
+    // Shift and a click works the control as usual.
+    fireEvent.click(screen.getByTestId('transport-loop'), { shiftKey: true })
+    expect(onLoop).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    // What is not a control is left alone, and so are the mode's own buttons.
+    fireEvent.click(screen.getByTestId('playhead-readout'))
+    fireEvent.click(screen.getByTestId('map-done'))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets go of the page when the mode ends', () => {
+    const onLoop = vi.fn()
+    const { rerender } = render(
+      <>
+        <Page onLoop={onLoop} />
+        <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={() => {}} />
+      </>,
+    )
+    rerender(<Page onLoop={onLoop} />)
+    fireEvent.click(screen.getByTestId('transport-loop'))
+    expect(onLoop).toHaveBeenCalledTimes(1)
+  })
+})

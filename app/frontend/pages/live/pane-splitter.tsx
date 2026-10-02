@@ -31,6 +31,8 @@ export default function PaneSplitter({
       type="button"
       aria-label={label}
       data-testid={testId}
+      // Dragged, not pressed: a key could do nothing with it.
+      data-map-skip=""
       {...infoProps(
         label,
         info ??

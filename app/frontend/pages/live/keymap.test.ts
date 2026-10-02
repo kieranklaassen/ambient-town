@@ -68,7 +68,49 @@ describe('resolveShortcutAction', () => {
 
   it('maps Home to transport.home, and no longer the period', () => {
     expect(resolveShortcutAction(event({ key: 'Home', code: 'Home' }))).toBe('transport.home')
-    expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).not.toBe('transport.home')
+  })
+
+  it('sets a marker on Shift+M and steps between markers on , and .', () => {
+    expect(resolveShortcutAction(event({ key: 'M', code: 'KeyM', shiftKey: true }))).toBe('marker.set')
+    expect(resolveShortcutAction(event({ key: ',', code: 'Comma' }))).toBe('marker.previous')
+    expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).toBe('marker.next')
+    // By where the keys sit, so they are the same two keys on every layout.
+    expect(resolveShortcutAction(event({ key: ';', code: 'Comma' }))).toBe('marker.previous')
+    // Shifted they are < and >, and with a modifier something else's.
+    expect(resolveShortcutAction(event({ key: '<', code: 'Comma', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '.', code: 'Period', altKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'M', code: 'KeyM', shiftKey: true, typing: true }))).toBeNull()
+    for (const action of ['marker.set', 'marker.previous', 'marker.next'] as const) {
+      expect(shouldPreventDefault(action), action).toBe(false)
+    }
+  })
+
+  it('renames on Mod+R only while a marker is selected, so the key stays the browser\'s reload otherwise', () => {
+    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', metaKey: true }))).toBeNull()
+    expect(
+      resolveShortcutAction(event({ key: 'r', code: 'KeyR', metaKey: true, markerSelected: true })),
+    ).toBe('marker.rename')
+    expect(
+      resolveShortcutAction(event({ key: 'r', code: 'KeyR', ctrlKey: true, markerSelected: true })),
+    ).toBe('marker.rename')
+    // Export keeps its key, and a bare R still reverses.
+    expect(
+      resolveShortcutAction(
+        event({ key: 'R', code: 'KeyR', metaKey: true, shiftKey: true, markerSelected: true }),
+      ),
+    ).toBe('session.export')
+    expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', markerSelected: true }))).toBe('stroke.reverse')
+    expect(shouldPreventDefault('marker.rename')).toBe(true)
+  })
+
+  it('opens Key Map on Mod+K, as Live does', () => {
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', metaKey: true }))).toBe('view.keyMap')
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true }))).toBe('view.keyMap')
+    // A bare K is a note, or nothing.
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', metaKey: true, shiftKey: true }))).toBeNull()
+    expect(shouldPreventDefault('view.keyMap')).toBe(true)
   })
 
   it('keeps what was just played on Live\'s Capture MIDI, and on the key left of 1', () => {
@@ -123,7 +165,8 @@ describe('resolveShortcutAction', () => {
     for (const computerKeys of [true, false]) {
       expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', computerKeys }))).toBe('keyboard.toggle')
     }
-    expect(resolveShortcutAction(event({ key: 'M', code: 'KeyM', shiftKey: true }))).toBeNull()
+    // Shifted, it is the markers' key and never the switch.
+    expect(resolveShortcutAction(event({ key: 'M', code: 'KeyM', shiftKey: true }))).not.toBe('keyboard.toggle')
     expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', typing: true }))).toBeNull()
   })
 
@@ -187,7 +230,7 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', metaKey: true }))).toBe('view.midiMap')
     expect(resolveShortcutAction(event({ key: ',', code: 'Comma', metaKey: true }))).toBe('view.settings')
     expect(resolveShortcutAction(event({ key: ',', code: 'Comma', ctrlKey: true }))).toBe('view.settings')
-    expect(resolveShortcutAction(event({ key: ',', code: 'Comma' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: ',', code: 'Comma' }))).not.toBe('view.settings')
     expect(
       resolveShortcutAction(event({ key: 'R', code: 'KeyR', metaKey: true, shiftKey: true })),
     ).toBe('session.export')
@@ -470,6 +513,9 @@ describe('SHORTCUT_HELP', () => {
       'view.mixer',
       'view.settings',
       'view.midiMap',
+      'view.keyMap',
+      'marker.set',
+      'marker.rename',
       'browser.focusFilter',
       'keyboard.toggle',
       'keyboard.octaveDown',
@@ -507,6 +553,7 @@ describe('SHORTCUT_HELP', () => {
   it('groups the sheet under headings, each key in one group', () => {
     expect(SHORTCUT_SECTIONS.map((section) => section.title)).toEqual([
       'Transport',
+      'Markers',
       'Editing',
       'Session',
       'Tools',
@@ -518,7 +565,7 @@ describe('SHORTCUT_HELP', () => {
   })
 
   it('lists the stroke keys as active bindings', () => {
-    expect(entry('Delete')?.description).toBe('Remove the selected stroke')
+    expect(entry('Delete')?.description).toBe('Remove the selected stroke or marker')
     expect(entry('0')?.description).toBe('Mute or unmute the selected stroke')
     expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke')
     expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke off the half-second grid')

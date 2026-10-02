@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AMBIENT_LIVE_MIDI_MAP_FORMAT,
   MidiDecoder,
+  triggerEvent,
   controlTargetKey,
   isMapped,
   mapTarget,
@@ -14,8 +15,12 @@ import {
   type MappingTable,
 } from '@kieranklaassen/live-mix'
 
+import { memoryStorage } from '@/agent/testing'
+
 import {
+  KEY_MAP_STORAGE_KEY,
   LIVE_CONTROLS,
+  MIDI_MAP_STORAGE_KEY,
   STRIP_LEVEL_MAX,
   clampLiveControl,
   defaultLiveControls,
@@ -25,7 +30,9 @@ import {
   liveControlMode,
   liveControlOutput,
   liveControlTargetFor,
+  createLiveControlSurface,
   liveMidiMapMigration,
+  placedDeviceId,
   unitFromLiveControl,
   withLiveControlSemantics,
 } from './live-controls'
@@ -288,5 +295,75 @@ describe('a stored U27 table (format 1)', () => {
     })
     const on = resolveControlEvent(normalized, cc(20, 64))[0]
     expect(on.kind === 'set' && liveControlFromUnit(monitor, on.unit)).toBe(1)
+  })
+})
+
+describe('keys and presses on the surface', () => {
+  const key = (code: string, on = true): ControlEvent => triggerEvent({ kind: 'key', code }, on)
+
+  it('reads a key on a knob or a switch as a press that flips it', () => {
+    const level = liveControl('synth.level')
+    const table = withLiveControlSemantics(
+      mapTarget([], { source: { kind: 'key', code: 'KeyQ' }, target: level.target, mode: 'set' }),
+    )
+    expect(mappingFor(table, level.target)).toMatchObject({ mode: 'toggle', output: liveControlOutput(level) })
+    const mute = { kind: 'strip', track: 'brush-7', control: 'mute' } as const
+    const muted = withLiveControlSemantics(
+      mapTarget([], { source: { kind: 'key', code: 'KeyM' }, target: mute, mode: 'set' }),
+    )
+    expect(mappingFor(muted, mute)?.mode).toBe('toggle')
+  })
+
+  it('reads a pad on a switch of any strip as a press, and leaves a knob\u2019s pad as it was learned', () => {
+    const solo = { kind: 'strip', track: 'brush-7', control: 'solo' } as const
+    const pad = { kind: 'note', channel: 1, note: 40 } as const
+    expect(mappingFor(withLiveControlSemantics(mapTarget([], { source: pad, target: solo, mode: 'set' })), solo)?.mode).toBe(
+      'toggle',
+    )
+    const pan = { kind: 'strip', track: 'brush-7', control: 'pan' } as const
+    const learned = mapTarget([], { source: pad, target: pan, mode: 'set' })
+    expect(withLiveControlSemantics(learned)).toBe(learned)
+  })
+
+  it('leaves an action as it is: a press does it', () => {
+    const jump = { kind: 'action', id: 'marker.jump.1' } as const
+    const table = mapTarget([], { source: { kind: 'key', code: 'Digit1' }, target: jump })
+    expect(withLiveControlSemantics(table)).toBe(table)
+  })
+
+  it('asks the page what an action is at every press, and does nothing for one it does not know', () => {
+    const done: string[] = []
+    let known = true
+    const surface = createLiveControlSurface(() => null, {
+      action: (id) => (known ? () => void done.push(id) : undefined),
+    })
+    surface.map({ source: { kind: 'key', code: 'Digit2' }, target: { kind: 'action', id: 'marker.jump.2' } })
+    surface.handle(key('Digit2'))
+    surface.handle(key('Digit2', false))
+    expect(done).toEqual(['marker.jump.2'])
+    known = false
+    surface.handle(key('Digit2'))
+    expect(done).toEqual(['marker.jump.2'])
+    // It is still the mapping's key: the page does not also take it for a shortcut.
+    expect(isMapped(surface.table, key('Digit2'))).toBe(true)
+  })
+
+  it('keeps the keys and the controllers as two tables under two names', () => {
+    const storage = memoryStorage()
+    const keys = createLiveControlSurface(() => null, { storage, key: KEY_MAP_STORAGE_KEY })
+    const midi = createLiveControlSurface(() => null, { storage })
+    const jump = { kind: 'action', id: 'marker.jump.1' } as const
+    keys.map({ source: { kind: 'key', code: 'Digit1' }, target: jump })
+    midi.map({ source: { kind: 'note', channel: 1, note: 36 }, target: jump })
+    expect(storage.getItem(KEY_MAP_STORAGE_KEY)).toContain('Digit1')
+    expect(storage.getItem(MIDI_MAP_STORAGE_KEY)).not.toContain('Digit1')
+    // The next visit finds both.
+    const again = createLiveControlSurface(() => null, { storage, key: KEY_MAP_STORAGE_KEY })
+    expect(again.table).toEqual(keys.table)
+    expect(createLiveControlSurface(() => null, { storage }).table).toEqual(midi.table)
+  })
+
+  it('names a device the arrangement does not hold by its strip and its place', () => {
+    expect(placedDeviceId('input', 2)).toBe('@input#2')
   })
 })
