@@ -1,7 +1,7 @@
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
-import { formatShortcutKeys, isMacPlatform, SHORTCUT_SECTIONS, shortcutKeys } from './keymap'
+import { entryKeys, formatShortcutKeys, isMacPlatform, SHORTCUT_SECTIONS, shortcutKeys } from './keymap'
 
 interface ShortcutOverlayProps {
   open: boolean
@@ -93,7 +93,7 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
                         ) : null}
                       </div>
                       <kbd className="shrink-0 rounded-[1px] border border-al-hairline bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] text-al-control-value">
-                        {formatShortcutKeys(entry.keys, isMac)}
+                        {formatShortcutKeys(entryKeys(entry, isMac), isMac)}
                       </kbd>
                     </li>
                   )

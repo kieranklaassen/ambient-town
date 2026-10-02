@@ -552,6 +552,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
+  // How many times the page has asked the strip for a chain: see `showChain`.
+  const [chainAsked, setChainAsked] = useState(0)
   // The desktop app's plug-in host; null in a browser tab.
   const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
   // What the CPU panel calls a kind of device: the engine lists them by id.
@@ -678,6 +680,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         : null,
     [brushSample, brushRows],
   )
+
+  /**
+   * Brings a channel up in the bottom bar as its chain, where its effects are:
+   * the bar opens if it was folded, and the mix or the plug-in list gives way.
+   * What the door of a mixer strip does, from anywhere else on the page.
+   */
+  function showChain(channel: DeviceChannel) {
+    setDeviceChannel(channel)
+    setStripView('chain')
+    setBarOpen(true)
+    setChainAsked((asked) => asked + 1)
+  }
 
   // The sound the strip's Sound channel edits: the selected stroke's, else the brush's.
   const activeSound: ActiveSound | null = useMemo(() => {
@@ -1756,10 +1770,42 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     markSamplePlaying(sampleId)
   }
 
+  // The stroke the brush laid last, and the undo steps there were before it: see `takeBackPaint`.
+  const lastPaintRef = useRef<{ clipId: string; before: readonly number[] } | null>(null)
+
   function addClip(clip: SampleRegion) {
+    lastPaintRef.current = { clipId: clip.id, before: arrangement.undoSteps }
     ensureSound(clip.sampleId, clip.name, clip.url)
     arrangement.commit([...arrangement.strokes, clip], 'Paint stroke')
   }
+
+  /**
+   * A click of the brush turned out to be the first of a double-click on the
+   * stroke under it: what it laid goes again. When that click is still the
+   * last thing done it is undone, so it leaves no step of its own on the
+   * history; after anything else, the stroke is deleted like any other.
+   */
+  function takeBackPaint(clipId: string) {
+    const laid = lastPaintRef.current
+    lastPaintRef.current = null
+    if (laid?.clipId === clipId) arrangement.undoSince(laid.before)
+    if (arrangement.strokes.some((item) => item.id === clipId)) removeClip(clipId)
+  }
+
+  /**
+   * The copy a drag with the copy key carries, laid beside the stroke it was
+   * taken from. It is part of the drag's gesture, so the copy and where it is
+   * carried to are one undo step. Its sound is on the field already. The
+   * stroke it was taken from is in hand too, though it does not change: it
+   * sits out the age the drag holds up, as the copy does.
+   */
+  const copyClip = useCallback(
+    (copy: SampleRegion, of: SampleRegion) => {
+      arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')
+      arrangement.hold(of.id)
+    },
+    [arrangement],
+  )
 
   const removeClip = useCallback(
     (clipId: string) => {
@@ -2736,11 +2782,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ensureSound,
     keepProposals,
     dropProposals,
-    // A channel is shown as a chain: the mix gives way to it.
-    showChannel: (channel) => {
-      setDeviceChannel(channel)
-      setStripView('chain')
-    },
+    // A channel is shown as a chain: the mix gives way to it, and a folded bar opens.
+    showChannel: showChain,
     changeInstrument: (id) => changeInstrument(id, AGENT_AUTHOR),
     loadPreset: (preset) => factory.loadPreset(preset, AGENT_AUTHOR),
     loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }, AGENT_AUTHOR),
@@ -3373,6 +3416,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onStop={stopSample}
           brushSampleId={brushSample?.id ?? null}
           onPickBrush={pickBrush}
+          onOpenChain={(sample) => {
+            if (brushSample?.id !== sample.id) pickBrush(sample)
+            showChain('sound')
+          }}
           onGrab={grabSample}
           onDragChange={changeSampleDrag}
           brushColours={brushColours}
@@ -3459,6 +3506,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onClipAdd={addClip}
           onClipChange={changeClip}
           onClipRemove={removeClip}
+          onClipCopy={copyClip}
+          // The stroke is selected by then, so the Strokes channel is its sound's.
+          onOpenChain={() => showChain('sound')}
+          onPaintTakeBack={takeBackPaint}
           onErase={eraseClip}
           onGestureStart={beginGesture}
           onGestureEnd={endGesture}
@@ -3654,6 +3705,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           sound={activeSound}
           channel={deviceChannel}
           onChannelChange={setDeviceChannel}
+          chainAsked={chainAsked}
           view={stripView}
           onViewChange={setStripView}
           mix={{

@@ -4,6 +4,11 @@ import {
   applyKeyboardOctave,
   chordPickDegree,
   COMPUTER_KEYS,
+  dragCopies,
+  dragCopyLabel,
+  dragFreeLabel,
+  dragMovesFree,
+  entryKeys,
   isChordPick,
   isMixerMute,
   isNoteKey,
@@ -746,5 +751,54 @@ describe('formatShortcutKeys / isTypingTarget', () => {
 
   it('treats null / non-elements as non-typing', () => {
     expect(isTypingTarget(null)).toBe(false)
+  })
+})
+
+describe('the keys held with a drag of a stroke', () => {
+  const none = { altKey: false, metaKey: false, ctrlKey: false }
+
+  it('carries a copy with Option on a Mac and with Ctrl elsewhere, as Live does', () => {
+    expect(dragCopies({ ...none, altKey: true }, true)).toBe(true)
+    expect(dragCopies({ ...none, ctrlKey: true }, true)).toBe(false)
+    expect(dragCopies({ ...none, metaKey: true }, true)).toBe(false)
+    expect(dragCopies({ ...none, ctrlKey: true }, false)).toBe(true)
+    expect(dragCopies({ ...none, altKey: true }, false)).toBe(false)
+    expect(dragCopies(none, true)).toBe(false)
+    expect(dragCopies(none, false)).toBe(false)
+    // A pointer event that says nothing of Ctrl holds none.
+    expect(dragCopies({ altKey: false }, false)).toBe(false)
+  })
+
+  it('lets go of the grid with Cmd on a Mac and with Alt elsewhere', () => {
+    expect(dragMovesFree({ ...none, metaKey: true }, true)).toBe(true)
+    // Option is the copy on a Mac: the copy still lands on the beat.
+    expect(dragMovesFree({ ...none, altKey: true }, true)).toBe(false)
+    expect(dragMovesFree({ ...none, altKey: true, metaKey: true }, true)).toBe(true)
+    expect(dragMovesFree({ ...none, altKey: true }, false)).toBe(true)
+    expect(dragMovesFree({ ...none, ctrlKey: true }, false)).toBe(false)
+    expect(dragMovesFree(none, true)).toBe(false)
+  })
+
+  it('names each key as the platform does', () => {
+    expect(dragCopyLabel(true)).toBe('⌥')
+    expect(dragCopyLabel(false)).toBe('Ctrl')
+    expect(dragFreeLabel(true)).toBe('⌘')
+    expect(dragFreeLabel(false)).toBe('Alt')
+  })
+
+  it('lists both in the sheet with the keys of the platform it is opened on', () => {
+    const entry = (description: RegExp) => SHORTCUT_HELP.find((help) => description.test(help.description))!
+    const copy = entry(/^Drag a copy of a stroke/)
+    const free = entry(/^Move or trim a stroke off the beat grid/)
+    expect(formatShortcutKeys(entryKeys(copy, true), true)).toBe('⌥+drag')
+    expect(formatShortcutKeys(entryKeys(copy, false), false)).toBe('Ctrl+drag')
+    expect(formatShortcutKeys(entryKeys(free, true), true)).toBe('⌘+drag')
+    expect(formatShortcutKeys(entryKeys(free, false), false)).toBe('Alt+drag')
+    // An entry with one set of keys has them on both.
+    const duplicate = SHORTCUT_HELP.find((help) => help.keys === 'Mod+D')!
+    expect(entryKeys(duplicate, true)).toBe('Mod+D')
+    expect(SHORTCUT_HELP.find((help) => help.keys === 'Double-click a stroke')?.description).toBe(
+      'Open the effects of its sound in the bottom bar',
+    )
   })
 })

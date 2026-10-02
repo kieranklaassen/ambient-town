@@ -10,6 +10,8 @@ import {
   LEVEL_NAME_GAP_PX,
   LEVEL_PAD_PX,
   applyClipDrag,
+  carriesCopy,
+  clipDragSnapSec,
   clipHandles,
   clipShape,
   fingerHand,
@@ -23,6 +25,7 @@ import {
   LOOP_LENGTH_SEC,
   MAX_STROKE_ROWS,
   ROW_PX,
+  SNAP_SEC,
   STROKE_GAIN_MAX_DB,
   STROKE_GAIN_MIN_DB,
   createSampleRegion,
@@ -584,5 +587,52 @@ describe('applyClipDrag', () => {
     it('keeps a level typed between the steps and moves on from it', () => {
       expect(drag({ ...clip, gainDb: -6.3 }, 2).gainDb).toBe(-7.3)
     })
+  })
+})
+
+describe('the keys held with a drag', () => {
+  const clip: SampleRegion = {
+    ...createSampleRegion({ sampleId: 1, name: 'pad', url: '/u', startSec: 4, row: 3 }),
+    durationSec: 6,
+    sourceDurationSec: 6,
+  }
+  const none = { altKey: false, metaKey: false, ctrlKey: false }
+  const elsewhere = { ...clip, startSec: 8 }
+
+  it('carries a copy only on a move, with the copy key of the platform', () => {
+    expect(carriesCopy('move', clip, elsewhere, { ...none, altKey: true }, true)).toBe(true)
+    expect(carriesCopy('move', clip, elsewhere, { ...none, ctrlKey: true }, false)).toBe(true)
+    expect(carriesCopy('move', clip, elsewhere, { ...none, altKey: true }, false)).toBe(false)
+    expect(carriesCopy('move', clip, elsewhere, none, true)).toBe(false)
+    for (const target of ['trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain'] as const) {
+      expect(carriesCopy(target, clip, elsewhere, { ...none, altKey: true }, true), target).toBe(false)
+    }
+  })
+
+  it('carries none until the drag has gone somewhere: not a copy laid right over the stroke', () => {
+    expect(carriesCopy('move', clip, clip, { ...none, altKey: true }, true)).toBe(false)
+    expect(carriesCopy('move', clip, { ...clip }, { ...none, altKey: true }, true)).toBe(false)
+    // Another row is somewhere else, at the same time.
+    expect(carriesCopy('move', clip, { ...clip, row: 5 }, { ...none, altKey: true }, true)).toBe(true)
+  })
+
+  it('keeps a copy on the grid on a Mac, where Option is the copy and Cmd lets go of the grid', () => {
+    expect(clipDragSnapSec('move', { ...none, altKey: true }, true)).toBe(SNAP_SEC)
+    expect(clipDragSnapSec('move', { ...none, metaKey: true }, true)).toBe(0)
+    expect(clipDragSnapSec('move', { ...none, altKey: true, metaKey: true }, true)).toBe(0)
+    expect(clipDragSnapSec('move', none, true)).toBe(SNAP_SEC)
+  })
+
+  it('lets a move go of the grid with Alt elsewhere, and keeps a Ctrl copy on it', () => {
+    expect(clipDragSnapSec('move', { ...none, altKey: true }, false)).toBe(0)
+    expect(clipDragSnapSec('move', { ...none, ctrlKey: true }, false)).toBe(SNAP_SEC)
+  })
+
+  it('leaves every other part dragged as before: Alt or Cmd off the grid on any platform', () => {
+    for (const target of ['trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain'] as const) {
+      expect(clipDragSnapSec(target, { ...none, altKey: true }, true), target).toBe(0)
+      expect(clipDragSnapSec(target, { ...none, metaKey: true }, false), target).toBe(0)
+      expect(clipDragSnapSec(target, none, true), target).toBe(SNAP_SEC)
+    }
   })
 })

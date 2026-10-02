@@ -5,6 +5,7 @@ import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 
 import {
+  DROP_REACH_PX,
   SAMPLE_DRAG_MIME,
   dropPlace,
   droppedStroke,
@@ -15,7 +16,7 @@ import {
   serializeSampleDrag,
 } from './sample-drag'
 import { MIN_CLIP_SEC } from './timeline-clips'
-import { LOOP_LENGTH_SEC, PLACEHOLDER_DURATION_SEC, ROOM_ROWS } from './timeline-model'
+import { LOOP_LENGTH_SEC, PLACEHOLDER_DURATION_SEC, ROOM_ROWS, SNAP_SEC } from './timeline-model'
 
 describe('serializeSampleDrag / parseSampleDrag', () => {
   it('round-trips a sample id payload', () => {
@@ -128,19 +129,39 @@ describe('dropPlace', () => {
     expect(dropPlace(at(300, 529), lane, lane, 4, 20)).toEqual({ startSec: 10, row: ROOM_ROWS - 4 })
   })
 
-  it('is nowhere off the field', () => {
-    expect(dropPlace(at(99, 100), lane, lane, 2, 20)).toBeNull()
-    expect(dropPlace(at(741, 100), lane, lane, 2, 20)).toBeNull()
-    expect(dropPlace(at(300, 49), lane, lane, 2, 20)).toBeNull()
-    expect(dropPlace(at(300, 531), lane, lane, 2, 20)).toBeNull()
+  it('is the nearest place on the field just beside it', () => {
+    // Left of the start of the loop is the start.
+    expect(dropPlace(at(99, 100), lane, lane, 2, 20)).toEqual({ startSec: 0, row: 2 })
+    expect(dropPlace(at(100 - DROP_REACH_PX, 100), lane, lane, 2, 20)).toEqual({ startSec: 0, row: 2 })
+    // Above and below: the beat under the pointer, in the top row and the bottom ones.
+    expect(dropPlace(at(300, 49), lane, lane, 2, 20)).toEqual({ startSec: 10, row: 0 })
+    expect(dropPlace(at(300, 530 + DROP_REACH_PX), lane, lane, 2, 20)).toEqual({ startSec: 10, row: ROOM_ROWS - 2 })
+    // Off a corner: the corner.
+    expect(dropPlace(at(80, 30), lane, lane, 2, 20)).toEqual({ startSec: 0, row: 0 })
+    // Past the end of the loop there is no room for a stroke: the last step before it.
+    expect(dropPlace(at(741, 100), lane, lane, 2, 20)).toEqual({ startSec: LOOP_LENGTH_SEC - SNAP_SEC, row: 2 })
+    // On the field the end itself is still a place, as it was.
+    expect(dropPlace(at(740, 100), lane, lane, 2, 20)).toEqual({ startSec: LOOP_LENGTH_SEC, row: 2 })
   })
 
-  it('is nowhere on the part of the field that is scrolled out of its pane', () => {
+  it('is nowhere further from the field than the reach', () => {
+    expect(dropPlace(at(100 - DROP_REACH_PX - 1, 100), lane, lane, 2, 20)).toBeNull()
+    expect(dropPlace(at(740 + DROP_REACH_PX + 1, 100), lane, lane, 2, 20)).toBeNull()
+    expect(dropPlace(at(300, 50 - DROP_REACH_PX - 1), lane, lane, 2, 20)).toBeNull()
+    expect(dropPlace(at(300, 530 + DROP_REACH_PX + 1), lane, lane, 2, 20)).toBeNull()
+    // With no reach asked for, only the field itself.
+    expect(dropPlace(at(99, 100), lane, lane, 2, 20, 0)).toBeNull()
+    expect(dropPlace(at(100, 100), lane, lane, 2, 20, 0)).toEqual({ startSec: 0, row: 2 })
+  })
+
+  it('counts the reach from the part of the field that shows, not from what is scrolled out of its pane', () => {
     // The field is zoomed to twice the pane and scrolled 200 px along.
     const wide = { left: -100, right: 1180, top: 50, bottom: 530, width: 1280 }
     const view = { left: 100, right: 740, top: 50, bottom: 530, width: 640 }
-    expect(dropPlace(at(60, 100), wide, view, 2, 20)).toBeNull()
+    expect(dropPlace(at(30, 100), wide, view, 2, 20)).toBeNull()
     expect(dropPlace(at(900, 100), wide, view, 2, 20)).toBeNull()
+    // Just left of the pane: the first beat that shows, which is where the stroke is drawn.
+    expect(dropPlace(at(60, 100), wide, view, 2, 20)).toEqual({ startSec: 5, row: 2 })
     // In the pane, the place counts from the field's own left edge: 300 px in, at 40 px a second.
     expect(dropPlace(at(200, 100), wide, view, 2, 20)).toEqual({ startSec: 7.5, row: 2 })
   })

@@ -554,6 +554,64 @@ describe('Arrangement', () => {
     ])
   })
 
+  it('takes back the one step made since a point, while it is still the last thing done', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    const before = arrangement.undoSteps
+    // Nothing has been done since.
+    expect(arrangement.undoSince(before)).toBe(false)
+
+    // A painted stroke: laid and then given its length, in one gesture.
+    arrangement.beginGesture()
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint stroke')
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'b' ? { ...item, durationSec: 6 } : item)),
+      'Edit stroke',
+    )
+    arrangement.endGesture()
+    expect(arrangement.undoSince(before)).toBe(true)
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+    // It left no step of its own: the next undo takes back what came before it.
+    expect(arrangement.undoSteps).toEqual(before)
+
+    // With something else done after it, it is left alone.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 12 })], 'Paint stroke')
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, muted: true } : item)),
+      'Edit stroke',
+    )
+    expect(arrangement.undoSince(before)).toBe(false)
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'c'])
+  })
+
+  it('does not bring a step that was taken back for good back with redo', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    const before = arrangement.undoSteps
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint stroke')
+    expect(arrangement.undoSince(before)).toBe(true)
+    // As if it had not been made: there is nothing to redo.
+    expect(arrangement.snapshot.canRedo).toBe(false)
+    expect(arrangement.redo()).toBe(false)
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+
+    // What is undone after it still comes back, and the step taken back stays gone behind it.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes).toEqual([])
+    expect(arrangement.snapshot.canRedo).toBe(true)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+    expect(arrangement.snapshot.canRedo).toBe(false)
+    expect(arrangement.redo()).toBe(false)
+
+    // An ordinary undo after the next edit is redone as ever.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 20 })], 'Paint stroke')
+    arrangement.undo()
+    expect(arrangement.snapshot.canRedo).toBe(true)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'c'])
+  })
+
   it('undoes and redoes one edit at a time', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')
@@ -1679,6 +1737,39 @@ describe('strokes that age', () => {
     arrangement.setAge(2)
     arrangement.age()
     expect(rowsOf(arrangement)).toEqual([['a', 2]])
+  })
+
+  it('lets a stroke a copy was dragged off sit out the passes the drag held up, as the copy does', () => {
+    const arrangement = aging()
+    arrangement.beginGesture()
+    // The loop comes round with the pointer down on the stroke.
+    expect(arrangement.age()).toEqual([])
+    // The copy is laid beside it, and the stroke itself is written back as it was.
+    arrangement.commit([...arrangement.strokes], 'Edit stroke')
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 20 })], 'Duplicate stroke')
+    arrangement.hold('a')
+    arrangement.endGesture()
+    // The stroke that was in hand stays where it stood, with its copy; the one left alone sinks.
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 6],
+      ['c', 0],
+    ])
+    // It was in hand after the loop came round, so it sits the pass that is playing out too.
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 8],
+      ['c', 0],
+    ])
+    // A stroke that is not on the field is not held.
+    arrangement.hold('nobody')
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 10],
+      ['c', 2],
+    ])
   })
 
   it('waits for an open gesture to end before a pass of age lands', () => {

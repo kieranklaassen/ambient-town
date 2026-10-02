@@ -4,7 +4,7 @@ import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
 
 import { paintRow } from './paint-tools'
 import { MIN_CLIP_SEC, applySourceDuration } from './timeline-clips'
-import { LOOP_LENGTH_SEC, createSampleRegion, snapSec, type SampleRegion } from './timeline-model'
+import { LOOP_LENGTH_SEC, SNAP_SEC, createSampleRegion, snapSec, type SampleRegion } from './timeline-model'
 
 export const SAMPLE_DRAG_MIME = 'application/x-ambient-sample'
 
@@ -106,10 +106,19 @@ export interface DropPlace {
 type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom' | 'width'>
 
 /**
+ * How far outside the field a sample may be let go and still land: three cells
+ * of the grid. A drop that close was meant for the field, at the place on it
+ * nearest the pointer; one further off is a drag called off.
+ */
+export const DROP_REACH_PX = 60
+
+/**
  * Where a sample let go at this point of the screen would land, or null when
- * the point is not on the part of the field that shows. `lane` is the whole
- * field, `view` the pane it is seen through. The answer is what the drop
- * itself works out, so the stroke drawn during the drag is the one that lands.
+ * the point is neither on the part of the field that shows nor within
+ * `reachPx` of it. `lane` is the whole field, `view` the pane it is seen
+ * through. A point beside the field lands at the nearest place on it: left of
+ * the start of the loop is the start. The answer is what the drop itself
+ * works out, so the stroke drawn during the drag is the one that lands.
  */
 export function dropPlace(
   point: { clientX: number; clientY: number },
@@ -117,17 +126,30 @@ export function dropPlace(
   view: Box,
   rows: number,
   rowPx: number,
+  reachPx: number = DROP_REACH_PX,
 ): DropPlace | null {
   if (lane.width <= 0) return null
   const left = Math.max(lane.left, view.left)
   const right = Math.min(lane.right, view.right)
   const top = Math.max(lane.top, view.top)
   const bottom = Math.min(lane.bottom, view.bottom)
-  if (point.clientX < left || point.clientX > right || point.clientY < top || point.clientY > bottom) {
+  if (right < left || bottom < top) return null
+  if (
+    point.clientX < left - reachPx ||
+    point.clientX > right + reachPx ||
+    point.clientY < top - reachPx ||
+    point.clientY > bottom + reachPx
+  ) {
     return null
   }
-  const sec = ((point.clientX - lane.left) / lane.width) * LOOP_LENGTH_SEC
-  return { startSec: snapSec(sec), row: paintRow(point.clientY - lane.top, rows, rowPx) }
+  const x = Math.min(right, Math.max(left, point.clientX))
+  const y = Math.min(bottom, Math.max(top, point.clientY))
+  const startSec = snapSec(((x - lane.left) / lane.width) * LOOP_LENGTH_SEC)
+  return {
+    // Past the end there is no room for a stroke: one let go beyond it lands on the last step before it.
+    startSec: point.clientX > right ? Math.min(startSec, snapSec(LOOP_LENGTH_SEC - SNAP_SEC)) : startSec,
+    row: paintRow(y - lane.top, rows, rowPx),
+  }
 }
 
 /**
