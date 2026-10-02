@@ -312,6 +312,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
+  // Bumped by every instrument pick, so an older one it took over from leaves the state alone.
+  const instrumentPickRef = useRef(0)
   const [exporting, setExporting] = useState(false)
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
@@ -648,7 +650,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** `author` is who picks it when that is not the person at the screen (an agent). */
   async function changeInstrument(id: string, author?: Author, params?: Readonly<Record<string, number>>) {
     const engine = engineRef.current
-    if (!engine || instrumentLoadingId !== null) return
+    if (!engine) return
+    // A pick made while one is loading takes over, as the engine's last pick
+    // is the one that lands: only that pick says what is loading or went wrong.
+    const pick = ++instrumentPickRef.current
     factory.preview.stop()
     setInstrumentLoadingId(id)
     setInstrumentError(null)
@@ -656,9 +661,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       // Picking the instrument already playing changes nothing.
       if (await engine.setInstrument(id, params, undefined, author)) factory.clearPreset()
     } catch (error) {
-      setInstrumentError(error instanceof Error ? error.message : String(error))
+      if (pick === instrumentPickRef.current) {
+        setInstrumentError(error instanceof Error ? error.message : String(error))
+      }
     } finally {
-      setInstrumentLoadingId(null)
+      if (pick === instrumentPickRef.current) setInstrumentLoadingId(null)
     }
   }
 
