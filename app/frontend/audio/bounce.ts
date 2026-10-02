@@ -64,7 +64,7 @@ import {
 } from '@kieranklaassen/live-mix/native'
 
 import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
-import { clampExportPasses, seedOf, strokeSounds } from './passes'
+import { clampExportPasses, maxExportPasses, seedOf, strokeSounds } from './passes'
 import { lanePassesIn } from './realign'
 import {
   brushLaneId,
@@ -376,12 +376,17 @@ function leadLane(points: readonly Breakpoint[], totalSec: number, leadSec: numb
  * pass and sound on into it, even past the end; led in with one pass it would
  * be missing from the join, and what it sends to the reverb with it. Never
  * more passes than the loop has, since no stroke starts before the piece.
+ *
+ * The render is one buffer in memory, and the longest export (`most` passes)
+ * is led in with one pass: a longer lead-in is only what fits in a render of
+ * that length, so a loop of the most passes keeps the one.
  */
 export function loopLeadPasses(
   brushes: readonly BrushState[],
   passes: number,
   seed: number,
   passSec: number = LOOP_LENGTH_SEC,
+  most: number = maxExportPasses(passSec),
 ): number {
   const totalSec = passes * passSec
   const lastSec = totalSec - passSec
@@ -400,7 +405,8 @@ export function loopLeadPasses(
     }
   }
   const before = Math.ceil((lastSec - fromSec - LEAD_EDGE_SEC) / passSec)
-  return Math.min(Math.max(1, passes), 1 + Math.max(0, before))
+  const room = Math.max(1, most + 1 - passes)
+  return Math.min(Math.max(1, passes), 1 + Math.max(0, before), room)
 }
 
 /**

@@ -1109,6 +1109,15 @@ describe('a loop of sounds on lanes of their own (Realign)', () => {
     expect(loopLeadPasses([brushOf([clip('d', 7, 0, { durationSec: 36 })], lane)], 1, 7, LOOP_LENGTH_SEC)).toBe(1)
   })
 
+  it('reaches back only as far as the longest export has room for', () => {
+    const drone = clip('drone', 7, 0, { durationSec: 36 })
+    const brushes = [brushOf([drone], lane)]
+    // Three passes of at most four: a second pass of lead-in still fits the longest render.
+    expect(loopLeadPasses(brushes, 3, 7, LOOP_LENGTH_SEC, 4)).toBe(2)
+    // Three of at most three: the render is as long as it may be with the one.
+    expect(loopLeadPasses(brushes, 3, 7, LOOP_LENGTH_SEC, 3)).toBe(1)
+  })
+
   it('reaches no further back than the piece is long', () => {
     // Two passes are 64 s. A stroke from 2 s to 40 s sounds in the last pass and starts in the first.
     const long = clip('long', 7, 2, { durationSec: 38 })
