@@ -18,15 +18,26 @@ const [pad, bell] = FACTORY_SOUNDS
 const job = (soundId: string): RenderJob => ({ kind: 'sound', soundId })
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
-function setup(store: RenderStore = new MemoryRenderStore(), sampleRate = 48000, offThread = true) {
+function setup(
+  store: RenderStore = new MemoryRenderStore(),
+  sampleRate = 48000,
+  offThread = true,
+  lanes = 3,
+  maxNear?: number,
+) {
   const run = vi.fn(
     async (_job: RenderJob, rate: number): Promise<PlanarAudio> => ({
       sampleRate: rate,
       channels: [new Float32Array(8).fill(0.5)],
     }),
   )
-  const runner: RenderRunner = { lanes: 3, offThread, run, dispose: () => {} }
-  const renders = new Renders({ runner, store: Promise.resolve(store), warmer: new Warmer({ lanes: 3 }), sampleRate })
+  const runner: RenderRunner = { lanes, offThread, run, dispose: () => {} }
+  const renders = new Renders({
+    runner,
+    store: Promise.resolve(store),
+    warmer: new Warmer({ lanes, maxNear }),
+    sampleRate,
+  })
   return { renders, run, store }
 }
 
@@ -170,6 +181,21 @@ describe('Renders', () => {
     const later = setup(store, 48000, false)
     await later.renders.audio(job(pad.id), 'idle')
     expect(later.run).not.toHaveBeenCalled()
+  })
+
+  it('renders what is still waited for after newer asks ordered it behind the predictions', async () => {
+    const { renders, run } = setup(new MemoryRenderStore(), 48000, false, 1, 1)
+    const busy = renders.audio(job(pad.id), 'now')
+    // Two sounds of the piece are asked for while the pointer moves on: the
+    // first ask is ordered behind the newer ask and the prediction, but the
+    // load that made it has nobody to render it other than the page itself.
+    const waiting = renders.audio(job(bell.id), 'now')
+    const newer = renders.audio({ ...job(pad.id), transpose: 1 }, 'now')
+    const guess = renders.audio({ ...job(pad.id), transpose: 2 }, 'near')
+    expect(renders.warmer.urgencyOf(`render:${renderJobKey(job(bell.id))!}`)).toBe('idle')
+    expect((await waiting).channels[0]).toHaveLength(8)
+    await Promise.all([busy, newer, guess])
+    expect(run).toHaveBeenCalledTimes(4)
   })
 
   it('renders background work that came to be asked for before its turn', async () => {
