@@ -2415,10 +2415,16 @@ describe('The mix', () => {
       fireEvent.click(part('master', 'limit'))
       await waitFor(() => expect(state('master', 'limit')).toBe('on'))
       expect(standIns.limit).toHaveLength(1)
-      expect(watching).toBe(1)
+      // The cell, the meter in the well and the number at the foot each read it.
+      expect(watching).toBe(3)
+      const meter = screen.getByTestId('mixer-strip-master-reduction')
+      const number = screen.getByTestId('mixer-master-limit')
       // At rest there is nothing to draw.
       expect(part('master', 'limit').querySelector('.al-tool__bar')).toBeNull()
       expect(part('master', 'limit').getAttribute('data-reduction')).toBeNull()
+      expect(meter.dataset.state).toBe('on')
+      expect(meter.querySelector('i')).toBeNull()
+      expect(number.textContent).toBe('GR 0.0')
 
       reduction = -3
       act(() => frames.flush(1000))
@@ -2428,6 +2434,13 @@ describe('The mix', () => {
       expect(part('master', 'limit').title).toBe(
         'Ambient Limiter: on. Turning down 3.0 dB. Click to switch it off; its knobs are in the chain.',
       )
+      // The Master says it twice more, as a console does: a meter that fills from the top, and the dB as a number.
+      expect(part('master', 'limit').classList.contains('al-tool--working')).toBe(true)
+      expect(meter.querySelector<HTMLElement>('i')!.style.blockSize).toBe(`${(3 / TOOL_BAR_DB) * 100}%`)
+      expect(meter.getAttribute('aria-valuenow')).toBe('3')
+      expect(meter.getAttribute('aria-valuetext')).toBe('3.0 dB taken off')
+      expect(number.textContent).toBe('GR −3.0')
+      expect(number.hasAttribute('data-working')).toBe(true)
       // The bar is full at its top reading and stays there past it.
       reduction = -20
       act(() => frames.flush(2000))
@@ -2438,6 +2451,9 @@ describe('The mix', () => {
       await waitFor(() => expect(state('master', 'limit')).toBe('off'))
       expect(watching).toBe(0)
       expect(part('master', 'limit').querySelector('.al-tool__bar')).toBeNull()
+      expect(meter.dataset.state).toBe('off')
+      expect(meter.querySelector('i')).toBeNull()
+      expect(number.textContent).toBe('GR off')
     })
   })
 
@@ -2727,6 +2743,22 @@ describe('A strip of the Mix as a channel of a console', () => {
     expect(peak.hasAttribute('data-hot')).toBe(false)
     // The Master has its Peak and RMS rows already.
     expect(screen.queryByTestId('mixer-strip-master-peak')).toBeNull()
+  })
+
+  it('gives the Master a meter and a number for what its limiter takes off', () => {
+    render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+    const meter = screen.getByTestId('mixer-strip-master-reduction')
+    expect(meter.getAttribute('role')).toBe('meter')
+    expect(meter.getAttribute('aria-label')).toBe('Ambient Limiter gain reduction')
+    // Before audio there is no limiter to read: nothing lit, and the number says so.
+    expect(meter.dataset.state).toBe('none')
+    expect(meter.querySelector('i')).toBeNull()
+    expect(strip('master').querySelector('.al-strip__level')!.contains(meter)).toBe(true)
+    const number = screen.getByTestId('mixer-master-limit')
+    expect(number.textContent).toBe('GR off')
+    expect(number.hasAttribute('data-working')).toBe(false)
+    // Only the Master has a limiter of its own.
+    expect(screen.queryByTestId('mixer-strip-keys-reduction')).toBeNull()
   })
 })
 
