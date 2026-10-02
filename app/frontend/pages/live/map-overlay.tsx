@@ -125,13 +125,20 @@ export default function MapOverlay({ kind, table, selectedKey, waiting, live, on
 
   // A press on a control picks it. Taken before the page hears of it, so the control does nothing.
   useEffect(() => {
+    // The control is picked where the press opens, not at its click: keeping
+    // the first event of a press from the page is what keeps the click from
+    // ever coming after it. A click of its own, which no press was behind (a
+    // key on a focused control, `element.click()`), picks where it comes: its
+    // `detail` is the press it came of, 0 when there was none.
+    const opens = 'PointerEvent' in window ? 'pointerdown' : 'mousedown'
     const take = (event: Event) => {
       if ((event as MouseEvent).shiftKey) return
       const spot = mapSpotAt(event.target, live)
       if (!spot) return
       event.preventDefault()
       event.stopPropagation()
-      if (event.type === 'click') onSelectRef.current(spot)
+      const picks = event.type === opens || (event.type === 'click' && (event as MouseEvent).detail === 0)
+      if (picks) onSelectRef.current(spot)
     }
     const options = { capture: true, passive: false } as const
     for (const type of PRESS_EVENTS) window.addEventListener(type, take, options)

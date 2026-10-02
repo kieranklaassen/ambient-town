@@ -472,6 +472,23 @@ describe('the boxes over the page', () => {
     expect(onSelect).toHaveBeenCalledTimes(1)
   })
 
+  it('picks where the press opens, since a press kept from the page has no click at its end', () => {
+    const onLoop = vi.fn()
+    const onSelect = vi.fn()
+    render(
+      <>
+        <Page onLoop={onLoop} />
+        <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={onSelect} />
+      </>,
+    )
+    const loop = screen.getByTestId('transport-loop')
+    fireEvent.pointerDown(loop)
+    fireEvent.mouseDown(loop)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0][0]).toMatchObject({ target: action('ui:transport-loop') })
+    expect(onLoop).not.toHaveBeenCalled()
+  })
+
   it('lets go of the page when the mode ends', () => {
     const onLoop = vi.fn()
     const { rerender } = render(
