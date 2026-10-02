@@ -13,6 +13,7 @@ import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CHANCE_CHOICES } from '@/audio/passes'
+import { NO_VIBE } from '@/audio/vibes'
 import PaintToolbar from '@/pages/live/paint-toolbar'
 import { TOOL_HINTS } from '@/pages/live/paint-tools'
 import { SeedControl } from '@/pages/live/seed-control'
@@ -149,6 +150,8 @@ describe('Sounds in the paint toolbar', () => {
       onAutomateSelected: vi.fn(),
       depth: 1,
       onDepthChange: vi.fn(),
+      vibe: NO_VIBE,
+      onVibeChange: vi.fn(),
       mixShown: false,
       onMixShownChange: vi.fn(),
     }

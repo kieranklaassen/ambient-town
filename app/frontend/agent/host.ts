@@ -22,6 +22,7 @@ import type { InputMode } from '@/audio/input-format'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
+import type { LinkAudioState } from '@/audio/link-sync'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { PerformanceReading } from '@/audio/performance'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
@@ -44,7 +45,7 @@ import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { SampleInfo } from '@/pages/live/timeline'
 import type { FollowState } from '@/pages/live/timeline-view'
-import type { TransportState } from '@/pages/live/transport'
+import type { LinkCell, TransportState } from '@/pages/live/transport'
 import type { AgentPane, StripView } from '@/pages/live/workstation-layout'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
@@ -64,6 +65,30 @@ export interface SoundEntry extends SampleItem {
   kind?: SoundKind
   durationSec?: number
   description?: string
+}
+
+/** Ableton Link as the page shows it: in the desktop app only, `absent` in a browser tab. */
+export interface AgentLinkState extends LinkCell {
+  /** The session's tempo. */
+  sessionBpm: number
+  /** Play and Stop are shared with peers that share theirs. */
+  startStopSync: boolean
+  /** The master as a Link Audio channel. */
+  audio: LinkAudioState
+  audioError: string | null
+}
+
+/** Link in a browser tab, where it cannot run. */
+export const ABSENT_LINK: AgentLinkState = {
+  status: 'absent',
+  peers: 0,
+  waiting: false,
+  unfollowedBpm: null,
+  offsetBeats: 0,
+  sessionBpm: 120,
+  startStopSync: false,
+  audio: 'off',
+  audioError: null,
 }
 
 export interface AgentPageState {
@@ -93,6 +118,8 @@ export interface AgentPageState {
   browser: BrowserView
   transport: TransportState
   playheadSec: number
+  /** How long the timeline has run since Stop, every pass of the loop counted in: what places each sound's lane. */
+  elapsedSec: number
   /** Where the playhead was last put: where play-from-there starts and Stop returns to. */
   startSec: number
   /** The counted pass of the loop: 0 the first time through since Stop (the screen says "Pass 1"). */
@@ -103,6 +130,8 @@ export interface AgentPageState {
   zoom: number
   /** Whether the timeline keeps the playhead in view; `held` is on but waiting after a scroll or an edit. */
   follow: FollowState
+  /** Ableton Link: the header's Link cell, and what the settings show under it. */
+  link: AgentLinkState
   saveState: SaveState
   /** The account and the sessions saved to it; all empty in the static build and while signed out. */
   session: {
@@ -191,6 +220,12 @@ export interface AgentPageState {
   lastExport: ExportSummary | null
   /** How many passes of the loop an export renders, as the export panel's Length says. */
   exportPasses: number
+  /**
+   * With Realign on and sounds on lanes of their own: the fewest passes after
+   * which they are all back at their starts, null when an export cannot hold
+   * that many. Absent when every lane is the field's length.
+   */
+  exportMeetsAfterPasses?: number | null
   /** The files an export writes, as the panel's Format says. */
   exportFormat: ExportSettings['format']
   /** A file to play once, with its tail, or one to play round and round, as the panel's Shape says. */
@@ -281,6 +316,10 @@ export interface AgentHost {
   holdTape(speed: number): boolean
   setZoom(zoom: number): void
   setFollow(follow: boolean): void
+  /** The field's tempo: strokes keep their beats. Returns the tempo it now has. */
+  setTempo(bpm: number): number
+  /** Ableton Link: joins or leaves the session, and its two switches. Nothing in a browser tab. */
+  setLink(change: { enabled?: boolean; startStopSync?: boolean; audio?: boolean }): Promise<void>
 
   // Sounds ------------------------------------------------------------------------
   /** Decodes (or renders) a sound and keeps it; null before audio has started. */

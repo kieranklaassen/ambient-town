@@ -14,7 +14,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | F9 | Record | Record the live input onto the field, and stop |
 | Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
 | Mod+L | Loop selection | Loop on and off |
-| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker half a second; with none selected, the playhead |
+| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker a beat; with none selected, the playhead |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
 | Mod+D | Duplicate | Duplicate the selected stroke |

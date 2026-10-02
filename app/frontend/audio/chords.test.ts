@@ -16,6 +16,7 @@ import {
   chordsToJson,
   driftChords,
   generateChords,
+  keyMode,
   nudgeChord,
   sameChords,
   withChord,
@@ -455,5 +456,23 @@ describe('chords in the arrangement document', () => {
     // A feel brings its own rhythm and colours when the document names no others.
     expect(chordsFromJson({ feel: 0 })).toMatchObject({ feel: 0, rhythm: 4 })
     expect(chordsFromJson({ feel: 2, colours: [1, 2, 3, 4] }).colours).toEqual([0, 2, 3, 0])
+  })
+})
+
+describe('keyMode', () => {
+  it('is the seven-note mode a scale is, or the one the chords take for a scale of fewer notes', () => {
+    expect(keyMode({ root: 0, scale: 'major' })).toBe('major')
+    expect(keyMode({ root: 4, scale: 'minor' })).toBe('minor')
+    expect(keyMode({ root: 2, scale: 'dorian' })).toBe('dorian')
+    expect(keyMode({ root: 5, scale: 'lydian' })).toBe('lydian')
+    expect(keyMode({ root: 7, scale: 'mixolydian' })).toBe('mixolydian')
+    expect(keyMode({ root: 0, scale: 'major-pentatonic' })).toBe('major')
+    expect(keyMode({ root: 0, scale: 'minor-pentatonic' })).toBe('minor')
+    // The mode is the one the chords of that scale are named in: the same key by name.
+    for (const { id, steps } of SCALES) {
+      const mode = keyMode({ root: 0, scale: id })
+      expect(chordKeyName({ root: 0, scale: id }).toLowerCase(), id).toBe(`c ${mode}`)
+      if (steps.length === 7) expect(mode, id).toBe(id)
+    }
   })
 })

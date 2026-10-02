@@ -14,10 +14,16 @@
 //     insert brush-<id>-trim     a utility the level lane writes to
 //   lane   brush-<id>-level      the strokes' level automation, in dB
 //   master insert                the limiter every piece starts with, last
+//   tempo                        the field's tempo; the loop is sixteen bars of it
 //   meta   key, chords           the key of the scale bar and the chord loop
 //   meta   depth                 how much a stroke's height on the field does to its sound
 //   meta   masterLimiter         that the piece has been given its limiter
 //   transport.seed               what everything left to chance is drawn from
+//   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
+//   meta   realign               how long before the piece comes round to the same place
+//
+// With a realign set, each sound's track has a loop length of its own
+// (`loopLengthSec`), worked out from that one choice (`audio/realign.ts`).
 //
 // A sound's source, track and lane are made together the first time the sound
 // is used and stay for good, so a mixer setting or an effect survives taking
@@ -55,11 +61,13 @@ import {
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
 
+import { DEFAULT_BPM, clampBpm, loopLengthAt } from './tempo'
+
 export const ARRANGEMENT_SCORE_ID = 'ambient-live'
 /** The group every brush track feeds: one level and pan for all painted sound. */
 export const CLIPS_GROUP = 'clips'
-/** The loop the timeline paints onto, in seconds. */
-export const LOOP_LENGTH_SEC = 32
+/** The loop the timeline paints onto, in seconds: sixteen bars at the field's tempo (`tempo.ts`). */
+export { LOOP_LENGTH_SEC } from './tempo'
 /** How far ahead of the audio clock clip starts are handed to the graph. */
 export const SCHEDULE_LOOKAHEAD_SEC = 0.2
 /** The registry device a brush track's level lane drives. */
@@ -79,6 +87,11 @@ export const CHORDS_META = 'chords'
  */
 export const DEPTH_META = 'depth'
 /**
+ * The entry that holds how long before the piece comes round: `{ every }`,
+ * one of `audio/realign.ts`'s choices. Missing, the lanes all loop with the field.
+ */
+export const REALIGN_META = 'realign'
+/**
  * The entry that holds how fast strokes age: `{ rows }`, the rows a stroke
  * left alone sinks each time the loop comes round. `pages/live/stroke-age.ts`
  * says what that does.
@@ -89,6 +102,14 @@ export const AGE_META = 'age'
  * `pages/live/markers.ts` reads and writes it.
  */
 export const MARKERS_META = 'markers'
+/**
+ * The entry that holds the beat every stroke starts on, by its clip's id. A
+ * clip's own start is that beat in seconds at the document's tempo; an undo
+ * can bring a start back from another tempo, and this says where it belongs.
+ * It sits beside the clips and not on them, so moving a stroke leaves what
+ * the field knows about the clip (`clip.meta.paint`) as it is.
+ */
+export const BEATS_META = 'beats'
 
 /** The entry that says the piece has been given its master limiter: `{ given: true }`. */
 export const MASTER_LIMITER_META = 'masterLimiter'
@@ -178,7 +199,8 @@ function masterLimiter(score: Score): ScoreDevice {
 /** An arrangement with nothing painted: the clips group, the instrument, the loop and the master's limiter. */
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Town' })
-  score.transport.loop = { enabled: true, lengthSec: LOOP_LENGTH_SEC }
+  // A new document is at 120 bpm, which is live-mix's own default tempo map.
+  score.transport.loop = { enabled: true, lengthSec: loopLengthAt(DEFAULT_BPM) }
   score.transport.seed = NEW_PIECE_SEED
   score.groups = [
     { id: CLIPS_GROUP, name: 'Clips', destination: masterDestination(), strip: defaultStrip() },
@@ -204,6 +226,27 @@ export function addedEffectIndex(score: Score, owner: string): number | undefine
   if (owner !== MASTER_OWNER) return undefined
   const last = score.master.inserts.length - 1
   return last >= 0 && score.master.inserts[last].deviceId === MASTER_LIMITER ? last : undefined
+}
+
+/** The document's tempo: its tempo map's first segment, kept to what the field can take. */
+export function tempoOf(score: Score): number {
+  return clampBpm(score.tempo[0]?.bpm ?? DEFAULT_BPM)
+}
+
+/**
+ * What it takes to give the document another tempo: the tempo map, and the
+ * loop at the sixteen bars' new length. The strokes are moved to their beats
+ * by whoever applies this (`pages/live/arrangement.ts`).
+ */
+export function tempoOps(score: Score, bpm: number): Operation[] {
+  const next = clampBpm(bpm)
+  const ops: Operation[] = []
+  if (score.tempo.length !== 1 || score.tempo[0].bpm !== next) {
+    ops.push({ type: 'tempo.set', segments: [{ atSec: 0, bpm: next }] })
+  }
+  const lengthSec = loopLengthAt(next)
+  if (score.transport.loop.lengthSec !== lengthSec) ops.push({ type: 'transport.loop', lengthSec })
+  return ops
 }
 
 /** The instrument the document puts under the keys, or null in one that has no synth track yet. */

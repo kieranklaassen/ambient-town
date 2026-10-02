@@ -21,7 +21,10 @@ import {
   type InfoEntry,
 } from '@kieranklaassen/live-mix/react'
 
+import { BEATS_PER_BAR, FIELD_BARS, FIELD_BEATS } from '@/audio/tempo'
+
 import DepthRuler from './depth-ruler'
+import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
 import {
@@ -40,7 +43,8 @@ import {
 import { KeepGhost, keepGhostInfo } from './keep-ghost'
 import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
-import { readSampleDragData, type SampleDragPayload } from './sample-drag'
+import { readSampleDragData, type DraggedSample, type SampleDragPayload } from './sample-drag'
+import { DraggedStroke, FloatingStroke, useSampleDragGhost } from './sample-drag-ghost'
 import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
 import TimelineClip from './timeline-clip'
 import {
@@ -55,6 +59,7 @@ import {
   type ClipFades,
 } from './timeline-clips'
 import {
+  DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
   ROOM_ROWS,
   dragSnapSec,
@@ -67,7 +72,8 @@ import {
 import {
   followPlaying,
   followScroll,
-  rulerStepSec,
+  barLabel,
+  rulerStepBeats,
   scrollForAnchor,
   wheelZoom,
   zoomAnchor,
@@ -80,8 +86,11 @@ import type { RecordingStroke } from './use-live-recording'
 
 export type { TransportState } from './transport'
 
-/** The field draws its stronger line every fourth second; zoomed out, the ruler labels those. */
-const MAJOR_SEC = 4
+/** One column of the field's grid is this many beats: a second, at 120 bpm. */
+const COLUMN_BEATS = 2
+/** The field draws its stronger line every fourth column, which is every second bar; zoomed out, the ruler labels those. */
+const MAJOR_COLUMNS = 4
+const MAJOR_BEATS = COLUMN_BEATS * MAJOR_COLUMNS
 /** A wheel that reports lines, not pixels, moves about this much a line. */
 const WHEEL_LINE_PX = 16
 /** What a take says on itself while it is still being played. */
@@ -164,9 +173,9 @@ function dragPart(part: StrokeHover | null): ClipDragTarget | null {
 const OPEN_FIELD_INFO: Record<PaintTool, string> = {
   select: 'A click on the open field lets go of the selection and puts the playhead there.',
   paint:
-    'A click lays the whole sound down from that point, as far as the loop has room. Alt leaves the half-second grid. While the loop is not playing, the brush sounds for as long as it is held.',
+    'A click lays the whole sound down from that point, as far as the loop has room. Alt leaves the beat grid. While the loop is not playing, the brush sounds for as long as it is held.',
   erase:
-    'A drag takes paint from every stroke on the row it starts on, and a click on the open field takes nothing. Alt leaves the half-second grid.',
+    'A drag takes paint from every stroke on the row it starts on, and a click on the open field takes nothing. Alt leaves the beat grid.',
   automate: 'A press on the open field does nothing: the points go on strokes.',
 }
 const NO_BRUSH_FIELD_INFO = 'Until then a click puts the playhead there and lets go of the selection.'
@@ -237,11 +246,11 @@ const WHOLE_STROKE_INFO: Record<PaintTool, string> = {
   ),
   paint: infoText(
     'The brush paints over what is there: a drag lays a new stroke across this one, and a click lays the whole sound from that point. A stroke that runs on past another on the same rows crossfades with it.',
-    'Alt leaves the half-second grid. Every press is a new stroke, so a double-click lays two.',
+    'Alt leaves the beat grid. Every press is a new stroke, so a double-click lays two.',
   ),
   erase: infoText(
     'A click removes the stroke. A drag cuts a gap instead, from where the press began to where it is let go, out of every stroke on that row; what is left on either side stays.',
-    'Alt leaves the half-second grid. A double-click also removes a stroke that lies under this one.',
+    'Alt leaves the beat grid. A double-click also removes a stroke that lies under this one.',
   ),
   automate: infoText(
     "A click adds a level point where the pointer is and selects the stroke; a drag from there moves the point into place. The stroke's level runs through its points: the top is its full level, the bottom silence.",
@@ -296,6 +305,8 @@ interface TimelineProps {
   playheadSec: number
   /** Where the playhead was last put: where Space plays from and Stop returns to. */
   startSec: number
+  /** Where each sound that loops at a length of its own is, in its colour. */
+  lanePlayheads?: readonly LanePlayhead[]
   onSeek: (timeSec: number) => void
   /** How far in the loop is seen: 1 fits all of it in the pane. */
   zoom: number
@@ -310,6 +321,8 @@ interface TimelineProps {
   /** The view was scrolled by hand, or a stroke was taken hold of: following waits. */
   onFollowHold: (reason: 'scroll' | 'edit') => void
   onDropSample: (sample: SampleDragPayload, startSec: number, row: number) => void
+  /** A sample on its way here from the browser: it is drawn as the stroke it will be, where it would land. */
+  dragged?: DraggedSample | null
   onClipAdd: (clip: SampleRegion) => void
   onClipChange: (clip: SampleRegion) => void
   onClipRemove: (clipId: string) => void
@@ -348,6 +361,7 @@ interface TimelineProps {
 }
 
 const NO_RECORDING: readonly RecordingStroke[] = []
+const NO_LANE_PLAYHEADS: readonly LanePlayhead[] = []
 const NO_PROPOSALS: readonly Proposal[] = []
 const NO_PLAYED: readonly KeepGhostStroke[] = []
 const NO_KEEP = () => {}
@@ -364,6 +378,7 @@ export default function Timeline({
   depth,
   playheadSec,
   startSec,
+  lanePlayheads = NO_LANE_PLAYHEADS,
   onSeek,
   zoom,
   onZoomChange,
@@ -371,6 +386,7 @@ export default function Timeline({
   playing,
   onFollowHold,
   onDropSample,
+  dragged = null,
   onClipAdd,
   onClipChange,
   onClipRemove,
@@ -624,10 +640,13 @@ export default function Timeline({
     onFollowHold('scroll')
   }
 
+  // The ruler counts bars, and the grid under it is beats: both keep their
+  // places on the pane when the tempo changes, and the seconds between them do not.
+  const pxPerBeat = size.width > 0 ? size.width / FIELD_BEATS : 0
   const rulerMarks = useMemo(() => {
-    const step = pxPerSec > 0 ? rulerStepSec(pxPerSec) : MAJOR_SEC
-    return Array.from({ length: LOOP_LENGTH_SEC / step }, (_, i) => i * step)
-  }, [pxPerSec])
+    const step = pxPerBeat > 0 ? rulerStepBeats(pxPerBeat) : MAJOR_BEATS
+    return Array.from({ length: FIELD_BEATS / step }, (_, i) => i * step)
+  }, [pxPerBeat])
   // The whole room in the pane, however tall the pane is: nothing painted is ever under its edge.
   const rowPx = rowPxFor(size.height)
   const fieldPx = ROOM_ROWS * rowPx
@@ -666,12 +685,23 @@ export default function Timeline({
     }
   }
 
+  // A sample being dragged in from the browser: where it would land, and the stroke it would be.
+  const carried = useSampleDragGhost({
+    dragged,
+    decodedSec: dragged ? (sampleInfo.get(dragged.sampleId)?.durationSec ?? null) : null,
+    laneRef,
+    viewRef,
+    rowPx,
+  })
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
     const payload = readSampleDragData(event.dataTransfer)
     const at = locate(event)
     if (!payload || !at) return
-    onDropSample(payload, snapSec(at.sec), paintRow(at.y, brush?.rows ?? 2, rowPx))
+    // The stroke shown during the drag is the size the drop makes it.
+    const rows = dragged?.sampleId === payload.sampleId ? dragged.rows : (brush?.rows ?? DEFAULT_STROKE_ROWS)
+    onDropSample(payload, snapSec(at.sec), paintRow(at.y, rows, rowPx))
   }
 
   function handleFieldPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -999,7 +1029,7 @@ export default function Timeline({
       aria-label="Paint field"
       {...infoProps(
         'Paint field',
-        `The loop as a field to paint on: ${LOOP_LENGTH_SEC} seconds from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
+        `The loop as a field to paint on: ${FIELD_BARS} bars from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
       )}
     >
       {toolbar}
@@ -1039,21 +1069,22 @@ export default function Timeline({
                 {...infoProps(
                   'Time ruler',
                   infoText(
-                    `The seconds of the loop, 0 to ${LOOP_LENGTH_SEC}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
+                    `The bars of the loop, 1 to ${FIELD_BARS}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
                     startMarked && 'The triangle left behind marks where the playhead was last put.',
                   ),
                 )}
               >
-                {rulerMarks.map((sec) => (
+                {rulerMarks.map((beat) => (
                   <span
-                    key={sec}
+                    key={beat}
                     className={`absolute inset-y-0 border-l pl-1 font-mono text-[9px] leading-5 tabular-nums ${
-                      sec % MAJOR_SEC === 0 ? 'border-al-rule text-al-dim' : 'border-al-border text-al-dim/70'
+                      beat % MAJOR_BEATS === 0 ? 'border-al-rule text-al-dim' : 'border-al-border text-al-dim/70'
                     }`}
-                    style={{ left: `${(sec / LOOP_LENGTH_SEC) * 100}%` }}
+                    style={{ left: `${(beat / FIELD_BEATS) * 100}%` }}
+                    data-beat={beat}
                   >
-                    {sec}
+                    {barLabel(beat, BEATS_PER_BAR)}
                   </span>
                 ))}
                 {startMarked && (
@@ -1064,6 +1095,16 @@ export default function Timeline({
                     {...START_MARKER_INFO}
                   />
                 )}
+                {lanePlayheads.map((head) => (
+                  <div
+                    key={head.sampleId}
+                    className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-[3px] border-t-[5px] border-x-transparent"
+                    style={{
+                      left: Math.round(head.positionSec * pxPerSec),
+                      borderTopColor: `var(--lm-brush-${head.colour})`,
+                    }}
+                  />
+                ))}
                 <div
                   className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
                   style={{ left: playheadPx }}
@@ -1079,9 +1120,9 @@ export default function Timeline({
               >
                 <PaintField
                   ref={laneRef}
-                  columnPx={pxPerSec > 0 ? pxPerSec : undefined}
+                  columnPx={pxPerBeat > 0 ? pxPerBeat * COLUMN_BEATS : undefined}
                   rowPx={rowPx}
-                  majorColumns={MAJOR_SEC}
+                  majorColumns={MAJOR_COLUMNS}
                   majorRows={2}
                   className="touch-none border-b border-al-border select-none"
                   style={{ cursor: fieldCursor, height: fieldPx }}
@@ -1105,7 +1146,7 @@ export default function Timeline({
                   data-testid="timeline-surface"
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
-                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && (
+                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && !carried.place && (
                     <p
                       // Over the part of the loop that is in the pane, however far in it is zoomed.
                       className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
@@ -1232,6 +1273,16 @@ export default function Timeline({
                         hot={proposal.id === hotProposal}
                       />
                     ))}
+                  {pxPerSec > 0 && dragged && carried.stroke && carried.place && (
+                    <DraggedStroke
+                      stroke={carried.stroke}
+                      peaks={sampleInfo.get(dragged.sampleId)?.peaks ?? null}
+                      analysis={sampleInfo.get(dragged.sampleId)?.analysis ?? null}
+                      brush={dragged.colour}
+                      pxPerSec={pxPerSec}
+                      rowPx={rowPx}
+                    />
+                  )}
                   {eraseSpan && (
                     <div
                       aria-hidden="true"
@@ -1270,6 +1321,20 @@ export default function Timeline({
                       {...START_MARKER_INFO}
                     />
                   )}
+                  {lanePlayheads.map((head) => (
+                    // A sound on a loop of its own length: its strokes sound as this line crosses them.
+                    <div
+                      key={head.sampleId}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 z-10 w-px opacity-80"
+                      style={{
+                        left: Math.round(head.positionSec * pxPerSec),
+                        background: `var(--lm-brush-${head.colour})`,
+                      }}
+                      data-testid="lane-playhead"
+                      data-sample-id={head.sampleId}
+                    />
+                  ))}
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
@@ -1300,6 +1365,21 @@ export default function Timeline({
           )}
         </div>
       </div>
+      {pxPerSec > 0 && dragged && carried.stroke && !carried.place && (
+        // Not over the field yet: the stroke hangs from the pointer, over every pane.
+        <FloatingStroke host={carried.host}>
+          <DraggedStroke
+            stroke={carried.stroke}
+            peaks={sampleInfo.get(dragged.sampleId)?.peaks ?? null}
+            analysis={sampleInfo.get(dragged.sampleId)?.analysis ?? null}
+            brush={dragged.colour}
+            pxPerSec={pxPerSec}
+            rowPx={rowPx}
+            floating
+            strokeRef={carried.floatRef}
+          />
+        </FloatingStroke>
+      )}
     </section>
   )
 }

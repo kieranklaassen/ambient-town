@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { soundingPasses } from '@/audio/passes'
+import { DEFAULT_BPM, MAX_LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
+import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
@@ -12,6 +14,7 @@ import {
 } from '@/pages/live/timeline-model'
 
 import { runTool } from '../run'
+import { AGENT_TOOLS } from '.'
 import { createTestHost, type TestHost, type TestHostOptions } from '../testing'
 
 type Row = Record<string, any>
@@ -61,6 +64,11 @@ async function update(host: TestHost, strokeId: string, fields: Row, extra: Row 
   const { strokes } = await call(host, 'update_strokes', { updates: [{ strokeId, ...fields }], ...extra })
   return strokes[0]
 }
+
+// A test that changes the field's tempo leaves it as it found it.
+afterEach(() => {
+  setFieldTempo(DEFAULT_BPM)
+})
 
 describe('add_strokes', () => {
   it('paints one pass of a sound from list_sounds where it was asked', async () => {
@@ -232,15 +240,31 @@ describe('add_strokes', () => {
     const { host, long } = await setup()
     for (const fields of [
       { startSec: -1 },
-      { startSec: LOOP_LENGTH_SEC + 1 },
       { startSec: 0, durationSec: 0 },
-      { startSec: 0, durationSec: LOOP_LENGTH_SEC + 1 },
+      // Past the longest the loop ever is, at the slowest tempo.
+      { startSec: MAX_LOOP_LENGTH_SEC + 1 },
     ]) {
       expect(await refusal(host, 'add_strokes', { strokes: [{ soundId: long.soundId, ...fields }] })).toContain(
         'do not fit add_strokes',
       )
     }
+    // Past the loop as long as it is at this tempo: the tool says how long that is.
+    for (const fields of [{ startSec: LOOP_LENGTH_SEC + 1 }, { startSec: 0, durationSec: LOOP_LENGTH_SEC + 1 }]) {
+      expect(await refusal(host, 'add_strokes', { strokes: [{ soundId: long.soundId, ...fields }] })).toContain(
+        'past the end of the loop, which is 32 seconds at 120 bpm',
+      )
+    }
     expect(host.arrangement.snapshot.strokes).toEqual([])
+  })
+
+  it('takes a start that only fits the loop at the tempo the field has', async () => {
+    const { host, long } = await setup()
+    host.setTempo(60)
+    const [late] = await paint(host, [{ soundId: long.soundId, startSec: 40, durationSec: 2 }])
+    expect(late.startSec).toBe(40)
+    expect(await refusal(host, 'add_strokes', { strokes: [{ soundId: long.soundId, startSec: 65 }] })).toContain(
+      'past the end of the loop, which is 64 seconds at 60 bpm',
+    )
   })
 
   it('paints a stroke with its fades, mute and level line already set', async () => {
@@ -445,6 +469,7 @@ describe('list_strokes', () => {
   it('describes an empty field', async () => {
     const { host } = await setup()
     expect(await call(host, 'list_strokes')).toEqual({
+      bpm: 120,
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
       fieldRows: ROOM_ROWS,
@@ -1262,6 +1287,72 @@ describe('set_age', () => {
     expect(await refusal(host, 'set_age', { rows: 3 })).toMatch(/rows/)
     expect(await refusal(host, 'set_age', {})).toMatch(/rows/)
     expect(host.arrangement.snapshot.age).toBe(0)
+  })
+})
+
+describe('set_vibe', () => {
+  it('picks the vibe of the piece and how much of it, as Vibe in the toolbar does', async () => {
+    const { host } = await setup()
+    expect((await call(host, 'get_state')).timeline.vibe).toEqual({
+      id: 'clean',
+      name: 'Clean',
+      amount: DEFAULT_VIBE_AMOUNT,
+      heard: false,
+      medium: null,
+    })
+
+    const tape = await call(host, 'set_vibe', { id: 'tape' })
+    expect(tape).toEqual({ id: 'tape', name: 'Tape', amount: DEFAULT_VIBE_AMOUNT, heard: true, medium: 'Reel' })
+    expect(host.arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: DEFAULT_VIBE_AMOUNT })
+
+    // What is left out stays.
+    expect((await call(host, 'set_vibe', { amount: 0.25 })).id).toBe('tape')
+    expect(host.arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: 0.25 })
+    const fog = await call(host, 'set_vibe', { id: 'fog', amount: 1 })
+    expect(fog).toEqual({ id: 'fog', name: 'Fog', amount: 1, heard: true, medium: null })
+    expect((await call(host, 'get_state')).timeline.vibe).toEqual(fog)
+  })
+
+  it('says a vibe is not heard at nothing, and never while the piece is clean', async () => {
+    const { host } = await setup()
+    expect((await call(host, 'set_vibe', { id: 'grit', amount: 0 })).heard).toBe(false)
+    expect((await call(host, 'set_vibe', { id: 'clean', amount: 1 })).heard).toBe(false)
+  })
+
+  it('leaves the strokes where they are', async () => {
+    const { host, long } = await setup()
+    const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4, row: 12 }])
+    await call(host, 'set_vibe', { id: 'cassette', amount: 1 })
+    expect((await call(host, 'list_strokes')).strokes[0]).toEqual(stroke)
+  })
+
+  it('is an undo step for each vibe picked, and one for an amount stepped to where it sounds right', async () => {
+    const { host } = await setup()
+    await call(host, 'set_vibe', { id: 'tape' })
+    await call(host, 'set_vibe', { amount: 0.5 })
+    await call(host, 'set_vibe', { amount: 0.3 })
+    await call(host, 'set_vibe', { id: 'dust' })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: 0.3 })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: DEFAULT_VIBE_AMOUNT })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.vibe.id).toBe('clean')
+    await call(host, 'redo')
+    expect(host.arrangement.snapshot.vibe.id).toBe('tape')
+  })
+
+  it('names every vibe it can be set to', () => {
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'set_vibe')!
+    for (const vibe of VIBES) expect(tool.description, vibe.id).toContain(`"${vibe.id}"`)
+  })
+
+  it('refuses a vibe there is none of, an amount out of range, and a call with neither', async () => {
+    const { host } = await setup()
+    expect(await refusal(host, 'set_vibe', { id: 'vaporwave' })).toMatch(/id/)
+    expect(await refusal(host, 'set_vibe', { amount: 1.5 })).toMatch(/amount/)
+    expect(await refusal(host, 'set_vibe', {})).toMatch(/id, amount or both/)
+    expect(host.arrangement.snapshot.vibe.id).toBe('clean')
   })
 })
 

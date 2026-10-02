@@ -2,6 +2,10 @@ import { factorySoundFromUrl, isFactoryUrl } from '@/audio/factory-sounds'
 import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
 
+import { paintRow } from './paint-tools'
+import { MIN_CLIP_SEC, applySourceDuration } from './timeline-clips'
+import { LOOP_LENGTH_SEC, createSampleRegion, snapSec, type SampleRegion } from './timeline-model'
+
 export const SAMPLE_DRAG_MIME = 'application/x-ambient-sample'
 
 export interface SampleDragPayload {
@@ -73,4 +77,96 @@ export function setSampleDragData(dataTransfer: DataTransfer, payload: SampleDra
 export function readSampleDragData(dataTransfer: DataTransfer): SampleDragPayload | null {
   // Only the typed MIME — never text/plain, which any page can forge on drop.
   return parseSampleDrag(dataTransfer.getData(SAMPLE_DRAG_MIME))
+}
+
+// The drag as it is seen --------------------------------------------------------
+//
+// A sample dragged out of the browser is drawn as the stroke it will be, from
+// the moment the drag starts: under the pointer on the way to the field, and
+// on the field at the place it would land. The browser's own drag image (a
+// picture of the row) is put out of sight for it.
+
+/** The sample being dragged out of the browser, as the page knows it while the drag lasts. */
+export interface DraggedSample extends SampleDragPayload {
+  /** Its length where that is known before it is decoded: a factory sound's, a take's. */
+  durationSec: number | null
+  /** The brush size its stroke will have. */
+  rows: number
+  /** The brush colour its stroke will have, 1 … 6. */
+  colour: number
+}
+
+/** A place on the field: where a stroke starts and its top row. */
+export interface DropPlace {
+  startSec: number
+  row: number
+}
+
+/** A rectangle on screen, as `getBoundingClientRect` gives it. */
+type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom' | 'width'>
+
+/**
+ * Where a sample let go at this point of the screen would land, or null when
+ * the point is not on the part of the field that shows. `lane` is the whole
+ * field, `view` the pane it is seen through. The answer is what the drop
+ * itself works out, so the stroke drawn during the drag is the one that lands.
+ */
+export function dropPlace(
+  point: { clientX: number; clientY: number },
+  lane: Box,
+  view: Box,
+  rows: number,
+  rowPx: number,
+): DropPlace | null {
+  if (lane.width <= 0) return null
+  const left = Math.max(lane.left, view.left)
+  const right = Math.min(lane.right, view.right)
+  const top = Math.max(lane.top, view.top)
+  const bottom = Math.min(lane.bottom, view.bottom)
+  if (point.clientX < left || point.clientX > right || point.clientY < top || point.clientY > bottom) {
+    return null
+  }
+  const sec = ((point.clientX - lane.left) / lane.width) * LOOP_LENGTH_SEC
+  return { startSec: snapSec(sec), row: paintRow(point.clientY - lane.top, rows, rowPx) }
+}
+
+/**
+ * The stroke a sample dropped at a place becomes. Decoded, it takes its real
+ * length (cut to the room the loop has left). Not yet decoded, it takes the
+ * length known for it, so it does not change size when its audio arrives; a
+ * sample nothing is known of lands at a placeholder length until it is read.
+ */
+export function droppedStroke(
+  sample: SampleDragPayload,
+  place: DropPlace & { rows: number },
+  length: { decodedSec: number | null; knownSec: number | null },
+  id?: string,
+): SampleRegion {
+  const region = createSampleRegion({
+    sampleId: sample.sampleId,
+    name: sample.name,
+    url: sample.url,
+    startSec: place.startSec,
+    row: place.row,
+    rows: place.rows,
+    ...(id === undefined ? {} : { id }),
+  })
+  if (length.decodedSec != null) return applySourceDuration(region, length.decodedSec)
+  if (length.knownSec == null) return region
+  const room = Math.max(MIN_CLIP_SEC, LOOP_LENGTH_SEC - region.startSec)
+  return { ...region, durationSec: Math.max(MIN_CLIP_SEC, Math.min(length.knownSec, room)) }
+}
+
+/** A drag image nobody sees: one clear pixel, made once so it is loaded by the time a drag starts. */
+const BLANK_DRAG_IMAGE: HTMLImageElement | null = (() => {
+  if (typeof Image === 'undefined') return null
+  const image = new Image()
+  image.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+  return image
+})()
+
+/** Puts the browser's own picture of what is dragged out of sight: the page draws the stroke instead. */
+export function hideDragImage(dataTransfer: DataTransfer): void {
+  if (!BLANK_DRAG_IMAGE || typeof dataTransfer.setDragImage !== 'function') return
+  dataTransfer.setDragImage(BLANK_DRAG_IMAGE, 0, 0)
 }

@@ -17,7 +17,8 @@ import {
   glideLeft,
   readStoredFollow,
   readStoredZoom,
-  rulerStepSec,
+  barLabel,
+  rulerStepBeats,
   scrollForAnchor,
   stepZoom,
   storeFollow,
@@ -90,10 +91,15 @@ describe('zoom', () => {
     expect(zoomLabel(2.75)).toBe('2.8×')
   })
 
-  it('labels the ruler more finely the further in it is', () => {
-    expect(rulerStepSec(20)).toBe(4)
-    expect(rulerStepSec(40)).toBe(2)
-    expect(rulerStepSec(80)).toBe(1)
+  it('labels the ruler more finely the further in it is: two bars, a bar, half a bar', () => {
+    expect(rulerStepBeats(10)).toBe(8)
+    expect(rulerStepBeats(20)).toBe(4)
+    expect(rulerStepBeats(40)).toBe(2)
+  })
+
+  it('counts the ruler in bars from 1, as Ableton Live does', () => {
+    expect([0, 4, 8, 60].map((beat) => barLabel(beat))).toEqual(['1', '2', '3', '16'])
+    expect([2, 6, 61].map((beat) => barLabel(beat))).toEqual(['1.3', '2.3', '16.2'])
   })
 })
 

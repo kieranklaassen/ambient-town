@@ -32,7 +32,7 @@ import { voiceChords } from '@/audio/lilt/music'
 import { standIn, standInFor } from '@/agent/testing-engine'
 import { MASTER_LIMITER, soundOps } from '@/audio/arrangement-score'
 import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
-import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { BUILT_IN_INSTRUMENT, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
@@ -509,6 +509,22 @@ describe('Plug-ins in the desktop app', () => {
     render(<Strip />)
     expect(channelTabs().map((entry) => entry.value)).not.toContain('plugins')
     expect(channelTabs()).toHaveLength(DEVICE_CHANNELS.length)
+  })
+
+  it('goes from the Mix to the plug-ins by a row of its own, and back with Mix', () => {
+    const { rerender } = render(<Strip own />)
+    // A browser tab has no host, so the Mix has no such row.
+    expect(screen.queryByTestId('mix-open-plugins')).toBeNull()
+    rerender(<Strip own plugins={hostProps().plugins} />)
+    const door = screen.getByTestId('mix-open-plugins')
+    expect(door.textContent).toBe('Plug-ins2')
+    expect(infoOf(door)).toBe('Plug-ins')
+    fireEvent.click(door)
+    expect(shownChain()).toBe('plugins')
+    expect(screen.getByTestId('plugin-host-status')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    expect(screen.getByTestId('mixer')).toBeTruthy()
+    expect(screen.getByTestId('mix-open-plugins')).toBeTruthy()
   })
 
   it('adds a Plug-ins tab after the channels, listing what the host found', () => {
@@ -1392,7 +1408,7 @@ describe('Chords in front of the instrument', () => {
     expect(screen.getByTestId('chords-key').textContent).toBe('in C major')
     expect((screen.getByTestId('chords-play') as HTMLButtonElement).disabled).toBe(true)
     expect(options('chords-feel')).toEqual(['House', 'Open', 'Arvo Pärt'])
-    expect(options('chords-length')).toEqual(['2 s', '4 s', '8 s', '16 s'])
+    expect(options('chords-length')).toEqual(['1 bar', '2 bars', '4 bars', '8 bars'])
     expect(select('chords-length').value).toBe('2')
     expect(options('chords-octave')).toEqual(['2', '3', '4', '5'])
     // Another channel's devices take its place; the chords belong to the instrument.
@@ -2153,7 +2169,7 @@ describe('The mix', () => {
       expect(live.effectIds('master')).toEqual(['ambient-eq', 'ambient-limiter'])
 
       // A click switches the limiter off and keeps it; one more, or an undo, has it on again.
-      const [, , limiter] = live.engine.master.inserts
+      const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS + 1]
       fireEvent.click(part('master', 'limit'))
       await waitFor(() => expect(state('master', 'limit')).toBe('off'))
       expect(limiter.bypass).toBe(true)

@@ -43,7 +43,7 @@ function keySizeClass(black: boolean, compact: boolean, lit: boolean): string {
   const size = compact ? 'h-18 w-8' : 'h-28 w-10'
   return lit
     ? `${size} bg-al-accent text-al-chrome`
-    : `${size} bg-al-key-white text-al-chrome hover:brightness-110 active:bg-al-accent`
+    : `${size} bg-al-key-white text-al-key-black hover:brightness-110 active:bg-al-accent active:text-al-chrome`
 }
 
 export default function Keyboard({

@@ -55,11 +55,18 @@ export function zoomLabel(zoom: number): string {
   return `${Number.isInteger(zoom) ? zoom : zoom.toFixed(1)}×`
 }
 
-/** Seconds between the ruler's labels, so they stay about a thumb apart at any zoom. */
-export function rulerStepSec(pxPerSec: number): number {
-  if (pxPerSec >= 72) return 1
-  if (pxPerSec >= 36) return 2
-  return 4
+/** Beats between the ruler's labels, so they stay about a thumb apart at any zoom: half a bar, a bar, two bars. */
+export function rulerStepBeats(pxPerBeat: number): number {
+  if (pxPerBeat >= 36) return 2
+  if (pxPerBeat >= 18) return 4
+  return 8
+}
+
+/** What the ruler says at a beat, as Ableton Live counts: the bar from 1, and the beat in it when it is not the first. */
+export function barLabel(beat: number, beatsPerBar = 4): string {
+  const bar = Math.floor(beat / beatsPerBar) + 1
+  const within = beat - (bar - 1) * beatsPerBar
+  return within === 0 ? String(bar) : `${bar}.${within + 1}`
 }
 
 export interface ViewExtent {

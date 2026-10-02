@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import type { LinkSync } from '@/audio/link-sync'
 import { drawPlayhead, type DrawnPlayhead } from './playhead-clock'
 import type { TransportState } from './transport'
 
@@ -13,6 +14,11 @@ interface UseClipTransportOptions {
   loopEnabled: boolean
   /** Called as the transport is set playing, so an audition from the browser can stop: the loop is heard on its own. */
   onPlay?: () => void
+  /**
+   * The Ableton Link session, in the desktop app once it is joined: Play then
+   * starts on the session's bar, and Stop is told to it.
+   */
+  linkRef?: RefObject<Pick<LinkSync, 'play' | 'halted'> | null>
 }
 
 /**
@@ -30,6 +36,12 @@ interface UseClipTransportOptions {
  * marker: a click puts it there (`locate`), Play from there starts there
  * (`playFromStart`), and Stop comes back to it. Stop again goes to 0.
  *
+ * The transport also counts how long the timeline has run since Stop, every
+ * pass of the loop counted in (`elapsedSec`). That is what places a sound's
+ * lane when it loops at a length of its own (`audio/realign.ts`): pausing and
+ * moving the playhead keep the count, so the lanes stay as far apart as they
+ * had slid, and Stop puts it back to nothing, so they start together again.
+ *
  * The passes of the loop are counted (`audio/passes.ts`): `pass` is 0 the
  * first time through and one more each time the loop comes round. A pause
  * or a click on the timeline stays in the pass, Stop goes back to the first,
@@ -37,12 +49,16 @@ interface UseClipTransportOptions {
  *
  * The timeline can be pushed and pulled like tape (`setTapeSpeed`): it runs a
  * little faster or slower against the clock, and the playhead with it.
+ *
+ * Every time here is in seconds at the field's tempo. When the tempo changes
+ * the page calls `retime`, and what this hook holds moves with the beats.
  */
 export function useClipTransport({
   engineRef,
   started,
   loopEnabled,
   onPlay,
+  linkRef,
 }: UseClipTransportOptions) {
   const onPlayRef = useRef(onPlay)
   onPlayRef.current = onPlay
@@ -52,6 +68,8 @@ export function useClipTransport({
   // Where the playhead was last put: what Stop returns to and Space plays from.
   const [startSec, setStartSec] = useState(0)
   const startRef = useRef(0)
+  // How far the timeline had run when the pass the playhead is in began.
+  const [passStartSec, setPassStartSec] = useState(0)
 
   // Wall-clock transport for the pre-audio playhead; the engine's replaces it.
   // Last frame's drawn playhead, while it plays (see playhead-clock).
@@ -85,6 +103,7 @@ export function useClipTransport({
       if (change.reason === 'stop' || change.reason === 'seek' || change.reason === 'end') {
         setPlayheadSec(Math.round(change.position.positionSec * 100) / 100)
       }
+      setPassStartSec(passStartOf(target))
       setPassState(target.pass())
     }
     setPassState(target.pass())
@@ -92,8 +111,12 @@ export function useClipTransport({
   }, [activeTransport, started])
 
   useEffect(() => {
-    activeTransport().setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
-  }, [activeTransport, loopEnabled, started])
+    // The engine's transport takes the loop's length from the arrangement, in
+    // the same turn as the strokes take their places (a tempo change): only
+    // whether it loops is said here.
+    if (engineRef.current) activeTransport().setLoop({ enabled: loopEnabled })
+    else activeTransport().setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
+  }, [activeTransport, engineRef, loopEnabled, started])
 
   // Drawn playhead: read the position off the active transport each frame,
   // and even out the audio clock's grain (see playhead-clock).
@@ -104,7 +127,10 @@ export function useClipTransport({
     const tick = () => {
       if (transportRef.current !== 'playing') return
       const active = activeTransport()
-      const position = active.position()
+      const now = active.now()
+      const position = active.position(now)
+      const passStart = passStartOf(active, now)
+      setPassStartSec((previous) => (previous === passStart ? previous : passStart))
       const counted = active.pass()
       setPassState((previous) => (previous === counted ? previous : counted))
       const drawn = position.finished
@@ -137,7 +163,9 @@ export function useClipTransport({
   const adoptEngine = useCallback(
     (engine: LiveEngine) => {
       const wall = wallTransportRef.current as Transport
-      const position = wall.position()
+      // The whole run, not only the place in the pass: lanes of their own
+      // length are where they had slid to.
+      const elapsedSec = wall.elapsed()
       const counted = wall.pass()
       const wasPlaying = wall.state === 'playing'
       wall.stop()
@@ -146,7 +174,7 @@ export function useClipTransport({
       // A hand already on the tape stays on it.
       engine.setSpeed('tape', wall.rate)
       wall.setRate(1)
-      target.seek(position.positionSec)
+      target.seekElapsed(elapsedSec)
       target.setPass(counted)
       if (wasPlaying) target.start()
       else if (transportRef.current === 'paused') target.pause()
@@ -162,27 +190,32 @@ export function useClipTransport({
   const changeTransport = useCallback(
     (next: TransportState) => {
       const target = activeTransport()
+      const before = transportRef.current
       // Sync the ref before the re-render so shortcut handlers see Stop/Pause
       // immediately instead of one tick late.
       transportRef.current = next
       switch (next) {
         case 'playing':
           onPlayRef.current?.()
-          target.start()
+          // In a Link session the session starts it, on its bar.
+          if (!linkRef?.current?.play(target)) target.start()
           break
         case 'paused':
           target.pause()
+          linkRef?.current?.halted()
           break
         case 'stopped': {
           // Ableton Stop: back to where the playhead was last put, and from
           // there, on a second Stop, to 0. The transport's own stop returns
           // to 0 (and tells the engine to fall silent); the seek puts it back.
-          const again = target.state === 'stopped'
+          // (A Play still waiting on the Link session is not a second Stop.)
+          const again = target.state === 'stopped' && before === 'stopped'
           if (again) {
             startRef.current = 0
             setStartSec(0)
           }
           target.stop()
+          linkRef?.current?.halted()
           if (startRef.current > 0) target.seek(startRef.current)
           setPlayheadSec(startRef.current)
           break
@@ -194,7 +227,33 @@ export function useClipTransport({
       }
       setTransport(next)
     },
-    [activeTransport],
+    [activeTransport, linkRef],
+  )
+
+  /**
+   * The field's tempo changed, and every time on the timeline with it: `ratio`
+   * is the old tempo over the new one. The playhead and the place it was last
+   * put stay on their beats. The engine's transport is moved by the engine,
+   * with the strokes (`LiveEngine.retime`); before audio has started, the
+   * wall-clock one is moved here. Call it once the tempo has changed.
+   */
+  const retime = useCallback(
+    (ratio: number) => {
+      if (engineRef.current) {
+        // The engine rescales its transport with the strokes, a render later:
+        // until that loop change says how far the timeline had run when the
+        // pass began, keep the run in the playhead's seconds.
+        setPassStartSec((previous) => Math.round(previous * ratio * 1000) / 1000)
+      } else {
+        // Heard at once, as a loop change: that says the run itself.
+        ;(wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
+      }
+      startRef.current *= ratio
+      setStartSec(startRef.current)
+      drawnRef.current = null
+      setPlayheadSec((previous) => Math.round(previous * ratio * 1000) / 1000)
+    },
+    [engineRef],
   )
 
   /**
@@ -253,6 +312,8 @@ export function useClipTransport({
     transport,
     transportRef,
     playheadSec,
+    /** How long the timeline has run since Stop, every pass counted in. */
+    elapsedSec: passStartSec + playheadSec,
     pass,
     setPass,
     startSec,
@@ -262,5 +323,16 @@ export function useClipTransport({
     setTapeSpeed,
     resetSchedule,
     adoptEngine,
+    retime,
   }
+}
+
+/**
+ * How far the timeline had run when the pass the transport is in began: what
+ * it has run in all, less where it is in the pass. To the millisecond, so it
+ * only changes when the loop comes round or the playhead is put elsewhere.
+ */
+function passStartOf(transport: Transport, contextTime = transport.now()): number {
+  const ranSec = transport.elapsed(contextTime) - transport.position(contextTime).positionSec
+  return Math.max(0, Math.round(ranSec * 1000) / 1000)
 }

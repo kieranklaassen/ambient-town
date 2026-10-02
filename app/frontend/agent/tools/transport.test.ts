@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { strokeSounds } from '@/audio/passes'
+import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
@@ -45,8 +46,10 @@ describe('set_transport', () => {
       positionSec: 6,
       placedSec: 0,
       loop: true,
+      bpm: 120,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
+      beatSec: 0.5,
     })
     expect(host.page.transport).toBe('playing')
   })
@@ -135,8 +138,10 @@ describe('seek', () => {
       positionSec: 12.5,
       placedSec: 12.5,
       loop: true,
+      bpm: 120,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
+      beatSec: 0.5,
     })
     host.page.transport = 'playing'
     expect(await call(host, 'seek', { positionSec: 3 })).toMatchObject({
@@ -196,6 +201,8 @@ describe('set_tape_speed', () => {
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
+      bpm: 120,
+      beatSec: 0.5,
       tapeSpeed: 1.03,
       cents: 51.2,
     })
@@ -399,8 +406,10 @@ describe('set_loop', () => {
       positionSec: 0,
       placedSec: 0,
       loop: false,
+      bpm: 120,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
+      beatSec: 0.5,
     })
     expect(host.arrangement.snapshot.loopEnabled).toBe(false)
     expect((await call(host, 'set_loop', { enabled: true })).loop).toBe(true)
@@ -420,6 +429,203 @@ describe('set_loop', () => {
     expect(await refusal(host, 'set_loop', {})).toContain('enabled is required')
     expect(await refusal(host, 'set_loop', { enabled: 'off' })).toContain('enabled')
     expect(host.arrangement.snapshot.loopEnabled).toBe(true)
+  })
+})
+
+describe('set_realign', () => {
+  async function paintTwo(host: TestHost) {
+    const [first, second] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: first.id, startSec: 0, durationSec: 2 },
+        { soundId: second.id, startSec: 4, durationSec: 2 },
+      ],
+    })
+    return [first.id, second.id]
+  }
+
+  it('reads as off on a fresh session: every lane is the field', async () => {
+    const host = createTestHost()
+    const [first, second] = await paintTwo(host)
+    const { realign } = await call(host, 'get_state')
+    expect(realign).toMatchObject({
+      every: 'off',
+      inForce: false,
+      ranSec: 0,
+      meetsEverySec: LOOP_LENGTH_SEC,
+      meetsInSec: LOOP_LENGTH_SEC,
+    })
+    expect(realign.lanes.map((lane: { soundId: number; lengthSec: number }) => [lane.soundId, lane.lengthSec])).toEqual([
+      [first, LOOP_LENGTH_SEC],
+      [second, LOOP_LENGTH_SEC],
+    ])
+  })
+
+  it('gives each painted sound a lane of its own length that all meet at the time asked for', async () => {
+    const host = createTestHost()
+    const [first, second] = await paintTwo(host)
+    const realign = await call(host, 'set_realign', { every: '10m' })
+    expect(realign).toMatchObject({ every: '10m', inForce: true, meetsEverySec: 608, meetsInSec: 608, meetsIn: '10:08' })
+    expect(realign.lanes).toHaveLength(2)
+    expect(realign.lanes[0]).toMatchObject({ soundId: first, lengthSec: LOOP_LENGTH_SEC, positionSec: 0 })
+    expect(realign.lanes[1].soundId).toBe(second)
+    expect(realign.lanes[1].lengthSec).toBeGreaterThan(LOOP_LENGTH_SEC)
+    expect(realign.lanes[1].lengthSec).toBeLessThanOrEqual(40)
+    expect(host.arrangement.snapshot.realign).toBe('10m')
+    expect((await call(host, 'get_state')).realign).toEqual(realign)
+  })
+
+  it('says where each lane is and when they next meet, from how long the timeline has run', async () => {
+    const host = createTestHost()
+    await paintTwo(host)
+    const { lanes } = await call(host, 'set_realign', { every: '10m' })
+    // 40 s since stop: 8 s into the field's second pass.
+    host.page.elapsedSec = 40
+    host.page.playheadSec = 8
+    host.page.pass = 1
+    const realign = (await call(host, 'get_state')).realign
+    expect(realign).toMatchObject({ ranSec: 40, meetsInSec: 568, meetsIn: '9:28' })
+    expect(realign.lanes[0].positionSec).toBe(8)
+    expect(realign.lanes[1].positionSec).toBeCloseTo(40 - lanes[1].lengthSec, 2)
+    expect(realign.lanes.map((lane: { pass: number }) => lane.pass)).toEqual([2, 2])
+    // Just before they meet the field is on its 19th pass and the longer lane on its 16th.
+    host.page.elapsedSec = 607
+    host.page.playheadSec = 31
+    host.page.pass = 18
+    const late = (await call(host, 'get_state')).realign
+    expect(late.lanes.map((lane: { pass: number }) => lane.pass)).toEqual([19, 16])
+  })
+
+  it('draws a stroke left to chance on the pass of its own lane', async () => {
+    const host = createTestHost()
+    const [first, second] = FACTORY_SAMPLES
+    const { painted } = await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: first.id, startSec: 0, durationSec: 2, chance: 0.5 },
+        { soundId: second.id, startSec: 4, durationSec: 2, chance: 0.5 },
+      ],
+    })
+    const [onField, onLane] = painted.map((stroke: { strokeId: string }) => ({ id: stroke.strokeId, chance: 0.5 }))
+    const { lanes } = await call(host, 'set_realign', { every: '10m' })
+    const laneSec = lanes[1].lengthSec
+    const seed = host.arrangement.snapshot.seed
+    let told = 0
+    host.page.playheadSec = 1
+    for (let pass = 0; pass < 16; pass += 1) {
+      // Going to a pass takes the run of the timeline there, and with it every lane.
+      const { sittingOutThisPass } = await call(host, 'set_pass', { pass: pass + 1 })
+      expect(host.page.elapsedSec).toBe(pass * LOOP_LENGTH_SEC + 1)
+      const lanePass = Math.floor(host.page.elapsedSec / laneSec)
+      const listed = (await call(host, 'list_strokes')).strokes as { strokeId: string; soundsThisPass: boolean }[]
+      expect(listed.find((stroke) => stroke.strokeId === onField.id)?.soundsThisPass).toBe(strokeSounds(onField, pass, seed))
+      expect(listed.find((stroke) => stroke.strokeId === onLane.id)?.soundsThisPass).toBe(strokeSounds(onLane, lanePass, seed))
+      expect(sittingOutThisPass.some((stroke: { strokeId: string }) => stroke.strokeId === onLane.id)).toBe(
+        !strokeSounds(onLane, lanePass, seed),
+      )
+      if (strokeSounds(onLane, lanePass, seed) !== strokeSounds(onLane, pass, seed)) told += 1
+    }
+    // The lane's pass and the field's gave different answers at least once, so the check tells them apart.
+    expect(told).toBeGreaterThan(0)
+  })
+
+  it('is one step on the undo history', async () => {
+    const host = createTestHost()
+    await paintTwo(host)
+    await call(host, 'set_realign', { every: 'never' })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.realign).toBe('off')
+    expect(host.arrangement.snapshot.strokes).toHaveLength(2)
+  })
+
+  it('wants the loop on, and one of its choices', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_realign', {})).toContain('every is required')
+    expect(await refusal(host, 'set_realign', { every: '2h' })).toContain('every')
+    await call(host, 'set_loop', { enabled: false })
+    expect(await refusal(host, 'set_realign', { every: '1h' })).toContain('set_loop')
+    expect(host.arrangement.snapshot.realign).toBe('off')
+    // Off is always there to go back to.
+    expect((await call(host, 'set_realign', { every: 'off' })).every).toBe('off')
+  })
+})
+
+describe('set_tempo', () => {
+  afterEach(() => {
+    setFieldTempo(DEFAULT_BPM)
+  })
+
+  it('sets the tempo: the loop is sixteen bars of it, and strokes stay on their beats', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    host.page.playheadSec = 8
+    expect(await call(host, 'set_tempo', { bpm: 60 })).toEqual({
+      state: 'stopped',
+      // The playhead stays on its beat too.
+      positionSec: 16,
+      placedSec: 0,
+      loop: true,
+      bpm: 60,
+      loopLengthSec: 64,
+      beatSec: 1,
+      pass: 1,
+      strokes: 1,
+    })
+    expect(host.arrangement.strokes[0].startSec).toBe(8)
+    expect((await call(host, 'get_state')).transport).toMatchObject({ bpm: 60, loopLengthSec: 64, snapSec: 1 })
+    // Not an undo step.
+    expect(host.arrangement.undoSteps).toHaveLength(1)
+  })
+
+  it('lets seek reach the end of the loop as long as it now is, and no further', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_tempo', { bpm: 60 })
+    expect((await call(host, 'seek', { positionSec: 50 })).positionSec).toBe(50)
+    expect(await refusal(host, 'seek', { positionSec: 70 })).toContain(
+      'positionSec 70 is past the end of the loop, which is 64 seconds at 60 bpm',
+    )
+    await call(host, 'set_tempo', { bpm: 240 })
+    expect(await refusal(host, 'seek', { positionSec: 20 })).toContain('16 seconds at 240 bpm')
+  })
+
+  it('refuses a tempo the field cannot take', async () => {
+    const host = createTestHost()
+    for (const bpm of [39, 241, '120']) {
+      expect(await refusal(host, 'set_tempo', { bpm })).toContain('bpm')
+    }
+    expect(host.arrangement.bpm).toBe(120)
+  })
+})
+
+describe('set_link', () => {
+  it('says Link is not there in a browser tab, and refuses to switch it', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_link')).toEqual({ link: { status: 'absent' }, bpm: 120 })
+    expect(await refusal(host, 'set_link', { enabled: true })).toContain('desktop app')
+  })
+
+  it('says so when the desktop app has no Link to offer', async () => {
+    const host = createTestHost()
+    host.page.link.status = 'unavailable'
+    expect(await refusal(host, 'set_link', { audio: true })).toContain('built without Link')
+  })
+
+  it('joins the session, flips its two switches, and reports how it stands', async () => {
+    const host = createTestHost()
+    host.page.link.status = 'off'
+    expect(await call(host, 'set_link', { enabled: true, startStopSync: true })).toEqual({
+      link: { status: 'on', peers: 0, sessionBpm: 120, startStopSync: true, audio: 'off' },
+      bpm: 120,
+    })
+    expect((await call(host, 'set_link', { audio: true })).link).toMatchObject({ audio: 'waiting' })
+    // What the header's cell shows is in the report when there is something to say.
+    Object.assign(host.page.link, { peers: 2, unfollowedBpm: 300, offsetBeats: -0.25, waiting: true })
+    expect((await call(host, 'set_link')).link).toMatchObject({
+      peers: 2,
+      notFollowingBpm: 300,
+      beatsAheadOfTheBar: -0.25,
+      waitingForTheBar: true,
+    })
+    expect((await call(host, 'set_link', { enabled: false })).link).toMatchObject({ status: 'off' })
   })
 })
 

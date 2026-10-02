@@ -10,8 +10,35 @@ import { createPortal } from 'react-dom'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
+import type { LinkAudioState } from '@/audio/link-sync'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import type { OutsideAgent } from './use-outside-agent'
+
+/** Ableton Link's two switches, as the panel shows them. */
+export interface LinkSettings {
+  /** Link is on: the switches only do something then, and say so otherwise. */
+  on: boolean
+  startStopSync: boolean
+  onStartStopSyncChange: (on: boolean) => void
+  audio: LinkAudioState
+  audioError: string | null
+  onAudioChange: (on: boolean) => void
+}
+
+/** What the Link Audio row says at its right edge. */
+export function linkAudioLabel(audio: LinkAudioState): string {
+  switch (audio) {
+    case 'off':
+      return 'Off'
+    case 'open':
+      return 'Sending'
+    case 'closed':
+      return 'Stopped'
+    case 'waiting':
+    case 'connecting':
+      return 'Waiting'
+  }
+}
 
 interface SettingsMenuProps {
   open: boolean
@@ -28,6 +55,8 @@ interface SettingsMenuProps {
   /** The email signed in with; null when nobody is, or the build has no server. */
   account?: string | null
   onSignOut: () => void
+  /** Ableton Link's switches; left out where Link cannot run (a browser tab). */
+  link?: LinkSettings
 }
 
 /** Where the panel hangs: in the themed shell, under the Settings cell, right edges together. */
@@ -213,6 +242,7 @@ export default function SettingsMenu({
   onClear,
   account = null,
   onSignOut,
+  link,
 }: SettingsMenuProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -331,11 +361,59 @@ export default function SettingsMenu({
             >
               Colour scheme
             </p>
-            <SchemeSwitch
-              scheme={scheme}
-              onSchemeChange={onSchemeChange}
-              className="al-bar h-5 border-b border-al-border"
-            />
+            <SchemeSwitch scheme={scheme} onSchemeChange={onSchemeChange} className="al-bar" />
+            {link && (
+              <>
+                <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
+                  Ableton Link
+                </p>
+                <button
+                  type="button"
+                  onClick={() => link.onStartStopSyncChange(!link.startStopSync)}
+                  aria-pressed={link.startStopSync}
+                  className="al-tab w-full justify-between"
+                  title={`Play and Stop here start and stop Live and other Link apps that have Start Stop Sync on too, and theirs start and stop this.${link.on ? '' : ' It takes effect once Link is on (the Link cell in the transport).'}`}
+                  data-testid="link-start-stop"
+                  {...infoProps(
+                    'Start and stop together',
+                    infoText(
+                      'Play and Stop here start and stop Ableton Live and other Link apps that have Start Stop Sync on, and theirs start and stop this.',
+                      !link.on && 'It takes effect once Link is on: the Link cell in the transport.',
+                    ),
+                  )}
+                >
+                  Start and stop together
+                  <span className={link.startStopSync ? 'text-al-control-value' : 'text-al-dim'}>
+                    {link.startStopSync ? 'On' : 'Off'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => link.onAudioChange(link.audio === 'off')}
+                  aria-pressed={link.audio !== 'off'}
+                  className="al-tab w-full justify-between"
+                  title={
+                    link.audioError ??
+                    `Link Audio: the master goes to the session as a channel named Main, on the beat, for Live to monitor or record.${link.on ? '' : ' It sends once Link is on (the Link cell in the transport).'}`
+                  }
+                  data-testid="link-audio"
+                  data-audio={link.audio}
+                  {...infoProps(
+                    'Send audio to Link',
+                    infoText(
+                      'Link Audio: the master goes to the Link session as a channel named Main, on the beat, for Ableton Live to monitor or record.',
+                      link.audioError !== null && `It is not sending: ${link.audioError}`,
+                      !link.on && 'It sends once Link is on: the Link cell in the transport.',
+                    ),
+                  )}
+                >
+                  Send audio to Link
+                  <span className={link.audio === 'open' ? 'text-al-control-value' : 'text-al-dim'}>
+                    {linkAudioLabel(link.audio)}
+                  </span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => run(onShortcuts)}

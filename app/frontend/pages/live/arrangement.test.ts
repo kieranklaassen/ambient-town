@@ -1,14 +1,21 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { parseScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, createArrangementScore, soundOps } from '@/audio/arrangement-score'
+import { brushLaneId, createArrangementScore, soundOps, tempoOf } from '@/audio/arrangement-score'
+import { DEFAULT_BPM, LOOP_LENGTH_SEC, MAX_BPM, MIN_BPM, SNAP_SEC, setFieldTempo } from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
+import { realignHorizonSec, realignPlan } from '@/audio/realign'
+import { takeSampleId } from '@/audio/takes'
+import { DEFAULT_VIBE_AMOUNT, NO_VIBE, VIBE_META } from '@/audio/vibes'
 import {
   Arrangement,
   arrangementOps,
   depthAmountOf,
+  laneOps,
+  meetsEverySecOf,
+  realignOf,
   settledStrokes,
   soundsOf,
   strokeClip,
@@ -382,6 +389,8 @@ describe('arrangementOps', () => {
       { type: 'clip.remove', track: 'brush-7', id: 'b' },
       { type: 'clip.update', track: 'brush-7', id: 'a', patch: { startSec: 4 } },
       { type: 'clip.add', track: 'brush-7', clip: expect.objectContaining({ id: 'c' }) },
+      // The beat each stroke now starts on, beside the clips: 4 s and 20 s at 120 bpm.
+      { type: 'score.setMeta', patch: { beats: { a: 8, c: 40 } } },
     ])
   })
 
@@ -514,9 +523,9 @@ describe('Arrangement', () => {
     arrangement.ensureSound({ sampleId: 7, name: 'Other', colour: 5 })
     arrangement.ensureSound({ sampleId: -1, name: 'kick.wav', url: 'blob:abc', colour: 1 })
     expect(soundsOf(arrangement.score)).toEqual([
-      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0 },
+      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0, laneSec: 32 },
       // A local file's object URL means nothing after a reload, so it is not kept.
-      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0 },
+      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0, laneSec: 32 },
     ])
     // After the instrument's own track, which every arrangement starts with.
     expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['synth', 'brush-7', 'brush--1'])
@@ -582,6 +591,29 @@ describe('Arrangement', () => {
       loopEndSec: 10,
     })
     expect(track(arrangement.score, 7).clips[0]).not.toHaveProperty('reversed')
+  })
+
+  it('a sound that goes by another name renames its strokes, and that is no undo step', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 9 })], 'Paint')
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+
+    arrangement.soundRenamed(7, 'Rain in E')
+    expect(arrangement.strokes.map((entry) => entry.name)).toEqual(['Rain in E', 'Rain in E'])
+    expect(arrangement.snapshot.sounds).toMatchObject([{ sampleId: 7, name: 'Rain in E', url: '/rain.wav' }])
+    expect(listener).toHaveBeenCalledTimes(1)
+    // The name it has already, or a sound the piece does not use: nothing happens.
+    arrangement.soundRenamed(7, 'Rain in E')
+    arrangement.soundRenamed(8, 'Wind')
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    // Undo takes the strokes back; the name is the sound's, and comes back with them on redo.
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(arrangement.strokes.map((entry) => entry.name)).toEqual(['Rain in E', 'Rain in E'])
   })
 
   it('a reversed stroke laid down before its sound decoded settles once the length arrives', () => {
@@ -746,6 +778,221 @@ describe('Arrangement', () => {
     expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.loopEnabled).toBe(false)
   })
 
+  describe('realign', () => {
+    const LOOP = 32
+    /** An arrangement with one stroke of each sound, the sounds first used in this order. */
+    function painted(...sampleIds: number[]): Arrangement {
+      const arrangement = new Arrangement()
+      arrangement.commit(
+        sampleIds.map((sampleId, index) => stroke({ id: `s${index}`, sampleId, startSec: index * 4 })),
+        'Paint',
+      )
+      return arrangement
+    }
+    const lanes = (arrangement: Arrangement) =>
+      soundsOf(arrangement.score).map((sound) => sound.laneSec)
+
+    it('starts off: every lane is the field, and no track carries a length', () => {
+      const arrangement = painted(7, 8, 9)
+      expect(arrangement.snapshot.realign).toBe('off')
+      expect(arrangement.snapshot.meetsEverySec).toBe(LOOP)
+      expect(lanes(arrangement)).toEqual([LOOP, LOOP, LOOP])
+      expect(track(arrangement.score, 8).loopLengthSec).toBeUndefined()
+    })
+
+    it('gives every sound the lane length the choice asks for, in one undo step', () => {
+      const arrangement = painted(7, 8, 9)
+      const steps = arrangement.undoSteps.length
+      arrangement.setRealign('1h')
+      const plan = realignPlan('1h', 3, LOOP)
+      expect(arrangement.snapshot.realign).toBe('1h')
+      expect(lanes(arrangement)).toEqual(plan.lengthsSec)
+      // The first sound keeps the field's loop, so it carries no length of its own.
+      expect(track(arrangement.score, 7).loopLengthSec).toBeUndefined()
+      expect(track(arrangement.score, 8).loopLengthSec).toBe(plan.lengthsSec[1])
+      expect(arrangement.snapshot.meetsEverySec).toBe(realignHorizonSec('1h', LOOP))
+      expect(arrangement.undoSteps.length).toBe(steps + 1)
+
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.snapshot.realign).toBe('off')
+      expect(lanes(arrangement)).toEqual([LOOP, LOOP, LOOP])
+      expect(arrangement.redo()).toBe(true)
+      expect(lanes(arrangement)).toEqual(plan.lengthsSec)
+    })
+
+    it('leaves every stroke as it was painted', () => {
+      const arrangement = painted(7, 8, 9)
+      const before = arrangement.strokes
+      arrangement.setRealign('never')
+      expect(arrangement.strokes).toEqual(before)
+    })
+
+    it('gives a sound first used later its length without moving the others', () => {
+      const arrangement = painted(7, 8)
+      arrangement.setRealign('8h')
+      const two = lanes(arrangement)
+      const steps = arrangement.undoSteps.length
+      arrangement.ensureSound({ sampleId: 9, name: 'Bells' })
+      expect(lanes(arrangement)).toEqual(realignPlan('8h', 3, LOOP).lengthsSec)
+      expect(lanes(arrangement).slice(0, 2)).toEqual(two)
+      // Not an edit of its own.
+      expect(arrangement.undoSteps.length).toBe(steps)
+    })
+
+    it('keeps a recorded take on the field\u2019s loop, and out of the count', () => {
+      const take = takeSampleId(1)
+      const arrangement = painted(7, take, 8)
+      arrangement.setRealign('8h')
+      const plan = realignPlan('8h', 2, LOOP)
+      expect(lanes(arrangement)).toEqual([plan.lengthsSec[0], LOOP, plan.lengthsSec[1]])
+      expect(track(arrangement.score, take).loopLengthSec).toBeUndefined()
+    })
+
+    it('meets when the painted lanes do: a sound with no strokes left does not count', () => {
+      const arrangement = painted(7, 8, 9)
+      arrangement.setRealign('never')
+      const plan = realignPlan('never', 3, LOOP)
+      expect(meetsEverySecOf(arrangement.score)).toBe(plan.meetsEverySec([0, 1, 2]))
+      arrangement.commit(
+        arrangement.strokes.filter((item) => item.sampleId !== 9),
+        'Delete',
+      )
+      expect(arrangement.snapshot.meetsEverySec).toBe(plan.meetsEverySec([0, 1]))
+      // Its lane keeps its length for when it is painted again.
+      expect(lanes(arrangement)).toEqual(plan.lengthsSec)
+    })
+
+    it('goes back to the field with the loop off, and comes back with it', () => {
+      const arrangement = painted(7, 8)
+      arrangement.setRealign('10m')
+      const lengths = lanes(arrangement)
+      arrangement.setLoopEnabled(false)
+      expect(lanes(arrangement)).toEqual([LOOP, LOOP])
+      expect(arrangement.snapshot.realign).toBe('10m')
+      arrangement.setLoopEnabled(true)
+      expect(lanes(arrangement)).toEqual(lengths)
+    })
+
+    it('is saved with the arrangement, lengths and all', () => {
+      const arrangement = painted(7, 8, 9)
+      arrangement.setRealign('never')
+      const reopened = new Arrangement(parseScore(arrangement.serialize()))
+      expect(reopened.snapshot.realign).toBe('never')
+      expect(lanes(reopened)).toEqual(lanes(arrangement))
+      expect(laneOps(reopened.score)).toEqual([])
+    })
+
+    it('settles the lanes of a sound that an undo knew nothing of', () => {
+      const arrangement = painted(7, 8)
+      arrangement.setRealign('1h')
+      arrangement.setRealign('8h')
+      arrangement.ensureSound({ sampleId: 9, name: 'Bells' })
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.snapshot.realign).toBe('1h')
+      expect(lanes(arrangement)).toEqual(realignPlan('1h', 3, LOOP).lengthsSec)
+    })
+
+    it('writes nothing when the choice is what it already was', () => {
+      const arrangement = painted(7, 8)
+      arrangement.setRealign('1h')
+      const steps = arrangement.undoSteps.length
+      const score = arrangement.score
+      arrangement.setRealign('1h')
+      expect(arrangement.score).toBe(score)
+      expect(arrangement.undoSteps.length).toBe(steps)
+    })
+
+    it('reads an entry it cannot make sense of as off', () => {
+      const score = createArrangementScore()
+      score.meta = { realign: { every: 'fortnight' } }
+      expect(realignOf(score)).toBe('off')
+      score.meta = { realign: 'never' }
+      expect(realignOf(score)).toBe('off')
+    })
+
+    it('comes with a saved session that is opened, and goes with a new one', () => {
+      const other = painted(7, 8, 9)
+      other.setRealign('8h')
+      const saved = parseScore(other.serialize())
+
+      const arrangement = painted(3)
+      arrangement.replace(saved)
+      expect(arrangement.snapshot.realign).toBe('8h')
+      expect(lanes(arrangement)).toEqual(realignPlan('8h', 3, LOOP).lengthsSec)
+      expect(arrangement.snapshot.canUndo).toBe(false)
+
+      arrangement.replace()
+      expect(arrangement.snapshot.realign).toBe('off')
+      expect(arrangement.snapshot.meetsEverySec).toBe(LOOP)
+    })
+
+    describe('at another tempo', () => {
+      afterEach(() => {
+        setFieldTempo(DEFAULT_BPM)
+      })
+
+      it('plans the lanes over the field as the tempo makes it, in the change that sets the tempo', () => {
+        const arrangement = painted(7, 8, 9)
+        arrangement.setRealign('10m')
+        const steps = arrangement.undoSteps.length
+        // Sixteen bars at 96 bpm are 40 s: fifteen passes of the field in ten minutes.
+        arrangement.setTempo(96)
+        expect(LOOP_LENGTH_SEC).toBe(40)
+        expect(lanes(arrangement)).toEqual(realignPlan('10m', 3, 40).lengthsSec)
+        expect(lanes(arrangement)[0]).toBe(40)
+        expect(track(arrangement.score, 7).loopLengthSec).toBeUndefined()
+        expect(track(arrangement.score, 8).loopLengthSec).toBeGreaterThan(40)
+        expect(arrangement.snapshot.meetsEverySec).toBe(600)
+        // The tempo is not an undo step, and neither is what it did to the lanes.
+        expect(arrangement.undoSteps).toHaveLength(steps)
+      })
+
+      it('keeps the first lane on the field at a tempo that makes it a length no float holds', () => {
+        const arrangement = painted(7, 8, 9)
+        arrangement.setRealign('1h')
+        for (const bpm of [98.5, 131.07, 77]) {
+          arrangement.setTempo(bpm)
+          const fieldSec = 3840 / bpm
+          expect(LOOP_LENGTH_SEC).toBe(fieldSec)
+          expect(track(arrangement.score, 7).loopLengthSec).toBeUndefined()
+          expect(lanes(arrangement)).toEqual(realignPlan('1h', 3, fieldSec).lengthsSec)
+          expect(arrangement.snapshot.meetsEverySec).toBe(realignHorizonSec('1h', fieldSec))
+        }
+      })
+
+      it('gives every lane back to the field when the tempo changes with realign off', () => {
+        const arrangement = painted(7, 8)
+        arrangement.setTempo(60)
+        expect(lanes(arrangement)).toEqual([64, 64])
+        expect(track(arrangement.score, 8).loopLengthSec).toBeUndefined()
+        expect(arrangement.snapshot.meetsEverySec).toBe(64)
+      })
+
+      it('puts lanes an undo brings back from another tempo on the field as it is now', () => {
+        const arrangement = painted(7, 8, 9)
+        arrangement.setRealign('10m')
+        arrangement.setRealign('8h')
+        arrangement.setTempo(96)
+        // Back to ten minutes, which was set when the field was 32 s.
+        expect(arrangement.undo()).toBe(true)
+        expect(arrangement.snapshot.realign).toBe('10m')
+        expect(lanes(arrangement)).toEqual(realignPlan('10m', 3, 40).lengthsSec)
+      })
+
+      it('opens a piece saved at another tempo with its lanes as they were saved', () => {
+        const other = painted(7, 8, 9)
+        other.setRealign('1h')
+        other.setTempo(90)
+        const saved = parseScore(other.serialize())
+        setFieldTempo(DEFAULT_BPM)
+        const reopened = new Arrangement(saved)
+        expect(reopened.bpm).toBe(90)
+        expect(lanes(reopened)).toEqual(realignPlan('1h', 3, 3840 / 90).lengthsSec)
+        expect(lanes(reopened)).toEqual(lanes(other))
+      })
+    })
+  })
+
   it('starts with all of the depth, and turning it down is one undo step that rewrites every stroke', () => {
     const arrangement = new Arrangement()
     expect(arrangement.snapshot.depth).toBe(1)
@@ -757,7 +1004,7 @@ describe('Arrangement', () => {
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
     // Beside the mark every piece carries: that it was given its master limiter.
-    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 }, masterLimiter: { given: true } })
+    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 }, masterLimiter: { given: true }, beats: { a: 6 } })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
     expect(clip()).toMatchObject({
       gainDb: half.levelDb,
@@ -1163,6 +1410,109 @@ describe('Arrangement', () => {
   })
 })
 
+describe('the vibe', () => {
+  it('is clean in a new piece and in one saved before there were vibes', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.vibe).toEqual(NO_VIBE)
+    expect(arrangement.score.meta ?? {}).not.toHaveProperty(VIBE_META)
+    arrangement.commit([stroke()], 'Paint')
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.vibe).toEqual(NO_VIBE)
+  })
+
+  it('keeps the vibe in the document, saved with the piece', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape' })
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: DEFAULT_VIBE_AMOUNT })
+    expect(arrangement.score.meta).toMatchObject({ vibe: { id: 'tape', amount: DEFAULT_VIBE_AMOUNT } })
+    arrangement.setVibe({ amount: 0.4 })
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.snapshot.vibe).toEqual({ id: 'tape', amount: 0.4 })
+    expect(reopened.snapshot.canUndo).toBe(false)
+  })
+
+  it('leaves the strokes as they are: the vibe is the room and the medium, not their place', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ row: 12 })], 'Paint')
+    const before = track(arrangement.score, 7).clips
+    arrangement.setVibe({ id: 'fog', amount: 1 })
+    expect(track(arrangement.score, 7).clips).toEqual(before)
+    expect(arrangement.strokes).toHaveLength(1)
+  })
+
+  it('picking another vibe is an undo step of its own each time', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape' })
+    arrangement.setVibe({ id: 'dust' })
+    arrangement.setVibe({ id: 'grit' })
+    arrangement.undo()
+    expect(arrangement.snapshot.vibe.id).toBe('dust')
+    arrangement.undo()
+    expect(arrangement.snapshot.vibe.id).toBe('tape')
+    arrangement.undo()
+    expect(arrangement.snapshot.vibe).toEqual(NO_VIBE)
+    arrangement.redo()
+    expect(arrangement.snapshot.vibe.id).toBe('tape')
+  })
+
+  it('changes of the amount that follow one another are one undo step, until another edit comes between', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape' })
+    arrangement.setVibe({ amount: 0.6 })
+    arrangement.setVibe({ amount: 0.5 })
+    arrangement.setVibe({ amount: 0.4 })
+    arrangement.undo()
+    // Back to the vibe as it was picked, not to no vibe.
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: DEFAULT_VIBE_AMOUNT })
+    arrangement.redo()
+    expect(arrangement.snapshot.vibe.amount).toBe(0.4)
+
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setVibe({ amount: 0.3 })
+    arrangement.undo()
+    expect(arrangement.snapshot.vibe.amount).toBe(0.4)
+    expect(arrangement.strokes).toHaveLength(1)
+  })
+
+  it('keeps the amount when the vibe changes, and takes both at once', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape', amount: 0.25 })
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: 0.25 })
+    arrangement.setVibe({ id: 'cassette' })
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'cassette', amount: 0.25 })
+  })
+
+  it('keeps the amount between none and all in whole percents', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape', amount: 7 })
+    expect(arrangement.snapshot.vibe.amount).toBe(1)
+    arrangement.setVibe({ amount: -2 })
+    expect(arrangement.snapshot.vibe.amount).toBe(0)
+    arrangement.setVibe({ amount: 0.333 })
+    expect(arrangement.snapshot.vibe.amount).toBe(0.33)
+  })
+
+  it('writes nothing for what it already is, and refuses a vibe it does not know', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape', amount: 0.5 })
+    const { score } = arrangement
+    arrangement.setVibe({ id: 'tape' })
+    arrangement.setVibe({ amount: 0.5 })
+    arrangement.setVibe({})
+    arrangement.setVibe({ id: 'vaporwave', amount: 1 })
+    expect(arrangement.score).toBe(score)
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: 0.5 })
+  })
+
+  it('tells whoever follows the arrangement', () => {
+    const arrangement = new Arrangement()
+    const heard = vi.fn()
+    arrangement.onChange(heard)
+    arrangement.setVibe({ id: 'glass' })
+    expect(heard).toHaveBeenCalled()
+    expect(arrangement.snapshot.vibe.id).toBe('glass')
+  })
+})
+
 describe('strokes that age', () => {
   const wall = ROOM_ROWS - 2
 
@@ -1516,6 +1866,33 @@ describe('strokes that age', () => {
     expect(track(arrangement.score, 7).clips.map((item) => item.id)).toEqual(['a', 'b'])
   })
 
+  it('brings a stroke that aged away back on its beat when the tempo changed meanwhile', () => {
+    const arrangement = agedAway()
+    const [beat] = [arrangement.score.meta?.beats].map((beats) => (beats as { a: number }).a)
+    arrangement.setTempo(60)
+    // Its clip is off the field and keeps its beat.
+    expect(arrangement.score.meta?.beats).toMatchObject({ a: beat })
+    arrangement.undo()
+    expect(arrangement.strokes.find((item) => item.id === 'a')?.startSec).toBe(beat)
+    expect(track(arrangement.score, 7).clips.find((item) => item.id === 'a')?.startSec).toBe(beat)
+    setFieldTempo(DEFAULT_BPM)
+  })
+
+  it('takes the beat of a stroke that aged away out with its clip, in the step that undo takes back', () => {
+    const arrangement = agedAway()
+    const kept = arrangement.strokes
+    arrangement.commit([...kept, stroke({ id: 'c', startSec: 20 })], 'Paint')
+    expect(track(arrangement.score, 7).clips.map((item) => item.id)).not.toContain('a')
+    expect(Object.keys(arrangement.score.meta?.beats ?? {}).sort()).toEqual(['b', 'c'])
+    // The same strokes again are no step at all: nothing is left over to tidy.
+    const steps = arrangement.undoSteps.length
+    arrangement.commit(arrangement.strokes, 'Paint')
+    expect(arrangement.undoSteps.length).toBe(steps)
+    arrangement.undo()
+    expect(track(arrangement.score, 7).clips.map((item) => item.id)).toContain('a')
+    expect(Object.keys(arrangement.score.meta?.beats ?? {}).sort()).toEqual(['a', 'b'])
+  })
+
   it('brings a stroke that aged away back when the last thing done to it is undone', () => {
     const arrangement = agedAway()
     arrangement.undo()
@@ -1689,5 +2066,236 @@ describe('markers in the arrangement', () => {
     arrangement.commit([stroke(), stroke({ id: 'b', startSec: 9 })], 'Paint')
     expect(arrangement.snapshot.markers).toBe(marked)
     expect(arrangement.snapshot.strokes).toHaveLength(2)
+  })
+})
+
+describe('tempo', () => {
+  afterEach(() => {
+    setFieldTempo(DEFAULT_BPM)
+  })
+
+  it('keeps a marker on its bar and beat when the tempo changes', () => {
+    const arrangement = new Arrangement()
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'Intro' }, { id: 'm2', sec: 12.25, name: '' }], 'Set marker')
+    arrangement.setTempo(60)
+    // Bar 3 and a half-beat into bar 7, where they stood: twice as far along in seconds.
+    expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([8, 24.5])
+    expect(arrangement.snapshot.markers[0].name).toBe('Intro')
+    arrangement.setTempo(97)
+    arrangement.setTempo(120)
+    expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([4, 12.25])
+    // The tempo is not an undo step, and neither is what it did to the markers.
+    arrangement.undo()
+    expect(arrangement.snapshot.markers).toEqual([])
+  })
+
+  it('puts markers that undo brings back from another tempo on their beats', () => {
+    const arrangement = new Arrangement()
+    const intro = { id: 'm1', sec: 4, name: 'Intro' }
+    arrangement.setMarkers([intro], 'Set marker')
+    arrangement.setMarkers([intro, { id: 'm2', sec: 12, name: '' }], 'Set marker')
+    arrangement.setTempo(60)
+    arrangement.undo()
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 8, name: 'Intro' }])
+    arrangement.redo()
+    expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([8, 24])
+    // A saved session opens with them where they are.
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.snapshot.bpm).toBe(60)
+    expect(reopened.snapshot.markers.map((marker) => marker.sec)).toEqual([8, 24])
+  })
+
+  it('is 120 until it is set, with the loop the 32 seconds it always was', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.bpm).toBe(120)
+    expect(arrangement.snapshot.bpm).toBe(120)
+    expect(arrangement.score.transport.loop.lengthSec).toBe(32)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(SNAP_SEC).toBe(0.5)
+  })
+
+  it('keeps every stroke on its beat and at its own length when it changes', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12, durationSec: 2 })], 'Paint')
+    expect(arrangement.setTempo(60)).toBe(60)
+
+    // Beat 6 and beat 24 are twice as many seconds in at half the tempo.
+    expect(arrangement.strokes.map((item) => [item.id, item.startSec, item.durationSec])).toEqual([
+      ['a', 6, 4],
+      ['b', 24, 2],
+    ])
+    const clips = track(arrangement.score, 7).clips
+    expect(clips.map((clip) => clip.startSec)).toEqual([6, 24])
+    // Their beats are what they were: only the seconds moved.
+    expect(arrangement.score.meta?.beats).toEqual({ a: 6, b: 24 })
+    // The document says the tempo, and the loop is still sixteen bars of it.
+    expect(tempoOf(arrangement.score)).toBe(60)
+    expect(arrangement.score.tempo).toEqual([{ atSec: 0, bpm: 60 }])
+    expect(arrangement.score.transport.loop.lengthSec).toBe(64)
+    expect(arrangement.snapshot.bpm).toBe(60)
+    // And so does everything that reads the field in seconds.
+    expect(LOOP_LENGTH_SEC).toBe(64)
+    expect(SNAP_SEC).toBe(1)
+  })
+
+  it('takes the tempo of an arrangement put in its place, and 120 for one saved before there was a tempo', () => {
+    const saved = new Arrangement()
+    saved.commit([stroke()], 'Paint')
+    saved.setTempo(90)
+    const score = structuredClone(saved.score)
+    setFieldTempo(DEFAULT_BPM)
+
+    const arrangement = new Arrangement()
+    arrangement.replace(score)
+    expect(arrangement.bpm).toBe(90)
+    expect(LOOP_LENGTH_SEC).toBeCloseTo(3840 / 90, 9)
+    expect(arrangement.strokes[0].startSec).toBeCloseTo(4, 9)
+
+    arrangement.replace({ ...structuredClone(score), tempo: [] })
+    expect(arrangement.bpm).toBe(120)
+    expect(arrangement.score.transport.loop.lengthSec).toBe(32)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    // Beat 6 again, at the tempo it is read at now.
+    expect(arrangement.strokes[0].startSec).toBe(3)
+  })
+
+  it('is an edit, though not one undo takes back', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    const mark = arrangement.editMark
+    arrangement.setTempo(100)
+    expect(arrangement.editMark).not.toBe(mark)
+    const changed = arrangement.editMark
+    arrangement.setTempo(100)
+    expect(arrangement.editMark).toBe(changed)
+    // The stroke's undo step is still the one it was.
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    expect(arrangement.bpm).toBe(100)
+    // Another arrangement starts over.
+    arrangement.replace()
+    expect(arrangement.editMark).toBe(0)
+  })
+
+  it('moves the level line with the stroke it is drawn on', () => {
+    const arrangement = new Arrangement()
+    const drawn = stroke({
+      automation: [
+        [0, 1],
+        [1, 0.5],
+      ],
+    })
+    arrangement.commit([drawn], 'Paint')
+    const before = lane(arrangement.score, 7)?.breakpoints ?? []
+    expect(before.length).toBeGreaterThan(0)
+    arrangement.setTempo(60)
+    // The stroke went from 3 s to 6 s and is as long as it was: its line went
+    // with it, all but the hold at the very start of the timeline.
+    expect(lane(arrangement.score, 7)?.breakpoints).toEqual(
+      before.map((point) => (point.timeSec === 0 ? point : { ...point, timeSec: point.timeSec + 3 })),
+    )
+  })
+
+  it('comes back to exactly where it was, a stroke off the grid too', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ startSec: 1.3 }), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    arrangement.setTempo(98.5)
+    expect(arrangement.strokes[0].startSec).toBeCloseTo((1.3 * 120) / 98.5, 9)
+    arrangement.setTempo(131.07)
+    arrangement.setTempo(120)
+    expect(arrangement.strokes.map((item) => item.startSec)).toEqual([1.3, 12])
+  })
+
+  it('is not an undo step, and an undo across it puts the stroke on its beat', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.commit([stroke({ startSec: 8 })], 'Move')
+    const steps = arrangement.undoSteps.length
+
+    arrangement.setTempo(60)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+    expect(arrangement.strokes[0].startSec).toBe(16)
+
+    // The move is taken back: beat 16 goes back to beat 6, which is 6 s at 60 bpm.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bpm).toBe(60)
+    expect(arrangement.strokes[0].startSec).toBe(6)
+    expect(track(arrangement.score, 7).clips[0].startSec).toBe(6)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes[0].startSec).toBe(16)
+    // The stroke itself is brought back the same way.
+    arrangement.undo()
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    arrangement.redo()
+    expect(arrangement.strokes[0].startSec).toBe(6)
+  })
+
+  it('is saved with the arrangement, and the field is read at it when the save is opened', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setTempo(90)
+    const saved = arrangement.serialize()
+    setFieldTempo(DEFAULT_BPM)
+
+    const opened = new Arrangement(parseScore(saved))
+    expect(opened.bpm).toBe(90)
+    expect(LOOP_LENGTH_SEC).toBeCloseTo(3840 / 90, 12)
+    expect(opened.strokes[0].startSec).toBe(4)
+    expect(opened.strokes).toEqual(arrangement.strokes)
+  })
+
+  it('reads an arrangement saved before the field had a tempo at 120, strokes where they were', () => {
+    const earlier = new Arrangement()
+    earlier.ensureSound({ sampleId: 7, name: 'Rain', durationSec: 10 })
+    const score = structuredClone(earlier.score)
+    track(score, 7).clips.push({
+      ...strokeClip(stroke(), stroke(), 0),
+      meta: { paint: { row: 0, rows: 2, z: 0 } },
+    })
+    const opened = new Arrangement(score)
+    expect(opened.bpm).toBe(120)
+    expect(opened.strokes[0].startSec).toBe(3)
+    // It learns its beat as it is read, and what the field knows about the clip is left as it was.
+    expect(opened.score.meta?.beats).toEqual({ a: 6 })
+    expect(track(opened.score, 7).clips[0].meta).toEqual({ paint: { row: 0, rows: 2, z: 0 } })
+  })
+
+  it('keeps a stroke\u2019s beat beside its clip, so a move changes the start and nothing the field knows', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    expect(arrangementOps(arrangement.score, [stroke({ startSec: 5 })])).toEqual([
+      { type: 'clip.update', track: 'brush-7', id: 'a', patch: { startSec: 5 } },
+      { type: 'score.setMeta', patch: { beats: { a: 10 } } },
+    ])
+    arrangement.commit([stroke({ startSec: 5 })], 'Move')
+    expect(arrangement.score.meta?.beats).toEqual({ a: 10 })
+    arrangement.undo()
+    expect(arrangement.score.meta?.beats).toEqual({ a: 6 })
+    // With the stroke gone the entry is as it was before there was one.
+    arrangement.undo()
+    expect(arrangement.score.meta?.beats).toBeUndefined()
+  })
+
+  it('stays inside what the field can take, to a hundredth, and does nothing when nothing changes', () => {
+    const arrangement = new Arrangement()
+    const seen = vi.fn()
+    arrangement.onChange(seen)
+    expect(arrangement.setTempo(120)).toBe(120)
+    expect(seen).not.toHaveBeenCalled()
+    expect(arrangement.setTempo(5)).toBe(MIN_BPM)
+    expect(arrangement.setTempo(900)).toBe(MAX_BPM)
+    expect(arrangement.setTempo(98.456)).toBe(98.46)
+    expect(arrangement.setTempo(Number.NaN)).toBe(120)
+  })
+
+  it('lets a stroke near the end ring past it when the loop gets shorter', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ startSec: 28, durationSec: 4 })], 'Paint')
+    arrangement.setTempo(240)
+    const [late] = arrangement.strokes
+    expect(late.startSec).toBe(14)
+    expect(late.durationSec).toBe(4)
+    expect(LOOP_LENGTH_SEC).toBe(16)
   })
 })

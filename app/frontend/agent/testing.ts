@@ -20,7 +20,7 @@ import {
   createLiveControlSurface,
   defaultLiveControls,
 } from '@/audio/live-controls'
-import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
@@ -35,7 +35,7 @@ import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
 import { PushConnection } from '@/push/connection'
 
-import type { AgentHost, AgentPageState, SoundEntry } from './host'
+import { ABSENT_LINK, type AgentHost, type AgentPageState, type SoundEntry } from './host'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const libraryWasm = join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm')
@@ -139,11 +139,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
     playheadSec: 0,
+    elapsedSec: 0,
     startSec: 0,
     pass: 0,
     tapeSpeed: 1,
     zoom: 1,
     follow: 'on',
+    link: { ...ABSENT_LINK },
     saveState: 'saved',
     // Whether it has changed since it was saved follows the arrangement, as on the page.
     get session() {
@@ -386,6 +388,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (next === 'stopped') {
         if (page.transport === 'stopped') page.startSec = 0
         page.playheadSec = page.startSec
+        // Stop starts the lanes together again.
+        page.elapsedSec = page.startSec
         // Stop goes back to the first pass, as the transport does.
         page.pass = 0
       }
@@ -393,17 +397,22 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.transport = next
     },
     seek: (sec) => {
+      // The run moves by as much as the playhead: the pass it is in stays.
+      page.elapsedSec = Math.max(0, page.elapsedSec + sec - page.playheadSec)
       page.playheadSec = sec
       page.startSec = sec
       if (page.follow === 'held') page.follow = 'on'
     },
     playFromStart: () => {
+      page.elapsedSec = Math.max(0, page.elapsedSec + page.startSec - page.playheadSec)
       page.playheadSec = page.startSec
       page.transport = 'playing'
       if (page.follow === 'held') page.follow = 'on'
     },
     setPass: (pass) => {
       page.pass = Math.max(0, Math.floor(pass))
+      // The run goes with the pass, as the transport's does: each lane is where it is on that pass.
+      if (arrangement.snapshot.loopEnabled) page.elapsedSec = page.pass * LOOP_LENGTH_SEC + page.playheadSec
     },
     holdTape: (speed) => {
       if (speed !== 1 && page.recording.state !== 'idle') return false
@@ -415,6 +424,22 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'
+    },
+    setTempo: (bpm) => {
+      const before = arrangement.bpm
+      const next = arrangement.setTempo(bpm)
+      // The playhead and where it was put stay on their beats.
+      page.playheadSec = (page.playheadSec * before) / next
+      page.startSec = (page.startSec * before) / next
+      return next
+    },
+    // A session of one, as the desktop app's host gives it: the switches take, and nobody else is there.
+    setLink: async (change) => {
+      if (page.link.status === 'absent' || page.link.status === 'unavailable') return
+      if (change.enabled !== undefined) page.link.status = change.enabled ? 'on' : 'off'
+      if (change.startStopSync !== undefined) page.link.startStopSync = change.startStopSync
+      if (change.audio !== undefined) page.link.audio = change.audio ? 'waiting' : 'off'
+      page.link.sessionBpm = arrangement.bpm
     },
     loadSample: async (sampleId) => engine?.sample(sampleId) ?? null,
     adoptSample: async (sampleId, audio, replacing) => {

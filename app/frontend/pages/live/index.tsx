@@ -22,7 +22,8 @@ import {
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
+import { clampBpm } from '@/audio/tempo'
+import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
 import { timelineSeconds } from '@/audio/chord-player'
 import {
@@ -30,11 +31,11 @@ import {
   clampChance,
   clampExportPasses,
   readStoredExportPasses,
+  soundPasses,
   storeExportPasses,
   strokeSounds,
 } from '@/audio/passes'
-import { describeFactoryDevice, planarFromSample, renderSound } from '@/audio/factory'
-import { factorySoundFromUrl } from '@/audio/factory-sounds'
+import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
@@ -54,8 +55,6 @@ import {
   type LiveEngineDeviceOptions,
   type LoadedSample,
 } from '@/audio/live-engine'
-import { renderMadeSound } from '@/audio/made-render'
-import { madeSampleIdFromUrl } from '@/audio/made-sounds'
 import {
   PerformanceMonitor,
   browserHeapBytes,
@@ -63,10 +62,11 @@ import {
   watchBrowserPressure,
 } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import { nextMeetSec } from '@/audio/realign'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import type { TakeSummary } from '@/audio/take-store'
-import { isTakeSampleId, takeSampleIdFromUrl } from '@/audio/takes'
+import { isTakeSampleId } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import {
   exportDoneNote,
@@ -78,6 +78,7 @@ import {
 import { runExport, type ExportProgress } from './export-job'
 import ExportPanel from './export-panel'
 import {
+  passesToComeRound,
   readStoredExportChoices,
   storeExportChoices,
   type ExportSettings,
@@ -91,6 +92,7 @@ import {
   shortcutLabel,
   type ShortcutAction,
 } from './keymap'
+import { lanePlayheads } from './lane-playheads'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
@@ -124,6 +126,7 @@ import { pickPrefs } from './pick-prefs'
 import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
+import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
@@ -131,10 +134,11 @@ import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
 import { keyLine } from './info-keys'
 import InfoPane from './info-pane'
+import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
-import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
+import { droppedStroke, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
@@ -155,7 +159,6 @@ import SettingsMenu from './settings-menu'
 import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
-  applySourceDuration,
   duplicateClip,
   effectiveFades,
   eraseSpan,
@@ -171,11 +174,10 @@ import {
   SNAP_SEC,
   clampRow,
   clampRows,
-  createSampleRegion,
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport from './transport'
+import Transport, { type TransportState } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
@@ -184,7 +186,13 @@ import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
+import { useLink } from './use-link'
 import { useFactory } from './use-factory'
+import { devicePresetPatch } from './instrument-presets'
+import { useSampleLoader, type SampleLoading } from './use-sample-loader'
+import { useWarmIntent } from './use-warm-intent'
+import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
+import { useGenerate } from './use-generate'
 import { useLiveInput } from './use-live-input'
 import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
@@ -302,9 +310,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     key: scale,
     chords: chordSetup,
     depth,
+    realign,
+    meetsEverySec,
     seed,
     age,
     markers,
+    bpm,
+    vibe,
     canUndo,
     canRedo,
     saveState,
@@ -361,6 +373,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [agentServer, signedIn],
   )
   const agent = useAgent({ server: agentAccess, storage: browserStorage() })
+  // New sounds from the browser's Generate row, and the key of the piece as
+  // the key its generated and factory sounds are in.
+  // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
+  const sampleLoadingRef = useRef<SampleLoading | null>(null)
+  const generate = useGenerate(scale, madeLibrary.sounds, agent.host, (sound, shift, signal) =>
+    // A factory sound that follows the key is rendered where every other is: off the page's thread, and kept.
+    sampleLoadingRef.current
+      ?.renders()
+      ?.audio({ kind: 'sound', soundId: sound.id, transpose: shift }, 'now', signal),
+  )
+  const factoryItems = generate.factoryItems
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
@@ -399,7 +422,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [tool, setTool] = useState<PaintTool>('select')
   // What the pointer is over on the field, for the toolbar's hint line.
   const [strokeHover, setStrokeHover] = useState<StrokeHover | null>(null)
-  const [brushSample, setBrushSample] = useState<SampleItem | null>(null)
+  // Every sound there is to paint with, by id, as it is listed now.
+  const library = useMemo(
+    () =>
+      new Map(
+        [...factoryItems, ...madeSamples, ...samples, ...localSamples, ...takes.takes].map((sample) => [
+          sample.id,
+          sample,
+        ]),
+      ),
+    [factoryItems, madeSamples, samples, localSamples, takes.takes],
+  )
+  const [brushPick, setBrushSample] = useState<SampleItem | null>(null)
+  // The brush as its sound is now: one that was made again in another key goes by its new name.
+  const brushSample = useMemo(
+    () => (brushPick ? (library.get(brushPick.id) ?? brushPick) : null),
+    [brushPick, library],
+  )
   const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
   // A sound keeps the colour it was first given: the arrangement remembers
   // the ones it uses, and a brush picked but not yet painted holds its own here.
@@ -509,6 +548,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   const {
     shellRef,
+    barRef,
     layout,
     stripView,
     setStripView,
@@ -586,9 +626,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onInstrumentLoading: presetInstrumentLoading,
     onPresetLoaded: () => setInstrumentError(null),
     onPreviewStart: stopSample,
+    // Previews render where sounds do; the loader is set up further down, so it is reached through a ref.
+    renders: () => sampleLoadingRef.current?.renders() ?? null,
+    audioKey: (sampleId) => sampleLoadingRef.current?.audioKey(sampleId) ?? null,
   })
 
-  const sampleLoadMutexRef = useRef(Promise.resolve())
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
@@ -596,16 +638,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Where a sound's audio comes from now: the library as it is today, else
   // where it was first fetched from. A local file has no address until its
   // folder is opened again.
-  const library = useMemo(
-    () =>
-      new Map(
-        [...FACTORY_SAMPLE_ITEMS, ...madeSamples, ...samples, ...localSamples, ...takes.takes].map((sample) => [
-          sample.id,
-          sample,
-        ]),
-      ),
-    [madeSamples, samples, localSamples, takes.takes],
-  )
   const sampleUrl = useCallback(
     (sampleId: number): string | null =>
       library.get(sampleId)?.url ||
@@ -622,10 +654,45 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [sounds],
   )
 
+  // Ableton Link, in the desktop app: the plug-in host is the peer, and the
+  // field follows the session it is in. What Link asks of the page it asks
+  // through these two, which are filled in further down.
+  const changeTempoRef = useRef<(bpm: number, from: 'here' | 'session') => number>(() => arrangement.bpm)
+  const changeTransportRef = useRef<(next: TransportState) => void>(() => {})
+  const {
+    link,
+    ref: linkRef,
+    state: linkPresence,
+  } = useLink({
+    host: pluginHost,
+    hostState: pluginState,
+    storage: browserStorage(),
+    field: {
+      engine: () => {
+        const engine = engineRef.current
+        return engine
+          ? {
+              transport: engine.engine.transport,
+              context: engine.context,
+              master: engine.engine.master,
+              masterLatencySec: () => {
+                const report = engine.engine.latencyReport()
+                return report.masterSamples / report.sampleRate
+              },
+            }
+          : null
+      },
+      bpm: () => arrangement.bpm,
+      setTempo: (next) => void changeTempoRef.current(next, 'session'),
+      setPlaying: (playing) => changeTransportRef.current(playing ? 'playing' : 'stopped'),
+    },
+  })
+
   const {
     transport,
     transportRef,
     playheadSec,
+    elapsedSec,
     pass,
     setPass,
     startSec,
@@ -635,7 +702,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setTapeSpeed,
     resetSchedule,
     adoptEngine,
-  } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+    retime,
+  } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions, linkRef })
+  changeTransportRef.current = changeTransport
   // Play, held, is a hand on the tape: dragged, it pushes and pulls the timeline's speed.
   const { tape, hold: holdTape } = useTape({
     transportRef,
@@ -646,6 +715,72 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
+
+  // Loops that never line up: where each sound that loops at a length of its
+  // own is, the lanes the Realign readout lists, and when they next all meet.
+  const laneHeads = useMemo(
+    () => lanePlayheads(sounds, brushColours, elapsedSec),
+    [sounds, brushColours, elapsedSec],
+  )
+  const ownLanes: readonly RealignLane[] = useMemo(
+    () =>
+      sounds
+        .filter((sound) => sound.strokes > 0 && sound.laneSec !== LOOP_LENGTH_SEC)
+        .map((sound) => ({ name: sound.name, lengthSec: sound.laneSec })),
+    [sounds],
+  )
+  const meetsInSec = nextMeetSec(meetsEverySec, elapsedSec)
+  /**
+   * The field's tempo. Every stroke stays on its beat, and so do the playhead
+   * and what sounds; in a Link session a tempo set here is the session's.
+   * Returns the tempo the field now has.
+   */
+  const changeTempo = useCallback(
+    (next: number, from: 'here' | 'session' = 'here'): number => {
+      const before = arrangement.bpm
+      const wanted = clampBpm(next)
+      if (wanted === before) return before
+      const ratio = before / wanted
+      const engine = engineRef.current
+      if (engine) engine.retime(ratio, () => arrangement.setTempo(wanted))
+      else arrangement.setTempo(wanted)
+      retime(ratio)
+      proposals.tempoChanged(before, wanted)
+      if (from === 'here') linkRef.current?.tempoChanged(wanted)
+      return wanted
+    },
+    [arrangement, linkRef, proposals, retime],
+  )
+  changeTempoRef.current = changeTempo
+
+  // What the header's Link cell, the settings and the agent are shown.
+  const linkState: AgentLinkState = useMemo(() => {
+    if (!linkPresence) {
+      return {
+        // A browser tab has no plug-in host to be the Link peer; the desktop app's can be missing.
+        status: pluginHost ? 'unavailable' : 'absent',
+        peers: 0,
+        waiting: false,
+        unfollowedBpm: null,
+        offsetBeats: 0,
+        sessionBpm: bpm,
+        startStopSync: false,
+        audio: 'off',
+        audioError: null,
+      }
+    }
+    const { bpm: sessionBpm, ...rest } = linkPresence
+    return { ...rest, sessionBpm }
+  }, [linkPresence, pluginHost, bpm])
+  const changeLink = useCallback(
+    async (change: { enabled?: boolean; startStopSync?: boolean; audio?: boolean }) => {
+      if (!link) return
+      if (change.startStopSync !== undefined) await link.setStartStopSync(change.startStopSync)
+      if (change.enabled !== undefined) await link.setEnabled(change.enabled)
+      if (change.audio !== undefined) await link.setAudio(change.audio)
+    },
+    [link],
+  )
 
   // Play picks the view up again: following that was waiting follows from here.
   useEffect(() => {
@@ -734,6 +869,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [])
 
   const exportSettings: ExportSettings = { ...exportChoices, passes: exportPasses }
+  // With Realign on, how many passes it takes the sounds to be back together: a loop of that length closes as the piece does.
+  const exportComesRound = useMemo(
+    () => passesToComeRound(sounds.filter((sound) => sound.strokes > 0).map((sound) => sound.laneSec)),
+    // The tempo is named because the field's length, which the lanes are held against, follows it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sounds, bpm],
+  )
   const exportSummary = useMemo(
     () => (exportResult ? summarizeExport(exportResult) : null),
     [exportResult],
@@ -752,14 +894,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   // The strokes left to chance that sit this pass out: drawn faint, as the
-  // scheduler leaves them silent. Both ask the same question of the seed.
+  // scheduler leaves them silent. Both ask the same question of the seed, and
+  // both ask it of the pass the stroke's own lane is on. The passes are kept
+  // as text, so the set is only made again when one of them moves on.
+  const lanePasses = [...soundPasses(sounds, pass, elapsedSec)].join(' ')
   const sittingOut = useMemo(() => {
+    const passes = new Map(
+      lanePasses.split(' ').map((entry): [number, number] => {
+        const [sampleId, on] = entry.split(',')
+        return [Number(sampleId), Number(on)]
+      }),
+    )
     const out = new Set<string>()
     for (const region of regions) {
-      if (region.chance < 1 && !strokeSounds(region, pass, seed)) out.add(region.id)
+      if (region.chance >= 1) continue
+      if (!strokeSounds(region, passes.get(region.sampleId) ?? pass, seed)) out.add(region.id)
     }
     return out
-  }, [regions, pass, seed])
+  }, [regions, lanePasses, pass, seed])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -906,6 +1058,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       setUnplayableNote('The saved arrangement could not be played here. A copy was kept.')
     }
     adoptEngine(engine)
+    // Link Audio that was waiting for an engine has one now.
+    linkRef.current?.engineStarted()
   }
 
   useEffect(
@@ -1152,75 +1306,59 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [arrangement],
   )
 
-  async function ensureSampleLoaded(sampleId: number, url: string): Promise<LoadedSample | null> {
-    const engine = engineRef.current
-    if (!engine) return null
-    if (!isAllowedSampleUrl(url)) return null
+  // Sounds get into the engine through here, when asked for and ahead of it (see use-sample-loader.ts).
+  const sampleLoading = useSampleLoader({
+    engineRef,
+    started,
+    made: (sampleId) => made.sound(sampleId),
+    sampleUrl,
+    takeAudio: (sampleId) => takes.audio(sampleId),
+    inUse: (sampleId) =>
+      brushSample?.id === sampleId || sounds.some((sound) => sound.sampleId === sampleId),
+    setSampleInfo,
+    // Strokes of a sound were skipped while it had no audio; queue them now.
+    onAudio: resetSchedule,
+    // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
+    factoryShift: generate.shift(),
+    factoryShiftOf: generate.renderedShift,
+    factoryRendered: generate.noteFactoryRender,
+  })
+  sampleLoadingRef.current = sampleLoading
+  const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
 
-    const cached = engine.sample(sampleId)
-    if (cached) return cached
+  // What is likely to be asked for next is made ready before it is: the row
+  // the pointer is on or heading for, the rows an arrow key is walking
+  // towards, and at leisure whatever a list shows (see warm-intent.ts).
+  useWarmIntent(
+    {
+      sample: (key, urgency) => {
+        const sample = library.get(Number(key))
+        if (sample) preloadSample(sample.id, sample.url, urgency)
+      },
+      preset: (key, urgency) => {
+        const preset = presetById(key) ?? madeLibrary.presets.find((made) => made.id === key)
+        if (preset) factory.warmPreset(preset, urgency)
+      },
+      chain: (key, urgency) => {
+        const chain = chainById(key) ?? madeLibrary.chains.find((made) => made.id === key)
+        if (chain) factory.warmChain(chain, urgency)
+      },
+      // An instrument on one of its own presets, as the instrument picker lists it: "<device>:<preset>".
+      'device-preset': (key, urgency) => {
+        const at = key.indexOf(':')
+        const device = describeFactoryDevice(key.slice(0, at))
+        if (at > 0 && device) factory.warmPreset(devicePresetPatch(device, key.slice(at + 1)), urgency)
+      },
+      device: (key) => warmDevice(key),
+    },
+    // Said again when there is something new to prepare with or for.
+    `${started} ${brushSample?.id ?? ''} ${localFolderName ?? ''} ${samples.length} ${madeSamples.length} ${scale.root} ${scale.scale}`,
+  )
 
-    // A made sound may be made from another sound: that one is decoded first,
-    // before this load takes its turn below.
-    const madeId = madeSampleIdFromUrl(url)
-    const recipe = madeId === null ? undefined : made.sound(madeId)
-    if (madeId !== null && !recipe) return null
-    const sourceUrl = recipe && recipe.source !== null ? sampleUrl(recipe.source) : null
-    const source =
-      recipe && recipe.source !== null && sourceUrl
-        ? await ensureSampleLoaded(recipe.source, sourceUrl)
-        : null
-
-    // Serialize fetch+decode so two drops of the same sample decode once.
-    const previous = sampleLoadMutexRef.current
-    let releaseMutex = () => {}
-    sampleLoadMutexRef.current = new Promise<void>((resolve) => {
-      releaseMutex = resolve
-    })
-    await previous
-
-    try {
-      const already = engine.sample(sampleId)
-      if (already) return already
-      // A factory or made sound is rendered here, at the engine's rate, and a take is
-      // read from where this browser keeps it; anything else is fetched and decoded.
-      const sound = factorySoundFromUrl(url)
-      const takeId = takeSampleIdFromUrl(url)
-      let loaded: LoadedSample
-      if (recipe) {
-        const audio = await renderMadeSound(recipe, {
-          sampleRate: engine.context.sampleRate,
-          ...(source ? { source: planarFromSample(source.buffer) } : {}),
-        })
-        loaded = await engine.adoptSample(sampleId, audio)
-      } else if (takeId !== null) {
-        const audio = await takes.audio(takeId)
-        if (!audio) throw new Error('This take is no longer kept in this browser.')
-        loaded = await engine.adoptSample(sampleId, audio)
-      } else if (sound) {
-        const audio = await renderSound(sound, { sampleRate: engine.context.sampleRate })
-        loaded = await engine.adoptSample(sampleId, audio)
-      } else {
-        const response = await fetch(url)
-        if (!response.ok) {
-          throw new Error(`Sample fetch failed (${response.status})`)
-        }
-        loaded = await engine.loadSample(sampleId, await response.arrayBuffer())
-      }
-      // Strokes of this sound were skipped while it had no audio; queue them now.
-      resetSchedule()
-      setSampleInfo((previous) =>
-        new Map(previous).set(sampleId, {
-          peaks: loaded.peaks,
-          analysis: loaded.analysis,
-          durationSec: loaded.durationSec,
-        }),
-      )
-      return loaded
-    } finally {
-      releaseMutex()
-    }
-  }
+  // Every device's module is fetched and compiled once audio runs, while the page has nothing else to do: picking an instrument or adding an effect then only has to start it.
+  useEffect(() => {
+    if (started) return warmDevicesAtLeisure()
+  }, [started])
 
   // The audition asked for last: a row landed on while another is still being read takes its place.
   const auditionAskRef = useRef(0)
@@ -1376,6 +1514,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
     // A file picked again may have changed; let it be fetched afresh.
     failedLoadsRef.current.clear()
+    retryPreloads()
     setLocalSamples(next)
     setLocalFolderName(folderName)
   }
@@ -1546,7 +1685,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     noteRouter.releaseLatched()
     changeTransport('stopped')
     placePlayhead(0)
+    const tempoBefore = arrangement.bpm
     arrangement.replace(playable)
+    // The field is as long as the new one's tempo makes it.
+    if (arrangement.bpm !== tempoBefore) retime(tempoBefore / arrangement.bpm)
+    // In a Link session with others in it, the session's tempo is the one that stays.
+    linkRef.current?.fieldReplaced()
     resetSchedule()
     // What an agent proposed was for the session that is leaving.
     proposals.answer(
@@ -1861,23 +2005,62 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     takeKey: mapping.takeKey,
   })
 
-  function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
-    const info = sampleInfo.get(sample.sampleId)
-    const region = createSampleRegion({
-      sampleId: sample.sampleId,
+  // A sample being dragged out of the browser: the field draws it as the stroke it will be.
+  const [sampleDrag, setSampleDrag] = useState<DraggedSample | null>(null)
+
+  /** A browser row was pressed: its sound is read now, so a drag that follows carries its waveform. */
+  function grabSample(sample: SampleItem) {
+    void ensureSampleLoaded(sample.id, sample.url).catch(() => {
+      // Unreachable sample: it can still be dragged, at the length known for it.
+    })
+  }
+
+  function changeSampleDrag(dragged: { sample: SampleItem; durationSec: number | null } | null) {
+    if (!dragged) {
+      setSampleDrag(null)
+      return
+    }
+    const { sample, durationSec } = dragged
+    grabSample(sample)
+    setSampleDrag({
+      sampleId: sample.id,
       name: sample.name,
       url: sample.url,
-      startSec,
-      row,
+      durationSec,
       rows: brushRows,
+      // The colour is the sound's from here on, as when it is picked as the brush.
+      colour: colourSample(sample.id),
     })
-    ensureSound(sample.sampleId, sample.name, sample.url)
-    // A sample decoded earlier lands at its real length straight away.
-    arrangement.commit(
-      [...arrangement.strokes, info ? applySourceDuration(region, info.durationSec) : region],
-      'Drop sample',
+  }
+
+  // A drag can end where the row that started it never hears of it (the list
+  // changed under it, the drop landed in another window): the page's own end.
+  useEffect(() => {
+    if (!sampleDrag) return
+    const end = () => setSampleDrag(null)
+    window.addEventListener('dragend', end)
+    window.addEventListener('drop', end)
+    return () => {
+      window.removeEventListener('dragend', end)
+      window.removeEventListener('drop', end)
+    }
+  }, [sampleDrag])
+
+  function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
+    // A sample decoded earlier lands at its real length straight away, and one
+    // whose length is known from its recipe or its recording at that length.
+    const region = droppedStroke(
+      sample,
+      { startSec, row, rows: sampleDrag?.sampleId === sample.sampleId ? sampleDrag.rows : brushRows },
+      {
+        decodedSec: sampleInfo.get(sample.sampleId)?.durationSec ?? null,
+        knownSec: soundEntries.find((entry) => entry.id === sample.sampleId)?.durationSec ?? null,
+      },
     )
+    ensureSound(sample.sampleId, sample.name, sample.url)
+    arrangement.commit([...arrangement.strokes, region], 'Drop sample')
     setSelectedId(region.id)
+    setSampleDrag(null)
   }
 
   // The ref does not re-render; `started` flips once the engine exists.
@@ -1891,13 +2074,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   const soundEntries: readonly SoundEntry[] = useMemo(
     () => [
-      ...FACTORY_SAMPLE_ITEMS.map((sample) => ({ ...sample, source: 'factory' as const })),
+      ...factoryItems.map((sample) => ({ ...sample, source: 'factory' as const })),
       ...madeSamples.map((sample) => ({ ...sample, source: 'made' as const })),
       ...samples.map((sample) => ({ ...sample, source: 'library' as const })),
       ...localSamples.map((sample) => ({ ...sample, source: 'local' as const })),
       ...takes.takes.map((sample) => ({ ...sample, source: 'take' as const })),
     ],
-    [madeSamples, samples, localSamples, takes.takes],
+    [factoryItems, madeSamples, samples, localSamples, takes.takes],
   )
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
@@ -1914,11 +2097,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     browser: browserView,
     transport,
     playheadSec,
+    elapsedSec,
     startSec,
     pass,
     tapeSpeed: tape.speed,
     zoom,
     follow: followState,
+    link: linkState,
     saveState,
     session: {
       account: saved.account?.email ?? null,
@@ -1976,6 +2161,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     exportNote,
     lastExport: exportSummary,
     exportPasses,
+    exportMeetsAfterPasses: exportComesRound,
     exportFormat: exportChoices.format,
     exportShape: exportChoices.shape,
     sounds: soundEntries,
@@ -2031,6 +2217,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
+    setTempo: changeTempo,
+    setLink: changeLink,
     loadSample: ensureSampleLoaded,
     adoptSample: adoptMadeSample,
     removeMadeSound,
@@ -2147,13 +2335,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           />
         </AgentWindow>
         <header
-          className="workstation-region al-bar sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-stretch border-b border-al-rule bg-al-panel text-[11px]"
+          className="workstation-region sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
+          data-rows={layout.headerRows}
+          data-testid="top-bar"
           {...infoProps(
             'Top bar',
-            'Playing and recording on the left, then undo and redo. On the right: export, the output level, the info view, the agent and the settings. Notes about the audio and about exports show in between.',
+            'Playing and recording on the left, then the key, undo and redo, and saving. On the right: the seed, export, the output level, the mapping modes, the info view, the agent and the settings. Notes about the audio and about exports show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
           )}
         >
+         {/* The cells wrap where the window is too narrow for one row; the bar takes the rows they need. */}
+         <div ref={barRef} className="al-bar al-topbar">
           <div
             className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1"
             {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
@@ -2199,7 +2391,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onPrevious: () => stepMarker(-1),
               onNext: () => stepMarker(1),
             }}
+            bpm={bpm}
+            onBpmChange={changeTempo}
+            link={linkState}
+            onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
           />
+          <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           <HistoryControls
             canUndo={canUndo}
             canRedo={canRedo}
@@ -2213,7 +2410,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPanelChange={setSessionPanel}
             onSave={saveSession}
           />
-          <div className="flex min-w-0 flex-1 items-center justify-end">
+          <div className="al-topbar__notes">
             {audioStatus === 'held' && (
               <p
                 className="truncate px-1.5 text-[10px] text-al-muted"
@@ -2347,6 +2544,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               Retry
             </button>
           )}
+          {/* The right half stays together: it goes onto the next row as one. */}
+          <div className="al-topbar__end">
           <SeedControl
             seed={seed}
             onSeedChange={(next) => arrangement.setSeed(next)}
@@ -2365,6 +2564,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onExport={() => void exportAudio()}
             onSave={(file) => saveBlob(file.blob, file.name)}
             sampleRate={started ? (engineRef.current?.context.sampleRate ?? null) : null}
+            comesRound={exportComesRound}
           />
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />
@@ -2467,7 +2667,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 setSessionError(error instanceof Error ? error.message : String(error))
               })
             }}
+            link={
+              link && linkState.status !== 'unavailable'
+                ? {
+                    on: linkState.status === 'on',
+                    startStopSync: linkState.startStopSync,
+                    onStartStopSyncChange: (on) => void changeLink({ startStopSync: on }),
+                    audio: linkState.audio,
+                    audioError: linkState.audioError,
+                    onAudioChange: (on) => void changeLink({ audio: on }),
+                  }
+                : undefined
+            }
           />
+          </div>
+         </div>
         </header>
 
         <SampleBrowser
@@ -2479,8 +2693,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             rows: layout.contentRows,
           })}
           samples={samples}
-          factorySamples={FACTORY_SAMPLE_ITEMS}
+          factorySamples={factoryItems}
           madeSamples={madeSamples}
+          generate={generate.controls}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}
@@ -2536,6 +2751,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onStop={stopSample}
           brushSampleId={brushSample?.id ?? null}
           onPickBrush={pickBrush}
+          onGrab={grabSample}
+          onDragChange={changeSampleDrag}
           brushColours={brushColours}
           inPiece={samplesInPiece}
           sampleInfo={sampleInfo}
@@ -2596,6 +2813,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           depth={depth}
           playheadSec={playheadSec}
           startSec={startSec}
+          lanePlayheads={laneHeads}
           onSeek={placePlayhead}
           zoom={zoom}
           onZoomChange={changeZoom}
@@ -2603,6 +2821,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           playing={transport === 'playing'}
           onFollowHold={holdFollow}
           onDropSample={handleDropSample}
+          dragged={sampleDrag}
           onClipAdd={addClip}
           onClipChange={changeClip}
           onClipRemove={removeClip}
@@ -2691,6 +2910,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
+              realign={{
+                value: realign,
+                onChange: (next) => arrangement.setRealign(next),
+                loopEnabled,
+                meetsInSec,
+                lanes: ownLanes,
+              }}
+              vibe={vibe}
+              onVibeChange={(change) => arrangement.setVibe(change)}
               mixShown={stripView === 'mix'}
               onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
               proposed={proposed.length}

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-136 things a person can do: 130 an agent can do too, through 107 tools, and 6 only a person can.
+145 things a person can do: 139 an agent can do too, through 112 tools, and 6 only a person can.
 
 <!-- summary:end -->
 
@@ -174,11 +174,16 @@ A new control needs its tool and its row:
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` |  |
+| Choose how long before the piece comes round to the same place: every pass, a time, or never | Paint toolbar, Realign | `set_realign` | Each sound then loops at a length of its own, picked from that one choice. get_state lists the lengths, where each lane is, and when they next all meet, as the bar's "meets in" does. |
 | Set a marker where the playhead is, or anywhere on the timeline | Timeline, the Set cell at the left of the marker lane; Shift+M; a double click in the lane | `set_marker` | Markers are saved with the piece and are an undo step. They are counted from the left: marker 3 is the third from the start. |
 | Send the playhead to a marker, to the next one or the one before; play from a marker | A click on a marker; the two cells beside the transport, or , and .; a double click plays from it; a key or pad mapped to it | `go_to_marker` |  |
 | Move, name and remove a marker | Marker lane: drag it (Alt lets go of the grid), or left and right arrows with it selected; Mod+R names it; Delete removes it, and so does the Set cell (Del) with the playhead on it | `set_marker`, `remove_marker` |  |
 | See which pass of the loop is playing; go on or back a pass, or to the first | Header transport, the pass count with − and +; a click on the count | `set_pass` | Passes are counted from Stop: a pause, a click on the timeline and the loop switch stay in the pass. With the seed, the pass fixes everything left to chance. |
 | Set the piece's seed, or have another picked | Header, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
+| Set the tempo | Header transport, the bpm field | `set_tempo` | The field is sixteen bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is not an undo step. |
+| Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
+| Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
+| Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
@@ -202,7 +207,9 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Make a sound from instruments, notes and effects, or from another sound | Agent window (shows under Browser, Samples, Made) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
-| Change a made sound | Agent window | `update_sound` |  |
+| Change a made sound | Agent window | `update_sound` | A generated sound changed this way is a sound made by hand from then on: it stops following the key. |
+| Generate a new sound in the key of the piece: a drone, a pad, a texture, a hit or a phrase, on any chord of the key or one chosen | Browser, Samples, Factory and Made: the row of kinds under the tabs, with the chord beside “New in” | `generate_sound` | A click draws a new seed. The agent can name the seed: the same seed, kind and chord in the same key is the same sound. |
+| Put another generated sound in the place of one | Made row of a generated sound, ↻ | `generate_sound` | With soundId: the same kind on the same chord from another seed. The strokes painted with the old one play the new. |
 | Delete a made sound | Made row, × | `delete_sound` |  |
 | Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` |  |
 | Search the presets and the chains, and narrow them to one kind | Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it | `list_patches` | The agent searches with query, type and category. What the field holds and which kind cell is lit are the person's view. |
@@ -226,6 +233,7 @@ A new control needs its tool and its row:
 | Select a stroke | Timeline click | `select_stroke` |  |
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
+| Pick the vibe of the piece and how much of it there is | Paint toolbar, Vibe | `set_vibe` | get_state reports the vibe. |
 | Set how fast strokes left alone sink through the room and fade | Paint toolbar, Age | `set_age` | Ageing happens as the loop plays, for a person and an agent alike; list_strokes says how many passes each stroke has left. |
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
 | Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
@@ -269,7 +277,7 @@ A new control needs its tool and its row:
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, pick its preset, bypass it | Effect panel | `update_effect` |  |
-| Reorder effects | Effect panel ◂ ▸; drag | `move_effect` |  |
+| Reorder effects | Effect panel ◂ ▸; drag its title bar | `move_effect` |  |
 | Remove an effect | Effect panel × | `remove_effect` |  |
 
 ### Plug-ins (desktop app)
@@ -288,6 +296,7 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Play notes | On-screen keys; computer keys | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
 | Latch; scale lock, key and scale | Keyboard bar | `set_play_tools` |  |
+| Set the key of the piece | Header, Key; the same two fields in the Play block of the bottom bar | `set_play_tools` | With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step. |
 | Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Chain, Keys, Play, Computer keys; M | `set_play_tools` | As in Ableton Live. The agent's notes are MIDI numbers and play either way. |
 | Read the chord loop and what each place could take | Chords panel grid | `get_chords` |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
@@ -360,8 +369,11 @@ A new control needs its tool and its row:
 | `set_tape_speed` | Push or pull the tape | needs audio |
 | `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
+| `set_realign` | Choose when the piece comes round |  |
 | `set_pass` | Go to a pass |  |
 | `set_seed` | Set the seed |  |
+| `set_tempo` | Set the tempo |  |
+| `set_link` | Ableton Link |  |
 | `undo` | Undo |  |
 | `redo` | Redo |  |
 | `set_marker` | Set a marker |  |
@@ -389,6 +401,7 @@ A new control needs its tool and its row:
 | `create_sound` | Make a sound |  |
 | `update_sound` | Change a made sound |  |
 | `delete_sound` | Delete a made sound | cannot be undone |
+| `generate_sound` | Generate a sound |  |
 
 ### Presets and chains
 
@@ -416,6 +429,7 @@ A new control needs its tool and its row:
 | `clear_strokes` | Clear the field |  |
 | `set_depth` | Set the depth of the field |  |
 | `set_age` | Set how fast strokes age |  |
+| `set_vibe` | Set the vibe of the piece |  |
 | `select_stroke` | Select a stroke |  |
 | `set_paint_tool` | Pick the paint tool |  |
 | `set_brush` | Pick the brush |  |

@@ -15,7 +15,7 @@ a small flag with its number or its name, and a faint line down the field.
 
 | To | Do |
 |---|---|
-| Set one where the playhead is | **Set** at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest half second, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
+| Set one where the playhead is | **Set** at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest beat, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
 | Set one anywhere | Double-click the open lane |
 | Go to one | Click it. Playing, the timeline carries on from there at once |
 | Play from one | Double-click it |
@@ -48,7 +48,8 @@ Both are modes of the whole page.
    pane shows the list of mappings.
 2. Click a control (or its row in the list). It is picked: the click does not
    work it. Shift and a click works a control as usual, to switch a tab or
-   open a view without leaving the mode.
+   open a view without leaving the mode. On a touch screen a tap picks as a
+   click does, and a drag that starts on a control still scrolls its pane.
 3. Key Map: press the key it should have. MIDI Map: move the knob or fader,
    or hit the pad.
 4. **Esc**, the same key again, or **Done** leaves the mode.
@@ -130,14 +131,17 @@ needs no mode. `get_state` lists the markers under `transport.markers`.
 ## What has been checked, and what has not
 
 Everything above was clicked and pressed on the built app in headless
-Chromium on Linux (88 checks, by a script kept with the project's files
+Chromium on Linux (94 checks, by a script kept with the project's files
 rather than in the repository): setting, moving, naming and removing
 markers, jumping while it plays, a reload, both map modes, a key and a
 controller on a marker, a button, a mixer fader, a mute and an effect's knob,
-and the info view's text for the new controls.
+the info view's text for the new controls, and Key Map under a finger (a
+tap that picks, a drag that scrolls the Mix).
 
 - No real MIDI controller has been mapped: the check plays a stand-in MIDI
   input, and unit tests feed messages to the surface.
+- No finger has touched it: the touch screen is Chromium's own, with no
+  iPad and no Safari.
 - Nothing was pressed on a Mac: Mod is Ctrl in the checks. Cmd+K and Cmd+R
   are free in the desktop app's menu; a browser may keep Cmd+R for reload.
 - Jumping between markers while it plays was checked by where the playhead

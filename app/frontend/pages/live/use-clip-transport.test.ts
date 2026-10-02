@@ -3,7 +3,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { Transport } from '@kieranklaassen/live-mix'
+
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
 import { useClipTransport } from './use-clip-transport'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -35,6 +38,38 @@ describe('useClipTransport', () => {
     // Not back beside where it was, creeping over: on from where it was put.
     expect(hook.result.current.playheadSec).toBeGreaterThan(before + 0.03)
     expect(hook.result.current.playheadSec).toBeLessThan(before + 0.03 + 0.04)
+  })
+
+  it('counts how long the timeline has run since Stop: through the loop, a pause and a click', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    const run = (ms: number) => {
+      act(() => void vi.advanceTimersByTime(ms))
+      act(() => vi.advanceTimersToNextFrame())
+    }
+    expect(hook.result.current.elapsedSec).toBe(0)
+
+    act(() => hook.result.current.changeTransport('playing'))
+    run(40_000)
+    // Once round the 32 s loop and 8 s on.
+    expect(hook.result.current.playheadSec).toBeCloseTo(8, 0)
+    expect(hook.result.current.elapsedSec).toBeCloseTo(40, 0)
+    expect(hook.result.current.elapsedSec - hook.result.current.playheadSec).toBe(32)
+
+    // A pause keeps the count, and so does putting the playhead elsewhere in the pass.
+    act(() => hook.result.current.changeTransport('paused'))
+    run(5_000)
+    expect(hook.result.current.elapsedSec).toBeCloseTo(40, 0)
+    act(() => hook.result.current.locate(20))
+    expect(hook.result.current.playheadSec).toBe(20)
+    expect(hook.result.current.elapsedSec).toBe(52)
+
+    // Stop starts the count again, from where the playhead was put.
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(hook.result.current.elapsedSec).toBe(20)
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(hook.result.current.elapsedSec).toBe(0)
   })
 
   it('says when the transport is set playing, so an audition from the browser can stop', () => {
@@ -119,6 +154,111 @@ describe('useClipTransport', () => {
     expect(hook.result.current.pass).toBe(0)
   })
 
+  it('takes the run of the timeline with the pass it is put on, playing or not', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    const run = (seconds: number) => {
+      const end = performance.now() + seconds * 1000
+      while (performance.now() < end) act(() => vi.advanceTimersToNextFrame())
+    }
+    /** How far the timeline had run when the pass it is in began. */
+    const passStart = () => hook.result.current.elapsedSec - hook.result.current.playheadSec
+
+    // Stopped: the run is at the start of that pass at once, with no frame drawn.
+    act(() => hook.result.current.setPass(13))
+    expect(hook.result.current.elapsedSec).toBe(13 * LOOP_LENGTH_SEC)
+
+    // Playing: the same moment the pass changes, before the next frame.
+    act(() => hook.result.current.changeTransport('playing'))
+    run(5)
+    expect(passStart()).toBeCloseTo(13 * LOOP_LENGTH_SEC, 6)
+    act(() => hook.result.current.setPass(4))
+    expect(passStart()).toBeCloseTo(4 * LOOP_LENGTH_SEC, 6)
+
+    // Paused: a lane placed by the run is where it is on that pass.
+    act(() => hook.result.current.changeTransport('paused'))
+    act(() => hook.result.current.setPass(9))
+    expect(passStart()).toBeCloseTo(9 * LOOP_LENGTH_SEC, 6)
+    expect(hook.result.current.elapsedSec).toBeCloseTo(9 * LOOP_LENGTH_SEC + 5, 0)
+  })
+
+  it('counts straight through the loop coming round: no render has the run a pass ahead of the playhead', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    // Every render, not only the last of a frame: a run torn for one render is still read by what draws from it.
+    const rendered: number[] = []
+    const hook = renderHook(() => {
+      const transport = useClipTransport({ engineRef, started: false, loopEnabled: true })
+      rendered.push(transport.elapsedSec)
+      return transport
+    })
+    act(() => hook.result.current.locate(LOOP_LENGTH_SEC - 0.5))
+    act(() => hook.result.current.changeTransport('playing'))
+    rendered.length = 0
+    // The transport says nothing when the loop comes round: the frame reads the pass and the place in it off one clock.
+    for (let frame = 0; frame < 90; frame += 1) act(() => vi.advanceTimersToNextFrame())
+    expect(hook.result.current.pass).toBe(1)
+    expect(hook.result.current.playheadSec).toBeLessThan(1.5)
+    expect(rendered.length).toBeGreaterThan(60)
+    let before = LOOP_LENGTH_SEC - 0.5
+    for (const elapsedSec of rendered) {
+      expect(elapsedSec).toBeGreaterThanOrEqual(before - 0.001)
+      expect(elapsedSec - before).toBeLessThan(0.1)
+      before = elapsedSec
+    }
+    expect(before).toBeGreaterThan(LOOP_LENGTH_SEC + 0.5)
+  })
+
+  it('stretches the run of the timeline with the tempo, stopped, paused or playing', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    try {
+      const engineRef = { current: null as LiveEngine | null }
+      const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+      const run = (seconds: number) => {
+        const end = performance.now() + seconds * 1000
+        while (performance.now() < end) act(() => vi.advanceTimersToNextFrame())
+      }
+      const passStart = () => hook.result.current.elapsedSec - hook.result.current.playheadSec
+      /** The tempo changes as the page changes it: the field is told first, then the transport. */
+      const tempo = (bpm: number, ratio: number) =>
+        act(() => {
+          setFieldTempo(bpm)
+          hook.result.current.retime(ratio)
+        })
+
+      // Stopped on the fourteenth pass, 8 s in: 120 to 60 bpm makes every second of the run two.
+      act(() => hook.result.current.locate(8))
+      act(() => hook.result.current.setPass(13))
+      expect(hook.result.current.elapsedSec).toBe(13 * 32 + 8)
+      tempo(60, 2)
+      expect(LOOP_LENGTH_SEC).toBe(64)
+      expect(hook.result.current.playheadSec).toBe(16)
+      expect(passStart()).toBe(13 * 64)
+      expect(hook.result.current.elapsedSec).toBe(2 * (13 * 32 + 8))
+
+      // Paused part of the way through a pass: back to 120 halves it, with no frame drawn.
+      act(() => hook.result.current.changeTransport('playing'))
+      run(5)
+      act(() => hook.result.current.changeTransport('paused'))
+      const paused = hook.result.current.elapsedSec
+      expect(paused).toBeCloseTo(13 * 64 + 21, 0)
+      tempo(120, 0.5)
+      expect(hook.result.current.elapsedSec).toBeCloseTo(paused / 2, 2)
+      expect(passStart()).toBeCloseTo(13 * 32, 2)
+
+      // Playing: the same moment the tempo changes, before the next frame.
+      act(() => hook.result.current.changeTransport('playing'))
+      run(2)
+      const playing = hook.result.current.elapsedSec
+      tempo(96, 1.25)
+      expect(passStart()).toBeCloseTo(13 * 40, 2)
+      expect(hook.result.current.elapsedSec).toBeCloseTo(playing * 1.25, 1)
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
   it('pushes the drawn playhead before audio has started, and hands the push to the engine when it has', () => {
     vi.useFakeTimers({ toFake: ['performance', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     try {
@@ -139,7 +279,8 @@ describe('useClipTransport', () => {
       })
       const transport = {
         setLoop: () => calls.push('loop'),
-        seek: (positionSec: number) => calls.push(`seek ${positionSec.toFixed(2)}`),
+        // The whole run is handed over, not only the place in the pass: lanes of their own length keep their drift.
+        seekElapsed: (elapsedSec: number) => calls.push(`seek ${elapsedSec.toFixed(2)}`),
         setPass: (pass: number) => calls.push(`pass ${pass}`),
         start: () => calls.push('start'),
         pause: () => calls.push('pause'),
@@ -158,5 +299,83 @@ describe('useClipTransport', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('keeps the playhead and where it was put on their beats when the tempo changes', async () => {
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    try {
+      act(() => hook.result.current.locate(8))
+      expect(hook.result.current.startSec).toBe(8)
+
+      // 120 to 60 bpm: the field is told first, as the arrangement tells it, then the transport.
+      act(() => {
+        setFieldTempo(60)
+        hook.result.current.retime(2)
+      })
+      expect(hook.result.current.startSec).toBe(16)
+      expect(hook.result.current.playheadSec).toBe(16)
+      // The wall-clock transport, before audio has started, has the longer loop: 40 s is inside it now.
+      act(() => hook.result.current.locate(40))
+      expect(hook.result.current.playheadSec).toBe(40)
+      // Stop goes back to where the playhead was put, in the new seconds.
+      act(() => hook.result.current.changeTransport('playing'))
+      act(() => hook.result.current.changeTransport('stopped'))
+      expect(hook.result.current.playheadSec).toBe(40)
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
+  it('takes the run of the timeline onto the new beats when the tempo changes', () => {
+    const loopBefore = LOOP_LENGTH_SEC
+    const transport = new Transport({ now: () => 0, loop: { enabled: true, lengthSec: loopBefore } })
+    const engine = { engine: { transport }, setSpeed: () => true } as unknown as LiveEngine
+    const engineRef = { current: engine }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: true, loopEnabled: true }))
+    try {
+      act(() => hook.result.current.setPass(2))
+      act(() => hook.result.current.locate(8))
+      expect(hook.result.current.elapsedSec).toBe(2 * loopBefore + 8)
+
+      // 120 to 60 bpm while it does not play: the engine rescales its transport
+      // a render later, so the run is doubled here to stay in the playhead's
+      // seconds, and that rescale says the same when it comes.
+      act(() => {
+        setFieldTempo(60)
+        hook.result.current.retime(2)
+      })
+      expect(hook.result.current.elapsedSec).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
+      act(() => transport.rescale(2, LOOP_LENGTH_SEC))
+      expect(hook.result.current.elapsedSec).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
+  it('lets a Link session start the transport, and tells it of every stop', () => {
+    const engineRef = { current: null as LiveEngine | null }
+    const link = { play: vi.fn(() => true), halted: vi.fn() }
+    const linkRef = { current: link }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true, linkRef }))
+
+    act(() => hook.result.current.changeTransport('playing'))
+    expect(link.play).toHaveBeenCalledTimes(1)
+    // The session starts it when its bar comes round: the bar shows Play meanwhile.
+    expect(hook.result.current.transport).toBe('playing')
+
+    // A Stop while it waits is the first Stop, not the second that goes to 0.
+    act(() => hook.result.current.locate(6))
+    act(() => hook.result.current.changeTransport('playing'))
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(link.halted).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.startSec).toBe(6)
+
+    // Out of a session the transport starts itself.
+    link.play.mockReturnValue(false)
+    act(() => hook.result.current.changeTransport('playing'))
+    act(() => hook.result.current.changeTransport('paused'))
+    expect(link.halted).toHaveBeenCalledTimes(2)
+    expect(hook.result.current.transport).toBe('paused')
   })
 })

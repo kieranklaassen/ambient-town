@@ -225,17 +225,18 @@ describe('LiveEngine graph', () => {
       params: {},
       bypass: false,
     })
-    // master fader → plate (post-fader insert) → the limiter every piece starts with → analyser meter → destination
+    // master fader → plate → the vibe's stage (post-fader inserts) → the limiter every piece starts with → analyser meter → destination
     const meter = ctx.analysers[0]
     expect(meter.fftSize).toBe(2048)
     expect(master.isConnectedTo(plateNode)).toBe(true)
-    const [, limiter] = live.engine.master.inserts
-    expect(live.engine.master.inserts).toHaveLength(2)
+    expect(plateNode.isConnectedTo(asNode(live.vibeStage.input))).toBe(true)
+    const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
+    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 1)
     expect(limiter.id).toBe(MASTER_LIMITER)
     // On, and very soft: nothing pushed into it, a ceiling 1 dB under full scale.
     expect(limiter.bypass).toBe(false)
     expect([limiter.getParam('gain'), limiter.getParam('ceiling')]).toEqual([0, -1])
-    expect(plateNode.isConnectedTo(asNode(limiter.input))).toBe(true)
+    expect(asNode(live.vibeStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
     expect(asNode(limiter.output).isConnectedTo(meter)).toBe(true)
     expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
     // It was there from the start: nothing to undo.
@@ -754,14 +755,15 @@ describe('LiveEngine instruments', () => {
     expect(made[0].device.dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the plate first on the master so added effects follow it', async () => {
+  it('keeps the plate and the vibe first on the master so added effects follow them', async () => {
     const { ctx, live } = await build()
-    expect(live.engine.master.inserts.slice(0, MASTER_PINNED_INSERTS)).toEqual([live.plate])
-    const [, limiter] = live.engine.master.inserts
+    expect(live.engine.master.inserts.slice(0, MASTER_PINNED_INSERTS)).toEqual([live.plate, live.vibeStage])
+    const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
     const effect = fakeInstrument(ctx, 'echo', []).device
     live.engine.master.addInsert(effect)
-    expect(live.engine.master.inserts).toEqual([live.plate, limiter, effect])
-    expect(asNode(live.plate.output).isConnectedTo(asNode(limiter.input))).toBe(true)
+    expect(live.engine.master.inserts).toEqual([live.plate, live.vibeStage, limiter, effect])
+    expect(asNode(live.plate.output).isConnectedTo(asNode(live.vibeStage.input))).toBe(true)
+    expect(asNode(live.vibeStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
     expect(asNode(limiter.output).isConnectedTo(asNode(effect.input))).toBe(true)
   })
 })
@@ -1051,6 +1053,63 @@ describe('LiveEngine follows the arrangement', () => {
     await live.close()
   })
 
+  it('takes a tempo change as one thing: the playhead stays on its beat and what sounds plays on', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    await addSound(live, 7)
+    await edit(
+      live,
+      { type: 'clip.add', track: 'brush-7', clip: { ...clip('a', 7, 1), durationSec: 8 } },
+      { type: 'clip.add', track: 'brush-7', clip: { ...clip('b', 7, 10), durationSec: 2 } },
+    )
+    live.engine.transport.start()
+    live.engine.scheduler.tick()
+    ctx.currentTime = 3
+    live.engine.scheduler.tick()
+    expect(ctx.sources).toHaveLength(1)
+
+    // 120 to 60 bpm: every time on the timeline doubles, written as the arrangement writes it.
+    live.retime(2, () =>
+      live.document.apply({
+        type: 'batch',
+        label: 'Change tempo',
+        ops: [
+          { type: 'tempo.set', segments: [{ atSec: 0, bpm: 60 }] },
+          { type: 'transport.loop', lengthSec: 64 },
+          { type: 'clip.update', track: 'brush-7', id: 'a', patch: { startSec: 2 } },
+          { type: 'clip.update', track: 'brush-7', id: 'b', patch: { startSec: 20 } },
+        ],
+      }),
+    )
+    await live.whenRendered()
+    expect(live.engine.transport.loop.lengthSec).toBe(64)
+    // Beat 6 was 3 s in and is 6 s in.
+    expect(live.engine.transport.position().positionSec).toBeCloseTo(6, 6)
+    // Every stroke moved, and none of them is an edit to be entered afresh.
+    await settled()
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].stopCalls.count).toBe(0)
+
+    // The stroke still to come starts on its beat, at the new tempo: 14 s on from here.
+    ctx.currentTime = 16.9
+    live.engine.scheduler.tick()
+    expect(ctx.sources).toHaveLength(2)
+    expect(ctx.sources[1].startCalls.calls[0]![0]).toBeCloseTo(17, 6)
+    await live.close()
+  })
+
+  it('makes an engine with the loop the field has at its tempo', async () => {
+    const { LIVE_ENGINE_OPTIONS } = await import('./live-engine')
+    const { DEFAULT_BPM, setFieldTempo } = await import('./tempo')
+    expect(LIVE_ENGINE_OPTIONS.loop).toEqual({ enabled: true, lengthSec: 32 })
+    setFieldTempo(60)
+    try {
+      expect({ ...LIVE_ENGINE_OPTIONS }.loop).toEqual({ enabled: true, lengthSec: 64 })
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
   it('has nothing to enter for an edit made before Play, or before the playhead was put elsewhere', async () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))
@@ -1229,7 +1288,7 @@ describe('LiveEngine follows the arrangement', () => {
     const { live } = await build(undefined, new ScoreDocument(old))
     expect(live.unplayable).toBeNull()
     expect(live.effectIds('master')).toEqual(['utility', MASTER_LIMITER])
-    expect(live.engine.master.inserts[2].bypass).toBe(false)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1].bypass).toBe(false)
     // Not something to undo, and opened a second time nothing is added.
     expect(live.document.canUndo).toBe(false)
     const again = live.playable(parseScore(live.document.serialize()))!
@@ -2378,14 +2437,14 @@ describe('LiveEngine chains', () => {
     registerRecorded(live, ctx, 'hall', 'reverb')
     registerRecorded(live, ctx, 'echo', 'delay')
     const wash = chain('wash', [{ deviceId: 'echo' }, { deviceId: 'hall', bypass: true }])
-    const [, limiter] = live.engine.master.inserts
+    const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
 
     expect(await live.loadChain('master', wash)).toBe(true)
     expect(live.engine.master.inserts[0]).toBe(live.plate)
     expect(live.effectIds('master')).toEqual(['echo', 'hall', MASTER_LIMITER])
-    expect(live.engine.master.inserts[2].bypass).toBe(true)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1].bypass).toBe(true)
     // The limiter is the one that was there, still on: the chain went in front of it.
-    expect(live.engine.master.inserts[3]).toBe(limiter)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 2]).toBe(limiter)
     expect(limiter.bypass).toBe(false)
     expect(live.document.score.master.inserts.map((device) => device.id)).toEqual([
       'echo-1',
@@ -2396,20 +2455,20 @@ describe('LiveEngine chains', () => {
     // A second chain takes the first one's place, and the limiter stays again.
     expect(await live.loadChain('master', chain('dry-hall', [{ deviceId: 'hall' }]))).toBe(true)
     expect(live.effectIds('master')).toEqual(['hall', MASTER_LIMITER])
-    expect(live.engine.master.inserts[2]).toBe(limiter)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1]).toBe(limiter)
     // Each load is one undo step.
     live.document.undo()
     live.document.undo()
     await live.whenRendered()
     expect(live.effectIds('master')).toEqual([MASTER_LIMITER])
-    expect(live.engine.master.inserts[1]).toBe(limiter)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS]).toBe(limiter)
 
     // A chain that brings a limiter puts its own there, set as the chain says.
     const ceiling = chain('ceiling', [{ deviceId: 'echo' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }])
     expect(await live.loadChain('master', ceiling)).toBe(true)
     expect(live.effectIds('master')).toEqual(['echo', MASTER_LIMITER])
-    expect(live.engine.master.inserts[2]).not.toBe(limiter)
-    expect(live.engine.master.inserts[2].getParam('ceiling')).toBe(-2)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1]).not.toBe(limiter)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1].getParam('ceiling')).toBe(-2)
     await live.close()
   })
 

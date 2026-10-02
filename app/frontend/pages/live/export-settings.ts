@@ -2,8 +2,8 @@
 // The choices are the browser's, kept from one export to the next; the piece
 // does not hold them, since one piece is exported many ways. Pure.
 
-import type { BounceShape } from '@/audio/bounce'
-import { clampExportPasses } from '@/audio/passes'
+import { loopComesRound, type BounceShape } from '@/audio/bounce'
+import { MAX_EXPORT_PASSES, clampExportPasses } from '@/audio/passes'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 
 /** The files an export writes: the render as it is, a small one to pass on, or the two from one render. */
@@ -45,6 +45,29 @@ export function formatFiles(format: ExportFormat): ('wav' | 'mp3')[] {
 /** How long the passes of an export are, without a one shot's tail. */
 export function exportLengthSec(passes: number): number {
   return clampExportPasses(passes) * LOOP_LENGTH_SEC
+}
+
+/**
+ * With Realign on, the sounds' lanes slide apart and a loop only repeats as
+ * the piece does when it ends where they are all back at their starts. This
+ * is the fewest passes that takes: `undefined` when every lane is the
+ * field's length (any number of passes comes round), null when they do not
+ * meet within what an export holds.
+ */
+export function passesToComeRound(
+  laneSecs: readonly number[],
+  passSec: number = LOOP_LENGTH_SEC,
+): number | null | undefined {
+  if (laneSecs.every((laneSec) => laneSec === passSec)) return undefined
+  for (let passes = 1; passes <= MAX_EXPORT_PASSES; passes += 1) {
+    if (loopComesRound(laneSecs, passes, passSec)) return passes
+  }
+  return null
+}
+
+/** Whether a loop of `passes` passes ends with the lanes together, given the fewest passes that takes. */
+export function comesRoundAt(passes: number, comesRound: number | null | undefined): boolean {
+  return comesRound === undefined || (comesRound !== null && passes % comesRound === 0)
 }
 
 const CHOICES_KEY = 'ambient-live.export'

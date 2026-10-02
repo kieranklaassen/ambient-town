@@ -23,13 +23,14 @@ import {
 } from './lilt/music'
 import { driftRandom } from './passes'
 import { NOTE_NAMES, type ScaleId, type ScaleLock } from './play-tools'
+import { BEATS_PER_BAR, BEAT_SEC } from './tempo'
 
 /** The loop is four chords, as in Lilt. */
 export const CHORD_SLOTS = [0, 1, 2, 3] as const
 
-/** The timeline has no tempo; its grid does: strokes snap to half seconds, and that is one beat. */
-export const CHORD_BEAT_SEC = 0.5
-export const CHORD_BEATS_PER_BAR = 4
+/** One beat of the chords is one beat of the field, at its tempo: a live value (`tempo.ts`). */
+export { BEAT_SEC as CHORD_BEAT_SEC } from './tempo'
+export const CHORD_BEATS_PER_BAR = BEATS_PER_BAR
 
 /** Lilt's feel that composes from one moving note and the tonic triad; it has its own colours. */
 const PART_FEEL = 2
@@ -45,10 +46,16 @@ export const CHORD_RHYTHMS = [
   { value: 4, label: 'Offbeats' },
 ] as const
 
-/** How long a chord lasts. `value` is Lilt's bars choice: 1, 2, 4 or 8 bars of four beats. */
+/**
+ * How long a chord lasts. `value` is Lilt's bars choice: 1, 2, 4 or 8 bars of
+ * four beats. `seconds` is that at the field's tempo now.
+ */
 export const CHORD_LENGTHS = [0, 1, 2, 3].map((value) => ({
   value,
-  seconds: (1 << value) * CHORD_BEATS_PER_BAR * CHORD_BEAT_SEC,
+  bars: 1 << value,
+  get seconds(): number {
+    return (1 << value) * BEATS_PER_BAR * BEAT_SEC
+  },
 }))
 
 export const CHORD_OCTAVES = [2, 3, 4, 5] as const
@@ -81,7 +88,7 @@ export interface ChordSetup {
 
 /**
  * Open, held triads, eight seconds each: four chords fill the timeline's
- * 32-second loop once. I, iii, vi, IV in the major key the scale bar starts in.
+ * sixteen-bar loop once. I, iii, vi, IV in the major key the scale bar starts in.
  */
 export const DEFAULT_CHORDS: ChordSetup = {
   feel: 1,
@@ -133,19 +140,36 @@ function scaleRow(steps: number[]): number {
   return found >= 0 ? found : scales.push(steps) - 1
 }
 
-const MINOR = { row: 0, name: 'minor' }
-const MAJOR = { row: 1, name: 'major' }
-const DORIAN = { row: 2, name: 'Dorian' }
-const LYDIAN = { row: scaleRow([0, 2, 4, 6, 7, 9, 11]), name: 'Lydian' }
-const MIXOLYDIAN = { row: scaleRow([0, 2, 4, 5, 7, 9, 10]), name: 'Mixolydian' }
-const PHRYGIAN = { row: scaleRow([0, 1, 3, 5, 7, 8, 10]), name: 'Phrygian' }
+/** The seven-note modes a key can be in: what the chords, and the sounds made for the key, are built from. */
+export type KeyMode = 'minor' | 'major' | 'dorian' | 'lydian' | 'mixolydian' | 'phrygian'
+
+interface ChordScale {
+  row: number
+  name: string
+  mode: KeyMode
+}
+
+const MINOR: ChordScale = { row: 0, name: 'minor', mode: 'minor' }
+const MAJOR: ChordScale = { row: 1, name: 'major', mode: 'major' }
+const DORIAN: ChordScale = { row: 2, name: 'Dorian', mode: 'dorian' }
+const LYDIAN: ChordScale = { row: scaleRow([0, 2, 4, 6, 7, 9, 11]), name: 'Lydian', mode: 'lydian' }
+const MIXOLYDIAN: ChordScale = {
+  row: scaleRow([0, 2, 4, 5, 7, 9, 10]),
+  name: 'Mixolydian',
+  mode: 'mixolydian',
+}
+const PHRYGIAN: ChordScale = {
+  row: scaleRow([0, 1, 3, 5, 7, 8, 10]),
+  name: 'Phrygian',
+  mode: 'phrygian',
+}
 
 /**
  * The seven-note scale chords are built from for each scale of the lock. The
  * five-note scales take the mode they are cut from, so locked keys always
  * fit the chords; whole tone has no such mode and takes the nearest, Lydian.
  */
-const CHORD_SCALES: Record<ScaleId, { row: number; name: string }> = {
+const CHORD_SCALES: Record<ScaleId, ChordScale> = {
   major: MAJOR,
   minor: MINOR,
   dorian: DORIAN,
@@ -156,6 +180,11 @@ const CHORD_SCALES: Record<ScaleId, { row: number; name: string }> = {
   hirajoshi: MINOR,
   'in-sen': PHRYGIAN,
   'whole-tone': LYDIAN,
+}
+
+/** The seven-note mode the chords are in: the lock's own, or the one a five-note scale is cut from. */
+export function keyMode(lock: ScaleLock): KeyMode {
+  return CHORD_SCALES[lock.scale].mode
 }
 
 /** The key the chords are in, as the panel names it: "D minor". */

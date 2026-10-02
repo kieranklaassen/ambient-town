@@ -63,8 +63,10 @@ npm run desktop           # build the page and open the app
 ```
 
 `desktop:host` fetches JUCE 9.0.2 the first time (or uses `~/JUCE` when it is
-that version) and compiles for a few minutes. It only needs running again
-when the live-mix version in `package.json` changes.
+that version) and Ableton Link, and compiles for a few minutes. It only needs
+running again when the live-mix version in `package.json` changes: a host
+built before Link was added still runs, and the **Link** cell then says to
+build it again.
 
 `npm run desktop:package` makes the app to hand on from the same two builds:
 a disk image on a Mac, an archive elsewhere, in `desktop/build/dist`. Add
@@ -74,11 +76,12 @@ app in a folder.
 
 ## Using plug-ins
 
-1. The device strip at the bottom has a **Plug-ins** tab: the host's state,
-   what it found, and **Scan**. The first launch scans by itself; **Rescan
+1. The Mix in the bar at the bottom has a **Plug-ins** row: it opens the
+   host's state, what it found, and **Scan**. **Mix** at the top goes back. The first launch scans by itself; **Rescan
    all** looks again at plug-ins that failed before.
-2. Audio starts with the app. Open **Master**, **Sound** or **Input** and
-   open **Add effect** at the end of the chain: plug-ins are in its list, and a chip
+2. Audio starts with the app. Press **Chain** at the foot of a strip in the
+   Mix (the master, a sound, Keys or Mic) and open **Add effect** at the end
+   of the chain: plug-ins are in its list, and a chip
    for each format found (**VST3**, say) shows them alone. Plug-in instruments are in the picker
    the **Instrument** block's name opens, under its **Plug-ins** chip.
 3. A plug-in shows its first parameters as knobs. **Edit** opens the
@@ -86,7 +89,7 @@ app in a folder.
    undone.
 4. **Export** renders through the same plug-ins.
 
-**Buffer** on the Plug-ins tab is how much sound is held between the page and
+**Buffer** in the Plug-ins list is how much sound is held between the page and
 the host. Auto follows the audio device; raise it if a plug-in crackles. It
 adds that much latency to the channel the plug-in is on, and takes effect for
 plug-ins added afterwards.
@@ -99,6 +102,16 @@ The app gives the page MIDI with sysex and the USB device of an Ableton Push
 chooser as in a browser; the Push that is plugged in is taken, and no other
 USB device is handed to the page. Quit Ableton Live first. `docs/push.md`
 has what every control does.
+
+## Ableton Link
+
+The plug-in host is also the app's Ableton Link peer, so this is where
+**Link** in the transport works: the tempo and the bar in time with Ableton
+Live and other Link apps on the network, and **Link Audio** (Settings) to
+send the master into Live. On a Mac, allow the app to find devices on the
+local network if macOS asks; without that it sees nobody. `docs/link.md` has
+what it does and what has been checked. The host binary links Ableton Link,
+which is GPL v2 or later.
 
 ## An agent from outside
 
@@ -161,8 +174,8 @@ engine's load. `docs/performance-meter.md` has the rest.
 
 ## What has been checked, and where
 
-`npm --prefix desktop test` drives the real window: scan, a plug-in on the
-master with sound through it, its editor, a plug-in instrument, export
+`npm --prefix desktop test` drives the real window: joining and leaving an
+Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, and a
 launch without the host. It uses the two small plug-ins live-mix builds for
 its own tests (build the host with `--test-plugins` for that). CI runs it on
@@ -174,7 +187,8 @@ A Mac runner is a machine without a screen anyone looks at, a sound card or
 anything plugged in. Not checked anywhere yet: the app on a real Mac, the
 Mac's question about an unsigned download, sound out of a real audio device,
 plug-in editor windows on a real desktop, commercial plug-ins such as
-ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, and a Push (the
+ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two
+machines, and a Push (the
 test only sees that the page has WebUSB and the Push block).
 
 ## Settings

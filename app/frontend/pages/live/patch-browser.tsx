@@ -29,6 +29,7 @@ import {
 import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
+import { warmTarget } from './warm-intent'
 
 /** What one row needs beyond the patch itself. */
 export interface PatchRow<T extends Patch> {
@@ -372,6 +373,7 @@ export default function PatchBrowser<T extends Patch>({
         data-patch-id={patch.id}
         data-row-key={patch.id}
         data-picked={isPicked || undefined}
+        data-warm={warmTarget(noun, patch.id)}
       >
         <PlayCell
           playing={playing}
@@ -523,6 +525,7 @@ export default function PatchBrowser<T extends Patch>({
         aria-label={`The ${plural}: up and down pick, Space plays and stops, Return loads`}
         className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
         data-testid={`${noun}-list`}
+        data-warm-list=""
         {...infoProps(
           `${rowTitle}s`,
           infoText(

@@ -10,6 +10,7 @@ import {
 import { isNativeDeviceDescriptor } from '@kieranklaassen/live-mix/native'
 import {
   DeviceChainView,
+  deviceSkin,
   freshDeviceId,
   groupDevices,
   infoProps,
@@ -46,6 +47,7 @@ import {
 import { Flow } from './signal-flow'
 import { usePickPrefs } from './use-pick-prefs'
 import { useRenderCount } from './use-render-count'
+import { warmTarget } from './warm-intent'
 
 // The end of every channel's chain: the Add effect cell and the picker it
 // opens. The picker searches every effect the registry lists (the library's
@@ -713,6 +715,7 @@ function AddEffect({
             aria-label="Effects"
             className="al-pick__list w-[320px] shrink-0 border-r border-al-border"
             data-testid="pick-list"
+            data-warm-list=""
             {...infoProps(
               'Effects',
               infoText(
@@ -748,6 +751,7 @@ function AddEffect({
                       onDoubleClick={() => pick(row, false)}
                       className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''}`}
                       data-testid={`pick-row-${row.id}`}
+                      data-warm={warmTarget('device', row.id)}
                       {...infoProps(
                         'Effect',
                         infoText(
@@ -1014,6 +1018,7 @@ export default function EffectChain({
         onRemove={onRemove}
         onAdd={onAdd}
         panelProps={panelProps}
+        skin={deviceSkin}
         showAdd={false}
         className="shrink-0"
         data-testid={testId}

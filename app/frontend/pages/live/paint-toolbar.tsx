@@ -9,6 +9,14 @@ import {
 } from "@kieranklaassen/live-mix/react";
 
 import { CHANCE_CHOICES, chanceChoice } from "@/audio/passes";
+import type { Realign } from "@/audio/realign";
+import {
+  CLEAN_VIBE,
+  VIBES,
+  vibeOf,
+  type Vibe,
+  type VibeSetting,
+} from "@/audio/vibes";
 import { keyLine, keysLine } from "./info-keys";
 import { shortcutLabel } from "./keymap";
 import { DEPTH_LEVEL_DB } from "./paint-depth";
@@ -21,6 +29,7 @@ import {
   type PaintTool,
 } from "./paint-tools";
 import { proposedLabel } from "./proposals";
+import RealignField, { type RealignLane } from "./realign-field";
 import { gainTag } from "./timeline-clip";
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, type AgeRows } from "./stroke-age";
 import {
@@ -64,6 +73,22 @@ interface PaintToolbarProps {
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows;
   onAgeChange: (rows: AgeRows) => void;
+  /**
+   * How long before the piece comes round to the same place, with what its
+   * readout shows; left out, the bar has no realign.
+   */
+  realign?: {
+    value: Realign;
+    onChange: (realign: Realign) => void;
+    loopEnabled: boolean;
+    /** How long until every sound is at its start together again, in seconds. */
+    meetsInSec: number;
+    /** The sounds whose lanes have a length of their own. */
+    lanes: readonly RealignLane[];
+  };
+  /** The vibe of the piece: the room behind the strokes and the medium the mix is on. */
+  vibe: VibeSetting;
+  onVibeChange: (change: Partial<VibeSetting>) => void;
   /** Whether the bottom bar shows the mix; the Mix cell switches it with the chain. */
   mixShown: boolean;
   onMixShownChange: (shown: boolean) => void;
@@ -283,6 +308,97 @@ function brushSizeInfo(rows: number, resizes: boolean): string {
 }
 
 const AGE_INFO = `How fast strokes left alone sink through the room each time the loop comes round, in rows a pass. At the back wall a stroke fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Keep leaves every stroke where it was put.`;
+/** What one press of the vibe amount's arrows adds, in percent. */
+const VIBE_STEP = 10;
+
+interface VibeFieldProps {
+  vibe: VibeSetting;
+  onChange: (change: Partial<VibeSetting>) => void;
+}
+
+/** What the Vibe picker says in the info view: what a vibe is, then the one that is picked. */
+export function vibeInfo(vibe: Vibe): string {
+  return `The sound of the whole piece: the room behind the strokes, and what the mix is put on after the reverb. ${vibe.name}: ${vibe.text}`;
+}
+
+/** The vibe of the piece: which one, and how much of it in percent. */
+function VibeField({ vibe, onChange }: VibeFieldProps) {
+  // What is being typed, so clearing the field to type a new number is not rewritten under the caret.
+  const [draft, setDraft] = useState<string | null>(null);
+  const picked = vibeOf(vibe.id);
+  const clean = picked.id === CLEAN_VIBE;
+  return (
+    <div
+      className="flex shrink-0 items-stretch border-l border-al-border text-al-muted"
+      data-testid="vibe-field"
+      data-vibe={picked.id}
+    >
+      <label
+        className="flex items-center pl-1"
+        title={`The vibe of the whole piece: the room strokes further back are sent into, and what the mix is put on after the reverb. ${picked.name}: ${picked.text}`}
+        {...infoProps("Vibe", vibeInfo(picked))}
+      >
+        <span className="pr-1 whitespace-nowrap">Vibe</span>
+        <select
+          aria-label="Vibe"
+          value={picked.id}
+          onChange={(event) => onChange({ id: event.target.value })}
+          className="al-field w-[68px] cursor-pointer px-1 text-al-text"
+          data-testid="vibe-select"
+        >
+          {VIBES.map(({ id, name, text }) => (
+            <option key={id} value={id} title={text}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label
+        className="flex items-center"
+        title={
+          clean
+            ? "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first."
+            : `How much of ${picked.name} there is, in percent. 0 is the clean piece; 100 is all of its room, wear and noise.`
+        }
+        {...infoProps(
+          "Vibe amount",
+          clean
+            ? "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first."
+            : infoText(
+                `How much of ${picked.name} there is, in percent. 0 is the clean piece; 100 is all of its room, wear and noise. It fades in from nothing, and is one undo step however far it is stepped.`,
+                `The arrow keys step by ${VIBE_STEP}.`,
+              ),
+        )}
+      >
+        <span className="sr-only">Vibe amount</span>
+        <input
+          type="number"
+          min={0}
+          max={100}
+          step={VIBE_STEP}
+          disabled={clean}
+          aria-label="Vibe amount"
+          value={draft ?? String(Math.round(vibe.amount * 100))}
+          onChange={(event) => {
+            const percent = event.target.valueAsNumber;
+            const kept = Number.isFinite(percent)
+              ? Math.min(Math.max(percent, 0), 100)
+              : percent;
+            setDraft(
+              kept === percent || !Number.isFinite(percent)
+                ? event.target.value
+                : null,
+            );
+            if (Number.isFinite(kept)) onChange({ amount: kept / 100 });
+          }}
+          onBlur={() => setDraft(null)}
+          className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] disabled:text-al-dim [&::-webkit-inner-spin-button]:appearance-none"
+          data-testid="vibe-amount"
+        />
+      </label>
+    </div>
+  );
+}
 
 interface AgeFieldProps {
   age: AgeRows;
@@ -335,7 +451,7 @@ function AgeField({ age, onChange }: AgeFieldProps) {
   );
 }
 
-/** One row above the ruler: the tools, the brush and its size, what can be done to the selection, and the field's depth and age. */
+/** Above the ruler: the tools, the brush and its size, the piece's vibe, the field's depth, age and realign, and what can be done to the selection. */
 export default function PaintToolbar({
   tool,
   onToolChange,
@@ -359,6 +475,9 @@ export default function PaintToolbar({
   onDepthChange,
   age,
   onAgeChange,
+  realign,
+  vibe,
+  onVibeChange,
   mixShown,
   onMixShownChange,
   proposed,
@@ -511,8 +630,18 @@ export default function PaintToolbar({
         >
           {hint}
         </p>
+        <VibeField vibe={vibe} onChange={onVibeChange} />
         <DepthField depth={depth} onChange={onDepthChange} />
         <AgeField age={age} onChange={onAgeChange} />
+        {realign && (
+          <RealignField
+            realign={realign.value}
+            onChange={realign.onChange}
+            loopEnabled={realign.loopEnabled}
+            meetsInSec={realign.meetsInSec}
+            lanes={realign.lanes}
+          />
+        )}
         <button
           type="button"
           aria-pressed={mixShown}

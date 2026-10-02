@@ -43,6 +43,7 @@ describe('get_state', () => {
       placedSec: 0,
       tapeSpeed: 1,
       loop: true,
+      bpm: 120,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       seed: 1,
@@ -58,6 +59,7 @@ describe('get_state', () => {
       fieldRows: 24,
       depth: 1,
       ageRows: 0,
+      vibe: { id: 'clean', name: 'Clean', amount: 0.7, heard: false, medium: null },
       sounds: [],
       canUndo: false,
       canRedo: false,
@@ -110,6 +112,16 @@ describe('get_state', () => {
     host.arrangement.setLoopEnabled(false)
     const { transport } = await call(host, 'get_state')
     expect(transport).toMatchObject({ state: 'playing', positionSec: 7.13, loop: false })
+  })
+
+  it('says after how many passes a loop export comes round, only while lanes have lengths of their own', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).export).not.toHaveProperty('meetsAfterPasses')
+    host.page.exportMeetsAfterPasses = 19
+    expect((await call(host, 'get_state')).export).toMatchObject({ passes: 1, meetsAfterPasses: 19 })
+    // Lanes that do not meet within what an export holds.
+    host.page.exportMeetsAfterPasses = null
+    expect((await call(host, 'get_state')).export).toMatchObject({ meetsAfterPasses: null })
   })
 
   it('says how fast the tape runs while a hand pushes it', async () => {
@@ -265,7 +277,7 @@ describe('start_audio', () => {
 describe('set_theme', () => {
   it('switches to each colour scheme', async () => {
     const host = createTestHost()
-    for (const theme of ['paper', 'water', 'graphite']) {
+    for (const theme of ['paper', 'water', 'dusk', 'night', 'sand', 'groovebox', 'chalk', 'mist', 'graphite']) {
       expect(await call(host, 'set_theme', { theme })).toEqual({ theme })
       expect(host.page.scheme).toBe(theme)
     }

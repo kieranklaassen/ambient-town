@@ -19,6 +19,7 @@ import type { ExportPhase, ExportProgress } from './export-job'
 import {
   EXPORT_FORMATS,
   EXPORT_SHAPES,
+  comesRoundAt,
   exportLengthSec,
   formatFiles,
   type ExportSettings,
@@ -60,11 +61,26 @@ export function formatLine(format: ExportSettings['format'], sampleRate: number 
   return `${wav} and ${mp3}`
 }
 
-/** What a shape does with the start and the end of the file. */
-export function shapeLine(shape: ExportSettings['shape']): string {
-  return shape === 'loop'
-    ? 'Plays through once for the tails, then writes. The file ends on the loop’s edge and repeats without a gap.'
-    : 'Starts on the first pass and rings out after the last.'
+/**
+ * What a shape does with the start and the end of the file. With Realign on
+ * (`comesRound`, see `passesToComeRound`), a loop also says whether it ends
+ * where the sounds are back together.
+ */
+export function shapeLine(
+  shape: ExportSettings['shape'],
+  passes = 1,
+  comesRound?: number | null,
+): string {
+  if (shape !== 'loop') return 'Starts on the first pass and rings out after the last.'
+  if (comesRound === undefined) {
+    return 'Plays through once for the tails, then writes. The file ends on the loop’s edge and repeats without a gap.'
+  }
+  if (comesRoundAt(passes, comesRound)) {
+    return 'Plays through once for the tails, then writes. The sounds are back together at the end, so the file repeats as the piece does.'
+  }
+  const meet =
+    comesRound === null ? 'They do not meet within an export.' : `They meet after ${comesRound} passes.`
+  return `Repeats without a gap, but with Realign on the sounds are apart at the end, so the piece starts over there. ${meet}`
 }
 
 /** How long the file will be: its passes, and for a one shot the tail on top. */
@@ -173,6 +189,12 @@ interface ExportPanelProps {
   onSave: (file: ExportFile) => void
   /** The rate the engine runs at, which is the rate of the render. */
   sampleRate: number | null
+  /**
+   * With Realign on and sounds on lanes of their own length: the fewest
+   * passes after which they are all back at their starts, null when that is
+   * more than an export holds. Absent when every lane is the field's.
+   */
+  comesRound?: number | null
   /** More to do with a written file, beside Play and Save. */
   fileActions?: (file: ExportFile, result: ExportResult) => ReactNode
 }
@@ -196,6 +218,7 @@ export default function ExportPanel({
   onExport,
   onSave,
   sampleRate,
+  comesRound,
   fileActions,
 }: ExportPanelProps) {
   const exporting = progress !== null
@@ -297,7 +320,9 @@ export default function ExportPanel({
           </button>
         ))}
       </div>
-      <PanelNote testId="export-shape-line">{shapeLine(settings.shape)}</PanelNote>
+      <PanelNote testId="export-shape-line">
+        {shapeLine(settings.shape, settings.passes, comesRound)}
+      </PanelNote>
 
       <p className={HEADING}>
         <span>Length</span>
@@ -354,9 +379,24 @@ export default function ExportPanel({
         >
           +
         </button>
-        <span className="flex min-w-0 flex-1 items-center px-1.5 text-[10px] text-al-muted">
+        <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
           {settings.passes === 1 ? 'pass of the loop' : 'passes of the loop'}
         </span>
+        {typeof comesRound === 'number' && settings.passes !== comesRound && (
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => onSettingsChange({ passes: comesRound })}
+            className="al-cell shrink-0 border-l border-r-0 px-1.5"
+            data-testid="export-passes-round"
+            {...infoProps(
+              'Meets at',
+              `Sets the length to ${comesRound} passes, ${formatDuration(exportLengthSec(comesRound))}: with Realign on, that is how long the sounds take to be back at their starts together. A loop of that length repeats as the piece does.`,
+            )}
+          >
+            Meets at {comesRound}
+          </button>
+        )}
       </div>
 
       {progress ? (

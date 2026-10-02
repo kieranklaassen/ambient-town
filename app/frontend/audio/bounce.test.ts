@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  DEFAULT_SPACE,
   ScoreDocument,
   decodeWav,
   holdRenderAt,
@@ -66,6 +67,7 @@ import {
   holdRender,
   keepLoop,
   leadClipId,
+  loopComesRound,
   passClipId,
   passOrder,
   renderBounce,
@@ -89,6 +91,7 @@ import {
   type LiveEngineDeviceOptions,
 } from './live-engine'
 import { midiToFrequency } from './midi'
+import { MEDIUM_DEVICE, NO_VIBE, VIBE_META, vibeMedium, vibeRoom, type VibeSetting } from './vibes'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -718,6 +721,107 @@ const allPosted = (node: { port: { posted: { calls: unknown[][] } } }) =>
 const posted = (node: { port: { posted: { calls: unknown[][] } } }) =>
   allPosted(node).filter((message) => message.type !== 'sync' && message.type !== 'dispose')
 
+describe('bounce with a vibe', () => {
+  const made: { context: BaseAudioContext; params: Readonly<Record<string, number>> }[] = []
+  /** The engine's own devices plus a medium that records where and how it was made. */
+  const withMedium = (): LiveEngineDeviceOptions => ({
+    ...devices,
+    register: (registry) => {
+      registry.register(
+        {
+          id: MEDIUM_DEVICE,
+          name: 'Patina',
+          kind: 'wasm',
+          category: 'texture',
+          version: 1,
+          params: { drive: { id: 1, name: 'Drive', min: 0, max: 1, default: 0, taper: 'linear', unit: '' } },
+          create: async (context, { params = {} }) => {
+            made.push({ context, params })
+            const node = context.createGain()
+            const values: Record<string, number> = { ...params }
+            return {
+              id: MEDIUM_DEVICE,
+              input: node,
+              output: node,
+              params: {},
+              setParam: (name: string, value: number) => {
+                values[name] = value
+              },
+              getParam: (name: string) => values[name] ?? 0,
+              bypass: false,
+              latencySec: 0,
+              dispose: () => {},
+            }
+          },
+        },
+        { replace: true },
+      )
+    },
+  })
+
+  async function buildIn(vibe: VibeSetting) {
+    made.length = 0
+    const { LiveEngine } = await import('./live-engine')
+    const ctx = createMockContext({ sampleRate: SAMPLE_RATE })
+    const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, withMedium())
+    await live.loadSample(7, new ArrayBuffer(4))
+    // A stroke far enough back to be sent into the room.
+    await paint(live, clip('a', 7, 0, { spaceDb: -6 }))
+    await edit(live, { type: 'score.setMeta', patch: { [VIBE_META]: { ...vibe } } })
+    await live.whenVibeSettled()
+    return { ctx, live }
+  }
+
+  it('captures the vibe with the mix', async () => {
+    const { live } = await buildIn({ id: 'tape', amount: 0.5 })
+    expect(captureMix(live).vibe).toEqual({ id: 'tape', amount: 0.5 })
+    expect(captureMix((await build()).live).vibe).toEqual(NO_VIBE)
+  })
+
+  it('puts the file on the vibe’s medium, set as the vibe says from the first frame', async () => {
+    const vibe = { id: 'tape', amount: 0.5 }
+    const { live } = await buildIn(vibe)
+    // One for the engine that is playing.
+    expect(made).toHaveLength(1)
+    await bounce(live, { devices: withMedium(), createContext })
+    const [rendered] = offline
+    expect(made).toHaveLength(2)
+    expect(made[1].context).toBe(rendered)
+    expect(made[1].params).toEqual(vibeMedium(vibe))
+  })
+
+  it('sends the strokes of the file into the vibe’s room', async () => {
+    const fog = { id: 'fog', amount: 1 }
+    const { live } = await buildIn(fog)
+    await bounce(live, { devices: withMedium(), createContext })
+    const [inFog] = offline
+    expect(inFog.convolvers).toHaveLength(1)
+    const room = { ...DEFAULT_SPACE, ...vibeRoom(fog) }
+    expect(inFog.convolvers[0].buffer?.duration).toBeGreaterThan(room.decaySec)
+    // Fog is a room alone: nothing drives what goes into it, and no medium is made for the file.
+    expect(inFog.shapers).toHaveLength(0)
+    expect(made).toHaveLength(0)
+
+    offline = []
+    const grit = await buildIn({ id: 'grit', amount: 1 })
+    await bounce(grit.live, { devices: withMedium(), createContext })
+    const [inGrit] = offline
+    // Grit drives what goes into the room, which is as long as the stock one.
+    expect(inGrit.shapers).toHaveLength(1)
+    expect(inGrit.convolvers[0].buffer?.duration).toBeLessThan(inFog.convolvers[0].buffer!.duration)
+  })
+
+  it('renders a clean piece with no medium and the stock room', async () => {
+    const { live } = await buildIn(NO_VIBE)
+    await bounce(live, { devices: withMedium(), createContext })
+    const [rendered] = offline
+    expect(made).toHaveLength(0)
+    expect(rendered.shapers).toHaveLength(0)
+    expect(rendered.delays).toHaveLength(0)
+    expect(rendered.convolvers).toHaveLength(1)
+  })
+})
+
 describe('unrollPasses', () => {
   const strip = { inputGain: 1, level: 1, pan: 0, mute: false, solo: false }
   const brushOf = (clips: Clip[], automation: Breakpoint[] = []): BrushState => ({
@@ -776,6 +880,52 @@ describe('unrollPasses', () => {
     const starts = (seed: number) => laid(unrollPasses([brushOf([maybe])], 16, seed))
     expect(starts(7)).not.toEqual(starts(8))
     expect(starts(7)).toEqual(starts(7))
+  })
+
+  it('lays a sound whose lane has a length of its own out at that length, for as long as the field’s passes last', () => {
+    const lane = 38
+    const onLane: BrushState = { ...brushOf([clip('a', 7, 0), clip('late', 7, 30)]), laneSec: lane }
+    const onField = brushOf([clip('b', 7, 4)])
+    const [slid, field] = unrollPasses([onLane, onField], 3, 7)
+    // Three passes of the field are 96 s: the lane begins at 0, 38 and 76, and what would start past 96 is left out.
+    expect(laid([slid])).toEqual([
+      ['a', 0],
+      ['late', 30],
+      ['a@2', lane],
+      ['late@2', lane + 30],
+      ['a@3', 2 * lane],
+    ])
+    expect(laid([field])).toEqual([
+      ['b', 4],
+      ['b@2', LOOP_LENGTH_SEC + 4],
+      ['b@3', 2 * LOOP_LENGTH_SEC + 4],
+    ])
+    // One pass is the field as painted, lane or not.
+    expect(laid(unrollPasses([onLane], 1, 7))).toEqual([
+      ['a', 0],
+      ['late', 30],
+    ])
+    // At the meeting the lanes are back together: 19 passes of the field hold 16 of the lane, and no start of a 17th.
+    const [whole] = unrollPasses([{ ...brushOf([clip('a', 7, 0)]), laneSec: lane }], 19, 7)
+    expect(whole.clips).toHaveLength(16)
+    expect(whole.clips[15].startSec).toBe(15 * lane)
+  })
+
+  it('draws a chance on the passes of the sound’s own lane', () => {
+    const lane = 38
+    const maybe = clip('maybe', 7, 4, { chance: 0.5 })
+    const [brush] = unrollPasses([{ ...brushOf([maybe]), laneSec: lane }], 19, 7)
+    const expected = Array.from({ length: 16 }, (_, pass) => pass)
+      .filter((pass) => soundsOnPass(maybe, pass, 7))
+      .map((pass) => [passClipId('maybe', pass), pass * lane + 4])
+    expect(laid([brush])).toEqual(expected)
+    expect(expected.length).toBeGreaterThan(3)
+    expect(expected.length).toBeLessThan(13)
+  })
+
+  it('starts the level lane of such a sound over at the lane’s length', () => {
+    const [two] = unrollPasses([{ ...brushOf([clip('a', 7, 0)], level), laneSec: 38 }], 2, 7)
+    expect(two.automation.map((point) => point.timeSec)).toEqual([1, 3, 38, 39, 41])
   })
 
   it('starts the level lane over each pass and holds its last value to the end of the pass', () => {
@@ -847,6 +997,129 @@ describe('unrollPasses', () => {
       { timeSec: LOOP_LENGTH_SEC, value: -6, curve: 'linear' },
       { timeSec: LOOP_LENGTH_SEC + 8, value: 0, curve: 'linear' },
     ])
+  })
+})
+
+describe('a loop of sounds on lanes of their own (Realign)', () => {
+  const strip = { inputGain: 1, level: 1, pan: 0, mute: false, solo: false }
+  const brushOf = (clips: Clip[], laneSec?: number, automation: Breakpoint[] = []): BrushState => ({
+    sampleId: 7,
+    ...(laneSec === undefined ? {} : { laneSec }),
+    buffer: null,
+    clips,
+    automation,
+    strip,
+    effects: [],
+  })
+  const laid = (brush: BrushState) => brush.clips.map((placed) => [placed.id, placed.startSec])
+  const lane = 38
+
+  it('leads each lane in with what it plays over the last pass of the field', () => {
+    const [slid, field] = unrollPasses(
+      [brushOf([clip('a', 7, 0), clip('late', 7, 30)], lane), brushOf([clip('b', 7, 4)])],
+      3,
+      7,
+      LOOP_LENGTH_SEC,
+      'loop',
+    )
+    // Three passes are 96 s; the lead-in is the piece from 64 s on. The lane plays `late` at 68 and `a` at 76.
+    expect(laid(slid)).toEqual([
+      [leadClipId('late'), 4],
+      [leadClipId('a'), 12],
+      ['a', LOOP_LENGTH_SEC],
+      ['late', LOOP_LENGTH_SEC + 30],
+      ['a@2', LOOP_LENGTH_SEC + lane],
+      ['late@2', LOOP_LENGTH_SEC + lane + 30],
+      ['a@3', LOOP_LENGTH_SEC + 2 * lane],
+    ])
+    expect(new Set(slid.clips.map((placed) => placed.id)).size).toBe(7)
+    // The lane of the field's own length is led in with its last pass, as ever.
+    expect(laid(field)).toEqual([
+      [leadClipId('b'), 4],
+      ['b', LOOP_LENGTH_SEC + 4],
+      ['b@2', 2 * LOOP_LENGTH_SEC + 4],
+      ['b@3', 3 * LOOP_LENGTH_SEC + 4],
+    ])
+  })
+
+  it('takes a stroke on the lead-in’s first frame, whichever way the lane’s length rounds', () => {
+    // 17 passes of a lane 608 / 17 s long are a hair under the 608 s the field takes for 19.
+    const uneven = 608 / 17
+    for (const [laneSec, passes, at] of [
+      [uneven, 19, 18 * LOOP_LENGTH_SEC - 16 * uneven],
+      [lane, 19, 6],
+    ] as const) {
+      const [brush] = unrollPasses([brushOf([clip('a', 7, at)], laneSec)], passes, 7, LOOP_LENGTH_SEC, 'loop')
+      const led = brush.clips.filter((placed) => placed.id === leadClipId('a'))
+      expect(led, String(laneSec)).toHaveLength(1)
+      expect(led[0].startSec).toBeCloseTo(0, 6)
+      expect(led[0].startSec).toBeGreaterThanOrEqual(0)
+    }
+  })
+
+  it('draws the lead-in’s chances on the lane’s own passes', () => {
+    const maybe = clip('maybe', 7, 30, { chance: 0.5 })
+    // The lane's sixteenth pass (15) starts at 570 s: its stroke at 600 s is in the last 32 s of 19 passes.
+    for (const seed of [7, 8, 9, 10]) {
+      const [brush] = unrollPasses([brushOf([maybe], lane)], 19, seed, LOOP_LENGTH_SEC, 'loop')
+      const led = brush.clips.some((placed) => placed.id === leadClipId('maybe'))
+      expect(led, String(seed)).toBe(soundsOnPass(maybe, 15, seed))
+    }
+  })
+
+  it('leads the level lane in from where it is, and starts the piece on its first value', () => {
+    const [brush] = unrollPasses([brushOf([clip('a', 7, 0)], lane, level)], 2, 7, LOOP_LENGTH_SEC, 'loop')
+    // Two passes are 64 s: the lead-in is the lane from 32 s, where it holds 0 dB until it starts over at 38.
+    expect(brush.automation).toEqual([
+      { timeSec: 0, value: 0, curve: 'step' },
+      { timeSec: 6, value: -20, curve: 'step' },
+      { timeSec: 7, value: -20, curve: 'linear' },
+      { timeSec: 9, value: 0, curve: 'step' },
+      { timeSec: expect.closeTo(LOOP_LENGTH_SEC - 0.001, 9), value: 0, curve: 'step' },
+      // The piece's first value from the join on, as before the first point of any lane.
+      { timeSec: LOOP_LENGTH_SEC, value: -20, curve: 'step' },
+      { timeSec: LOOP_LENGTH_SEC + 1, value: -20, curve: 'linear' },
+      { timeSec: LOOP_LENGTH_SEC + 3, value: 0, curve: 'step' },
+      { timeSec: LOOP_LENGTH_SEC + lane, value: -20, curve: 'step' },
+      { timeSec: LOOP_LENGTH_SEC + lane + 1, value: -20, curve: 'linear' },
+      { timeSec: LOOP_LENGTH_SEC + lane + 3, value: 0, curve: 'step' },
+    ])
+    const times = brush.automation.map((point) => point.timeSec)
+    expect([...times].sort((a, b) => a - b)).toEqual(times)
+    expect(new Set(times).size).toBe(times.length)
+    // A lead-in that starts part-way up a ramp starts on the ramp's value there.
+    const ramp: Breakpoint[] = [
+      { timeSec: 0, value: -12, curve: 'linear' },
+      { timeSec: 36, value: 0, curve: 'linear' },
+    ]
+    const [ramped] = unrollPasses([brushOf([clip('a', 7, 0)], lane, ramp)], 1, 7, LOOP_LENGTH_SEC, 'loop')
+    // One pass: the lead-in is the piece from 0, so it starts on the ramp's foot.
+    expect(ramped.automation[0]).toEqual({ timeSec: 0, value: -12, curve: 'linear' })
+    const [later] = unrollPasses([brushOf([clip('a', 7, 0)], lane, ramp)], 2, 7, LOOP_LENGTH_SEC, 'loop')
+    // Two passes: it starts 32 s in, eight ninths of the way up.
+    expect(later.automation[0].value).toBeCloseTo(-12 + (12 * 32) / 36, 6)
+    expect(later.automation[0].curve).toBe('linear')
+    expect(unrollPasses([brushOf([clip('a', 7, 0)], lane)], 2, 7, LOOP_LENGTH_SEC, 'loop')[0].automation).toEqual([])
+  })
+
+  it('knows when a loop ends with every lane back at its start', () => {
+    expect(loopComesRound([LOOP_LENGTH_SEC, LOOP_LENGTH_SEC], 3)).toBe(true)
+    expect(loopComesRound([], 1)).toBe(true)
+    // A lane of 38 s makes 16 passes in the field's 19.
+    expect(loopComesRound([LOOP_LENGTH_SEC, lane], 19)).toBe(true)
+    expect(loopComesRound([LOOP_LENGTH_SEC, lane], 38)).toBe(true)
+    expect(loopComesRound([LOOP_LENGTH_SEC, lane], 3)).toBe(false)
+    expect(loopComesRound([LOOP_LENGTH_SEC, lane], 18)).toBe(false)
+    // Lengths that are not whole numbers: 17 and 16 passes in 608 s.
+    expect(loopComesRound([608 / 17, 608 / 16], 19)).toBe(true)
+    expect(loopComesRound([608 / 17, 608 / 16], 17)).toBe(false)
+    // Whole milliseconds with no factor in common (Never) do not meet in an export.
+    for (let passes = 1; passes <= 40; passes += 1) {
+      expect(loopComesRound([LOOP_LENGTH_SEC, 35.777], passes), String(passes)).toBe(false)
+    }
+    // At another tempo the field is another length.
+    expect(loopComesRound([64, 76], 19, 64)).toBe(true)
+    expect(loopComesRound([64, 76], 19, 32)).toBe(false)
   })
 })
 

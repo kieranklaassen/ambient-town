@@ -27,11 +27,13 @@ import {
   AUDIO_HELD,
   AUDIO_OFF,
   describeDevice,
+  describeVibe,
   findDeviceDescriptor,
   findPatch,
   findSound,
   listDevices,
 } from './shared'
+import { realignOf } from './transport'
 
 const MEGABYTE = 1024 * 1024
 const megabytes = (bytes: number): number => round(bytes / MEGABYTE, 1)
@@ -135,7 +137,7 @@ function describeSaved(saved: SavedSummary) {
 export function describeState(host: AgentHost) {
   const state = host.state()
   const engine = host.engine()
-  const { strokes, sounds, loopEnabled, depth, seed, age, canUndo, canRedo } = host.arrangement.snapshot
+  const { strokes, sounds, loopEnabled, depth, seed, age, vibe, canUndo, canRedo } = host.arrangement.snapshot
   const instrument = describeDevice(host)(state.instrumentId)
   const made = host.made.snapshot
   const hints: string[] = []
@@ -163,16 +165,18 @@ export function describeState(host: AgentHost) {
       placedSec: round(state.startSec, 2),
       tapeSpeed: round(state.tapeSpeed, 3),
       loop: loopEnabled,
-      loopLengthSec: LOOP_LENGTH_SEC,
+      bpm: host.arrangement.bpm,
+      loopLengthSec: round(LOOP_LENGTH_SEC, 4),
       // Counted from Stop; with the seed it fixes everything the piece leaves to chance (set_pass, set_seed).
       pass: state.pass + 1,
       seed,
-      snapSec: SNAP_SEC,
+      snapSec: round(SNAP_SEC, 4),
       follow: state.follow,
       zoom: round(state.zoom, 2),
       // Places to send the playhead to, counted from the left (set_marker, go_to_marker).
       markers: describeMarkers(host),
     },
+    realign: realignOf(host),
     timeline: {
       strokes: strokes.length,
       strokesLeftToChance: strokes.filter((stroke) => stroke.chance < 1).length,
@@ -180,6 +184,7 @@ export function describeState(host: AgentHost) {
       fieldRows: ROOM_ROWS,
       depth,
       ageRows: age,
+      vibe: describeVibe(vibe),
       sounds: sounds.map((sound) => ({ soundId: sound.sampleId, name: sound.name, strokes: sound.strokes })),
       canUndo,
       canRedo,
@@ -249,6 +254,10 @@ export function describeState(host: AgentHost) {
       format: state.exportFormat,
       shape: state.exportShape,
       passes: state.exportPasses,
+      // Only with Realign on: a loop repeats as the piece does at a multiple of this many passes.
+      ...(state.exportMeetsAfterPasses === undefined
+        ? {}
+        : { meetsAfterPasses: state.exportMeetsAfterPasses }),
       rendering: state.exporting,
       last: state.lastExport,
     },
@@ -310,7 +319,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -354,7 +363,8 @@ export const sessionTools: AgentTool[] = [
   {
     name: 'set_theme',
     title: 'Change the colour scheme',
-    description: 'Switches the colour scheme of the whole app: graphite (dark), paper (light) or water.',
+    description:
+      'Switches the colour scheme of the whole app: graphite (dark), paper (light), water (green), dusk (indigo), night (darkest), sand (warm), groovebox (grey), chalk (white) or mist (pale).',
     area: 'session',
     input: object(
       { theme: choice('The scheme.', SCHEMES.map((entry) => entry.scheme)) },

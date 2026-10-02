@@ -3,7 +3,9 @@
 // key press is.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
-import { clampChance, soundingPasses, strokeSounds } from '@/audio/passes'
+import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
+import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
+import { CLEAN_VIBE, VIBES, type VibeSetting } from '@/audio/vibes'
 import {
   DEPTH_FAR_HZ,
   DEPTH_LEVEL_DB,
@@ -54,7 +56,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, findSound } from './shared'
+import { SOUND_ID, describeVibe, findSound, withinLoop } from './shared'
 
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes.')
 
@@ -71,13 +73,13 @@ const CHANCE_MIN = 0.05
 const PASSES_TOLD = 16
 
 export const STROKE_FIELDS = {
-  startSec: number(`Where it starts on the timeline, 0 to ${LOOP_LENGTH_SEC} seconds.`, {
+  startSec: number('Where it starts on the timeline, in seconds from 0 up to the loop\'s length (loopLengthSec).', {
     minimum: 0,
-    maximum: LOOP_LENGTH_SEC,
+    maximum: MAX_LOOP_LENGTH_SEC,
   }),
   durationSec: number(
     'How long it sounds. Longer than the sound and it repeats; shorter and it is cut. Left out, a new stroke is one pass of the sound.',
-    { minimum: MIN_CLIP_SEC, maximum: LOOP_LENGTH_SEC },
+    { minimum: MIN_CLIP_SEC, maximum: MAX_LOOP_LENGTH_SEC },
   ),
   row: integer(
     'The top row it sits on, 0 at the top. The field has depth: a lower row plays further away (quieter, duller, off to a side, deeper in the room), by as much as set_depth says.',
@@ -142,7 +144,11 @@ export function describeStroke(stroke: SampleRegion) {
   }
 }
 
-/** What a stroke left to chance does: on the pass that is playing, and on the first passes of the piece. */
+/**
+ * What a stroke left to chance does: on the pass that is playing, and on the
+ * first passes of the piece. `pass` is the pass its sound is on, which for a
+ * sound whose lane has a length of its own is that lane's.
+ */
 function describeChance(stroke: SampleRegion, pass: number, seed: number) {
   if (stroke.chance >= 1) return {}
   return {
@@ -160,12 +166,15 @@ function describeChance(stroke: SampleRegion, pass: number, seed: number) {
  * before it is gone if nobody touches it.
  */
 export function describeIn(host: AgentHost) {
-  const { depth, seed, age } = host.arrangement.snapshot
-  const pass = host.state().pass
+  const { depth, seed, age, sounds } = host.arrangement.snapshot
+  const { pass, elapsedSec } = host.state()
+  // A sound whose lane has a length of its own counts that lane's passes.
+  const passes = soundPasses(sounds, pass, elapsedSec)
   return (stroke: SampleRegion) => {
     const place = strokePlace(stroke, depth)
     const lasts = age > 0 ? { passesLeft: passesLeft(stroke, age) } : {}
-    const described = { ...describeStroke(stroke), ...describeChance(stroke, pass, seed), ...lasts }
+    const on = passes.get(stroke.sampleId) ?? pass
+    const described = { ...describeStroke(stroke), ...describeChance(stroke, on, seed), ...lasts }
     if (place.depth <= 0) return described
     return {
       ...described,
@@ -211,6 +220,8 @@ export function freeRow(strokes: readonly SampleRegion[], startSec: number, endS
 
 /** Applies what a call gave to a stroke, through the same limits the handles on the field keep. */
 export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
+  withinLoop('startSec', fields.startSec)
+  withinLoop('durationSec', fields.durationSec)
   let next = stroke
   if (fields.durationSec !== undefined) {
     const durationSec = snap ? Math.max(SNAP_SEC, snapSec(fields.durationSec)) : fields.durationSec
@@ -268,8 +279,9 @@ export async function sourceDuration(host: AgentHost, sound: SoundEntry): Promis
 
 function fieldOf(host: AgentHost) {
   return {
-    loopLengthSec: LOOP_LENGTH_SEC,
-    snapSec: SNAP_SEC,
+    bpm: host.arrangement.bpm,
+    loopLengthSec: round(LOOP_LENGTH_SEC, 4),
+    snapSec: round(SNAP_SEC, 4),
     fieldRows: ROOM_ROWS,
     depth: host.arrangement.snapshot.depth,
     seed: host.arrangement.snapshot.seed,
@@ -283,7 +295,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_strokes',
     title: 'List strokes',
     description:
-      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses). Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.`,
+      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses); for a sound whose lane has a length of its own (set_realign) both count that lane's passes. Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
@@ -303,7 +315,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'add_strokes',
     title: 'Paint strokes',
-    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a ${LOOP_LENGTH_SEC}-second loop; starts and lengths snap to ${SNAP_SEC} s unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of sixteen bars, loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
     area: 'strokes',
     input: object(
       {
@@ -312,7 +324,7 @@ export const strokeTools: AgentTool[] = [
           object({ soundId: SOUND_ID, ...STROKE_FIELDS }, ['soundId', 'startSec']),
           { minItems: 1, maxItems: 64 },
         ),
-        snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
+        snap: boolean('Snap starts and lengths to the beat (default true).'),
         select: boolean('Select the last stroke painted, so the toolbar and the Strokes channel ("sound") show it.'),
       },
       ['strokes'],
@@ -376,7 +388,7 @@ export const strokeTools: AgentTool[] = [
           object({ strokeId: STROKE_ID, ...STROKE_FIELDS }, ['strokeId']),
           { minItems: 1, maxItems: 64 },
         ),
-        snap: boolean(`Snap starts and lengths to the ${SNAP_SEC}-second grid (default true).`),
+        snap: boolean('Snap starts and lengths to the beat (default true).'),
       },
       ['updates'],
     ),
@@ -434,13 +446,14 @@ export const strokeTools: AgentTool[] = [
       {
         strokeIds: list('The strokes to copy.', STROKE_ID, { minItems: 1, maxItems: 64 }),
         shiftSec: number('Place each copy this many seconds after (or, negative, before) its original.', {
-          minimum: -LOOP_LENGTH_SEC,
-          maximum: LOOP_LENGTH_SEC,
+          minimum: -MAX_LOOP_LENGTH_SEC,
+          maximum: MAX_LOOP_LENGTH_SEC,
         }),
       },
       ['strokeIds'],
     ),
     run: async (args: { strokeIds: string[]; shiftSec?: number }, host) => {
+      withinLoop('shiftSec', args.shiftSec)
       const copies = args.strokeIds.map((id) => {
         const stroke = findStroke(host, id)
         return args.shiftSec === undefined
@@ -464,8 +477,8 @@ export const strokeTools: AgentTool[] = [
     area: 'strokes',
     input: object(
       {
-        fromSec: number('Start of the span.', { minimum: 0, maximum: LOOP_LENGTH_SEC }),
-        toSec: number('End of the span.', { minimum: 0, maximum: LOOP_LENGTH_SEC }),
+        fromSec: number('Start of the span.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
+        toSec: number('End of the span.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
         strokeIds: list('Only these strokes.', STROKE_ID, { maxItems: 256 }),
         soundId: { ...SOUND_ID, description: 'Only strokes of this sound.' },
       },
@@ -473,6 +486,8 @@ export const strokeTools: AgentTool[] = [
     ),
     run: async (args: { fromSec: number; toSec: number; strokeIds?: string[]; soundId?: number }, host) => {
       if (args.toSec <= args.fromSec) fail('toSec has to be after fromSec.')
+      withinLoop('fromSec', args.fromSec)
+      withinLoop('toSec', args.toSec)
       const only = args.strokeIds ? new Set(args.strokeIds.map((id) => findStroke(host, id).id)) : null
       const before = host.arrangement.strokes
       const next = before.flatMap((stroke) =>
@@ -544,6 +559,25 @@ export const strokeTools: AgentTool[] = [
       host.arrangement.setAge(args.rows)
       await host.settle()
       return { ageRows: host.arrangement.snapshot.age, strokes: host.arrangement.strokes.map(describeIn(host)) }
+    },
+  },
+  {
+    name: 'set_vibe',
+    title: 'Set the vibe of the piece',
+    description: `Sets the vibe: Vibe in the paint toolbar, the sound of the whole piece. One choice sets two things. The room: what a stroke further back on the field is sent into (see set_depth), so a vibe changes what the back of the field sounds like and leaves the front row alone. The medium: what the whole mix is put on after the master's reverb, with its saturation, wobble, narrowed band and its own noise. amount is how much of the vibe there is, 0 (none of it, the clean piece) to 1 (all of it); everything a vibe changes grows with it. The vibes: ${VIBES.map((vibe) => `"${vibe.id}": ${vibe.text}`).join(' ')} Give id, amount or both; what is left out stays. The vibe is saved with the piece and is in an export. Picking a vibe is one undo step; changes of the amount that follow one another undo together. A medium adds its noise only while there is sound and for a few seconds after, and delays what is heard by a few milliseconds.`,
+    area: 'strokes',
+    input: object({
+      id: choice(
+        'The vibe.',
+        VIBES.map((vibe) => vibe.id),
+      ),
+      amount: number(`0 (none of it) to 1 (all of it). "${CLEAN_VIBE}" has nothing to turn up.`, { minimum: 0, maximum: 1 }),
+    }),
+    run: async (args: Partial<VibeSetting>, host) => {
+      if (args.id === undefined && args.amount === undefined) fail('Give id, amount or both.')
+      host.arrangement.setVibe(args)
+      await host.settle()
+      return describeVibe(host.arrangement.snapshot.vibe)
     },
   },
   {

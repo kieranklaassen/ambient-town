@@ -36,6 +36,7 @@
 // pages, or server-derived state.
 
 import {
+  ParamLane,
   ScoreDocument,
   canHoldRender,
   encodeWav,
@@ -63,6 +64,7 @@ import {
 
 import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
 import { clampExportPasses, seedOf, strokeSounds } from './passes'
+import { lanePassesIn } from './realign'
 import {
   brushLaneId,
   brushTrackName,
@@ -70,6 +72,7 @@ import {
   instrumentOf,
   soundOps,
 } from './arrangement-score'
+import { VIBE_META, type VibeSetting } from './vibes'
 import {
   BRUSH_PINNED_INSERTS,
   LIVE_ENGINE_OPTIONS,
@@ -90,6 +93,8 @@ export const BOUNCE_TAIL_MARGIN_SEC = 0.25
 /** The fade a tail gets when it is still sounding at the cap. */
 export const BOUNCE_CUT_FADE_SEC = 2
 export const BOUNCE_BIT_DEPTH: WavBitDepth = 24
+/** A stroke this close under the lead-in's start is on it, worked out with another rounding. */
+const LEAD_EDGE_SEC = 1e-6
 /** The block an audio context renders in: a note can only start on one. */
 export const RENDER_QUANTUM_FRAMES = 128
 
@@ -115,6 +120,8 @@ export interface StripState {
 /** One sound's part of the mix: its strokes, its level lane, its mixer row and its effects. */
 export interface BrushState {
   sampleId: number
+  /** How long the sound's lane is when it loops at a length of its own (`audio/realign.ts`). Absent: the field's loop. */
+  laneSec?: number
   buffer: AudioBuffer | null
   clips: Clip[]
   automation: Breakpoint[]
@@ -145,6 +152,8 @@ export interface MixState {
   /** A bypassed plate is left in, bypassed: it is the master's pinned insert. */
   plateBypass: boolean
   masterEffects: DeviceState[]
+  /** The vibe of the piece: its room and its medium (`vibes.ts`). */
+  vibe: VibeSetting
   /** The bus all painted sound runs through. */
   clips: { strip: StripState; effects: DeviceState[] }
   brushes: BrushState[]
@@ -247,12 +256,14 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
     plate: deviceState(live.plate),
     plateBypass: live.plate.bypass,
     masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states),
+    vibe: { ...live.vibe },
     clips: {
       strip: stripState(live.clips.strip),
       effects: effectsOf(live.clips.strip.inserts, 0, states),
     },
     brushes: live.brushTracks().map(({ sampleId, track, automation }) => ({
       sampleId,
+      ...(track.loopLengthSec != null ? { laneSec: track.loopLengthSec } : {}),
       buffer: live.sample(sampleId)?.buffer ?? null,
       clips: track.clips.all().map((clip) => ({ ...clip })),
       automation: automation.breakpoints.map((point) => ({ ...point })),
@@ -323,13 +334,52 @@ function unrollLane(
   return out
 }
 
+/** How long before a loop's lead-in ends a lane lets go of its last value there, for the piece's first. */
+const LEAD_JOIN_SEC = 0.001
+
 /**
- * The brushes with passes of the loop laid end to end: pass `n` (from 0)
- * has, `n` loops along, the strokes that sound on it with this seed. No
- * clip keeps a chance, so the render plays exactly what is laid out.
+ * A lane over the piece, with the last `leadSec` before `totalSec` put in
+ * front of it: what a loop is led in with when the lane does not come round
+ * with the field. The lead-in starts on the value the lane has there, goes
+ * the way it was going, and gives way to the piece's first value at the join.
+ */
+function leadLane(points: readonly Breakpoint[], totalSec: number, leadSec: number): Breakpoint[] {
+  if (points.length === 0) return []
+  const lane = new ParamLane({ breakpoints: points })
+  const from = totalSec - leadSec
+  const join = totalSec - LEAD_JOIN_SEC
+  // The segment the lead-in starts part-way through keeps its shape.
+  const under = [...points].reverse().find((point) => point.timeSec <= from)
+  const out: Breakpoint[] = [
+    { timeSec: 0, value: lane.valueAt(from), ...(under?.curve ? { curve: under.curve } : {}) },
+  ]
+  for (const point of points) {
+    if (point.timeSec > from && point.timeSec < join) {
+      out.push({ ...point, timeSec: point.timeSec - from })
+    }
+  }
+  out.push({ timeSec: leadSec - LEAD_JOIN_SEC, value: lane.valueAt(join), curve: 'step' })
+  if (points[0].timeSec > 0) out.push({ timeSec: leadSec, value: points[0].value, curve: 'step' })
+  for (const point of points) out.push({ ...point, timeSec: leadSec + point.timeSec })
+  return out
+}
+
+/**
+ * The brushes with `passes` passes of the loop laid end to end: pass `n`
+ * (from 0) has, `n` loops along, the strokes that sound on it with this
+ * seed. No clip keeps a chance, so the render plays exactly what is laid out.
  *
- * As a loop, the last pass comes once more in front of the first
- * (`passOrder`).
+ * A sound whose lane loops at a length of its own is laid out at that length
+ * for as long as the field's passes last, and its chances are drawn on its
+ * own passes, so the file has the lanes sliding apart as they do live. The
+ * file ends with the field's last pass: a lane's pass that begins before
+ * then is in it, with the strokes that start before then.
+ *
+ * As a loop, what is heard over the last pass of the field comes once more
+ * in front of the first: the last pass itself (`passOrder`), and of a lane
+ * with a length of its own whatever it plays in that stretch. The file
+ * closes on itself in sound either way; it closes on itself as a piece when
+ * the lanes are back at their starts at its end (`loopComesRound`).
  */
 export function unrollPasses(
   brushes: readonly BrushState[],
@@ -339,26 +389,64 @@ export function unrollPasses(
   shape: BounceShape = 'one-shot',
 ): BrushState[] {
   const loop = shape === 'loop'
-  const order = passOrder(passes, shape)
+  const totalSec = passes * passSec
+  const leadSec = loop ? passSec : 0
+  // The passes of the field in the render, the lead-in counted.
+  const places = passOrder(passes, shape).length
   return brushes.map((brush) => {
+    const laneSec = brush.laneSec ?? passSec
+    const own = laneSec !== passSec
+    const lanePasses = own ? lanePassesIn(laneSec, totalSec) : passes
+    const lead: Clip[] = []
     const clips: Clip[] = []
-    order.forEach((pass, place) => {
-      const lead = loop && place === 0
+    for (let pass = 0; pass < lanePasses; pass += 1) {
       for (const clip of brush.clips) {
+        const startSec = clip.startSec + pass * laneSec
+        if (own && startSec >= totalSec) continue
         if (!strokeSounds({ id: clip.id, chance: clip.chance ?? 1 }, pass, seed)) continue
         const { chance: _chance, ...played } = clip
         clips.push({
           ...played,
-          id: lead ? leadClipId(clip.id) : passClipId(clip.id, pass),
-          startSec: clip.startSec + place * passSec,
+          id: passClipId(clip.id, pass),
+          // A lane of the field's length is counted in whole passes, as the field is.
+          startSec: own ? leadSec + startSec : clip.startSec + (places - passes + pass) * passSec,
         })
+        if (!loop) continue
+        // Where the stroke starts in the lead-in, when it starts there at all.
+        const leadAt = own
+          ? startSec - (totalSec - leadSec)
+          : pass === passes - 1
+            ? clip.startSec
+            : -1
+        if (leadAt > -LEAD_EDGE_SEC) {
+          lead.push({ ...played, id: leadClipId(clip.id), startSec: Math.max(0, leadAt) })
+        }
       }
-    })
-    return {
-      ...brush,
-      clips,
-      automation: unrollLane(brush.automation, order.length, passSec, !loop),
     }
+    const automation = !own
+      ? unrollLane(brush.automation, places, passSec, !loop)
+      : loop
+        ? leadLane(unrollLane(brush.automation, lanePasses, laneSec, false), totalSec, leadSec)
+        : unrollLane(brush.automation, lanePasses, laneSec)
+    return { ...brush, clips: [...lead, ...clips], automation }
+  })
+}
+
+/**
+ * Whether a loop of `passes` passes ends with every lane back at its start,
+ * so that played round it is the piece coming round and not a cut back to
+ * the beginning. Always, when every lane is the field's length.
+ */
+export function loopComesRound(
+  laneSecs: readonly number[],
+  passes: number,
+  passSec: number = LOOP_LENGTH_SEC,
+): boolean {
+  const totalSec = passes * passSec
+  return laneSecs.every((laneSec) => {
+    if (laneSec === passSec) return true
+    const turns = totalSec / laneSec
+    return Math.abs(turns - Math.round(turns)) * laneSec <= LEAD_EDGE_SEC
   })
 }
 
@@ -723,17 +811,20 @@ export interface Bounce extends Rendered {
 /**
  * The document a render starts from. The engine takes its loop from the
  * score, so the one pass is declared there: no wrap, and no end for a stroke
- * that overhangs the loop to be cut at. Its master is bare. With
- * `instrument`, the keys play the captured one from the first frame: it is
- * made on its settings and its state instead of gliding there from its
- * defaults.
+ * that overhangs the loop to be cut at. Its master is bare, and the vibe is
+ * declared there too. With `instrument`, the keys play the captured one from
+ * the first frame: it is made on its settings and its state instead of
+ * gliding there from its defaults.
  */
-function onePassScore(instrument?: InstrumentState): Score {
+function onePassScore(vibe: VibeSetting, instrument?: InstrumentState): Score {
   const score = createArrangementScore()
   score.transport.loop = { enabled: false, lengthSec: null }
   // The master's effects are the captured ones, the limiter among them when
   // it is on: the one a new piece starts with would be a second.
   score.master.inserts = []
+  // The engine takes the vibe from the document as it is built: the room and
+  // the medium are there before the first stroke.
+  score.meta = { ...score.meta, [VIBE_META]: { id: vibe.id, amount: vibe.amount } }
   const device = instrumentOf(score)
   if (instrument && device) {
     device.deviceId = instrument.id
@@ -835,7 +926,7 @@ export async function renderBounce(
             // Handed over at creation, so it starts on its values instead of gliding from its defaults.
             plate: { ...devices.plate, params: mix.plate.params },
           },
-          new ScoreDocument(onePassScore(playing ? mix.instrument : undefined)),
+          new ScoreDocument(onePassScore(mix.vibe, playing ? mix.instrument : undefined)),
         )
         built.offline = offline
         await applyMix(offline, mix, playing)

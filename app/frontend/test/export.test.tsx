@@ -14,6 +14,8 @@ import type { BounceOptions, Rendered } from '@/audio/bounce'
 import { NO_NOTES } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MAX_EXPORT_PASSES } from '@/audio/passes'
+import { realignPlan } from '@/audio/realign'
+import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
 import {
   bounceFileName,
   exportDoneNote,
@@ -42,8 +44,10 @@ import ExportPanel, {
 import { formatShortcutKeys, isMacPlatform, shortcutKeys } from '@/pages/live/keymap'
 import {
   DEFAULT_EXPORT_SETTINGS,
+  comesRoundAt,
   exportLengthSec,
   formatFiles,
+  passesToComeRound,
   readStoredExportChoices,
   storeExportChoices,
   type ExportSettings,
@@ -196,6 +200,72 @@ describe('ExportPanel', () => {
     expect(text('export-length-line')).toBe('0:32')
     expect(button('export-passes-fewer').disabled).toBe(true)
     expect(lengthLine({ shape: 'loop', passes: MAX_EXPORT_PASSES })).toBe('21:20')
+  })
+
+  it('says how long the passes are at the tempo the field has', () => {
+    try {
+      // Sixteen bars at 60 bpm are 64 s.
+      setFieldTempo(60)
+      expect(exportLengthSec(1)).toBe(64)
+      expect(lengthLine({ shape: 'loop', passes: 3 })).toBe('3:12')
+      panel({ settings: { format: 'wav', shape: 'one-shot', passes: 2 } })
+      expect(text('export-length-line')).toBe('2:08 + tail')
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+    expect(exportLengthSec(1)).toBe(32)
+  })
+
+  it('with Realign on, says whether a loop ends where the sounds are back together, and offers the length where it does', () => {
+    const shell = (props: PanelProps) => (
+      <div data-lm-theme="graphite">
+        <div className="al-bar">
+          <ExportPanel {...props} />
+        </div>
+      </div>
+    )
+    const loop = (passes: number): ExportSettings => ({ format: 'wav', shape: 'loop', passes })
+    const { onSettingsChange, view, props } = panel({ settings: loop(3), comesRound: 19 })
+    expect(text('export-shape-line')).toBe(shapeLine('loop', 3, 19))
+    expect(shapeLine('loop', 3, 19)).toContain('the sounds are apart at the end')
+    expect(shapeLine('loop', 3, 19)).toContain('They meet after 19 passes.')
+    expect(button('export-passes-round').textContent).toBe('Meets at 19')
+    expect(button('export-passes-round').getAttribute('data-lm-info')).toContain('19 passes, 10:08')
+    fireEvent.click(button('export-passes-round'))
+    expect(onSettingsChange).toHaveBeenLastCalledWith({ passes: 19 })
+
+    // There, and at twice round, the file comes round as the piece does.
+    view.rerender(shell({ ...props, settings: loop(19) }))
+    expect(text('export-shape-line')).toContain('back together at the end')
+    expect(screen.queryByTestId('export-passes-round')).toBeNull()
+    expect(shapeLine('loop', 38, 19)).toBe(shapeLine('loop', 19, 19))
+
+    // Lanes that do not meet within an export: nothing to offer.
+    view.rerender(shell({ ...props, settings: loop(3), comesRound: null }))
+    expect(text('export-shape-line')).toContain('They do not meet within an export.')
+    expect(screen.queryByTestId('export-passes-round')).toBeNull()
+
+    // A one shot is the piece from its start either way; the length is still on offer.
+    view.rerender(shell({ ...props, settings: { ...loop(3), shape: 'one-shot' }, comesRound: 19 }))
+    expect(text('export-shape-line')).toBe(shapeLine('one-shot'))
+    expect(button('export-passes-round').disabled).toBe(false)
+
+    // Every lane the field's length: a loop of any length comes round, and says only what it always did.
+    view.rerender(shell({ ...props, settings: loop(3), comesRound: undefined }))
+    expect(text('export-shape-line')).toBe(shapeLine('loop'))
+    expect(screen.queryByTestId('export-passes-round')).toBeNull()
+
+    // Not while an export runs.
+    view.rerender(
+      shell({
+        ...props,
+        settings: loop(3),
+        comesRound: 19,
+        startedAt: 0,
+        progress: { phase: 'rendering', fraction: 0.2, renderedSec: 20, totalSec: 128 },
+      }),
+    )
+    expect(button('export-passes-round').disabled).toBe(true)
   })
 
   it('exports on the big cell, which is off until there is something to render', () => {
@@ -390,6 +460,7 @@ describe('ExportPanel', () => {
       { enabled: false },
       { open: false },
       { settings: { format: 'both', shape: 'loop', passes: 3 } },
+      { settings: { format: 'wav', shape: 'loop', passes: 3 }, comesRound: 19 },
       { startedAt: 0, progress: { phase: 'encoding', fraction: 0.9, renderedSec: 64, totalSec: 64 } },
       { result: result() },
       { result: result({ settings: { format: 'both', shape: 'loop', passes: 1 } }), error: 'It failed.' },
@@ -462,6 +533,31 @@ describe('export settings', () => {
     expect(exportLengthSec(1)).toBe(32)
     expect(exportLengthSec(10)).toBe(320)
     expect(exportLengthSec(1000)).toBe(MAX_EXPORT_PASSES * 32)
+  })
+
+  it('finds the fewest passes after which lanes of their own length are back together', () => {
+    // Every lane the field's: nothing to find, any length comes round.
+    expect(passesToComeRound([])).toBeUndefined()
+    expect(passesToComeRound([32, 32])).toBeUndefined()
+    expect(comesRoundAt(7, undefined)).toBe(true)
+    // What Realign's 10 minutes gives two sounds at 120 bpm: 19 passes of the field hold 16 of the second lane.
+    const plan = realignPlan('10m', 3, 32)
+    expect(passesToComeRound(plan.lengthsSec.slice(0, 2))).toBe(19)
+    expect(passesToComeRound(plan.lengthsSec)).toBe(19)
+    expect(comesRoundAt(19, 19)).toBe(true)
+    expect(comesRoundAt(38, 19)).toBe(true)
+    expect(comesRoundAt(20, 19)).toBe(false)
+    // At another tempo the field and its lanes are other lengths, and it is still the plan's passes.
+    for (const loopSec of [16, 25.6, 96]) {
+      const at = realignPlan('10m', 3, loopSec)
+      expect(passesToComeRound(at.lengthsSec, loopSec), String(loopSec)).toBe(
+        Math.round(at.meetsEverySec([0, 1, 2]) / loopSec),
+      )
+    }
+    // An hour is more passes than an export holds, and Never never meets.
+    expect(passesToComeRound(realignPlan('1h', 2, 32).lengthsSec)).toBeNull()
+    expect(passesToComeRound(realignPlan('never', 2, 32).lengthsSec)).toBeNull()
+    expect(comesRoundAt(40, null)).toBe(false)
   })
 })
 
