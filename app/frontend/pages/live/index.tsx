@@ -151,6 +151,7 @@ import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { useDisplaySize } from './display-size'
+import Grit from './grit'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -2788,7 +2789,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           />
         </AgentWindow>
         <header
-          className="workstation-region sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]"
+          className="workstation-region lm-pane al-top sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
           data-rows={layout.headerRows}
           data-menu={layout.menuBar ? (menuOpen ? 'open' : 'closed') : undefined}
@@ -2986,7 +2987,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             type="button"
             onClick={() => setInfoView(!infoView)}
             aria-pressed={infoView}
-            className={`al-cell w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
+            className={`al-cell al-gap w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
             data-testid="info-toggle"
             {...infoProps(
               'Info',
@@ -3510,6 +3511,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPointerUp={endDrag}
           />
         </DeviceStrip>
+        <Grit scheme={scheme} />
       </main>
     </LiveMixProvider>
   )

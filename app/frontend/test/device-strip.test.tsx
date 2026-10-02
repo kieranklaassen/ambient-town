@@ -2679,6 +2679,38 @@ describe('The mix', () => {
   })
 })
 
+describe('A strip of the Mix as a channel of a console', () => {
+  const strip = (id: string) => screen.getByTestId(`mixer-strip-${id}`)
+
+  it('has a fader with a cap and a meter lit in segments', () => {
+    render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+    for (const id of ['keys', 'master']) {
+      expect(strip(id).querySelector('.al-strip__level.lm-well')).not.toBeNull()
+      expect(strip(id).querySelector('.al-strip__fader .lm-fader--cap')).not.toBeNull()
+      expect(strip(id).querySelector('.lm-meter--segments')).not.toBeNull()
+    }
+  })
+
+  it('reads its scale as a ruler: numbers, the floor, 0 marked, and marks between', () => {
+    render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+    const scale = strip('keys').querySelector('.al-strip__scale')!
+    const numbers = [...scale.querySelectorAll('span')]
+    expect(numbers.at(-1)!.textContent).toBe('∞')
+    expect(numbers.filter((mark) => mark.hasAttribute('data-unity')).map((mark) => mark.textContent)).toEqual(['0'])
+    expect(scale.querySelectorAll('i')).toHaveLength(6)
+  })
+
+  it('shows the held peak beside the level, and nothing held before any sound', () => {
+    render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+    const peak = screen.getByTestId('mixer-strip-keys-peak')
+    expect(peak.tagName).toBe('OUTPUT')
+    expect(peak.textContent).toBe('−∞')
+    expect(peak.hasAttribute('data-hot')).toBe(false)
+    // The Master has its Peak and RMS rows already.
+    expect(screen.queryByTestId('mixer-strip-master-peak')).toBeNull()
+  })
+})
+
 describe('The mix under a swipe', () => {
   it('leaves a fader where it is when the wheel passes over it, so the strips can scroll', async () => {
     const { live } = await buildEngine()

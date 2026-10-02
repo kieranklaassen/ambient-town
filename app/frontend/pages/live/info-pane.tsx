@@ -35,7 +35,7 @@ export const INFO_ABOUT: InfoEntry = {
 export default function InfoPane({ root, onHide, className = '', style, fillsFoot = false, children }: InfoPaneProps) {
   return (
     <section
-      className={`workstation-region relative border-t border-r border-al-rule bg-al-panel ${className}`}
+      className={`workstation-region lm-pane al-info-pane relative border-t border-r border-al-rule bg-al-panel ${className}`}
       style={style}
       data-testid="info-pane"
       data-fill-block-end={fillsFoot ? '' : undefined}
