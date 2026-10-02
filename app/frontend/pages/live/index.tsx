@@ -59,6 +59,7 @@ import {
 import { NoteRouter } from '@/audio/play-tools'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
+import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
@@ -201,6 +202,7 @@ import { useSampleLoader, type SampleLoading } from './use-sample-loader'
 import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
+import { useMake, type MadeThing } from './use-make'
 import { useLiveInput } from './use-live-input'
 import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
@@ -385,6 +387,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [agentServer, signedIn],
   )
   const agent = useAgent({ server: agentAccess, storage: browserStorage() })
+  // The browser's Make row: a few words, and the agent makes a sample, an instrument preset or an effect preset.
+  const [madeInWords, setMadeInWords] = useState<MadeThing | null>(null)
+  const make = useMake({ agent: agent.window, mode: browserView.mode, onMade: setMadeInWords })
+  // Its list picks what was made once: on another list it is let go, so coming back picks nothing.
+  useEffect(() => setMadeInWords(null), [browserView.mode])
   // New sounds from the browser's Generate row, and the key of the piece as
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
@@ -2456,6 +2463,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const from = source && recipe.source !== null ? { key: sampleLoading.audioKey(recipe.source), audio: source } : null
       return renders.audio({ kind: 'made', recipe, ...(from ? { source: from } : {}) }, 'now')
     },
+    renderTrial: (patch, feed) => {
+      const renders = sampleLoading.renders()
+      if (!renders) return null
+      const from = feed ? { key: sampleLoading.audioKey(feed.soundId), audio: feed.audio } : null
+      return renders.audio({ kind: 'trial', patch, ...(from ? { feed: from } : {}) }, 'now')
+    },
     performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
@@ -3030,6 +3043,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           factorySamples={factoryItems}
           madeSamples={madeSamples}
           generate={generate.controls}
+          make={<MakeRow make={make} />}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}
@@ -3054,6 +3068,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onPreview={factory.previewPreset}
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
+              reveal={madeInWords?.kind === 'instrument' ? String(madeInWords.id) : null}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
@@ -3072,6 +3087,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onPreview={factory.previewChain}
               made={madeLibrary.chains}
               onDelete={(chain) => made.removePatch(chain.id)}
+              reveal={madeInWords?.kind === 'effect' ? String(madeInWords.id) : null}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />

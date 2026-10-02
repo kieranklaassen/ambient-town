@@ -39,6 +39,7 @@ function buildModel(overrides: Partial<AgentWindowModel> = {}) {
     canResume: false,
     usage: { input: 0, output: 0 },
     send: vi.fn<AgentWindowModel['send']>(),
+    ask: vi.fn<AgentWindowModel['ask']>(async () => ({ outcome: 'held' })),
     stop: vi.fn<AgentWindowModel['stop']>(),
     resume: vi.fn<AgentWindowModel['resume']>(),
     clear: vi.fn<AgentWindowModel['clear']>(),

@@ -12,6 +12,7 @@ import type {
   ControlSurface,
   ControlTarget,
   LoadedSample,
+  Patch,
   PlanarAudio,
   SoundKind,
 } from '@kieranklaassen/live-mix'
@@ -309,6 +310,14 @@ export interface AgentHost {
    * the caller then renders it itself with `renderContext`.
    */
   renderMade?(recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> | null
+  /**
+   * Twelve seconds of a patch as it leaves the patch, to be measured
+   * (patch-meter.ts), rendered off the page's own thread and kept like a made
+   * sound. `feed` is the sound a sample instrument plays, or the one a chain
+   * is fed in place of the dry electric piano. Null and absent as for
+   * `renderMade`.
+   */
+  renderTrial?(patch: Patch, feed?: { soundId: number; audio: PlanarAudio }): Promise<PlanarAudio> | null
   /** What the header's CPU and memory meter reads, as it is now. */
   performance(): PerformanceReading
 

@@ -1,12 +1,13 @@
 // What the app renders offline, written down as data: a factory sound, a
-// preset or a chain to hear before it is loaded, a sound made in the app.
+// preset or a chain to hear before it is loaded, a sound made in the app, a
+// patch tried so it can be measured.
 // A job names everything its audio depends on, so it can be handed to a
 // worker (render-pool.ts), told apart from every other job by its key, and
 // its audio kept from one visit to the next (render-store.ts). Boundary rule
 // (plan KTD-8 / R16): this module imports nothing from Inertia, pages, or
 // server state, and nothing that needs a window: it also runs in a worker.
 
-import type { PlanarAudio } from '@kieranklaassen/live-mix'
+import type { Patch, PlanarAudio } from '@kieranklaassen/live-mix'
 import { FACTORY_SOUNDS, type FactorySound } from '@kieranklaassen/live-mix/dsp'
 
 import {
@@ -20,6 +21,7 @@ import {
 } from './factory'
 import { renderMadeSound } from './made-render'
 import type { MadeSound } from './made-sounds'
+import { renderTrial } from './patch-meter'
 
 /** Audio a job plays or processes, with the name it goes by in the job's key. */
 export interface JobAudio {
@@ -37,6 +39,12 @@ export type RenderJob =
   | { kind: 'chain'; patch: ChainPatch; input?: JobAudio }
   /** A sound made in the app; `source` is the sound it plays or processes. */
   | { kind: 'made'; recipe: MadeSound; source?: JobAudio }
+  /**
+   * Twelve seconds of a patch as it leaves the patch, to be measured
+   * (patch-meter.ts); `feed` is what a sample instrument plays, or what a
+   * chain is fed in place of the dry electric piano.
+   */
+  | { kind: 'trial'; patch: Patch; feed?: JobAudio }
 
 const soundsById = new Map(FACTORY_SOUNDS.map((sound) => [sound.id, sound]))
 
@@ -69,6 +77,11 @@ function recipeStamp(recipe: MadeSound): string {
   return stampOf({ devices, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
 }
 
+/** What of a patch its trial reads: its devices, and the category its phrase goes by. Its name and description are not heard. */
+function trialStamp(patch: Patch): string {
+  return stampOf({ instrument: patch.instrument, effects: patch.effects, category: patch.category })
+}
+
 /**
  * What tells a job's audio from every other job's: the same key is the same
  * audio at a given sample rate. Null when the job runs on audio that has no
@@ -89,6 +102,9 @@ export function renderJobKey(job: RenderJob): string | null {
     case 'made':
       if (job.source && job.source.key === null) return null
       return `made:${recipeStamp(job.recipe)}:${job.source?.key ?? 'none'}`
+    case 'trial':
+      if (job.feed && job.feed.key === null) return null
+      return `trial:${trialStamp(job.patch)}:${job.feed?.key ?? 'none'}`
   }
 }
 
@@ -106,6 +122,12 @@ export function runRenderJob(job: RenderJob, context: FactoryRenderContext): Pro
       return renderChain(job.patch, context, job.input?.audio)
     case 'made':
       return renderMadeSound(job.recipe, { ...context, source: job.source?.audio })
+    case 'trial':
+      return renderTrial(
+        job.patch,
+        context,
+        job.patch.instrument ? { sample: job.feed?.audio } : { input: job.feed?.audio },
+      )
   }
 }
 
@@ -158,6 +180,10 @@ export function compactJob(job: RenderJob): RenderJob {
     case 'made': {
       const source = compact(job.source)
       return source === job.source ? job : { ...job, source }
+    }
+    case 'trial': {
+      const feed = compact(job.feed)
+      return feed === job.feed ? job : { ...job, feed }
     }
   }
 }
