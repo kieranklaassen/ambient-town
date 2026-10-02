@@ -114,6 +114,10 @@ export function takeLatency(input: {
   return { sec: Math.max(0, out + into), source: 'estimated' }
 }
 
+const MICROPHONE_NOT_ALLOWED = 'The microphone is not allowed on this page.'
+const MICROPHONE_NOT_FOUND = 'No microphone was found.'
+const MICROPHONE_NOT_STARTED = 'The microphone is in use elsewhere or could not be started.'
+
 /** The browser's names for the ways a microphone is refused. */
 const NOT_ALLOWED = new Set(['NotAllowedError', 'SecurityError', 'PermissionDeniedError'])
 const NOT_FOUND = new Set(['NotFoundError', 'OverconstrainedError', 'DevicesNotFoundError'])
@@ -126,9 +130,55 @@ const NOT_STARTED = new Set(['NotReadableError', 'AbortError', 'TrackStartError'
  */
 export function microphoneRefusal(failure: unknown): string {
   const name = failure instanceof Error || failure instanceof DOMException ? failure.name : ''
-  if (NOT_ALLOWED.has(name)) return 'The microphone is not allowed on this page.'
-  if (NOT_FOUND.has(name)) return 'No microphone was found.'
-  if (NOT_STARTED.has(name)) return 'The microphone is in use elsewhere or could not be started.'
+  if (NOT_ALLOWED.has(name)) return MICROPHONE_NOT_ALLOWED
+  if (NOT_FOUND.has(name)) return MICROPHONE_NOT_FOUND
+  if (NOT_STARTED.has(name)) return MICROPHONE_NOT_STARTED
   if (name === 'Error' && failure instanceof Error && failure.message) return failure.message
   return 'The microphone could not be opened.'
+}
+
+/** Where the app runs, as far as that decides who allows it a microphone. */
+export type MicrophonePlace = 'browser' | 'frame' | 'desktop'
+
+/** A page inside another page is given a microphone only if that page passes one on. */
+export function microphonePlace(
+  page: { ambientLiveDesktop?: unknown; self?: unknown; top?: unknown } = globalThis,
+): MicrophonePlace {
+  if (page.ambientLiveDesktop) return 'desktop'
+  try {
+    if (page.self !== undefined && page.top != null && page.self !== page.top) return 'frame'
+  } catch {
+    // A page that may not look at the one round it is inside one.
+    return 'frame'
+  }
+  return 'browser'
+}
+
+/** What to do about an input that could not be opened. */
+function inputAdvice(reason: string | null, place: MicrophonePlace): string {
+  if (reason === MICROPHONE_NOT_ALLOWED) {
+    if (place === 'frame') {
+      return 'It is shown inside another page, which does not pass a microphone on: open the app in a tab of its own, or in the desktop app.'
+    }
+    if (place === 'desktop') {
+      return 'Allow this app under System Settings, Privacy & Security, Microphone, then press Record again.'
+    }
+    return 'Allow the microphone for this page in the browser, beside the address, then press Record again.'
+  }
+  if (reason === MICROPHONE_NOT_FOUND) {
+    return 'Plug an input in or switch it on, then pick it under Device on the Input tab.'
+  }
+  if (reason === MICROPHONE_NOT_STARTED) {
+    return 'Close what is holding it, or pick another under Device on the Input tab.'
+  }
+  return 'The Input tab has the device to pick and says more.'
+}
+
+/**
+ * Why a press on Record did not record, when the live input could not be
+ * opened for it: what Record needs, what the browser said, and what to do.
+ * `reason` is the input's own refusal, null when it gave none.
+ */
+export function recordRefusal(reason: string | null, place: MicrophonePlace = microphonePlace()): string {
+  return `Record needs the live input. ${reason ?? 'It could not be opened.'} ${inputAdvice(reason, place)}`
 }

@@ -213,6 +213,108 @@ describe('the record button', () => {
     return onRecordToggle
   }
 
+  describe('after a press that could not record', () => {
+    const WHY = 'Record needs the live input. No microphone was found. Plug an input in or switch it on, then pick it under Device on the Input tab.'
+
+    function renderRefused(props: Partial<Parameters<typeof Transport>[0]> = {}) {
+      const onShowInput = vi.fn()
+      const base = {
+        transport: 'playing' as TransportState,
+        playhead: createPlayheadStore(),
+        loopEnabled: true,
+        onTransportChange: vi.fn(),
+        onLoopEnabledChange: vi.fn(),
+        recording: 'idle' as const,
+        recordEnabled: true,
+        onRecordToggle: vi.fn(),
+        onShowInput,
+      }
+      const shell = (extra: Partial<Parameters<typeof Transport>[0]>) => (
+        <div data-lm-theme="graphite">
+          <div className="al-bar">
+            <Transport {...base} recordError={WHY} {...props} {...extra} />
+          </div>
+          <button type="button" data-testid="elsewhere">
+            Elsewhere
+          </button>
+        </div>
+      )
+      const view = render(shell({}))
+      return { onShowInput, rerender: (extra: Partial<Parameters<typeof Transport>[0]>) => view.rerender(shell(extra)) }
+    }
+
+    it('says why under the button, in full, and rings the button', () => {
+      renderRefused()
+      const record = screen.getByTestId('transport-record') as HTMLButtonElement
+      expect(record.hasAttribute('data-refused')).toBe(true)
+      expect(record.className).toContain('al-record--refused')
+      expect(record.title).toBe(`Recording did not start: ${WHY}`)
+      expect(record.getAttribute('data-lm-info')).toContain(WHY)
+      const note = screen.getByTestId('record-note')
+      expect(note.getAttribute('aria-label')).toBe('Recording did not start')
+      const text = screen.getByTestId('record-note-text')
+      expect(text.textContent).toBe(WHY)
+      expect(text.getAttribute('role')).toBe('alert')
+      // The whole reason shows: it wraps, it is not cut to a line.
+      expect(text.className).not.toContain('truncate')
+    })
+
+    it('takes no focus: the hands are on an instrument', () => {
+      renderRefused()
+      expect(screen.getByTestId('record-note').contains(document.activeElement)).toBe(false)
+    })
+
+    it('goes to the Input tab from there, and shuts', () => {
+      const { onShowInput } = renderRefused()
+      const show = screen.getByTestId('record-note-input')
+      expect(show.getAttribute('data-lm-info')).toContain('Input tab')
+      fireEvent.click(show)
+      expect(onShowInput).toHaveBeenCalledTimes(1)
+      expect(screen.queryByTestId('record-note')).toBeNull()
+      // The button stays ringed until the next press: the reason is still in its title.
+      expect(screen.getByTestId('transport-record').hasAttribute('data-refused')).toBe(true)
+    })
+
+    it('shuts on Close, on Escape from inside it and on a press anywhere else', () => {
+      const { rerender } = renderRefused()
+      fireEvent.click(screen.getByTestId('record-note-close'))
+      expect(screen.queryByTestId('record-note')).toBeNull()
+
+      // The next press on Record clears the reason; a second refusal says it again.
+      rerender({ recordError: null })
+      expect(screen.getByTestId('transport-record').hasAttribute('data-refused')).toBe(false)
+      rerender({ recordError: WHY })
+      fireEvent.keyDown(screen.getByTestId('record-note-close'), { key: 'Escape' })
+      expect(screen.queryByTestId('record-note')).toBeNull()
+
+      rerender({ recordError: null })
+      rerender({ recordError: WHY })
+      fireEvent.pointerDown(screen.getByTestId('elsewhere'))
+      expect(screen.queryByTestId('record-note')).toBeNull()
+    })
+
+    it('stays for a press on the record button itself, which is the next try', () => {
+      renderRefused()
+      fireEvent.pointerDown(screen.getByTestId('transport-record'))
+      expect(screen.getByTestId('record-note')).toBeTruthy()
+    })
+
+    it('is not there while a take is being recorded, or with nothing to say', () => {
+      renderRefused({ recording: 'recording' })
+      expect(screen.queryByTestId('record-note')).toBeNull()
+      expect(screen.getByTestId('transport-record').hasAttribute('data-refused')).toBe(false)
+      cleanup()
+      renderRefused({ recordError: null })
+      expect(screen.queryByTestId('record-note')).toBeNull()
+    })
+
+    it('has only Close where the page has no Input tab to show', () => {
+      renderRefused({ onShowInput: undefined })
+      expect(screen.queryByTestId('record-note-input')).toBeNull()
+      expect(screen.getByTestId('record-note-close')).toBeTruthy()
+    })
+  })
+
   it('is there when the page records, and toggles the recording', () => {
     const onRecordToggle = renderTransport()
     const record = screen.getByTestId('transport-record') as HTMLButtonElement
@@ -364,7 +466,7 @@ function strokePlaceOf(rows: { row: number; rows: number }) {
 describe('useLiveRecording', () => {
   /** A stand-in for the engine and the arrangement: what the hook asks of each. */
   function setup(
-    options: { layerFadeDb?: number; input?: boolean; transport?: TransportState; depth?: number } = {},
+    options: { layerFadeDb?: number; input?: boolean; transport?: TransportState; depth?: number; refusal?: string } = {},
   ) {
     const order: string[] = []
     let handlers: LoopRecordingHandlers | null = null
@@ -418,6 +520,7 @@ describe('useLiveRecording', () => {
         engineRef: { current: engine as unknown as LiveEngine },
         arrangement: arrangement as unknown as Arrangement,
         ensureInput,
+        inputRefusal: options.refusal === undefined ? undefined : () => options.refusal!,
         latencySec: () => 0.02,
         layerFadeDb: () => fade.db,
         transportRef,
@@ -489,6 +592,27 @@ describe('useLiveRecording', () => {
     expect(hook.result.current.state).toBe('idle')
     expect(hook.result.current.error).toMatch(/input could not be opened/)
     expect(engine.loopRecorder).not.toHaveBeenCalled()
+  })
+
+  it('says it in the page\'s words, which have the reason and what to do, and lets go of it on the next try', async () => {
+    const refusal = 'Record needs the live input. No microphone was found. Plug an input in.'
+    const { hook, ensureInput, changeTransport } = setup({ input: false, refusal })
+    await act(() => hook.result.current.start())
+    expect(hook.result.current.error).toBe(refusal)
+    // The loop was not started for a recording that did not start.
+    expect(changeTransport).not.toHaveBeenCalled()
+    ensureInput.mockResolvedValueOnce(true)
+    await act(() => hook.result.current.start())
+    expect(hook.result.current.error).toBeNull()
+    expect(hook.result.current.state).toBe('recording')
+  })
+
+  it('lets go of the reason when told the input is on after all', async () => {
+    const { hook } = setup({ input: false, refusal: 'No input.' })
+    await act(() => hook.result.current.start())
+    expect(hook.result.current.error).toBe('No input.')
+    act(() => hook.result.current.clearError())
+    expect(hook.result.current.error).toBeNull()
   })
 
   it('lays a recorded layer on the field as a stroke of its own sound', async () => {

@@ -973,6 +973,12 @@
     color: var(--lm-bg);
   }
 
+  /* The last press could not record: the dot is ringed until the next one, and a note hangs under it. */
+  .al-record--refused {
+    outline: 1px solid var(--lm-danger);
+    outline-offset: -2px;
+  }
+
   /* The live input's level: a sunken track one cell high, filled from the left. */
   .al-input-meter {
     position: relative;

@@ -92,6 +92,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
   const captureRef = useRef(capture)
   captureRef.current = capture
   const busyRef = useRef(false)
+  // Why the input last could not be opened, there the moment `enable` answers: the state is a render behind.
+  const refusalRef = useRef<string | null>(null)
   const [devices, setDevices] = useState<InputDevice[]>([])
   const [latency, setLatency] = useState<ContextLatency | null>(null)
   const [measurement, setMeasurement] = useState<RoundTripMeasurement | null>(null)
@@ -168,8 +170,10 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
     async (deviceId: string | null = settingsRef.current.deviceId): Promise<boolean> => {
       const engine = engineRef.current
       if (!engine || busyRef.current) return false
+      refusalRef.current = null
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCapture({ ...IDLE_CAPTURE, error: 'No audio input in this browser.' })
+        refusalRef.current = 'No audio input in this browser.'
+        setCapture({ ...IDLE_CAPTURE, error: refusalRef.current })
         return false
       }
       busyRef.current = true
@@ -214,9 +218,10 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
         void refreshDevices()
         return true
       } catch (error) {
+        refusalRef.current = microphoneRefusal(error)
         setCapture({
           ...IDLE_CAPTURE,
-          error: microphoneRefusal(error),
+          error: refusalRef.current,
         })
         return false
       } finally {
@@ -336,6 +341,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
     compensation,
     compensationRef,
     captureRef,
+    /** Why the last `enable` could not open the input; null when it did, or gave no reason. */
+    refusal: () => refusalRef.current,
     /** Reads the list of inputs again: their names show once the microphone has been allowed. */
     refreshDevices,
     enable,

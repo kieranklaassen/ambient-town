@@ -76,6 +76,8 @@ interface UseLiveRecordingOptions {
   arrangement: Arrangement
   /** Makes sure there is a live input to record; false when there is none to be had. */
   ensureInput: () => Promise<boolean>
+  /** What to say when there is none: why, and what to do about it. Left out, the Input tab is pointed at. */
+  inputRefusal?: () => string
   /** How far takes are moved earlier, read when a recording starts. */
   latencySec: () => number
   /** How many dB the layers already laid down by a recording drop when its next one lands; 0 leaves them. */
@@ -295,7 +297,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     setError(null)
     try {
       if (!(await ensureInput())) {
-        setError('The live input could not be opened. The Input tab says why.')
+        setError(
+          optionsRef.current.inputRefusal?.() ?? 'The live input could not be opened. The Input tab says why.',
+        )
         move('idle')
         return
       }
@@ -349,7 +353,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  return { state, strokes, error, toggle, start, stop, clearError: () => setError(null) }
+  const clearError = useCallback(() => setError(null), [])
+
+  return { state, strokes, error, toggle, start, stop, clearError }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>
