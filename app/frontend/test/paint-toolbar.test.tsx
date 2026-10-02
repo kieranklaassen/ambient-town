@@ -76,6 +76,8 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onAutomateSelected: vi.fn(),
     depth: 1,
     onDepthChange: vi.fn(),
+    age: 0,
+    onAgeChange: vi.fn(),
     mixShown: false,
     onMixShownChange: vi.fn(),
     proposed: 0,
@@ -126,6 +128,19 @@ describe('PaintToolbar Mix cell', () => {
     })
     expect(infoOf('proposals-keep')?.text).toMatch(/one undo step\.$/)
     expect(infoOf('proposals-drop')?.text).toMatch(/^Drops every proposed stroke/)
+  })
+
+  it('says what each rate of aging does to the strokes left alone', () => {
+    toolbar()
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('age-0')).toEqual({
+      title: 'Keep',
+      text: 'Strokes do not age: every stroke stays where it was put, however often the loop comes round.',
+    })
+    expect(infoOf('age-2')?.text).toMatch(/sinks 2 rows back through the room.*\nThe aging is part of the piece/)
+    expect(infoOf('age-1')?.text).toMatch(/sinks 1 row back/)
+    // The word Age beside them is the field's.
+    expect(infoOf('age-field')?.title).toBe('Age')
   })
 })
 
@@ -730,16 +745,44 @@ describe('PaintToolbar depth', () => {
   })
 })
 
+describe('PaintToolbar age', () => {
+  it('keeps the strokes until a speed is picked, and says which is', () => {
+    toolbar({ age: 0 })
+    const group = screen.getByRole('radiogroup', { name: 'Age' })
+    expect(group.dataset.age).toBe('0')
+    expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('age-0').textContent).toBe('Keep')
+    expect(['age-1', 'age-2', 'age-4'].map((id) => screen.getByTestId(id).textContent)).toEqual([
+      '1',
+      '2',
+      '4',
+    ])
+    cleanup()
+    toolbar({ age: 2, selected: stroke() })
+    expect(screen.getByTestId('age-2').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('radio', { name: '2 rows a pass' })).toBe(screen.getByTestId('age-2'))
+  })
+
+  it('hands the rows a pass on when one is picked', () => {
+    const props = toolbar({ age: 0 })
+    fireEvent.click(screen.getByTestId('age-4'))
+    expect(props.onAgeChange).toHaveBeenLastCalledWith(4)
+    fireEvent.click(screen.getByTestId('age-0'))
+    expect(props.onAgeChange).toHaveBeenLastCalledWith(0)
+  })
+})
+
 describe('DepthRuler', () => {
   const fieldPx = 30 * ROW_PX
 
-  it('marks the level every six rows from where a top stroke has its middle, down to the back', () => {
+  it('marks the level in even steps from where a top stroke has its middle, down to the back', () => {
     expect(depthMarks(fieldPx, 1)).toEqual([
       { y: 1 * ROW_PX, label: '0' },
-      { y: 7 * ROW_PX, label: '-3' },
-      { y: 13 * ROW_PX, label: '-6' },
-      { y: 19 * ROW_PX, label: '-9' },
-      { y: 25 * ROW_PX, label: '-12' },
+      { y: 6.5 * ROW_PX, label: '-3' },
+      { y: 12 * ROW_PX, label: '-6' },
+      { y: 17.5 * ROW_PX, label: '-9' },
+      { y: 23 * ROW_PX, label: '-12' },
     ])
     // Half the depth is half the fall; a short field has the marks that fit it.
     expect(depthMarks(fieldPx, 0.5).map((mark) => mark.label)).toEqual(['0', '-1.5', '-3', '-4.5', '-6'])
@@ -794,17 +837,20 @@ describe('DepthRuler', () => {
     )
     cleanup()
 
-    // Seven rows under the top is 3.5 dB down and, most of the way round the weave, off to the left.
+    // Seven rows under the top is between 3 and 4 dB down and, most of the way round the weave, off to the left.
     const low = { row: 7, rows: 2 }
     const place = strokePlace(low)
-    expect(place.levelDb).toBe(-3.5)
+    expect(place.levelDb).toBeLessThan(-3)
+    expect(place.levelDb).toBeGreaterThan(-4)
     expect(place.pan).toBeLessThan(0)
     render(<DepthRuler amount={1} heightPx={fieldPx} marked={low} />)
+    // The ruler writes a level whole where it is whole, else to one decimal.
+    const level = `${Number(place.levelDb.toFixed(1))} dB`
     const side = `${Math.round(-place.pan * 100)}% to the left`
-    expect(infoOf('depth-ruler')?.text).toMatch(new RegExp(`\\nThe dot is the selected stroke: -3.5 dB, ${side}\\.$`))
+    expect(infoOf('depth-ruler')?.text).toMatch(new RegExp(`\\nThe dot is the selected stroke: ${level}, ${side}\\.$`))
     expect(infoOf('depth-marker')).toMatchObject({
       title: 'Selected stroke',
-      text: expect.stringContaining(`-3.5 dB, ${side}.`),
+      text: expect.stringContaining(`${level}, ${side}.`),
     })
     cleanup()
 

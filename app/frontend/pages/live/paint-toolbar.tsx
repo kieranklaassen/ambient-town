@@ -21,6 +21,7 @@ import {
 } from "./paint-tools";
 import { proposedLabel } from "./proposals";
 import { gainTag } from "./timeline-clip";
+import { AGE_FADE_DB_PER_ROW, AGE_ROWS, type AgeRows } from "./stroke-age";
 import {
   MAX_STROKE_ROWS,
   STROKE_GAIN_MAX_DB,
@@ -57,6 +58,9 @@ interface PaintToolbarProps {
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number;
   onDepthChange: (depth: number) => void;
+  /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
+  age: AgeRows;
+  onAgeChange: (rows: AgeRows) => void;
   /** Whether the bottom bar shows the mix; the Mix cell switches it with the chain. */
   mixShown: boolean;
   onMixShownChange: (shown: boolean) => void;
@@ -238,7 +242,60 @@ function brushSizeInfo(rows: number, resizes: boolean): string {
   }.${resizes ? " The selected stroke takes this size too." : ""}`;
 }
 
-/** One row above the ruler: the tools, the brush and its size, what can be done to the selection, and the field's depth. */
+const AGE_INFO = `How fast strokes left alone sink through the room each time the loop comes round, in rows a pass. At the back wall a stroke fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Keep leaves every stroke where it was put.`;
+
+interface AgeFieldProps {
+  age: AgeRows;
+  onChange: (rows: AgeRows) => void;
+}
+
+/** How fast strokes left alone sink through the room: rows each time the loop comes round, or Keep. */
+function AgeField({ age, onChange }: AgeFieldProps) {
+  return (
+    <div
+      className="flex shrink-0 items-stretch border-l border-al-border text-al-muted"
+      role="radiogroup"
+      aria-label="Age"
+      title={`Strokes age: each time the loop comes round, a stroke that was not painted or changed since sinks this many rows back through the room, and at the back wall it fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Keep leaves every stroke where it was put.`}
+      data-testid="age-field"
+      data-age={age}
+      {...infoProps("Age", AGE_INFO)}
+    >
+      <span className="flex items-center border-r border-al-border px-1 whitespace-nowrap">
+        Age
+      </span>
+      {AGE_ROWS.map((rows, index) => (
+        <button
+          key={rows}
+          type="button"
+          role="radio"
+          aria-checked={age === rows}
+          aria-label={
+            rows === 0
+              ? "Keep"
+              : `${rows} ${rows === 1 ? "row" : "rows"} a pass`
+          }
+          onClick={() => onChange(rows)}
+          className={`al-cell ${rows === 0 ? "w-10" : "w-5 font-mono text-[10px]"} ${age === rows ? "al-cell--on" : ""} ${index === AGE_ROWS.length - 1 ? "border-r-0" : ""}`}
+          data-testid={`age-${rows}`}
+          {...infoProps(
+            rows === 0 ? "Keep" : `Age ${rows}`,
+            infoText(
+              rows === 0
+                ? "Strokes do not age: every stroke stays where it was put, however often the loop comes round."
+                : `Each time the loop comes round, a stroke not painted or changed since sinks ${rows} ${rows === 1 ? "row" : "rows"} back through the room: quieter, duller and further off. At the back wall it fades by ${AGE_FADE_DB_PER_ROW} dB a row until it is gone.`,
+              rows > 0 && "The aging is part of the piece and is no undo step.",
+            ),
+          )}
+        >
+          {rows === 0 ? "Keep" : rows}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** One row above the ruler: the tools, the brush and its size, what can be done to the selection, and the field's depth and age. */
 export default function PaintToolbar({
   tool,
   onToolChange,
@@ -259,6 +316,8 @@ export default function PaintToolbar({
   onAutomateSelected,
   depth,
   onDepthChange,
+  age,
+  onAgeChange,
   mixShown,
   onMixShownChange,
   proposed,
@@ -412,6 +471,7 @@ export default function PaintToolbar({
           {hint}
         </p>
         <DepthField depth={depth} onChange={onDepthChange} />
+        <AgeField age={age} onChange={onAgeChange} />
         <button
           type="button"
           aria-pressed={mixShown}
