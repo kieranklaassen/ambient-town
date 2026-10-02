@@ -975,6 +975,12 @@ describe(
       assert.equal(await keyLine().textContent(), 'No API key found on this computer.')
       assert.equal(await page.getByTestId('agent-key-automatic').getAttribute('aria-checked'), 'true')
       assert.equal(await page.getByTestId('agent-key-forget').count(), 0)
+      await closeSettings()
+
+      // The browser's Make row asks the same agent, so it waits on the same key.
+      await page.getByTestId('browser-tab-made').click()
+      assert.equal(await page.getByTestId('make').getAttribute('data-state'), 'unavailable')
+      assert.match(await page.getByTestId('make-line').textContent(), /Agent key, in Settings, takes one\./)
     })
 
     it('does not keep what is no API key: a Claude Code login on the clipboard', async () => {
@@ -1020,6 +1026,9 @@ describe(
       assert.match(asked.body.messages.at(-1).content, /^What is on the timeline\?/)
       // Nothing of the request names the key: it went in the header alone.
       assert.equal(JSON.stringify(asked.body).includes(GIVEN), false)
+      // And the Make row can ask now, too.
+      assert.equal(await page.getByTestId('make').getAttribute('data-state'), 'idle')
+      assert.equal(await page.getByTestId('make-words').isDisabled(), false)
     })
 
     it('carries out what the model asks for with the page’s own tools', async () => {

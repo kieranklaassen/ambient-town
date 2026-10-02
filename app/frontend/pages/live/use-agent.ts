@@ -56,6 +56,17 @@ export interface AgentProgress {
  */
 export type StepUndo = { changes: number } | 'undone' | null
 
+/**
+ * How a message sent to the agent ended, for a control that sent it and
+ * waits (the browser's Make row): the chat's own outcome, `failed` with what
+ * went wrong, or `held` when it was not sent at all (nothing written, or the
+ * agent was at work). `said` is the last thing the agent said in answer.
+ */
+export type SendResult =
+  | { outcome: AskOutcome; said: string | null }
+  | { outcome: 'failed'; error: string; said: string | null }
+  | { outcome: 'held' }
+
 export interface AgentWindowModel {
   open: boolean
   setOpen: (open: boolean) => void
@@ -71,6 +82,12 @@ export interface AgentWindowModel {
   /** Tokens this conversation has cost so far. */
   usage: { input: number; output: number }
   send: (text: string) => void
+  /**
+   * `send` for a control that waits for the end (the browser's Make row).
+   * `brief` goes to the model with the words: what the control they were
+   * written in asks for (chat.ts).
+   */
+  ask: (text: string, brief?: string) => Promise<SendResult>
   stop: () => void
   resume: () => void
   /** Starts a new conversation; what was made and painted stays. */
@@ -211,7 +228,9 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
   )
 
   const work = useCallback(
-    async (start: (signal: AbortSignal, onEvent: (event: ChatEvent) => void) => Promise<AskOutcome>) => {
+    async (
+      start: (signal: AbortSignal, onEvent: (event: ChatEvent) => void) => Promise<AskOutcome>,
+    ): Promise<SendResult> => {
       const controller = new AbortController()
       const started = conversation.current
       const current = () => conversation.current === started
@@ -219,9 +238,13 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
       setBusy(true)
       setProgress({ done: 0, pending: [] })
       setCanResume(false)
+      let said: string | null = null
       try {
         const outcome = await start(controller.signal, (event) => {
-          if (event.type === 'text') add({ kind: 'agent', text: event.text })
+          if (event.type === 'text') {
+            said = event.text
+            add({ kind: 'agent', text: event.text })
+          }
           if (event.type === 'calls' && current()) {
             setProgress((previous) => previous && { ...previous, pending: event.calls })
           }
@@ -232,18 +255,21 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
             }))
           }
         })
-        if (!current()) return
+        // New was pressed meanwhile: to whoever waits, that is a stop.
+        if (!current()) return { outcome: 'stopped', said }
         const note = OUTCOME_NOTES[outcome]
         if (note) add({ kind: 'note', text: note, tone: 'plain' })
         setCanResume(outcome === 'stopped' && chat.unanswered)
+        return { outcome, said }
       } catch (error) {
-        if (!current()) return
+        if (!current()) return { outcome: 'stopped', said }
         const text =
           error instanceof ChatError
             ? error.message
             : `Something went wrong: ${error instanceof Error ? error.message : String(error)}`
         add({ kind: 'note', text, tone: 'error' })
         setCanResume(chat.unanswered)
+        return { outcome: 'failed', error: text, said }
       } finally {
         if (running.current === controller) {
           running.current = null
@@ -255,15 +281,17 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
     [add, chat],
   )
 
-  const sendText = useCallback(
-    (text: string) => {
+  const ask = useCallback(
+    (text: string, brief?: string): Promise<SendResult> => {
       const said = text.trim()
-      if (!said || running.current) return
+      if (!said || running.current) return Promise.resolve({ outcome: 'held' })
       add({ kind: 'person', text: said })
-      void work((signal, onEvent) => chat.ask(said, signal, onEvent))
+      return work((signal, onEvent) => chat.ask(said, signal, onEvent, brief))
     },
     [add, chat, work],
   )
+
+  const sendText = useCallback((text: string) => void ask(text), [ask])
 
   const resume = useCallback(() => {
     if (running.current || !chat.unanswered) return
@@ -326,6 +354,7 @@ export function useAgent({ server, storage, send }: UseAgentOptions): Agent {
       canResume,
       usage,
       send: sendText,
+      ask,
       stop,
       resume,
       clear,

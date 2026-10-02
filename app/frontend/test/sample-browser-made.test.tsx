@@ -218,8 +218,39 @@ describe('SampleBrowser Made tab', () => {
     fireEvent.click(tab('made'))
     expect(screen.queryByTestId('sample-list')).toBeNull()
     expect(screen.getByTestId('sample-browser').textContent).toContain(
-      'Nothing made yet. Press a kind above for a new sound in the key of the piece, or ask the agent for one: “a slow glassy pad in D”.',
+      'Nothing made yet. Say what you want in Make, above, or press a kind for a new sound in the key of the piece.',
     )
+  })
+
+  it('heads the made sounds, the presets and the chains with Make, and no other list', () => {
+    const order = () =>
+      [...screen.getByTestId('sample-browser').querySelectorAll('[data-testid]')]
+        .map((item) => (item as HTMLElement).dataset.testid!)
+        .filter((id) => ['make-row', 'sample-list', 'presets-panel', 'chains-panel', 'browser-tab-made'].includes(id))
+    show({
+      make: <p data-testid="make-row">make</p>,
+      presets: <p data-testid="presets-panel">presets</p>,
+      chains: <p data-testid="chains-panel">chains</p>,
+    })
+    // Factory, where the pane opens: no Make.
+    expect(screen.queryByTestId('make-row')).toBeNull()
+    fireEvent.click(tab('made'))
+    expect(order()).toEqual(['browser-tab-made', 'make-row', 'sample-list'])
+    fireEvent.click(tab('library'))
+    expect(screen.queryByTestId('make-row')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('browser-mode-presets'))
+    expect(order()).toEqual(['make-row', 'presets-panel'])
+    fireEvent.click(screen.getByTestId('browser-mode-chains'))
+    expect(order()).toEqual(['make-row', 'chains-panel'])
+    expect(screen.getAllByTestId('make-row')).toHaveLength(1)
+  })
+
+  it('has no Make where the page hands it none', () => {
+    show()
+    fireEvent.click(tab('made'))
+    expect(screen.queryByTestId('make')).toBeNull()
+    expect(rows()).toHaveLength(MADE.length)
   })
 
   it('filters the made sounds by name and says when none match', () => {

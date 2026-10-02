@@ -236,7 +236,7 @@ describe('the Generate row of the samples', () => {
     show(controls({ generated: new Set() }), { madeSamples: [] })
     fireEvent.click(tab('made'))
     expect(screen.getByText(EMPTY_LIST_HINTS.made)).toBeTruthy()
-    expect(EMPTY_LIST_HINTS.made).toContain('Press a kind above')
+    expect(EMPTY_LIST_HINTS.made).toContain('press a kind')
   })
 })
 
