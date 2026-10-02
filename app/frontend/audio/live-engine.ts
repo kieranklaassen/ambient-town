@@ -617,19 +617,27 @@ export class LiveEngine {
       author,
     )
     if (!applied) return false
-    const picked = this.document.score
+    await this.instrumentLoaded()
+    return true
+  }
+
+  /**
+   * Call right after an edit that put an instrument on the synth track. A
+   * hosted plug-in is only known to load once it is rendered: one that did
+   * not is a stand-in that plays nothing, so the keys go back to what they
+   * played, unless the arrangement has moved on since, and the caller hears
+   * why.
+   */
+  private async instrumentLoaded(): Promise<void> {
+    const edited = this.document.score
     await this.whenRendered()
     const standIn = this.synth.device
-    if (isMissingNativeDevice(standIn)) {
-      // The plug-in did not load: the keys go back to what they played, unless
-      // the arrangement has moved on since, and the caller hears why.
-      if (this.document.score === picked) {
-        this.arbiter.undo()
-        await this.whenRendered()
-      }
-      throw new Error(standIn.notice)
+    if (!isMissingNativeDevice(standIn)) return
+    if (this.document.score === edited) {
+      this.arbiter.undo()
+      await this.whenRendered()
     }
-    return true
+    throw new Error(standIn.notice)
   }
 
   /**
@@ -712,8 +720,11 @@ export class LiveEngine {
     const label = `Load ${preset.name}`
     const ops = patchInstrumentOps(this.document.score, SYNTH_TRACK, preset)
     const applied = this.write({ type: 'batch', ops, label }, label, author)
-    await this.whenRendered()
-    if (!applied) return 'superseded'
+    if (!applied) {
+      await this.whenRendered()
+      return 'superseded'
+    }
+    await this.instrumentLoaded()
     return swapped ? 'swapped' : 'updated'
   }
 

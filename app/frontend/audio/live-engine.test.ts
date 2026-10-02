@@ -2179,6 +2179,29 @@ describe('LiveEngine hosted plug-ins', () => {
     expect(live.document.serialize()).toBe(before)
     await close()
   })
+
+  it('loads nothing of a preset whose plug-in instrument does not load, and says why', async () => {
+    const { live, close } = await buildWithHost()
+    await edit(live, {
+      type: 'device.add',
+      owner: SYNTH_TRACK,
+      device: { id: 'verb-1', deviceId: REVERB_ID, params: {}, bypass: false },
+    })
+    const before = live.document.serialize()
+    const preset: Patch = {
+      id: 'ghost-pad',
+      name: 'Ghost pad',
+      instrument: { deviceId: `native:${GHOST.id}`, params: {} },
+      effects: [],
+    }
+    await expect(live.loadPreset(preset)).rejects.toThrow(/Ghost Synth did not load/)
+    // The sine and the effect after it are still what the keys play.
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.effectIds('instrument')).toEqual([REVERB_ID])
+    expect(live.document.serialize()).toBe(before)
+    await close()
+  })
 })
 
 describe('LiveEngine previews and rendered samples', () => {
