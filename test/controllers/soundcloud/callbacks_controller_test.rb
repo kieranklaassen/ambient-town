@@ -158,6 +158,21 @@ class Soundcloud::CallbacksControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "connecting again replaces a sign-in stored under a secret the server no longer has" do
+    with_fake_soundcloud do
+      connect
+      SoundcloudConnection.update_all("access_token = 'unreadable', refresh_token = 'unreadable', needs_reconnect = 1")
+
+      connect
+
+      assert_response :success
+      connection = SoundcloudConnection.sole
+      assert_not_predicate connection, :needs_reconnect?
+      assert_equal @user, connection.user
+      assert_equal "fake-artist", Soundcloud::Client.new(access_token: connection.access_token).me.username
+    end
+  end
+
   test "signed out, the callback goes to the login page" do
     sign_out
 

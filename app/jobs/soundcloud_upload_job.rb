@@ -59,7 +59,8 @@ class SoundcloudUploadJob < ApplicationJob
 
       client.set_cover(urn: upload.urn, image: upload.cover.download, sharing: upload.sharing)
       "attached"
-    rescue StandardError
+    rescue StandardError => error
+      Rails.logger.warn "SoundCloud took the audio of upload #{upload.id} but not its cover: #{error.class}"
       "skipped"
     end
 end

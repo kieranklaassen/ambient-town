@@ -218,7 +218,16 @@ class Soundcloud::ConnectionsControllerTest < ActionDispatch::IntegrationTest
       get soundcloud_callback_path, env: { "REMOTE_ADDR" => "127.0.0.1" }
       assert_response :forbidden
 
+      # A forwarded host is the visitor's to write: saying localhost in one opens nothing.
+      get soundcloud_connection_path, headers: { "X-Forwarded-Host" => "localhost" }, env: { "REMOTE_ADDR" => "127.0.0.1" }
+      assert_response :forbidden
+      delete soundcloud_connection_path, headers: { "X-Forwarded-Host" => "localhost" }, env: { "REMOTE_ADDR" => "127.0.0.1" }
+      assert_response :forbidden
+
       host! "localhost"
+
+      get soundcloud_connection_path, headers: { "X-Forwarded-Host" => "localhost" }, env: { "REMOTE_ADDR" => "127.0.0.1" }
+      assert_response :forbidden
 
       get soundcloud_connection_path, env: { "REMOTE_ADDR" => "127.0.0.1" }
       assert_response :success

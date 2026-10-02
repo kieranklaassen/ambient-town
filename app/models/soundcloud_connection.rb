@@ -11,18 +11,25 @@ class SoundcloudConnection < ApplicationRecord
 
   # Trades the code SoundCloud sent the owner back with for a sign-in, and keeps it in place of
   # any the account had. The address is the one the consent was asked from.
+  #
+  # The row is replaced, never updated: an update reads the old tokens to compare them, and ones
+  # encrypted under a secret the server no longer has cannot be read. SoundCloud is asked before
+  # the transaction opens, since SQLite lets nothing else write while one is.
   def self.establish(user:, code:, verifier:, redirect_uri:)
     tokens = Soundcloud::Client.new.exchange(code: code, verifier: verifier, redirect_uri: redirect_uri)
+    account = account_behind(tokens)
 
-    find_or_initialize_by(user: user).tap do |connection|
-      connection.update!(**tokens.to_h, **account_behind(tokens), redirect_uri: redirect_uri, needs_reconnect: false)
+    transaction do
+      where(user_id: user.id).delete_all
+      create!(user: user, **tokens.to_h, **account, redirect_uri: redirect_uri, needs_reconnect: false)
     end
   end
 
-  # Whose tokens these are. They are worth keeping when SoundCloud will not say.
+  # Whose tokens these are. They are worth keeping when SoundCloud will not say, or says
+  # it in a way that cannot be read.
   def self.account_behind(tokens)
     Soundcloud::Client.new(access_token: tokens.access_token).me.to_h
-  rescue Soundcloud::Error
+  rescue Soundcloud::Error, JSON::ParserError
     { urn: nil, username: nil, permalink_url: nil }
   end
 

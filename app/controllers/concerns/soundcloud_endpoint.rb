@@ -5,7 +5,8 @@ module SoundcloudEndpoint
 
   included do
     # Auto-login signs every visitor in as the owner, a tunnel's visitors included. Their
-    # requests arrive from 127.0.0.1 as the owner's own do, and only the host tells them apart.
+    # requests arrive from 127.0.0.1 as the owner's own do, and only the host they asked for
+    # tells them apart.
     prepend_before_action :refuse_other_hosts, if: :auto_login?
 
     rescue_from(ActionController::InvalidAuthenticityToken) { render_error "This page is out of date. Reload it and try again.", :unprocessable_entity }
@@ -13,7 +14,13 @@ module SoundcloudEndpoint
 
   private
     def refuse_other_hosts
-      render_error "While auto-login is on, SoundCloud is only available at localhost.", :forbidden unless request.host == "localhost"
+      render_error "While auto-login is on, SoundCloud is only available at localhost.", :forbidden unless asked_at_localhost?
+    end
+
+    # `request.host` takes a forwarded host's word over the Host header, and anyone can send
+    # one. The owner's own browser sends none, so a request that names one is not theirs.
+    def asked_at_localhost?
+      request.x_forwarded_host.blank? && request.get_header("HTTP_HOST").to_s.sub(/:\d+\z/, "") == "localhost"
     end
 
     # A fetch has no use for the redirect to the login page. What opens in a tab of its own does.
