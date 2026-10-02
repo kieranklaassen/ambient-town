@@ -166,6 +166,7 @@ export function describeState(host: AgentHost) {
       tapeSpeed: round(state.tapeSpeed, 3),
       loop: loopEnabled,
       bpm: host.arrangement.bpm,
+      bars: host.arrangement.bars,
       loopLengthSec: round(LOOP_LENGTH_SEC, 4),
       // Counted from Stop; with the seed it fixes everything the piece leaves to chance (set_pass, set_seed).
       pass: state.pass + 1,

@@ -4,9 +4,20 @@
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
+import { FIELD_BARS } from '@/audio/tempo'
+
 /** 1 fits the whole loop in the pane; 16 shows a sixteenth of it. */
 export const ZOOM_MIN = 1
 export const ZOOM_MAX = 16
+
+/**
+ * How far in the zoom goes for the piece as long as it is now: to a
+ * sixteenth of it, and in a piece longer than sixteen bars, on to one bar
+ * across the pane.
+ */
+export function zoomMax(bars: number = FIELD_BARS): number {
+  return Math.max(ZOOM_MAX, bars)
+}
 export const DEFAULT_ZOOM = ZOOM_MIN
 /** Following is on until it is turned off, as in Ableton. */
 export const DEFAULT_FOLLOW = true
@@ -29,14 +40,14 @@ const FOLLOW_FRAME_SEC = 0.1
  */
 export type FollowState = 'on' | 'held' | 'off'
 
-export function clampZoom(zoom: number): number {
+export function clampZoom(zoom: number, max: number = zoomMax()): number {
   if (!Number.isFinite(zoom)) return DEFAULT_ZOOM
-  const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom))
+  const clamped = Math.min(max, Math.max(ZOOM_MIN, zoom))
   // Close enough to a whole fit is the whole fit, so nothing is left to scroll by a hair.
   return clamped < ZOOM_MIN * 1.02 ? ZOOM_MIN : Math.round(clamped * 1000) / 1000
 }
 
-/** The next doubling up or halving down: 1, 2, 4, 8, 16, from wherever the zoom is. */
+/** The next doubling up or halving down: 1, 2, 4, 8, 16 and on in a longer piece, from wherever the zoom is. */
 export function stepZoom(zoom: number, direction: 1 | -1): number {
   const power = Math.log2(clampZoom(zoom))
   const whole = Math.round(power)
@@ -55,11 +66,34 @@ export function zoomLabel(zoom: number): string {
   return `${Number.isInteger(zoom) ? zoom : zoom.toFixed(1)}×`
 }
 
-/** Beats between the ruler's labels, so they stay about a thumb apart at any zoom: half a bar, a bar, two bars. */
+/** Labels on the ruler are never nearer each other than this, in px. */
+const RULER_LABEL_PX = 36
+
+/**
+ * Beats between the ruler's labels, so they stay about a thumb apart at any
+ * zoom and any length: half a bar, a bar, two bars, and in a long piece seen
+ * whole four, eight, sixteen bars and on.
+ */
 export function rulerStepBeats(pxPerBeat: number): number {
   if (pxPerBeat >= 36) return 2
   if (pxPerBeat >= 18) return 4
-  return 8
+  let step = 8
+  while (pxPerBeat > 0 && step * pxPerBeat < RULER_LABEL_PX) step *= 2
+  return step
+}
+
+/** Lines of the field's grid are never nearer each other than this, in px. */
+const GRID_COLUMN_PX = 8
+
+/**
+ * Beats in one column of the field's grid: two (a second, at 120 bpm), and
+ * twice that again for as long as the lines would run together, in a long
+ * piece seen whole.
+ */
+export function gridColumnBeats(pxPerBeat: number): number {
+  let beats = 2
+  while (pxPerBeat > 0 && beats * pxPerBeat < GRID_COLUMN_PX) beats *= 2
+  return beats
 }
 
 /** What the ruler says at a beat, as Ableton Live counts: the bar from 1, and the beat in it when it is not the first. */

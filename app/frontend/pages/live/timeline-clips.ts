@@ -387,6 +387,30 @@ export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): S
   return pieces
 }
 
+/** A stroke's start or end this close to the field's end is on it: beats in seconds leave float dust. */
+const FIELD_END_SLACK_SEC = 1e-6
+
+/**
+ * The strokes that fit a field that ends at `endSec`. A stroke that starts at
+ * the end or past it is left out; one that runs over the end is cut there, as
+ * an erase from the end to its own end would cut it.
+ */
+export function cropStrokes(strokes: readonly SampleRegion[], endSec: number): SampleRegion[] {
+  const kept: SampleRegion[] = []
+  for (const stroke of strokes) {
+    if (stroke.startSec >= endSec - FIELD_END_SLACK_SEC) continue
+    const end = clipEndSec(stroke)
+    if (end <= endSec + FIELD_END_SLACK_SEC) kept.push(stroke)
+    else kept.push(...eraseSpan(stroke, endSec, end))
+  }
+  return kept
+}
+
+/** A copy of every stroke `bySec` further on: the second half of a piece that is doubled. */
+export function repeatStrokes(strokes: readonly SampleRegion[], bySec: number): SampleRegion[] {
+  return strokes.map((stroke) => ({ ...stroke, id: createRegionId(), startSec: stroke.startSec + bySec }))
+}
+
 /** A copy placed right after the original, or back at the start of its rows when there is no room. */
 export function duplicateClip(
   clip: SampleRegion,

@@ -324,7 +324,7 @@ export interface BrushTrack {
 export const LIVE_ENGINE_OPTIONS = {
   master: { gain: DEFAULT_MASTER_GAIN, meter: true },
   samples: { peaks: true, analysis: true },
-  // Read when an engine is made: the field's sixteen bars at its tempo then.
+  // Read when an engine is made: the field's bars at its tempo then.
   // The arrangement the engine follows sets it from there on.
   get loop() {
     return { enabled: true, lengthSec: LOOP_LENGTH_SEC }

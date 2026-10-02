@@ -9,8 +9,7 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
-import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
-import { MAX_EXPORT_PASSES } from '@/audio/passes'
+import { MAX_EXPORT_PASSES, MAX_EXPORT_SEC } from '@/audio/passes'
 import { LIVE_CONTROLS, liveControl, liveControlFor, type LiveControlId } from '@/audio/live-controls'
 import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
 import { KEEP_SOURCES, keepLands, type KeepSource } from '@/pages/live/use-keep'
@@ -361,7 +360,7 @@ export const ioTools: AgentTool[] = [
     name: 'export_wav',
     title: 'Export a WAV file',
     description:
-      `Renders the timeline, through the same mixer and effects, with the tail rung out, to a 24-bit WAV and hands it to the person's browser as a download: the Export button. passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (${LOOP_LENGTH_SEC} s each), always from the piece's first pass: the Passes field beside the button, which this sets; left out, as many as that field says. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. Returns the file name, its length and whether it clips.`,
+      `Renders the timeline, through the same mixer and effects, with the tail rung out, to a 24-bit WAV and hands it to the person's browser as a download: the Export button. passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (each as long as the loop, loopLengthSec in get_state; a long piece has room for fewer, ${MAX_EXPORT_SEC / 60} minutes in all), always from the piece's first pass: the Passes field beside the button, which this sets; left out, as many as that field says. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. Returns the file name, its length and whether it clips.`,
     area: 'input',
     input: object({
       passes: integer('How many passes of the loop to render.', { minimum: 1, maximum: MAX_EXPORT_PASSES }),

@@ -9,6 +9,7 @@ import {
   FIELD_BARS,
   MAX_BPM,
   MIN_BPM,
+  barsLabel,
   bpmLabel,
   clampBpm,
   loopLengthAt,
@@ -81,6 +82,8 @@ interface TransportProps {
   /** The field's tempo, in beats a minute; left out, the bar has no tempo. */
   bpm?: number
   onBpmChange?: (bpm: number) => void
+  /** How many bars the piece is; left out, the field's own. */
+  bars?: number
   /** Ableton Link; left out, the bar has no Link cell. */
   link?: LinkCell
   onLinkToggle?: () => void
@@ -130,22 +133,23 @@ export function linkInfo(link: LinkCell): string {
 
 interface TempoFieldProps {
   bpm: number
+  bars: number
   onChange: (bpm: number) => void
 }
 
 /** The field's tempo. Typing a tempo and the arrow keys both set it; the strokes keep their beats. */
-function TempoField({ bpm, onChange }: TempoFieldProps) {
+function TempoField({ bpm, bars, onChange }: TempoFieldProps) {
   // What is being typed, so "98." is not rewritten to "98" under the caret.
   const [draft, setDraft] = useState<string | null>(null)
   const shown = draft ?? bpmLabel(bpm)
   return (
     <label
       className="flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim"
-      title={`Tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The field is ${FIELD_BARS} bars, so the loop is ${formatSeconds(loopLengthAt(bpm))} seconds long at this tempo. Strokes keep their bar and beat when it changes, and play at their own speed`}
+      title={`Tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The piece is ${barsLabel(bars)}, so the loop is ${formatSeconds(loopLengthAt(bpm, bars))} seconds long at this tempo. Strokes keep their bar and beat when it changes, and play at their own speed`}
       {...infoProps(
         'Tempo',
         infoText(
-          `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The field is ${FIELD_BARS} bars at any tempo: ${formatSeconds(loopLengthAt(bpm))} seconds at this one.`,
+          `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The piece is ${barsLabel(bars)} at any tempo: ${formatSeconds(loopLengthAt(bpm, bars))} seconds at this one.`,
           'Strokes keep their bar and beat when it changes, and play at the speed and pitch they always had. Type a tempo, or step it with the arrow keys. In a Link session it is the session\'s tempo.',
         ),
       )}
@@ -316,6 +320,7 @@ export default function Transport({
   markers,
   bpm,
   onBpmChange,
+  bars = FIELD_BARS,
   link,
   onLinkToggle,
 }: TransportProps) {
@@ -324,8 +329,8 @@ export default function Transport({
   // Off its own speed, or with a hand on it: the bar says so until it is back.
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   const linkable = link?.status === 'on' || link?.status === 'off'
-  // The loop's length at this tempo: sixteen bars, however many seconds that is.
-  const loopLabel = `${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM))}s`
+  // The loop's length at this tempo: the piece's bars, however many seconds that is.
+  const loopLabel = `${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))}s`
   return (
     <div className="flex items-stretch" role="group" aria-label="Transport">
       {link !== undefined && (
@@ -347,7 +352,7 @@ export default function Transport({
           {linkLabel(link)}
         </button>
       )}
-      {bpm !== undefined && onBpmChange && <TempoField bpm={bpm} onChange={onBpmChange} />}
+      {bpm !== undefined && onBpmChange && <TempoField bpm={bpm} bars={bars} onChange={onBpmChange} />}
       <button
         type="button"
         onClick={(event) => {
@@ -504,7 +509,7 @@ export default function Transport({
         {...infoProps(
           'Loop',
           infoText(
-            `Starts the field over each time playing reaches the end of its ${FIELD_BARS} bars (${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM))} seconds at this tempo). Off, the field plays once and stops there.`,
+            `Starts the piece over each time playing reaches the end of its ${barsLabel(bars)} (${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds at this tempo): the brace along the top of the ruler is lit while it is on. Off, the piece plays once and stops there.`,
             keyLine('loop.toggle'),
           ),
         )}

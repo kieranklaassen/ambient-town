@@ -461,7 +461,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const instrumentPicks = instrumentPicksRef.current
   const [exporting, setExporting] = useState(false)
   // How many passes of the loop an export holds.
-  const [exportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
+  const [keptExportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
+  // A long piece has room for fewer passes in one export: the field shows what an export would hold.
+  const exportPasses = clampExportPasses(keptExportPasses)
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')

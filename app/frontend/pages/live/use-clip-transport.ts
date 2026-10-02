@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { FIELD_BARS } from '@/audio/tempo'
 import type { LinkSync } from '@/audio/link-sync'
 import { drawPlayhead, type DrawnPlayhead } from './playhead-clock'
 import type { TransportState } from './transport'
@@ -12,6 +13,8 @@ interface UseClipTransportOptions {
   /** Flips when the engine exists; refs do not re-render, this does. */
   started: boolean
   loopEnabled: boolean
+  /** How many bars the piece is: the loop is that long at the field's tempo. */
+  bars?: number
   /** Called as the transport is set playing, so an audition from the browser can stop: the loop is heard on its own. */
   onPlay?: () => void
   /**
@@ -52,11 +55,17 @@ interface UseClipTransportOptions {
  *
  * Every time here is in seconds at the field's tempo. When the tempo changes
  * the page calls `retime`, and what this hook holds moves with the beats.
+ *
+ * The piece can be made longer or shorter (`bars`). The engine's transport
+ * takes the new length from the arrangement and the wall-clock one is told
+ * here; a playhead past a nearer end is folded back into the loop by the
+ * transport, and the place it was last put goes to the start.
  */
 export function useClipTransport({
   engineRef,
   started,
   loopEnabled,
+  bars = FIELD_BARS,
   onPlay,
   linkRef,
 }: UseClipTransportOptions) {
@@ -102,6 +111,11 @@ export function useClipTransport({
       if (change.reason !== 'loop' && change.reason !== 'rate') drawnRef.current = null
       if (change.reason === 'stop' || change.reason === 'seek' || change.reason === 'end') {
         setPlayheadSec(Math.round(change.position.positionSec * 100) / 100)
+      } else if (change.reason === 'loop' && change.state !== 'playing') {
+        // A loop made shorter than where the playhead stood folds it back in.
+        // (Playing, the next frame reads it; a tempo change says the same place again.)
+        const sec = Math.round(change.position.positionSec * 1000) / 1000
+        setPlayheadSec((previous) => (Math.abs(previous - sec) < 0.005 ? previous : sec))
       }
       setPassStartSec(passStartOf(target))
       setPassState(target.pass())
@@ -116,7 +130,15 @@ export function useClipTransport({
     // whether it loops is said here.
     if (engineRef.current) activeTransport().setLoop({ enabled: loopEnabled })
     else activeTransport().setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
-  }, [activeTransport, engineRef, loopEnabled, started])
+    // (`bars`: the length the wall-clock transport is told is the field's, read as it is now.)
+  }, [activeTransport, engineRef, loopEnabled, started, bars])
+
+  // The place the playhead was last put is no place any more once the piece ends before it.
+  useEffect(() => {
+    if (startRef.current < LOOP_LENGTH_SEC) return
+    startRef.current = 0
+    setStartSec(0)
+  }, [bars])
 
   // Drawn playhead: read the position off the active transport each frame,
   // and even out the audio clock's grain (see playhead-clock).

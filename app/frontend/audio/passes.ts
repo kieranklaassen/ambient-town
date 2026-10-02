@@ -126,11 +126,26 @@ export function driftRandom(seed: number, round: number): () => number {
 
 /** How many passes one export may hold: the render is one buffer in memory. */
 export const MAX_EXPORT_PASSES = 40
+/**
+ * How long one export may be, the tail aside: what forty passes of sixteen
+ * bars come to at the slowest tempo, which was the longest there was before a
+ * piece could be made longer.
+ */
+export const MAX_EXPORT_SEC = 3840
+
+/**
+ * The most passes an export of a piece this long may hold: forty, or as many
+ * as fit the longest export when the piece is long. Always at least the one.
+ */
+export function maxExportPasses(loopSec: number = LOOP_LENGTH_SEC): number {
+  if (!(loopSec > 0)) return MAX_EXPORT_PASSES
+  return Math.min(MAX_EXPORT_PASSES, Math.max(1, Math.floor(MAX_EXPORT_SEC / loopSec + 1e-9)))
+}
 
 /** A number of passes to export, from anything typed: a whole number from 1 to the most there may be. */
-export function clampExportPasses(passes: number): number {
+export function clampExportPasses(passes: number, most: number = maxExportPasses()): number {
   if (!Number.isFinite(passes)) return 1
-  return Math.min(MAX_EXPORT_PASSES, Math.max(1, Math.round(passes)))
+  return Math.min(most, Math.max(1, Math.round(passes)))
 }
 
 const EXPORT_PASSES_KEY = 'ambient-live.export-passes'

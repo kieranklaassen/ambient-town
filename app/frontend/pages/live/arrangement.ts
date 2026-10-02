@@ -90,6 +90,8 @@ import {
   soundMeta,
   soundOps,
   tempoOf,
+  barsOf,
+  lengthOps,
   tempoOps,
   type SoundSpec,
 } from '@/audio/arrangement-score'
@@ -98,7 +100,17 @@ import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan } from '@/audio/realign'
 import { isTakeSampleId } from '@/audio/takes'
-import { DEFAULT_BPM, beatSecAt, clampBpm, loopLengthAt, roundBeat, setFieldTempo } from '@/audio/tempo'
+import {
+  DEFAULT_BPM,
+  MAX_BARS,
+  beatSecAt,
+  clampBars,
+  clampBpm,
+  loopLengthAt,
+  roundBeat,
+  setFieldBars,
+  setFieldTempo,
+} from '@/audio/tempo'
 import {
   VIBE_META,
   clampVibeAmount,
@@ -107,11 +119,17 @@ import {
   sameVibe,
   type VibeSetting,
 } from '@/audio/vibes'
-import { markersFromJson, markersToJson, type Marker } from './markers'
+import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
-import { applySourceDuration, effectiveFades, type ClipFades } from './timeline-clips'
+import {
+  applySourceDuration,
+  cropStrokes,
+  effectiveFades,
+  repeatStrokes,
+  type ClipFades,
+} from './timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
   clampRow,
@@ -376,9 +394,9 @@ function lanePlan(
   return { sampleIds, plan: realignPlan(every, sampleIds.length, loopSec) }
 }
 
-/** The field's loop as the document has it: sixteen bars at its tempo. */
+/** The field's loop as the document has it: its bars at its tempo. */
 function fieldSecOf(score: Score): number {
-  return loopLengthAt(tempoOf(score))
+  return loopLengthAt(tempoOf(score), barsOf(score))
 }
 
 /**
@@ -693,6 +711,8 @@ export interface ArrangementSnapshot {
   age: AgeRows
   /** The places on the timeline the playhead can be sent to, from the left. */
   markers: readonly Marker[]
+  /** How many bars the field is. */
+  bars: number
   /** The field's tempo, in beats a minute: the loop is sixteen bars of it. */
   bpm: number
   /** The vibe of the piece: which one, and how much of it. */
@@ -827,6 +847,13 @@ export class Arrangement {
   private readonly held = new Set<string>()
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
+  /**
+   * The piece as it was when the open gesture first changed its length. Every
+   * length the gesture tries is cut from this, so a handle dragged in and back
+   * out again loses nothing.
+   */
+  private lengthBase: { bpm: number; strokes: readonly SampleRegion[]; markers: readonly Marker[] } | null =
+    null
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
@@ -836,7 +863,11 @@ export class Arrangement {
 
   constructor(score: Score = createArrangementScore()) {
     this.document = new ScoreDocument(score)
-    // The field is read at this document's tempo from here on (`audio/tempo.ts`).
+    // The field is read at this document's tempo and length from here on
+    // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
+    // up with every change, ahead of whoever else listens to the document.
+    this.document.onChange(() => setFieldBars(barsOf(this.document.score)))
+    setFieldBars(barsOf(this.document.score))
     const bpm = tempoOf(this.document.score)
     setFieldTempo(bpm)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
@@ -881,6 +912,7 @@ export class Arrangement {
       markers: this.markersEntry.of(score),
       bpm: tempoOf(score),
       vibe: this.vibeEntry.of(score),
+      bars: barsOf(score),
       canUndo,
       canRedo,
     }
@@ -900,6 +932,7 @@ export class Arrangement {
       previous.markers === next.markers &&
       previous.bpm === next.bpm &&
       previous.vibe === next.vibe &&
+      previous.bars === next.bars &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
     this.snapshotValue = unchanged ? previous : next
@@ -956,12 +989,13 @@ export class Arrangement {
     this.gestureCount += 1
     this.gesture = `paint-${this.gestureCount}`
     this.held.clear()
+    this.lengthBase = null
   }
 
   endGesture(): void {
     this.gesture = null
+    this.lengthBase = null
     this.document.endGesture()
-    // The loop came round while the pointer was down: the strokes age now.
     // The loop came round while the pointer was down: the strokes age now.
     const owed = this.owed
     this.owed = []
@@ -1081,12 +1115,78 @@ export class Arrangement {
     if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
     // The lanes are lengths of the field: they stretch with it, so sounds that
     // had slid apart stay as far apart, in beats, as they were.
-    ops.push(...laneOps(score, realignOf(score), loopLengthAt(next)))
+    ops.push(...laneOps(score, realignOf(score), loopLengthAt(next, barsOf(score))))
     this.tempoEdits += 1
     // Before the document says it changed: whoever hears that reads the field at the new tempo.
     setFieldTempo(next)
     this.amend(ops, 'Change tempo')
     return next
+  }
+
+  /** How many bars the field is. */
+  get bars(): number {
+    return barsOf(this.document.score)
+  }
+
+  /**
+   * How long the piece is, in bars. Made longer, the new bars are empty. Made
+   * shorter, the strokes and markers that start past the new end go and a
+   * stroke that runs over it is cut there, all in the one step with the
+   * length, so one undo brings them back. In an open gesture every length is
+   * cut from the piece as the gesture found it: a handle dragged in and back
+   * out again loses nothing. The lanes of a realign are planned again over
+   * the new field. Returns the bars the field now has.
+   */
+  setBars(bars: number): number {
+    const score = this.document.score
+    const from = barsOf(score)
+    const next = clampBars(bars)
+    if (next === from) return from
+    const bpm = tempoOf(score)
+    // (A tempo that changed under an open gesture, as a Link session's can: its seconds are stale.)
+    if (!this.gesture || this.lengthBase?.bpm !== bpm) {
+      this.lengthBase = this.gesture
+        ? { bpm, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
+        : null
+    }
+    const base = this.lengthBase ?? {
+      strokes: settledStrokes(score),
+      markers: this.markersEntry.of(score),
+    }
+    const endSec = loopLengthAt(bpm, next)
+    const strokes = cropStrokes(base.strokes, endSec)
+    const markers = base.markers.filter((marker) => marker.sec < endSec - MARKER_SAME_SEC)
+    const also: Operation[] = [...lengthOps(score, next)]
+    const wanted = markersToJson(markers)
+    if (!sameJson(markersToJson(this.markersEntry.of(score)), wanted)) {
+      also.push({ type: 'score.setMeta', patch: { [MARKERS_META]: { ...wanted, bpm } } })
+    }
+    also.push(...laneOps(score, realignOf(score), endSec))
+    this.commit(strokes, 'Change length', also)
+    return next
+  }
+
+  /**
+   * Doubles the piece: twice the bars, with every stroke painted again in the
+   * second half as it stands in the first. One undo step. The markers stay
+   * where they are. False when the piece is already too long to double.
+   */
+  duplicateBars(): boolean {
+    const score = this.document.score
+    const from = barsOf(score)
+    const next = from * 2
+    if (next > MAX_BARS) return false
+    const bpm = tempoOf(score)
+    const strokes = settledStrokes(score)
+    const doubled = [...strokes, ...repeatStrokes(strokes, loopLengthAt(bpm, from))]
+    const also = [
+      ...lengthOps(score, next),
+      ...laneOps(score, realignOf(score), loopLengthAt(bpm, next)),
+    ]
+    // A step of its own, whatever was being done before it.
+    this.endGesture()
+    this.commit(doubled, 'Duplicate loop', also)
+    return true
   }
 
   /**
@@ -1227,8 +1327,10 @@ export class Arrangement {
     this.held.clear()
     this.owed = []
     this.tempoEdits = 0
+    this.lengthBase = null
     this.document.load(score)
-    // The field is read at the new document's tempo from here on.
+    // The field is read at the new document's tempo and length from here on.
+    setFieldBars(barsOf(this.document.score))
     const bpm = tempoOf(this.document.score)
     setFieldTempo(bpm)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
@@ -1367,6 +1469,8 @@ export class Arrangement {
     const ops = arrangementOps(score, settledStrokes(score))
     const markers = markersAtTempo(score, tempoOf(score))
     if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
+    // A length an undo brings back was in seconds at the tempo it was set at.
+    ops.push(...lengthOps(score, barsOf(score)))
     this.amend(ops, 'Settle')
     // A sound first used since the step undo went back to has a track that step
     // knew nothing of; a document from before lanes had lengths has none at all.

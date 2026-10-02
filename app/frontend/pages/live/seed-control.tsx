@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { MAX_EXPORT_PASSES, SEED_MAX, SEED_MIN, clampExportPasses, clampSeed } from '@/audio/passes'
+import { SEED_MAX, SEED_MIN, clampExportPasses, clampSeed, maxExportPasses } from '@/audio/passes'
 import { keyLine } from './info-keys'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 
@@ -90,16 +90,18 @@ export function ExportPasses({ passes, onPassesChange, disabled = false }: Expor
   // Whole seconds: at most tempos a pass is not a round number of them.
   const seconds = Math.round(passes * LOOP_LENGTH_SEC)
   const minutes = Math.round((passes * LOOP_LENGTH_SEC) / 6) / 10
+  // Forty, or fewer when the piece is long: an export is one buffer in memory.
+  const most = maxExportPasses()
   return (
     <label
       className="flex shrink-0 items-center border-l border-al-border pl-1.5 text-[10px] text-al-muted"
-      title={`How many passes of the loop the export holds, 1 to ${MAX_EXPORT_PASSES}, from the piece's first: ${passes} ${passes === 1 ? 'pass is' : 'passes are'} ${seconds} s${passes > 1 ? ` (${minutes} min)` : ''} and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live, the same way every time for one seed.`}
+      title={`How many passes of the loop the export holds, 1 to ${most}, from the piece's first: ${passes} ${passes === 1 ? 'pass is' : 'passes are'} ${seconds} s${passes > 1 ? ` (${minutes} min)` : ''} and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live, the same way every time for one seed.`}
     >
       <span className="pr-1 whitespace-nowrap">Passes</span>
       <input
         type="number"
         min={1}
-        max={MAX_EXPORT_PASSES}
+        max={most}
         step={1}
         disabled={disabled}
         value={draft ?? String(passes)}
@@ -117,7 +119,7 @@ export function ExportPasses({ passes, onPassesChange, disabled = false }: Expor
           'Passes to export',
           disabled
             ? 'How many passes of the loop the export holds. Held while there is nothing to export or an export is running.'
-            : `How many passes of the loop Export writes, from the piece's first: ${passes} now, ${seconds} s and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live. 1 to ${MAX_EXPORT_PASSES}.`,
+            : `How many passes of the loop Export writes, from the piece's first: ${passes} now, ${seconds} s and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live. 1 to ${most}${most < 40 ? ', fewer than the usual 40 because the piece is long' : ''}.`,
         )}
       />
     </label>

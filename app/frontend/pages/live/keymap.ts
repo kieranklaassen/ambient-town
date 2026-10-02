@@ -27,6 +27,7 @@ export type ShortcutAction =
   | 'marker.rename'
   | 'transport.keep'
   | 'loop.toggle'
+  | 'loop.duplicate'
   | 'view.follow'
   | 'view.zoomIn'
   | 'view.zoomOut'
@@ -190,6 +191,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'marker.rename': 'Mod+R',
   'transport.keep': 'Mod+Shift+C',
   'loop.toggle': 'Mod+L',
+  'loop.duplicate': 'Mod+Shift+D',
   'view.follow': 'Mod+Shift+F',
   'view.zoomIn': '+',
   'view.zoomOut': '-',
@@ -254,7 +256,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description: 'Keep what was just played as a stroke, with nothing armed (Live\'s Capture MIDI)',
       },
       { keys: '`', description: 'Keep, on one key: the key left of 1', own: true },
-      { keys: 'Mod+L', description: 'Toggle arrangement loop' },
+      { keys: 'Mod+L', description: 'Toggle arrangement loop: the brace on the ruler lights while it is on' },
       {
         keys: 'Click the ruler or the open field',
         description: 'Put the playhead there; playing, it carries on from that point',
@@ -286,7 +288,19 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       { keys: '0', description: 'Mute or unmute the selected stroke' },
       { keys: 'R', description: 'Play the selected stroke backwards, or forwards again' },
-      { keys: 'Mod+D', description: 'Duplicate the selected stroke' },
+      {
+        keys: 'Mod+D',
+        description: 'Duplicate the selected stroke; with none selected, the whole loop',
+      },
+      {
+        keys: 'Mod+Shift+D',
+        description:
+          'Duplicate the loop: the piece is twice as long, with everything painted again in its second half (Live\'s Duplicate Time)',
+      },
+      {
+        keys: 'Drag the end of the brace on the ruler',
+        description: 'Make the piece longer or shorter, a bar at a time; Bars in the row above types it',
+      },
       { keys: 'Delete', description: 'Remove the selected stroke or marker' },
       {
         keys: '← / →',
@@ -576,6 +590,8 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
       if (letter === 'r') return 'session.export'
       // Capture MIDI: what was just played is kept, with nothing armed.
       if (letter === 'c') return 'transport.keep'
+      // Duplicate Time, of the whole loop.
+      if (letter === 'd') return 'loop.duplicate'
       return null
     }
     switch (letter) {
@@ -672,6 +688,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'transport.record':
     case 'transport.keep':
     case 'loop.toggle':
+    case 'loop.duplicate':
     case 'view.follow':
     case 'view.mixer':
     case 'view.settings':
