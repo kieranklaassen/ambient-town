@@ -264,7 +264,7 @@ A new control needs its tool and its row:
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` |  |
+| Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` | A file that was tried and could not be read is marked unreadable on its row; both tools give the reason under unreadable. |
 | Search the samples, and narrow them to one kind | Browser, Samples: search field (Mod+F, Escape clears); kind cells under it | `list_sounds` | The agent searches with query, source and kind. What the field holds and which kind cell is lit are the person's view. |
 | Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |

@@ -20,6 +20,7 @@ import {
   findTrack,
   createScore,
   parseScore,
+  readWavInfo,
   type Breakpoint,
   type Clip,
   type ControlEvent,
@@ -59,6 +60,7 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import { standInFor } from '@/agent/testing-engine'
+import { tinyAiff } from '@/test/tiny-aiff'
 
 import {
   DEFAULT_MASTER_GAIN,
@@ -71,6 +73,7 @@ import {
   instrumentOf,
   soundOps,
 } from './arrangement-score'
+import { UnreadableAudio } from './audio-file'
 import { timelineSeconds } from './chord-player'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
 import { describeAudio, withLook, type SoundLook } from './sound-look'
@@ -277,6 +280,22 @@ describe('LiveEngine graph', () => {
       { type: 'note-on', noteId: 60, frequency: 440, gain: 0.4 },
       { type: 'note-off', noteId: 60 },
     ])
+  })
+
+  it('hands the decoder an AIFF as a WAV, and says why a file it refuses cannot be read', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, tinyAiff())
+    const handed = ctx.decodeCalls.calls.at(-1)![0] as ArrayBuffer
+    expect(readWavInfo(handed)).toMatchObject({ sampleRate: 44_100, channelCount: 1, bitDepth: 16 })
+    expect(live.sample(7)).toBeDefined()
+
+    ctx.decode = () => {
+      throw new Error('EncodingError')
+    }
+    const refused = live.loadSample(8, new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]).buffer)
+    await expect(refused).rejects.toBeInstanceOf(UnreadableAudio)
+    await expect(refused).rejects.toThrow('This MP3 file is damaged or cut short.')
+    expect(live.sample(8)).toBeUndefined()
   })
 
   it('decodes samples with peaks and auditions them on a core of its own, once per sample', async () => {

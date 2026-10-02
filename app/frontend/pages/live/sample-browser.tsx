@@ -2,6 +2,7 @@ import { router, useForm } from '@inertiajs/react'
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
+import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
 import { hideDragImage, setSampleDragData } from './sample-drag'
@@ -75,7 +76,7 @@ const TAB_INFO: Record<BrowserTab, string> = {
   factory: 'Lists the sounds that ship with the app, under their kind. Each is rendered in the page the first time it is used.',
   made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from Make or its own pane, and the ones generated with the row of kinds. They are painted with, played and deleted like any other.',
   library: 'Lists the samples uploaded to your library on the server. The row under the tabs uploads an audio file.',
-  local: 'Lists audio files from a folder on this computer, read where they are and not uploaded. Open the folder again on a later visit to get them back.',
+  local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
   takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
 }
 
@@ -210,6 +211,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   inPiece?: ReadonlySet<number>
   /** Kind, tempo and length of the samples decoded so far. */
   sampleInfo: ReadonlyMap<number, SampleInfo>
+  /** Why each sample that could not be read has no audio: its row says it cannot be read, and why. */
+  sampleFaults?: SampleFaults
   className?: string
   style?: CSSProperties
   children?: ReactNode
@@ -250,7 +253,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onGrab, onDragChange, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -399,6 +402,8 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     const colour = isBrush || !inPiece || inPiece.has(sample.id) ? brushColours.get(sample.id) : undefined
     const { described: factory, take, kind, bpm, durationSec } = describe(sample)
     const takeInUse = take !== undefined && takesInUse.has(sample.id)
+    // Why it has no audio, when it was tried and could not be read.
+    const fault = sampleFaults.get(sample.id)
     // What the row shows beside the name, in the order it shows it.
     const marks = [kind && `its kind (${SOUND_KIND_LABELS[kind]})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
     const heard = previewMode && enabled
@@ -415,17 +420,21 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         onDragEnd={() => onDragChange?.(null)}
         onClick={() => { prefs.noteRecent(sampleKey(sample.id, sample.name)); onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
         aria-current={isBrush ? 'true' : undefined}
-        title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field'}
+        title={fault ?? (factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field')}
         className={`group relative flex h-5 cursor-pointer items-stretch border-b border-al-line text-[11px] text-al-text ${isBrush ? LOADED_ROW : 'hover:bg-al-raised'}`}
         data-testid="sample-row"
         data-row-key={sample.id}
         data-warm={warmTarget('sample', sample.id)}
-        {...infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it.`, marks && `On the row: ${marks}.`))}
+        data-unreadable={fault ? '' : undefined}
+        {...(fault
+          ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
+          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it.`, marks && `On the row: ${marks}.`)))}
       >
-        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : 'Plays this sound once without making it the brush. Anything else being auditioned stops.'} />
+        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : 'Plays this sound once without making it the brush. Anything else being auditioned stops.'} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
-          <span className="min-w-0 flex-1 truncate"><Matched text={sample.name} query={filter} /></span>
+          <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
+          {fault && <span className="shrink-0 font-mono text-[9px] text-al-danger" data-testid="sample-unreadable">unreadable</span>}
           {bpm != null && <span className="al-list__aside shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
           {durationSec != null && <span className="al-list__aside shrink-0 font-mono text-[9px] text-al-dim">{formatLength(durationSec)}</span>}
           {/* The brush dot: its place is kept, and filled once the sound has a colour on the field. */}
@@ -525,7 +534,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           {errors.audio_file && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{errors.audio_file}</p>}
         </form>
       ) : (
-        <div className="shrink-0 border-b border-al-border" data-testid="local-folder-controls" {...infoProps('Local folder', 'Lists audio files straight from this computer, without uploading them. A red line under the row says what went wrong when a folder could not be read.')}>
+        <div className="shrink-0 border-b border-al-border" data-testid="local-folder-controls" {...infoProps('Local folder', 'Lists audio files straight from this computer, without uploading them. A red line under the row says what went wrong when a folder could not be read; a file that cannot be decoded says so on its own row.')}>
           <div className="al-bar flex h-5">
             <button type="button" onClick={() => void openLocalFolder()} disabled={loadingLocal} className="al-cell w-20" data-testid="open-local-folder" {...infoProps(folderMode === 'directory-picker' ? 'Open folder' : 'Open files', loadingLocal ? 'Reading the folder you chose. Its audio files are listed when that is done.' : `${folderMode === 'directory-picker' ? 'Lists every audio file in a folder you choose, its subfolders included, in place of what is listed now.' : 'Lists the audio files of the folder or files you choose on this computer, in place of what is listed now.'} Strokes painted earlier with a file of the same name sound again.`)}>
               {loadingLocal ? 'Loading…' : folderMode === 'directory-picker' ? 'Open folder' : 'Open files'}
@@ -566,9 +575,9 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         const { kind, durationSec, described } = describe(brush)
         const meta = [kind && SOUND_KIND_LABELS[kind], durationSec != null && formatLength(durationSec)].filter(Boolean).join(' · ')
         return (
-          <ListFooter testId="sample-footer" infoTitle="Brush" info="The sound you paint with: its name, its kind and its length. A factory or made sound adds a line on how it sounds.">
+          <ListFooter testId="sample-footer" infoTitle="Brush" info="The sound you paint with: its name, its kind and its length. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.">
             <FooterTitle name={brush.name} meta={meta} />
-            {described?.description && <FooterNote>{described.description}</FooterNote>}
+            {sampleFaults.has(brush.id) ? <FooterNote>{sampleFaults.get(brush.id)!}</FooterNote> : described?.description && <FooterNote>{described.description}</FooterNote>}
           </ListFooter>
         )
       })()}

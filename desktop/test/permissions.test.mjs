@@ -1,0 +1,42 @@
+// What the page may ask of the system, without a window.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { permits, restrictedPick } from '../permissions.mjs'
+
+describe('what the page may ask for', () => {
+  it('has the microphone, MIDI and the display of a Push', () => {
+    for (const permission of ['media', 'midi', 'midiSysex', 'usb']) {
+      assert.equal(permits(permission, {}), true, permission)
+      assert.equal(permits(permission), true, permission)
+    }
+  })
+
+  it('reads a folder the person picked, which is how the Local tab lists its files', () => {
+    // What Electron says when the page opens a folder with the system's dialog.
+    const asked = { fileAccessType: 'readable', filePath: '/Users/someone/Music/Samples', isDirectory: true, isMainFrame: true }
+    assert.equal(permits('fileSystem', asked), true)
+    assert.equal(permits('fileSystem', { ...asked, isDirectory: false, filePath: `${asked.filePath}/Pad.aif` }), true)
+  })
+
+  it('never writes through the page', () => {
+    assert.equal(permits('fileSystem', { fileAccessType: 'writable', filePath: '/Users/someone/Music', isDirectory: true }), false)
+    assert.equal(permits('fileSystem', {}), false)
+    assert.equal(permits('fileSystem'), false)
+  })
+
+  it('refuses everything else', () => {
+    for (const permission of ['geolocation', 'notifications', 'clipboard-read', 'display-capture', 'hid', 'serial', 'openExternal', 'unknown', '']) {
+      assert.equal(permits(permission, {}), false, permission)
+    }
+  })
+
+  it('lets a picked folder through where a browser would keep a web page out, and never a single file', () => {
+    // What Electron says when the folder picked is Downloads.
+    assert.equal(restrictedPick({ origin: 'app://ambient-live', isDirectory: true, path: '/Users/someone/Downloads' }), 'allow')
+    assert.equal(restrictedPick({ origin: 'app://ambient-live', isDirectory: false, path: '/Users/someone/.zshrc' }), 'deny')
+    assert.equal(restrictedPick({}), 'deny')
+    assert.equal(restrictedPick(), 'deny')
+  })
+})
