@@ -30,6 +30,8 @@ import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { Proposals } from '@/pages/live/proposals'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { ServerError, packSession, sessionName, unpackSession } from '@/pages/live/saved-sessions'
+import { packSessionFile, readSessionFile } from '@/pages/live/session-file'
+import type { SessionFiles } from '@/pages/live/session-files'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
 import { EXPORT_MIME, overFullScaleDb } from '@/pages/live/export-file'
@@ -70,6 +72,8 @@ export interface TestHostOptions {
   /** Takes already recorded and kept. */
   takes?: (SampleItem & { durationSec: number })[]
   server?: boolean
+  /** Where session files are written and read: the disk and its dialogs, as the test has them. */
+  files?: SessionFiles
   /** Signed in with this email: the host then has an account to save sessions to. */
   account?: string
   /** Connected to SoundCloud as this username: a signed-in host then has an account to upload to. */
@@ -114,10 +118,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let picked: number | null = null
   // Who is signed in, the saved session on the field and what the account holds,
   // and the arrangement's edit mark when it last matched what was saved.
-  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'saved'> = {
+  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'saved' | 'recentFiles'> = {
     account: options.account ?? null,
     current: null,
     saved: [],
+    recentFiles: [],
   }
   let savedMark = 0
 
@@ -177,12 +182,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return {
         account: kept.account,
         current,
-        unsaved: current ? edited : strokes.length > 0 || sounds.length > 0 || canUndo,
+        unsaved: current ? edited : (strokes.length > 0 || sounds.length > 0 || canUndo) && edited,
         saved: kept.saved,
+        files: options.files ? { keepsPaths: options.files.keepsPaths } : null,
+        recentFiles: kept.recentFiles,
       }
     },
     set session(next) {
-      kept = { account: next.account, current: next.current, saved: next.saved }
+      kept = { account: next.account, current: next.current, saved: next.saved, recentFiles: next.recentFiles }
     },
     unplayable: null,
     tool: 'select',
@@ -584,7 +591,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const current = page.session.current
       const wanted = sessionName(name ?? current?.name ?? '')
       if (!wanted) throw new Error('Give the session a name to save it under.')
-      const id = copy || !current ? ++lastSessionId : current.id
+      const id = copy || current?.id == null ? ++lastSessionId : current.id
       if (page.session.saved.some((entry) => entry.name === wanted && entry.id !== id)) {
         throw new ServerError('Name is already the name of a saved session', 422)
       }
@@ -592,7 +599,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       sessionStore.set(id, packSession(arrangement.serialize(), made))
       kept = {
         ...kept,
-        current: { id, name: wanted, edited: false },
+        current: { id, file: copy ? null : (current?.file ?? null), name: wanted, edited: false },
         saved: [saved, ...kept.saved.filter((entry) => entry.id !== id)],
       }
       savedMark = arrangement.editMark
@@ -606,18 +613,55 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.replace(unpackSession(JSON.parse(JSON.stringify(stored)), made))
       dropWaiting()
       page.selectedId = null
-      kept = { ...kept, current: { id, name: saved.name, edited: false } }
+      kept = { ...kept, current: { id, file: null, name: saved.name, edited: false } }
       savedMark = arrangement.editMark
       return saved
     },
     deleteSession: async (id) => {
       account()
       sessionStore.delete(id)
+      // The one on the field is saved nowhere now: what is there would be lost.
+      if (kept.current?.id === id) savedMark = Number.NaN
       kept = {
         ...kept,
         current: kept.current?.id === id ? null : kept.current,
         saved: kept.saved.filter((entry) => entry.id !== id),
       }
+    },
+    // As the page does it, with the test's own files standing where the disk and its dialogs are.
+    saveSessionFile: async (as) => {
+      const files = options.files
+      if (!files) throw new Error('This build cannot save a session to a file: it is kept in this browser.')
+      const current = page.session.current
+      const name = current?.name ?? 'Untitled'
+      const bytes = await packSessionFile({ name, ...packSession(arrangement.serialize(), made) }, new Map())
+      const written = await files.save({ path: as ? null : (current?.file ?? null), name, bytes })
+      if (!written) return null
+      if (written.path !== null) {
+        kept = {
+          ...kept,
+          current: { id: as ? null : (current?.id ?? null), file: written.path, name: written.name, edited: false },
+          recentFiles: await files.recent(),
+        }
+        savedMark = arrangement.editMark
+      }
+      return { name: written.name, path: written.path, bytes: bytes.length }
+    },
+    openSessionFile: async (path) => {
+      const files = options.files
+      if (!files) throw new Error('This build cannot save a session to a file: it is kept in this browser.')
+      const picked = await files.open(path)
+      if (!picked) return null
+      arrangement.replace(unpackSession(await readSessionFile(picked.bytes), made))
+      dropWaiting()
+      page.selectedId = null
+      kept = {
+        ...kept,
+        current: picked.path === null ? null : { id: null, file: picked.path, name: picked.name, edited: false },
+        recentFiles: await files.recent(),
+      }
+      savedMark = arrangement.editMark
+      return { name: picked.name, path: picked.path, bytes: picked.bytes.length }
     },
     setTransport: (next) => {
       // Stop comes back to where the playhead was put; stopped already, it goes to 0.

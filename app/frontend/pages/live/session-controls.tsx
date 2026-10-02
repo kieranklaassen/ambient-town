@@ -7,6 +7,7 @@ import HeaderPanel, { PanelNote } from './header-panel'
 import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
 import { SESSION_NAME_LENGTH, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
+import { SESSION_FILE_EXTENSION, sessionNameOfFile } from './session-file'
 import type { SavedSessions } from './use-saved-sessions'
 
 /** Which of the session panels is open; the page holds it so a shortcut can open one. */
@@ -159,7 +160,7 @@ function NewPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () 
   const { current, unsaved } = sessions
   const kept =
     current && !unsaved
-      ? `“${current.name}” stays saved in your account.`
+      ? `“${current.name}” stays saved ${current.file !== null ? 'in its file' : 'in your account'}.`
       : current
         ? `“${current.name}” stays as it was last saved; the changes since are lost.`
         : 'This cannot be undone.'
@@ -293,6 +294,74 @@ function SavedRow({
         ×
       </button>
     </li>
+  )
+}
+
+/** The last row of a panel that is about the account: the same thing, with a file instead. */
+function FileRow({
+  label,
+  name,
+  info,
+  onPress,
+  disabled = false,
+  testId,
+}: {
+  label: string
+  /** What the info view calls it. */
+  name: string
+  info: string
+  onPress: () => void
+  disabled?: boolean
+  testId: string
+}) {
+  return (
+    <div className="al-bar flex h-5 border-t border-al-border">
+      <button
+        type="button"
+        onClick={onPress}
+        disabled={disabled}
+        className="al-cell flex-1 justify-start border-r-0 px-1.5"
+        data-testid={testId}
+        {...infoProps(name, info)}
+      >
+        {label}
+      </button>
+    </div>
+  )
+}
+
+/** A session file to open, and the field has changes that were not saved: asked once, here. */
+function FileAskPanel({
+  path,
+  onOpen,
+  onClose,
+}: {
+  /** The file, when it is already known which: one opened lately, or handed to the app. */
+  path?: string
+  onOpen: (path?: string) => void
+  onClose: () => void
+}) {
+  const name = path === undefined ? null : sessionNameOfFile(path)
+  return (
+    <div data-testid="open-file-ask">
+      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">
+        {name === null ? 'Open a session file?' : `Open “${name}”?`}
+      </p>
+      <PanelNote>
+        It takes the place of what is on the field. The changes there that were not saved are lost.
+      </PanelNote>
+      <PanelActions
+        action={name === null ? 'Open a file…' : 'Open'}
+        info={
+          name === null
+            ? 'Shows the files to pick from, and opens the one you pick in place of what is on the field. The changes on the field that were not saved are lost.'
+            : `Opens “${name}” in place of what is on the field. The changes on the field that were not saved are lost.`
+        }
+        onAction={() => onOpen(path)}
+        onCancel={onClose}
+        testId="open-file-confirm"
+      />
+    </div>
   )
 }
 
@@ -462,15 +531,31 @@ interface SessionControlsProps extends PanelState {
   sessions: SavedSessions
   /** Whether this browser has the arrangement stored. */
   saveState: SaveState
-  /** The Save cell with a named session on the field, and Mod+S: saved over with one press. */
+  /** The Save cell, and Mod+S: over the session's file or its saved session with one press, else asking where or under what name. */
   onSave: () => void
+  /** To a file the person picks: Save As where the session has a file, a copy to keep where it cannot. */
+  onSaveFile: () => void
+  /** The Open cell, and Mod+O: the account's sessions where there is an account, else a file to pick. */
+  onOpen: () => void
+  /** Opens a session file, asking first when the field has changes that were not saved. */
+  onPickFile: (path?: string) => void
+  /** Opens a session file at once: the answer to that question. */
+  onOpenFile: (path?: string) => void
+  /** The file that question is about, while it is being asked; `path` is absent for one still to be picked. */
+  fileAsk: { path?: string } | null
 }
 
 const SIGN_IN_LEAD = 'Sign in to save sessions and open them again.'
 
+/** What a session file holds, for the info view. */
+const FILE_HOLDS =
+  'the strokes, their sounds, the instrument and the effects, with the audio of anything recorded. Factory and generated sounds are made again where the file is opened, so the file stays small'
+
 /**
  * New, Open and Save for the session, and what it is called. New works
- * everywhere; Open and Save need the Rails app, and ask for a sign-in first.
+ * everywhere. Open and Save go to the account in the Rails app, which asks
+ * for a sign-in first, and to a file on disk everywhere: in the desktop app a
+ * session stays on its file, as a document does.
  */
 export default function SessionControls({
   sessions,
@@ -478,52 +563,115 @@ export default function SessionControls({
   panel,
   onPanelChange,
   onSave,
+  onSaveFile,
+  onOpen,
+  onPickFile,
+  onOpenFile,
+  fileAsk,
 }: SessionControlsProps) {
   const mac = isMacPlatform()
-  const { account, current, available } = sessions
+  const { account, current, available, files } = sessions
   const close = () => onPanelChange(null)
   const toggle = (which: SessionPanel) => (open: boolean) => onPanelChange(open ? which : null)
 
-  /** Save: a session that has a name is saved over with one press; one that has none is asked for it. */
+  /** Save: a session that has a file or a name is saved over with one press; one that has none is asked for it. */
   function pressSave() {
     if (panel === 'save') close()
     else onSave()
   }
 
+  function pressOpen() {
+    if (panel === 'open') close()
+    else onOpen()
+  }
+
   const failed = saveState === 'failed'
   const saving = sessions.busy === 'saving'
-  const named = available && account !== null && current !== null
-  const label = failed
-    ? 'Not saved'
-    : saving
-      ? 'Saving…'
-      : named
-        ? current.name
-        : available && account
-          ? 'Untitled'
-          : 'Saved'
+  const signedIn = available && account !== null
+  const onFile = current !== null && current.file !== null
+  // Saved somewhere this build can reach, so it has a name.
+  const named = current !== null && (onFile || signedIn)
+  // It could be: there is somewhere here that keeps a session under a name.
+  const nameable = signedIn || files?.keepsPaths === true
+  const place = onFile ? 'its file' : 'your account'
+  const label = failed ? 'Not saved' : saving ? 'Saving…' : named ? current.name : nameable ? 'Untitled' : 'Saved'
   const stateTitle = failed
     ? 'The browser would not store the session; it will be lost on reload'
     : named
       ? current.edited
-        ? 'Changed since it was saved to your account. This browser has the changes; Save puts them in your account.'
-        : 'Saved to your account'
-      : available && account
+        ? `Changed since it was saved to ${place}. The app has the changes; Save puts them there.`
+        : onFile
+          ? `Saved to ${current.file}`
+          : 'Saved to your account'
+      : signedIn
         ? 'Kept in this browser. Save puts it in your account under a name.'
-        : 'The session is kept in this browser and comes back on reload'
+        : nameable
+          ? 'Kept by the app. Save writes it to a file you pick.'
+          : 'The session is kept in this browser and comes back on reload'
 
   // The same, at the length the info view has room for.
   const stateInfo = failed
     ? 'The browser would not store the session, so it will be lost when the page is reloaded. Its storage may be full or blocked.'
     : saving
-      ? 'Saving the session to your account now.'
+      ? 'Saving the session now.'
       : named
         ? current.edited
-          ? `“${current.name}” has changed since it was saved to your account: the dot says so. This browser has the changes; Save puts them in your account.`
-          : `“${current.name}” is saved to your account, with nothing changed since.`
-        : available && account
+          ? `“${current.name}” has changed since it was saved to ${place}: the dot says so. The app has the changes and brings them back when it is opened again; Save puts them in ${place}.`
+          : onFile
+            ? `“${current.name}” is saved to its file, with nothing changed since: ${current.file}.`
+            : `“${current.name}” is saved to your account, with nothing changed since.`
+        : signedIn
           ? 'The session is kept in this browser, a moment after every change, and is not in your account yet. Save puts it there under a name.'
-          : 'The session is kept in this browser and comes back when the page is opened again. It saves by itself a moment after every change.'
+          : nameable
+            ? 'The session is kept by the app, a moment after every change, and comes back when the app is opened again. It is in no file yet: Save writes it to one you pick.'
+            : 'The session is kept in this browser and comes back when the page is opened again. It saves by itself a moment after every change.'
+
+  const saveInfo = saving
+    ? 'Saving the session now.'
+    : onFile
+      ? `Writes what is on the field over “${current.name}” on disk, at one press. Its file is ${current.file}.`
+      : signedIn && current
+        ? `Saves what is on the field over “${current.name}” in your account, at one press.`
+        : files?.keepsPaths
+          ? `Asks where, and writes the session to a file there: ${FILE_HOLDS}. From then on a press saves over that file.`
+          : available && !account
+            ? 'Sessions are saved to your account, so this asks you to sign in first, or writes the session to a file instead. This browser keeps the session by itself all the same.'
+            : available
+              ? 'Asks for a name and saves the session to your account: the strokes, their sounds, the instrument and the effects. It can go to a file from the same panel.'
+              : `Writes the session to a file for you to keep: ${FILE_HOLDS}. Open brings it back, here or in the desktop app. This browser keeps the session by itself all the same.`
+  const openInfo = available
+    ? account
+      ? 'Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one. A session file opens from the same panel.'
+      : 'Sessions are saved to your account, so this asks you to sign in first, or opens a session from a file instead. Signing in leaves the field as it is.'
+    : 'Opens a session from a file, in place of what is on the field. It asks first when the field has changes that were not saved.'
+
+  const openFileRow = files && (
+    <FileRow
+      label="Open a file…"
+      name="Open a file"
+      info={`Opens a session from a .${SESSION_FILE_EXTENSION} file on this computer, in place of what is on the field. It asks first when the field has changes that were not saved.`}
+      onPress={() => onPickFile()}
+      disabled={sessions.busy !== null}
+      testId="open-session-file"
+    />
+  )
+  const saveFileRow = files && (
+    <FileRow
+      label={files.keepsPaths && onFile ? 'Save as another file…' : 'Save to a file…'}
+      name="Save to a file"
+      info={
+        files.keepsPaths
+          ? `Asks where, and writes the session to a .${SESSION_FILE_EXTENSION} file there: ${FILE_HOLDS}. The session is on that file from then on.`
+          : `Writes the session to a .${SESSION_FILE_EXTENSION} file for you to keep: ${FILE_HOLDS}. It is a copy: the session stays where it is.`
+      }
+      onPress={() => {
+        close()
+        onSaveFile()
+      }}
+      disabled={saving}
+      testId="save-session-file"
+    />
+  )
 
   return (
     <div className="flex items-stretch" role="group" aria-label="Session">
@@ -547,31 +695,32 @@ export default function SessionControls({
       >
         <NewPanel sessions={sessions} onClose={close} />
       </HeaderPanel>
-      {available && (
+      {(available || files) && (
         <>
           <HeaderPanel
             open={panel === 'open'}
             onOpenChange={toggle('open')}
+            onCellPress={pressOpen}
+            disabled={sessions.busy === 'opening'}
             label="Open"
-            title={`Open a saved session (${formatShortcutKeys('Mod+O', mac)})`}
+            title={`Open a session (${formatShortcutKeys('Mod+O', mac)})`}
             cellClassName="w-10"
-            name="Open a saved session"
+            name="Open a session"
             width={300}
             testId="session-open"
-            info={infoProps(
-              'Open',
-              infoText(
-                account
-                  ? 'Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one.'
-                  : 'Sessions are saved to your account, so this asks you to sign in first. Signing in leaves the field as it is.',
-                keyLine('session.open'),
-              ),
-            )}
+            info={infoProps('Open', infoText(openInfo, keyLine('session.open')))}
           >
-            {account ? (
-              <OpenPanel sessions={sessions} onClose={close} />
+            {fileAsk ? (
+              <FileAskPanel path={fileAsk.path} onOpen={onOpenFile} onClose={close} />
             ) : (
-              <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+              <>
+                {account ? (
+                  <OpenPanel sessions={sessions} onClose={close} />
+                ) : (
+                  <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+                )}
+                {openFileRow}
+              </>
             )}
           </HeaderPanel>
           <HeaderPanel
@@ -580,45 +729,49 @@ export default function SessionControls({
             onCellPress={pressSave}
             disabled={saving}
             label="Save"
-            title={`Save the session to your account (${formatShortcutKeys('Mod+S', mac)})`}
+            title={`Save the session (${formatShortcutKeys('Mod+S', mac)})`}
             cellClassName="w-10"
             name="Save the session"
             width={300}
             testId="session-save"
-            info={infoProps(
-              'Save',
-              infoText(
-                saving
-                  ? 'Saving the session to your account now.'
-                  : !account
-                    ? 'Sessions are saved to your account, so this asks you to sign in first. This browser keeps the session by itself all the same.'
-                    : current
-                      ? `Saves what is on the field over “${current.name}” in your account, at one press.`
-                      : 'Asks for a name and saves the session to your account: the strokes, their sounds, the instrument and the effects.',
-                keyLine('session.save'),
-              ),
-            )}
+            info={infoProps('Save', infoText(saveInfo, keyLine('session.save')))}
           >
             {account ? (
               <SavePanel sessions={sessions} onClose={close} />
             ) : (
               <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
             )}
+            {saveFileRow}
           </HeaderPanel>
         </>
       )}
       {named ? (
         <button
           type="button"
-          onClick={() => onPanelChange(panel === 'save' ? null : 'save')}
+          onClick={() => {
+            // A session of the account has a name to change; one that is only a file is saved as another.
+            if (signedIn && current.id !== null) onPanelChange(panel === 'save' ? null : 'save')
+            else onSaveFile()
+          }}
           className="al-cell max-w-[140px] min-w-[60px] gap-1 px-1.5 text-[10px]"
-          title={`${stateTitle}. Click to rename it or save a copy.`}
+          title={
+            signedIn && current.id !== null
+              ? `${stateTitle}. Click to rename it or save a copy.`
+              : `${stateTitle}. Click to save it as another file.`
+          }
           data-testid="save-state"
           data-save-state={saveState}
           data-session-edited={current.edited}
+          data-session-file={current.file ?? undefined}
           {...infoProps(
             failed ? 'Not saved' : 'Session',
-            infoText(stateInfo, 'A press opens its name, to rename it or to save a copy.'),
+            signedIn && current.id !== null
+              ? infoText(stateInfo, 'A press opens its name, to rename it or to save a copy.')
+              : infoText(
+                  stateInfo,
+                  'A press asks where, and saves it as another file: the session is on that one from then on.',
+                  keyLine('session.saveAs'),
+                ),
           )}
         >
           <span className="truncate">{label}</span>
