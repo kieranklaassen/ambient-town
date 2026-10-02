@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-94 things a person can do: 89 an agent can do too, through 81 tools, and 5 only a person can.
+95 things a person can do: 90 an agent can do too, through 82 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -146,6 +146,7 @@ A new control needs its tool and its row:
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
 | Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Save now | Mod+S (it also saves by itself) | `save_now` |  |
+| See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu | Header, Agent; header, gear; Mod+, opens the settings | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
@@ -291,6 +292,7 @@ A new control needs its tool and its row:
 | `set_theme` | Change the colour scheme |  |
 | `set_layout` | Arrange the panes |  |
 | `save_now` | Save now |  |
+| `get_performance` | Processor and memory |  |
 
 ### Transport and history
 

@@ -16,12 +16,13 @@ import {
   type PlanarAudio,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
+import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
-import { planarFromSample, renderSound } from '@/audio/factory'
+import { describeFactoryDevice, planarFromSample, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import {
   clampLiveControl,
@@ -43,6 +44,12 @@ import {
 } from '@/audio/live-engine'
 import { renderMadeSound } from '@/audio/made-render'
 import { madeSampleIdFromUrl } from '@/audio/made-sounds'
+import {
+  PerformanceMonitor,
+  browserHeapBytes,
+  desktopMetricsSource,
+  watchBrowserPressure,
+} from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
@@ -66,6 +73,7 @@ import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import PaintToolbar from './paint-toolbar'
 import PaneSplitter from './pane-splitter'
+import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
@@ -233,6 +241,20 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const takes = useTakes()
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
+  const [performanceOpen, setPerformanceOpen] = useState(false)
+  const [performanceMonitor] = useState(
+    () =>
+      new PerformanceMonitor({
+        engine: () => {
+          const live = engineRef.current
+          return live && { stats: live.engine.stats, samples: live.engine.samples, context: live.context }
+        },
+        desktop: desktopMetricsSource(),
+        heapBytes: browserHeapBytes,
+        watchPressure: watchBrowserPressure,
+      }),
+  )
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
@@ -271,6 +293,15 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
   // The desktop app's plug-in host; null in a browser tab.
   const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
+  // What the CPU panel calls a kind of device: the engine lists them by id.
+  const pluginList = pluginState?.plugins
+  const deviceName = useCallback(
+    (deviceId: string) =>
+      describeFactoryDevice(deviceId)?.name ??
+      pluginList?.find((plugin) => nativeDeviceId(plugin.id) === deviceId)?.name ??
+      deviceId,
+    [pluginList],
+  )
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
@@ -1289,6 +1320,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           setSettingsOpen(false)
           return
         }
+        if (performanceOpen) {
+          setPerformanceOpen(false)
+          return
+        }
         if (shortcutsOpen) {
           setShortcutsOpen(false)
           return
@@ -1428,6 +1463,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     state: () => pageState,
     settle: agent.settle,
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
+    performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
     setPreviewMode: changePreviewMode,
@@ -1630,6 +1666,12 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />
           </div>
+          <PerformanceMeter
+            monitor={performanceMonitor}
+            open={performanceOpen}
+            onOpenChange={setPerformanceOpen}
+            deviceName={deviceName}
+          />
           <button
             type="button"
             onClick={() => agent.window.setOpen(!agent.window.open)}

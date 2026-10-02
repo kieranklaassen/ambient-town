@@ -43,6 +43,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Dock the agent at the right of the field, or float it as a window', where: 'Agent pane, Float and Dock', tools: ['set_layout'], note: 'Where the floating window sits is the person\'s to drag.' },
       { action: 'Open the keyboard-shortcut sheet', where: '? key; Settings menu', tools: ['set_layout'], note: 'The keys are Ableton Live\'s where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table.' },
       { action: 'Save now', where: 'Mod+S (it also saves by itself)', tools: ['save_now'] },
+      { action: 'See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds', where: 'Header, CPU and RAM cell; a click opens the detail', tools: ['get_performance'], note: 'The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason.' },
       person('Sign in and out', 'Login page; Settings menu, Sign out', 'Signing in is the person proving who they are.'),
       person('Open and close the agent pane and the settings menu', 'Header, Agent; header, gear; Mod+, opens the settings', 'They are the person\'s view; nothing in them is out of the agent\'s reach.'),
     ],

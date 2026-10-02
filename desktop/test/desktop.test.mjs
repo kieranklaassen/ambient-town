@@ -307,6 +307,44 @@ describe('Ambient Live desktop', { skip }, () => {
     await waitForOutput(page, (db) => db > -40, 'the plug-in passing sound again')
   })
 
+  it('measures the engine’s load and shows the system’s figures for the app and the host', async () => {
+    // The cell reads once a second: the load is there after the first whole
+    // one, and the shell's answer a reading after it was asked.
+    await page.waitForFunction(
+      () =>
+        /^\d+%$/.test(
+          document.querySelector('[data-testid=performance-cpu]')?.textContent ?? '',
+        ) &&
+        /what the system holds for the app/.test(
+          document.querySelector('[data-testid=performance-meter]')?.getAttribute('title') ?? '',
+        ),
+      null,
+      { timeout: 20000 },
+    )
+    const meter = page.getByTestId('performance-meter')
+    assert.match(await page.getByTestId('performance-ram').textContent(), /^\d+(\.\d)?[MG]$/)
+
+    const megabyte = 1024 * 1024
+    const metrics = await page.evaluate(() => globalThis.ambientLiveDesktop.metrics())
+    assert.ok(metrics.app.memoryBytes > 50 * megabyte, JSON.stringify(metrics))
+    assert.ok(metrics.host.memoryBytes > megabyte, JSON.stringify(metrics))
+    assert.ok(metrics.system.cores >= 1)
+    assert.ok(metrics.system.memoryBytes > metrics.system.freeMemoryBytes)
+
+    await meter.click()
+    const panel = page.getByTestId('performance-panel')
+    assert.match(await panel.getByTestId('performance-load').textContent(), /^Load\d/)
+    // Electron's Chromium counts the moments the output ran dry.
+    assert.match(await panel.getByTestId('performance-dropouts').textContent(), /^Dropouts\d/)
+    const text = await panel.textContent()
+    // The plug-in is listed by its name, with the engine's own devices.
+    assert.match(text, /LiveMix Test Gain/)
+    assert.match(text, /Plug-in host, of one core/)
+    assert.match(text, /Load is measured/)
+    await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'detached' })
+  })
+
   it('exports a WAV with the plug-in in the chain', async () => {
     // The held note from the keys is in an export; the plug-in is on the master.
     await page.getByTestId('export-wav').click()
@@ -435,6 +473,10 @@ describe('Ambient Live desktop without its plug-in host', { skip }, () => {
     })
     try {
       assert.equal(await page.evaluate(() => typeof globalThis.liveMixHost), 'undefined')
+      // The system's figures are there all the same, with no host among them.
+      const metrics = await page.evaluate(() => globalThis.ambientLiveDesktop.metrics())
+      assert.equal(metrics.host, null)
+      assert.ok(metrics.app.memoryBytes > 0)
       await tab(page, 'plugins').click()
       assert.match(
         await page.getByTestId('plugin-host-error').textContent(),

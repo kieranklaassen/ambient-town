@@ -66,6 +66,10 @@ The keys are Ableton Live's wherever Live has one for what the app does: Space a
 
 An Ableton Push 2 or 3 over USB plays and controls the app as it does Live: the pads play the instrument in the arrangement's key (or hold the chord grid), the eight encoders turn what the display shows above them (a device's parameters, the mix, the chords, the scale), the buttons run the transport, undo and recording, and the display shows it in the app's look. **Connect Push** is in the Push block of the Keys channel, next to MIDI. It needs Chrome or Edge (Web MIDI for the pads, WebUSB for the display) or the desktop app, and Ableton Live must not be holding the device. It has not run on a real Push yet: it is written from Ableton's published Push 2 interface manual and checked against a stand-in. What every control does, where it works and what is unchecked: `docs/push.md`.
 
+### CPU and memory
+
+The header's **CPU** and **RAM** cell is Ableton Live's CPU load meter: the share of real time the audio engine takes, not the computer's processor, and what the app holds in memory. A click opens the figures behind it, by device. The engine's load is measured in the desktop app and the signed-in app; the static build cannot measure it and shows how busy the whole computer is instead, in four steps, and says so. The desktop app also asks the system for the real size and processor use of the app and its plug-in host. Dropouts are counted where the browser counts them (the desktop app, a current Chrome). An agent reads the same with `get_performance`. Which figure is real where, and what none of them include: `docs/performance-meter.md`.
+
 ### Without the Rails server
 
 ```bash

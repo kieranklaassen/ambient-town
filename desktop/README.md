@@ -82,11 +82,22 @@ finished, which leaves an arrangement's plug-ins as pass-through stand-ins
 until the app is opened again; and if the host stops, the app has to be restarted to
 get plug-ins back.
 
+## CPU and memory
+
+The header's CPU and RAM cell shows more here than in a browser tab. The
+engine's load is measured (the app is cross-origin isolated), dropouts are
+counted, and the shell answers the page with what the system holds for the
+app's processes and for the plug-in host, and how much of a core each takes
+(`usage.mjs`; the host's process is read from `/proc` on Linux and with `ps`
+on macOS). A plug-in's own work is in the plug-in host's row, not in the
+engine's load. `docs/performance-meter.md` has the rest.
+
 ## What has been checked, and where
 
 `npm --prefix desktop test` drives the real window: scan, a plug-in on the
 master with sound through it, its editor, a plug-in instrument, export
-through both, a restart, and a launch without the host. It uses the two small
+through both, the CPU and memory figures, a restart, and a launch without
+the host. It uses the two small
 plug-ins live-mix builds for its own tests (build the host with
 `--test-plugins` for that) and runs in CI on Linux.
 
