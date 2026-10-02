@@ -23,7 +23,7 @@ import { AGENT_TOOLS, TOOL_AREAS } from './tools'
 import { describeState } from './tools/session'
 import { DEVICES } from './tools/shared'
 
-const WORDS = `Ambient Live is a workstation for ambient music. The person paints sound onto a timeline, plays an instrument over it, shapes both with effects, and exports the result.
+const WORDS = `Ambient Town is a workstation for ambient music. The person paints sound onto a timeline, plays an instrument over it, shapes both with effects, and exports the result.
 
 Words the app uses, and you should use with the person:
 - Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours or earlier ones); the library holds uploads; the local folder holds files from the person's disk; takes are what the person recorded from the live input. Every sound has a numeric id (soundId).
@@ -35,7 +35,7 @@ Words the app uses, and you should use with the person:
 - Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.
 - Preset: an instrument with its settings and effects, loaded onto the instrument channel. Chain: effects only, loaded onto any channel.
 - Mix: each painted sound has a strip with level, pan, mute and solo. Every strip has an EQ and a compressor one switch away, and the master a limiter (set_strip_tools): they are made for long, sustained sound, so reach for them before a general-purpose EQ or compressor.
-- Take: a recording of the live input. Recording (set_recording) runs with the loop: each time it comes round, what the person played lands as a take with a stroke of its own, and the next pass is recorded over it. With a layer fade set (set_input_source), each new layer turns the earlier ones down, like a tape loop.
+- Take: a recording, of the live input or of what was just played (keep_played). Recording (set_recording) runs with the loop: each pass lands as a take with its own stroke. A layer fade (set_input_source) turns earlier layers down.
 - Chords: a loop of four chords of the key that plays the instrument (get_chords). Each place holds one of the key's seven chords; swap_chord changes one while the rest play on.
 - Chance (a stroke's, chord drift) repeats by seed (set_seed) and pass of the loop (set_pass).
 

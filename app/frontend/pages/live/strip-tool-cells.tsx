@@ -69,7 +69,7 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
     if (!live) return
     setAdding((ids) => [...ids, tool.id])
     void setStripTool(live, { channel, sampleId, tool: tool.id, on, kind })
-      .catch((error: unknown) => console.error(`Ambient Live: ${tool.name} could not be switched`, error))
+      .catch((error: unknown) => console.error(`Ambient Town: ${tool.name} could not be switched`, error))
       .finally(() => setAdding((ids) => ids.filter((other) => other !== tool.id)))
   }
   return (

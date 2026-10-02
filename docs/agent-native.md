@@ -1,6 +1,6 @@
 # Agent native
 
-Everything a person can do in Ambient Live, an agent can do too, through the
+Everything a person can do in Ambient Town, an agent can do too, through the
 same code paths. There is an agent pane in the app to ask for things in
 words, and the same tools are open to an agent that drives the page from
 outside, such as Codex.
@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-123 things a person can do: 118 an agent can do too, through 99 tools, and 5 only a person can.
+126 things a person can do: 121 an agent can do too, through 101 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -44,7 +44,7 @@ the answer with `list_proposals`. [`outside-agent.md`](outside-agent.md) has
 the whole of it.
 
 ```js
-// In any page that has Ambient Live open:
+// In any page that has Ambient Town open:
 window.ambientLive.guide()                    // what the app is and how to work in it
 window.ambientLive.tools()                    // every tool, with the schema of its arguments
 window.ambientLive.state()                    // the session now
@@ -302,6 +302,9 @@ A new control needs its tool and its row:
 | Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
 | Record the live input onto the field, in time with the loop | Header transport, record; F9 | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. |
+| Keep everything that was just played as strokes, with nothing armed | Header transport, Keep; Mod+Shift+C or `; the middle or left pedal | `keep_played` | The buffer hears the agent's own notes too, so play_notes then keep_played puts them on the field as audio. |
+| See what is being played on the field, notes and sound, and press a section to keep it | Paint field: the dashed ghost of each section; its corner, or anywhere on it with the select tool | `set_keep_source`, `keep_played` | set_keep_source without arguments lists the sections drawn; keep_played with at keeps the one at that time. |
+| Choose what Keep listens to: the keys, the input, all strokes, or the mix | Header transport, beside Keep | `set_keep_source` |  |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -457,6 +460,8 @@ A new control needs its tool and its row:
 | `get_live_input` | Read the live input | reads only |
 | `set_input_source` | Choose the input device and how takes are recorded |  |
 | `set_recording` | Record the live input | needs audio |
+| `keep_played` | Keep what was just played | needs audio |
+| `set_keep_source` | Choose what Keep listens to |  |
 | `save_take` | Save a take as a WAV file |  |
 | `delete_take` | Delete a take | cannot be undone |
 | `measure_latency` | Measure round-trip latency | needs audio |

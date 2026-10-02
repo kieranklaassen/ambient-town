@@ -81,6 +81,8 @@ interface DeviceStripProps {
   onMidiNoteOff: (noteId: number, gone?: boolean) => void
   /** A MIDI keyboard's sustain pedal went down or came up. */
   onMidiSustain?: (down: boolean) => void
+  /** The middle or the left pedal of a MIDI keyboard was pressed: Keep. */
+  onMidiKeep?: () => void
   /** Where the MIDI block keeps its choice, so a keyboard is back on the next visit. */
   storage?: StorageLike | null
   /** Latch and scale lock: the Play block, between the keys and MIDI and the chords. */
@@ -212,6 +214,7 @@ export default function DeviceStrip({
   onNoteOff,
   onMidiNoteOff,
   onMidiSustain,
+  onMidiKeep,
   storage = null,
   play,
   chords,
@@ -433,6 +436,7 @@ export default function DeviceStrip({
                 onNoteOn={onMidiNoteOn}
                 onNoteOff={onMidiNoteOff}
                 onSustain={onMidiSustain}
+                onKeep={onMidiKeep}
                 storage={storage}
                 hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
               >

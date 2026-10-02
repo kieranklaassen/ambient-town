@@ -85,6 +85,7 @@ import { MadeLibrary, madeSampleItem } from './made-library'
 import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import { pickPrefs } from './pick-prefs'
+import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import PaneSplitter from './pane-splitter'
@@ -147,6 +148,7 @@ import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
+import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useSavedSessions } from './use-saved-sessions'
@@ -354,8 +356,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
-  // Bumped by every instrument pick, so an older one it took over from leaves the state alone.
-  const instrumentPickRef = useRef(0)
+  // Every instrument pick takes a turn, so an older one it took over from leaves the state alone.
+  const instrumentPicksRef = useRef<PickTurns | null>(null)
+  instrumentPicksRef.current ??= createPickTurns()
+  const instrumentPicks = instrumentPicksRef.current
   const [exporting, setExporting] = useState(false)
   // How many passes of the loop an export holds.
   const [exportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
@@ -467,6 +471,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }, [selected, brushSample, brushColours])
 
+  // A preset's load is a pick like any other: it takes its own turn, and
+  // once a later pick has taken over, its end leaves what that pick says is
+  // loading alone.
+  function presetInstrumentLoading(deviceId: string) {
+    const latest = instrumentPicks.take()
+    setInstrumentLoadingId(deviceId)
+    return () => {
+      if (latest()) setInstrumentLoadingId(null)
+    }
+  }
+
   // Presets and chains from the browser: loaded onto the engine, or heard first beside it.
   const factory = useFactory({
     engineRef,
@@ -477,7 +492,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onSoundNeeded: needSound,
     brushSampleId: brushSample?.id ?? null,
     instrumentBusy: instrumentLoadingId !== null,
-    onInstrumentLoading: setInstrumentLoadingId,
+    onInstrumentLoading: presetInstrumentLoading,
     onPresetLoaded: () => setInstrumentError(null),
     onPreviewStart: stopSample,
   })
@@ -763,7 +778,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!engine) return
     // A pick made while one is loading takes over, as the engine's last pick
     // is the one that lands: only that pick says what is loading or went wrong.
-    const pick = ++instrumentPickRef.current
+    const latest = instrumentPicks.take()
     factory.preview.stop()
     setInstrumentLoadingId(id)
     setInstrumentError(null)
@@ -771,11 +786,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       // Picking the instrument already playing changes nothing.
       if (await engine.setInstrument(id, params, undefined, author)) factory.clearPreset()
     } catch (error) {
-      if (pick === instrumentPickRef.current) {
+      if (latest()) {
         setInstrumentError(error instanceof Error ? error.message : String(error))
       }
     } finally {
-      if (pick === instrumentPickRef.current) setInstrumentLoadingId(null)
+      if (latest()) setInstrumentLoadingId(null)
     }
   }
 
@@ -904,6 +919,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ensureSound,
     onTake: keepTake,
   })
+
+  // Keep: what the keys just played, cut out of a buffer that is always
+  // listening, and laid on the field where it was played.
+  const keep = useKeep({
+    engineRef,
+    started,
+    arrangement,
+    storage: browserStorage(),
+    inputLatencySec: () => input.compensationRef.current.sec,
+    takeIds: takes.ids,
+    takesReady: takes.ready,
+    nextColour: (brushColours.size % BRUSH_COLOURS) + 1,
+    ensureSound,
+    onTake: keepTake,
+    pickBrush,
+  })
+  const keepNow = keep.keep
+  const midiKeep = useCallback(() => void keepNow(), [keepNow])
+  // A ghost on the field was pressed: that section is the one to keep.
+  const keepGhost = useCallback((section: number) => void keepNow(section), [keepNow])
 
   /** A take has just been recorded: list it, keep it, and show its waveform. */
   function keepTake(summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) {
@@ -1361,6 +1396,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       'dropped',
       'person',
     )
+    // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
+    keep.clear()
     setSelectedId(null)
     setUnplayableNote(null)
     setExportNote(null)
@@ -1490,6 +1527,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return
       case 'transport.record':
         recording.toggle()
+        return
+      case 'transport.keep':
+        void keep.keep()
         return
       case 'loop.toggle':
         arrangement.setLoopEnabled(!loopEnabled)
@@ -1711,6 +1751,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       takeLatency: input.compensation,
     },
     recording: { state: recording.state, error: recording.error },
+    keep: { state: keep.state, source: keep.source, heldSec: keep.heldSec, sections: keep.sections },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -1816,6 +1857,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setLayerFade: input.setLayerFadeDb,
     startRecording: recording.start,
     stopRecording: recording.stop,
+    keepPlayed: keep.keepAt,
+    setKeepSource: keep.setSource,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -1841,7 +1884,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         style={{ '--al-row-count': layout.rowCount } as CSSProperties}
         data-lm-theme={scheme}
       >
-        <Head title="Ambient Live" />
+        <Head title="Ambient Town" />
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -1880,7 +1923,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               data-audio-status={audioStatus}
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
-            <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Live</h1>
+            <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Town</h1>
           </div>
           <Transport
             transport={transport}
@@ -1895,6 +1938,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             recording={recording.state}
             recordEnabled={started}
             onRecordToggle={recording.toggle}
+            keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
+            keepEnabled={started}
+            onKeep={() => void keep.keep()}
+            onKeepSourceChange={keep.setSource}
             follow={followState}
             onFollowToggle={toggleFollow}
             zoom={zoom}
@@ -1940,6 +1987,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 data-testid="record-error"
               >
                 {recording.error}
+              </p>
+            )}
+            {keep.note && (
+              <p
+                className={`truncate px-1.5 text-[10px] ${keep.note.error ? 'text-al-danger' : 'text-al-muted'}`}
+                title={keep.note.text}
+                role="status"
+                data-testid="keep-note"
+              >
+                {keep.note.text}
               </p>
             )}
             {unplayableNote && (
@@ -2159,6 +2216,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
           recording={recording.strokes}
+          played={keep.ghosts}
+          onKeepPlayed={keepGhost}
           proposals={proposed}
           onProposalKeep={(id) => keepProposals([id])}
           onProposalDrop={(id) => dropProposals([id])}
@@ -2271,6 +2330,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onNoteOff={noteOff}
           onMidiNoteOff={midiNoteOff}
           onMidiSustain={midiSustain}
+          onMidiKeep={midiKeep}
           storage={browserStorage()}
           play={{
             latch,

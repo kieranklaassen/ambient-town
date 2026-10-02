@@ -12,7 +12,7 @@ export const DEFAULT_PROTOCOL_VERSION = '2025-06-18'
 
 /** What a tool call is told when there is no page to run it. */
 export const NOT_OPEN =
-  'Ambient Live is not open. Start the desktop app, or run "npm run bridge" in the ambient-live folder and open the app with Settings, Outside agent switched on.'
+  'Ambient Town is not open. Start the desktop app, or run "npm run bridge" in the ambient-live folder and open the app with Settings, Outside agent switched on.'
 
 /** A JSON-RPC error response. */
 export function rpcError(id, code, message) {
@@ -72,7 +72,7 @@ export function createMcp({ backend, version = '1' }) {
         ? params.protocolVersion
         : DEFAULT_PROTOCOL_VERSION,
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'ambient-live', title: 'Ambient Live', version },
+      serverInfo: { name: 'ambient-live', title: 'Ambient Town', version },
       ...(typeof instructions === 'string' && instructions.length > 0 ? { instructions } : {}),
     }
   }

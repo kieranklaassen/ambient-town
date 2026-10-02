@@ -434,7 +434,7 @@ function Workstation() {
 export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "workstation",
-    title: "Ambient Live",
+    title: "Ambient Town",
     icon: "Zap",
     path: "workstation",
     component: Workstation,

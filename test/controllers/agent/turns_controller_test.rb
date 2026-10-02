@@ -43,7 +43,7 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
 
       sent = fake.requests.last
       system = sent["system"].pluck("text").join
-      assert_includes system, "You are the agent inside Ambient Live"
+      assert_includes system, "You are the agent inside Ambient Town"
       assert_includes system, "THE GUIDE\n{\"sounds\":[]}"
       assert_equal "claude-sonnet-5-5", sent["model"]
       assert_equal false, sent["stream"]

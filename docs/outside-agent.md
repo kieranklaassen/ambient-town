@@ -1,7 +1,7 @@
 # The outside agent and ghost strokes
 
 An agent that is not in the app at all, such as Claude Code or Codex in a
-terminal, can use Ambient Live while you work in it. It reaches the same
+terminal, can use Ambient Town while you work in it. It reaches the same
 tools as the agent pane (`docs/agent-native.md`) over a small program on this
 machine, the bridge. What it proposes lands on the paint field as ghost
 strokes, and you answer there with the tools already in your hand.
@@ -66,7 +66,7 @@ For a copy of the app served from somewhere other than this machine (the
 deployed app, GitHub Pages), say where, so the bridge lets that page in:
 
 ```bash
-npm run bridge -- --origin https://ambient.kieranklaassen.com
+npm run bridge -- --origin https://ambient.town
 ```
 
 `--port` and `--home` change where it listens and where it keeps its token
@@ -82,7 +82,7 @@ An agent that takes an address instead of a command connects to
 ### When the app is closed
 
 The agent still starts, and still sees the tools as the app last listed them.
-A call is answered with "Ambient Live is not open" and what to do about it.
+A call is answered with "Ambient Town is not open" and what to do about it.
 
 ## How it works
 
