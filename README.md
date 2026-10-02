@@ -33,12 +33,12 @@ The field has depth from top to bottom (`app/frontend/pages/live/paint-depth.ts`
 
 ### Chords
 
-The Chords device in front of the instrument plays a loop of four chords in the key set in the Play block. Its grid has the loop's four places down the side and the key's seven chords across, in a ring of thirds, so the chords next to one another share two notes. A click on the grid puts that chord in that place, and the chord that sounds changes there and then; a dot in a cell is larger the more notes the chord shares with the one before its place.
+The Chords device in front of the instrument plays a loop of four chords in the key set in the Play block. One bar across its top holds the actions: Play, Hold and Drift, the two ways to new chords, the arrows, and the key. Under it a grid has the loop's four places down the side, each with its number, its chord and the chord's notes, and the key's seven chords across with their numerals, in a ring of thirds, so the chords next to one another share two notes. A click on the grid puts that chord in that place, and the chord that sounds changes there and then; it is the row with a line filling along its foot. An empty cell has up to three pips, one for each note its chord shares with the one before its place. The settings are a row each at the right: Feel, Rhythm, Each chord (its length), Octave and Notes.
 
 - **Hold** keeps the loop on one chord. The four names become pads: a click moves to that chord, and a click on the grid changes the chord being held.
 - **Drift** replaces one of chords 2 to 4 each time the four have played through, chosen to fit its neighbours. The first chord stays as home. Moving the timeline or changing the chord length starts the count again. A drift is saved but is no undo step.
-- **Another** composes a new chord for one place, **Generate** for all four. The arrows, or **[** and **]**, move a chord to its neighbour on the ring; **Shift+1** to **Shift+7** put the first to seventh chord of the key there. They act on the chord that is held, else the one clicked by name, else the one that sounds.
-- Each chord has its own colour (triad, sus 2, 6th, 7th, add 9, 9th); the select above them sets all four.
+- **New chord** composes a new chord for one place, **New four** for all four. The arrows, or **[** and **]**, move a chord to its neighbour on the ring; **Shift+1** to **Shift+7** put the first to seventh chord of the key there. They act on the chord that is held, else the one clicked by name, else the one that sounds.
+- Each chord has its own colour (triad, sus 2, 6th, 7th, add 9, 9th): **Notes** sets all four, and the row under it (**Chord 2 only**) the one chord the arrows act on.
 
 The wiring is `app/frontend/pages/live/use-chords.ts`, the panel `chords-panel.tsx`, the choices `app/frontend/audio/chords.ts`.
 

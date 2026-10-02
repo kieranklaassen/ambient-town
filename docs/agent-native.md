@@ -237,7 +237,7 @@ A new control needs its tool and its row:
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
 | Swap one chord for another of the key; step it round the ring | Chords grid; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A click on a chord's name chooses where the keys land; the agent names the place outright. |
 | Hold the loop on one chord; let the chords drift | Chords panel, Hold and Drift | `set_chords` |  |
-| Roll four new chords, or another for one place | Chords panel, New and Another | `generate_chords` |  |
+| Roll four new chords, or another for one place | Chords panel, New four and New chord | `generate_chords` |  |
 
 ### Input, MIDI and export
 

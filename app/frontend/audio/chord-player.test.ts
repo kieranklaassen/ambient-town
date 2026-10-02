@@ -74,6 +74,28 @@ describe('ChordPlayer', () => {
     expect(state.ticking).toBe(1)
   })
 
+  it('says how far the chord that sounds is through its length', () => {
+    const { player, advance, state } = rig()
+    expect(player.progress).toBe(0)
+    player.start()
+    expect(player.progress).toBeCloseTo(0, 3)
+    advance(0.5)
+    expect(player.progress).toBeCloseTo(0.25, 3)
+    // The second chord begins from nothing again.
+    advance(1.6)
+    expect(player.progress).toBeCloseTo(0.05, 3)
+    // On the timeline it is the timeline's place that counts: 7.5 s in, three quarters through the fourth.
+    state.timeline = 7.5
+    advance(0.005)
+    expect(player.progress).toBeCloseTo(0.7525, 3)
+    // A chord four times as long is a quarter as far.
+    player.parameters = parameters({ length: 2 })
+    advance(0.005)
+    expect(player.progress).toBeCloseTo(7.51 / 8, 3)
+    player.stop()
+    expect(player.progress).toBe(0)
+  })
+
   it('stops by ending what sounds, and starts again from the first chord', () => {
     const p = parameters()
     const chords = voiceChords(p)
