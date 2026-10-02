@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_02_033500) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_02_044500) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -44,6 +44,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_033500) do
     t.json "made", default: [], null: false
     t.string "name", null: false
     t.json "score", null: false
+    t.json "takes", default: [], null: false
     t.datetime "updated_at", null: false
     t.integer "user_id", null: false
     t.index ["user_id", "name"], name: "index_arrangements_on_user_id_and_name", unique: true
@@ -67,6 +68,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_033500) do
     t.index ["user_id"], name: "index_sessions_on_user_id"
   end
 
+  create_table "takes", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "uid", null: false
+    t.datetime "updated_at", null: false
+    t.integer "user_id", null: false
+    t.index ["user_id", "uid"], name: "index_takes_on_user_id_and_uid", unique: true
+    t.index ["user_id"], name: "index_takes_on_user_id"
+  end
+
   create_table "users", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "email_address", null: false
@@ -80,4 +90,5 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_033500) do
   add_foreign_key "arrangements", "users"
   add_foreign_key "samples", "users"
   add_foreign_key "sessions", "users"
+  add_foreign_key "takes", "users"
 end

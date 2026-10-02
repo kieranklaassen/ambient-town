@@ -2,16 +2,27 @@
 // in this browser (arrangement-storage.ts); signed in, it can also be saved to
 // the server under a name and opened again, here or in another browser.
 //
-// A saved session is the score document as it stands, with the recipes of the
-// made sounds it uses beside it: those live in a browser's own storage
-// (made-library.ts), so another browser would otherwise have strokes that name
-// sounds it never made.
+// A saved session is the score document as it stands, with what it uses that
+// lives only in the browser that made it: the recipes of its made sounds
+// (made-library.ts) and the audio of its recorded takes (take-store.ts).
+// Without them another browser would have strokes that name sounds it never
+// had. The recipes go in the saved session itself; a take's audio is uploaded
+// once, under a uid, and the session names it by that.
 //
 // This module is the part with no React in it: what the server is asked, what
 // is remembered about the session on the field, and how a saved session's
-// made sounds are brought into the browser that opens it.
+// made sounds and takes are brought into the browser that opens it.
 
-import { parseScore, sameJson, type JsonValue, type Score, type StorageLike } from '@kieranklaassen/live-mix'
+import {
+  decodeWav,
+  parseScore,
+  sameJson,
+  wavBlob,
+  type JsonValue,
+  type PlanarAudio,
+  type Score,
+  type StorageLike,
+} from '@kieranklaassen/live-mix'
 
 import {
   brushLaneId,
@@ -21,6 +32,8 @@ import {
   sampleSourceId,
 } from '@/audio/arrangement-score'
 import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import type { TakeSummary } from '@/audio/take-store'
+import { isTakeSampleId, takeUrl } from '@/audio/takes'
 
 import { isMadeSound, type MadeLibrary } from './made-library'
 
@@ -37,10 +50,19 @@ export interface SavedSummary {
   updatedAt: string
 }
 
+/** A recorded take a saved session uses: what its score calls it, and what the account does. */
+export interface SavedTake extends Omit<TakeSummary, 'id'> {
+  /** The sample id the saved score names it by: the one it had in the browser that saved it. */
+  sampleId: number
+  /** What the account keeps its audio under. */
+  uid: string
+}
+
 /** A saved session with everything in it, as the server hands it back. */
 export interface SavedSession extends SavedSummary {
   score: unknown
   made: readonly unknown[]
+  takes: readonly unknown[]
 }
 
 /** What is sent to be saved: over the session `id` names, or as a new one without it. */
@@ -49,6 +71,7 @@ export interface SessionDraft {
   name: string
   score: unknown
   made: readonly MadeSound[]
+  takes: readonly SavedTake[]
 }
 
 /** The longest name the server takes. */
@@ -74,6 +97,12 @@ export interface SessionServer {
   open(id: number): Promise<SavedSession>
   save(draft: SessionDraft): Promise<SavedSummary>
   remove(id: number): Promise<void>
+  /** The uids of the takes whose audio the account has. */
+  takes(): Promise<string[]>
+  /** Puts a take's audio in the account, as a WAV file. One it already has is left as it is. */
+  uploadTake(uid: string, wav: Blob): Promise<void>
+  /** A take's audio as it was uploaded. */
+  takeAudio(uid: string): Promise<ArrayBuffer>
 }
 
 function csrfToken(): string {
@@ -99,7 +128,9 @@ function summaryFrom(value: unknown): SavedSummary {
 export function railsSessionServer(
   send: typeof fetch = (input, init) => fetch(input, init),
 ): SessionServer {
-  async function request(method: string, path: string, body?: unknown): Promise<unknown> {
+  /** The server's answer to a request; a refusal is thrown with what it said. A form goes as it is, anything else as JSON. */
+  async function ask(method: string, path: string, body?: unknown): Promise<Response> {
+    const form = typeof FormData !== 'undefined' && body instanceof FormData
     let response: Response
     try {
       response = await send(path, {
@@ -107,26 +138,35 @@ export function railsSessionServer(
         credentials: 'same-origin',
         headers: {
           Accept: 'application/json',
-          'Content-Type': 'application/json',
+          // A form names its own type, with the boundary between its parts.
+          ...(form ? {} : { 'Content-Type': 'application/json' }),
           'X-CSRF-Token': csrfToken(),
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body) }),
       })
     } catch {
       throw new ServerError('The server could not be reached. Nothing was lost: this browser still has the session.', 0)
     }
-    if (response.status === 204) return null
-    let answer: unknown = null
-    try {
-      answer = await response.json()
-    } catch {
-      // No body, or not JSON: the status says what happened.
-    }
     if (!response.ok) {
+      const answer = await read(response)
       const said = isRecord(answer) && typeof answer.error === 'string' ? answer.error : null
       throw new ServerError(said ?? `The server answered ${response.status}.`, response.status)
     }
-    return answer
+    return response
+  }
+
+  async function read(response: Response): Promise<unknown> {
+    if (response.status === 204) return null
+    try {
+      return (await response.json()) as unknown
+    } catch {
+      // No body, or not JSON: the status says what happened.
+      return null
+    }
+  }
+
+  async function request(method: string, path: string, body?: unknown): Promise<unknown> {
+    return read(await ask(method, path, body))
   }
 
   return {
@@ -148,8 +188,9 @@ export function railsSessionServer(
     },
     async open(id) {
       const answer = await request('GET', `/arrangements/${id}`)
-      const made = isRecord(answer) && Array.isArray(answer.made) ? answer.made : []
-      return { ...summaryFrom(answer), score: (answer as Record<string, unknown>).score, made }
+      const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+      const { score, made, takes } = isRecord(answer) ? answer : {}
+      return { ...summaryFrom(answer), score, made: list(made), takes: list(takes) }
     },
     async save({ id, ...draft }) {
       return summaryFrom(
@@ -160,6 +201,20 @@ export function railsSessionServer(
     },
     async remove(id) {
       await request('DELETE', `/arrangements/${id}`)
+    },
+    async takes() {
+      const answer = await request('GET', '/takes')
+      const listed = isRecord(answer) && Array.isArray(answer.takes) ? answer.takes : []
+      return listed.filter((uid): uid is string => typeof uid === 'string')
+    },
+    async uploadTake(uid, wav) {
+      const form = new FormData()
+      form.set('uid', uid)
+      form.set('audio', wav, `${uid}.wav`)
+      await ask('POST', '/takes', form)
+    },
+    async takeAudio(uid) {
+      return (await ask('GET', `/takes/${encodeURIComponent(uid)}`)).arrayBuffer()
     },
   }
 }
@@ -257,6 +312,7 @@ export function renumberSounds(score: unknown, ids: ReadonlyMap<number, number>)
     names.set(brushTrimId(from), brushTrimId(to))
     names.set(brushLaneId(from), brushLaneId(to))
     if (isMadeSampleId(from)) names.set(madeSoundUrl(from), madeSoundUrl(to))
+    if (isTakeSampleId(from)) names.set(takeUrl(from), takeUrl(to))
   }
   if (names.size === 0) return score
   const renamed = (value: unknown): unknown => {
@@ -280,14 +336,16 @@ function sameRecipe(a: MadeSound, b: MadeSound): boolean {
  * returns the score to open. A recipe this browser already has is used where
  * it is; one it lacks is added under its id; and where that id is taken by a
  * different sound (made here, in another session) the recipe gets a fresh id.
- * The score is renumbered to match whatever moved.
+ * The score is renumbered to match whatever moved, the takes in `moved`
+ * (see `fetchTakes`) among it: a recipe made from one of those follows it.
  */
 export function adoptMadeSounds(
   score: unknown,
   recipes: readonly unknown[],
   made: MadeLibrary,
+  moved: ReadonlyMap<number, number> = new Map(),
 ): unknown {
-  const ids = new Map<number, number>()
+  const ids = new Map<number, number>(moved)
   let next = made.nextSampleId()
   const adopted: MadeSound[] = []
   for (const recipe of recipes) {
@@ -312,25 +370,165 @@ export function adoptMadeSounds(
   return renumberSounds(score, ids)
 }
 
-/** What is saved of the arrangement on the field. */
-export function packSession(serialized: string, made: MadeLibrary): Pick<SessionDraft, 'score' | 'made'> {
+// Recorded takes travel with the session ---------------------------------------------
+
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** Structural check for a take read back from a saved session. */
+export function isSavedTake(value: unknown): value is SavedTake {
+  return (
+    isRecord(value) &&
+    isNumber(value.sampleId) &&
+    isTakeSampleId(value.sampleId) &&
+    typeof value.uid === 'string' &&
+    value.uid !== '' &&
+    typeof value.name === 'string' &&
+    isNumber(value.durationSec) &&
+    isNumber(value.channelCount) &&
+    isNumber(value.sampleRate) &&
+    isNumber(value.createdAt)
+  )
+}
+
+/** The takes a score needs the audio of: the ones it has sounds for, and the ones its made sounds are made from. */
+export function takesIn(score: Score, made: MadeLibrary): number[] {
+  const takes = new Set<number>()
+  for (const sampleId of soundIds(score)) if (isTakeSampleId(sampleId)) takes.add(sampleId)
+  for (const sound of madeSoundsIn(score, made)) {
+    if (sound.source !== null && isTakeSampleId(sound.source)) takes.add(sound.source)
+  }
+  return [...takes]
+}
+
+/** What saving and opening need of this browser's takes (use-takes.ts). */
+export interface TakeShelf {
+  /** A take with the uid it keeps, given now if it had none; null for one this browser does not have. */
+  identify(sampleId: number): Promise<(TakeSummary & { uid: string }) | null>
+  audio(sampleId: number): Promise<PlanarAudio | null>
+  /** The take here that has this uid, or null. */
+  withUid(uid: string): Promise<number | null>
+  /** A sample id no take here has had. */
+  reserve(): Promise<number>
+  /** Takes in a take from elsewhere and answers with its sample id here. */
+  adopt(take: Omit<TakeSummary, 'id'> & { uid: string }, audio: PlanarAudio): Promise<number>
+}
+
+/**
+ * Sees to it that the account has the audio of these takes, uploading the
+ * ones it lacks, and answers with what the saved session says of each. A
+ * take this browser no longer has the audio of is left out: its strokes are
+ * silent wherever the session is opened, as they are here.
+ */
+export async function keepTakes(
+  server: Pick<SessionServer, 'takes' | 'uploadTake'>,
+  shelf: TakeShelf,
+  sampleIds: readonly number[],
+): Promise<SavedTake[]> {
+  const kept: SavedTake[] = []
+  let inAccount: Set<string> | null = null
+  for (const sampleId of sampleIds) {
+    const take = await shelf.identify(sampleId)
+    if (!take) continue
+    inAccount ??= new Set(await server.takes())
+    if (!inAccount.has(take.uid)) {
+      const audio = await shelf.audio(sampleId)
+      if (!audio) continue
+      // As it was recorded: 32-bit float, at the rate it was captured at.
+      await server.uploadTake(take.uid, wavBlob(audio, { bitDepth: 32 }))
+      inAccount.add(take.uid)
+    }
+    const { id: _id, ...summary } = take
+    kept.push({ ...summary, sampleId })
+  }
+  return kept
+}
+
+/**
+ * Brings a saved session's takes into this browser and answers where each
+ * went: the sample id the saved score names it by, to its sample id here. A
+ * take already here (this browser recorded it, or opened it before) is used
+ * where it is; another is fetched from the account and kept here under a free
+ * id. One the account no longer has gets a free id with nothing behind it, so
+ * its strokes are silent and not played with whichever take here happens to
+ * have its number.
+ */
+export async function fetchTakes(
+  server: Pick<SessionServer, 'takeAudio'>,
+  shelf: TakeShelf,
+  takes: readonly unknown[],
+): Promise<Map<number, number>> {
+  const moved = new Map<number, number>()
+  for (const take of takes) {
+    if (!isSavedTake(take) || moved.has(take.sampleId)) continue
+    let here = await shelf.withUid(take.uid)
+    if (here === null) {
+      const audio = await takeAudio(server, take.uid)
+      const { sampleId: _sampleId, ...summary } = take
+      here = audio
+        ? await shelf.adopt({ ...summary, sampleRate: audio.sampleRate, channelCount: audio.channels.length }, audio)
+        : await shelf.reserve()
+    }
+    moved.set(take.sampleId, here)
+  }
+  return moved
+}
+
+/** A take's audio from the account; null when it is not there or cannot be read. Anything else that goes wrong is thrown. */
+async function takeAudio(server: Pick<SessionServer, 'takeAudio'>, uid: string): Promise<PlanarAudio | null> {
+  let wav: ArrayBuffer
+  try {
+    wav = await server.takeAudio(uid)
+  } catch (error) {
+    if (error instanceof ServerError && error.status === 404) return null
+    throw error
+  }
+  try {
+    const audio = decodeWav(wav)
+    return audio.channels.length > 0 && audio.channels[0].length > 0 ? audio : null
+  } catch {
+    return null
+  }
+}
+
+/** What is saved of the arrangement on the field; `takes` is what `keepTakes` answered for `takesIn` of it. */
+export function packSession(
+  serialized: string,
+  made: MadeLibrary,
+  takes: readonly SavedTake[] = [],
+): Pick<SessionDraft, 'score' | 'made' | 'takes'> {
   const score = parseScore(serialized)
-  return { score: JSON.parse(serialized) as unknown, made: madeSoundsIn(score, made) }
+  return { score: JSON.parse(serialized) as unknown, made: madeSoundsIn(score, made), takes }
 }
 
 /**
  * The score of a saved session, ready to take the arrangement's place, with
- * its made sounds in this browser's library. Throws what to tell the person
+ * its made sounds in this browser's library and its takes under the ids
+ * `moved` gives them here (see `fetchTakes`). Throws what to tell the person
  * when it is not something this app saved.
  */
-export function unpackSession(saved: Pick<SavedSession, 'score' | 'made'>, made: MadeLibrary): Score {
+export function unpackSession(
+  saved: Pick<SavedSession, 'score' | 'made'>,
+  made: MadeLibrary,
+  moved: ReadonlyMap<number, number> = new Map(),
+): Score {
   let score: Score
   try {
     // Checked as it was saved before anything is added to the library for it.
     if (!isArrangementScore(parseScore(saved.score))) throw new Error('not an arrangement')
-    score = parseScore(adoptMadeSounds(saved.score, saved.made, made))
+    score = parseScore(adoptMadeSounds(saved.score, saved.made, made, moved))
   } catch {
     throw new Error('This saved session cannot be read by this version of the app.')
   }
   return score
+}
+
+/** Whether a saved session is one this app saved, before anything is fetched or kept for it. */
+export function isReadableSession(saved: Pick<SavedSession, 'score'>): boolean {
+  try {
+    return isArrangementScore(parseScore(saved.score))
+  } catch {
+    return false
+  }
 }

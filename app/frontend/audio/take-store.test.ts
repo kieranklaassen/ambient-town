@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { MemoryTakeStore, compactTake, openTakeStore, type TakeSummary } from './take-store'
+import { MemoryTakeStore, compactTake, newTakeUid, openTakeStore, type TakeSummary } from './take-store'
 import { takeSampleId } from './takes'
 
 function summary(number: number, createdAt: number): TakeSummary {
@@ -15,6 +15,37 @@ function summary(number: number, createdAt: number): TakeSummary {
 }
 
 const audio = (...values: number[]) => ({ sampleRate: 48000, channels: [Float32Array.from(values)] })
+
+describe('a take\u2019s uid', () => {
+  it('is a UUID, and never the same twice', () => {
+    const shape = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+    const uids = Array.from({ length: 50 }, newTakeUid)
+    for (const uid of uids) expect(uid).toMatch(shape)
+    expect(new Set(uids).size).toBe(50)
+  })
+
+  it('is one where the browser hands none out', () => {
+    vi.stubGlobal('crypto', {})
+    try {
+      const uids = Array.from({ length: 50 }, newTakeUid)
+      for (const uid of uids) expect(uid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+      expect(new Set(uids).size).toBe(50)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('is kept with the take once given, beside its name', async () => {
+    const store = new MemoryTakeStore()
+    await store.put(summary(1, 100), audio(0.1))
+    await store.identify(takeSampleId(1), 'a-uid')
+    await store.rename(takeSampleId(1), 'Left hand')
+    expect((await store.list())[0]).toMatchObject({ name: 'Left hand', uid: 'a-uid' })
+    // A take that is not there is passed over.
+    await store.identify(takeSampleId(9), 'another')
+    expect(await store.list()).toHaveLength(1)
+  })
+})
 
 describe('MemoryTakeStore', () => {
   it('lists takes oldest first and hands a take its audio back', async () => {

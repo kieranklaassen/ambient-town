@@ -4,10 +4,20 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { parseScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
+import {
+  decodeWav,
+  encodeWav,
+  parseScore,
+  readWavInfo,
+  type Score,
+  type StorageLike,
+} from '@kieranklaassen/live-mix'
 
 import { brushLaneId, brushTrackName, brushTrimId, sampleSourceId } from '@/audio/arrangement-score'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { takeSampleId, takeUrl } from '@/audio/takes'
+
+import { memoryTakeShelf, tone } from '@/test/take-shelf'
 
 import { Arrangement, soundsOf } from './arrangement'
 import { MadeLibrary } from './made-library'
@@ -16,6 +26,10 @@ import {
   SESSION_NAME_LENGTH,
   ServerError,
   adoptMadeSounds,
+  fetchTakes,
+  isReadableSession,
+  isSavedTake,
+  keepTakes,
   madeSoundsIn,
   packSession,
   railsSessionServer,
@@ -24,7 +38,9 @@ import {
   savedWhen,
   sessionName,
   storeSessionLink,
+  takesIn,
   unpackSession,
+  type SavedTake,
 } from './saved-sessions'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
@@ -73,16 +89,56 @@ function stroke(sampleId: number, id: string, url = `/sample-${sampleId}.wav`): 
   }
 }
 
+function urlOf(sampleId: number): string | undefined {
+  if (sampleId >= takeSampleId(1)) return takeUrl(sampleId)
+  return sampleId >= MADE ? madeSoundUrl(sampleId) : undefined
+}
+
 /** An arrangement with a stroke of each of these sounds. */
 function arrangementOf(...sampleIds: number[]): Arrangement {
   const arrangement = new Arrangement()
   arrangement.commit(
-    sampleIds.map((sampleId, index) =>
-      stroke(sampleId, `s${index}`, sampleId >= MADE ? madeSoundUrl(sampleId) : undefined),
-    ),
+    sampleIds.map((sampleId, index) => stroke(sampleId, `s${index}`, urlOf(sampleId))),
     'Paint',
   )
   return arrangement
+}
+
+/** The account's takes: uid to the WAV that was uploaded. */
+function takeAccount(initial: Record<string, ArrayBuffer> = {}) {
+  const kept = new Map<string, ArrayBuffer>(Object.entries(initial))
+  const calls: string[] = []
+  return {
+    kept,
+    calls,
+    takes: async () => {
+      calls.push('takes')
+      return [...kept.keys()]
+    },
+    uploadTake: async (uid: string, wav: Blob) => {
+      calls.push(`upload ${uid}`)
+      kept.set(uid, await wav.arrayBuffer())
+    },
+    takeAudio: async (uid: string) => {
+      calls.push(`fetch ${uid}`)
+      const wav = kept.get(uid)
+      if (!wav) throw new ServerError('The audio of that take is not in your account.', 404)
+      return wav
+    },
+  }
+}
+
+function savedTake(number: number, uid: string, overrides: Partial<SavedTake> = {}): SavedTake {
+  return {
+    sampleId: takeSampleId(number),
+    uid,
+    name: `Take ${number}`,
+    durationSec: 1,
+    channelCount: 1,
+    sampleRate: 48_000,
+    createdAt: 1_000 + number,
+    ...overrides,
+  }
 }
 
 function scoreOf(arrangement: Arrangement): Score {
@@ -173,10 +229,11 @@ describe('the Rails app, asked with fetch', () => {
     const listed = { id: 4, name: 'Rain study', updatedAt: '2026-10-02T03:40:00Z' }
 
     expect(await server.list()).toEqual([listed])
-    expect(await server.open(4)).toEqual({ ...listed, score: { tracks: [] }, made: [{ sampleId: MADE }] })
+    // Saved before sessions kept their takes: it has none.
+    expect(await server.open(4)).toEqual({ ...listed, score: { tracks: [] }, made: [{ sampleId: MADE }], takes: [] })
     // Without an id it is a new saved session; with one, it is saved over.
-    expect(await server.save({ name: 'Rain study', score: { tracks: [] }, made: [] })).toEqual(listed)
-    expect(await server.save({ id: 4, name: 'Rain study 2', score: { tracks: [] }, made: [] })).toEqual({
+    expect(await server.save({ name: 'Rain study', score: { tracks: [] }, made: [], takes: [] })).toEqual(listed)
+    expect(await server.save({ id: 4, name: 'Rain study 2', score: { tracks: [] }, made: [], takes: [] })).toEqual({
       ...listed,
       name: 'Rain study 2',
     })
@@ -197,6 +254,40 @@ describe('the Rails app, asked with fetch', () => {
       name: 'Rain study 2',
       score: { tracks: [] },
       made: [],
+      takes: [],
+    })
+  })
+
+  it('lists the takes the account has, uploads one as a form and fetches one as it was uploaded', async () => {
+    vi.stubGlobal('document', { querySelector: () => ({ content: 'token-1' }) })
+    const wav = encodeWav(tone(0.25, -0.5), { bitDepth: 32 })
+    const { server, asked } = answering(
+      json({ takes: ['uid-1', 7, 'uid-2'] }),
+      json({ uid: 'uid-3' }, 201),
+      new Response(wav, { status: 200, headers: { 'Content-Type': 'audio/wav' } }),
+      json({ error: 'The audio of that take is not in your account.' }, 404),
+    )
+
+    expect(await server.takes()).toEqual(['uid-1', 'uid-2'])
+
+    await server.uploadTake('uid-3', new Blob([wav], { type: 'audio/wav' }))
+    expect(asked[1].path).toBe('/takes')
+    expect(asked[1].init.method).toBe('POST')
+    // The form names its own content type, boundary and all.
+    expect(asked[1].init.headers).toEqual({ Accept: 'application/json', 'X-CSRF-Token': 'token-1' })
+    const form = asked[1].init.body as FormData
+    expect(form.get('uid')).toBe('uid-3')
+    const file = form.get('audio') as File
+    expect(file.name).toBe('uid-3.wav')
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array(wav))
+
+    const fetched = await server.takeAudio('uid 3/x')
+    expect(asked[2].path).toBe('/takes/uid%203%2Fx')
+    expect(decodeWav(fetched).channels[0]).toEqual(Float32Array.from([0.25, -0.5]))
+
+    await expect(server.takeAudio('gone')).rejects.toMatchObject({
+      status: 404,
+      message: 'The audio of that take is not in your account.',
     })
   })
 
@@ -204,7 +295,7 @@ describe('the Rails app, asked with fetch', () => {
     vi.stubGlobal('document', { querySelector: () => null })
     const { server } = answering(json({ arrangements: [{ id: 'four' }] }), json({ ok: true }))
     await expect(server.list()).rejects.toBeInstanceOf(ServerError)
-    await expect(server.save({ name: 'x', score: {}, made: [] })).rejects.toBeInstanceOf(ServerError)
+    await expect(server.save({ name: 'x', score: {}, made: [], takes: [] })).rejects.toBeInstanceOf(ServerError)
   })
 })
 
@@ -429,5 +520,191 @@ describe('a session, packed to be saved and unpacked to be opened', () => {
     expect(() => unpackSession({ score: 'a string', made: [] }, made)).toThrow(unreadable)
     expect(() => unpackSession({ score: null, made: [] }, made)).toThrow(unreadable)
     expect(made.snapshot.sounds).toEqual([])
+  })
+})
+
+describe('the takes a session needs', () => {
+  const TAKE = takeSampleId(1)
+
+  it('are the ones it has strokes of and the ones its made sounds are made from', () => {
+    const made = new MadeLibrary()
+    made.saveSound(sound(MADE, { source: takeSampleId(2) }))
+    made.saveSound(sound(MADE + 1, { source: takeSampleId(3) }))
+
+    const score = scoreOf(arrangementOf(7, TAKE, MADE))
+    expect(takesIn(score, made)).toEqual([TAKE, takeSampleId(2)])
+    expect(takesIn(scoreOf(arrangementOf(7, MADE + 9)), made)).toEqual([])
+  })
+
+  it('tells a take a saved session lists from anything else', () => {
+    expect(isSavedTake(savedTake(1, 'uid-1'))).toBe(true)
+    expect(isSavedTake({ ...savedTake(1, 'uid-1'), sampleId: 7 })).toBe(false)
+    expect(isSavedTake({ ...savedTake(1, 'uid-1'), uid: '' })).toBe(false)
+    expect(isSavedTake({ ...savedTake(1, 'uid-1'), durationSec: '1' })).toBe(false)
+    expect(isSavedTake({ uid: 'uid-1' })).toBe(false)
+    expect(isSavedTake(null)).toBe(false)
+  })
+})
+
+describe('saving a session that uses takes', () => {
+  it('uploads the audio the account lacks, as 32-bit float at the rate it was recorded at', async () => {
+    const { shelf } = memoryTakeShelf([
+      { number: 1, audio: tone(0.25, -0.5, 1.5) },
+      { number: 2, audio: tone(0.1) },
+    ])
+    const account = takeAccount()
+
+    const kept = await keepTakes(account, shelf, [takeSampleId(1), takeSampleId(2)])
+    expect(kept).toEqual([savedTake(1, 'uid-1'), savedTake(2, 'uid-2')])
+    expect(account.calls).toEqual(['takes', 'upload uid-1', 'upload uid-2'])
+
+    const wav = account.kept.get('uid-1')!
+    expect(readWavInfo(wav)).toMatchObject({ format: 'float', bitDepth: 32, sampleRate: 48_000, channelCount: 1 })
+    // Sample for sample, over full scale included.
+    expect(decodeWav(wav).channels[0]).toEqual(Float32Array.from([0.25, -0.5, 1.5]))
+  })
+
+  it('uploads a take once: saved again, or in another session, it is only named', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25) }])
+    const account = takeAccount()
+    await keepTakes(account, shelf, [takeSampleId(1)])
+    account.calls.length = 0
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)])).toEqual([savedTake(1, 'uid-1')])
+    expect(account.calls).toEqual(['takes'])
+  })
+
+  it('asks the account nothing for a session with no takes', async () => {
+    const account = takeAccount()
+    expect(await keepTakes(account, memoryTakeShelf().shelf, [])).toEqual([])
+    expect(account.calls).toEqual([])
+  })
+
+  it('leaves out a take this browser no longer has, or has no audio for', async () => {
+    const { shelf } = memoryTakeShelf([
+      { number: 1, audio: null },
+      { number: 3, audio: tone(0.3) },
+    ])
+    const account = takeAccount()
+    expect(await keepTakes(account, shelf, [takeSampleId(1), takeSampleId(2), takeSampleId(3)])).toEqual([
+      savedTake(3, 'uid-2'),
+    ])
+    expect([...account.kept.keys()]).toEqual(['uid-2'])
+  })
+
+  it('still names a take whose audio is gone here but is in the account', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: null, uid: 'uid-a' }])
+    const account = takeAccount({ 'uid-a': encodeWav(tone(0.5), { bitDepth: 32 }) })
+    expect(await keepTakes(account, shelf, [takeSampleId(1)])).toEqual([savedTake(1, 'uid-a')])
+  })
+
+  it('does not save the session when an upload fails', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25) }])
+    const account = takeAccount()
+    account.uploadTake = async () => {
+      throw new ServerError('Audio must be smaller than 96MB', 422)
+    }
+    await expect(keepTakes(account, shelf, [takeSampleId(1)])).rejects.toMatchObject({ status: 422 })
+  })
+})
+
+describe('opening a session that uses takes', () => {
+  const wav = (...values: number[]) => encodeWav(tone(...values), { bitDepth: 32 })
+
+  it('uses a take this browser already has where it is, and fetches nothing', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25), uid: 'uid-a' }])
+    const account = takeAccount({ 'uid-a': wav(0.25) })
+
+    const moved = await fetchTakes(account, shelf, [savedTake(1, 'uid-a')])
+    expect([...moved]).toEqual([[takeSampleId(1), takeSampleId(1)]])
+    expect(account.calls).toEqual([])
+  })
+
+  it('fetches a take recorded elsewhere and keeps it under an id that is free here', async () => {
+    // This browser has a Take 1 of its own.
+    const { shelf, summaries, audio } = memoryTakeShelf([{ number: 1, audio: tone(0.9) }])
+    const account = takeAccount({ 'uid-a': wav(0.25, -0.5) })
+
+    const moved = await fetchTakes(account, shelf, [savedTake(1, 'uid-a', { name: 'Left hand', sampleRate: 44_100 })])
+    expect([...moved]).toEqual([[takeSampleId(1), takeSampleId(2)]])
+    expect(summaries.get(takeSampleId(2))).toEqual({
+      id: takeSampleId(2),
+      uid: 'uid-a',
+      name: 'Left hand',
+      durationSec: 1,
+      channelCount: 1,
+      // What the file says, not what the session said of it.
+      sampleRate: 48_000,
+      createdAt: 1_001,
+    })
+    expect(audio.get(takeSampleId(2))?.channels[0]).toEqual(Float32Array.from([0.25, -0.5]))
+    expect(audio.get(takeSampleId(1))?.channels[0]).toEqual(Float32Array.from([0.9]))
+
+    // Opened again, it is here already.
+    account.calls.length = 0
+    expect([...(await fetchTakes(account, shelf, [savedTake(1, 'uid-a')]))]).toEqual([
+      [takeSampleId(1), takeSampleId(2)],
+    ])
+    expect(account.calls).toEqual([])
+  })
+
+  it('gives a take the account no longer has an id with nothing behind it', async () => {
+    const { shelf, audio } = memoryTakeShelf([{ number: 1, audio: tone(0.9) }])
+    const account = takeAccount({ 'uid-b': new ArrayBuffer(12) })
+
+    const moved = await fetchTakes(account, shelf, [savedTake(1, 'uid-gone'), savedTake(2, 'uid-b')])
+    // Not this browser's own Take 1, which is another recording.
+    expect([...moved]).toEqual([
+      [takeSampleId(1), takeSampleId(2)],
+      [takeSampleId(2), takeSampleId(3)],
+    ])
+    expect(audio.has(takeSampleId(2))).toBe(false)
+    expect(audio.has(takeSampleId(3))).toBe(false)
+  })
+
+  it('stops when the account cannot be reached, with nothing half opened', async () => {
+    const { shelf } = memoryTakeShelf()
+    const account = takeAccount()
+    account.takeAudio = async () => {
+      throw new ServerError('The server could not be reached.', 0)
+    }
+    await expect(fetchTakes(account, shelf, [savedTake(1, 'uid-a')])).rejects.toMatchObject({ status: 0 })
+  })
+
+  it('passes over what is not a take, and a take listed twice', async () => {
+    const { shelf } = memoryTakeShelf()
+    const account = takeAccount({ 'uid-a': wav(0.25) })
+    const moved = await fetchTakes(account, shelf, [null, { uid: 'uid-a' }, savedTake(1, 'uid-a'), savedTake(1, 'uid-a')])
+    expect([...moved]).toEqual([[takeSampleId(1), takeSampleId(1)]])
+    expect(account.calls).toEqual(['fetch uid-a'])
+  })
+
+  it('renumbers the score, and a made sound made from a take, to where the takes went', async () => {
+    const TAKE = takeSampleId(1)
+    const theirs = new MadeLibrary()
+    theirs.saveSound(sound(MADE, { source: TAKE }))
+    const arrangement = arrangementOf(TAKE, MADE)
+    const packed = JSON.parse(
+      JSON.stringify(packSession(arrangement.serialize(), theirs, [savedTake(1, 'uid-a')])),
+    ) as { score: unknown; made: unknown[]; takes: unknown[] }
+    expect(packed.takes).toEqual([savedTake(1, 'uid-a')])
+
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.9) }])
+    const moved = await fetchTakes(takeAccount({ 'uid-a': wav(0.25) }), shelf, packed.takes)
+    const mine = new MadeLibrary()
+    const opened = new Arrangement(unpackSession(packed, mine, moved))
+
+    expect(opened.strokes.map((entry) => [entry.sampleId, entry.url])).toEqual([
+      [takeSampleId(2), takeUrl(takeSampleId(2))],
+      [MADE, madeSoundUrl(MADE)],
+    ])
+    expect(JSON.stringify(opened.score)).not.toContain(`"${takeUrl(TAKE)}"`)
+    expect(mine.sound(MADE)?.source).toBe(takeSampleId(2))
+  })
+
+  it('knows a session this app saved before anything is fetched for it', () => {
+    expect(isReadableSession({ score: JSON.parse(arrangementOf(7).serialize()) })).toBe(true)
+    expect(isReadableSession({ score: { tracks: [] } })).toBe(false)
+    expect(isReadableSession({ score: 'a string' })).toBe(false)
   })
 })

@@ -11,10 +11,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { parseScore, type Score } from '@kieranklaassen/live-mix'
+import { decodeWav, parseScore, type Score } from '@kieranklaassen/live-mix'
 
 import { memoryStorage } from '@/agent/testing'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { takeSampleId, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import type { SaveState } from '@/pages/live/arrangement-storage'
 import { MadeLibrary } from '@/pages/live/made-library'
@@ -26,10 +27,13 @@ import {
   type SavedSession,
   type SessionDraft,
   type SessionServer,
+  type TakeShelf,
 } from '@/pages/live/saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from '@/pages/live/session-controls'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
+
+import { memoryTakeShelf, tone } from './take-shelf'
 
 afterEach(() => {
   cleanup()
@@ -43,6 +47,8 @@ const MADE = MADE_SAMPLE_ID_BASE
 /** The account as the Rails app keeps it: sessions by id, a name used once, a sign-in that can lapse. */
 function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
   const kept = new Map<number, SavedSession>()
+  // The audio of takes, by uid, as it was uploaded.
+  const audio = new Map<string, ArrayBuffer>()
   let lastId = 0
   let clock = 0
   const state = { signedIn, down: false }
@@ -81,9 +87,11 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
       if (!saved) throw new ServerError('That saved session is gone.', 404)
       return JSON.parse(JSON.stringify(saved)) as SavedSession
     },
-    async save({ id, name, score, made }: SessionDraft) {
+    async save({ id, name, score, made, takes }: SessionDraft) {
       account(id === undefined ? 'create' : `update ${id}`)
       if (id !== undefined && !kept.has(id)) throw new ServerError('That saved session is gone.', 404)
+      const missing = takes.filter((take) => !audio.has(take.uid)).length
+      if (missing > 0) throw new ServerError(`The audio of ${missing} recorded take was not uploaded`, 422)
       if ([...kept.values()].some((other) => other.name === name && other.id !== id)) {
         throw new ServerError('Name is already the name of a saved session', 422)
       }
@@ -93,6 +101,7 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
         updatedAt: new Date(Date.UTC(2026, 9, 2, 4, 0, ++clock)).toISOString(),
         score: JSON.parse(JSON.stringify(score)) as unknown,
         made: JSON.parse(JSON.stringify(made)) as unknown[],
+        takes: JSON.parse(JSON.stringify(takes)) as unknown[],
       }
       kept.set(saved.id, saved)
       return summary(saved)
@@ -101,8 +110,22 @@ function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
       account(`remove ${id}`)
       if (!kept.delete(id)) throw new ServerError('That saved session is gone.', 404)
     },
+    async takes() {
+      account('takes')
+      return [...audio.keys()]
+    },
+    async uploadTake(uid, wav) {
+      account(`upload ${uid}`)
+      if (!audio.has(uid)) audio.set(uid, await wav.arrayBuffer())
+    },
+    async takeAudio(uid) {
+      account(`fetch ${uid}`)
+      const wav = audio.get(uid)
+      if (!wav) throw new ServerError('The audio of that take is not in your account.', 404)
+      return wav
+    },
   }
-  return { server, kept, state, calls }
+  return { server, kept, audio, state, calls }
 }
 
 function stroke(id: string, sampleId = 7, url = '/rain.wav'): SampleRegion {
@@ -134,6 +157,8 @@ interface Setup {
   account?: Account | null
   arrangement?: Arrangement
   made?: MadeLibrary
+  /** This browser's recorded takes. */
+  takes?: TakeShelf
   storage?: ReturnType<typeof memoryStorage>
   saveState?: SaveState
   /** What the page's swap refuses with, when it does. */
@@ -146,6 +171,7 @@ function setup({
   account = null,
   arrangement = new Arrangement(),
   made = new MadeLibrary(),
+  takes = memoryTakeShelf().shelf,
   storage = memoryStorage(),
   saveState = 'saved',
   refusal = { message: null },
@@ -167,6 +193,7 @@ function setup({
       account: servedAccount,
       arrangement,
       made,
+      takes,
       storage,
       swap,
       beforeSave,
@@ -757,7 +784,7 @@ describe('Open', () => {
     kept.delete(2)
     expect((await refusal(() => page.sessions.open(2))).message).toBe('That saved session is gone.')
     // Not something this app saved.
-    kept.set(3, { id: 3, name: 'Broken', updatedAt: '2026-10-02T05:00:00Z', score: { tracks: [] }, made: [] })
+    kept.set(3, { id: 3, name: 'Broken', updatedAt: '2026-10-02T05:00:00Z', score: { tracks: [] }, made: [], takes: [] })
     expect((await refusal(() => page.sessions.open(3))).message).toMatch(/cannot be read by this version/)
     // The page refuses it (a take is being recorded, or this browser cannot play it).
     page.refusal.message = 'This saved session cannot be played here. What was on the field is still there.'
@@ -832,5 +859,117 @@ describe('Open', () => {
     kept.delete(1)
     await act(async () => void (await page.sessions.remove(1)))
     expect(page.sessions.sessions.map((saved) => saved.id)).toEqual([2])
+  })
+})
+
+describe('recorded takes', () => {
+  const TAKE = takeSampleId(1)
+
+  /** One browser records a take, paints with it and saves the session. */
+  async function savedWithATake() {
+    const account = fakeServer()
+    const theirs = memoryTakeShelf([{ number: 1, audio: tone(0.25, -0.5) }], 'theirs')
+    const writer = setup({ server: account.server, account: OWNER, takes: theirs.shelf })
+    writer.arrangement.commit([stroke('take', TAKE, takeUrl(TAKE))], 'Paint')
+    await act(async () => void (await writer.sessions.save('With a take')))
+    return { ...account, theirs, writer }
+  }
+
+  it('go to the account with the session that uses them, once', async () => {
+    const { audio, kept, calls, writer } = await savedWithATake()
+
+    expect(calls.filter((call) => call.startsWith('upload'))).toEqual(['upload theirs-1'])
+    expect(decodeWav(audio.get('theirs-1')!).channels[0]).toEqual(Float32Array.from([0.25, -0.5]))
+    expect(kept.get(1)?.takes).toEqual([
+      { sampleId: TAKE, uid: 'theirs-1', name: 'Take 1', durationSec: 1, channelCount: 1, sampleRate: 48_000, createdAt: 1_001 },
+    ])
+    // The audio was there before the session that names it.
+    expect(calls.indexOf('upload theirs-1')).toBeLessThan(calls.indexOf('create'))
+
+    calls.length = 0
+    act(() => writer.arrangement.commit([stroke('take', TAKE, takeUrl(TAKE)), stroke('rain')], 'Paint'))
+    await act(async () => void (await writer.sessions.save()))
+    expect(calls).toEqual(['takes', 'update 1'])
+  })
+
+  it('come with the session into a browser that never recorded them', async () => {
+    const { server, calls, writer } = await savedWithATake()
+    writer.unmount()
+    cleanup()
+
+    // This browser has a Take 1 of its own: another recording.
+    const mine = memoryTakeShelf([{ number: 1, audio: tone(0.9) }], 'mine')
+    const page = setup({ server, account: OWNER, takes: mine.shelf })
+    await settle()
+    calls.length = 0
+    await act(async () => void (await page.sessions.open(1)))
+
+    const theirTake = takeSampleId(2)
+    expect(calls).toEqual(['open 1', 'fetch theirs-1'])
+    expect(mine.audio.get(theirTake)?.channels[0]).toEqual(Float32Array.from([0.25, -0.5]))
+    expect(mine.summaries.get(theirTake)).toMatchObject({ name: 'Take 1', uid: 'theirs-1' })
+    expect(mine.audio.get(TAKE)?.channels[0]).toEqual(Float32Array.from([0.9]))
+    expect(page.arrangement.strokes.map((entry) => [entry.sampleId, entry.url])).toEqual([
+      [theirTake, takeUrl(theirTake)],
+    ])
+
+    // Saved from here, the take is named by the uid it came with: nothing is uploaded twice.
+    calls.length = 0
+    act(() => page.arrangement.commit([...page.arrangement.strokes, stroke('rain')], 'Paint'))
+    await act(async () => void (await page.sessions.save()))
+    expect(calls).toEqual(['takes', 'update 1'])
+  })
+
+  it('leave the session unsaved, and say why, when the audio cannot be uploaded', async () => {
+    const { server, kept } = fakeServer()
+    vi.spyOn(server, 'uploadTake').mockRejectedValue(new ServerError('Audio must be smaller than 96MB', 422))
+    const page = setup({
+      server,
+      account: OWNER,
+      takes: memoryTakeShelf([{ number: 1, audio: tone(0.25) }]).shelf,
+    })
+    page.arrangement.commit([stroke('take', TAKE, takeUrl(TAKE))], 'Paint')
+    await settle()
+
+    fireEvent.click(screen.getByTestId('session-save'))
+    type('save-session-name', 'With a take')
+    fireEvent.submit(screen.getByTestId('save-session-form'))
+    await waitFor(() =>
+      expect(screen.getByTestId('save-session-error').textContent).toBe('Audio must be smaller than 96MB'),
+    )
+    expect(kept.size).toBe(0)
+    expect(page.sessions.current).toBeNull()
+    expect(page.sessions.busy).toBeNull()
+  })
+
+  it('leave the field as it was when a take cannot be fetched for the session being opened', async () => {
+    const { server, state, writer } = await savedWithATake()
+    writer.unmount()
+    cleanup()
+
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('mine')], 'Paint')
+    await settle()
+    vi.spyOn(server, 'takeAudio').mockImplementation(async () => {
+      if (state.down) throw new ServerError('The server could not be reached.', 0)
+      throw new ServerError('The audio of that take is not in your account.', 404)
+    })
+
+    state.down = true
+    vi.spyOn(server, 'open').mockImplementationOnce(async () => {
+      state.down = false
+      const saved = await server.open(1)
+      state.down = true
+      return saved
+    })
+    expect((await refusal(() => page.sessions.open(1))).message).toBe('The server could not be reached.')
+    expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['mine'])
+    expect(page.swap).not.toHaveBeenCalled()
+
+    // Gone from the account altogether: the session opens, and its strokes name a take with nothing behind it.
+    state.down = false
+    await act(async () => void (await page.sessions.open(1)))
+    expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['take'])
+    expect(page.arrangement.strokes[0].sampleId).toBe(TAKE)
   })
 })

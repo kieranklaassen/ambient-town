@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
-import { openTakeStore, type TakeStore, type TakeSummary } from '@/audio/take-store'
-import { takeUrl } from '@/audio/takes'
+import { newTakeUid, openTakeStore, type TakeStore, type TakeSummary } from '@/audio/take-store'
+import { nextTakeSampleId, takeUrl } from '@/audio/takes'
 import type { SampleItem } from './sample-library'
 
 /** A recorded take as the browser lists it: a sample like any other, with its length known. */
@@ -33,6 +33,8 @@ export function useTakes() {
   const listedRef = useRef<Promise<void> | null>(null)
   // Every take id handed out or listed, so a new take never reuses one.
   const idsRef = useRef(new Set<number>())
+  // What is known of each take besides what the list shows: its uid, its rate.
+  const summariesRef = useRef(new Map<number, TakeSummary>())
 
   const store = useCallback((): Promise<TakeStore> => {
     storeRef.current ??= openTakeStore()
@@ -44,7 +46,11 @@ export function useTakes() {
     listedRef.current ??= store()
       .then(async (opened) => {
         const listed = await opened.list()
-        for (const take of listed) idsRef.current.add(take.id)
+        for (const take of listed) {
+          idsRef.current.add(take.id)
+          // A take recorded while the list was being read is already here.
+          if (!summariesRef.current.has(take.id)) summariesRef.current.set(take.id, take)
+        }
         setPersistent(opened.persistent)
         setTakes((previous) => {
           const fresh = new Set(previous.map((take) => take.id))
@@ -71,6 +77,7 @@ export function useTakes() {
   const add = useCallback(
     async (summary: TakeSummary, take: PlanarAudio): Promise<void> => {
       idsRef.current.add(summary.id)
+      summariesRef.current.set(summary.id, summary)
       setTakes((previous) => [
         ...previous.filter((item) => item.id !== summary.id),
         takeItem(summary),
@@ -88,6 +95,7 @@ export function useTakes() {
   const remove = useCallback(
     async (id: number): Promise<void> => {
       setTakes((previous) => previous.filter((item) => item.id !== id))
+      summariesRef.current.delete(id)
       try {
         await (await store()).delete(id)
       } catch {
@@ -97,5 +105,60 @@ export function useTakes() {
     [store],
   )
 
-  return { takes, persistent, ready, ids: idsRef, audio, add, remove }
+  /**
+   * A take with the uid it is known by outside this browser, given now if it
+   * had none; null for a take this browser does not have.
+   */
+  const identify = useCallback(
+    async (id: number): Promise<(TakeSummary & { uid: string }) | null> => {
+      await ready()
+      const summary = summariesRef.current.get(id)
+      if (!summary) return null
+      if (summary.uid) return { ...summary, uid: summary.uid }
+      const identified = { ...summary, uid: newTakeUid() }
+      summariesRef.current.set(id, identified)
+      try {
+        await (await store()).identify(id, identified.uid)
+      } catch {
+        // Not written down: the take gets another uid next visit, and is uploaded again under it.
+      }
+      return identified
+    },
+    [ready, store],
+  )
+
+  /** The take here that has this uid, or null. */
+  const withUid = useCallback(
+    async (uid: string): Promise<number | null> => {
+      await ready()
+      for (const summary of summariesRef.current.values()) if (summary.uid === uid) return summary.id
+      return null
+    },
+    [ready],
+  )
+
+  /** An id no take here has had: for a take that comes from elsewhere. */
+  const reserve = useCallback(async (): Promise<number> => {
+    await ready()
+    const id = nextTakeSampleId(idsRef.current)
+    idsRef.current.add(id)
+    return id
+  }, [ready])
+
+  /**
+   * Takes in a take recorded in another browser, under an id that is free
+   * here, and answers with that id; one already here is left as it is.
+   */
+  const adopt = useCallback(
+    async (take: Omit<TakeSummary, 'id'> & { uid: string }, samples: PlanarAudio): Promise<number> => {
+      const here = await withUid(take.uid)
+      if (here !== null) return here
+      const id = await reserve()
+      await add({ ...take, id }, samples)
+      return id
+    },
+    [add, reserve, withUid],
+  )
+
+  return { takes, persistent, ready, ids: idsRef, audio, add, remove, identify, withUid, reserve, adopt }
 }
