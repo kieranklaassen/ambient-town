@@ -3,8 +3,11 @@ import inertia from '@inertiajs/vite'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import RubyPlugin from 'vite-plugin-ruby'
+import { liveMixRef } from './vite.live-mix-ref'
 
 export default defineConfig({
+  // What kept renders are stamped with (render-stamp.ts).
+  define: { __LIVE_MIX_REF__: JSON.stringify(liveMixRef()) },
   plugins: [
     tailwindcss(),
     RubyPlugin(),
@@ -16,4 +19,6 @@ export default defineConfig({
   optimizeDeps: { exclude: ['@kieranklaassen/live-mix'] },
   // `npm link ../live-mix` puts the package outside the Vite root.
   server: { fs: { allow: ['..'] } },
+  // The render worker is a module, and shares its chunks with the page.
+  worker: { format: 'es' },
 })

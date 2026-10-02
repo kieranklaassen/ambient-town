@@ -36,8 +36,7 @@ import {
   storeExportPasses,
   strokeSounds,
 } from '@/audio/passes'
-import { describeFactoryDevice, planarFromSample, renderSound } from '@/audio/factory'
-import { factorySoundFromUrl } from '@/audio/factory-sounds'
+import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
@@ -57,8 +56,6 @@ import {
   type LiveEngineDeviceOptions,
   type LoadedSample,
 } from '@/audio/live-engine'
-import { renderMadeSound } from '@/audio/made-render'
-import { madeSampleIdFromUrl, type MadeSound } from '@/audio/made-sounds'
 import {
   PerformanceMonitor,
   browserHeapBytes,
@@ -70,7 +67,7 @@ import { nextMeetSec } from '@/audio/realign'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import type { TakeSummary } from '@/audio/take-store'
-import { isTakeSampleId, takeSampleIdFromUrl } from '@/audio/takes'
+import { isTakeSampleId } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import ExportButton from './export-button'
 import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
@@ -129,7 +126,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
-import { droppedStroke, isAllowedSampleUrl, type DraggedSample, type SampleDragPayload } from './sample-drag'
+import { droppedStroke, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
@@ -179,6 +176,10 @@ import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
 import { useFactory } from './use-factory'
+import { devicePresetPatch } from './instrument-presets'
+import { useSampleLoader, type SampleLoading } from './use-sample-loader'
+import { useWarmIntent } from './use-warm-intent'
+import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useLiveInput } from './use-live-input'
 import { useKeep } from './use-keep'
@@ -362,7 +363,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const agent = useAgent({ server: agentAccess, storage: browserStorage() })
   // New sounds from the browser's Generate row, and the key of the piece as
   // the key its generated and factory sounds are in.
-  const generate = useGenerate(scale, madeLibrary.sounds, agent.host)
+  // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
+  const sampleLoadingRef = useRef<SampleLoading | null>(null)
+  const generate = useGenerate(scale, madeLibrary.sounds, agent.host, (sound, shift, signal) =>
+    // A factory sound that follows the key is rendered where every other is: off the page's thread, and kept.
+    sampleLoadingRef.current
+      ?.renders()
+      ?.audio({ kind: 'sound', soundId: sound.id, transpose: shift }, 'now', signal),
+  )
   const factoryItems = generate.factoryItems
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
@@ -598,9 +606,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onInstrumentLoading: presetInstrumentLoading,
     onPresetLoaded: () => setInstrumentError(null),
     onPreviewStart: stopSample,
+    // Previews render where sounds do; the loader is set up further down, so it is reached through a ref.
+    renders: () => sampleLoadingRef.current?.renders() ?? null,
+    audioKey: (sampleId) => sampleLoadingRef.current?.audioKey(sampleId) ?? null,
   })
 
-  const sampleLoadMutexRef = useRef(Promise.resolve())
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
@@ -1246,87 +1256,59 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [arrangement],
   )
 
-  async function ensureSampleLoaded(sampleId: number, url: string): Promise<LoadedSample | null> {
-    const engine = engineRef.current
-    if (!engine) return null
-    if (!isAllowedSampleUrl(url)) return null
+  // Sounds get into the engine through here, when asked for and ahead of it (see use-sample-loader.ts).
+  const sampleLoading = useSampleLoader({
+    engineRef,
+    started,
+    made: (sampleId) => made.sound(sampleId),
+    sampleUrl,
+    takeAudio: (sampleId) => takes.audio(sampleId),
+    inUse: (sampleId) =>
+      brushSample?.id === sampleId || sounds.some((sound) => sound.sampleId === sampleId),
+    setSampleInfo,
+    // Strokes of a sound were skipped while it had no audio; queue them now.
+    onAudio: resetSchedule,
+    // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
+    factoryShift: generate.shift(),
+    factoryShiftOf: generate.renderedShift,
+    factoryRendered: generate.noteFactoryRender,
+  })
+  sampleLoadingRef.current = sampleLoading
+  const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
 
-    const cached = engine.sample(sampleId)
-    if (cached) return cached
+  // What is likely to be asked for next is made ready before it is: the row
+  // the pointer is on or heading for, the rows an arrow key is walking
+  // towards, and at leisure whatever a list shows (see warm-intent.ts).
+  useWarmIntent(
+    {
+      sample: (key, urgency) => {
+        const sample = library.get(Number(key))
+        if (sample) preloadSample(sample.id, sample.url, urgency)
+      },
+      preset: (key, urgency) => {
+        const preset = presetById(key) ?? madeLibrary.presets.find((made) => made.id === key)
+        if (preset) factory.warmPreset(preset, urgency)
+      },
+      chain: (key, urgency) => {
+        const chain = chainById(key) ?? madeLibrary.chains.find((made) => made.id === key)
+        if (chain) factory.warmChain(chain, urgency)
+      },
+      // An instrument on one of its own presets, as the instrument picker lists it: "<device>:<preset>".
+      'device-preset': (key, urgency) => {
+        const at = key.indexOf(':')
+        const device = describeFactoryDevice(key.slice(0, at))
+        if (at > 0 && device) factory.warmPreset(devicePresetPatch(device, key.slice(at + 1)), urgency)
+      },
+      device: (key) => warmDevice(key),
+    },
+    // Said again when there is something new to prepare with or for.
+    `${started} ${brushSample?.id ?? ''} ${localFolderName ?? ''} ${samples.length} ${madeSamples.length} ${scale.root} ${scale.scale}`,
+  )
 
-    // A made sound may be made from another sound: that one is decoded first,
-    // before this load takes its turn below.
-    const madeId = madeSampleIdFromUrl(url)
-    const recipe = madeId === null ? undefined : made.sound(madeId)
-    if (madeId !== null && !recipe) return null
-    const sourceUrl = recipe && recipe.source !== null ? sampleUrl(recipe.source) : null
-    const source =
-      recipe && recipe.source !== null && sourceUrl
-        ? await ensureSampleLoaded(recipe.source, sourceUrl)
-        : null
-
-    // Serialize fetch+decode so two drops of the same sample decode once.
-    const previous = sampleLoadMutexRef.current
-    let releaseMutex = () => {}
-    sampleLoadMutexRef.current = new Promise<void>((resolve) => {
-      releaseMutex = resolve
-    })
-    await previous
-
-    try {
-      const already = engine.sample(sampleId)
-      if (already) return already
-      // A factory or made sound is rendered here, at the engine's rate, and a take is
-      // read from where this browser keeps it; anything else is fetched and decoded.
-      const sound = factorySoundFromUrl(url)
-      const takeId = takeSampleIdFromUrl(url)
-      let loaded: LoadedSample
-      if (recipe) {
-        const render = (from: MadeSound) =>
-          renderMadeSound(from, {
-            sampleRate: engine.context.sampleRate,
-            ...(source ? { source: planarFromSample(source.buffer) } : {}),
-          })
-        // A generated sound follows the key, and only its recipe does while it has no audio:
-        // render the recipe it has by now, and again when the key moved while it rendered.
-        let rendered = (recipe.generated && made.sound(recipe.sampleId)) || recipe
-        let audio = await render(rendered)
-        for (let now = made.sound(recipe.sampleId); now?.generated && now !== rendered; now = made.sound(recipe.sampleId)) {
-          rendered = now
-          audio = await render(rendered)
-        }
-        loaded = await engine.adoptSample(sampleId, audio)
-      } else if (takeId !== null) {
-        const audio = await takes.audio(takeId)
-        if (!audio) throw new Error('This take is no longer kept in this browser.')
-        loaded = await engine.adoptSample(sampleId, audio)
-      } else if (sound) {
-        // In the key of the piece: the bank's own key moved there.
-        const shift = generate.shift()
-        const audio = await renderSound(sound, { sampleRate: engine.context.sampleRate }, shift)
-        loaded = await engine.adoptSample(sampleId, audio)
-        generate.noteFactoryRender(sampleId, shift)
-      } else {
-        const response = await fetch(url)
-        if (!response.ok) {
-          throw new Error(`Sample fetch failed (${response.status})`)
-        }
-        loaded = await engine.loadSample(sampleId, await response.arrayBuffer())
-      }
-      // Strokes of this sound were skipped while it had no audio; queue them now.
-      resetSchedule()
-      setSampleInfo((previous) =>
-        new Map(previous).set(sampleId, {
-          peaks: loaded.peaks,
-          analysis: loaded.analysis,
-          durationSec: loaded.durationSec,
-        }),
-      )
-      return loaded
-    } finally {
-      releaseMutex()
-    }
-  }
+  // Every device's module is fetched and compiled once audio runs, while the page has nothing else to do: picking an instrument or adding an effect then only has to start it.
+  useEffect(() => {
+    if (started) return warmDevicesAtLeisure()
+  }, [started])
 
   // The audition asked for last: a row landed on while another is still being read takes its place.
   const auditionAskRef = useRef(0)
@@ -1482,6 +1464,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
     // A file picked again may have changed; let it be fetched afresh.
     failedLoadsRef.current.clear()
+    retryPreloads()
     setLocalSamples(next)
     setLocalFolderName(folderName)
   }

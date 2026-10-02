@@ -1,19 +1,15 @@
 import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 
-import type { Author } from '@kieranklaassen/live-mix'
+import type { Author, PlanarAudio } from '@kieranklaassen/live-mix'
 import { CHAIN_PREVIEW_INPUT_SECONDS, SAMPLE_DEVICE_IDS } from '@kieranklaassen/live-mix/dsp'
 
-import {
-  patchStamp,
-  planarFromSample,
-  renderChain,
-  renderPreset,
-  type ChainPatch,
-  type PresetPatch,
-} from '@/audio/factory'
+import { patchStamp, planarFromSample, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
+import { renderJobKey, runRenderJob, type JobAudio, type RenderJob } from '@/audio/render-jobs'
+import type { Renders } from '@/audio/renders'
+import type { Urgency } from '@/audio/warmer'
 import type { ActiveSound, DeviceChannel } from './device-strip'
-import { useFactoryPreview, type FactoryPreview } from './use-factory-preview'
+import { useFactoryPreview, type FactoryPreview, type PreviewRequest } from './use-factory-preview'
 import { useRenderCount } from './use-render-count'
 
 interface UseFactoryOptions {
@@ -37,6 +33,10 @@ interface UseFactoryOptions {
   onPresetLoaded: () => void
   /** A preview is about to sound: the sample audition stops. */
   onPreviewStart: () => void
+  /** Where previews are rendered and kept (workers, and what earlier visits rendered); left out, they render on the page. */
+  renders?: () => Renders | null
+  /** What tells a sound's audio from any other, when its recipe can: a preview on it is then kept between visits. */
+  audioKey?: (sampleId: number) => string | null
 }
 
 export interface Factory {
@@ -56,6 +56,9 @@ export interface Factory {
   loadChain: (chain: ChainPatch, target?: ChainTarget, author?: Author) => Promise<void>
   previewPreset: (preset: PresetPatch) => void
   previewChain: (chain: ChainPatch) => void
+  /** Has a preset's or a chain's preview ready before Play is pressed (see `FactoryPreview.warm`). */
+  warmPreset: (preset: PresetPatch, urgency: Exclude<Urgency, 'now'>) => void
+  warmChain: (chain: ChainPatch, urgency: Exclude<Urgency, 'now'>) => void
   /** The instrument was picked by hand: no preset is the loaded one any more. */
   clearPreset: () => void
 }
@@ -123,6 +126,8 @@ export function useFactory({
   onInstrumentLoading,
   onPresetLoaded,
   onPreviewStart,
+  renders,
+  audioKey,
 }: UseFactoryOptions): Factory {
   const preview = useFactoryPreview({ engineRef, onStart: onPreviewStart })
   const [preset, setPreset] = useState<Loaded | null>(null)
@@ -199,37 +204,88 @@ export function useFactory({
     }
   }
 
-  function previewPreset(preset: PresetPatch) {
+  /**
+   * A preview as a job: rendered by a worker and kept between visits where
+   * there are renders, on the page otherwise. It is held under the name of
+   * its render, which names the audio it plays or processes as that is now:
+   * a sound made again (in another key, from a changed recipe) under the
+   * same id is another preview. `unnamed` is for a job with no name, one on
+   * a file from the person's own disk.
+   */
+  function request(id: string, unnamed: string, job: RenderJob): PreviewRequest {
+    return {
+      id,
+      cacheKey: renderJobKey(job) ?? unnamed,
+      render: ({ urgency, signal, sampleRate }) =>
+        renders?.()?.audio(job, urgency, signal) ?? runRenderJob(job, { sampleRate, signal }),
+      keep: async (urgency) => {
+        await renders?.()?.keep(job, urgency)
+      },
+    }
+  }
+
+  /** A sound as a job plays or processes it, with the name its audio goes by. */
+  function jobAudio(sampleId: number, audio: PlanarAudio): JobAudio {
+    return { key: audioKey?.(sampleId) ?? null, audio }
+  }
+
+  function presetRequest(preset: PresetPatch): PreviewRequest | null {
     const engine = engineRef.current
-    if (!engine) return
-    setError(null)
+    if (!engine) return null
     // A granular synth or a sampler is heard on the brush, as it will play once loaded.
     const loaded =
       brushSampleId !== null && SAMPLE_DEVICE_IDS.has(preset.instrument.deviceId)
         ? engine.sample(brushSampleId)
         : undefined
-    const sample = loaded ? planarFromSample(loaded.buffer) : undefined
-    void preview.play({
-      id: preset.id,
-      cacheKey: `preset:${patchStamp(preset)}:${loaded ? brushSampleId : 'none'}`,
-      render: (context) => renderPreset(preset, context, sample),
+    const sample =
+      loaded && brushSampleId !== null
+        ? jobAudio(brushSampleId, planarFromSample(loaded.buffer))
+        : undefined
+    return request(preset.id, `preset:${patchStamp(preset)}:${loaded ? brushSampleId : 'none'}`, {
+      kind: 'preset',
+      patch: preset,
+      ...(sample ? { sample } : {}),
     })
   }
 
-  function previewChain(chain: ChainPatch) {
+  function chainRequest(chain: ChainPatch): PreviewRequest | null {
     const engine = engineRef.current
-    if (!engine) return
-    setError(null)
+    if (!engine) return null
     // On the Sound channel the chain is heard on that sound; elsewhere on a dry electric piano.
     const loaded = channel === 'sound' && sound ? engine.sample(sound.sampleId) : undefined
-    const input = loaded
-      ? planarFromSample(loaded.buffer, CHAIN_PREVIEW_INPUT_SECONDS)
-      : undefined
-    void preview.play({
-      id: chain.id,
-      cacheKey: `chain:${patchStamp(chain)}:${loaded && sound ? sound.sampleId : 'piano'}`,
-      render: (context) => renderChain(chain, context, input),
+    const input =
+      loaded && sound
+        ? jobAudio(sound.sampleId, planarFromSample(loaded.buffer, CHAIN_PREVIEW_INPUT_SECONDS))
+        : undefined
+    return request(chain.id, `chain:${patchStamp(chain)}:${loaded && sound ? sound.sampleId : 'piano'}`, {
+      kind: 'chain',
+      patch: chain,
+      ...(input ? { input } : {}),
     })
+  }
+
+  function previewPreset(preset: PresetPatch) {
+    const asked = presetRequest(preset)
+    if (!asked) return
+    setError(null)
+    void preview.play(asked)
+  }
+
+  function previewChain(chain: ChainPatch) {
+    const asked = chainRequest(chain)
+    if (!asked) return
+    setError(null)
+    void preview.play(asked)
+  }
+
+  function warmPreset(preset: PresetPatch, urgency: Exclude<Urgency, 'now'>) {
+    const likely = presetRequest(preset)
+    if (likely) preview.warm?.(likely, urgency)
+  }
+
+  function warmChain(chain: ChainPatch, urgency: Exclude<Urgency, 'now'>) {
+    const likely = chainRequest(chain)
+    if (likely) preview.warm?.(likely, urgency)
   }
 
   const clearPreset = useCallback(() => setPreset(null), [])
@@ -258,6 +314,8 @@ export function useFactory({
     loadChain,
     previewPreset,
     previewChain,
+    warmPreset,
+    warmChain,
     clearPreset,
   }
 }

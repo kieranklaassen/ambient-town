@@ -7,8 +7,8 @@
 import type { DeviceDescriptor, Patch, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
 import { FACTORY_PEAK_DB, SAMPLE_DEVICE_IDS, renderPatch } from '@kieranklaassen/live-mix/dsp'
 
+import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { describeFactoryDevice, sinePhrase, type FactoryRenderContext } from './factory'
-import { BUILT_IN_INSTRUMENT } from './live-engine'
 import type { MadeSound } from './made-sounds'
 
 /** True for a patch whose instrument plays a sample: its recipe needs a `source`. */
