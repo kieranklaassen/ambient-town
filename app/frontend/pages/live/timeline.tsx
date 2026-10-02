@@ -1199,9 +1199,10 @@ export default function Timeline({
                   aria-valuemax={MAX_BARS}
                   aria-valuenow={bars}
                   aria-valuetext={barsLabel(bars)}
-                  className={`absolute top-0 right-0 z-10 h-5 w-2.5 cursor-ew-resize touch-none ${
-                    lengthDragging ? 'bg-al-accent/40' : 'hover:bg-al-accent/30 focus-visible:bg-al-accent/30'
-                  }`}
+                  // The post at the end of the brace: always drawn, so there is something to take hold of.
+                  className={`absolute top-0 right-0 z-10 h-5 w-2.5 cursor-ew-resize touch-none border-r-4 ${
+                    loopEnabled ? 'border-al-accent' : 'border-al-muted/60'
+                  } ${lengthDragging ? 'bg-al-accent/40' : 'hover:bg-al-accent/30 focus-visible:bg-al-accent/30'}`}
                   title={`The piece is ${barsLabel(bars)}: drag to make it longer or shorter`}
                   data-testid="loop-brace-end"
                   {...lengthDrag.handleProps}
