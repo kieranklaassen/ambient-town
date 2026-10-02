@@ -15,7 +15,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { DeviceChangeListener, DeviceDescriptor } from '@kieranklaassen/live-mix'
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
-import { LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
+import { DEVICE_SKINS, LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { standInFor } from '@/agent/testing-engine'
@@ -296,6 +296,25 @@ describe('The Add effect picker', () => {
     )
     expect(findInfo(screen.getByTestId('master-chain-add'))?.entry.text).not.toContain('the end of the Master chain')
     expect(detail.textContent).toContain('adds and keeps this open')
+  })
+
+  it('shows an effect\'s plate colour on its row and on the head of what is picked', async () => {
+    const { live, ctx } = await withEffects()
+    // An effect the library has a look for, by its id.
+    registerFake(live, ctx, 'shimmer', 'Shimmer', 'reverb')
+    render(<Chain live={live} channel="master" />)
+    fireEvent.click(screen.getByTestId('master-chain-add'))
+    const plate = DEVICE_SKINS.shimmer.plate
+    const painted = (el: HTMLElement) => el.style.background !== ''
+    expect(painted(screen.getByTestId('pick-plate-shimmer'))).toBe(true)
+    // One without a look of its own keeps an empty square, so the names stay in one line.
+    expect(painted(screen.getByTestId('pick-plate-qwert'))).toBe(false)
+    type(search(), 'shimmer')
+    const head = screen.getByTestId('pick-detail-head')
+    expect(painted(head)).toBe(true)
+    expect(plate).toMatch(/^#[0-9a-f]{6}$/)
+    type(search(), 'qwert')
+    expect(painted(screen.getByTestId('pick-detail-head'))).toBe(false)
   })
 
   it('finds an effect by a control of its own, and says which', async () => {
