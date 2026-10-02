@@ -36,6 +36,11 @@ module Authentication
       Rails.configuration.x.auto_login.present?
     end
 
+    # The login page stands in front of everything, the instrument included.
+    def owner_only?
+      Rails.configuration.x.owner_only.present?
+    end
+
     def start_auto_login_session
       start_new_session_for(User.owner) if auto_login?
     end
