@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
+import { UnreadableAudio } from '@/audio/audio-file'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeSound } from '@/audio/made-sounds'
@@ -12,6 +13,7 @@ import { Renders } from '@/audio/renders'
 import { SampleLoader, lookOf, predictedBudgetBytes } from '@/audio/sample-loader'
 import { Warmer, type Urgency } from '@/audio/warmer'
 import { isAllowedSampleUrl } from './sample-drag'
+import { withFault, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleInfo } from './timeline'
 
 /** The engine's own devices take this share of real time before background preparation waits. */
@@ -31,6 +33,8 @@ interface UseSampleLoaderOptions {
   /** True while the piece or the brush uses the sound. */
   inUse: (sampleId: number) => boolean
   setSampleInfo: Dispatch<SetStateAction<ReadonlyMap<number, SampleInfo>>>
+  /** Why each sound that could not be read has no audio (sample-faults.ts). */
+  setSampleFaults: Dispatch<SetStateAction<SampleFaults>>
   /** Strokes of a sound were skipped while it had no audio: queue them now. */
   onAudio: () => void
   /** How far the factory sounds are moved to sit in the key of the piece, in semitones (generated-sounds.ts). */
@@ -61,9 +65,18 @@ function spareMoment(): Promise<void> {
   })
 }
 
+/** What a row says of a file that is listed and cannot be had. */
+const GONE = 'The file could not be read. It may have been moved or deleted since it was listed.'
+
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`Sample fetch failed (${response.status})`)
+  let response: Response
+  try {
+    response = await fetch(url)
+  } catch {
+    // A file of a folder (a blob) that is no longer where it was.
+    throw new UnreadableAudio(GONE)
+  }
+  if (!response.ok) throw new UnreadableAudio(GONE)
   return response.arrayBuffer()
 }
 
@@ -83,6 +96,7 @@ export function useSampleLoader({
   takeAudio,
   inUse,
   setSampleInfo,
+  setSampleFaults,
   onAudio,
   factoryShift,
   factoryShiftOf,
@@ -152,7 +166,10 @@ export function useSampleLoader({
           factoryShift: () => host.current.factoryShift,
           factoryShiftOf: (sampleId) => host.current.factoryShiftOf(sampleId),
           factoryRendered: (sampleId, shift) => host.current.factoryRendered(sampleId, shift),
+          unreadable: (sampleId, reason) => setSampleFaults((faults) => withFault(faults, sampleId, reason)),
           loaded: (sampleId, sample, asked) => {
+            // It was refused before and reads now: a file put right, or a take brought back.
+            setSampleFaults((faults) => withoutFaults(faults, [sampleId]))
             pendingLooks.current.set(sampleId, lookOf(sample))
             if (asked || host.current.inUse(sampleId)) {
               // Somebody waits for it, or its strokes do: they are queued and it is shown now.

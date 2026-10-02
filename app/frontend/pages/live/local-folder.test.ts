@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   directoryPickerAbortReason,
   filesToLocalSamples,
+  isAudioFile,
   isAudioFileName,
   localFolderMode,
   nextLocalSampleId,
@@ -13,6 +14,55 @@ describe('local-folder helpers', () => {
     expect(isAudioFileName('pad.wav')).toBe(true)
     expect(isAudioFileName('hit.MP3')).toBe(true)
     expect(isAudioFileName('readme.txt')).toBe(false)
+  })
+  it('recognizes every kind the app reads, whatever the case', () => {
+    for (const name of [
+      'a.wav',
+      'a.wave',
+      'a.aif',
+      'a.AIFF',
+      'a.aifc',
+      'a.caf',
+      'a.mp3',
+      'a.m4a',
+      'a.aac',
+      'a.flac',
+      'a.ogg',
+      'a.oga',
+      'a.opus',
+      'a.weba',
+    ]) {
+      expect(isAudioFileName(name), name).toBe(true)
+    }
+    // Pictures, notes and film beside the sounds are not sounds.
+    for (const name of ['cover.jpg', 'a.mid', 'a.mp4', 'a.mov', 'a.asd', 'wav', 'a.']) {
+      expect(isAudioFileName(name), name).toBe(false)
+    }
+  })
+  it('leaves out what the system hides and what only claims to be audio', () => {
+    const file = (name: string, type = '') => new File([new Uint8Array([1])], name, { type })
+    // A Mac leaves these beside the real file on a drive that is not its own.
+    expect(isAudioFile(file('._Kick.wav', 'audio/wav'))).toBe(false)
+    expect(isAudioFile(file('.DS_Store'))).toBe(false)
+    expect(isAudioFile(file('song.mid', 'audio/midi'))).toBe(false)
+    expect(isAudioFile(file('song.midi', 'audio/x-midi'))).toBe(false)
+    // A kind the list does not name, that the browser says is audio: listed, and the decoder has the last word.
+    expect(isAudioFile(file('voice.amr', 'audio/amr'))).toBe(true)
+    expect(isAudioFile(file('Kick.aif'))).toBe(true)
+  })
+  it('lists a folder by name, numbers in counting order', () => {
+    const audio = (name: string) => new File([new Uint8Array([1])], name)
+    const samples = filesToLocalSamples(
+      ['Pad 10.wav', 'pad 2.aif', 'Kick.mp3', 'drums/Snare.flac', 'Pad 1.caf', '._Kick.mp3'].map(audio),
+    )
+    expect(samples.map((sample) => sample.name)).toEqual([
+      'drums/Snare.flac',
+      'Kick.mp3',
+      'Pad 1.caf',
+      'pad 2.aif',
+      'Pad 10.wav',
+    ])
+    for (const sample of samples) URL.revokeObjectURL(sample.url)
   })
   it('allocates descending negative ids away from server ids', () => {
     expect(nextLocalSampleId([{ id: 1 }, { id: 9 }])).toBe(-1)
@@ -41,9 +91,9 @@ describe('local-folder helpers', () => {
     )
     // A known name takes its sound's id once; everything else gets a fresh id below every id in use.
     expect(samples.map((sample) => [sample.name, sample.id])).toEqual([
-      ['new.wav', -10],
       ['drone.wav', -5],
-      ['drone.wav', -11],
+      ['drone.wav', -10],
+      ['new.wav', -11],
       ['pad.wav', -1],
     ])
     for (const sample of samples) URL.revokeObjectURL(sample.url)

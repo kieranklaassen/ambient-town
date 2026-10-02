@@ -51,6 +51,7 @@ import type { SessionFile } from '@/pages/live/use-saved-sessions'
 import type { DisplaySize } from '@/pages/live/display-size'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
+import type { SampleFaults } from '@/pages/live/sample-faults'
 import type { SampleInfo } from '@/pages/live/timeline'
 import type { FollowState } from '@/pages/live/timeline-view'
 import type { LinkCell, TransportState } from '@/pages/live/transport'
@@ -312,6 +313,8 @@ export interface AgentPageState {
   localFolderName: string | null
   /** Kind, tempo and length of the samples decoded so far. */
   sampleInfo: ReadonlyMap<number, SampleInfo>
+  /** Why each sound that could not be read has no audio, as its row in the browser says. */
+  sampleFaults: SampleFaults
   brushColours: ReadonlyMap<number, number>
   /** The last error the preset and chain lists showed. */
   patchError: string | null

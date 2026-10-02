@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
+import { UnreadableAudio } from './audio-file'
 import { PRESETS } from './factory'
 import { FACTORY_SAMPLES } from './factory-sounds'
 import { madeSoundUrl, type MadeSound } from './made-sounds'
@@ -105,6 +106,7 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
     takeAudio: vi.fn(async (): Promise<PlanarAudio | null> => ({ sampleRate: 48000, channels: [new Float32Array(FRAMES)] })),
     fetch: vi.fn(async (): Promise<ArrayBuffer> => new ArrayBuffer(BYTES)),
     loaded: vi.fn(),
+    unreadable: vi.fn(),
     inUse: (sampleId: number) => inUse.has(sampleId),
     spare: () => state.spare(),
     factoryShift: () => state.shift,
@@ -439,6 +441,31 @@ describe('SampleLoader', () => {
     loader.preload(7, '/gone.wav', 'near')
     await settle()
     expect(host.fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('says why a file could not be read, whether it was asked for or predicted, and nothing of any other failure', async () => {
+    const { loader, engine, host } = setup()
+    const why = 'Apple Lossless (ALAC) cannot be decoded here.'
+    engine.loadSample.mockRejectedValue(new UnreadableAudio(why))
+    await expect(loader.load(7, '/lossless.m4a')).rejects.toThrow(why)
+    expect(host.unreadable).toHaveBeenCalledWith(7, why)
+    // A prediction is nobody's ask, and the row still has to say it.
+    loader.preload(8, '/other.m4a', 'near')
+    await settle()
+    expect(host.unreadable).toHaveBeenCalledWith(8, why)
+    expect(host.loaded).not.toHaveBeenCalled()
+    // The network failing says nothing about the file.
+    host.fetch.mockRejectedValueOnce(new Error('offline'))
+    await expect(loader.load(9, '/pad.wav')).rejects.toThrow('offline')
+    expect(host.unreadable).toHaveBeenCalledTimes(2)
+  })
+
+  it('says a take is unreadable when this browser no longer keeps it', async () => {
+    const { loader, host } = setup()
+    const takeId = 3_000_000_001
+    host.takeAudio.mockResolvedValueOnce(null)
+    await expect(loader.load(takeId, takeUrl(takeId))).rejects.toBeInstanceOf(UnreadableAudio)
+    expect(host.unreadable).toHaveBeenCalledWith(takeId, 'This take is no longer kept in this browser.')
   })
 
   it('leaves a sound unrendered in the background where that takes the page\u2019s thread, until the pointer nears it', async () => {

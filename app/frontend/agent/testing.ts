@@ -290,6 +290,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     sounds: [],
     localFolderName: null,
     sampleInfo: new Map(),
+    sampleFaults: new Map(),
     brushColours: new Map(),
     patchError: null,
     // A browser tab with the bridge not looked for, as a first visit is.
