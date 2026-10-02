@@ -353,7 +353,8 @@ export function adoptMadeSounds(
     // What it is made from may itself have moved: sources come first in the list.
     const source = recipe.source === null ? null : (ids.get(recipe.source) ?? recipe.source)
     const wanted: MadeSound = { ...recipe, source }
-    const here = made.sound(recipe.sampleId)
+    // Ids taken earlier in this opening are not in the library until the end.
+    const here = made.sound(recipe.sampleId) ?? adopted.find((entry) => entry.sampleId === recipe.sampleId)
     // Under its own id, or under the one an earlier opening gave it.
     const kept =
       here && sameRecipe(here, wanted) ? here : made.snapshot.sounds.find((entry) => sameRecipe(entry, wanted))
