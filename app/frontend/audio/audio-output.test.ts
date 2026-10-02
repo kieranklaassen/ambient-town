@@ -10,7 +10,9 @@ import {
   isBluetooth,
   isBufferChoice,
   latencyHintSec,
+  namedFrames,
   openOutputContext,
+  otherBufferGiven,
   outputDevices,
   outputTrouble,
   sinkOf,
@@ -37,12 +39,26 @@ describe('the buffer asked for', () => {
     expect(latencyHintSec('min')).toBe(0)
   })
 
-  it('is named in frames at 48 kHz otherwise', () => {
-    expect(latencyHintSec(256)).toBeCloseTo(0.005333, 6)
-    expect(latencyHintSec(2048)).toBeCloseTo(0.042667, 6)
+  it('is named in frames at the device\'s own rate, and at 48 kHz while that is not known', () => {
+    // Half a frame under the size named: a browser rounding up lands on it.
+    expect(latencyHintSec(256)).toBeCloseTo(255.5 / 48000, 9)
+    expect(latencyHintSec(256, null)).toBe(latencyHintSec(256))
+    expect(latencyHintSec(2048)).toBeCloseTo(2047.5 / 48000, 9)
+    // The same 256 frames is a longer time on a slower device and a shorter one on a faster.
+    expect(latencyHintSec(256, 16000)).toBeCloseTo(255.5 / 16000, 9)
+    expect(latencyHintSec(256, 96000)).toBeCloseTo(255.5 / 96000, 9)
     // Each choice asks for more than the one before it.
-    const hints = BUFFER_CHOICES.map(latencyHintSec)
+    const hints = BUFFER_CHOICES.map((choice) => latencyHintSec(choice))
     expect([...hints].sort((a, b) => a - b)).toEqual(hints)
+  })
+
+  it('lands on the size named where a browser rounds up to steps of 128, as Chrome on a Mac does', () => {
+    const given = (hintSec: number, rateHz: number) => Math.max(128, Math.ceil((hintSec * rateHz) / 128) * 128)
+    for (const rateHz of [16000, 44100, 48000, 88200, 96000]) {
+      for (const choice of BUFFER_CHOICES) {
+        expect(given(latencyHintSec(choice, rateHz), rateHz)).toBe(namedFrames(choice))
+      }
+    }
   })
 
   it('knows its own choices from anything else in storage', () => {
@@ -55,6 +71,18 @@ describe('the buffer asked for', () => {
     expect(bufferFrames({ sampleRate: 44100, baseLatencySec: 0.01 })).toBe(441)
     expect(bufferFrames({ sampleRate: 48000, baseLatencySec: 0 })).toBe(0)
   })
+
+  it('says when the device gave another size than the one named', () => {
+    // Chromium on Linux: 10 ms for anything above the smallest.
+    expect(otherBufferGiven(256, { sampleRate: 44100, baseLatencySec: 0.01 })).toBe(441)
+    expect(otherBufferGiven('min', { sampleRate: 48000, baseLatencySec: 0.01 })).toBe(480)
+    // The size named, give or take the rounding of a time: nothing to say.
+    expect(otherBufferGiven(256, { sampleRate: 48000, baseLatencySec: 256 / 48000 })).toBeNull()
+    expect(otherBufferGiven('min', { sampleRate: 44100, baseLatencySec: 0.0029 })).toBeNull()
+    // No figure, nothing to say.
+    expect(otherBufferGiven(512, null)).toBeNull()
+    expect(otherBufferGiven(512, { sampleRate: 48000, baseLatencySec: 0 })).toBeNull()
+  })
 })
 
 describe('openOutputContext', () => {
@@ -63,7 +91,10 @@ describe('openOutputContext', () => {
     openOutputContext({ buffer: 'min', sinkId: null }, make)
     expect(make).toHaveBeenLastCalledWith({ latencyHint: 0 })
     openOutputContext({ buffer: 512, sinkId: null }, make)
-    expect(make).toHaveBeenLastCalledWith({ latencyHint: 512 / 48000 })
+    expect(make).toHaveBeenLastCalledWith({ latencyHint: 511.5 / 48000 })
+    // The device's rate, where it was told: the same frames there.
+    openOutputContext({ buffer: 512, sinkId: 'interface', rateHz: 96000 }, make)
+    expect(make).toHaveBeenLastCalledWith({ latencyHint: 511.5 / 96000, sinkId: 'interface' })
   })
 
   it('opens on the chosen device, so the context runs at that device\'s rate', () => {
@@ -78,7 +109,7 @@ describe('openOutputContext', () => {
       if (options.sinkId) throw new TypeError('sinkId')
       return options as unknown as AudioContext
     })
-    expect(openOutputContext({ buffer: 256, sinkId: 'gone' }, make)).toEqual({ latencyHint: 256 / 48000 })
+    expect(openOutputContext({ buffer: 256, sinkId: 'gone' }, make)).toEqual({ latencyHint: 255.5 / 48000 })
     expect(make).toHaveBeenCalledTimes(2)
   })
 })

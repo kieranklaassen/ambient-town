@@ -1097,6 +1097,41 @@ describe('what a save says of the patch it kept', () => {
     expect(host.made.preset('made-loose-grains')).toBeDefined()
   })
 
+  it('measures a preset on a sample instrument on the sound it is told to play, as its own words ask', async () => {
+    const { host, engine } = await audioHost()
+    await engine.adoptSample(RAIN.id, tone(2))
+    // No sound to play: kept, unmeasured, and told what to give.
+    const bare = await ok(host, 'save_preset', { name: 'Rain keys', category: 'keys', instrument: { deviceId: 'sampler' } })
+    expect(bare.unmeasured).toBe('sampler plays a sample and there is none to play: give soundId, with audio running.')
+
+    // Given it, with the id to replace: measured playing that sound.
+    const saved = await ok(host, 'save_preset', {
+      id: bare.patchId,
+      name: 'Rain keys',
+      instrument: { deviceId: 'sampler' },
+      soundId: RAIN.id,
+    })
+    expect(saved.unmeasured).toBeUndefined()
+    expect(saved.measured).toEqual(
+      measuredAs({ on: expect.stringMatching(/^the keys phrase \(\d+ notes, let go by [\d.]+ s\) playing "Rain", 12 s$/) }),
+    )
+    // The sound is what it was tried on: it is not part of the preset.
+    expect(host.made.preset('made-rain-keys')).toEqual({
+      id: 'made-rain-keys',
+      name: 'Rain keys',
+      category: 'keys',
+      description: '',
+      instrument: { deviceId: 'sampler' },
+      effects: [],
+    })
+    expect(host.made.snapshot.presets).toHaveLength(1)
+
+    // A sound there is not fails the trial, not the save.
+    const lost = await ok(host, 'save_preset', { id: bare.patchId, name: 'Rain keys', instrument: { deviceId: 'sampler' }, soundId: 404 })
+    expect(lost.unmeasured).toMatch(/^The trial failed: .*404/)
+    expect(host.made.preset('made-rain-keys')).toBeDefined()
+  })
+
   it('keeps a patch whose trial failed, with what went wrong in place of the numbers', async () => {
     const host = createTestHost()
     host.renderTrial = () => Promise.reject(new Error('The render worker stopped.'))

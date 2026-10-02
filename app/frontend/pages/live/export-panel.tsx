@@ -146,6 +146,13 @@ function useFilePlayer(
 
   useEffect(() => stop, [])
 
+  /** The file is heard where the app is: the output chosen in Settings lands before it starts. */
+  async function start(audio: HTMLAudioElement): Promise<void> {
+    if (outputDeviceId !== null) await audio.setSinkId?.(outputDeviceId)
+    if (player.current?.audio !== audio) return
+    await audio.play()
+  }
+
   function toggle(file: ExportFile, loop: boolean): void {
     const was = playing
     stop()
@@ -154,8 +161,6 @@ function useFilePlayer(
     const url = URL.createObjectURL(file.blob)
     const audio = new Audio(url)
     audio.loop = loop
-    // The file is heard where the app is: on the output chosen in Settings.
-    if (outputDeviceId !== null) void audio.setSinkId?.(outputDeviceId).catch(() => {})
     audio.onended = () => {
       if (player.current?.audio !== audio) return
       stop()
@@ -163,8 +168,9 @@ function useFilePlayer(
     }
     player.current = { audio, url }
     setPlaying(file.name)
-    // A browser that will not play it (no decoder for the type) leaves the cell as it was.
-    void Promise.resolve(audio.play()).catch(() => {
+    // A browser that will not play it (no decoder for the type) or will not move it to the
+    // chosen output leaves the cell as it was, rather than sounding on the wrong device.
+    void start(audio).catch(() => {
       if (player.current?.audio !== audio) return
       stop()
       setPlaying(null)

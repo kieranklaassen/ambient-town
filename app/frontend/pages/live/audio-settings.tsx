@@ -4,8 +4,9 @@ import {
   BUFFER_CHOICES,
   bufferFrames,
   formatRate,
-  latencyHintSec,
+  otherBufferGiven,
   outputTrouble,
+  USUAL_RATE_HZ,
   type BufferChoice,
   type OutputDevice,
 } from '@/audio/audio-output'
@@ -86,7 +87,7 @@ function bufferInfo(buffer: BufferChoice, audio: Pick<AudioSettings, 'buffer' | 
   const what =
     buffer === 'min'
       ? 'Asks the output device for its smallest buffer, 128 frames where it gives that: the shortest wait between a key and its sound. A heavy piece may crackle on it.'
-      : `Asks the output device for a buffer of ${buffer} frames at 48 kHz, ${formatMs(latencyHintSec(buffer))}. A larger buffer is safer against crackles in a heavy piece and adds that much delay.`
+      : `Asks the output device for ${buffer} frames, ${formatMs(buffer / USUAL_RATE_HZ)} at 48 kHz: safer against crackles in a heavy piece, at that much delay. The line below reads what the device gave.`
   return infoText(
     what,
     audio.runningBuffer === buffer
@@ -105,7 +106,7 @@ export function audioNotes(audio: AudioSettings): { key: string; text: string; i
     notes.push({
       key: 'error',
       text: output.error,
-      info: 'What the browser said when the output could not be moved or its devices could not be listed. The sound stays where it was.',
+      info: 'What went wrong when the output could not be moved or the devices could not be listed by name. The sound stays where it was.',
     })
   }
   if (output.missing) {
@@ -134,6 +135,17 @@ export function audioNotes(audio: AudioSettings): { key: string; text: string; i
       key: 'resampled',
       text: `This output runs at ${formatRate(output.resampledFromHz)}, the app at ${formatRate(audio.latency.sampleRate)} until it starts again.`,
       info: 'The app runs at the rate of the output it was started on. Moved to an output at another rate, its sound is converted on the way out, which costs a little time and quality. Start again and it runs at this output\'s own rate.',
+    })
+  }
+  const given = otherBufferGiven(audio.runningBuffer, audio.latency)
+  if (given !== null) {
+    notes.push({
+      key: 'buffer-given',
+      text:
+        audio.runningBuffer === 'min'
+          ? `The smallest buffer this output gives is ${given} frames.`
+          : `Asked for ${audio.runningBuffer} frames; this output gave ${given}.`,
+      info: 'An output device takes only its own buffer sizes, and the browser rounds what is asked to one of them. Nothing is wrong: the line above reads what is in use, so pick the cell whose result suits the piece.',
     })
   }
   if (audio.buffer !== audio.runningBuffer) {

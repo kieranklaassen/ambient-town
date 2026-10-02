@@ -67,7 +67,8 @@ function engine({ sampleRate = 48000, sink = null as string | null, refuses = fa
     context: { sampleRate },
     outputDeviceId: sink,
     setOutputDevice: vi.fn(async (deviceId: string | null) => {
-      if (refuses) throw new Error('NotFoundError: the device is not found.')
+      // As `setSinkId` rejects for a device it cannot open.
+      if (refuses) throw new DOMException('Requested device not found', 'NotFoundError')
       live.outputDeviceId = deviceId
     }),
   }
@@ -90,22 +91,28 @@ function mount(options: {
 
 describe('what audio opens with', () => {
   it('is the system output and the smallest buffer on a first visit', async () => {
-    const { result } = mount()
+    const { result, environment } = mount()
     let opened
     await act(async () => {
       opened = await result.current.open()
     })
-    expect(opened).toEqual({ buffer: 'min', sinkId: null })
+    expect(opened).toEqual({ buffer: 'min', sinkId: null, rateHz: null })
     expect(result.current).toMatchObject({ deviceId: null, activeId: null, buffer: 'min', runningBuffer: 'min' })
+    // The smallest buffer needs no rate, so no device is opened to read one.
+    expect(environment.sampleRateOf).not.toHaveBeenCalled()
   })
 
   it('is the device and the buffer kept from the last visit, while the device is there', async () => {
-    const { result } = mount({ stored: { deviceId: 'interface', deviceLabel: 'Scarlett 2i2 USB', buffer: 512 } })
+    const { result, environment } = mount({
+      stored: { deviceId: 'interface', deviceLabel: 'Scarlett 2i2 USB', buffer: 512 },
+    })
     let opened
     await act(async () => {
       opened = await result.current.open()
     })
-    expect(opened).toEqual({ buffer: 512, sinkId: 'interface' })
+    // A size in frames is asked for at the rate of the device it is asked of.
+    expect(opened).toEqual({ buffer: 512, sinkId: 'interface', rateHz: 48000 })
+    expect(environment.sampleRateOf).toHaveBeenCalledWith('interface')
     expect(result.current).toMatchObject({
       activeId: 'interface',
       activeLabel: 'Scarlett 2i2 USB',
@@ -123,7 +130,7 @@ describe('what audio opens with', () => {
     await act(async () => {
       opened = await result.current.open()
     })
-    expect(opened).toEqual({ buffer: 'min', sinkId: null })
+    expect(opened).toEqual({ buffer: 'min', sinkId: null, rateHz: null })
     expect(result.current).toMatchObject({
       deviceId: 'interface',
       deviceLabel: 'Scarlett 2i2 USB',
@@ -139,7 +146,7 @@ describe('what audio opens with', () => {
     await act(async () => {
       opened = await result.current.open()
     })
-    expect(opened).toEqual({ buffer: 256, sinkId: null })
+    expect(opened).toEqual({ buffer: 256, sinkId: null, rateHz: 48000 })
     expect(result.current.supported).toBe(false)
     expect(result.current.namesHidden).toBe(false)
   })
@@ -179,7 +186,7 @@ describe('picking the output', () => {
     await act(async () => {
       opened = await result.current.open()
     })
-    expect(opened).toEqual({ buffer: 'min', sinkId: 'interface' })
+    expect(opened).toEqual({ buffer: 'min', sinkId: 'interface', rateHz: null })
   })
 
   it('says why when the browser will not move the sound, and leaves it where it was', async () => {
@@ -190,7 +197,8 @@ describe('picking the output', () => {
       expect(await result.current.setDevice('interface')).toBe(false)
     })
     expect(result.current.activeId).toBeNull()
-    expect(result.current.error).toContain('not found')
+    // In the app's words, not the browser's.
+    expect(result.current.error).toBe('That output could not be opened. The sound stays where it was.')
   })
 
   it('says when the device runs at another rate than the app was started at', async () => {
@@ -310,19 +318,40 @@ describe('device names', () => {
     ])
   })
 
-  it('say so when the page may not use the microphone', async () => {
+  it('say so in plain words when the page may not use the microphone', async () => {
     const { result } = mount({
       listed: [device('audiooutput', '', '')],
       environment: {
         askForNames: async () => {
-          throw new Error('Permission denied')
+          throw new DOMException('Permission denied', 'NotAllowedError')
         },
       },
     })
     await act(async () => {
       await result.current.showNames()
     })
-    expect(result.current.error).toContain('Permission denied')
+    expect(result.current.error).toBe(
+      'The microphone is not allowed on this page. Without it the browser gives no device names; the system output still plays.',
+    )
     expect(result.current.namesHidden).toBe(true)
+  })
+
+  it('never show the browser\'s own text for a microphone that is not there', async () => {
+    // What Chromium says inside a frame that blocks the microphone.
+    const { result } = mount({
+      listed: [device('audiooutput', '', '')],
+      environment: {
+        askForNames: async () => {
+          throw new DOMException('Requested device not found', 'NotFoundError')
+        },
+      },
+    })
+    await act(async () => {
+      await result.current.showNames()
+    })
+    expect(result.current.error).toBe(
+      'No microphone was found. Without it the browser gives no device names; the system output still plays.',
+    )
+    expect(result.current.error).not.toContain('Requested device')
   })
 })

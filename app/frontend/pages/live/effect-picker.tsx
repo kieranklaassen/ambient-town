@@ -9,6 +9,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { isNativeDeviceDescriptor } from '@kieranklaassen/live-mix/native'
 import {
+  DEVICE_SKINS,
   DeviceChainView,
   deviceSkin,
   freshDeviceId,
@@ -790,6 +791,12 @@ function AddEffect({
                         name={row.name}
                         testId={`pick-star-${row.id}`}
                       />
+                      <i
+                        aria-hidden="true"
+                        className="al-pick__plate"
+                        style={DEVICE_SKINS[row.id] ? { background: DEVICE_SKINS[row.id].plate } : undefined}
+                        data-testid={`pick-plate-${row.id}`}
+                      />
                       <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">
                         <Highlight text={row.name} query={query} />
                       </span>
@@ -868,12 +875,21 @@ function AddEffect({
           >
             {cursor && (
               <>
-                <div className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px]">
+                <div
+                  // The head wears the effect's plate: its colour, and the name in the plate's ink.
+                  className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px] text-al-text"
+                  style={
+                    DEVICE_SKINS[cursor.id]
+                      ? { background: DEVICE_SKINS[cursor.id].plate, color: DEVICE_SKINS[cursor.id].ink }
+                      : undefined
+                  }
+                  data-testid="pick-detail-head"
+                >
                   <span
-                    className="min-w-0 truncate text-al-text"
+                    className="min-w-0 truncate"
                     {...infoProps(
                       'Picked effect',
-                      'The effect the cursor is on in the list. The action at the foot of this pane adds this one, as return does.',
+                      'The effect the cursor is on in the list, on the colour of its plate where it has a look of its own: the square on its row is the same colour. The action at the foot of this pane adds this one, as return does.',
                     )}
                   >
                     {cursor.name}
@@ -883,7 +899,7 @@ function AddEffect({
                     onToggle={() => prefs.toggleStar(deviceKey(cursor.id))}
                     name={cursor.name}
                     testId="pick-detail-star"
-                    className="border-r-0"
+                    className={`border-r-0 ${DEVICE_SKINS[cursor.id] ? 'text-inherit' : ''}`}
                   />
                 </div>
                 <p

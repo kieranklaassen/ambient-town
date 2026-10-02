@@ -3105,6 +3105,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           madeSamples={madeSamples}
           generate={generate.controls}
           make={<MakeRow make={make} />}
+          makeReady={make.unavailable === null}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}

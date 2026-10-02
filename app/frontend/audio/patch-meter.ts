@@ -63,13 +63,13 @@ export function trialReleaseSec(patch: Patch, feed: TrialFeed = {}): number {
 /** The first six seconds of a sound, ended with a short fade so a chain's tail is heard and not a click. */
 function trialInput(given: PlanarAudio): PlanarAudio {
   const frames = Math.round(CHAIN_PREVIEW_INPUT_SECONDS * given.sampleRate)
-  const fade = Math.min(frames, Math.round(0.05 * given.sampleRate))
   return {
     sampleRate: given.sampleRate,
     channels: given.channels.map((channel) => {
-      if (channel.length <= frames) return channel
+      // The sound may already have been cut to six seconds before it got here: it is faded where it ends either way.
       const cut = channel.slice(0, frames)
-      for (let i = 0; i < fade; i += 1) cut[frames - 1 - i] *= i / fade
+      const fade = Math.min(cut.length, Math.round(0.05 * given.sampleRate))
+      for (let i = 0; i < fade; i += 1) cut[cut.length - 1 - i] *= i / fade
       return cut
     }),
   }

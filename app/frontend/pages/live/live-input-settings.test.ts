@@ -4,6 +4,7 @@ import {
   ASSUMED_INPUT_LATENCY_SEC,
   DEFAULT_INPUT_SETTINGS,
   INPUT_SETTINGS_KEY,
+  microphoneRefusal,
   outputPath,
   readInputSettings,
   storeInputSettings,
@@ -122,5 +123,27 @@ describe('takeLatency', () => {
   it('assumes one capture buffer for an input the browser says nothing about', () => {
     const estimate = takeLatency({ measuredSec: null, context: null, trackLatencySec: null })
     expect(estimate).toEqual({ sec: ASSUMED_INPUT_LATENCY_SEC, source: 'estimated' })
+  })
+})
+
+describe('microphoneRefusal', () => {
+  it('says in the app\'s own words why a microphone did not open', () => {
+    expect(microphoneRefusal(new DOMException('Permission denied', 'NotAllowedError'))).toBe(
+      'The microphone is not allowed on this page.',
+    )
+    expect(microphoneRefusal(new DOMException('Requested device not found', 'NotFoundError'))).toBe(
+      'No microphone was found.',
+    )
+    expect(microphoneRefusal(new DOMException('Could not start audio source', 'NotReadableError'))).toBe(
+      'The microphone is in use elsewhere or could not be started.',
+    )
+    expect(microphoneRefusal(new DOMException('Something new', 'UnknownError'))).toBe(
+      'The microphone could not be opened.',
+    )
+    expect(microphoneRefusal('nope')).toBe('The microphone could not be opened.')
+  })
+
+  it('passes on a reason the app wrote itself', () => {
+    expect(microphoneRefusal(new Error('No audio input in this browser.'))).toBe('No audio input in this browser.')
   })
 })

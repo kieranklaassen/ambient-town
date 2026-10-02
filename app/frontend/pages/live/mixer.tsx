@@ -11,6 +11,7 @@ import {
   findStripHost,
   type AudioTrack,
   type ChannelStrip,
+  type Device,
   type MasterBus,
   type Operation,
   type SoundKind,
@@ -20,9 +21,11 @@ import {
   FADER_MIN_DB,
   Fader,
   Meter,
+  QUIET_SKIN,
   SOUND_KIND_LABELS,
   STRIP_INFO,
   SoundIcon,
+  deviceSkin,
   faderDbToLevel,
   formatControlValue,
   infoProps,
@@ -108,6 +111,17 @@ export function levelText(level: number): string {
 /** A meter's reading in dB to one decimal; "−∞" when there is nothing. */
 function readingText(db: number): string {
   return Number.isFinite(db) ? minus(db.toFixed(1)) : '−∞'
+}
+
+/** A Chain row shows this many plate colours; the count beside them says the rest. */
+const MOST_PLATES = 6
+
+/** The plate colour of each effect: its own where it has a look of its own, else null. */
+export function platesOf(inserts: readonly Device[]): (string | null)[] {
+  return inserts.map((device) => {
+    const skin = deviceSkin(device)
+    return skin && skin !== QUIET_SKIN ? skin.plate : null
+  })
 }
 
 export function effectsText(count: number): string {
@@ -214,6 +228,8 @@ interface StripProps {
   meter: MeterSource | null
   bars?: readonly ('peak' | 'rms')[]
   effects: number
+  /** The plate colour of each effect that has a look of its own, in chain order; null for one that has none. */
+  plates?: readonly (string | null)[]
   onOpenChain: () => void
   info: StripInfo
 }
@@ -251,6 +267,7 @@ function Strip({
   meter,
   bars = PEAK,
   effects,
+  plates,
   onOpenChain,
   info,
 }: StripProps) {
@@ -476,13 +493,21 @@ function Strip({
             ? 'The door into the chain of this channel: where its sound starts, each effect, and where it goes, from left to right. Its effects are counted once audio has started.'
             : infoText(
                 effects > 0
-                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through. Mix, in the first row there, comes back here.'
+                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order. Mix, in the first row there, comes back here.'
                   : 'The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, in the first row there, comes back here.',
                 info.chain,
               ),
         )}
       >
-        <span className="min-w-0 flex-1 truncate">Chain</span>
+        {/* Beside plates the word keeps its room: on a narrow strip it is the row of squares that is cut. */}
+        <span className={plates?.some(Boolean) ? 'flex-1 shrink-0' : 'min-w-0 flex-1 truncate'}>Chain</span>
+        {plates && plates.some(Boolean) && (
+          <span className="al-strip__plates" aria-hidden="true" data-testid={`${testId}-plates`}>
+            {plates.slice(0, MOST_PLATES).map((plate, index) => (
+              <i key={index} style={plate ? { background: plate } : undefined} />
+            ))}
+          </span>
+        )}
         {effects > 0 && (
           <span className="al-strip__count" title={effectsText(effects)} data-testid={`${testId}-effects`}>
             {effects}
@@ -563,6 +588,7 @@ function SoundStrip({
       meter={meter}
       // The first insert is the strokes' own level trim, not an effect.
       effects={s.inserts.length - BRUSH_PINNED_INSERTS}
+      plates={platesOf(s.inserts.slice(BRUSH_PINNED_INSERTS))}
       onOpenChain={onOpenChain}
       info={{
         strip: infoProps(
@@ -629,8 +655,16 @@ function Readouts({ peak, rms }: { peak: string; rms: string }) {
  * How many effects the master has, the plate among them. The stage the vibe's
  * medium sits in is no effect of the chain: it is the Vibe of the paint toolbar.
  */
-function MasterEffects({ master, children }: { master: MasterBus; children: (count: number) => ReactNode }) {
-  return <>{children(useInserts(master).length - (MASTER_PINNED_INSERTS - 1))}</>
+function MasterEffects({
+  master,
+  children,
+}: {
+  master: MasterBus
+  children: (count: number, plates: readonly (string | null)[]) => ReactNode
+}) {
+  const inserts = useInserts(master)
+  // The master reverb comes first and has no plate of its own.
+  return <>{children(inserts.length - (MASTER_PINNED_INSERTS - 1), [null, ...platesOf(inserts.slice(MASTER_PINNED_INSERTS))])}</>
 }
 
 interface MixViewProps extends MixProps {
@@ -696,6 +730,7 @@ export default function MixView({
       maxLevel={maxLevel}
       meter={meters.keys}
       effects={s?.inserts.length ?? 0}
+      plates={s ? platesOf(s.inserts) : undefined}
       onOpenChain={() => onOpenChain('instrument')}
       info={{
         strip: infoProps(
@@ -739,6 +774,7 @@ export default function MixView({
       maxLevel={maxLevel}
       meter={meters.mic}
       effects={s?.inserts.length ?? 0}
+      plates={s ? platesOf(s.inserts) : undefined}
       onOpenChain={() => onOpenChain('input')}
       info={{
         strip: infoProps(
@@ -762,7 +798,7 @@ export default function MixView({
       }}
     />
   )
-  const masterStrip = (effects: number) => (
+  const masterStrip = (effects: number, plates?: readonly (string | null)[]) => (
     <Strip
       id="master"
       name="Master"
@@ -786,6 +822,7 @@ export default function MixView({
       meter={live?.engine.master ?? null}
       bars={PEAK_AND_RMS}
       effects={effects}
+      plates={plates}
       onOpenChain={() => onOpenChain('master')}
       info={{
         strip: infoProps(
