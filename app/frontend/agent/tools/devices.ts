@@ -20,6 +20,7 @@ import {
   type PatchDevice,
 } from '@kieranklaassen/live-mix'
 
+import { addedEffectIndex } from '@/audio/arrangement-score'
 import { describeFactoryDevice } from '@/audio/factory'
 import { checkPatch } from '@/audio/made-render'
 import { PLUGIN_BUFFER_CHOICES, type PluginBuffer } from '@/audio/plugin-host'
@@ -334,7 +335,7 @@ export const deviceTools: AgentTool[] = [
     name: 'add_effect',
     title: 'Add an effect',
     description:
-      'Adds an effect to a channel\'s chain: the Add effect cell at the end of a chain and the picker it opens. It goes last unless index says where. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
+      'Adds an effect to a channel\'s chain: the Add effect cell at the end of a chain and the picker it opens. It goes last unless index says where; on the master, last is in front of the limiter while that is the last thing there, so the mix stays limited. On the "sound" channel it is on every stroke of that sound; on "master" on everything. Returns the chain as it is now.',
     area: 'devices',
     input: object(
       {
@@ -363,13 +364,15 @@ export const deviceTools: AgentTool[] = [
       const index = Math.min(args.index ?? count, count)
       const owner = scoreOwner(engine, target)
       if (owner !== null) {
+        // With no index it goes where the Add effect cell puts it.
+        const last = args.index === undefined ? addedEffectIndex(engine.arbiter.score, owner) : undefined
         applyScored(
           engine.arbiter,
           {
             type: 'device.add',
             owner,
             device: scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect),
-            index: pinnedInScore(engine, target) + index,
+            index: last ?? pinnedInScore(engine, target) + index,
           },
           `Add ${effect.deviceId}`,
         )

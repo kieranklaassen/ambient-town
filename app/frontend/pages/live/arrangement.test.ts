@@ -756,7 +756,8 @@ describe('Arrangement', () => {
 
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
-    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 } })
+    // Beside the mark every piece carries: that it was given its master limiter.
+    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 }, masterLimiter: { given: true } })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
     expect(clip()).toMatchObject({
       gainDb: half.levelDb,
@@ -904,7 +905,8 @@ describe('Arrangement', () => {
     const arrangement = new Arrangement()
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
-    expect('meta' in arrangement.score).toBe(false)
+    // Neither is written until it is set: a new piece's meta says only that it has its master limiter.
+    expect(arrangement.score.meta).toEqual({ masterLimiter: { given: true } })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
     arrangement.commit([stroke()], 'Paint')

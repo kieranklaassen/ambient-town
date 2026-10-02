@@ -18,6 +18,8 @@ import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { LiveMixProvider } from '@kieranklaassen/live-mix/react'
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
+import { standInFor } from '@/agent/testing-engine'
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
 import EffectChain, { CHANNEL_FITS } from '@/pages/live/effect-picker'
@@ -54,6 +56,8 @@ async function buildEngine() {
   const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, {
     instrument: { wasm: engineModule, createNode: mockNodeFactory },
     plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+    // Every arrangement has the master's limiter, and node cannot load its module.
+    register: (devices) => standInFor(devices, MASTER_LIMITER),
   })
   return { ctx, live }
 }
@@ -264,8 +268,8 @@ describe('The Add effect picker', () => {
     expect(detail.textContent).toContain('Dynamics · built in')
     expect(detail.textContent).not.toContain('Presets')
     expect(detail.querySelector('ul')).toBeNull()
-    // The action names the channel and what the effect comes after.
-    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Master, after Reverb')
+    // The action names the channel and where the effect goes: on the master, in front of the limiter.
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Master, before Ambient Limiter')
     expect(detail.textContent).toContain('adds and keeps this open')
   })
 
@@ -460,7 +464,8 @@ describe('The Add effect picker', () => {
     render(<Chain live={live} channel="instrument" />)
     fireEvent.click(screen.getByTestId('instrument-chain-add'))
     const piece = () => screen.getByTestId('instrument-chain-add-context-piece')
-    expect(piece().textContent).toBe('In this piece0')
+    // The limiter on the master is in every piece from the start.
+    expect(piece().textContent).toBe('In this piece1')
     expect(screen.getByTestId('instrument-chain-add-context-recent').textContent).toBe('Recent')
     type(search(), 'echo')
     await press(search(), 'Enter')
@@ -468,9 +473,9 @@ describe('The Add effect picker', () => {
     expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:echo'])
 
     fireEvent.click(screen.getByTestId('instrument-chain-add'))
-    expect(piece().textContent).toBe('In this piece1')
+    expect(piece().textContent).toBe('In this piece2')
     fireEvent.click(piece())
-    expect(rows()).toEqual(['echo'])
+    expect(rows()).toEqual(['echo', 'ambient-limiter'])
     const recent = screen.getByTestId('instrument-chain-add-context-recent')
     expect(recent.textContent).toBe('Recent1')
     fireEvent.click(recent)

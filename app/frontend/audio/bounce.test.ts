@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  ScoreDocument,
   decodeWav,
   holdRenderAt,
   readWavInfo,
@@ -44,7 +45,16 @@ import {
 } from '@kieranklaassen/live-mix/testing'
 import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 
-import { brushLaneId, brushTrackName, instrumentOf, soundOps } from './arrangement-score'
+import { standInFor, type StandIn } from '@/agent/testing-engine'
+
+import {
+  MASTER_LIMITER,
+  brushLaneId,
+  brushTrackName,
+  createArrangementScore,
+  instrumentOf,
+  soundOps,
+} from './arrangement-score'
 import {
   BOUNCE_SILENCE_FLOOR,
   BOUNCE_TAIL_MAX_SEC,
@@ -107,11 +117,29 @@ beforeAll(async () => {
   }
 })
 
-async function build() {
+/** The master's limiter as a piece starts with it, in the document and as an export captures it. */
+const LIMITER = 'ambient-limiter-1'
+const LIMITER_STATE = { id: MASTER_LIMITER, params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 } }
+
+async function build(document?: ScoreDocument) {
   const { LiveEngine } = await import('./live-engine')
   const ctx = createMockContext({ sampleRate: SAMPLE_RATE })
-  const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, devices)
-  return { ctx, live }
+  // Every arrangement has the master's limiter, and node cannot load its
+  // module: every one made, the piece's and then each render's, is listed.
+  let limiters: StandIn[] = []
+  const live = await LiveEngine.create(
+    asAudioContext(ctx) as AudioContext,
+    { ...devices, register: (registry) => (limiters = standInFor(registry, MASTER_LIMITER)) },
+    document,
+  )
+  return { ctx, live, limiters }
+}
+
+/** A piece whose master has had its limiter taken off. */
+function withoutLimiter(): ScoreDocument {
+  const document = new ScoreDocument(createArrangementScore())
+  document.apply({ type: 'device.remove', id: LIMITER }, { history: false })
+  return document
 }
 
 /** What the mocks "render": the same level on both channels, frame by frame. */
@@ -289,7 +317,8 @@ describe('captureMix', () => {
     expect(mix.brushes[0].effects.map((effect) => effect.id)).toEqual(['filter'])
     expect(mix.brushes[0].effects[0].params.frequency).toBe(400)
     expect(mix.brushes[1].effects).toEqual([])
-    expect(mix.masterEffects.map((effect) => effect.id)).toEqual(['eq3'])
+    // The limiter is the master's from the start; the EQ was put on the graph after it by hand.
+    expect(mix.masterEffects).toEqual([LIMITER_STATE, expect.objectContaining({ id: 'eq3' })])
   })
 
   it('names the sounds that are painted but not decoded', async () => {
@@ -324,7 +353,9 @@ describe('bounce', () => {
     vi.useFakeTimers()
     configureMocks({ advanceTimers: vi.advanceTimersByTimeAsync })
     try {
-      const { ctx, live } = await build()
+      // On a bare master: a live graph makes the limiter before its tracks
+      // and a render after them, which only renumbers the nodes compared here.
+      const { ctx, live } = await build(withoutLimiter())
       await arrange(live)
       live.engine.transport.start(0)
       await advance(ctx, 6, 40)
@@ -454,8 +485,29 @@ describe('bounce', () => {
     live.engine.master.addInsert(
       new MissingNativeDevice(asAudioContext(ctx), 'native:VST3-Gone-1-2', { p7: 0.3 }),
     )
-    expect(captureMix(live).masterEffects).toEqual([])
+    expect(captureMix(live).masterEffects).toEqual([LIMITER_STATE])
     await expect(bounce(live, { devices, createContext })).resolves.toBeDefined()
+  })
+
+  it('renders through the master’s limiter as it stands: one, on its settings, and none when it is off', async () => {
+    const { live, limiters } = await build()
+    await arrange(live)
+    expect(limiters).toHaveLength(1)
+    live.document.apply({ type: 'device.setParams', device: LIMITER, params: { ceiling: -3 } })
+    await live.whenRendered()
+
+    await bounce(live, { devices, createContext })
+    // The render's own, and only one: the one a new piece starts with is not a second.
+    expect(limiters).toHaveLength(2)
+    expect(limiters[1].device.getParam('ceiling')).toBe(-3)
+    expect(limiters[1].device.getParam('gain')).toBe(0)
+    expect(limiters[0].disposed).toBe(false)
+
+    live.document.apply({ type: 'device.bypass', device: LIMITER, bypass: true })
+    await live.whenRendered()
+    expect(captureMix(live).masterEffects).toEqual([])
+    await bounce(live, { devices, createContext })
+    expect(limiters).toHaveLength(2)
   })
 
   it('stops when a plug-in that is playing does not load for the file', async () => {

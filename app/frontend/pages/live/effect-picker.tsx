@@ -21,6 +21,7 @@ import {
   type InsertHost,
 } from '@kieranklaassen/live-mix/react'
 
+import { MASTER_LIMITER, addedEffectIndex } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
 import { deviceKey } from './pick-prefs'
@@ -292,9 +293,10 @@ function contextOf(host: InsertHost): BaseAudioContext | null {
 }
 
 /**
- * Adds an effect to the end of a chain, as the kit's own picker did. A chain
- * that is in the arrangement gets an edit of its document, which the engine
- * then renders: it is saved, and one undo takes it off. Any other chain gets
+ * Adds an effect to the end of a chain, as the kit's own picker did; on the
+ * master that is in front of its limiter, which stays last. A chain that is
+ * in the arrangement gets an edit of its document, which the engine then
+ * renders: it is saved, and one undo takes it off. Any other chain gets
  * the device made and inserted here, which can take a moment (a module to
  * compile, a plug-in to load) and can fail.
  */
@@ -309,10 +311,12 @@ function useAddEffect(host: InsertHost, registry: DeviceRegistry | null, onAdd?:
     setError(null)
     const owner = scoreOwner(arbiter, host, engine?.master ?? null)
     if (arbiter && owner !== null && !onAdd) {
+      const index = addedEffectIndex(arbiter.score, owner)
       arbiter.apply({
         type: 'device.add',
         owner,
         device: { id: freshDeviceId(arbiter, id), deviceId: id, params: {}, bypass: false },
+        ...(index !== undefined ? { index } : {}),
       })
       return
     }
@@ -409,8 +413,10 @@ function AddEffect({
   const shownInserts = inserts.slice(pinned)
   const last = shownInserts[shownInserts.length - 1]
   const lastName = last ? (registry?.get(last.id)?.name ?? last.id) : after
+  // On the master an effect goes in front of the limiter while that is last (`addedEffectIndex`).
+  const place = channel === 'master' && last?.id === MASTER_LIMITER ? 'before' : 'after'
   const action = cursor
-    ? `Add to ${channelLabel}${lastName ? `, after ${lastName}` : ''}`
+    ? `Add to ${channelLabel}${lastName ? `, ${place} ${lastName}` : ''}`
     : 'Nothing to add'
 
   function close() {
