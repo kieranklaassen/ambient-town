@@ -15,7 +15,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { DeviceChangeListener, DeviceDescriptor } from '@kieranklaassen/live-mix'
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
-import { LiveMixProvider } from '@kieranklaassen/live-mix/react'
+import { LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { standInFor } from '@/agent/testing-engine'
@@ -272,6 +272,11 @@ describe('The Add effect picker', () => {
     expect(detail.querySelector('ul')).toBeNull()
     // The action names the channel and where the effect goes: on the master, in front of the limiter.
     expect(screen.getByTestId('pick-action').textContent).toBe('Add to Master, before Ambient Limiter')
+    // The info view says the same, where a chain with no limiter says "the end of the chain".
+    expect(findInfo(screen.getByTestId('pick-action'))?.entry.text).toContain(
+      'in front of Ambient Limiter, which stays the last thing the sound passes',
+    )
+    expect(findInfo(screen.getByTestId('master-chain-add'))?.entry.text).not.toContain('the end of the Master chain')
     expect(detail.textContent).toContain('adds and keeps this open')
   })
 
