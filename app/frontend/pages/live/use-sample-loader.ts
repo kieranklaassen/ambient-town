@@ -69,14 +69,21 @@ function spareMoment(): Promise<void> {
 const GONE = 'The file could not be read. It may have been moved or deleted since it was listed.'
 
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
+  // Only a file of a folder (a blob) is gone for good when it will not be
+  // had; anything over the network may be out of reach for a moment, which
+  // says nothing about the file.
+  const ofAFolder = url.startsWith('blob:')
   let response: Response
   try {
     response = await fetch(url)
-  } catch {
-    // A file of a folder (a blob) that is no longer where it was.
-    throw new UnreadableAudio(GONE)
+  } catch (failure) {
+    if (ofAFolder) throw new UnreadableAudio(GONE)
+    throw failure
   }
-  if (!response.ok) throw new UnreadableAudio(GONE)
+  if (!response.ok) {
+    if (ofAFolder) throw new UnreadableAudio(GONE)
+    throw new Error(`Sample fetch failed (${response.status})`)
+  }
   return response.arrayBuffer()
 }
 
