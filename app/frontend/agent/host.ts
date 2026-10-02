@@ -12,6 +12,7 @@ import type {
   ControlSurface,
   ControlTarget,
   LoadedSample,
+  Patch,
   PlanarAudio,
   SoundKind,
 } from '@kieranklaassen/live-mix'
@@ -19,6 +20,7 @@ import type {
 import type { ChordSetup } from '@/audio/chords'
 import type { ChainPatch, FactoryRenderContext, PresetPatch } from '@/audio/factory'
 import type { InputMode } from '@/audio/input-format'
+import type { BufferChoice, OutputDevice } from '@/audio/audio-output'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
@@ -28,6 +30,7 @@ import type { MadeSound } from '@/audio/made-sounds'
 import type { PerformanceReading } from '@/audio/performance'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
+import type { AgentKeyStatus } from './desktop'
 import type { Arrangement } from '@/pages/live/arrangement'
 import type { SaveState } from '@/pages/live/arrangement-storage'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
@@ -212,6 +215,31 @@ export interface AgentPageState {
     /** How far a take is moved earlier to sit where it was played. */
     takeLatency: TakeLatency
   }
+  /**
+   * Where the sound goes out and the buffer its device is asked for. They are
+   * this machine's, kept in the browser: not part of the piece, and no undo step.
+   */
+  output: {
+    /** False where the browser plays to the system's output and nothing else. */
+    supported: boolean
+    /** The outputs the browser lists; their names are blank until the microphone has been allowed. */
+    devices: readonly OutputDevice[]
+    /** What the system's own output is called now, where the browser says. */
+    systemLabel: string | null
+    /** The device chosen; null for the system's own. */
+    deviceId: string | null
+    /** The device the sound goes to now; null for the system's own. */
+    activeId: string | null
+    activeLabel: string | null
+    /** The chosen device is not there: the sound goes to the system's output until it is back. */
+    missing: boolean
+    buffer: BufferChoice
+    /** The buffer audio was started with; another one waits for the app to start again. */
+    runningBuffer: BufferChoice
+    /** The rate of the device played to, while the app runs at another and is resampled. */
+    resampledFromHz: number | null
+    error: string | null
+  }
   /** Recording the live input onto the field: where it stands, and what last went wrong. */
   recording: { state: RecordingState; error: string | null }
   /**
@@ -261,6 +289,12 @@ export interface AgentPageState {
    * `desktop` is the desktop app, which runs the bridge itself.
    */
   outsideAgent: BridgeState & { on: boolean; desktop: boolean }
+  /**
+   * The API key the desktop app's agent window asks its model with: where the
+   * app found it, never the key. `looking` until the app has looked; null
+   * anywhere but the desktop app, where the key is the server's or there is no chat.
+   */
+  agentKey: AgentKeyStatus | 'looking' | null
 }
 
 /**
@@ -309,6 +343,14 @@ export interface AgentHost {
    * the caller then renders it itself with `renderContext`.
    */
   renderMade?(recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> | null
+  /**
+   * Twelve seconds of a patch as it leaves the patch, to be measured
+   * (patch-meter.ts), rendered off the page's own thread and kept like a made
+   * sound. `feed` is the sound a sample instrument plays, or the one a chain
+   * is fed in place of the dry electric piano. Null and absent as for
+   * `renderMade`.
+   */
+  renderTrial?(patch: Patch, feed?: { soundId: number; audio: PlanarAudio }): Promise<PlanarAudio> | null
   /** What the header's CPU and memory meter reads, as it is now. */
   performance(): PerformanceReading
 
@@ -329,6 +371,11 @@ export interface AgentHost {
   setShortcutsOpen(open: boolean): void
   /** Looks for the local bridge an outside agent comes in over, or stops looking. */
   setOutsideAgent(on: boolean): void
+  /**
+   * Has the desktop app look for the agent window's API key on this computer again, first switching that
+   * looking on or off when `automatic` is given. Resolves once it has looked; nothing happens outside the desktop app.
+   */
+  lookForAgentKey(automatic?: boolean): Promise<void>
   showBrowser(view: Partial<BrowserView>): void
   saveNow(): void
   /** An empty session in place of the one on the field: what New does once the person has said yes. Throws when it cannot right now. */
@@ -441,6 +488,10 @@ export interface AgentHost {
   /** Opens this device instead (null: the browser's first); the choice is kept for the next visit. */
   setInputDevice(deviceId: string | null): void
   setInputMode(mode: InputMode): void
+  /** Moves the sound to this output (null: the system's own); false when the browser would not. Kept for the next visit. */
+  setOutputDevice(deviceId: string | null): Promise<boolean>
+  /** Keeps a buffer for the next time the app starts. It does not start the app again: that ends the agent's turn. */
+  setOutputBuffer(buffer: BufferChoice): void
   setRecordWet(wet: boolean): void
   setLayerFade(db: LayerFadeDb): void
   /** The record button: opens the input if it is off, runs the loop, records from the playhead. */

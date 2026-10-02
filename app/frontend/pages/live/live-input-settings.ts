@@ -19,8 +19,11 @@ export interface InputSettings {
   recordWet: boolean
   /** How many dB the earlier layers of a recording drop each time the loop lays down a new one. */
   layerFadeDb: LayerFadeDb
-  /** A measured round trip, and the device it was measured on. */
-  roundTrip: { deviceId: string | null; sec: number } | null
+  /**
+   * A measured round trip, the input it was measured on and the way out it
+   * went by (`outputPath`): it holds only while both are the same.
+   */
+  roundTrip: { deviceId: string | null; sec: number; output?: string } | null
 }
 
 export const DEFAULT_INPUT_SETTINGS: InputSettings = {
@@ -36,11 +39,25 @@ const MAX_ROUND_TRIP_SEC = 1
 
 function roundTripFrom(value: unknown): InputSettings['roundTrip'] {
   if (!value || typeof value !== 'object') return null
-  const { deviceId, sec } = value as Record<string, unknown>
+  const { deviceId, sec, output } = value as Record<string, unknown>
   if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0 || sec > MAX_ROUND_TRIP_SEC) {
     return null
   }
-  return { deviceId: typeof deviceId === 'string' ? deviceId : null, sec }
+  return {
+    deviceId: typeof deviceId === 'string' ? deviceId : null,
+    sec,
+    ...(typeof output === 'string' ? { output } : {}),
+  }
+}
+
+/**
+ * The way out a round trip was timed through: the output device, its rate and
+ * the buffer it gave. Another device or another buffer is another round trip.
+ */
+export function outputPath(outputId: string | null, context: ContextLatency | null): string | null {
+  if (!context) return null
+  const frames = Math.round(context.baseLatencySec * context.sampleRate)
+  return `${outputId ?? 'system'}@${context.sampleRate}/${frames}`
 }
 
 export function readInputSettings(storage: StorageLike | null): InputSettings {
@@ -95,4 +112,23 @@ export function takeLatency(input: {
   const out = input.context ? input.context.baseLatencySec + input.context.outputLatencySec : 0
   const into = input.trackLatencySec ?? ASSUMED_INPUT_LATENCY_SEC
   return { sec: Math.max(0, out + into), source: 'estimated' }
+}
+
+/** The browser's names for the ways a microphone is refused. */
+const NOT_ALLOWED = new Set(['NotAllowedError', 'SecurityError', 'PermissionDeniedError'])
+const NOT_FOUND = new Set(['NotFoundError', 'OverconstrainedError', 'DevicesNotFoundError'])
+const NOT_STARTED = new Set(['NotReadableError', 'AbortError', 'TrackStartError'])
+
+/**
+ * Why a microphone could not be opened, in the app's own words: a browser's
+ * own text ("Requested device not found") is not written for the person
+ * playing. A message the app wrote itself passes through.
+ */
+export function microphoneRefusal(failure: unknown): string {
+  const name = failure instanceof Error || failure instanceof DOMException ? failure.name : ''
+  if (NOT_ALLOWED.has(name)) return 'The microphone is not allowed on this page.'
+  if (NOT_FOUND.has(name)) return 'No microphone was found.'
+  if (NOT_STARTED.has(name)) return 'The microphone is in use elsewhere or could not be started.'
+  if (name === 'Error' && failure instanceof Error && failure.message) return failure.message
+  return 'The microphone could not be opened.'
 }

@@ -14,7 +14,6 @@ import {
   controlTargetKey,
   encodeWav,
   type Author,
-  type ControlSurfaceChange,
   type PlanarAudio,
   type Score,
   type StorageLike,
@@ -42,14 +41,9 @@ import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
   createLiveControlSurface,
-  defaultLiveControls,
   STRIP_LEVEL_MAX,
   liveControl,
-  liveControlFor,
-  liveControlFromUnit,
-  unitFromLiveControl,
   type LiveControlId,
-  type LiveControlValues,
 } from '@/audio/live-controls'
 import {
   BUILT_IN_INSTRUMENT,
@@ -66,6 +60,7 @@ import {
 import { NoteRouter } from '@/audio/play-tools'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
+import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
@@ -172,10 +167,12 @@ import SettingsMenu from './settings-menu'
 import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
+  clipEndSec,
   duplicateClip,
   effectiveFades,
   eraseSpan,
   moveClip,
+  pasteClip,
   reverseClip,
   setClipGain,
   setFadeIn,
@@ -192,7 +189,9 @@ import {
 } from './timeline-model'
 import Transport, { type TransportState } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
+import { useAgentKey } from './use-agent-key'
 import { useArrangement } from './use-arrangement'
+import { useAudioOutput } from './use-audio-output'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
 import { useChords } from './use-chords'
@@ -206,6 +205,7 @@ import { useSampleLoader, type SampleLoading } from './use-sample-loader'
 import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
+import { useMake, type MadeThing } from './use-make'
 import { useLiveInput } from './use-live-input'
 import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
@@ -307,10 +307,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
   // Set when the saved arrangement could not be played and the engine started on an empty one.
   const [unplayableNote, setUnplayableNote] = useState<string | null>(null)
-  const [controls, setControls] = useState<LiveControlValues>(defaultLiveControls)
-  const controlsRef = useRef(controls)
-  controlsRef.current = controls
-  const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
   const [playingSampleId, setPlayingSampleId] = useState<number | null>(null)
   // The timer that clears that mark when the sample has played out.
   const auditionEndRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -333,11 +329,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     bpm,
     bars,
     vibe,
+    controls,
     canUndo,
     canRedo,
     saveState,
     saveNow,
   } = useArrangement(browserStorage())
+  // The workstation's own knobs and faders are the arrangement's: turned, they are saved and undone with it.
+  const controlsRef = useRef(controls)
+  controlsRef.current = controls
+  const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
   // What has been made in the app (by the agent's tools): sounds, presets and
   // chains, kept as recipes beside the arrangement and listed in the browser.
   const [made] = useState(() => new MadeLibrary(browserStorage()))
@@ -381,14 +382,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [sessionError, setSessionError] = useState<string | null>(null)
   // The agent's model is reached through the account: signed out, the window says so.
   const signedIn = saved.account !== null
+  // The desktop app has no server: its shell asks the model, with a key it found on this machine.
+  const agentKey = useAgentKey()
   const agentAccess = useMemo(
     () =>
       agentServer
         ? { ...agentServer, available: agentServer.available && signedIn, signedOut: !signedIn }
-        : null,
-    [agentServer, signedIn],
+        : agentKey.server,
+    [agentServer, agentKey.server, signedIn],
   )
-  const agent = useAgent({ server: agentAccess, storage: browserStorage() })
+  const agent = useAgent({ server: agentAccess, storage: browserStorage(), send: agentKey.send })
+  // The browser's Make row: a few words, and the agent makes a sample, an instrument preset or an effect preset.
+  const [madeInWords, setMadeInWords] = useState<MadeThing | null>(null)
+  const make = useMake({ agent: agent.window, mode: browserView.mode, onMade: setMadeInWords })
+  // Its list picks what was made once: on another list it is let go, so coming back picks nothing.
+  useEffect(() => setMadeInWords(null), [browserView.mode])
   // New sounds from the browser's Generate row, and the key of the piece as
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
@@ -402,6 +410,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const factoryItems = generate.factoryItems
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
+  // Where the sound goes out and the buffer its device is asked for: this machine's, not the piece's.
+  const audioOutput = useAudioOutput({ engineRef, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
   const {
     started,
@@ -412,10 +422,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     engineRef,
     document: arrangement.document,
     devices: pluginDevices,
+    output: audioOutput.open,
     onEngine: adoptAudio,
   })
   // The live input's capture: its device, its channels and the latency around it.
-  const input = useLiveInput({ engineRef, started, storage: browserStorage() })
+  const input = useLiveInput({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    outputId: audioOutput.activeId,
+  })
+  // The context says where it plays once it runs, and a browser names its devices once the microphone is allowed.
+  const refreshOutputs = audioOutput.refresh
+  const inputOpen = input.capture.enabled
+  useEffect(() => {
+    if (started) void refreshOutputs()
+  }, [started, inputOpen, refreshOutputs])
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
@@ -1220,41 +1242,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The pedal holds whatever the keys play, on screen and off.
   const midiSustain = useCallback((down: boolean) => noteRouter.pedal('midi', down), [noteRouter])
 
-  /** The one path every on-screen control takes — knobs, faders — into state and, through the surface, the engine. */
+  /**
+   * The one path every on-screen control takes, knobs and faders: an edit of
+   * the arrangement, which the engine follows. A controller or a mapped key
+   * writes the same edit through its surface.
+   */
   const changeControl = useCallback(
     (id: LiveControlId, value: number) => {
-      const spec = liveControl(id)
-      const clamped = clampLiveControl(spec, value)
-      controlsRef.current = { ...controlsRef.current, [id]: clamped }
-      setControls(controlsRef.current)
-      surface.set(spec.target, unitFromLiveControl(spec, clamped))
+      arrangement.setControl(id, clampLiveControl(liveControl(id), value))
     },
-    [surface],
+    [arrangement],
   )
 
   function changeSetting(field: keyof ReverbSettings, value: number) {
     changeControl(REVERB_SETTING_TARGETS[field], value)
   }
-
-  // A controller or a mapped key writes to the engine through its surface; the knobs follow.
-  useEffect(() => {
-    const follow = (change: ControlSurfaceChange) => {
-      if (change.type !== 'applied' || change.unit === null) return
-      const spec = liveControlFor(change.change.target)
-      if (!spec) return
-      controlsRef.current = {
-        ...controlsRef.current,
-        [spec.id]: liveControlFromUnit(spec, change.unit),
-      }
-      setControls(controlsRef.current)
-    }
-    const offMidi = surface.onChange(follow)
-    const offKeys = keySurface.onChange(follow)
-    return () => {
-      offMidi()
-      offKeys()
-    }
-  }, [surface, keySurface])
 
   // Live input -----------------------------------------------------------------
 
@@ -1730,6 +1732,41 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSelectedId(copy.id)
   }
 
+  // The stroke Copy or Cut took: the app's own clipboard, kept while the page is open.
+  const copiedStroke = useRef<SampleRegion | null>(null)
+
+  function copySelected() {
+    if (selected) copiedStroke.current = selected
+  }
+
+  function cutSelected() {
+    if (!selected) return
+    copiedStroke.current = selected
+    arrangement.commit(
+      arrangement.strokes.filter((item) => item.id !== selected.id),
+      'Cut stroke',
+    )
+    setSelectedId(null)
+  }
+
+  /**
+   * Lays the copied stroke down at the playhead, on the rows it came from, as
+   * Live pastes at its insert marker: one undo step. Stopped, the playhead
+   * goes to the end of what was pasted, so the next paste lands after it and
+   * not on top of it.
+   */
+  function pasteCopied() {
+    const stroke = copiedStroke.current
+    if (!stroke) return
+    const pasted = pasteClip(stroke, snapSec(playhead.get()))
+    // Its sound may have left the field since it was copied.
+    ensureSound(pasted.sampleId, pasted.name, pasted.url)
+    arrangement.commit([...arrangement.strokes, pasted], 'Paste stroke')
+    setSelectedId(pasted.id)
+    const end = clipEndSec(pasted)
+    if (transportRef.current !== 'playing' && end < LOOP_LENGTH_SEC) placePlayhead(end)
+  }
+
   /**
    * How long the piece is, in bars: the end of the brace on the ruler, and
    * Bars above it. The selection is left alone: a stroke a nearer end cuts off
@@ -2133,6 +2170,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         if (selected) duplicateSelected()
         else duplicateLoop()
         return
+      case 'stroke.copy':
+        copySelected()
+        return
+      case 'stroke.cut':
+        cutSelected()
+        return
+      case 'stroke.paste':
+        pasteCopied()
+        return
       case 'loop.duplicate':
         duplicateLoop()
         return
@@ -2200,6 +2246,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     overlayOpen,
     computerKeys,
     markerSelected: selectedMarker !== null,
+    strokeSelected: selected !== null,
+    strokeCopied: () => copiedStroke.current !== null,
     takeKey: mapping.takeKey,
   })
 
@@ -2356,7 +2404,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     instrumentId,
     instrumentLoadingId,
     instrumentError,
-    controls,
+    // Read off the arrangement, so a tool that has just turned one sees where it now stands.
+    get controls() {
+      return arrangement.snapshot.controls
+    },
     latch,
     scaleOn,
     scale,
@@ -2380,6 +2431,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       recordWet: input.recordWet,
       layerFadeDb: input.layerFadeDb,
       takeLatency: input.compensation,
+    },
+    output: {
+      supported: audioOutput.supported,
+      devices: audioOutput.devices,
+      systemLabel: audioOutput.systemLabel,
+      deviceId: audioOutput.deviceId,
+      activeId: audioOutput.activeId,
+      activeLabel: audioOutput.activeLabel,
+      missing: audioOutput.missing,
+      buffer: audioOutput.buffer,
+      runningBuffer: audioOutput.runningBuffer,
+      resampledFromHz: audioOutput.resampledFromHz,
+      error: audioOutput.error,
     },
     recording: { state: recording.state, error: recording.error },
     keep: {
@@ -2419,6 +2483,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       commands: outsideAgent.commands,
       desktop: outsideAgent.desktop,
     },
+    agentKey: agentKey.key ? (agentKey.key.status ?? 'looking') : null,
   }
   const page: AgentHost = {
     server: agentServer !== undefined,
@@ -2443,6 +2508,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const from = source && recipe.source !== null ? { key: sampleLoading.audioKey(recipe.source), audio: source } : null
       return renders.audio({ kind: 'made', recipe, ...(from ? { source: from } : {}) }, 'now')
     },
+    renderTrial: (patch, feed) => {
+      const renders = sampleLoading.renders()
+      if (!renders) return null
+      const from = feed ? { key: sampleLoading.audioKey(feed.soundId), audio: feed.audio } : null
+      return renders.audio({ kind: 'trial', patch, ...(from ? { feed: from } : {}) }, 'now')
+    },
     performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
@@ -2458,6 +2529,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setDisplaySize: displaySize.setSize,
     setShortcutsOpen,
     setOutsideAgent: outsideAgent.setOn,
+    lookForAgentKey: async (automatic) =>
+      automatic === undefined ? agentKey.key?.lookAgain() : agentKey.key?.setAutomatic(automatic),
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
     newSession: saved.startNew,
@@ -2528,6 +2601,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     disableLiveInput: input.disable,
     measureLatency: input.measure,
     setInputDevice: input.setDevice,
+    setOutputDevice: audioOutput.setDevice,
+    setOutputBuffer: audioOutput.storeBuffer,
     setInputMode: input.setMode,
     setRecordWet: input.setRecordWet,
     setLayerFade: input.setLayerFadeDb,
@@ -2845,6 +2920,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onExport={() => void exportAudio()}
             onSave={(file) => saveBlob(file.blob, file.name)}
             sampleRate={started ? (engineRef.current?.context.sampleRate ?? null) : null}
+            outputDeviceId={audioOutput.activeId}
             comesRound={exportComesRound}
             // Where there is no server to upload through, a file has nowhere to go from here.
             fileActions={
@@ -2960,9 +3036,32 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onSchemeChange={changeScheme}
             onShortcuts={() => setShortcutsOpen(true)}
             outsideAgent={outsideAgent}
+            agentKey={agentKey.key ?? undefined}
             canClear={regions.length > 0}
             onClear={clearField}
             account={saved.account?.email ?? null}
+            audio={{
+              output: {
+                supported: audioOutput.supported,
+                devices: audioOutput.devices,
+                systemLabel: audioOutput.systemLabel,
+                deviceId: audioOutput.deviceId,
+                deviceLabel: audioOutput.deviceLabel,
+                missing: audioOutput.missing,
+                activeLabel: audioOutput.activeLabel,
+                namesHidden: audioOutput.namesHidden,
+                resampledFromHz: audioOutput.resampledFromHz,
+                error: audioOutput.error,
+                onDeviceChange: (deviceId) => void audioOutput.setDevice(deviceId),
+                onShowNames: () => void audioOutput.showNames().then(input.refreshDevices),
+              },
+              input: { devices: input.devices, deviceId: input.deviceId, onDeviceChange: input.setDevice },
+              buffer: audioOutput.buffer,
+              runningBuffer: audioOutput.runningBuffer,
+              onBufferChange: audioOutput.setBuffer,
+              latency: input.latency,
+              onRestart: audioOutput.restart,
+            }}
             displaySize={
               displaySize.applies
                 ? { size: displaySize.size, onChange: displaySize.setSize, restarts: displaySize.restarts }
@@ -3017,6 +3116,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           factorySamples={factoryItems}
           madeSamples={madeSamples}
           generate={generate.controls}
+          make={<MakeRow make={make} />}
+          makeReady={make.unavailable === null}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}
@@ -3041,6 +3142,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onPreview={factory.previewPreset}
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
+              reveal={madeInWords?.kind === 'instrument' ? String(madeInWords.id) : null}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
@@ -3059,6 +3161,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onPreview={factory.previewChain}
               made={madeLibrary.chains}
               onDelete={(chain) => made.removePatch(chain.id)}
+              reveal={madeInWords?.kind === 'effect' ? String(madeInWords.id) : null}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />

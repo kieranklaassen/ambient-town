@@ -18,7 +18,6 @@ import {
   KEY_MAP_STORAGE_KEY,
   LIVE_CONTROLS,
   createLiveControlSurface,
-  defaultLiveControls,
 } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
@@ -195,7 +194,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     instrumentId: BUILT_IN_INSTRUMENT,
     instrumentLoadingId: null,
     instrumentError: null,
-    controls: defaultLiveControls(),
+    // The workstation's own controls are the arrangement's, as on the page.
+    get controls() {
+      return arrangement.snapshot.controls
+    },
     latch: false,
     scaleOn: false,
     // The key and the chord loop are the arrangement's, as on the page.
@@ -229,6 +231,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       layerFadeDb: 0,
       takeLatency: { sec: 0.05, source: 'estimated' },
     },
+    output: {
+      supported: true,
+      devices: [],
+      systemLabel: null,
+      deviceId: null,
+      activeId: null,
+      activeLabel: null,
+      missing: false,
+      buffer: 'min',
+      runningBuffer: 'min',
+      resampledFromHz: null,
+      error: null,
+    },
     recording: { state: 'idle', error: null },
     keep: { state: 'idle', source: 'keys', heldSec: 0, sections: [] },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
@@ -260,6 +275,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     patchError: null,
     // A browser tab with the bridge not looked for, as a first visit is.
     outsideAgent: { on: false, status: 'off', agents: [], commands: null, desktop: false },
+    // A browser tab: the key is no business of the page's.
+    agentKey: null,
   }
   // As on the page: in a piece cut shorter than where the playhead stands, the
   // playhead is folded into what is left and the start marker goes to the start.
@@ -533,6 +550,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setOutsideAgent: (on) => {
       page.outsideAgent = { ...page.outsideAgent, on, status: on ? 'looking' : 'off' }
     },
+    // As the desktop app with an empty home: looking finds nothing, and the switch is kept.
+    lookForAgentKey: async (automatic) => {
+      const key = page.agentKey
+      if (key && key !== 'looking' && automatic !== undefined) page.agentKey = { ...key, automatic }
+    },
     showBrowser: (view) => {
       page.browser = { ...page.browser, ...view }
     },
@@ -745,7 +767,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.previewingId = null
     },
     setControl: (id, value) => {
-      page.controls = { ...page.controls, [id]: value }
+      arrangement.setControl(id, value)
     },
     setMapMode: (mode) => {
       surface.cancelLearn()
@@ -813,6 +835,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setInputMode: (mode) => {
       page.input = { ...page.input, mode }
+    },
+    setOutputDevice: async (deviceId) => {
+      const label = page.output.devices.find((device) => device.id === deviceId)?.label ?? null
+      page.output = { ...page.output, deviceId, activeId: deviceId, activeLabel: deviceId === null ? page.output.systemLabel : label }
+      return true
+    },
+    setOutputBuffer: (buffer) => {
+      page.output = { ...page.output, buffer }
     },
     setRecordWet: (recordWet) => {
       page.input = { ...page.input, recordWet }

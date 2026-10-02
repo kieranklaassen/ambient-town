@@ -431,11 +431,16 @@ describe('set_loop', () => {
     expect(host.arrangement.snapshot.loopEnabled).toBe(true)
   })
 
-  it('is not a step on the undo history', async () => {
+  it('is a step on the undo history, and none when the loop is already so', async () => {
     const host = createTestHost()
-    await call(host, 'set_loop', { enabled: false })
-    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    await call(host, 'set_loop', { enabled: true })
     expect(await refusal(host, 'undo')).toBe('There is nothing to undo.')
+    await call(host, 'set_loop', { enabled: false })
+    expect(host.arrangement.snapshot.loopEnabled).toBe(false)
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.loopEnabled).toBe(true)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    await call(host, 'redo')
     expect(host.arrangement.snapshot.loopEnabled).toBe(false)
   })
 

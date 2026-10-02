@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
 // The header's Settings cell and the panel it opens into the themed shell:
-// the colour scheme, the shortcut sheet, the outside agent, clearing the field
-// and, signed in, signing out.
+// the colour scheme, the shortcut sheet, the outside agent, in the desktop app
+// the agent window's key, clearing the field and, signed in, signing out.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -14,7 +14,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import HistoryControls from '@/pages/live/history-controls'
 import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
-import SettingsMenu, { outsideAgentStatus } from '@/pages/live/settings-menu'
+import type { AgentKeyStatus } from '@/agent/desktop'
+import SettingsMenu, { agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
+import type { AgentKey } from '@/pages/live/use-agent-key'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 
 import { undescribedControls } from './info-coverage'
@@ -31,6 +33,18 @@ const NO_BRIDGE: Omit<OutsideAgent, 'setOn'> = {
   note: null,
 }
 
+/** The desktop app on a machine with no key anywhere it looks. The keys below are made up. */
+const NO_KEY: AgentKeyStatus = {
+  available: false,
+  source: null,
+  hint: null,
+  automatic: true,
+  passed: [],
+  model: 'claude-test',
+}
+const SHELL_KEY: AgentKeyStatus = { ...NO_KEY, available: true, source: 'shell', hint: '…0001' }
+const GIVEN_KEY: AgentKeyStatus = { ...NO_KEY, available: true, source: 'given', hint: '…0002' }
+
 const COMMANDS = {
   claudeCode: 'claude mcp add --scope user ambient-live -- node /app/bridge/stdio.mjs',
   codex: 'codex mcp add ambient-live -- node /app/bridge/stdio.mjs',
@@ -43,7 +57,10 @@ function setup({
   account = 'kieran@example.com',
   touch = false,
   restarts = false,
+  agentKey,
 }: {
+  /** The desktop app: the panel has the agent key's rows. Left out, a browser. */
+  agentKey?: Partial<Pick<AgentKey, 'status' | 'busy' | 'note'>>
   /** A touch screen whose page is the whole tab: the panel has its Size row. */
   touch?: boolean
   /** The page is inside another: a larger size starts it again. */
@@ -59,6 +76,12 @@ function setup({
   const onSignOut = vi.fn()
   const onSchemeChange = vi.fn()
   const onSizeChange = vi.fn()
+  const key = {
+    setAutomatic: vi.fn(() => Promise.resolve()),
+    lookAgain: vi.fn(() => Promise.resolve()),
+    useClipboard: vi.fn(() => Promise.resolve()),
+    forget: vi.fn(() => Promise.resolve()),
+  }
 
   function Shell() {
     const [size, setSize] = useState<DisplaySize>(125)
@@ -89,6 +112,7 @@ function setup({
                 onOutsideAgent(on)
               },
             }}
+            agentKey={agentKey && { status: NO_KEY, busy: false, note: null, ...agentKey, ...key }}
             canClear={canClear}
             onClear={onClear}
             account={account}
@@ -116,7 +140,7 @@ function setup({
 
   render(<Shell />)
   const toggle = screen.getByTestId('settings-toggle')
-  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange }
+  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key }
 }
 
 describe('SettingsMenu', () => {
@@ -315,6 +339,14 @@ describe('SettingsMenu', () => {
       { initiallyOpen: true, outsideAgent: { on: true, status: 'looking', desktop: true } as const },
       { initiallyOpen: true, outsideAgent: bridge },
       { initiallyOpen: true, outsideAgent: { ...bridge, agents: ['Claude Code'] } },
+      // The agent key's rows in each state the desktop app's key can be in.
+      { initiallyOpen: true, agentKey: { status: null } },
+      { initiallyOpen: true, agentKey: { status: NO_KEY } },
+      { initiallyOpen: true, agentKey: { status: { ...NO_KEY, passed: ['login', 'gateway', 'admin'] as const } } },
+      { initiallyOpen: true, agentKey: { status: { ...NO_KEY, automatic: false } } },
+      { initiallyOpen: true, agentKey: { status: SHELL_KEY, busy: true } },
+      { initiallyOpen: true, agentKey: { status: { ...GIVEN_KEY, automatic: false } } },
+      { initiallyOpen: true, agentKey: { status: NO_KEY, note: 'No API key on the clipboard.' } },
     ]) {
       setup(state)
       expect(screen.queryByTestId('settings-panel') !== null, JSON.stringify(state)).toBe(state.initiallyOpen === true)
@@ -323,6 +355,9 @@ describe('SettingsMenu', () => {
       // The line under the switch is no control, and says at more length what it reports.
       if (state.initiallyOpen) {
         expect(screen.getByTestId('outside-agent-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+      }
+      if ('agentKey' in state) {
+        expect(screen.getByTestId('agent-key-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
       }
       cleanup()
     }
@@ -390,6 +425,97 @@ describe('SettingsMenu, outside agent', () => {
     const { toggle } = setup({ outsideAgent: { on: false, status: 'off', commands: COMMANDS } })
     fireEvent.click(toggle)
     expect(screen.queryByTestId('outside-agent-copy-claude-code')).toBeNull()
+  })
+})
+
+describe('SettingsMenu, agent key', () => {
+  it('has no rows for it in a browser, where the key is the server’s', () => {
+    const { toggle } = setup()
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('radiogroup', { name: 'Agent key' })).toBeNull()
+    expect(screen.queryByTestId('agent-key-status')).toBeNull()
+  })
+
+  it('says where the key in use came from, and only how it ends', () => {
+    const { toggle } = setup({ agentKey: { status: SHELL_KEY } })
+    fireEvent.click(toggle)
+    const group = screen.getByRole('radiogroup', { name: 'Agent key' })
+    expect(within(group).getAllByRole('radio').map((cell) => cell.textContent)).toEqual(['Automatic', 'Off'])
+    expect(screen.getByTestId('agent-key-automatic').getAttribute('aria-checked')).toBe('true')
+    const line = screen.getByTestId('agent-key-status')
+    expect(line.textContent).toBe('Using ANTHROPIC_API_KEY from your shell · …0001')
+    expect(line.getAttribute('data-source')).toBe('shell')
+    expect(line.getAttribute('data-lm-info')).toContain('claude-test')
+    // A key that was found is not one to forget.
+    expect(screen.queryByTestId('agent-key-forget')).toBeNull()
+  })
+
+  it('stops looking and looks again when asked, and stays open while it does', () => {
+    const { toggle, key } = setup({ agentKey: { status: SHELL_KEY } })
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('agent-key-off'))
+    expect(key.setAutomatic).toHaveBeenLastCalledWith(false)
+    fireEvent.click(screen.getByTestId('agent-key-automatic'))
+    expect(key.setAutomatic).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByTestId('agent-key-look'))
+    expect(key.lookAgain).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('takes a key from the clipboard and lets a given one go', () => {
+    const { toggle, key } = setup({ agentKey: { status: GIVEN_KEY } })
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('agent-key-status').textContent).toBe('Using the key you gave · …0002')
+    fireEvent.click(screen.getByTestId('agent-key-clipboard'))
+    expect(key.useClipboard).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('agent-key-forget'))
+    expect(key.forget).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('has nothing to look again for while it is off', () => {
+    const { toggle } = setup({ agentKey: { status: { ...NO_KEY, automatic: false } } })
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('agent-key-off').getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByTestId('agent-key-look')).toBeNull()
+    expect(screen.getByTestId('agent-key-status').textContent).toBe('Not looking, and no key given.')
+    expect((screen.getByTestId('agent-key-clipboard') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('waits for the app to have looked before anything can be pressed', () => {
+    const { toggle, key } = setup({ agentKey: { status: null } })
+    fireEvent.click(toggle)
+    expect(screen.getByTestId('agent-key-status').textContent).toBe('Looking for a key…')
+    for (const testId of ['agent-key-automatic', 'agent-key-off', 'agent-key-look', 'agent-key-clipboard']) {
+      const control = screen.getByTestId(testId) as HTMLButtonElement
+      expect(control.disabled, testId).toBe(true)
+      fireEvent.click(control)
+    }
+    expect(key.setAutomatic).not.toHaveBeenCalled()
+    expect(key.useClipboard).not.toHaveBeenCalled()
+  })
+
+  it('says where the key stands in a line, the last press first', () => {
+    expect(agentKeyLine({ status: null, note: null })).toBe('Looking for a key…')
+    expect(agentKeyLine({ status: NO_KEY, note: null })).toBe('No API key found on this computer.')
+    expect(agentKeyLine({ status: { ...NO_KEY, automatic: false }, note: null })).toBe('Not looking, and no key given.')
+    expect(agentKeyLine({ status: { ...SHELL_KEY, source: 'environment' }, note: null })).toBe(
+      'Using ANTHROPIC_API_KEY, set where the app was started · …0001',
+    )
+    expect(agentKeyLine({ status: { ...SHELL_KEY, source: 'claude-code' }, note: null })).toBe(
+      'Using the key in Claude Code’s settings · …0001',
+    )
+    expect(agentKeyLine({ status: SHELL_KEY, note: 'That is an admin key. It cannot ask a model anything.' })).toBe(
+      'That is an admin key. It cannot ask a model anything.',
+    )
+  })
+
+  it('says what it left alone when it found no key', () => {
+    const { toggle } = setup({ agentKey: { status: { ...NO_KEY, passed: ['login', 'gateway'] } } })
+    fireEvent.click(toggle)
+    const info = screen.getByTestId('agent-key-status').getAttribute('data-lm-info') ?? ''
+    expect(info).toContain('A Claude Code login is not one')
+    expect(info).toContain('a gateway')
   })
 })
 

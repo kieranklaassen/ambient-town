@@ -9,6 +9,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { isNativeDeviceDescriptor } from '@kieranklaassen/live-mix/native'
 import {
+  DEVICE_SKINS,
   DeviceChainView,
   deviceSkin,
   freshDeviceId,
@@ -54,7 +55,7 @@ import { warmTarget } from './warm-intent'
 // own and, in the desktop app, the plug-ins its host found), puts the ones
 // that suit the channel first, and adds the row under the cursor the way the
 // kit's own picker did: as an edit of the arrangement where the chain is in
-// it (saved, undoable), and on the graph where it is not (the live input).
+// it (saved, undoable), which every channel's is, the live input's too.
 
 /**
  * The kinds of effect that suit each channel: what "For Keys" and the others
@@ -348,11 +349,18 @@ function contextOf(host: InsertHost): BaseAudioContext | null {
  * Adds an effect to the end of a chain, as the kit's own picker did; on the
  * master that is in front of its limiter, which stays last. A chain that is
  * in the arrangement gets an edit of its document, which the engine then
- * renders: it is saved, and one undo takes it off. Any other chain gets
- * the device made and inserted here, which can take a moment (a module to
- * compile, a plug-in to load) and can fail.
+ * renders: it is saved, and one undo takes it off. The engine only logs a
+ * device it could not make, so a chain that has not grown once it is
+ * rendered says so here. Any other chain gets the device made and inserted
+ * here, which can take a moment (a module to compile, a plug-in to load) and
+ * can fail.
  */
-function useAddEffect(host: InsertHost, registry: DeviceRegistry | null, onAdd?: DeviceChainViewProps['onAdd']) {
+function useAddEffect(
+  host: InsertHost,
+  registry: DeviceRegistry | null,
+  onAdd: DeviceChainViewProps['onAdd'] | undefined,
+  live: LiveEngine | null,
+) {
   const engine = useMaybeEngine()
   const arbiter = useMaybeArbiter()
   const [adding, setAdding] = useState(false)
@@ -364,12 +372,19 @@ function useAddEffect(host: InsertHost, registry: DeviceRegistry | null, onAdd?:
     const owner = scoreOwner(arbiter, host, engine?.master ?? null)
     if (arbiter && owner !== null && !onAdd) {
       const index = addedEffectIndex(arbiter.score, owner)
+      const before = host.inserts.length
       arbiter.apply({
         type: 'device.add',
         owner,
         device: { id: freshDeviceId(arbiter, id), deviceId: id, params: {}, bypass: false },
         ...(index !== undefined ? { index } : {}),
       })
+      if (!live) return
+      await live.whenRendered()
+      if (host.inserts.length <= before) {
+        const name = registry.get(id)?.name ?? id
+        setError(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
+      }
       return
     }
     const context = engine?.context ?? contextOf(host)
@@ -429,7 +444,7 @@ function AddEffect({
   const [kind, setKind] = useState<string | null>(null)
   const [cursorId, setCursorId] = useState<string | null>(null)
   const { starred, recent, prefs } = usePickPrefs()
-  const { add, adding, error } = useAddEffect(host, registry, onAdd)
+  const { add, adding, error } = useAddEffect(host, registry, onAdd, live)
   const inserts = useInserts(host)
 
   // A scan in the desktop app changes what the registry lists; a render of the
@@ -776,6 +791,12 @@ function AddEffect({
                         name={row.name}
                         testId={`pick-star-${row.id}`}
                       />
+                      <i
+                        aria-hidden="true"
+                        className="al-pick__plate"
+                        style={DEVICE_SKINS[row.id] ? { background: DEVICE_SKINS[row.id].plate } : undefined}
+                        data-testid={`pick-plate-${row.id}`}
+                      />
                       <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">
                         <Highlight text={row.name} query={query} />
                       </span>
@@ -854,12 +875,21 @@ function AddEffect({
           >
             {cursor && (
               <>
-                <div className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px]">
+                <div
+                  // The head wears the effect's plate: its colour, and the name in the plate's ink.
+                  className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px] text-al-text"
+                  style={
+                    DEVICE_SKINS[cursor.id]
+                      ? { background: DEVICE_SKINS[cursor.id].plate, color: DEVICE_SKINS[cursor.id].ink }
+                      : undefined
+                  }
+                  data-testid="pick-detail-head"
+                >
                   <span
-                    className="min-w-0 truncate text-al-text"
+                    className="min-w-0 truncate"
                     {...infoProps(
                       'Picked effect',
-                      'The effect the cursor is on in the list. The action at the foot of this pane adds this one, as return does.',
+                      'The effect the cursor is on in the list, on the colour of its plate where it has a look of its own: the square on its row is the same colour. The action at the foot of this pane adds this one, as return does.',
                     )}
                   >
                     {cursor.name}
@@ -869,7 +899,7 @@ function AddEffect({
                     onToggle={() => prefs.toggleStar(deviceKey(cursor.id))}
                     name={cursor.name}
                     testId="pick-detail-star"
-                    className="border-r-0"
+                    className={`border-r-0 ${DEVICE_SKINS[cursor.id] ? 'text-inherit' : ''}`}
                   />
                 </div>
                 <p

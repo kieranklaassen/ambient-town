@@ -8,6 +8,8 @@ import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { liveInputConstraints, type LiveEngine } from '@/audio/live-engine'
 import type { LayerFadeDb } from './layer-fade'
 import {
+  microphoneRefusal,
+  outputPath,
   readInputSettings,
   storeInputSettings,
   takeLatency,
@@ -74,6 +76,8 @@ interface UseLiveInputOptions {
   /** Flips when the engine exists. */
   started: boolean
   storage: StorageLike | null
+  /** The output device the sound goes to; null for the system's own. A round trip belongs to it too. */
+  outputId?: string | null
 }
 
 /**
@@ -81,7 +85,7 @@ interface UseLiveInputOptions {
  * are recorded from it, and the latency around it. What is chosen is kept for
  * the next visit.
  */
-export function useLiveInput({ engineRef, started, storage }: UseLiveInputOptions) {
+export function useLiveInput({ engineRef, started, storage, outputId = null }: UseLiveInputOptions) {
   const [settings, setSettings] = useState<InputSettings>(() => readInputSettings(storage))
   const settingsRef = useRef(settings)
   const [capture, setCapture] = useState<CaptureState>(IDLE_CAPTURE)
@@ -93,6 +97,10 @@ export function useLiveInput({ engineRef, started, storage }: UseLiveInputOption
   const [measurement, setMeasurement] = useState<RoundTripMeasurement | null>(null)
   const [measuring, setMeasuring] = useState(false)
   const [measureError, setMeasureError] = useState<string | null>(null)
+  const outputIdRef = useRef(outputId)
+  outputIdRef.current = outputId
+  // The way out the measurement on show was timed through.
+  const measuredPathRef = useRef<string | null>(null)
 
   const change = useCallback(
     (patch: Partial<InputSettings>) => {
@@ -208,7 +216,7 @@ export function useLiveInput({ engineRef, started, storage }: UseLiveInputOption
       } catch (error) {
         setCapture({
           ...IDLE_CAPTURE,
-          error: error instanceof Error ? error.message : String(error),
+          error: microphoneRefusal(error),
         })
         return false
       } finally {
@@ -263,7 +271,15 @@ export function useLiveInput({ engineRef, started, storage }: UseLiveInputOption
       setMeasurement(result)
       setLatency(result.context)
       if (result.roundTripSec !== null) {
-        change({ roundTrip: { deviceId: captureRef.current.deviceId, sec: result.roundTripSec } })
+        const output = outputPath(outputIdRef.current, result.context)
+        measuredPathRef.current = output
+        change({
+          roundTrip: {
+            deviceId: captureRef.current.deviceId,
+            sec: result.roundTripSec,
+            ...(output === null ? {} : { output }),
+          },
+        })
       }
     } catch (error) {
       setMeasureError(error instanceof Error ? error.message : String(error))
@@ -272,9 +288,22 @@ export function useLiveInput({ engineRef, started, storage }: UseLiveInputOption
     }
   }, [engineRef, measuring, change])
 
-  // A round trip timed on this device on an earlier visit still holds.
+  // The way out as it is now: the output device, its rate and its buffer.
+  const path = outputPath(outputId, latency)
+  // A round trip timed through another output or another buffer is not this one's.
+  useEffect(() => {
+    if (measuredPathRef.current === null || measuredPathRef.current === path) return
+    measuredPathRef.current = null
+    setMeasurement(null)
+  }, [path])
+
+  // A round trip timed on this device on an earlier visit still holds, while the sound goes out the same way.
   const remembered =
-    settings.roundTrip && capture.enabled && settings.roundTrip.deviceId === capture.deviceId
+    settings.roundTrip &&
+    capture.enabled &&
+    settings.roundTrip.deviceId === capture.deviceId &&
+    path !== null &&
+    settings.roundTrip.output === path
       ? settings.roundTrip.sec
       : null
   const compensation: TakeLatency = useMemo(
@@ -307,6 +336,8 @@ export function useLiveInput({ engineRef, started, storage }: UseLiveInputOption
     compensation,
     compensationRef,
     captureRef,
+    /** Reads the list of inputs again: their names show once the microphone has been allowed. */
+    refreshDevices,
     enable,
     disable,
     setDevice,

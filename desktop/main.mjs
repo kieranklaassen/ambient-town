@@ -17,8 +17,12 @@
 // The app also runs the outside-agent bridge (`bridge/`): an MCP server on
 // this machine through which Claude Code or Codex in a terminal uses the
 // app's tools. The page is told where it is and connects to it by itself.
+//
+// And it is where the agent window's model is asked from, since there is no
+// server here to do it: with an API key found on this machine (`agent-key.mjs`),
+// in a request the page never sees the key of (`agent-turn.mjs`).
 
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +31,7 @@ import {
   BrowserWindow,
   Menu,
   app,
+  clipboard,
   dialog,
   ipcMain,
   protocol,
@@ -38,6 +43,8 @@ import {
 import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/native/shell'
 
 import { startBridge } from '../bridge/server.mjs'
+import { AgentKey } from './agent-key.mjs'
+import { DEFAULT_MODEL, TurnFailed, answerTurn } from './agent-turn.mjs'
 import { UsageMeter } from './usage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -159,10 +166,14 @@ async function startHost() {
       : 'The plug-in host has not been built. Run "npm run desktop:host" once, then start the app again.'
     return
   }
+  // The host notes there which plug-in it is scanning, so one that crashes it is
+  // left out on the next launch; it does not make the folder before a scan ends.
+  const dataDir = join(app.getPath('userData'), 'plugin-host')
+  mkdirSync(dataDir, { recursive: true })
   try {
     pluginHost = await startPluginHost({
       binary,
-      dataDir: join(app.getPath('userData'), 'plugin-host'),
+      dataDir,
       onLog: (line) => console.error(`[plug-in host] ${line}`),
       onExit: ({ code, signal }) => {
         console.error(`[plug-in host] ended (${signal ?? `status ${code}`})`)
@@ -364,6 +375,54 @@ function holdCloseForPage(window) {
 
 const usage = new UsageMeter()
 
+/** The key the agent window's model is asked with. It is held here and goes to Anthropic, nowhere else. */
+const agentKey = new AgentKey()
+const AGENT_MODEL = process.env.AMBIENT_LIVE_AGENT_MODEL || DEFAULT_MODEL
+/** The requests to the model that are under way, by the id the page gave each, so Stop can end one. */
+const agentTurns = new Map()
+
+/** What the page may know of the key: where it came from, how it ends, and the model it asks. */
+async function agentKeyAnswer(action) {
+  const answers = {
+    status: () => agentKey.status(),
+    look: () => agentKey.look(),
+    automatic: () => agentKey.setAutomatic(true),
+    manual: () => agentKey.setAutomatic(false),
+    // Read here and not in the page, so the key is never in the page at all.
+    clipboard: async () => agentKey.give(await clipboard.readText()),
+    forget: () => agentKey.forget(),
+  }
+  if (!Object.hasOwn(answers, action)) return null
+  try {
+    return { ...(await answers[action]()), model: AGENT_MODEL }
+  } catch (error) {
+    // The app's own folder could not be written, most likely.
+    return { ...(await agentKey.status()), model: AGENT_MODEL, failed: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+async function agentTurn(id, request) {
+  const stop = new AbortController()
+  agentTurns.set(id, stop)
+  try {
+    const reply = await answerTurn(request, {
+      apiKey: await agentKey.key(),
+      model: AGENT_MODEL,
+      // Another host speaking Anthropic's API, as for the Rails app: a stand-in, in the tests.
+      baseURL: process.env.ANTHROPIC_API_BASE,
+      signal: stop.signal,
+    })
+    return { reply }
+  } catch (error) {
+    if (stop.signal.aborted) return { stopped: true }
+    if (error instanceof TurnFailed) return { error: error.message, status: error.status }
+    console.error(`[agent] ${error instanceof Error ? error.message : String(error)}`)
+    return { error: 'The app could not ask the model. Try again.', status: 500 }
+  } finally {
+    agentTurns.delete(id)
+  }
+}
+
 if (!app.requestSingleInstanceLock()) {
   // Two copies would write the same storage and scan the same plug-in list.
   app.quit()
@@ -384,6 +443,16 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('ambient-live:metrics', (event) =>
     fromApp(event.senderFrame?.url) ? usage.read(app.getAppMetrics(), pluginHost?.pid) : null,
   )
+
+  ipcMain.handle('ambient-live:agent-key', (event, action) =>
+    fromApp(event.senderFrame?.url) ? agentKeyAnswer(action) : null,
+  )
+  ipcMain.handle('ambient-live:agent-turn', (event, id, request) =>
+    fromApp(event.senderFrame?.url) && typeof id === 'string' ? agentTurn(id, request) : null,
+  )
+  ipcMain.on('ambient-live:agent-stop', (event, id) => {
+    if (fromApp(event.senderFrame?.url)) agentTurns.get(id)?.abort()
+  })
 
   app.on('window-all-closed', () => app.quit())
 
@@ -410,6 +479,8 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(SCHEME, serve)
     setMenu()
     allowPermissions()
+    // Asking a login shell takes a moment; the window does not wait for it.
+    void agentKey.look()
     await Promise.all([startHost(), startOutsideBridge()])
     createWindow()
   })

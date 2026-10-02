@@ -9,7 +9,7 @@ node script/perf/bench.mjs
 node script/perf/bench.mjs --nodes   # adds the audio thread's time by node type
 ```
 
-`PLAYWRIGHT` names another package directory that has `playwright-core` or `@playwright/test`; `CHROMIUM` names the browser; `PERF_DIST` another build; `PERF_SECONDS` how long each part is watched (10).
+`PLAYWRIGHT` names another package directory that has `playwright-core` or `@playwright/test`; `CHROMIUM` names the browser; `PERF_DIST` another build; `PERF_SECONDS` how long each part is watched (10); `PERF_BUFFER` the buffer the app asks its output for (`min`, which the app starts with, `256`, `512`, `1024` or `2048`: Settings, Audio).
 
 ## What it reads
 
@@ -23,6 +23,8 @@ node script/perf/bench.mjs --nodes   # adds the audio thread's time by node type
 | `play_react_commits_per_s` | How often React puts a render on the page. |
 | `rest_*` | The same with the piece stopped and everything still loaded. |
 | `engine_load_percent` | The engine's own figure (the header's CPU cell): the WASM devices alone. |
+| `output_buffer_frames`, `output_ms` | The buffer the output device gave for what was asked, and the delay from the app to the device as the browser reports it. |
+| `dropouts` | What the output lost while the piece played, as the header's panel counts it; null where the browser does not count. |
 
 The audio thread's figure comes from Chromium's trace of each render block, so it has the browser's own nodes in it (sample playback, gains, filters, the rooms' convolvers). The header's CPU cell cannot see those (`docs/performance-meter.md`); on the piece here they are about two thirds of the audio thread's work.
 

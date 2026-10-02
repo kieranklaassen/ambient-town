@@ -42,7 +42,7 @@ Words the app uses, and you should use with the person:
 
 How it behaves:
 - Audio starts by itself when the page opens; start_audio waits for it. Reading, making sounds and painting work before it is there; hearing, loading devices and exporting need it. A browser keeps the page silent until the person has clicked or pressed a key on it once (audio is "held" in get_state): only they can do that, so ask them.
-- What you do is what the person would do by hand, and they see it happen. The timeline, the mixer strips of painted sounds, the instrument with its settings, the effects on the instrument, on sounds and on the master, the key and the chord loop are saved by themselves and are on one undo history shared with the person. The live input and the lists of made things are not on that history.
+- What you do is what the person would do by hand, and they see it happen. The timeline, every mixer strip, the master reverb, the instrument with its settings, the effects on every channel, the key and the chord loop are saved by themselves and are on one undo history shared with the person. The tempo and the lists of made things are not on that history.
 - Ask on the field. When the person has not told you outright to paint (they want ideas, or you are unsure, or you work from outside the app where there is no window to ask in), propose strokes instead of adding them, then list_proposals with waitSec to hear which they kept. Paint outright (add_strokes) when they say to. Sounds, presets and chains you make are only rows in a list until used, so make those freely.
 - A session is everything on the field with its instrument, effects, key and chords. Signed in to the Rails app, the person can also keep it in their account under a name and open it again anywhere, recorded takes included (save_session, open_session). new_session and open_session put another session in place of the one on the field and no undo brings it back, so ask the person first unless get_state shows session.unsavedChanges false.
 - You cannot hear. Check your work by measurement: create_sound and get_sound report kind, hits, tempo, level and length; get_mix reports the output peak and how many dB each strip's EQ, compressor and limiter is taking off.
@@ -57,7 +57,8 @@ const MAKING = `Making a sound (create_sound) is the creative core. A recipe is 
 - A sample instrument (${[...SAMPLE_DEVICE_IDS].join(', ')}) plays sourceSoundId instead of oscillators.
 - Up to ${MADE_SOUND_MAX_SEC} s long. For anything sustained set loop: true (seamless repeat) and a skipSec of a few seconds (starts with the attack over and the reverb full). For one-shots leave loop off and give a fadeOutSec.
 - Look at a factory preset or chain (get_patch) for settings that are known to sound good, and at get_device before setting parameters of a device you have not used.
-- After making: add_strokes to put it on the timeline, set_sound_mix and add_effect (channel "sound") to place it in the mix.`
+- After making: add_strokes to put it on the timeline, set_sound_mix and add_effect (channel "sound") to place it in the mix.
+- An instrument preset (save_preset) or an effect chain, which the person may call an effect preset (save_chain), is made from the same devices and kept under Made in its list. A save comes back measured on a known phrase (level, attack, ring, brightness, width) with where it is outside what the factory patches keep to; measure_patch measures one without saving, a factory one included.`
 
 /**
  * What a device is, without how it does it: its description up to the first

@@ -10,12 +10,16 @@ import {
   mappingFor,
   parseMappingTable,
   resolveControlEvent,
+  ScoreDocument,
+  createScore,
   type ControlChange,
   type ControlEvent,
   type MappingTable,
 } from '@kieranklaassen/live-mix'
 
 import { memoryStorage } from '@/agent/testing'
+
+import { createArrangementScore } from './arrangement-score'
 
 import {
   KEY_MAP_STORAGE_KEY,
@@ -27,9 +31,15 @@ import {
   liveControl,
   liveControlFor,
   liveControlFromUnit,
+  liveControlLabel,
   liveControlMode,
+  liveControlOf,
+  liveControlOps,
   liveControlOutput,
   liveControlTargetFor,
+  liveControlsOf,
+  reverbOf,
+  reverbOps,
   createLiveControlSurface,
   liveMidiMapMigration,
   placedDeviceId,
@@ -365,5 +375,95 @@ describe('keys and presses on the surface', () => {
 
   it('names a device the arrangement does not hold by its strip and its place', () => {
     expect(placedDeviceId('input', 2)).toBe('@input#2')
+  })
+})
+
+describe('where the arrangement keeps the controls', () => {
+  it('reads a new piece as the workstation starts: every control on its default', () => {
+    const score = createArrangementScore()
+    expect(liveControlsOf(score)).toEqual(defaultLiveControls())
+    expect(reverbOf(score)).toEqual({ mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 })
+  })
+
+  it('writes a level, a pan and the Master to their strips, and reads them back', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    expect(liveControlOps(document.score, 'synth.level', 0.5)).toEqual([
+      { type: 'strip.set', owner: 'synth', param: 'level', value: 0.5 },
+    ])
+    expect(liveControlOps(document.score, 'clips.pan', -0.25)).toEqual([
+      { type: 'strip.set', owner: 'clips', param: 'pan', value: -0.25 },
+    ])
+    expect(liveControlOps(document.score, 'master.gain', 1.2)).toEqual([
+      { type: 'strip.set', owner: 'master', param: 'level', value: 1.2 },
+    ])
+    for (const id of ['synth.level', 'clips.pan', 'master.gain', 'input.pan'] as const) {
+      const [op] = liveControlOps(document.score, id, id === 'input.pan' ? 1 : 0.5)
+      document.apply(op)
+    }
+    expect(liveControlsOf(document.score)).toEqual({
+      ...defaultLiveControls(),
+      'synth.level': 0.5,
+      'clips.pan': 0.5,
+      'master.gain': 0.5,
+      'input.pan': 1,
+    })
+  })
+
+  it('writes the monitor switch as the input strip’s mute, turned round', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    expect(liveControlOps(document.score, 'input.monitor', 0)).toEqual([
+      { type: 'strip.mute', owner: 'input', mute: true },
+    ])
+    document.apply({ type: 'strip.mute', owner: 'input', mute: true })
+    expect(liveControlOf(document.score, liveControl('input.monitor'))).toBe(0)
+    // A switch: anything nearer on than off is on.
+    expect(liveControlOps(document.score, 'input.monitor', 0.75)).toEqual([
+      { type: 'strip.mute', owner: 'input', mute: false },
+    ])
+  })
+
+  it('keeps the reverb’s knobs in one entry of the meta: a turn of one leaves the others where they are', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    const [mix] = reverbOps(document.score, 'mix', 0.6)
+    expect(mix).toEqual({ type: 'score.setMeta', patch: { reverb: { mix: 0.6 } } })
+    document.apply(mix)
+    const [decay] = liveControlOps(document.score, 'reverb.decay', 0.9)
+    expect(decay).toEqual({ type: 'score.setMeta', patch: { reverb: { mix: 0.6, decay: 0.9 } } })
+    document.apply(decay)
+    expect(reverbOf(document.score)).toEqual({ mix: 0.6, decay: 0.9, damping: 0.3, predelayMs: 20 })
+  })
+
+  it('writes nothing for a value a control already has, and keeps a value inside its range', () => {
+    const score = createArrangementScore()
+    for (const spec of LIVE_CONTROLS) expect(liveControlOps(score, spec.id, spec.default)).toEqual([])
+    expect(reverbOps(score, 'decay', 0.7)).toEqual([])
+    expect(reverbOps(score, 'decay', 4)).toEqual([
+      { type: 'score.setMeta', patch: { reverb: { decay: 0.99 } } },
+    ])
+    expect(liveControlOps(score, 'synth.pan', -9)).toEqual([
+      { type: 'strip.set', owner: 'synth', param: 'pan', value: -1 },
+    ])
+  })
+
+  it('reads an entry it cannot make sense of as the defaults, and one past the range as the end of it', () => {
+    const score = createArrangementScore()
+    score.meta = { ...score.meta, reverb: { mix: 'wet', decay: 3, damping: null } }
+    expect(reverbOf(score)).toEqual({ mix: 0.35, decay: 0.99, damping: 0.3, predelayMs: 20 })
+    score.meta = { ...score.meta, reverb: [0.5] }
+    expect(reverbOf(score)).toEqual({ mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 })
+  })
+
+  it('reads a strip the document does not have as the default, and writes nothing to it', () => {
+    const bare = createScore({ id: 'bare', name: 'Bare' })
+    expect(liveControlOf(bare, liveControl('input.level'))).toBe(1)
+    expect(liveControlOf(bare, liveControl('input.monitor'))).toBe(1)
+    expect(liveControlOps(bare, 'input.level', 0.5)).toEqual([])
+    expect(liveControlOps(bare, 'input.monitor', 0)).toEqual([])
+  })
+
+  it('names a turn for the history by its group and its knob', () => {
+    expect(liveControlLabel('reverb.mix')).toBe('Reverb mix')
+    expect(liveControlLabel('input.monitor')).toBe('Live input monitor')
+    expect(liveControlLabel('master.gain')).toBe('Master gain')
   })
 })

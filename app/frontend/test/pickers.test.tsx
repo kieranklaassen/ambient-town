@@ -15,7 +15,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { DeviceChangeListener, DeviceDescriptor } from '@kieranklaassen/live-mix'
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
-import { LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
+import { DEVICE_SKINS, LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { standInFor } from '@/agent/testing-engine'
@@ -298,6 +298,25 @@ describe('The Add effect picker', () => {
     expect(detail.textContent).toContain('adds and keeps this open')
   })
 
+  it('shows an effect\'s plate colour on its row and on the head of what is picked', async () => {
+    const { live, ctx } = await withEffects()
+    // An effect the library has a look for, by its id.
+    registerFake(live, ctx, 'shimmer', 'Shimmer', 'reverb')
+    render(<Chain live={live} channel="master" />)
+    fireEvent.click(screen.getByTestId('master-chain-add'))
+    const plate = DEVICE_SKINS.shimmer.plate
+    const painted = (el: HTMLElement) => el.style.background !== ''
+    expect(painted(screen.getByTestId('pick-plate-shimmer'))).toBe(true)
+    // One without a look of its own keeps an empty square, so the names stay in one line.
+    expect(painted(screen.getByTestId('pick-plate-qwert'))).toBe(false)
+    type(search(), 'shimmer')
+    const head = screen.getByTestId('pick-detail-head')
+    expect(painted(head)).toBe(true)
+    expect(plate).toMatch(/^#[0-9a-f]{6}$/)
+    type(search(), 'qwert')
+    expect(painted(screen.getByTestId('pick-detail-head'))).toBe(false)
+  })
+
   it('finds an effect by a control of its own, and says which', async () => {
     const { live, ctx } = await withEffects()
     registerFake(live, ctx, 'wobble', 'Wobble', 'modulation', {
@@ -370,7 +389,7 @@ describe('The Add effect picker', () => {
       fireEvent.doubleClick(screen.getByTestId('pick-row-qwert'))
     })
     expect(screen.queryByTestId('input-chain-add-panel')).toBeNull()
-    // The mic's chain is not in the arrangement: the device is made and inserted here.
+    // The mic's chain is in the arrangement, like every other: the engine makes the device from it.
     await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert']))
     fireEvent.click(screen.getByTestId('input-chain-add'))
     fireEvent.click(screen.getByTestId('pick-row-repeat'))
@@ -395,10 +414,17 @@ describe('The Add effect picker', () => {
     type(search(), 'broken')
     await press(search(), 'Enter')
     await waitFor(() =>
-      expect(screen.getByTestId('input-chain-add-error').textContent).toBe('Broken could not be added: no module'),
+      expect(screen.getByTestId('input-chain-add-error').textContent).toBe(
+        'Broken could not be loaded here, so it makes no sound. Undo takes it out of the piece.',
+      ),
     )
     expect(live.input.strip.inserts).toEqual([])
     expect((screen.getByTestId('input-chain-add') as HTMLButtonElement).disabled).toBe(false)
+    // It is written in the arrangement all the same, and undo takes it out.
+    expect(live.document.canUndo).toBe(true)
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.document.canUndo).toBe(false)
   })
 
   it('closes on escape with the focus back on the cell, and on a press outside', async () => {

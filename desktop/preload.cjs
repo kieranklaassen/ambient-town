@@ -2,7 +2,8 @@
 // the page where the plug-in host listens: `liveMixHost` is the name live-mix
 // looks for (`findNativeHost`), and with it the page shows its Plug-ins tab.
 // `ambientLiveBridge` is where the outside-agent bridge listens (`bridge/`).
-// It also lets the page finish its last save before the window closes.
+// It also lets the page finish its last save before the window closes, and
+// ask the agent window's model through the shell, which holds the key.
 // CommonJS because a sandboxed preload script cannot be a module.
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -29,6 +30,18 @@ if (desktop) {
     // processor and of memory, as the system counts them; a page cannot see
     // that. Shares of the processor are since the last call.
     metrics: () => ipcRenderer.invoke('ambient-live:metrics'),
+    // The agent window's model, asked from the shell with an API key it found
+    // on this machine. The key never comes here: `key` answers with where it
+    // came from and how it ends, for `status`, `look` (look again),
+    // `automatic` and `manual` (whether the shell looks by itself),
+    // `clipboard` (keep the key that was copied) and `forget`. `turn` is one
+    // request to the model under an id of the page's choosing, and `stop`
+    // ends the one with that id.
+    agent: {
+      key: (action) => ipcRenderer.invoke('ambient-live:agent-key', action),
+      turn: (id, request) => ipcRenderer.invoke('ambient-live:agent-turn', id, request),
+      stop: (id) => ipcRenderer.send('ambient-live:agent-stop', id),
+    },
     // The window is about to close and waits for `listener` (a few seconds at
     // most): the page's last chance to read its plug-ins and save. Returns
     // the function that stops listening.

@@ -318,7 +318,10 @@ describe('get_live_input', () => {
   it('follows the panel: the device, monitoring, level and pan', async () => {
     const host = createTestHost()
     host.page.input = { ...host.page.input, enabled: true, error: null, deviceLabel: 'Scarlett 2i2' }
-    host.page.controls = { ...host.page.controls, 'input.monitor': 0, 'input.level': 0.6254, 'input.pan': -0.5 }
+    // The strip's own settings are the arrangement's, as on the page.
+    host.setControl('input.monitor', 0)
+    host.setControl('input.level', 0.6254)
+    host.setControl('input.pan', -0.5)
     expect(await call(host, 'get_live_input')).toMatchObject({
       enabled: true,
       device: 'Scarlett 2i2',
@@ -385,11 +388,16 @@ describe('set_live_input', () => {
     const host = createTestHost({ engine })
     host.enableLiveInput = async () => {
       host.log.push('input on')
-      host.page.input = { ...host.page.input, enabled: false, error: 'Permission denied', deviceLabel: null }
+      host.page.input = {
+        ...host.page.input,
+        enabled: false,
+        error: 'The microphone is not allowed on this page.',
+        deviceLabel: null,
+      }
     }
     const error = await refusal(host, 'set_live_input', { enabled: true })
     expect(host.log).toEqual(['input on'])
-    expect(error).toContain('The live input did not start: Permission denied')
+    expect(error).toContain('The live input did not start: The microphone is not allowed on this page. The person')
     expect(error).toContain('allow the microphone')
   })
 
@@ -406,6 +414,159 @@ describe('set_live_input', () => {
     expect(await refusal(host, 'set_live_input', {})).toContain('enabled is required')
     expect(await refusal(host, 'set_live_input', { enabled: 'on' })).toContain('enabled')
     expect(host.log).toEqual([])
+  })
+})
+
+describe('get_audio_output', () => {
+  it('describes the system output on the smallest buffer before audio has started', async () => {
+    expect(await call(createTestHost(), 'get_audio_output')).toEqual({
+      deviceId: 'system',
+      playingOn: 'the system output',
+      devices: [{ deviceId: 'system', name: 'System output' }],
+      buffer: 'min',
+      runningOn: null,
+      notes: ['The browser lists no outputs by name until the person has allowed the microphone.'],
+    })
+  })
+
+  it('says what audio runs on: the rate, the buffer the device gave and the milliseconds out', async () => {
+    const host = createTestHost()
+    host.page.output = {
+      ...host.page.output,
+      devices: [{ id: 'interface', label: 'Scarlett 2i2 USB' }],
+      systemLabel: 'MacBook Pro Speakers (Built-in)',
+      deviceId: 'interface',
+      activeId: 'interface',
+      activeLabel: 'Scarlett 2i2 USB',
+    }
+    host.page.latency = { sampleRate: 48000, baseLatencySec: 128 / 48000, outputLatencySec: 0.0045 }
+    expect(await call(host, 'get_audio_output')).toEqual({
+      deviceId: 'interface',
+      playingOn: 'Scarlett 2i2 USB',
+      devices: [
+        { deviceId: 'system', name: 'System: MacBook Pro Speakers (Built-in)' },
+        { deviceId: 'interface', name: 'Scarlett 2i2 USB' },
+      ],
+      buffer: 'min',
+      runningOn: { buffer: 'min', sampleRate: 48000, bufferFrames: 128, bufferMs: 2.7, deviceMs: 4.5, outMs: 7.2 },
+    })
+  })
+
+  it('says when the output gave another buffer than the one asked for', async () => {
+    const host = createTestHost()
+    // Chromium on Linux: 10 ms for anything above the smallest.
+    host.page.output = { ...host.page.output, devices: [{ id: 'out', label: 'Output' }], buffer: 256, runningBuffer: 256 }
+    host.page.latency = { sampleRate: 44100, baseLatencySec: 0.01, outputLatencySec: 0.03 }
+    const described = await call(host, 'get_audio_output')
+    expect(described.runningOn).toMatchObject({ buffer: '256', bufferFrames: 441 })
+    expect(described.notes).toEqual([
+      'The output gave 441 frames where 256 were asked for: a device takes only its own sizes.',
+    ])
+  })
+
+  it('says what stands in the way: call mode, Bluetooth, another rate, a missing device, a waiting buffer', async () => {
+    const host = createTestHost()
+    host.page.output = {
+      ...host.page.output,
+      devices: [{ id: 'headset', label: 'HDB 630 (Bluetooth)' }],
+      activeLabel: 'HDB 630 (Bluetooth)',
+      buffer: 512,
+      missing: true,
+      error: 'NotFoundError',
+    }
+    host.page.latency = { sampleRate: 16000, baseLatencySec: 0.008, outputLatencySec: 0.018 }
+    const notes = (await call(host, 'get_audio_output')).notes as string[]
+    expect(notes).toHaveLength(4)
+    expect(notes[0]).toBe('NotFoundError')
+    expect(notes[1]).toContain('not connected')
+    expect(notes[2]).toContain('call quality')
+    expect(notes[3]).toContain('Buffer 512 is taken when the app starts again')
+
+    host.page.output = { ...host.page.output, buffer: 'min', missing: false, error: null, resampledFromHz: 44100 }
+    host.page.latency = { sampleRate: 48000, baseLatencySec: 128 / 48000, outputLatencySec: 0.02 }
+    const later = (await call(host, 'get_audio_output')).notes as string[]
+    expect(later).toHaveLength(2)
+    expect(later[0]).toContain('delay of its own')
+    expect(later[1]).toContain('44100 Hz')
+  })
+
+  it('says so where the browser cannot choose an output', async () => {
+    const host = createTestHost()
+    host.page.output = { ...host.page.output, supported: false }
+    expect((await call(host, 'get_audio_output')).notes).toEqual([
+      'This browser plays to the system output and cannot choose another.',
+    ])
+  })
+})
+
+describe('set_audio_output', () => {
+  const devices = [
+    { id: 'speakers', label: 'MacBook Pro Speakers (Built-in)' },
+    { id: 'interface', label: 'Scarlett 2i2 USB' },
+  ]
+
+  it('moves the sound to a device the browser lists, and back to the system output', async () => {
+    const host = createTestHost()
+    host.page.output = { ...host.page.output, devices, systemLabel: 'MacBook Pro Speakers (Built-in)' }
+    expect(await call(host, 'set_audio_output', { deviceId: 'interface' })).toMatchObject({
+      deviceId: 'interface',
+      playingOn: 'Scarlett 2i2 USB',
+    })
+    expect(host.page.output).toMatchObject({ deviceId: 'interface', activeId: 'interface' })
+    expect(await call(host, 'set_audio_output', { deviceId: 'system' })).toMatchObject({
+      deviceId: 'system',
+      playingOn: 'MacBook Pro Speakers (Built-in)',
+    })
+    expect(host.page.output.deviceId).toBeNull()
+  })
+
+  it('keeps a buffer for the next start and says that it waits', async () => {
+    const host = createTestHost()
+    const answer = await call(host, 'set_audio_output', { buffer: '512' })
+    expect(answer.buffer).toBe('512')
+    expect(answer.notes).toContain(
+      'Buffer 512 is taken when the app starts again; the person starts it again in Settings, Audio.',
+    )
+    expect(host.page.output).toMatchObject({ buffer: 512, runningBuffer: 'min' })
+    // Back to the one that runs: nothing waits.
+    expect((await call(host, 'set_audio_output', { buffer: 'min' })).notes ?? []).not.toContain(
+      'Buffer 512 is taken when the app starts again; the person starts it again in Settings, Audio.',
+    )
+  })
+
+  it('changes only what is given', async () => {
+    const host = createTestHost()
+    host.page.output = { ...host.page.output, devices, deviceId: 'interface', activeId: 'interface', buffer: 256 }
+    expect(await call(host, 'set_audio_output', {})).toMatchObject({ deviceId: 'interface', buffer: '256' })
+    expect(await call(host, 'set_audio_output', { buffer: '1024' })).toMatchObject({ deviceId: 'interface', buffer: '1024' })
+  })
+
+  it('refuses a device the browser does not list and a buffer that is not offered, and changes nothing', async () => {
+    const host = createTestHost()
+    host.page.output = { ...host.page.output, devices }
+    expect(await refusal(host, 'set_audio_output', { deviceId: 'apollo', buffer: '512' })).toContain(
+      'There is no output device "apollo"',
+    )
+    expect(await refusal(host, 'set_audio_output', { buffer: '300' })).toContain('buffer')
+    expect(await refusal(host, 'set_audio_output', { buffer: 512 })).toContain('buffer')
+    expect(host.page.output).toMatchObject({ deviceId: null, buffer: 'min' })
+  })
+
+  it('refuses a device where the browser cannot choose one, and still takes the system output and a buffer', async () => {
+    const host = createTestHost()
+    host.page.output = { ...host.page.output, supported: false, devices }
+    expect(await refusal(host, 'set_audio_output', { deviceId: 'interface' })).toContain('cannot choose another')
+    expect((await call(host, 'set_audio_output', { deviceId: 'system', buffer: '256' })).buffer).toBe('256')
+  })
+
+  it('says why when the browser would not move the sound', async () => {
+    const host = createTestHost()
+    host.page.output = { ...host.page.output, devices }
+    host.setOutputDevice = async () => {
+      host.page.output = { ...host.page.output, error: 'NotAllowedError' }
+      return false
+    }
+    expect(await refusal(host, 'set_audio_output', { deviceId: 'interface' })).toContain('NotAllowedError')
   })
 })
 

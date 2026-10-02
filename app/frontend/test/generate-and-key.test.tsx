@@ -21,7 +21,7 @@ import type { ScaleLock } from '@/audio/play-tools'
 import { FACTORY_SAMPLE_ITEMS, factorySampleItems } from '@/pages/live/factory-browser'
 import KeyControl from '@/pages/live/key-control'
 import SampleBrowser, {
-  EMPTY_LIST_HINTS,
+  emptyMadeHint,
   type FactorySampleItem,
   type GenerateControls,
 } from '@/pages/live/sample-browser'
@@ -235,8 +235,11 @@ describe('the Generate row of the samples', () => {
   it('points at the row when nothing has been made yet', () => {
     show(controls({ generated: new Set() }), { madeSamples: [] })
     fireEvent.click(tab('made'))
-    expect(screen.getByText(EMPTY_LIST_HINTS.made)).toBeTruthy()
-    expect(EMPTY_LIST_HINTS.made).toContain('Press a kind above')
+    // With the row of kinds and no Make, the row is all it points at.
+    expect(screen.getByText('Nothing made yet. Press a kind above for a new sound in the key of the piece.')).toBeTruthy()
+    expect(emptyMadeHint({ make: false, generate: true })).toBe(
+      'Nothing made yet. Press a kind above for a new sound in the key of the piece.',
+    )
   })
 })
 

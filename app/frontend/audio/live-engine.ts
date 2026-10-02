@@ -71,16 +71,13 @@ import {
   ScoreDocument,
   createEngine,
   MASTER_OWNER,
-  createPatchEffects,
   findTrack,
   loadScore,
   patchInstrumentOps,
-  replaceInserts,
   serializeScore,
   validatePatch,
   isNoteDevice,
   type Author,
-  type Device,
   type DeviceRegistry,
   type Engine,
   type EngineOptions,
@@ -115,6 +112,8 @@ import {
 import {
   BUILT_IN_INSTRUMENT,
   CLIPS_GROUP,
+  DEFAULT_MASTER_GAIN,
+  INPUT_TRACK,
   LOOP_LENGTH_SEC,
   SCHEDULE_LOOKAHEAD_SEC,
   SYNTH_TRACK,
@@ -140,6 +139,13 @@ import {
   type InstrumentDevice,
   type InstrumentParams,
 } from './instrument'
+import {
+  DEFAULT_OUTPUT,
+  openOutputContext,
+  sinkOf,
+  type OutputOptions,
+  type SinkContext,
+} from './audio-output'
 import { preferPlaybackSession } from './audio-session'
 import { InputFormat, type InputMode } from './input-format'
 import { KEEP_SECTION_GAP_SEC } from './keep-plan'
@@ -158,6 +164,7 @@ import {
   type TakeBridge,
 } from './loop-recorder'
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
+import { REVERB_PARAMS, reverbOf, type ReverbParam, type ReverbValues } from './live-controls'
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { StrokeEdits } from './stroke-edits'
@@ -183,7 +190,7 @@ export const SCHEDULE_TICK_MS = 40
  * second; it is heard where it comes to rest, not at every step on the way.
  */
 export const REJOIN_SETTLE_MS = 60
-export const DEFAULT_MASTER_GAIN = 0.8
+export { DEFAULT_MASTER_GAIN }
 
 export { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN }
 
@@ -231,12 +238,27 @@ export interface EffectHost {
 export type PresetLoad = 'swapped' | 'updated' | 'superseded'
 
 /**
- * Microphone/instrument capture for monitoring: the browser's voice processing
- * would colour and delay an instrument, so it is off; the context's
- * `interactive` hint asks for the smallest output buffer the device allows.
+ * `latency` on an audio capture: the buffer the device is read in, in seconds.
+ * Chrome takes it (and reports what it gave as the track's `latency` setting);
+ * the DOM typings do not know it yet.
  */
+type CaptureConstraints = MediaTrackConstraints & { latency?: ConstrainDouble }
+
+/**
+ * Microphone/instrument capture for monitoring: the browser's voice processing
+ * would colour and delay an instrument, so it is off, and the device is asked
+ * for the shortest capture buffer it has (a browser reads it in 10 ms blocks
+ * otherwise). `ideal`, so a device or a browser that cannot simply does not.
+ */
+const RAW_CAPTURE: CaptureConstraints = {
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+  latency: { ideal: 0 },
+}
+
 export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
-  audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  audio: RAW_CAPTURE,
   video: false,
 }
 
@@ -246,16 +268,12 @@ export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
  * with one channel still opens; `InputFormat` plays it from both sides.
  */
 export function liveInputConstraints(deviceId: string | null = null): MediaStreamConstraints {
-  return {
-    audio: {
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-      channelCount: { ideal: 2 },
-      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-    },
-    video: false,
+  const audio: CaptureConstraints = {
+    ...RAW_CAPTURE,
+    channelCount: { ideal: 2 },
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
   }
+  return { audio, video: false }
 }
 
 /** A stroke whose start is at least this far ahead is played by the scheduler without help. */
@@ -353,7 +371,7 @@ export const LIVE_ENGINE_OPTIONS = {
   sharedSpace: true,
 } satisfies Omit<EngineOptions, 'context'>
 
-export type ReverbParam = 'mix' | 'decay' | 'damping' | 'predelayMs'
+export type { ReverbParam }
 
 /** Device-loading overrides (tests pass compiled modules and a mock node factory). */
 export interface LiveEngineDeviceOptions {
@@ -384,8 +402,6 @@ export class LiveEngine {
    * started from an empty one instead. Null when what was handed in plays.
    */
   readonly unplayable: string | null
-  /** Live input (mic/instrument); node-free until a stream is attached. */
-  readonly input: LiveInputTrack
   readonly plate: DattorroReverb
   /** Where a vibe's medium sits on the master, after the plate. */
   readonly vibeStage: VibeStage
@@ -447,8 +463,6 @@ export class LiveEngine {
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
   private readonly stopFollowing: () => void
-  // Bumped by every chain put straight on the graph, per channel, so a slower, older load cannot land last.
-  private readonly chainLoads = new WeakMap<PatchInsertHost, number>()
   private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
   private readonly stopFollowingPlugins: () => void
   private readonly stopFollowingTransport: () => void
@@ -457,6 +471,8 @@ export class LiveEngine {
   private vibeRoomTimer: ReturnType<typeof setTimeout> | null = null
   private vibeRoomWaiting: (() => void) | null = null
   private vibeSettled: Promise<void> = Promise.resolve()
+  // Where the master reverb's knobs were last put, so only one that moved is written.
+  private plateValues: ReverbValues
 
   private constructor(
     context: AudioContext,
@@ -464,7 +480,6 @@ export class LiveEngine {
     document: ScoreDocument,
     renderer: ScoreRenderer,
     unplayable: string | null,
-    input: LiveInputTrack,
     plate: DattorroReverb,
     vibeStage: VibeStage,
     audition: InstrumentDevice,
@@ -476,8 +491,9 @@ export class LiveEngine {
     this.arbiter = new Arbiter(document, { renderer })
     this.unplayable = unplayable
     this.clips = renderer.group(CLIPS_GROUP)
-    this.input = input
     this.plate = plate
+    // The plate was made on these.
+    this.plateValues = reverbOf(document.score)
     this.vibeStage = vibeStage
     this.audition = audition
     this.fedInstrument = this.synth.device
@@ -487,6 +503,7 @@ export class LiveEngine {
     this.stopFollowing = document.onChange(() => {
       this.noteStrokeEdits()
       this.followVibe()
+      this.followReverb()
       void this.announceRender()
     })
     // Play and a jump both enter everything under the playhead as it now is:
@@ -513,11 +530,15 @@ export class LiveEngine {
    * never settle that first `resume`: nothing waits on it. The graph is built
    * on a suspended context all the same, and a `resume` from a click or a key
    * press lets it sound.
+   *
+   * `output` names the device to play to and the buffer to ask it for; left
+   * out, it is the system's output with the smallest buffer it gives.
    */
-  static openContext(): AudioContext {
+  static openContext(output: OutputOptions = DEFAULT_OUTPUT): AudioContext {
     // On an iPhone or an iPad: sound whatever the ring switch says, as a music app does.
     preferPlaybackSession()
-    const context = new AudioContext({ latencyHint: 'interactive' })
+    // The smallest buffer the device gives unless a larger one was asked for, on the device chosen.
+    const context = openOutputContext(output)
     void context.resume().catch(() => {
       // Refused or closed before it ran; a later gesture asks again.
     })
@@ -560,7 +581,8 @@ export class LiveEngine {
     loadInstrumentsWith(context, devices.instrument)
     const [audition, plate] = await Promise.all([
       createInstrument(context, devices.instrument),
-      createDattorroReverb(context, devices.plate),
+      // Made on the knobs the arrangement was saved with: there before the first sound, with nothing to glide from.
+      createDattorroReverb(context, { ...devices.plate, params: { ...reverbOf(document.score) } }),
     ])
     registerStockWasmDevices(engine.devices)
     // The sine core is an instrument like the library's: an arrangement names it.
@@ -575,7 +597,6 @@ export class LiveEngine {
       engine.devices.create(MEDIUM_DEVICE, context, { params: { ...params } }),
     )
     engine.master.addInsert(vibeStage)
-    const input = engine.addLiveInputTrack('input')
 
     const unplayable = makePlayable(document, engine)
     // The app fetches and decodes samples itself (it wants their peaks and
@@ -593,7 +614,6 @@ export class LiveEngine {
       document,
       renderer,
       unplayable,
-      input,
       plate,
       vibeStage,
       audition,
@@ -847,6 +867,14 @@ export class LiveEngine {
     })
   }
 
+  /**
+   * The live input (a mic, an instrument): its strip and effects are the
+   * arrangement's, and its audio the device's, attached while the input is on.
+   */
+  get input(): LiveInputTrack {
+    return this.renderer.liveInput(INPUT_TRACK)
+  }
+
   // Instrument ---------------------------------------------------------------
 
   /** The track the keys play: its instrument, strip and effects are the arrangement's. */
@@ -1068,12 +1096,11 @@ export class LiveEngine {
   /**
    * Put a chain on a channel in place of the effects it has; the inserts the
    * app pins (a sound's level trim, the master's plate) stay, and so does the
-   * master's limiter, after the chain, unless the chain has its own. The
-   * instrument's, a sound's and the master's effects belong to the
-   * arrangement, so there the load is one edit of the document: saved with
-   * it, and one undo step. Resolves false when the sound has no track yet or
-   * a later load onto the channel took over. `author` is who loaded it when
-   * that is not the person at the screen.
+   * master's limiter, after the chain, unless the chain has its own. Every
+   * channel's effects belong to the arrangement, so the load is one edit of
+   * the document: saved with it, and one undo step. Resolves false when the
+   * sound has no track yet. `author` is who loaded it when that is not the
+   * person at the screen.
    */
   async loadChain(
     channel: EffectChannel,
@@ -1084,24 +1111,11 @@ export class LiveEngine {
     // The plate is not in the document, so nothing of the master's is pinned there.
     if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, 0, chain, author)
     if (channel === 'instrument') return this.loadScoredChain(SYNTH_TRACK, 0, chain, author)
-    if (channel === 'sound') {
-      const owner = sampleId === null ? null : brushTrackName(sampleId)
-      if (owner === null || !findTrack(this.document.score, owner)) return false
-      // The trim is the track's first insert in the document too.
-      return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain, author)
-    }
-    const target = this.effectHost(channel)
-    if (!target) return false
-    const load = (this.chainLoads.get(target.host) ?? 0) + 1
-    this.chainLoads.set(target.host, load)
-    const effects = await createPatchEffects(this.engine.devices, this.context, chain)
-    if (this.chainLoads.get(target.host) !== load) {
-      for (const device of effects) device.dispose()
-      return false
-    }
-    const removed: Device[] = replaceInserts(target.host, effects, { pinned: target.pinned })
-    for (const device of removed) device.dispose()
-    return true
+    if (channel === 'input') return this.loadScoredChain(INPUT_TRACK, 0, chain, author)
+    const owner = sampleId === null ? null : brushTrackName(sampleId)
+    if (owner === null || !findTrack(this.document.score, owner)) return false
+    // The trim is the track's first insert in the document too.
+    return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain, author)
   }
 
   private async loadScoredChain(
@@ -1167,12 +1181,28 @@ export class LiveEngine {
     return buffer
   }
 
+  /**
+   * Turn a knob of the master reverb on the graph alone. The arrangement
+   * keeps the knobs (`meta.reverb`) and the engine follows it, so the page
+   * edits the document instead; this is for an engine nothing is saved from.
+   */
   setReverbParam(param: ReverbParam, value: number): void {
     this.plate.setParam(param, value)
   }
 
+  /** The Master fader on the graph alone; the arrangement's own master level is what the engine follows. */
   setMasterGain(value: number): void {
     this.engine.master.setLevel(value)
+  }
+
+  /** The document changed: the master reverb's knobs go where it now has them. */
+  private followReverb(): void {
+    const next = reverbOf(this.document.score)
+    const last = this.plateValues
+    for (const param of REVERB_PARAMS) {
+      if (last[param] !== next[param]) this.plate.setParam(param, next[param])
+    }
+    this.plateValues = next
   }
 
   // The vibe -------------------------------------------------------------------
@@ -1312,7 +1342,11 @@ export class LiveEngine {
     this.inputFormat?.setMode(mode)
   }
 
-  /** Hear the input or not; the strip's gate ramps, so no clicks. */
+  /**
+   * Hear the input or not on the graph alone; the strip's gate ramps, so no
+   * clicks. The switch is the arrangement's (the input track's mute), which
+   * the page edits and the engine follows.
+   */
   setLiveInputMonitor(enabled: boolean): void {
     this.input.strip.setMute(!enabled)
   }
@@ -1635,6 +1669,25 @@ export class LiveEngine {
   /** What the context reports about its own buffering. */
   latency(): ContextLatency {
     return describeContextLatency(this.context)
+  }
+
+  /** The device the engine plays to; null while it is the system's own output. */
+  get outputDeviceId(): string | null {
+    return sinkOf(this.context as SinkContext)
+  }
+
+  /**
+   * Moves the sound to another output device as it plays (null: back to the
+   * system's own). The context keeps the rate it was opened at, so a device
+   * running at another rate is resampled until audio starts again on it.
+   * Rejects where the browser cannot choose an output or does not know the device.
+   */
+  async setOutputDevice(deviceId: string | null): Promise<void> {
+    const context = this.context as SinkContext
+    if (typeof context.setSinkId !== 'function') {
+      throw new Error('This browser plays to the system output only.')
+    }
+    await context.setSinkId(deviceId ?? '')
   }
 
   /**

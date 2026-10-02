@@ -11,11 +11,14 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { findInfo } from '@kieranklaassen/live-mix/react'
+
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import SampleBrowser, {
   formatLength,
   type BrowserView,
   type FactorySampleItem,
+  type GenerateControls,
 } from '@/pages/live/sample-browser'
 import { SAMPLE_DRAG_MIME, readSampleDragData } from '@/pages/live/sample-drag'
 
@@ -52,6 +55,17 @@ const FACTORY: FactorySampleItem[] = [
 ]
 
 type Props = ComponentProps<typeof SampleBrowser>
+
+/** The row of kinds, as far as the browser needs it to draw one. */
+const GENERATE: GenerateControls = {
+  keyName: 'C major',
+  chords: ['C', 'Dm', 'Em', 'F', 'G', 'Am', 'B°'],
+  busy: null,
+  error: null,
+  onGenerate: () => {},
+  generated: new Set(),
+  onAnother: () => {},
+}
 
 function show(overrides: Partial<Props> = {}) {
   const props = {
@@ -213,13 +227,76 @@ describe('SampleBrowser Made tab', () => {
     expect(within(rows()[0]).queryByLabelText('Delete Shipped drone')).toBeNull()
   })
 
-  it('says how to get a sound made while there is none', () => {
-    show({ madeSamples: [] })
-    fireEvent.click(tab('made'))
-    expect(screen.queryByTestId('sample-list')).toBeNull()
-    expect(screen.getByTestId('sample-browser').textContent).toContain(
-      'Nothing made yet. Press a kind above for a new sound in the key of the piece, or ask the agent for one: “a slow glassy pad in D”.',
+  it('says how to get a sound made while there is none, by what can be used to make one', () => {
+    const MAKE = <p data-testid="make-row">make</p>
+    const hint = (overrides: Partial<Props>) => {
+      const view = show({ madeSamples: [], ...overrides })
+      fireEvent.click(tab('made'))
+      expect(screen.queryByTestId('sample-list')).toBeNull()
+      const said = screen.getByText(/^Nothing made yet\./)
+      const told = { text: said.textContent, info: findInfo(said, view.container)!.entry }
+      expect(undescribedControls(view.container)).toEqual([])
+      view.unmount()
+      return told
+    }
+
+    // Make with the agent behind it, and the row of kinds: both.
+    const both = hint({ make: MAKE, makeReady: true, generate: GENERATE })
+    expect(both.text).toBe(
+      'Nothing made yet. Say what you want in Make, above, or press a kind for a new sound in the key of the piece.',
     )
+    expect(both.info.text).toContain('Say what you want in Make, above, such as a slow glassy pad in D, or press a kind')
+
+    // Make is drawn but held (no agent here): the list does not point at what cannot be used.
+    const held = hint({ make: MAKE, generate: GENERATE })
+    expect(held.text).toBe('Nothing made yet. Press a kind above for a new sound in the key of the piece.')
+    expect(held.info.text).toBe(
+      'No sound has been made here yet. Press a kind in the row above for a new one in the key of the piece. It is listed here to paint with.',
+    )
+    expect(`${held.text} ${held.info.text}`).not.toContain('Make')
+    expect(hint({ make: MAKE, makeReady: false, generate: GENERATE }).text).toBe(held.text)
+
+    // Ready without a row drawn is no Make either.
+    expect(hint({ makeReady: true, generate: GENERATE }).text).toBe(held.text)
+
+    const makeOnly = hint({ make: MAKE, makeReady: true })
+    expect(makeOnly.text).toBe('Nothing made yet. Say what you want in Make, above.')
+    expect(makeOnly.info.text).not.toContain('press a kind')
+
+    const neither = hint({ make: MAKE })
+    expect(neither.text).toBe('Nothing made yet.')
+    expect(neither.info.text).toBe('No sound has been made here yet. What an agent makes is listed here to paint with.')
+  })
+
+  it('heads the made sounds, the presets and the chains with Make, and no other list', () => {
+    const order = () =>
+      [...screen.getByTestId('sample-browser').querySelectorAll('[data-testid]')]
+        .map((item) => (item as HTMLElement).dataset.testid!)
+        .filter((id) => ['make-row', 'sample-list', 'presets-panel', 'chains-panel', 'browser-tab-made'].includes(id))
+    show({
+      make: <p data-testid="make-row">make</p>,
+      presets: <p data-testid="presets-panel">presets</p>,
+      chains: <p data-testid="chains-panel">chains</p>,
+    })
+    // Factory, where the pane opens: no Make.
+    expect(screen.queryByTestId('make-row')).toBeNull()
+    fireEvent.click(tab('made'))
+    expect(order()).toEqual(['browser-tab-made', 'make-row', 'sample-list'])
+    fireEvent.click(tab('library'))
+    expect(screen.queryByTestId('make-row')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('browser-mode-presets'))
+    expect(order()).toEqual(['make-row', 'presets-panel'])
+    fireEvent.click(screen.getByTestId('browser-mode-chains'))
+    expect(order()).toEqual(['make-row', 'chains-panel'])
+    expect(screen.getAllByTestId('make-row')).toHaveLength(1)
+  })
+
+  it('has no Make where the page hands it none', () => {
+    show()
+    fireEvent.click(tab('made'))
+    expect(screen.queryByTestId('make')).toBeNull()
+    expect(rows()).toHaveLength(MADE.length)
   })
 
   it('filters the made sounds by name and says when none match', () => {

@@ -33,7 +33,7 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 
-import { MASTER_LIMITER, SYNTH_TRACK } from './arrangement-score'
+import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK } from './arrangement-score'
 import { brushTrackName, type EffectChannel, type EffectHost, type LiveEngine } from './live-engine'
 
 export type StripToolId = 'eq' | 'comp' | 'limit'
@@ -145,9 +145,9 @@ export function findStripTool(target: EffectHost, tool: StripTool): Device | nul
 /** The id the arrangement's document knows a channel's chain by, or null when the chain is not in it. */
 function scoreOwner(live: LiveEngine, channel: EffectChannel, sampleId: number | null): string | null {
   if (channel === 'master') return MASTER_OWNER
-  if (channel === 'input') return null
   if (channel === 'sound' && sampleId === null) return null
-  const owner = channel === 'instrument' ? SYNTH_TRACK : brushTrackName(sampleId!)
+  const owner =
+    channel === 'instrument' ? SYNTH_TRACK : channel === 'input' ? INPUT_TRACK : brushTrackName(sampleId!)
   return findStripHost(live.arbiter.score, owner) ? owner : null
 }
 
@@ -160,9 +160,9 @@ const stateOf = (device: { bypass: boolean } | null | undefined): StripToolState
   device ? (device.bypass ? 'off' : 'on') : 'none'
 
 /**
- * Where a channel's tools stand. The keys', a sound's and the master's are
- * read from the arrangement, which the graph follows a moment behind; the
- * mic's from the graph.
+ * Where a channel's tools stand: read from the arrangement, which the graph
+ * follows a moment behind (from the graph for a chain the arrangement does
+ * not hold).
  */
 export function stripToolStates(
   live: LiveEngine,
@@ -226,9 +226,9 @@ function laterTools(channel: EffectChannel, tool: StripTool): readonly string[] 
 /**
  * Switches a strip's tools on or off, all of them or none. On adds a tool
  * when the channel has none yet, set up for the channel; off keeps it and its
- * settings, bypassed. On the keys, a sound or the master the whole call is
- * one edit of the arrangement (saved, one undo step); the mic's chain is
- * changed on the graph, once every device it needs has been made.
+ * settings, bypassed. The whole call is one edit of the arrangement (saved,
+ * one undo step); a chain the arrangement does not hold is changed on the
+ * graph, once every device it needs has been made.
  */
 export async function setStripTools(
   live: LiveEngine,

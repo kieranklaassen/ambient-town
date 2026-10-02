@@ -149,6 +149,8 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   made?: readonly PatchRow<T>[]
   /** Deletes a made patch: the × on its row. */
   onDelete?: (patch: T) => void
+  /** A row picked from outside the list, by id: the one just made, so the foot of the list says what it is. */
+  reveal?: string | null
   /** A bar between the search and the chips (where a chain goes). */
   children?: ReactNode
 }
@@ -222,6 +224,7 @@ export default function PatchBrowser<T extends Patch>({
   error,
   made = NOTHING_MADE,
   onDelete,
+  reveal = null,
   previewMode = false,
   onPreviewModeChange,
   children,
@@ -309,6 +312,11 @@ export default function PatchBrowser<T extends Patch>({
     }
     return null
   }, [groups, pickedId])
+
+  // What was just made is picked as if it had been clicked: it is at the head of the list, under Made.
+  useEffect(() => {
+    if (reveal !== null) setPickedId(reveal)
+  }, [reveal])
 
   // What the list shows changed under it: it starts from its top again.
   useEffect(() => {

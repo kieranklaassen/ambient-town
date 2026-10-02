@@ -6,8 +6,9 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { LOCAL_AUTHOR } from '@kieranklaassen/live-mix'
+import { LOCAL_AUTHOR, findTrack, parseScore } from '@kieranklaassen/live-mix'
 
+import { INPUT_TRACK } from '@/audio/arrangement-score'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 
 import type { AgentHost } from '../host'
@@ -123,7 +124,7 @@ describe('get_channel', () => {
     expect(await ok(host, 'get_channel', { channel: 'input' })).toEqual({
       channel: 'input',
       effects: [],
-      undoable: false,
+      undoable: true,
     })
     expect(await ok(host, 'get_channel', { channel: 'sound', soundId: RAIN.id })).toEqual({
       channel: 'sound',
@@ -232,7 +233,8 @@ describe('the limiter a piece starts with on the master', () => {
 })
 
 describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at }) => {
-  const undoable = at.channel !== 'input'
+  // Every channel's chain is the arrangement's.
+  const undoable = true
 
   it('add_effect puts an effect last, on its defaults, and returns the chain', async () => {
     const { host, engine } = await audioHost()
@@ -672,15 +674,29 @@ describe.each([INSTRUMENT, INPUT])('effect edits on $title', ({ at }) => {
 describe('effect edits on the live input', () => {
   const at = INPUT.at
 
-  it('are not on the undo history', async () => {
+  it('are on the undo history, one step each, and saved with the arrangement', async () => {
     const { host } = await audioHost()
     await fill(host, at, 'tape-echo', 'dattorro')
     await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })
     await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 })
     await ok(host, 'remove_effect', { ...at, index: 0 })
-    expect((await ok(host, 'get_channel', at)).undoable).toBe(false)
-    expect((await ok(host, 'get_state')).timeline).toMatchObject({ canUndo: false, canRedo: false })
+    expect((await ok(host, 'get_channel', at)).undoable).toBe(true)
+    expect(await chainOf(host, at)).toEqual(['tape-echo'])
+    const saved = parseScore(host.arrangement.serialize())
+    expect(findTrack(saved, INPUT_TRACK)?.strip.inserts).toMatchObject([{ deviceId: 'tape-echo', params: { mix: 0.9 } }])
+
+    // The removal, the move, the turn and the two effects, newest first.
+    await ok(host, 'undo')
+    expect(await chainOf(host, at)).toEqual(['dattorro', 'tape-echo'])
+    await ok(host, 'undo')
+    expect(await chainOf(host, at)).toEqual(['tape-echo', 'dattorro'])
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', at)).effects[0].params.mix).not.toBe(0.9)
+    await ok(host, 'undo')
+    await ok(host, 'undo')
+    expect(await chainOf(host, at)).toEqual([])
     expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
+    await ok(host, 'redo')
     expect(await chainOf(host, at)).toEqual(['tape-echo'])
   })
 })
@@ -707,6 +723,9 @@ describe('effects across channels', () => {
     await fill(host, { channel: 'instrument' }, 'chorus')
     await fill(host, { channel: 'input' }, 'stereo-widener')
     await ok(host, 'undo')
+    expect(await chainOf(host, { channel: 'input' })).toEqual([])
+    expect(await chainOf(host, { channel: 'instrument' })).toEqual(['chorus'])
+    await ok(host, 'undo')
     expect(await chainOf(host, { channel: 'instrument' })).toEqual([])
     expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual(['tape-echo'])
     await ok(host, 'undo')
@@ -714,8 +733,6 @@ describe('effects across channels', () => {
     expect(await chainOf(host, { channel: 'master' })).toEqual(['dattorro'])
     await ok(host, 'undo')
     expect(await chainOf(host, { channel: 'master' })).toEqual([])
-    // The live input's chain is not the arrangement's: undo leaves it.
-    expect(await chainOf(host, { channel: 'input' })).toEqual(['stereo-widener'])
   })
 })
 
@@ -1121,17 +1138,7 @@ describe('a device the engine cannot make', () => {
     )
   }
 
-  it('is not reported as added to the live input, and the chain is as it was', async () => {
-    const { host, engine } = await audioHost()
-    await ok(host, 'add_effect', { channel: 'input', deviceId: 'tape-echo' })
-    breakDevice(engine, 'chorus')
-    const error = await refused(host, 'add_effect', { channel: 'input', deviceId: 'chorus' })
-    expect(error).toContain('The module did not load.')
-    const { effects } = await ok(host, 'get_channel', { channel: 'input' })
-    expect(effects.map((effect: Result) => effect.deviceId)).toEqual(['tape-echo'])
-  })
-
-  it.each(['master', 'instrument'] as const)('is not reported as added to the %s, and undo takes it out of the arrangement', async (channel) => {
+  it.each(['master', 'instrument', 'input'] as const)('is not reported as added to the %s, and undo takes it out of the arrangement', async (channel) => {
     const { host, engine } = await audioHost()
     const before = (await ok(host, 'get_channel', { channel })).effects.length
     breakDevice(engine, 'chorus')

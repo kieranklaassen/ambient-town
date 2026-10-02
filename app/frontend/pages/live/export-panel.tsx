@@ -122,7 +122,10 @@ function useElapsed(startedAt: number | null): number {
  * round, so the join can be heard, a one shot once. It stops as soon as the
  * files are off the screen, so nothing is left sounding without its Stop.
  */
-function useFilePlayer(shown: boolean): { playing: string | null; toggle: (file: ExportFile, loop: boolean) => void } {
+function useFilePlayer(
+  shown: boolean,
+  outputDeviceId: string | null,
+): { playing: string | null; toggle: (file: ExportFile, loop: boolean) => void } {
   const [playing, setPlaying] = useState<string | null>(null)
   const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null)
 
@@ -143,6 +146,13 @@ function useFilePlayer(shown: boolean): { playing: string | null; toggle: (file:
 
   useEffect(() => stop, [])
 
+  /** The file is heard where the app is: the output chosen in Settings lands before it starts. */
+  async function start(audio: HTMLAudioElement): Promise<void> {
+    if (outputDeviceId !== null) await audio.setSinkId?.(outputDeviceId)
+    if (player.current?.audio !== audio) return
+    await audio.play()
+  }
+
   function toggle(file: ExportFile, loop: boolean): void {
     const was = playing
     stop()
@@ -158,8 +168,9 @@ function useFilePlayer(shown: boolean): { playing: string | null; toggle: (file:
     }
     player.current = { audio, url }
     setPlaying(file.name)
-    // A browser that will not play it (no decoder for the type) leaves the cell as it was.
-    void Promise.resolve(audio.play()).catch(() => {
+    // A browser that will not play it (no decoder for the type) or will not move it to the
+    // chosen output leaves the cell as it was, rather than sounding on the wrong device.
+    void start(audio).catch(() => {
       if (player.current?.audio !== audio) return
       stop()
       setPlaying(null)
@@ -189,6 +200,8 @@ interface ExportPanelProps {
   onSave: (file: ExportFile) => void
   /** The rate the engine runs at, which is the rate of the render. */
   sampleRate: number | null
+  /** The output device the app plays to, so a written file plays back there too; null for the system's own. */
+  outputDeviceId?: string | null
   /**
    * With Realign on and sounds on lanes of their own length: the fewest
    * passes after which they are all back at their starts, null when that is
@@ -218,13 +231,14 @@ export default function ExportPanel({
   onExport,
   onSave,
   sampleRate,
+  outputDeviceId = null,
   comesRound,
   fileActions,
 }: ExportPanelProps) {
   const exporting = progress !== null
   const elapsed = useElapsed(exporting ? startedAt : null)
   // The file list, with its Play and Stop, is only there for a finished export on an open panel.
-  const player = useFilePlayer(open && !exporting && result !== null)
+  const player = useFilePlayer(open && !exporting && result !== null, outputDeviceId)
   // What is being typed, while it is not yet a number of passes (an empty field, say).
   const [draft, setDraft] = useState<string | null>(null)
   // Forty, or fewer when the piece is long: an export is one buffer in memory.

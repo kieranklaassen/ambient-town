@@ -61,6 +61,8 @@ import {
 import { standInFor } from '@/agent/testing-engine'
 
 import {
+  DEFAULT_MASTER_GAIN,
+  INPUT_TRACK,
   MASTER_LIMITER,
   SYNTH_TRACK,
   brushLaneId,
@@ -79,6 +81,8 @@ import {
   liveControl,
   liveControlFor,
   liveControlFromUnit,
+  liveControlsOf,
+  reverbOf,
   unitFromLiveControl,
   type LiveControlId,
 } from './live-controls'
@@ -1193,14 +1197,17 @@ describe('LiveEngine follows the arrangement', () => {
     const written = new ScoreDocument(createArrangementScore())
     for (const op of soundOps(written.score, { sampleId: 7, name: 'Rain' })) written.apply(op)
     written.apply({ type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 4) })
-    // As a build before this one saved it: no track for the keys.
+    // As a build before this one saved it: no track for the keys, and none for the live input.
     const old = parseScore(written.serialize())
-    old.tracks = old.tracks.filter((track) => track.id !== SYNTH_TRACK)
+    old.tracks = old.tracks.filter((track) => track.id !== SYNTH_TRACK && track.id !== INPUT_TRACK)
     const saved = new ScoreDocument(old)
 
     const { live } = await build(undefined, saved)
     expect(live.unplayable).toBeNull()
-    expect(live.document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, 'brush-7'])
+    expect(live.document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK, 'brush-7'])
+    // The live input is the document's track, there before any stream is.
+    expect(live.input.name).toBe(INPUT_TRACK)
+    expect(live.liveInputMonitor).toBe(true)
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
     expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
     expect(live.brushTrack(7)?.track.clips.all()).toHaveLength(1)
@@ -1260,10 +1267,10 @@ describe('LiveEngine follows the arrangement', () => {
       device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
     })
     const old = parseScore(written.serialize())
-    old.tracks = old.tracks.filter((track) => track.id !== SYNTH_TRACK)
+    old.tracks = []
 
     const playable = live.playable(old)!
-    expect(playable.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK])
+    expect(playable.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK])
     expect(playable.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
     // What was handed in is left as it was.
     expect(old.tracks).toEqual([])
@@ -1651,18 +1658,43 @@ describe('LiveEngine live input', () => {
     await expect(live.measureRoundTripLatency()).rejects.toThrow(/Enable the live input/)
   })
 
-  it('asks the device for a stereo pair with voice processing off', () => {
+  it('plays to the system output until told a device, and moves there as it plays', async () => {
+    const { ctx, live } = await build()
+    expect(live.outputDeviceId).toBeNull()
+    // A browser that cannot choose an output says so, and the sound stays where it is.
+    await expect(live.setOutputDevice('interface')).rejects.toThrow(/system output only/)
+
+    const sink = ctx as unknown as { sinkId: string; setSinkId: (sinkId: string) => Promise<void> }
+    sink.sinkId = ''
+    sink.setSinkId = async (sinkId) => {
+      if (sinkId === 'gone') throw new DOMException('the device gone is not found.', 'NotFoundError')
+      sink.sinkId = sinkId
+    }
+    await live.setOutputDevice('interface')
+    expect(live.outputDeviceId).toBe('interface')
+    await expect(live.setOutputDevice('gone')).rejects.toThrow(/not found/)
+    expect(live.outputDeviceId).toBe('interface')
+    // Null is the system output again, which the browser spells as no sink at all.
+    await live.setOutputDevice(null)
+    expect(sink.sinkId).toBe('')
+    expect(live.outputDeviceId).toBeNull()
+  })
+
+  it('asks the device for a stereo pair and its shortest buffer, with voice processing off', () => {
     expect(liveInputConstraints()).toEqual({
       audio: {
         echoCancellation: false,
         noiseSuppression: false,
         autoGainControl: false,
+        // The shortest capture buffer the device has, where it has a choice.
+        latency: { ideal: 0 },
         channelCount: { ideal: 2 },
       },
       video: false,
     })
     expect(liveInputConstraints('usb-interface').audio).toMatchObject({
       deviceId: { exact: 'usb-interface' },
+      latency: { ideal: 0 },
     })
   })
 
@@ -2515,28 +2547,42 @@ describe('LiveEngine chains', () => {
     await live.close()
   })
 
-  it('puts a chain on the live input straight on the graph: the last one wins', async () => {
+  it('loads a chain onto the live input as one edit of the arrangement, saved with it', async () => {
     const { ctx, live } = await build()
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')
     const echoes = registerRecorded(live, ctx, 'echo', 'delay')
-    registerRecorded(live, ctx, 'broken', 'delay', true)
-    const before = live.document.score
+    const wash = chain('wash', [{ deviceId: 'echo', preset: 'Dark' }, { deviceId: 'hall' }])
+    const inputInserts = () => findTrack(live.document.score, INPUT_TRACK)!.strip.inserts
 
-    const landed = await Promise.all([
-      live.loadChain('input', chain('first', [{ deviceId: 'hall' }])),
-      live.loadChain('input', chain('second', [{ deviceId: 'echo' }])),
+    expect(await live.loadChain('input', wash)).toBe(true)
+    expect(live.input.strip.inserts).toEqual([echoes[0].device, halls[0].device])
+    expect(live.effectIds('input')).toEqual(['echo', 'hall'])
+    expect(inputInserts().map((device) => device.id)).toEqual(['echo-1', 'hall-1'])
+    // Opened again, the piece has the chain on its live input.
+    const reopened = parseScore(live.document.serialize())
+    expect(findTrack(reopened, INPUT_TRACK)?.strip.inserts.map((device) => device.deviceId)).toEqual([
+      'echo',
+      'hall',
     ])
-    expect(landed).toEqual([false, true])
-    expect(live.input.strip.inserts).toEqual([echoes[0].device])
-    expect(halls[0].device.dispose).toHaveBeenCalledTimes(1)
 
+    // A second chain takes the first one's place, and each load is one undo step.
+    expect(await live.loadChain('input', chain('dry-hall', [{ deviceId: 'hall' }]))).toBe(true)
+    expect(live.effectIds('input')).toEqual(['hall'])
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.effectIds('input')).toEqual(['echo', 'hall'])
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.effectIds('input')).toEqual([])
+    expect(live.document.canUndo).toBe(false)
+
+    // A chain it cannot make leaves the input and the arrangement as they were.
+    const before = live.document.score
     await expect(
-      live.loadChain('input', chain('bad', [{ deviceId: 'hall' }, { deviceId: 'broken' }])),
-    ).rejects.toThrow(/would not load/)
-    expect(live.input.strip.inserts).toEqual([echoes[0].device])
-    expect(live.effectIds('input')).toEqual(['echo'])
-    // The live input is not in the arrangement.
+      live.loadChain('input', chain('bad', [{ deviceId: 'hall' }, { deviceId: 'missing' }])),
+    ).rejects.toThrow(/"bad" cannot be loaded/)
     expect(live.document.score).toBe(before)
+    expect(live.effectIds('input')).toEqual([])
     await live.close()
   })
 })
@@ -2834,23 +2880,30 @@ describe('ControlSurface over the LiveEngine', () => {
     expect(live.plate.getParam('mix')).toBeCloseTo(64 / 127)
     expect(live.plate.getParam('decay')).toBeCloseTo(0.99 * (64 / 127))
 
-    // A MIDI switch on the monitor: ≥ 64 is on (mute off), below is off.
+    // A MIDI switch on the monitor: ≥ 64 is on (mute off), below is off. It
+    // is an edit of the arrangement, on the graph once that is rendered.
     surface.handle(cc(20, 63))
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(false)
     surface.handle(cc(20, 64))
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(true)
 
     // A pad on a continuous target sets from velocity; the release does nothing.
     surface.handle(noteOn(37, 127))
+    await live.whenRendered()
     expect(live.synth.strip.level).toBe(1.5)
     surface.handle(noteOn(37, 64))
+    await live.whenRendered()
     expect(live.synth.strip.level).toBeCloseTo((64 / 127) * 1.5)
     expect(surface.handle(noteOff(37))).toMatchObject({ consumed: true, applied: [] })
+    await live.whenRendered()
     expect(live.synth.strip.level).toBeCloseTo((64 / 127) * 1.5)
 
     // Channels match: CC 7 on channel 2 is the master, on channel 1 nothing.
     ctx.currentTime = 2
     surface.handle(cc(7, 127, 2))
+    await live.whenRendered()
     expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args).toEqual([1.5, 2, 0.005])
     expect(surface.handle(cc(7, 0, 1))).toMatchObject({ consumed: false, applied: [] })
 
@@ -2899,9 +2952,11 @@ describe('ControlSurface over the LiveEngine', () => {
     })
     expect(live.liveInputMonitor).toBe(true)
     surface.handle(noteOn(36))
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(false)
     expect(surface.handle(noteOff(36))).toMatchObject({ consumed: true, applied: [] })
     surface.handle(noteOn(36))
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(true)
 
     surface.beginLearn(decay)
@@ -2932,10 +2987,13 @@ describe('ControlSurface over the LiveEngine', () => {
       output: { min: 1, max: 0 },
     })
     surface.handle(cc(20, 63))
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(false)
     surface.handle(cc(20, 64))
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(true)
     surface.handle(cc(20, 127))
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(true)
 
     // What was saved is the normalised table, not the one learn produced.
@@ -2954,7 +3012,7 @@ describe('ControlSurface over the LiveEngine', () => {
     expect(data.has(MIDI_MAP_STORAGE_KEY)).toBe(false)
   })
 
-  it('takes the on-screen controls through the same ramped setters as before', async () => {
+  it('takes the on-screen controls to the same ramped setters, by way of the arrangement', async () => {
     const { ctx, live, surface } = await buildWithSurface('')
     const [, plateNode] = ctx.workletNodes
     const set = (id: LiveControlId, value: number) => {
@@ -2971,32 +3029,118 @@ describe('ControlSurface over the LiveEngine', () => {
       { paramId: DATTORRO_PARAMS.damping.id, value: 0.2 },
       { paramId: DATTORRO_PARAMS.predelayMs.id, value: 10 },
     ])
+    // The plate follows the document as it changes; the strips take theirs when it is rendered.
+    expect(reverbOf(live.document.score)).toEqual({ mix: 0.5, decay: 0.8, damping: 0.2, predelayMs: 10 })
     ctx.currentTime = 1
     set('master.gain', 0.6)
+    await live.whenRendered()
+    expect(live.document.score.master.level).toBe(0.6)
     expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args).toEqual([0.6, 1, 0.005])
 
     ctx.currentTime = 4
     set('synth.level', 0.7)
+    set('synth.pan', -0.5)
+    await live.whenRendered()
     expect(live.synth.strip.level).toBe(0.7)
     expect(live.synth.strip.fader.gain.lastEvent('setTargetAtTime')?.args).toEqual([0.7, 4, 0.005])
-    set('synth.pan', -0.5)
     expect(live.synth.strip.pan).toBe(-0.5)
     expect(live.synth.strip.panner.pan.lastEvent('setTargetAtTime')?.args).toEqual([-0.5, 4, 0.005])
     set('clips.level', 1.2)
     set('clips.pan', 0.25)
+    await live.whenRendered()
     expect(live.clips.strip.level).toBe(1.2)
     expect(live.clips.strip.pan).toBe(0.25)
     set('input.level', 0.3)
     set('input.pan', 1)
+    await live.whenRendered()
     expect(live.input.strip.level).toBe(0.3)
     expect(live.input.strip.pan).toBe(1)
     set('input.monitor', 0)
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(false)
     expect(live.input.strip.gate.gain.lastEvent('setTargetAtTime')?.args).toEqual([0, 4, 0.005])
     set('input.monitor', 1)
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(true)
+    // Every one of them is in the document, where the page reads its knobs.
+    expect(liveControlsOf(live.document.score)).toEqual({
+      'reverb.mix': 0.5,
+      'reverb.decay': 0.8,
+      'reverb.damping': 0.2,
+      'reverb.predelayMs': 10,
+      'master.gain': 0.6,
+      'synth.level': 0.7,
+      'synth.pan': -0.5,
+      'clips.level': 1.2,
+      'clips.pan': 0.25,
+      'input.level': 0.3,
+      'input.pan': 1,
+      'input.monitor': 1,
+    })
     // The synth still reaches the output through its materialised strip.
     expect(ctx.workletNodes[0].reaches(ctx.destination)).toBe(true)
+  })
+
+  it('makes a turn of a workstation control one undo step, on the plate and on a strip alike', async () => {
+    const { ctx, live, surface } = await buildWithSurface('')
+    const set = (id: LiveControlId, value: number) => {
+      const spec = liveControl(id)
+      return surface.set(spec.target, unitFromLiveControl(spec, value))
+    }
+    // A turn is many writes of one control.
+    set('reverb.decay', 0.8)
+    set('reverb.decay', 0.9)
+    set('master.gain', 0.7)
+    set('master.gain', 0.6)
+    await live.whenRendered()
+    expect(live.plate.getParam('decay')).toBe(0.9)
+    expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.6)
+
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.document.score.master.level).toBe(DEFAULT_MASTER_GAIN)
+    expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(DEFAULT_MASTER_GAIN)
+    expect(live.plate.getParam('decay')).toBe(0.9)
+    live.document.undo()
+    expect(live.plate.getParam('decay')).toBe(DATTORRO_PARAMS.decay.default)
+    expect(reverbOf(live.document.score).decay).toBe(DATTORRO_PARAMS.decay.default)
+    expect(live.document.canUndo).toBe(false)
+
+    live.document.redo()
+    expect(live.plate.getParam('decay')).toBe(0.9)
+    live.document.redo()
+    await live.whenRendered()
+    expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.6)
+    await live.close()
+  })
+
+  it('opens a piece with the reverb, the Master fader and the live input as it was saved with them', async () => {
+    const written = new ScoreDocument(createArrangementScore())
+    written.apply({ type: 'score.setMeta', patch: { reverb: { mix: 0.6, decay: 0.9 } } })
+    written.apply({ type: 'strip.set', owner: 'master', param: 'level', value: 0.5 })
+    written.apply({ type: 'strip.mute', owner: INPUT_TRACK, mute: true })
+    written.apply({ type: 'strip.set', owner: INPUT_TRACK, param: 'level', value: 0.4 })
+    const { ctx, live } = await build(undefined, new ScoreDocument(parseScore(written.serialize())))
+    const [, plateNode] = ctx.workletNodes
+
+    // The plate is made on its knobs, not turned to them: nothing is posted, and the two not named are at their defaults.
+    const made = plateNode.options?.processorOptions as { params: [number, number][] }
+    expect(made.params).toEqual(
+      expect.arrayContaining([
+        [DATTORRO_PARAMS.mix.id, 0.6],
+        [DATTORRO_PARAMS.decay.id, 0.9],
+        [DATTORRO_PARAMS.damping.id, DATTORRO_PARAMS.damping.default],
+        [DATTORRO_PARAMS.predelayMs.id, DATTORRO_PARAMS.predelayMs.default],
+      ]),
+    )
+    expect(setParams(plateNode)).toEqual([])
+    expect(live.plate.getParam('mix')).toBe(0.6)
+    expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.5)
+    expect(live.liveInputMonitor).toBe(false)
+    expect(live.input.strip.level).toBe(0.4)
+    // Opening is nothing to undo.
+    expect(live.document.canUndo).toBe(false)
+    await live.close()
   })
 
   it('reports what a controller wrote so the knobs can follow', async () => {
@@ -3016,6 +3160,7 @@ describe('ControlSurface over the LiveEngine', () => {
       ['input.monitor', 0],
       ['synth.level', 1.5],
     ])
+    await live.whenRendered()
     expect(live.liveInputMonitor).toBe(false)
   })
 

@@ -157,6 +157,8 @@ interface PresetBrowserProps extends PreviewModeProps {
   /** Presets made in the app, listed first; `onDelete` is the × on their rows. */
   made?: readonly PresetPatch[]
   onDelete?: (preset: PresetPatch) => void
+  /** The preset just made, by id: the list picks it. */
+  reveal?: string | null
 }
 
 /** Instrument presets: the picked one loads, instrument and effects, onto the Keys channel. */
@@ -172,6 +174,7 @@ export function PresetBrowser({
   onPreview,
   made = NONE_MADE,
   onDelete,
+  reveal,
   previewMode,
   onPreviewModeChange,
 }: PresetBrowserProps) {
@@ -226,6 +229,7 @@ export function PresetBrowser({
       rows={rows}
       made={madeRows}
       onDelete={onDelete}
+      reveal={reveal}
       categories={FACTORY_PRESET_CATEGORIES}
       enabled={enabled}
       canLoad={canLoad}
@@ -336,6 +340,8 @@ interface ChainBrowserProps extends PreviewModeProps {
   /** Chains made in the app, listed first; `onDelete` is the × on their rows. */
   made?: readonly ChainPatch[]
   onDelete?: (chain: ChainPatch) => void
+  /** The chain just made, by id: the list picks it. */
+  reveal?: string | null
 }
 
 /** Effect chains: the picked one replaces the effects of the channel lit in the Onto bar. */
@@ -352,6 +358,7 @@ export function ChainBrowser({
   onPreview,
   made = NONE_MADE,
   onDelete,
+  reveal,
   previewMode,
   onPreviewModeChange,
 }: ChainBrowserProps) {
@@ -388,6 +395,7 @@ export function ChainBrowser({
       rows={CHAIN_ROWS}
       made={madeRows}
       onDelete={onDelete}
+      reveal={reveal}
       categories={FACTORY_CHAIN_CATEGORIES}
       enabled={enabled}
       canLoad={!needsSound}
@@ -408,11 +416,7 @@ export function ChainBrowser({
             ? 'Eight seconds of the chain at work on a dry electric piano, as there is no sound to hear it on.'
             : 'Eight seconds of the chain at work on a dry electric piano. With Onto on Strokes, it is heard on the painted sound instead.'
       }
-      loadInfo={`Replaces the effects on ${onto} with the effects of this chain. ${
-        channel === 'input'
-          ? `On ${target} the chain is not saved with the arrangement, and undo does not take it back.`
-          : 'Undo takes it back.'
-      }`}
+      loadInfo={`Replaces the effects on ${onto} with the effects of this chain. Undo takes it back.`}
       holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}
       detailInfo="The chips on the row name its effects, in the order the signal runs through them."
       error={error ?? preview.error}

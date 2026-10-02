@@ -59,8 +59,9 @@ describe('the parity matrix', () => {
     const { actions, byAgent, personOnly } = coverageCounts()
     expect(byAgent + personOnly).toBe(actions)
     // The seventh is a login too: SoundCloud's own, on its own page. The eighth is putting a
-    // track on SoundCloud for anyone to hear, which cannot be taken back from here.
-    expect(personOnly).toBeLessThanOrEqual(8)
+    // track on SoundCloud for anyone to hear, which cannot be taken back from here. The ninth is a
+    // credential, as a login is: the API key the person gives the desktop app for its agent window.
+    expect(personOnly).toBeLessThanOrEqual(9)
   })
 
   // `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites the document's tables.

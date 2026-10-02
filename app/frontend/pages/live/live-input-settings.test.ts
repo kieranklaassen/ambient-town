@@ -4,6 +4,8 @@ import {
   ASSUMED_INPUT_LATENCY_SEC,
   DEFAULT_INPUT_SETTINGS,
   INPUT_SETTINGS_KEY,
+  microphoneRefusal,
+  outputPath,
   readInputSettings,
   storeInputSettings,
   takeLatency,
@@ -71,6 +73,37 @@ describe('input settings', () => {
   })
 })
 
+describe('the way out a round trip was timed through', () => {
+  const context = { sampleRate: 48000, baseLatencySec: 128 / 48000, outputLatencySec: 0.012 }
+
+  it('is the output device, its rate and the buffer it gave', () => {
+    expect(outputPath('interface', context)).toBe('interface@48000/128')
+    expect(outputPath(null, context)).toBe('system@48000/128')
+    expect(outputPath(null, null)).toBeNull()
+  })
+
+  it('is another one on another device, another buffer or another rate', () => {
+    const here = outputPath('interface', context)
+    expect(outputPath('speakers', context)).not.toBe(here)
+    expect(outputPath('interface', { ...context, baseLatencySec: 256 / 48000 })).not.toBe(here)
+    expect(outputPath('interface', { ...context, sampleRate: 96000 })).not.toBe(here)
+    // What the device adds after the buffer is filled in a moment after audio starts: the same way out.
+    expect(outputPath('interface', { ...context, outputLatencySec: 0 })).toBe(here)
+  })
+
+  it('is kept with the round trip, and a record from before it was kept still reads', () => {
+    const storage = memoryStorage()
+    const roundTrip = { deviceId: 'mic', sec: 0.0184, output: 'interface@48000/128' }
+    storeInputSettings(storage, { ...DEFAULT_INPUT_SETTINGS, roundTrip })
+    expect(readInputSettings(storage).roundTrip).toEqual(roundTrip)
+    const old = JSON.stringify({ roundTrip: { deviceId: 'mic', sec: 0.03 } })
+    expect(readInputSettings(memoryStorage({ [INPUT_SETTINGS_KEY]: old })).roundTrip).toEqual({
+      deviceId: 'mic',
+      sec: 0.03,
+    })
+  })
+})
+
 describe('takeLatency', () => {
   const context = { sampleRate: 48000, baseLatencySec: 0.005, outputLatencySec: 0.012 }
 
@@ -90,5 +123,27 @@ describe('takeLatency', () => {
   it('assumes one capture buffer for an input the browser says nothing about', () => {
     const estimate = takeLatency({ measuredSec: null, context: null, trackLatencySec: null })
     expect(estimate).toEqual({ sec: ASSUMED_INPUT_LATENCY_SEC, source: 'estimated' })
+  })
+})
+
+describe('microphoneRefusal', () => {
+  it('says in the app\'s own words why a microphone did not open', () => {
+    expect(microphoneRefusal(new DOMException('Permission denied', 'NotAllowedError'))).toBe(
+      'The microphone is not allowed on this page.',
+    )
+    expect(microphoneRefusal(new DOMException('Requested device not found', 'NotFoundError'))).toBe(
+      'No microphone was found.',
+    )
+    expect(microphoneRefusal(new DOMException('Could not start audio source', 'NotReadableError'))).toBe(
+      'The microphone is in use elsewhere or could not be started.',
+    )
+    expect(microphoneRefusal(new DOMException('Something new', 'UnknownError'))).toBe(
+      'The microphone could not be opened.',
+    )
+    expect(microphoneRefusal('nope')).toBe('The microphone could not be opened.')
+  })
+
+  it('passes on a reason the app wrote itself', () => {
+    expect(microphoneRefusal(new Error('No audio input in this browser.'))).toBe('No audio input in this browser.')
   })
 })

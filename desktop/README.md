@@ -129,6 +129,30 @@ The downloaded app has the bridge too. Its line runs a file inside the app
 with `node`, so Node has to be on the machine, and the line is run again if
 the app is moved (copy it from Settings once the app is in Applications).
 
+## The agent window
+
+The **Agent** button's chat works here without a server: the app asks the
+model itself, with an Anthropic API key it finds on this computer. It looks
+for a key you gave it, then `ANTHROPIC_API_KEY` where the app was started,
+then the same as your login shell sets it (an app opened from the Finder does
+not see `~/.zshrc`, so the shell is asked once at launch), then the `env` of
+Claude Code's settings (`~/.claude/settings.json`). **Settings**, **Agent
+key** says where the key in use came from and how it ends; **Off** stops the
+app looking, **Look again** looks once more, and **Use key on clipboard**
+keeps a key you copied as the app's own, in `~/.ambient-live/agent.json`,
+readable by your user only.
+
+Being signed in to Claude Code does not give the app a key. That login is
+Anthropic's for Claude Code and its own apps, so the app never opens Claude
+Code's credentials and passes over a login token (`sk-ant-oat…`). Create an
+API key at platform.claude.com, copy it, and press **Use key on clipboard**:
+that is the whole of the set-up, and it leaves Claude Code on your
+subscription, which exporting `ANTHROPIC_API_KEY` in the shell does not.
+
+The key stays in the app's main process and goes to Anthropic, nowhere else.
+The page is told its source and its last four characters. `docs/agent-native.md`
+has the rest.
+
 ## Keys
 
 Every key in `docs/shortcuts.md` is the app's here. The menu bar holds no key
@@ -176,8 +200,11 @@ engine's load. `docs/performance-meter.md` has the rest.
 
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
-through both, the CPU and memory figures, a restart, the menu's keys, and a
-launch without the host. It uses the two small plug-ins live-mix builds for
+through both, the CPU and memory figures, a restart, the menu's keys, a
+launch without the host, and the agent window's key: none in an empty home, a
+key from the clipboard, a conversation with a tool call through it, a key a
+login bash exports, and the switch. The keys there are made up and the model
+is a stand-in on the same machine. It uses the two small plug-ins live-mix builds for
 its own tests (build the host with `--test-plugins` for that). CI runs it on
 Linux from the checkout. The **Desktop app** workflow runs it on a Mac runner
 against the packaged app, taken out of the disk image as a person would
@@ -189,7 +216,10 @@ Mac's question about an unsigned download, sound out of a real audio device,
 plug-in editor windows on a real desktop, commercial plug-ins such as
 ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two
 machines, and a Push (the
-test only sees that the page has WebUSB and the Push block).
+test only sees that the page has WebUSB and the Push block). Nor the agent
+window against Anthropic itself: no real key and no real model has answered
+it, zsh has not been asked for a key (bash has), and the app has not been
+opened from the Finder with a key in `~/.zshrc`.
 
 ## Settings
 
@@ -197,7 +227,10 @@ test only sees that the page has WebUSB and the Push block).
 | -------------------------- | --------------------------------------------------------------- |
 | `AMBIENT_LIVE_PLUGIN_HOST` | A host binary or build directory other than `desktop/build/host` |
 | `AMBIENT_LIVE_SITE`        | A built page other than `standalone/dist`                       |
-
+| `ANTHROPIC_API_KEY`        | The agent window's key, when set where the app is started       |
+| `AMBIENT_LIVE_AGENT_MODEL` | The agent window's model; `claude-sonnet-5-5` unless set        |
+| `ANTHROPIC_API_BASE`       | Another host speaking Anthropic's API; it is sent the key       |
+| `AMBIENT_LIVE_HOME`        | Another folder than `~/.ambient-live` for the bridge's file and the given key |
 | `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
 
 In the packaged app the page and the host come from inside it and the first
