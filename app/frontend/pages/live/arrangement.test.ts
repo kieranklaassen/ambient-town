@@ -3,7 +3,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 
 import { brushLaneId, createArrangementScore, soundOps, tempoOf } from '@/audio/arrangement-score'
-import { DEFAULT_BPM, LOOP_LENGTH_SEC, MAX_BPM, MIN_BPM, SNAP_SEC, setFieldTempo } from '@/audio/tempo'
+import {
+  DEFAULT_BARS,
+  DEFAULT_BPM,
+  FIELD_BARS,
+  FIELD_BEATS,
+  LOOP_LENGTH_SEC,
+  MAX_BPM,
+  MIN_BPM,
+  SNAP_SEC,
+  setFieldBars,
+  setFieldTempo,
+} from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { realignHorizonSec, realignPlan } from '@/audio/realign'
@@ -2297,5 +2308,257 @@ describe('tempo', () => {
     expect(late.startSec).toBe(14)
     expect(late.durationSec).toBe(4)
     expect(LOOP_LENGTH_SEC).toBe(16)
+  })
+})
+
+describe('the length of the piece', () => {
+  afterEach(() => {
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  /** A stroke per start time, each 4 s of one sound. */
+  function painted(...starts: number[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.commit(
+      starts.map((startSec, index) => stroke({ id: `s${index}`, startSec })),
+      'Paint',
+    )
+    return arrangement
+  }
+  const spans = (arrangement: Arrangement) =>
+    arrangement.strokes.map((kept) => [kept.startSec, kept.durationSec])
+
+  it('is sixteen bars until it is changed, and a piece saved before it had a length is too', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.snapshot.bars).toBe(16)
+    expect(FIELD_BARS).toBe(16)
+    expect(arrangement.score.meta?.length).toBeUndefined()
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 32 })
+  })
+
+  it('made longer, has empty bars at its end: the loop, the field and the document all run to it', () => {
+    const arrangement = painted(3, 20)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setBars(32)).toBe(32)
+    expect(arrangement.bars).toBe(32)
+    expect(arrangement.snapshot.bars).toBe(32)
+    expect(FIELD_BARS).toBe(32)
+    expect(FIELD_BEATS).toBe(128)
+    expect(LOOP_LENGTH_SEC).toBe(64)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 64 })
+    expect(arrangement.score.meta?.length).toEqual({ bars: 32 })
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [20, 4],
+    ])
+    // One undo step, which takes the length back with it.
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 32 })
+  })
+
+  it('holds a length to whole bars between one and 256', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.setBars(0)).toBe(1)
+    expect(LOOP_LENGTH_SEC).toBe(2)
+    expect(arrangement.setBars(1000)).toBe(256)
+    expect(LOOP_LENGTH_SEC).toBe(512)
+    expect(arrangement.setBars(23.6)).toBe(24)
+    const steps = arrangement.undoSteps.length
+    // The length it has is no edit.
+    expect(arrangement.setBars(24)).toBe(24)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+  })
+
+  it('made shorter, loses what starts past the new end and cuts what runs over it, in one step', () => {
+    const arrangement = painted(3, 14, 20)
+    arrangement.setMarkers(
+      [
+        { id: 'm1', sec: 4, name: 'In' },
+        { id: 'm2', sec: 16, name: 'At the end' },
+        { id: 'm3', sec: 24, name: 'Late' },
+      ],
+      'Set markers',
+    )
+    const steps = arrangement.undoSteps.length
+    // Eight bars are 16 s: the stroke at 14 runs 2 s over, the one at 20 starts past it.
+    arrangement.setBars(8)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 2],
+    ])
+    // A marker on the new end has no place either: the loop comes round there.
+    expect(arrangement.snapshot.markers.map((marker) => marker.id)).toEqual(['m1'])
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(16)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 4],
+      [20, 4],
+    ])
+    expect(arrangement.snapshot.markers.map((marker) => marker.id)).toEqual(['m1', 'm2', 'm3'])
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.bars).toBe(8)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 2],
+    ])
+  })
+
+  it('dragged in and back out in one gesture, loses nothing and is one undo step', () => {
+    const arrangement = painted(3, 14, 20)
+    const steps = arrangement.undoSteps.length
+    arrangement.beginGesture()
+    for (const bars of [12, 8, 4, 2, 6, 11, 16, 20]) arrangement.setBars(bars)
+    arrangement.endGesture()
+    expect(arrangement.bars).toBe(20)
+    // Cut from the piece as the drag found it, not from what the shortest length left.
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 4],
+      [20, 4],
+    ])
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(16)
+
+    // Let go while it is short, the cut is what stays.
+    arrangement.beginGesture()
+    for (const bars of [12, 8, 4]) arrangement.setBars(bars)
+    arrangement.endGesture()
+    expect(spans(arrangement)).toEqual([[3, 4]])
+    // And the next drag starts from that: what was cut does not come back by itself.
+    arrangement.beginGesture()
+    arrangement.setBars(16)
+    arrangement.endGesture()
+    expect(spans(arrangement)).toEqual([[3, 4]])
+  })
+
+  it('duplicates the loop: twice the bars, with every stroke painted again in the second half', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set markers')
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.bars).toBe(32)
+    expect(LOOP_LENGTH_SEC).toBe(64)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 4],
+      [35, 4],
+      [46, 4],
+    ])
+    // Copies are strokes of their own, and markers are not copied.
+    expect(new Set(arrangement.strokes.map((kept) => kept.id)).size).toBe(4)
+    expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([4])
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(16)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [14, 4],
+    ])
+  })
+
+  it('copies a stroke as it is: its row, its fades, its level line and where in its sound it starts', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit(
+      [stroke({ row: 5, rows: 3, fadeInSec: 0.5, fadeOutSec: 1, gainDb: -6, automation: [[0.25, 0.4]] })],
+      'Paint',
+    )
+    arrangement.duplicateBars()
+    const [first, copy] = arrangement.strokes
+    expect(copy).toMatchObject({ ...first, id: copy.id, startSec: first.startSec + 32 })
+    expect(copy.id).not.toBe(first.id)
+  })
+
+  it('does not duplicate a piece that would be longer than 256 bars', () => {
+    const arrangement = painted(3)
+    arrangement.setBars(128)
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.bars).toBe(256)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.duplicateBars()).toBe(false)
+    expect(arrangement.bars).toBe(256)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+  })
+
+  it('keeps its bars when the tempo changes, and an undo across a tempo change brings bars back, not seconds', () => {
+    const arrangement = painted(3)
+    arrangement.setBars(8)
+    arrangement.setTempo(60)
+    expect(arrangement.bars).toBe(8)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 32 })
+    arrangement.setBars(24)
+    expect(LOOP_LENGTH_SEC).toBe(96)
+    arrangement.setTempo(120)
+    expect(LOOP_LENGTH_SEC).toBe(48)
+    // Back to eight bars, which were set at another tempo: 16 s at this one.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(8)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 16 })
+  })
+
+  it('is saved with the piece and read back by whoever opens it', () => {
+    const other = painted(3, 40)
+    other.setBars(40)
+    other.setTempo(96)
+    const saved = parseScore(other.serialize())
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+    const reopened = new Arrangement(saved)
+    expect(reopened.bars).toBe(40)
+    expect(FIELD_BARS).toBe(40)
+    expect(LOOP_LENGTH_SEC).toBe(100)
+    expect(reopened.strokes.map((kept) => kept.startSec)).toEqual(other.strokes.map((kept) => kept.startSec))
+
+    // Another piece put in its place is read at its own length.
+    reopened.replace()
+    expect(reopened.bars).toBe(16)
+    expect(FIELD_BARS).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+  })
+
+  it('plans the lanes of a realign again over the new length, in the same step', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit(
+      [7, 8, 9].map((sampleId, index) => stroke({ id: `s${index}`, sampleId, startSec: index * 4 })),
+      'Paint',
+    )
+    arrangement.setRealign('10m')
+    const lanes = () => soundsOf(arrangement.score).map((sound) => sound.laneSec)
+    expect(lanes()).toEqual(realignPlan('10m', 3, 32).lengthsSec)
+
+    arrangement.duplicateBars()
+    expect(lanes()).toEqual(realignPlan('10m', 3, 64).lengthsSec)
+    expect(lanes()[0]).toBe(64)
+    expect(arrangement.snapshot.meetsEverySec).toBe(realignHorizonSec('10m', 64))
+
+    arrangement.setBars(8)
+    expect(lanes()).toEqual(realignPlan('10m', 3, 16).lengthsSec)
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(16)
+    expect(lanes()).toEqual(realignPlan('10m', 3, 32).lengthsSec)
+  })
+
+  it('tells whoever listens after the field already has the new length', () => {
+    const arrangement = painted(3)
+    const seen: number[] = []
+    arrangement.onChange(() => seen.push(LOOP_LENGTH_SEC))
+    arrangement.setBars(4)
+    arrangement.undo()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen[0]).toBe(8)
+    expect(seen[seen.length - 1]).toBe(32)
   })
 })

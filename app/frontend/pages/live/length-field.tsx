@@ -10,9 +10,7 @@ import { MAX_BARS, MIN_BARS, barsLabel, clampBars } from '@/audio/tempo'
 
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
-
-/** How many bars Shift and an arrow key step by: a bar at a time is slow going in a long piece. */
-export const BARS_SHIFT_STEP = 4
+import { LENGTH_SHIFT_STEP } from './use-length-drag'
 
 /** What the Bars field says when hovered. */
 export function barsTitle(bars: number): string {
@@ -43,7 +41,8 @@ export default function LengthField({ bars, onChange, onDuplicate }: LengthField
   const full = bars * 2 > MAX_BARS
 
   function commit() {
-    const typed = draft === null ? Number.NaN : Number(draft)
+    // Emptied and left, the field shows the length again: nothing was asked for.
+    const typed = draft === null || draft === '' ? Number.NaN : Number(draft)
     setDraft(null)
     if (Number.isFinite(typed) && clampBars(typed) !== bars) onChange(clampBars(typed))
   }
@@ -62,7 +61,7 @@ export default function LengthField({ bars, onChange, onDuplicate }: LengthField
           infoText(
             `How long the piece is: ${barsLabel(bars)} now, ${MIN_BARS} to ${MAX_BARS}. The loop, the ruler and an export all run to that end, and the brace along the top of the ruler shows it.`,
             'Longer adds empty bars to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.',
-            `Type a length and press Return, or step it with the arrow keys (Shift for ${BARS_SHIFT_STEP} bars).`,
+            `Type a length and press Return, or step it with the arrow keys (Shift for ${LENGTH_SHIFT_STEP} bars).`,
           ),
         )}
       >
@@ -83,7 +82,7 @@ export default function LengthField({ bars, onChange, onDuplicate }: LengthField
               queueMicrotask(() => field.blur())
             } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault()
-              const step = (event.shiftKey ? BARS_SHIFT_STEP : 1) * (event.key === 'ArrowUp' ? 1 : -1)
+              const step = (event.shiftKey ? LENGTH_SHIFT_STEP : 1) * (event.key === 'ArrowUp' ? 1 : -1)
               const next = clampBars(bars + step)
               setDraft(null)
               if (next !== bars) onChange(next)

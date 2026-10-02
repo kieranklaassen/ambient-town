@@ -141,6 +141,7 @@ import {
   stepZoom,
   storeFollow,
   storeZoom,
+  zoomMax,
   type FollowState,
 } from './timeline-view'
 import SettingsMenu from './settings-menu'
@@ -304,6 +305,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     age,
     markers,
     bpm,
+    bars,
     vibe,
     canUndo,
     canRedo,
@@ -685,7 +687,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     resetSchedule,
     adoptEngine,
     retime,
-  } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions, linkRef })
+  } = useClipTransport({ engineRef, started, loopEnabled, bars, onPlay: stopAuditions, linkRef })
   changeTransportRef.current = changeTransport
   // Play, held, is a hand on the tape: dragged, it pushes and pulls the timeline's speed.
   const { tape, hold: holdTape } = useTape({
@@ -875,6 +877,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setZoom(kept)
     storeZoom(browserStorage(), kept)
   }, [])
+
+  // A piece made shorter zooms in less far: the zoom comes back to what it allows.
+  useEffect(() => {
+    if (zoom > zoomMax(bars)) changeZoom(zoom)
+  }, [bars, changeZoom, zoom])
 
   const changeFollow = useCallback((next: boolean) => {
     setFollow(next)
@@ -1608,6 +1615,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSelectedId(copy.id)
   }
 
+  /**
+   * How long the piece is, in bars: the end of the brace on the ruler, and
+   * Bars above it. A stroke cut off by a nearer end is no longer selected.
+   */
+  function changeBars(next: number) {
+    arrangement.setBars(next)
+    if (selectedId !== null && !arrangement.strokes.some((stroke) => stroke.id === selectedId)) {
+      setSelectedId(null)
+    }
+  }
+
+  /** Twice the piece, with everything painted again in the second half: Live's Duplicate Time. */
+  function duplicateLoop() {
+    arrangement.duplicateBars()
+  }
+
   function clearField() {
     arrangement.commit([], 'Clear field')
     setSelectedId(null)
@@ -1897,7 +1920,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         if (selected) changeClip(reverseClip(selected))
         return
       case 'stroke.duplicate':
-        duplicateSelected()
+        // With no stroke to duplicate, the loop is what is duplicated.
+        if (selected) duplicateSelected()
+        else duplicateLoop()
+        return
+      case 'loop.duplicate':
+        duplicateLoop()
         return
       case 'nudge.left':
         nudge(-1)
@@ -2333,6 +2361,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onNext: () => stepMarker(1),
             }}
             bpm={bpm}
+            bars={bars}
             onBpmChange={changeTempo}
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
@@ -2746,6 +2775,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           playheadSec={playheadSec}
           startSec={startSec}
           lanePlayheads={laneHeads}
+          bars={bars}
+          loopEnabled={loopEnabled}
+          onBarsChange={changeBars}
           onSeek={placePlayhead}
           zoom={zoom}
           onZoomChange={changeZoom}
@@ -2849,6 +2881,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 meetsInSec,
                 lanes: ownLanes,
               }}
+              length={{ bars, onChange: changeBars, onDuplicate: duplicateLoop }}
               vibe={vibe}
               onVibeChange={(change) => arrangement.setVibe(change)}
               mixShown={stripView === 'mix'}

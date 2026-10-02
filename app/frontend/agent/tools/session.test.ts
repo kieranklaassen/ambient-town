@@ -44,6 +44,7 @@ describe('get_state', () => {
       tapeSpeed: 1,
       loop: true,
       bpm: 120,
+      bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       seed: 1,

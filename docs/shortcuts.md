@@ -13,11 +13,12 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start |
 | F9 | Record | Record the live input onto the field, and stop |
 | Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
-| Mod+L | Loop selection | Loop on and off |
+| Mod+L | Loop selection | Loop on and off. The brace along the top of the ruler is the loop: lit while it is on, as long as the piece, and its end drags |
 | ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker a beat; with none selected, the playhead |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
-| Mod+D | Duplicate | Duplicate the selected stroke |
+| Mod+D | Duplicate | Duplicate the selected stroke. With no stroke selected, the whole loop, as Mod+Shift+D does |
+| Mod+Shift+D | Duplicate Time | Duplicate the loop: the piece is twice as long, with everything painted again in the second half |
 | Delete | Delete | Remove the selected stroke or marker |
 | Mod+R | Rename | Name the selected marker, typed where it stands |
 | Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same |

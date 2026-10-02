@@ -18,7 +18,6 @@ import {
 import type { ScaleLock } from '@/audio/play-tools'
 import { keyLine, keysLine } from './info-keys'
 import { LIST_FRAME } from './instrument-rack'
-import { FIELD_BARS } from '@/audio/tempo'
 
 /** The chord control's state, as the page holds it and the panel shows it. */
 export interface ChordTools {
@@ -198,7 +197,7 @@ export default function ChordsPanel({
     }Choosing a feel brings its own rhythm with it.`,
     rhythm:
       'Whether each chord sounds for its whole length (Sustain) or is struck again and again: in halves, quarters or eighths of a bar, or on the offbeats.',
-    length: `How long each chord lasts before the next one starts, in bars. At 4 bars each, the four chords fill the ${FIELD_BARS} bars of the field once.`,
+    length: `How long each chord lasts before the next one starts, in bars. At 4 bars each, the four chords take 16 bars to come round.`,
     octave: 'How high the chords sit: the octave they are built in, from 2 (low) to 5 (high).',
     colour: `Which notes all four chords are made of: ${colours
       .map(({ label }) => label)

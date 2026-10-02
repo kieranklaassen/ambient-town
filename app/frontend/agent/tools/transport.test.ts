@@ -47,6 +47,7 @@ describe('set_transport', () => {
       placedSec: 0,
       loop: true,
       bpm: 120,
+      bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       beatSec: 0.5,
@@ -139,6 +140,7 @@ describe('seek', () => {
       placedSec: 12.5,
       loop: true,
       bpm: 120,
+      bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       beatSec: 0.5,
@@ -199,6 +201,7 @@ describe('set_tape_speed', () => {
       positionSec: 4,
       placedSec: 0,
       loop: true,
+      bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       bpm: 120,
@@ -282,8 +285,19 @@ describe('set_timeline_view', () => {
   it('refuses a zoom past either end', async () => {
     const host = createTestHost()
     expect(await refusal(host, 'set_timeline_view', { zoom: 0.5 })).toContain('zoom')
-    expect(await refusal(host, 'set_timeline_view', { zoom: 32 })).toContain('zoom')
+    expect(await refusal(host, 'set_timeline_view', { zoom: 257 })).toContain('zoom')
     expect(host.page.zoom).toBe(1)
+  })
+
+  it('zooms in to a sixteenth of the piece, and in a longer piece as far as one bar', async () => {
+    const host = createTestHost()
+    // Sixteen bars: 32 asks for more than there is to see.
+    expect(await call(host, 'set_timeline_view', { zoom: 32 })).toMatchObject({ zoom: 16 })
+    await call(host, 'set_length', { bars: 64 })
+    expect(await call(host, 'set_timeline_view', { zoom: 200 })).toMatchObject({ zoom: 64, secondsInView: 2 })
+    // Made shorter again, the zoom a tool sets is held to what that piece allows.
+    await call(host, 'set_length', { bars: 16 })
+    expect(await call(host, 'set_timeline_view', { zoom: 64 })).toMatchObject({ zoom: 16 })
   })
 
   it('works before audio has started', async () => {
@@ -407,6 +421,7 @@ describe('set_loop', () => {
       placedSec: 0,
       loop: false,
       bpm: 120,
+      bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       beatSec: 0.5,
@@ -565,6 +580,7 @@ describe('set_tempo', () => {
       placedSec: 0,
       loop: true,
       bpm: 60,
+      bars: 16,
       loopLengthSec: 64,
       beatSec: 1,
       pass: 1,
@@ -593,6 +609,89 @@ describe('set_tempo', () => {
       expect(await refusal(host, 'set_tempo', { bpm })).toContain('bpm')
     }
     expect(host.arrangement.bpm).toBe(120)
+  })
+})
+
+describe('set_length', () => {
+  it('reads the length when called with nothing: sixteen bars on a fresh session', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_length')).toMatchObject({ bars: 16, loopLengthSec: 32, strokes: 0 })
+    expect(host.arrangement.undoSteps).toHaveLength(0)
+  })
+
+  it('makes the piece longer: the loop runs to the new end and nothing painted moves', async () => {
+    const host = createTestHost({ engine })
+    await paint(host, 4, 30)
+    expect(await call(host, 'set_length', { bars: 32 })).toMatchObject({ bars: 32, loopLengthSec: 64, strokes: 2 })
+    expect(starts(host)).toEqual([4, 30])
+    // A time past the old end is on the timeline now.
+    expect((await call(host, 'seek', { positionSec: 50 })).positionSec).toBe(50)
+    expect(await call(host, 'add_strokes', { strokes: [{ soundId: SOUND, startSec: 40, durationSec: 2 }] })).toBeTruthy()
+    expect(starts(host)).toEqual([4, 30, 40])
+  })
+
+  it('makes it shorter: what starts past the new end goes, a stroke over it is cut, and one undo brings all back', async () => {
+    const host = createTestHost()
+    await paint(host, 4, 7, 20)
+    host.page.playheadSec = 21
+    host.page.startSec = 20
+    const result = await call(host, 'set_length', { bars: 4 })
+    expect(result).toMatchObject({ bars: 4, loopLengthSec: 8, strokes: 2, positionSec: 5, placedSec: 0 })
+    expect(starts(host)).toEqual([4, 7])
+    const cut = host.arrangement.strokes.find((stroke) => stroke.startSec === 7)
+    expect(cut?.durationSec).toBe(1)
+    await call(host, 'undo')
+    expect(host.arrangement.bars).toBe(16)
+    expect(starts(host)).toEqual([4, 7, 20])
+    expect(host.arrangement.strokes.find((stroke) => stroke.startSec === 7)?.durationSec).toBe(2)
+  })
+
+  it('duplicates the loop: twice the bars, and every stroke again in the second half', async () => {
+    const host = createTestHost()
+    await paint(host, 4, 30)
+    const steps = host.arrangement.undoSteps.length
+    expect(await call(host, 'set_length', { duplicate: true })).toMatchObject({ bars: 32, loopLengthSec: 64, strokes: 4 })
+    expect(starts(host)).toEqual([4, 30, 36, 62])
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    await call(host, 'undo')
+    expect(host.arrangement.bars).toBe(16)
+    expect(starts(host)).toEqual([4, 30])
+  })
+
+  it('goes with the tempo: the bars stay, the seconds follow', async () => {
+    const host = createTestHost()
+    await call(host, 'set_length', { bars: 8 })
+    expect(await call(host, 'set_tempo', { bpm: 60 })).toMatchObject({ bars: 8, loopLengthSec: 32, beatSec: 1 })
+    setFieldTempo(DEFAULT_BPM)
+  })
+
+  it('plans the lanes of a realign again over the new length', async () => {
+    const host = createTestHost()
+    const [first, second] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: first.id, startSec: 0, durationSec: 2 },
+        { soundId: second.id, startSec: 4, durationSec: 2 },
+      ],
+    })
+    await call(host, 'set_realign', { every: '1h' })
+    await call(host, 'set_length', { bars: 32 })
+    const { realign } = await call(host, 'get_state')
+    expect(realign.lanes[0].lengthSec).toBe(64)
+    expect(realign.lanes[1].lengthSec).toBeGreaterThan(64)
+    expect(realign.lanes[1].lengthSec).toBeLessThanOrEqual(80)
+  })
+
+  it('refuses bars and duplicate together, a length a piece cannot be, and a doubling past the longest', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_length', { bars: 8, duplicate: true })).toContain('not both')
+    for (const bars of [0, 257, 2.5, '16']) {
+      expect(await refusal(host, 'set_length', { bars })).toContain('bars')
+    }
+    expect(host.arrangement.bars).toBe(16)
+    await call(host, 'set_length', { bars: 200 })
+    expect(await refusal(host, 'set_length', { duplicate: true })).toContain('past the 256')
+    expect(host.arrangement.bars).toBe(200)
   })
 })
 

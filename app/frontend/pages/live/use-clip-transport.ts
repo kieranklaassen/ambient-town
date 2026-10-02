@@ -261,6 +261,11 @@ export function useClipTransport({
    */
   const retime = useCallback(
     (ratio: number) => {
+      startRef.current *= ratio
+      setStartSec(startRef.current)
+      drawnRef.current = null
+      // Ahead of the transport's own word below, which then finds the playhead where it says it is.
+      setPlayheadSec((previous) => Math.round(previous * ratio * 1000) / 1000)
       if (engineRef.current) {
         // The engine rescales its transport with the strokes, a render later:
         // until that loop change says how far the timeline had run when the
@@ -270,10 +275,6 @@ export function useClipTransport({
         // Heard at once, as a loop change: that says the run itself.
         ;(wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
       }
-      startRef.current *= ratio
-      setStartSec(startRef.current)
-      drawnRef.current = null
-      setPlayheadSec((previous) => Math.round(previous * ratio * 1000) / 1000)
     },
     [engineRef],
   )

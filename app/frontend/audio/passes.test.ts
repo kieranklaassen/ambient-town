@@ -9,6 +9,7 @@ import {
   CHANCE_CHOICES,
   DEFAULT_SEED,
   MAX_EXPORT_PASSES,
+  MAX_EXPORT_SEC,
   SEED_MAX,
   SEED_MIN,
   anotherSeed,
@@ -18,6 +19,7 @@ import {
   clampExportPasses,
   clampSeed,
   driftRandom,
+  maxExportPasses,
   passOfLane,
   pieceSeconds,
   readStoredExportPasses,
@@ -184,6 +186,24 @@ describe('the passes of an export', () => {
     expect(clampExportPasses(2.6)).toBe(3)
     expect(clampExportPasses(1000)).toBe(MAX_EXPORT_PASSES)
     expect(clampExportPasses(Number.NaN)).toBe(1)
+  })
+
+  it('are fewer for a long piece: an export is never longer than forty passes were at the slowest tempo', () => {
+    // Sixteen bars at any tempo: forty, as before.
+    expect(maxExportPasses(32)).toBe(40)
+    expect(maxExportPasses(96)).toBe(40)
+    expect(MAX_EXPORT_SEC).toBe(40 * 96)
+    // 64 bars at 120 bpm are 128 s: thirty of them fit.
+    expect(maxExportPasses(128)).toBe(30)
+    // 256 bars at 120 bpm, and at the slowest tempo: seven, and two.
+    expect(maxExportPasses(512)).toBe(7)
+    expect(maxExportPasses(1536)).toBe(2)
+    // Always the one pass, and a float length a hair over a whole division does not lose one.
+    expect(maxExportPasses(5000)).toBe(1)
+    expect(maxExportPasses(3840 / 30 + 1e-12)).toBe(30)
+    expect(clampExportPasses(40, maxExportPasses(512))).toBe(7)
+    // Left out, the length is the field's as it is now.
+    expect(maxExportPasses()).toBe(maxExportPasses(LOOP_LENGTH_SEC))
   })
 
   it('are kept in the browser, and are 1 where nothing is kept or can be', () => {

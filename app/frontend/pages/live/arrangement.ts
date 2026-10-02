@@ -39,8 +39,8 @@
 // makes takes those clips out as part of its own step, and opening a saved
 // arrangement drops them.
 //
-// The tempo is the document's own tempo map, and the loop is sixteen bars of
-// it. A stroke belongs to its beat: when the tempo moves, every stroke's start
+// The tempo is the document's own tempo map, and the loop is the piece's bars
+// of it (`meta.length`, sixteen unless it was made longer or shorter). A stroke belongs to its beat: when the tempo moves, every stroke's start
 // is rewritten to where that beat now is, and its sound plays at the speed and
 // pitch it always had. The tempo is not an undo step. It can come from an
 // Ableton Link session, and an undo that took the field out of the session's
@@ -713,7 +713,7 @@ export interface ArrangementSnapshot {
   markers: readonly Marker[]
   /** How many bars the field is. */
   bars: number
-  /** The field's tempo, in beats a minute: the loop is sixteen bars of it. */
+  /** The field's tempo, in beats a minute: the loop is `bars` bars of it. */
   bpm: number
   /** The vibe of the piece: which one, and how much of it. */
   vibe: VibeSetting

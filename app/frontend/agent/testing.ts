@@ -237,6 +237,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // A browser tab with the bridge not looked for, as a first visit is.
     outsideAgent: { on: false, status: 'off', agents: [], commands: null, desktop: false },
   }
+  // As on the page: in a piece cut shorter than where the playhead stands, the
+  // playhead is folded into what is left and the start marker goes to the start.
+  arrangement.onChange(() => {
+    if (page.playheadSec >= LOOP_LENGTH_SEC) page.playheadSec %= LOOP_LENGTH_SEC
+    if (page.startSec >= LOOP_LENGTH_SEC) page.startSec = 0
+  })
 
   // As on the page: what was proposed for a session goes when the session does.
   const dropWaiting = () =>
