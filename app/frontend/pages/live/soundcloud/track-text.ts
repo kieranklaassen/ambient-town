@@ -8,14 +8,13 @@
 // (`Soundcloud` in Ruby), so what this page lets through is what Rails takes.
 
 import { NOTE_NAMES, SCALES, type ScaleLock } from '@/audio/play-tools'
+import { localDay } from '../export-file'
 import { isAudioFileName } from '../local-folder'
 
 export const TITLE_LIMIT = 100
 export const DESCRIPTION_LIMIT = 4000
 export const TAG_COUNT_LIMIT = 12
 export const TAG_LIMIT = 30
-/** The largest audio file the server stages: 500 MB. */
-export const BYTE_LIMIT = 524_288_000
 /** The cover is a square JPEG this many pixels a side, under 2 MB. */
 export const COVER_SIZE = 1400
 export const COVER_BYTE_LIMIT = 2_097_152
@@ -88,15 +87,12 @@ const MONTHS = [
   'December',
 ]
 
-const pad = (value: number): string => String(value).padStart(2, '0')
-
 /** Gathers what the text is written from. */
 export function pieceFacts(piece: TextPiece): PieceFacts {
   const scale = (SCALES.find((entry) => entry.id === piece.key.scale)?.label ?? piece.key.scale).toLowerCase()
   const sounds = piece.sounds
     .filter((sound) => sound.strokes > 0)
     .map((sound) => ({ name: sound.name, strokes: sound.strokes }))
-  const { date } = piece
   return {
     name: piece.sessionName?.trim() || null,
     key: `${NOTE_NAMES[piece.key.root]} ${scale}`,
@@ -109,7 +105,7 @@ export function pieceFacts(piece: TextPiece): PieceFacts {
     loopSec: piece.loopLengthSec,
     passes: piece.passes,
     seed: piece.seed,
-    date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+    date: localDay(piece.date),
   }
 }
 
@@ -119,7 +115,7 @@ export function textFromFacts(facts: PieceFacts): TrackText {
 }
 
 /** The text kept to a length, with an ellipsis where it was cut. */
-function cut(text: string, limit: number): string {
+export function cut(text: string, limit: number): string {
   if (text.length <= limit) return text
   return `${text.slice(0, limit - 1).trimEnd()}…`
 }

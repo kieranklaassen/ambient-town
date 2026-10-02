@@ -22,10 +22,24 @@ export interface ExportNote {
 
 const pad = (value: number): string => String(value).padStart(2, '0')
 
+/** `2026-10-01`, in the clock the person is looking at. */
+export function localDay(at: Date): string {
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+}
+
+/** `ambient-town-2026-10-01-1454`: what a file made at this minute is called, before what kind it is. */
+function fileStem(at: Date): string {
+  return `ambient-town-${localDay(at)}-${pad(at.getHours())}${pad(at.getMinutes())}`
+}
+
 /** `ambient-town-2026-10-01-1454.wav`, in the clock the person is looking at. */
 export function bounceFileName(at: Date): string {
-  const day = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
-  return `ambient-town-${day}-${pad(at.getHours())}${pad(at.getMinutes())}.wav`
+  return `${fileStem(at)}.wav`
+}
+
+/** `ambient-town-2026-10-01-1454-cover.jpg`: named as an export made at the same minute is. */
+export function coverFileName(at: Date): string {
+  return `${fileStem(at)}-cover.jpg`
 }
 
 /** Seconds as `m:ss`. */
@@ -61,4 +75,12 @@ export function saveFile(bytes: ArrayBuffer, name: string, type: string): void {
   link.click()
   link.remove()
   setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS)
+}
+
+/** Hands the cover to the browser as a download, and says what the file is called. Throws what `coverJpeg` throws. */
+export async function saveCover(coverJpeg: () => Promise<Blob>): Promise<string> {
+  const jpeg = await coverJpeg()
+  const name = coverFileName(new Date())
+  saveFile(await jpeg.arrayBuffer(), name, jpeg.type)
+  return name
 }

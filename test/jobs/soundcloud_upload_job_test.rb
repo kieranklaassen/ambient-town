@@ -28,7 +28,6 @@ class SoundcloudUploadJobTest < ActiveJob::TestCase
       assert_equal [ "soundcloud:tracks:1", "https://soundcloud.com/fake-artist/track-1" ], [ upload.urn, upload.permalink_url ]
       assert_equal "none", upload.cover_status
       assert_nil upload.error
-      assert_not_nil upload.sending_started_at
       assert_not File.exist?(upload.staged_path)
     end
   end

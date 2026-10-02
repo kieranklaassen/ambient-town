@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  BYTE_LIMIT,
   COVER_BYTE_LIMIT,
   COVER_SIZE,
   DESCRIPTION_LIMIT,
@@ -41,7 +40,6 @@ describe('the limits the server shares', () => {
     expect(DESCRIPTION_LIMIT).toBe(4000)
     expect(TAG_COUNT_LIMIT).toBe(12)
     expect(TAG_LIMIT).toBe(30)
-    expect(BYTE_LIMIT).toBe(500 * 1024 * 1024)
     expect(COVER_BYTE_LIMIT).toBe(2 * 1024 * 1024)
     expect(COVER_SIZE).toBe(1400)
     expect(SLICE_BYTES).toBe(8 * 1024 * 1024)

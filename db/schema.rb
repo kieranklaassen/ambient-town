@@ -93,7 +93,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_070000) do
     t.float "duration", default: 0.0, null: false
     t.string "error"
     t.string "permalink_url"
-    t.datetime "sending_started_at"
     t.string "sharing", default: "private", null: false
     t.string "status", default: "receiving", null: false
     t.json "tags", default: [], null: false

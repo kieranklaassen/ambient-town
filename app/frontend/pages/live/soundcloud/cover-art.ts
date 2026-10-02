@@ -20,7 +20,7 @@ import { seededRandom } from '@kieranklaassen/live-mix'
 import { PUSH_SCREEN_FONT } from '@/push/screen'
 import { strokeGainDb } from '../timeline-clips'
 import { LOOP_LENGTH_SEC, ROOM_ROWS } from '../timeline-model'
-import { COVER_BYTE_LIMIT, COVER_SIZE } from './track-text'
+import { COVER_BYTE_LIMIT, COVER_SIZE, cut } from './track-text'
 
 /** A stroke as the cover needs it: fields of the page's own stroke, and its sound's colour. */
 export interface CoverStroke {
@@ -186,9 +186,7 @@ function titleLines(title: string): string[] {
   const kept = lines.slice(0, TITLE_LINES)
   // What did not fit goes on the end of the last line, which is then cut.
   if (lines.length > TITLE_LINES) kept[TITLE_LINES - 1] += ` ${lines[TITLE_LINES]}`
-  return kept.map((line) =>
-    line.length <= TITLE_LINE_CHARS ? line : `${line.slice(0, TITLE_LINE_CHARS - 1).trimEnd()}…`,
-  )
+  return kept.map((line) => cut(line, TITLE_LINE_CHARS))
 }
 
 /**
@@ -224,6 +222,11 @@ function grainOf(random: () => number): CoverGrain[] {
     })
   }
   return grain
+}
+
+/** The scene with another title set on it; the rest is the same scene. */
+export function withTitle(scene: CoverScene, title: string): CoverScene {
+  return { ...scene, title: { ...scene.title, lines: titleLines(title) } }
 }
 
 /** The cover of `piece` as a scene. The same piece and look give the same scene. */

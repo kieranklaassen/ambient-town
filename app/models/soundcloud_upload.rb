@@ -150,8 +150,7 @@ class SoundcloudUpload < ApplicationRecord
   # Taken for sending by one job, in one update, so that no two jobs post the same track.
   # Either way the record then holds what is stored.
   def claim
-    now = Time.current
-    claimed = self.class.where(id: id, status: "queued").update_all(status: "sending", sending_started_at: now, updated_at: now) == 1
+    claimed = self.class.where(id: id, status: "queued").update_all(status: "sending", updated_at: Time.current) == 1
 
     reload
     claimed

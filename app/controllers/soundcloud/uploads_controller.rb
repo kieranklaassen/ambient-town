@@ -62,7 +62,7 @@ class Soundcloud::UploadsController < ApplicationController
 
   private
     def uploads
-      SoundcloudUpload.where(user: Current.user)
+      Current.user.soundcloud_uploads
     end
 
     def set_upload

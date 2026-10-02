@@ -12,7 +12,6 @@ class CreateSoundcloudUploads < ActiveRecord::Migration[8.1]
       t.float :duration, null: false, default: 0
       t.string :status, null: false, default: "receiving"
       t.bigint :bytes_received, null: false, default: 0
-      t.datetime :sending_started_at
       t.string :urn
       t.string :permalink_url
       t.string :cover_status, null: false, default: "none"

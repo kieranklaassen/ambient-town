@@ -72,7 +72,7 @@ import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeSampleIdFromUrl } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import ExportButton from './export-button'
-import { bounceFileName, exportDoneNote, saveFile, type ExportNote, type RenderedFile } from './export-file'
+import { bounceFileName, exportDoneNote, saveCover, saveFile, type ExportNote, type RenderedFile } from './export-file'
 import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
 import {
   chordPickDegree,
@@ -130,7 +130,7 @@ import { droppedStroke, isAllowedSampleUrl, type DraggedSample, type SampleDragP
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
-import SoundcloudPanel, { SoundcloudNote, coverFileName } from './soundcloud/soundcloud-panel'
+import SoundcloudPanel, { SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { toggleStrip } from './mix-keys'
@@ -1797,13 +1797,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (engine && strip) toggleStrip(engine, strip, 'solo')
   }
 
+  // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
+  const overlayOpen = shortcutsOpen || settingsOpen || sessionPanel !== null || uploadOpen
+
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
   const mapping = useMapping({
     keys: keySurface,
     midi: surface,
     storage: browserStorage(),
-    blocked: shortcutsOpen || settingsOpen || sessionPanel !== null || uploadOpen,
+    blocked: overlayOpen,
   })
   mapActionRef.current = (id) => {
     const marker = markerJumpNumber(id)
@@ -2010,7 +2013,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   useLiveShortcuts({
     onAction: handleShortcut,
-    overlayOpen: shortcutsOpen || settingsOpen || sessionPanel !== null || uploadOpen,
+    overlayOpen,
     computerKeys,
     markerSelected: selectedMarker !== null,
     takeKey: mapping.takeKey,
@@ -2299,12 +2302,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       if (passes !== undefined) changeExportPasses(passes)
       await exportWav(passes)
     },
-    saveCover: async () => {
-      const jpeg = await soundcloud.coverJpeg()
-      const name = coverFileName(new Date())
-      saveFile(await jpeg.arrayBuffer(), name, jpeg.type)
-      return name
-    },
+    saveCover: () => saveCover(soundcloud.coverJpeg),
   }
   agent.pageRef.current = page
 

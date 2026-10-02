@@ -17,7 +17,7 @@ interface PanelState {
   onPanelChange: (panel: SessionPanel | null) => void
 }
 
-function messageOf(error: unknown): string {
+export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 

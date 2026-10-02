@@ -12,7 +12,7 @@ import {
   type TrackText,
 } from '@/pages/live/soundcloud/track-text'
 import type { Sharing } from '@/pages/live/soundcloud/server'
-import type { TextAuthor, UploadStage } from '@/pages/live/soundcloud/use-soundcloud'
+import { COVER_SKIPPED, isRunning, type TextAuthor } from '@/pages/live/soundcloud/use-soundcloud'
 
 import type { AgentHost, AgentSoundcloud } from '../host'
 import { boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
@@ -33,10 +33,6 @@ const WRITTEN_BY: Record<TextAuthor, string> = {
   facts: 'written from the piece',
   model: 'drafted by the model',
   owner: 'edited',
-}
-
-function isRunning(stage: UploadStage): boolean {
-  return stage.kind === 'rendering' || stage.kind === 'sending' || stage.kind === 'publishing'
 }
 
 /** No account is connected yet, or its sign-in has lapsed, where the person could connect one. */
@@ -322,7 +318,7 @@ export const soundcloudTools: AgentTool[] = [
         ...upload,
         // How far over full scale the render that went up is; a file sent again was rendered earlier.
         ...(!args.retry && now.rendered ? { clipsByDb: round(now.rendered.overDb, 1) } : {}),
-        ...(now.latest?.cover === 'skipped' ? { note: 'SoundCloud took the audio but not the cover.' } : {}),
+        ...(now.latest?.cover === 'skipped' ? { note: COVER_SKIPPED } : {}),
       }
     },
   },

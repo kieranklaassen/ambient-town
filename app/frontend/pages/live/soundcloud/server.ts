@@ -7,7 +7,7 @@
 // No token, authorization code or verifier is in any of these answers. The
 // static build has no server and none of this.
 
-import { ServerError } from '../saved-sessions'
+import { ServerError, csrfToken, isRecord } from '../saved-sessions'
 import type { PieceFacts, TrackText } from './track-text'
 
 export type Sharing = 'private' | 'public'
@@ -106,15 +106,6 @@ export interface SoundcloudServer {
 export const CONNECTION_PATH = '/soundcloud/connection'
 const DRAFT_PATH = '/soundcloud/draft'
 const UPLOADS_PATH = '/soundcloud/uploads'
-
-/** The token Rails wants on every request that changes something. */
-export function csrfToken(): string {
-  return document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)

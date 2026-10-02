@@ -9,12 +9,13 @@ import { useEffect, useRef, useState } from 'react'
 
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
-import { bounceFileName, saveFile } from '../export-file'
+import { saveCover } from '../export-file'
 import HeaderPanel, { PanelNote } from '../header-panel'
-import { SignInForm } from '../session-controls'
+import { csrfToken } from '../saved-sessions'
+import { SignInForm, messageOf } from '../session-controls'
 import type { SavedSessions } from '../use-saved-sessions'
 import { paintCover, type CoverScene } from './cover-art'
-import { CONNECTION_PATH, csrfToken, type Sharing, type SoundcloudConnection } from './server'
+import { CONNECTION_PATH, type Sharing, type SoundcloudConnection } from './server'
 import {
   COVER_SIZE,
   DESCRIPTION_LIMIT,
@@ -23,7 +24,7 @@ import {
   TITLE_LIMIT,
   type TrackText,
 } from './track-text'
-import { STAGE_WORDS, type Soundcloud, type UploadStage } from './use-soundcloud'
+import { COVER_SKIPPED, STAGE_WORDS, isRunning, type Soundcloud, type UploadStage } from './use-soundcloud'
 
 /** The panel's width: fifteen cells. */
 const PANEL_WIDTH = 300
@@ -35,19 +36,10 @@ const MEGABYTE = 1024 * 1024
 
 const SIGN_IN_LEAD = 'Sign in to upload to SoundCloud.'
 const PUBLIC_NOTE = 'A public track cannot be made private again from here.'
-const COVER_SKIPPED = 'SoundCloud took the audio but not the cover.'
 
 const LINK = 'text-al-text underline decoration-al-hairline underline-offset-2 hover:text-al-accent'
 const LABEL = 'flex h-5 w-[60px] shrink-0 items-center px-1.5 text-[10px] text-al-dim'
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-/** The stages in which an upload is on its way and another cannot start. */
-function isRunning(stage: UploadStage): boolean {
-  return stage.kind === 'rendering' || stage.kind === 'sending' || stage.kind === 'publishing'
-}
 
 const megabytes = (bytes: number): number => Math.round(bytes / MEGABYTE)
 
@@ -72,11 +64,6 @@ function tagsFrom(line: string): string[] {
 /** The title, the description and the tags as plain text, a blank line between them. */
 function plainText({ title, description, tags }: TrackText): string {
   return [title, description, tags.join(', ')].join('\n\n')
-}
-
-/** `ambient-town-2026-10-02-0636-cover.jpg`: named as an export made at the same minute is. */
-export function coverFileName(at: Date): string {
-  return bounceFileName(at).replace(/\.wav$/, '-cover.jpg')
 }
 
 /** The cover as the panel shows it, painted again whenever the scene changes. */
@@ -120,8 +107,7 @@ function Cover({ soundcloud }: { soundcloud: Soundcloud }) {
   async function download() {
     setError(null)
     try {
-      const jpeg = await soundcloud.coverJpeg()
-      saveFile(await jpeg.arrayBuffer(), coverFileName(new Date()), jpeg.type)
+      await saveCover(soundcloud.coverJpeg)
     } catch (failure) {
       setError(messageOf(failure))
     }

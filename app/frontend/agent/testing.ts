@@ -32,7 +32,7 @@ import type { SampleItem } from '@/pages/live/sample-library'
 import { ServerError, packSession, sessionName, unpackSession } from '@/pages/live/saved-sessions'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
-import { NO_SERVER } from '@/pages/live/soundcloud/use-soundcloud'
+import { NO_SERVER, isRunning } from '@/pages/live/soundcloud/use-soundcloud'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
@@ -293,7 +293,6 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }),
   }
   let uploadsMade = 0
-  const uploadRunning = () => ['rendering', 'sending', 'publishing'].includes(soundcloud.stage.kind)
   /** Rails has the upload: the panel goes back to private, and the upload ends as SoundCloud answers. */
   const publish = async (upload: SoundcloudUpload) => {
     soundcloud.latest = upload
@@ -387,7 +386,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // As the hook does: the text and the sharing are taken at the call, a
     // render that clips waits for Upload anyway, and that sends the render kept.
     upload: async (asked = {}) => {
-      if (!server || uploadRunning()) return
+      if (!server || isRunning(soundcloud.stage)) return
       // The log has what was asked for; what the upload was made as is in `latest`.
       log.push(['upload', asked.sharing, asked.allowClipping ? 'anyway' : ''].filter(Boolean).join(' '))
       const sharing = asked.sharing ?? soundcloud.sharing
@@ -425,7 +424,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // Send again: the file Rails kept, with the text and the sharing as they are now.
     retry: async () => {
       const failed = soundcloud.latest
-      if (!server || !failed || !soundcloud.canRetry || uploadRunning()) return
+      if (!server || !failed || !soundcloud.canRetry || isRunning(soundcloud.stage)) return
       log.push('send again')
       const words = { ...soundcloud.text, tags: [...soundcloud.text.tags] }
       await publish({ ...failed, ...words, sharing: soundcloud.sharing, status: 'queued', error: null, canRetry: false })
