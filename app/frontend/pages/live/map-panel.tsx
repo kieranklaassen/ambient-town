@@ -1,7 +1,9 @@
 import type { CSSProperties, ReactNode } from 'react'
 
 import { controlTargetKey, type ControlTarget, type Mapping } from '@kieranklaassen/live-mix'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys } from './keymap'
 import { MAP_SKIP, markerMapTargets, shortSourceLabel, type MapKind, type MapTarget } from './map-targets'
 import type { MappingModel } from './use-mapping'
@@ -71,6 +73,15 @@ export default function MapPanel({ model, kind, className = '', style, children 
             selected ? 'text-al-text' : 'text-al-muted hover:text-al-text'
           }`}
           data-testid="map-row-pick"
+          {...infoProps(
+            label,
+            infoText(
+              mapping
+                ? `Has ${shortSourceLabel(mapping.source)}. Click to pick it, then ${kind === 'key' ? 'press another key' : 'move something else on the controller'} to change that.`
+                : `Click to pick it, then ${kind === 'key' ? 'press the key it should have' : 'move a knob or fader or hit a pad on the controller'}.`,
+              selected && mapping && 'Delete takes it away.',
+            ),
+          )}
         >
           <span className="min-w-0 truncate">{label}</span>
           <span
@@ -88,6 +99,12 @@ export default function MapPanel({ model, kind, className = '', style, children 
           title="Remove this mapping"
           className="al-cell w-5 border-l border-r-0 border-al-line px-0 disabled:opacity-30"
           data-testid="map-row-unmap"
+          {...infoProps(
+            'Remove mapping',
+            mapping
+              ? `Takes ${shortSourceLabel(mapping.source)} off ${label}.${kind === 'key' ? ' The key is its shortcut and its note again.' : ''}`
+              : `${label} has no ${kind === 'key' ? 'key' : 'controller'} to take off.`,
+          )}
         >
           ×
         </button>
@@ -103,6 +120,12 @@ export default function MapPanel({ model, kind, className = '', style, children 
       data-testid="map-panel"
       data-map-kind={kind}
       {...{ [MAP_SKIP]: '' }}
+      {...infoProps(
+        TITLES[kind],
+        kind === 'key'
+          ? 'Every key that was given to a control, and the markers, which can be given a key before one is set. Click a boxed control on the page or a row here, then press its key.'
+          : 'Every knob, fader and pad that was given to a control, and the markers. Click a boxed control on the page or a row here, then move the controller.',
+      )}
     >
       <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-rule text-[10px]">
         <h2 className="flex min-w-0 flex-1 items-center truncate pl-1.5 font-normal text-al-text">
@@ -114,6 +137,14 @@ export default function MapPanel({ model, kind, className = '', style, children 
           className="al-cell border-l border-r-0 border-al-border"
           title={`Leave ${TITLES[kind]} (${modeKeys}, or Esc)`}
           data-testid="map-done"
+          {...infoProps(
+            'Done',
+            infoText(
+              `Leaves ${TITLES[kind]}: the boxes go, the browser comes back, and what was mapped does what it was given.`,
+              keyLine(kind === 'key' ? 'view.keyMap' : 'view.midiMap'),
+              'Esc leaves too.',
+            ),
+          )}
         >
           Done
         </button>
@@ -160,6 +191,10 @@ export default function MapPanel({ model, kind, className = '', style, children 
             className="al-cell min-w-0 flex-1"
             title="Give the keys 1 to 9 to markers 1 to 9: each then sends the playhead to its marker, and is no longer a tool key"
             data-testid="map-digits-to-markers"
+            {...infoProps(
+              '1–9 to markers',
+              'Gives the keys 1 to 9 to markers 1 to 9, counted from the left: each then sends the playhead to its marker. 1 to 4 stop being the tool keys; the tools keep their buttons.',
+            )}
           >
             <span className="truncate">1–9 to markers</span>
           </button>
@@ -171,6 +206,14 @@ export default function MapPanel({ model, kind, className = '', style, children 
           className={`al-cell border-r-0 ${kind === 'key' ? '' : 'flex-1'}`}
           title={`Remove every ${kind === 'key' ? 'key' : 'MIDI'} mapping`}
           data-testid="map-clear"
+          {...infoProps(
+            'Clear all',
+            table.length === 0
+              ? 'Removes every mapping of this map. Nothing is mapped yet.'
+              : kind === 'key'
+                ? `Removes all ${table.length} key mappings. Every key is its shortcut and its note again.`
+                : `Removes all ${table.length} MIDI mappings. The pads play notes again.`,
+          )}
         >
           Clear all
         </button>

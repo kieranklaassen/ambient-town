@@ -1,5 +1,8 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys } from './keymap'
 import {
   MARKER_JUMPS,
@@ -137,6 +140,13 @@ export function MarkerLane({
       title="Markers: places to send the playhead to. Double-click to set one here"
       data-testid="marker-lane"
       data-markers={list.length}
+      {...infoProps(
+        'Markers',
+        infoText(
+          'Places to send the playhead to. Double-click here to set one; Set, at the left, sets one where the playhead is. A key or a pad can be given to each in Key Map and MIDI Map.',
+          keyLine('marker.set'),
+        ),
+      )}
     >
       {list.length === 0 && (
         <p className="pointer-events-none absolute inset-y-0 left-1 font-mono text-[9px] leading-5 text-al-dim">
@@ -188,6 +198,14 @@ export function MarkerLane({
             data-marker-sec={marker.sec}
             data-selected={selected || undefined}
             data-map-target={number <= MARKER_JUMPS ? `marker.jump.${number}` : undefined}
+            {...infoProps(
+              marker.name !== '' ? `Marker ${number}: ${marker.name}` : `Marker ${number}`,
+              infoText(
+                `Click to send the playhead here, double-click to play from here, drag to move it. Markers are counted from the left: a key or pad mapped to marker ${number} jumps here.`,
+                selected && 'Selected: Delete removes it, the arrows move it, and the key below names it.',
+                selected && keyLine('marker.rename'),
+              ),
+            )}
           >
             <svg viewBox="0 0 6 8" className="h-2 w-1.5 shrink-0" aria-hidden="true">
               <path d="M0 0 L6 4 L0 8 Z" fill="currentColor" />
@@ -244,6 +262,14 @@ function MarkerNameField({ marker, number, left, onDone }: MarkerNameFieldProps)
       onBlur={(event) => done(event.currentTarget.value)}
       aria-label={`Name of marker ${number}`}
       data-testid="marker-name-field"
+      {...infoProps(
+        `Name of marker ${number}`,
+        infoText(
+          'What the marker is called in the lane, in place of its number. Left empty, it shows its number again.',
+          keysLine('Enter'),
+          'Esc leaves the name as it was.',
+        ),
+      )}
     />
   )
 }
@@ -266,6 +292,15 @@ export function MarkerCorner({ atPlayhead, onToggleAtPlayhead }: MarkerCornerPro
       data-testid="marker-set"
       data-marker-at-playhead={remove || undefined}
       data-map-target="marker.set"
+      {...infoProps(
+        remove ? 'Remove marker' : 'Set marker',
+        infoText(
+          remove
+            ? 'The playhead stands on a marker: this takes it away. The markers after it each count one lower.'
+            : 'Sets a marker where the playhead is: a place to send the playhead back to. While it plays the marker lands on the nearest half second.',
+          keyLine('marker.set'),
+        ),
+      )}
     >
       {remove ? 'Del' : 'Set'}
     </button>

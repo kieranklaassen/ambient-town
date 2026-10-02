@@ -1,3 +1,6 @@
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 
 /** The way into MIDI Map mode from the MIDI block, and how much is mapped. */
@@ -24,6 +27,15 @@ export default function MidiMapCell({ count, on, onToggle }: MidiMapLink) {
       data-testid="midi-map"
       data-mappings={count}
       data-map-skip=""
+      {...infoProps(
+        'MIDI Map',
+        infoText(
+          on
+            ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad to give it that. Press again to leave.'
+            : `Turns MIDI Map on: every control that can be given a knob, fader or pad is boxed, and a click picks one to learn. ${count === 0 ? 'Nothing is mapped yet.' : `${count} mapped now.`}`,
+          keyLine('view.midiMap'),
+        ),
+      )}
     >
       Map{count > 0 ? ` · ${count}` : ''}
     </button>

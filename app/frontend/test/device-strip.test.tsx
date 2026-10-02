@@ -45,6 +45,7 @@ import DeviceStrip, {
   type PluginsProps,
 } from '@/pages/live/device-strip'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
+import type { MidiMapLink } from '@/pages/live/midi-map-cell'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
 import { effectsText, levelText, strokesText, type MixChannel, type MixProps } from '@/pages/live/mixer'
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
@@ -208,7 +209,10 @@ function Strip({
   masterGain = DEFAULT_REVERB_SETTINGS.masterGain,
   onMasterGain = () => {},
   frames,
+  midiMap,
 }: {
+  /** The way into MIDI Map mode, as the page hands it over. */
+  midiMap?: MidiMapLink
   /** The frames meters are sampled on, when a test drives them; left out, the browser's. */
   frames?: FrameScheduler
   /** The channel the page keeps, when it does; left out, the strip keeps its own. */
@@ -296,6 +300,7 @@ function Strip({
   return (
     <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null} frame={frames}>
       <DeviceStrip
+        midiMap={midiMap}
         enabled={enabled}
         live={live}
         onSoundNeeded={(needed) => {
@@ -1003,7 +1008,7 @@ describe('Playing tools on the keyboard', () => {
     expect(undescribedControls(container)).toEqual([])
   })
 
-  it('says in the info view what the MIDI block and its mapping table do', async () => {
+  it('has one cell in the MIDI block that opens MIDI Map mode, and says in the info view what it does', async () => {
     const port = {
       id: 'pads',
       name: 'Pads',
@@ -1015,17 +1020,26 @@ describe('Playing tools on the keyboard', () => {
     const access = { inputs: new Map([[port.id, port]]), outputs: new Map(), onstatechange: null }
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access, configurable: true })
     try {
-      render(<Strip enabled />)
+      const onToggle = vi.fn()
+      const { rerender } = render(<Strip enabled midiMap={{ count: 0, on: false, onToggle }} />)
       const midi = screen.getByTestId('device-midi')
       await act(async () => {
         fireEvent.click(within(midi).getByRole('button', { name: 'Connect MIDI' }))
       })
       await waitFor(() => expect(screen.getByTestId('midi-map')).toBeTruthy())
+      const cell = screen.getByTestId('midi-map')
+      expect(cell.textContent).toBe('Map')
+      expect(cell.getAttribute('aria-pressed')).toBe('false')
       expect(undescribedControls(midi)).toEqual([])
-      // A row that waits for a control turns its button into Cancel.
-      fireEvent.click(screen.getByTestId('midi-map-reverb.mix-learn'))
-      expect(screen.getByTestId('midi-map-reverb.mix-learn').textContent).toBe('Cancel')
-      expect(undescribedControls(midi)).toEqual([])
+      fireEvent.click(cell)
+      expect(onToggle).toHaveBeenCalledTimes(1)
+      // With the mode on and two controls mapped, the cell says so.
+      rerender(<Strip enabled midiMap={{ count: 2, on: true, onToggle }} />)
+      await waitFor(() => expect(screen.getByTestId('midi-map').textContent).toBe('Map · 2'))
+      expect(screen.getByTestId('midi-map').getAttribute('aria-pressed')).toBe('true')
+      expect(undescribedControls(screen.getByTestId('device-midi'))).toEqual([])
+      // The table of rows the block used to hold is gone: the whole page is the map now.
+      expect(screen.queryByTestId('midi-map-reverb.mix-learn')).toBeNull()
     } finally {
       delete (navigator as { requestMIDIAccess?: unknown }).requestMIDIAccess
     }

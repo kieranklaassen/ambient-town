@@ -127,10 +127,17 @@ the mixer's and devices' values work from anywhere.
 `map_control`, `unmap_control`, `set_map_mode`. An agent maps outright and
 needs no mode. `get_state` lists the markers under `transport.markers`.
 
-## What has not been checked
+## What has been checked, and what has not
 
-- No real MIDI controller has been mapped: the checks used a stand-in MIDI
-  input in headless Chromium, and unit tests feeding messages to the surface.
+Everything above was clicked and pressed on the built app in headless
+Chromium on Linux (88 checks, by a script kept with the project's files
+rather than in the repository): setting, moving, naming and removing
+markers, jumping while it plays, a reload, both map modes, a key and a
+controller on a marker, a button, a mixer fader, a mute and an effect's knob,
+and the info view's text for the new controls.
+
+- No real MIDI controller has been mapped: the check plays a stand-in MIDI
+  input, and unit tests feed messages to the surface.
 - Nothing was pressed on a Mac: Mod is Ctrl in the checks. Cmd+K and Cmd+R
   are free in the desktop app's menu; a browser may keep Cmd+R for reload.
 - Jumping between markers while it plays was checked by where the playhead

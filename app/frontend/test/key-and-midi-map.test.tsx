@@ -28,6 +28,7 @@ import {
   uiAction,
 } from '@/pages/live/map-targets'
 import { useMapping } from '@/pages/live/use-mapping'
+import { undescribedControls } from './info-coverage'
 
 afterEach(cleanup)
 
@@ -415,6 +416,7 @@ describe('the list of mappings', () => {
     expect(screen.getByTestId('map-count').textContent).toBe('9')
     expect(rows()[2].textContent).toContain('Marker 3')
     expect(rows()[2].querySelector('[data-testid="map-row-source"]')?.textContent).toBe('3')
+    expect(undescribedControls(document.body)).toEqual([])
   })
 
   it('picks a row, lists what else is mapped, and takes a mapping off or all of them', () => {
@@ -442,6 +444,7 @@ describe('the list of mappings', () => {
     expect(screen.queryByTestId('map-digits-to-markers')).toBeNull()
     const next = screen.getAllByTestId('map-row').find((row) => row.textContent?.includes('Next marker'))
     expect(next?.querySelector('[data-testid="map-row-source"]')?.textContent).toMatch(/21/)
+    expect(undescribedControls(document.body)).toEqual([])
   })
 })
 

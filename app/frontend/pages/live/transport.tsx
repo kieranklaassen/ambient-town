@@ -388,6 +388,15 @@ export default function Transport({
             data-testid="marker-previous"
             data-map-target="marker.previous"
             title={`Send the playhead to the marker before it, or to the start (${shortcutLabel('marker.previous')})`}
+            {...infoProps(
+              'Previous marker',
+              infoText(
+                markers.count === 0
+                  ? 'Sends the playhead to the marker before it. There are no markers yet: Set, at the left of the lane under the ruler, sets one.'
+                  : 'Sends the playhead to the marker before it, and to the start when there is none. Playing, it carries on from there; just after a marker it goes to the one before that.',
+                keyLine('marker.previous'),
+              ),
+            )}
           >
             <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
               <path d="M1.5 1 V9" fill="none" stroke="currentColor" strokeWidth="1.25" />
@@ -403,6 +412,15 @@ export default function Transport({
             data-testid="marker-next"
             data-map-target="marker.next"
             title={`Send the playhead to the next marker (${shortcutLabel('marker.next')})`}
+            {...infoProps(
+              'Next marker',
+              infoText(
+                markers.count === 0
+                  ? 'Sends the playhead to the next marker. There are no markers yet: Set, at the left of the lane under the ruler, sets one.'
+                  : 'Sends the playhead to the next marker along the timeline. Playing, it carries on from there. After the last marker it stays where it is.',
+                keyLine('marker.next'),
+              ),
+            )}
           >
             <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
               <path d="M1 1 L6.5 5 L1 9 Z" fill="currentColor" />

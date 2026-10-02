@@ -2101,7 +2101,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           )}
         >
           <div
-            className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5"
+            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1"
             {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
           >
             <span
@@ -2319,9 +2319,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onClick={() => mapping.toggle('key')}
               aria-pressed={mapping.mode === 'key'}
               title={`Key Map: give a control or a marker a key of the computer keyboard (${shortcutLabel('view.keyMap')})`}
-              className={`al-cell w-9 ${mapping.mode === 'key' ? 'al-cell--on' : ''}`}
+              className={`al-cell w-[30px] px-0 ${mapping.mode === 'key' ? 'al-cell--on' : ''}`}
               data-testid="key-map-toggle"
               data-mappings={mapping.keyTable.length}
+              {...infoProps(
+                'Key Map',
+                infoText(
+                  mapping.mode === 'key'
+                    ? 'Key Map is on: click a boxed control or a marker, then press the key it should have. Press again, or Esc, to leave.'
+                    : 'Gives keys of the computer keyboard to buttons, markers and knobs, as in Ableton Live: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
+                  keyLine('view.keyMap'),
+                ),
+              )}
             >
               Key
             </button>
@@ -2330,9 +2339,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onClick={() => mapping.toggle('midi')}
               aria-pressed={mapping.mode === 'midi'}
               title={`MIDI Map: give a control or a marker a knob, fader or pad of a controller (${shortcutLabel('view.midiMap')})`}
-              className={`al-cell w-9 border-r-0 ${mapping.mode === 'midi' ? 'al-cell--on' : ''}`}
+              className={`al-cell w-[30px] border-r-0 px-0 ${mapping.mode === 'midi' ? 'al-cell--on' : ''}`}
               data-testid="midi-map-toggle"
               data-mappings={mapping.midiTable.length}
+              {...infoProps(
+                'MIDI Map',
+                infoText(
+                  mapping.mode === 'midi'
+                    ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
+                    : 'Gives the knobs, faders and pads of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
+                  keyLine('view.midiMap'),
+                ),
+              )}
             >
               MIDI
             </button>

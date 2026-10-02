@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MarkerCorner, MarkerLane, markerTitle, setMarkerTitle, type TimelineMarkers } from '@/pages/live/marker-lane'
 import type { Marker } from '@/pages/live/markers'
+import { undescribedControls } from './info-coverage'
 import { LOOP_LENGTH_SEC } from '@/pages/live/timeline-model'
 
 const LIST: Marker[] = [
@@ -74,6 +75,14 @@ describe('the marker lane', () => {
     expect(second.getAttribute('aria-label')).toBe('Marker 2, Bridge')
     expect(second.getAttribute('data-map-target')).toBe('marker.jump.2')
     expect(screen.getByTestId('marker-lane').getAttribute('data-markers')).toBe('2')
+  })
+
+  it('says in the info view what every marker, the lane and the name field are', () => {
+    const { view } = lane({ selectedId: 'b' })
+    expect(undescribedControls(view.container)).toEqual([])
+    expect(screen.getByTestId('marker-2').getAttribute('data-lm-info-title')).toBe('Marker 2: Bridge')
+    view.unmount()
+    expect(undescribedControls(lane({ renamingId: 'a' }).view.container)).toEqual([])
   })
 
   it('says it is the place for markers while it has none', () => {
@@ -187,6 +196,7 @@ describe('the Set cell', () => {
     rerender(<MarkerCorner atPlayhead={LIST[0]} onToggleAtPlayhead={onToggleAtPlayhead} />)
     expect(cell.textContent).toBe('Del')
     expect(cell.getAttribute('aria-label')).toBe('Remove the marker at the playhead')
+    expect(undescribedControls(document.body)).toEqual([])
   })
 
   it('says its key, as the platform writes it', () => {
