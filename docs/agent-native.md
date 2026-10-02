@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-126 things a person can do: 121 an agent can do too, through 101 tools, and 5 only a person can.
+127 things a person can do: 122 an agent can do too, through 101 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -152,7 +152,8 @@ A new control needs its tool and its row:
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
-| Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
+| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Header, Info; ? key; the box's own close cell | `set_layout` | What a control does is the agent's through get_guide and each tool's own description. |
+| Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, New, which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
 | Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S | `save_session` | Rails app, signed in. |
@@ -247,7 +248,7 @@ A new control needs its tool and its row:
 | Level, pan, mute and solo a sound | Mixer strip; F1 to F8 mute the first eight strips; S solos the selected sound | `set_sound_mix` |  |
 | Mute and solo the keys and the mic | Mixer strip; the F key of the strip's place | `set_channel_mix` |  |
 | Take solo off every strip | Bottom bar, Mix, Clear | `set_sound_mix`, `set_channel_mix` |  |
-| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. |
+| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. The master's limiter is there and on in every piece from the start, last in its chain; add_effect and load_chain put what they add in front of it. |
 | Master gain; reverb mix, decay, damping, predelay | Chain, Master; Master strip of the mix | `set_control` |  |
 | Synth, clips and input level and pan | Keys and Mic strips of the mix; MIDI-mapped controls | `set_control` |  |
 

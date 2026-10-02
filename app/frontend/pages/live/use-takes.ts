@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { newTakeUid, openTakeStore, type TakeStore, type TakeSummary } from '@/audio/take-store'
-import { nextTakeSampleId, takeUrl } from '@/audio/takes'
+import { isTakeSampleId, nextTakeSampleId, takeUrl } from '@/audio/takes'
 import type { SampleItem } from './sample-library'
 
 /** A recorded take as the browser lists it: a sample like any other, with its length known. */
@@ -21,11 +21,26 @@ function takeItem(summary: TakeSummary): TakeItem {
 }
 
 /**
+ * The takes this browser names, whether or not it has their audio: the ones
+ * the piece has a sound for, and the ones a made sound is made from.
+ */
+export function takesNamed(
+  sounds: readonly { sampleId: number }[],
+  made: readonly { source: number | null }[],
+): number[] {
+  const named = new Set<number>()
+  for (const { sampleId } of sounds) if (isTakeSampleId(sampleId)) named.add(sampleId)
+  for (const { source } of made) if (source !== null && isTakeSampleId(source)) named.add(source)
+  return [...named]
+}
+
+/**
  * The takes recorded here, kept in the browser between visits. The list is
  * read once when the page opens; the audio of a take is read when it is first
- * played.
+ * played. `named` is what `takesNamed` gives for the piece and the made
+ * sounds as they stand.
  */
-export function useTakes() {
+export function useTakes(named: readonly number[] = []) {
   const [takes, setTakes] = useState<TakeItem[]>([])
   // False once the browser has refused storage: takes then last as long as the page.
   const [persistent, setPersistent] = useState(true)
@@ -67,6 +82,14 @@ export function useTakes() {
   useEffect(() => {
     void ready()
   }, [ready])
+
+  // A take that is named here is in use even with nothing behind it (a session
+  // opened without its audio, a made sound whose take is gone). The store does
+  // not know it, so without this its number would be handed out again after a
+  // reload, and what names it would start playing whatever is recorded next.
+  useEffect(() => {
+    for (const id of named) idsRef.current.add(id)
+  }, [named])
 
   const audio = useCallback(
     async (id: number): Promise<PlanarAudio | null> => (await store()).audio(id),

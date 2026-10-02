@@ -12,6 +12,8 @@ import { PUSH_LED_COLORS } from '@/push/colors'
 import type { PushConnection } from '@/push/connection'
 import { createConnectionRig, type ConnectionRig } from '@/push/testing'
 
+import { undescribedControls } from './info-coverage'
+
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 
@@ -108,5 +110,55 @@ describe('the Push block', () => {
     const { connection } = await rig()
     render(<Panel connection={connection} enabled={false} />)
     expect((screen.getByTestId('push-connect') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says in the info view what every control does: before a Push is connected, with one, and with its screen', async () => {
+    const { connection } = await rig()
+    const { container, rerender } = render(<Panel connection={connection} enabled={false} />)
+    expect(undescribedControls(container)).toEqual([])
+    rerender(<Panel connection={connection} />)
+    expect(undescribedControls(container)).toEqual([])
+
+    // Connected: Disconnect, the copy of the display, the two pad choices and Connect screen.
+    await click('push-connect')
+    await waitFor(() => expect(screen.getByTestId('push-connect-screen')).toBeTruthy())
+    expect(undescribedControls(container)).toEqual([])
+    for (const id of ['push-status', 'push-mirror']) {
+      expect(screen.getByTestId(id).getAttribute('data-lm-info')).toBeTruthy()
+    }
+    await click('push-pads-chords')
+    expect(undescribedControls(container)).toEqual([])
+
+    await click('push-connect-screen')
+    await waitFor(() => expect(screen.queryByTestId('push-connect-screen')).toBeNull())
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('says in the info view what is wrong when a Push, its screen or its colours are not there', async () => {
+    const none = await rig({ plugged: false })
+    const first = render(<Panel connection={none.connection} />)
+    await click('push-connect')
+    await waitFor(() => expect(screen.getByTestId('push-status').textContent).toMatch(/No Push 2 or Push 3/))
+    expect(screen.getByTestId('push-status').getAttribute('data-lm-info')).toBeTruthy()
+    expect(undescribedControls(first.container)).toEqual([])
+    first.unmount()
+
+    const busy = await rig({ push: { displayBusy: true } })
+    const second = render(<Panel connection={busy.connection} />)
+    await click('push-connect')
+    await click('push-connect-screen')
+    await waitFor(() => expect(screen.getByTestId('push-screen-status').textContent).toMatch(/Quit Ableton Live/))
+    expect(screen.getByTestId('push-screen-status').getAttribute('data-lm-info')).toBeTruthy()
+    expect(undescribedControls(second.container)).toEqual([])
+    second.unmount()
+
+    // No WebUSB, and MIDI given without sysex: two notes, no Connect screen.
+    const plain = await rig({ usb: false, refuseSysex: true, push: { sysex: false } })
+    const third = render(<Panel connection={plain.connection} />)
+    await click('push-connect')
+    await waitFor(() => expect(screen.getByTestId('push-screen-status').textContent).toMatch(/No WebUSB/))
+    expect(screen.getByTestId('push-screen-status').getAttribute('data-lm-info')).toBeTruthy()
+    expect(screen.getByText(/MIDI without sysex/).getAttribute('data-lm-info')).toBeTruthy()
+    expect(undescribedControls(third.container)).toEqual([])
   })
 })

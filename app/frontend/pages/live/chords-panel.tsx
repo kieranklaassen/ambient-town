@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 
-import { DeviceFrame } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import {
   CHORD_FEELS,
@@ -16,7 +16,9 @@ import {
   type ChordSetup,
 } from '@/audio/chords'
 import type { ScaleLock } from '@/audio/play-tools'
+import { keyLine, keysLine } from './info-keys'
 import { LIST_FRAME } from './instrument-rack'
+import { LOOP_LENGTH_SEC } from './timeline-model'
 
 /** The chord control's state, as the page holds it and the panel shows it. */
 export interface ChordTools {
@@ -119,10 +121,10 @@ function Progress({ read }: { read: () => number }) {
   return <span ref={fillRef} className="al-chord-fill" aria-hidden="true" data-testid="chord-progress" />
 }
 
-/** One setting, a row: what it is on the left, its value on the right. */
-function Setting({ label, children }: { label: string; children: ReactNode }) {
+/** One setting, a row: what it is on the left, its value on the right. `info` is what the info view says of the row. */
+function Setting({ label, info, children }: { label: string; info: string; children: ReactNode }) {
   return (
-    <label className="flex h-5 shrink-0 items-stretch border-b border-al-border">
+    <label className="flex h-5 shrink-0 items-stretch border-b border-al-border" {...infoProps(label, info)}>
       <span className="flex shrink-0 items-center pl-1.5 text-[10px] whitespace-nowrap text-al-muted">
         {label}
       </span>
@@ -188,10 +190,29 @@ export default function ChordsPanel({
   const counted = rows[0][0].shared !== null
   // A chord of four or five notes can share more than the three pips show.
   const crowded = rows.some((row) => row.some((choice) => (choice.shared ?? 0) > PIPS.length))
+  // What the info view says about each setting, on its row and on its field alike.
+  const feel = CHORD_FEELS.find(({ id }) => id === setup.feel)
+  const settingInfo = {
+    feel: `The style the four chords are composed and voiced in. ${
+      feel ? `${feel.label}: ${feel.description}. ` : ''
+    }Choosing a feel brings its own rhythm with it.`,
+    rhythm:
+      'Whether each chord sounds for its whole length (Sustain) or is struck again and again: in halves, quarters or eighths of a two-second bar, or on the offbeats.',
+    length: `How long each chord lasts before the next one starts. At 8 seconds each, the four chords fill the ${LOOP_LENGTH_SEC} seconds of the field once.`,
+    octave: 'How high the chords sit: the octave they are built in, from 2 (low) to 5 (high).',
+    colour: `Which notes all four chords are made of: ${colours
+      .map(({ label }) => label)
+      .join(', ')}. Mixed says that the four differ; a choice here makes them alike.`,
+    one: `Which notes chord ${target + 1} alone is made of. It is the chord marked in the list, the one edits go to.`,
+  }
 
   return (
     <DeviceFrame
       title="Chords"
+      info={infoText(
+        'A note source in front of the instrument: a loop of four chords in the key set in Play, which plays the instrument by itself.',
+        'The bar on top plays and renews the chords, the grid swaps them while they sound, and the settings on the right shape them.',
+      )}
       // The body is as tall as the strip leaves it, and lays itself out by that height.
       className={`w-[620px] shrink-0 ${LIST_FRAME}`}
       data-testid="device-chords"
@@ -207,6 +228,14 @@ export default function ChordsPanel({
             onClick={() => onPlayingChange(!playing)}
             className={`al-cell w-[60px] gap-1.5 ${playing ? 'al-cell--on' : ''}`}
             data-testid="chords-play"
+            {...infoProps(
+              playing ? 'Stop chords' : 'Play chords',
+              !enabled
+                ? 'Waits for the audio engine: until it runs there is no instrument for the chords to play.'
+                : playing
+                  ? 'Stops the chords and lets go of the notes they hold.'
+                  : 'Plays the four chords on the instrument, one after the other and round again. While the field plays they keep time with it, and an export has them in it.',
+            )}
           >
             <PlayGlyph playing={playing} />
             {playing ? 'Stop' : 'Play'}
@@ -218,6 +247,12 @@ export default function ChordsPanel({
             onClick={() => onHoldChange(hold === null)}
             className={`al-cell w-[50px] ${hold !== null ? 'al-cell--on' : ''}`}
             data-testid="chords-hold"
+            {...infoProps(
+              'Hold',
+              hold !== null
+                ? `On: the loop stays on chord ${hold + 1}. Click another of the four by name to move there, or change the held chord on the grid. Off, the four go round again.`
+                : `Stays on one chord instead of going round: chord ${target + 1}, the one marked in the list. From there you move on by hand, with a click on another of the four or on the grid.`,
+            )}
           >
             Hold
           </button>
@@ -228,6 +263,15 @@ export default function ChordsPanel({
             onClick={() => onDriftChange(!drift)}
             className={`al-cell w-[50px] ${drift ? 'al-cell--on' : ''}`}
             data-testid="chords-drift"
+            {...infoProps(
+              'Drift',
+              infoText(
+                drift
+                  ? 'On: each time the loop has come round, one chord is replaced by a new one that fits its neighbours. The second, third and fourth take turns and the first stays as home. Nothing drifts while Hold is on.'
+                  : 'Lets the chords move on by themselves: each time the loop has come round, one of them is replaced by a new one that fits its neighbours. The first chord stays as home.',
+                'A chord that drifted is saved with the arrangement but is not an undo step.',
+              ),
+            )}
           >
             Drift
           </button>
@@ -238,6 +282,10 @@ export default function ChordsPanel({
             onClick={() => onGenerate(null)}
             className="al-cell w-[70px]"
             data-testid="chords-generate"
+            {...infoProps(
+              'New four',
+              'Composes four new chords in the current feel and key, in place of all four. One undo step.',
+            )}
           >
             New four
           </button>
@@ -247,6 +295,10 @@ export default function ChordsPanel({
             onClick={() => onGenerate(target)}
             className="al-cell w-[90px]"
             data-testid="chords-another"
+            {...infoProps(
+              'New chord',
+              `Replaces chord ${target + 1} alone with a new one chosen to fit its neighbours; the other three stay. Chord ${target + 1} is the one marked in the list.`,
+            )}
           >
             New chord {target + 1}
           </button>
@@ -258,6 +310,13 @@ export default function ChordsPanel({
             onClick={() => onNudge(-1)}
             className="al-cell w-6 px-0"
             data-testid="chords-nudge-down"
+            {...infoProps(
+              'Step left',
+              infoText(
+                `Moves chord ${target + 1} one column to the left on the grid: to its nearest relative, the gentlest change there is. From the first column it goes round to the last.`,
+                keyLine('chord.nudgeDown'),
+              ),
+            )}
           >
             <Chevron direction={-1} />
           </button>
@@ -268,6 +327,13 @@ export default function ChordsPanel({
             onClick={() => onNudge(1)}
             className="al-cell w-6 px-0"
             data-testid="chords-nudge-up"
+            {...infoProps(
+              'Step right',
+              infoText(
+                `Moves chord ${target + 1} one column to the right on the grid: to its nearest relative on that side. From the last column it goes round to the first.`,
+                keyLine('chord.nudgeUp'),
+              ),
+            )}
           >
             <Chevron direction={1} />
           </button>
@@ -275,13 +341,31 @@ export default function ChordsPanel({
             className="flex min-w-0 flex-1 items-center justify-end truncate px-1.5 text-[10px] text-al-muted"
             title="The chords are in the key set in Play"
             data-testid="chords-key"
+            {...infoProps(
+              'Key of the chords',
+              'The seven chords of the grid come from this key and scale. It is set in the Play block: change it there and all four chords follow.',
+            )}
           >
             in {chordKeyName(scale)}
           </span>
         </div>
-        <div className="al-chords__grid flex min-h-0 flex-col overflow-hidden border-r border-al-border">
+        <div
+          className="al-chords__grid flex min-h-0 flex-col overflow-hidden border-r border-al-border"
+          {...infoProps(
+            'Chord grid',
+            counted
+              ? 'The four places of the loop down the side, the seven chords of the key across in a ring of thirds: neighbouring columns share two of their three notes. A click on a cell puts that chord in that place, also while it sounds.'
+              : 'The four places of the loop down the side, the seven notes of the scale across, step by step: in this feel one voice moves over the home chord. A click on a cell puts that note in that place, also while it sounds.',
+          )}
+        >
           <div className={BAR} data-testid="chords-ring">
-            <span className="flex w-[160px] shrink-0 items-center truncate border-r border-al-border px-1.5 text-[9px] text-al-dim">
+            <span
+              className="flex w-[160px] shrink-0 items-center truncate border-r border-al-border px-1.5 text-[9px] text-al-dim"
+              {...infoProps(
+                'The loop',
+                'The four chords play from the top row down, then start again at the top. The row that sounds is lit.',
+              )}
+            >
               The loop, top to bottom
             </span>
             {rows[0].map(({ degree, label, numeral }) => (
@@ -290,6 +374,12 @@ export default function ChordsPanel({
                 title={`${label} (${numeral})`}
                 className="al-chord-head w-11 shrink-0 border-r border-al-border last:border-r-0"
                 data-testid={`chord-head-${degree}`}
+                {...infoProps(
+                  label,
+                  counted
+                    ? `${label}, chord ${numeral} of the key. The cells below put it in a place of the loop. The columns on either side are its nearest relatives.`
+                    : `${label}, step ${numeral} of the scale. The cells below put it in a place of the loop.`,
+                )}
               >
                 <span>{label}</span>
                 <span className="al-chord-head__numeral">{numeral}</span>
@@ -320,6 +410,21 @@ export default function ChordsPanel({
                     step === slot ? 'al-chord-place--on' : ''
                   } ${target === slot ? 'al-cell--target' : ''}`}
                   data-testid={`chord-${slot}`}
+                  {...infoProps(
+                    `Chord ${slot + 1}`,
+                    infoText(
+                      hold === slot
+                        ? 'The loop is held on this chord: it sounds until you move on. A click on another of the four moves there.'
+                        : hold !== null
+                          ? 'Moves the held loop to this chord: it sounds from now on and stays.'
+                          : target === slot
+                            ? `The arrows, New chord and Chord ${slot + 1} only work on this chord now. A click keeps them on it or, if they were kept on it already, lets them follow the chord that sounds again.`
+                            : `Points the arrows, the [ and ] keys, New chord and the setting Chord ${slot + 1} only at this chord.`,
+                      `${names[slot].detail}.${
+                        step === slot ? ' It sounds now: the line along its foot shows how far through it is.' : ''
+                      }`,
+                    ),
+                  )}
                 >
                   <span className="font-mono text-[10px] text-al-dim" aria-hidden="true">
                     {slot + 1}
@@ -351,6 +456,18 @@ export default function ChordsPanel({
                     }`}
                     data-testid={`chord-cell-${slot}-${choice.degree}`}
                     data-shared={choice.shared ?? undefined}
+                    {...infoProps(
+                      `Chord ${slot + 1}: ${choice.label}`,
+                      infoText(
+                        choice.current
+                          ? `${choice.label} (${choice.numeral}) is the chord in place ${slot + 1} now: ${choice.notes}.`
+                          : `Puts ${choice.label} (${choice.numeral}: ${choice.notes}) in place ${slot + 1} of the loop; the other three stay. One undo step.`,
+                        choice.shared !== null &&
+                          !choice.current &&
+                          `The pips: it shares ${plural(choice.shared, 'note')} with ${before}.`,
+                        slot === target && keysLine(`Shift+${choice.degree + 1}`),
+                      ),
+                    )}
                   >
                     {choice.current
                       ? choice.numeral
@@ -365,6 +482,12 @@ export default function ChordsPanel({
             <div
               className="flex min-h-0 flex-1 items-center gap-2.5 overflow-hidden px-1.5 text-[9px] whitespace-nowrap text-al-dim"
               data-testid="chords-legend"
+              {...infoProps(
+                'Pips',
+                `A filled pip is a note the chord in that cell shares with the chord heard before it: the more, the smoother the change.${
+                  crowded ? ' Three pips stand for three or more.' : ''
+                }`,
+              )}
             >
               <span className="flex items-center gap-1">
                 <Pips count={3} />
@@ -380,8 +503,12 @@ export default function ChordsPanel({
         <div
           className="al-chords__settings flex min-h-0 min-w-0 flex-col overflow-y-auto"
           data-testid="chords-settings"
+          {...infoProps(
+            'Chord settings',
+            'How the four chords are played: their feel, rhythm, length, octave and the notes they are made of. Each change is saved with the arrangement and is one undo step.',
+          )}
         >
-          <Setting label="Feel">
+          <Setting label="Feel" info={settingInfo.feel}>
             <select
               aria-label="Feel"
               title={CHORD_FEELS.find(({ id }) => id === setup.feel)?.description ?? 'Feel'}
@@ -389,6 +516,7 @@ export default function ChordsPanel({
               onChange={(event) => onFeelChange(Number(event.target.value))}
               className={VALUE}
               data-testid="chords-feel"
+              {...infoProps('Feel', settingInfo.feel)}
             >
               {CHORD_FEELS.map(({ id, label }) => (
                 <option key={id} value={id}>
@@ -397,7 +525,7 @@ export default function ChordsPanel({
               ))}
             </select>
           </Setting>
-          <Setting label="Rhythm">
+          <Setting label="Rhythm" info={settingInfo.rhythm}>
             <select
               aria-label="Rhythm"
               title="Hold each chord, or pulse it"
@@ -405,6 +533,7 @@ export default function ChordsPanel({
               onChange={(event) => onSetupChange({ rhythm: Number(event.target.value) })}
               className={VALUE}
               data-testid="chords-rhythm"
+              {...infoProps('Rhythm', settingInfo.rhythm)}
             >
               {CHORD_RHYTHMS.map(({ value, label }) => (
                 <option key={value} value={value}>
@@ -413,7 +542,7 @@ export default function ChordsPanel({
               ))}
             </select>
           </Setting>
-          <Setting label="Each chord">
+          <Setting label="Each chord" info={settingInfo.length}>
             <select
               aria-label="Chord length"
               title="How long each chord lasts"
@@ -421,6 +550,7 @@ export default function ChordsPanel({
               onChange={(event) => onSetupChange({ length: Number(event.target.value) })}
               className={`${VALUE} font-mono`}
               data-testid="chords-length"
+              {...infoProps('Each chord', settingInfo.length)}
             >
               {CHORD_LENGTHS.map(({ value, seconds }) => (
                 <option key={value} value={value}>
@@ -429,7 +559,7 @@ export default function ChordsPanel({
               ))}
             </select>
           </Setting>
-          <Setting label="Octave">
+          <Setting label="Octave" info={settingInfo.octave}>
             <select
               aria-label="Octave"
               title="The octave the chords are built in"
@@ -437,6 +567,7 @@ export default function ChordsPanel({
               onChange={(event) => onSetupChange({ octave: Number(event.target.value) })}
               className={`${VALUE} font-mono`}
               data-testid="chords-octave"
+              {...infoProps('Octave', settingInfo.octave)}
             >
               {CHORD_OCTAVES.map((octave) => (
                 <option key={octave} value={octave}>
@@ -445,7 +576,7 @@ export default function ChordsPanel({
               ))}
             </select>
           </Setting>
-          <Setting label="Notes">
+          <Setting label="Notes" info={settingInfo.colour}>
             <select
               aria-label="Colour of all four chords"
               title="How many notes the chords have, and which: all four at once"
@@ -453,6 +584,7 @@ export default function ChordsPanel({
               onChange={(event) => onColourChange(null, Number(event.target.value))}
               className={VALUE}
               data-testid="chords-colour"
+              {...infoProps('Notes', settingInfo.colour)}
             >
               {!shared && <option value="">Mixed</option>}
               {colours.map(({ value, label }) => (
@@ -463,7 +595,7 @@ export default function ChordsPanel({
             </select>
           </Setting>
           {/* The same chord the arrows and New chord change. */}
-          <Setting label={`Chord ${target + 1} only`}>
+          <Setting label={`Chord ${target + 1} only`} info={settingInfo.one}>
             <select
               aria-label={`Colour of chord ${target + 1}`}
               title={`How many notes chord ${target + 1} has, and which`}
@@ -471,6 +603,7 @@ export default function ChordsPanel({
               onChange={(event) => onColourChange(target, Number(event.target.value))}
               className={VALUE}
               data-testid={`chord-colour-${target}`}
+              {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}
             >
               {colours.map(({ value, label }) => (
                 <option key={value} value={value}>

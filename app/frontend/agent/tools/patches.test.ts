@@ -52,9 +52,21 @@ const DUB_WASH = {
 
 const engines: LiveEngine[] = []
 
-/** A host whose audio runs, with stand-ins for the devices the test will put on a channel. */
+/**
+ * A host whose audio runs, with stand-ins for the devices the test will put
+ * on a channel. Its master starts bare, like the other chains.
+ */
 async function audioHost(...deviceIds: string[]) {
-  const made = await createAudioTestHost({ library: [RAIN] })
+  return hostWith({ bareMaster: true }, deviceIds)
+}
+
+/** The same as a piece starts: with the limiter on its master. */
+async function limitedHost(...deviceIds: string[]) {
+  return hostWith({}, deviceIds)
+}
+
+async function hostWith(options: { bareMaster?: boolean }, deviceIds: string[]) {
+  const made = await createAudioTestHost({ library: [RAIN], ...options })
   engines.push(made.engine)
   for (const deviceId of deviceIds) standIn(made.engine, made.context, deviceId)
   return made
@@ -552,6 +564,28 @@ describe('load_chain', () => {
     expect(await effectIds(host, 'master')).toEqual([])
     await ok(host, 'redo')
     expect(await effectIds(host, 'master')).toEqual(['dattorro'])
+  })
+
+  it('leaves the limiter a piece starts with last on the master, after the chain, load after load', async () => {
+    const { host } = await limitedHost('dattorro', 'tape-echo', 'fdn-reverb')
+    expect(await effectIds(host, 'master')).toEqual(['ambient-limiter'])
+    expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })).toEqual({
+      loaded: 'Long plate',
+      channel: 'master',
+      effects: ['dattorro', 'ambient-limiter'],
+    })
+    await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'master' })
+    expect(await effectIds(host, 'master')).toEqual(['tape-echo', 'fdn-reverb', 'ambient-limiter'])
+    // Switched off, it stays off through a load.
+    await ok(host, 'set_strip_tools', { channel: 'master', limit: false })
+    await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })
+    expect((await ok(host, 'get_channel', { channel: 'master' })).effects).toMatchObject([
+      { deviceId: 'dattorro', bypass: false },
+      { deviceId: 'ambient-limiter', bypass: true },
+    ])
+    // Each load is still one undo step.
+    await ok(host, 'undo')
+    expect(await effectIds(host, 'master')).toEqual(['tape-echo', 'fdn-reverb', 'ambient-limiter'])
   })
 
   it('puts a chain on every stroke of a sound, giving the sound a track if it had none', async () => {

@@ -3,6 +3,8 @@
 // of when every sound is next at its start together. It is a property of the
 // piece, like the two beside it, and the header has no room left for it.
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
 import { REALIGN_CHOICES, REALIGN_LABELS, formatSpan, type Realign } from '@/audio/realign'
 
 /** One sound's lane, as the readout names it. */
@@ -37,6 +39,31 @@ export function meetsTitle(lanes: readonly RealignLane[]): string {
   return `When every sound is next at its start together. Loop lengths: ${listed}. A sound not listed loops with the field`
 }
 
+/** What the realign choice does, for the info view: the choice as it stands, and what Stop and pause do to it. */
+export function realignInfo(realign: Realign, loopEnabled: boolean): string {
+  return infoText(
+    'How long before the piece comes round to the same place. Every pass, each sound repeats with the field. With a time, each sound loops at a length of its own, a little longer than the field, so the sounds slide apart and are all back at their start together only then.',
+    !loopEnabled && 'Locked while the loop is off: played through once, there is nothing to come round to.',
+    loopEnabled && realign === 'never' && 'Set to Never: the lengths share no factor, so the sounds do not all meet again while anyone is listening.',
+    loopEnabled &&
+      realign !== 'off' &&
+      realign !== 'never' &&
+      `Set to ${REALIGN_LABELS[realign]}, to the nearest whole pass of the field.`,
+    'Stop starts the sounds together again; pause and a click on the ruler keep them as far apart as they had slid.',
+  )
+}
+
+/** What the "meets in" readout counts, for the info view, with every lane's length. */
+export function meetsInfo(lanes: readonly RealignLane[]): string {
+  return infoText(
+    'Counts down to when every sound is next at its start together, as when the piece began.',
+    lanes.length === 0
+      ? 'Each sound gets a loop length of its own as it is painted; the first keeps the field’s.'
+      : `Loop lengths: ${lanes.map((lane) => `${lane.name} ${laneLengthLabel(lane.lengthSec)}`).join(', ')}. A sound not listed loops with the field.`,
+    'Each of those sounds has a playhead in its own colour on the field.',
+  )
+}
+
 const NO_LANES: readonly RealignLane[] = []
 
 interface RealignFieldProps {
@@ -57,6 +84,7 @@ export default function RealignField({ realign, onChange, loopEnabled, meetsInSe
       <label
         className="flex shrink-0 items-stretch border-l border-al-border text-al-muted"
         title={realignTitle(realign, loopEnabled)}
+        {...infoProps('Realign', realignInfo(realign, loopEnabled))}
       >
         <span className="flex items-center whitespace-nowrap pl-1 pr-1">Realign</span>
         <select
@@ -79,6 +107,7 @@ export default function RealignField({ realign, onChange, loopEnabled, meetsInSe
           className="flex shrink-0 items-center whitespace-nowrap border-l border-al-border bg-al-sunken px-1.5 font-mono text-[10px] tabular-nums text-al-muted"
           title={meetsTitle(lanes)}
           data-testid="realign-meets"
+          {...infoProps('Meets in', meetsInfo(lanes))}
         >
           <span className="pr-1 text-al-dim">meets in</span>
           <span className="text-al-control-value">{formatSpan(meetsInSec)}</span>

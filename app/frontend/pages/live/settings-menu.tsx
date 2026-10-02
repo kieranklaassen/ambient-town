@@ -7,6 +7,9 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine } from './info-keys'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import type { OutsideAgent } from './use-outside-agent'
 
@@ -70,6 +73,38 @@ export function outsideAgentStatus(agent: Pick<OutsideAgent, 'on' | 'status' | '
   return `${agent.agents.join(', ')} connected.`
 }
 
+/** What each side of the switch does, and whether it is the side that is set. */
+function outsideAgentSwitchInfo(on: boolean, agent: Pick<OutsideAgent, 'on' | 'desktop'>): string {
+  if (on) {
+    return infoText(
+      'Lets an agent outside the app work in it over the bridge on this machine. What it suggests for the field arrives as ghost strokes that you keep or drop.',
+      agent.on
+        ? 'It is on.'
+        : agent.desktop
+          ? 'The desktop app runs the bridge itself.'
+          : 'In a browser, start the bridge first: npm run bridge.',
+    )
+  }
+  return infoText(
+    'Shuts the bridge: no agent outside the app can reach it. The agent window is not touched.',
+    !agent.on && 'It is off.',
+  )
+}
+
+/** What the line under the switch is telling, at more length than the line has. */
+function outsideAgentStatusInfo(agent: Pick<OutsideAgent, 'on' | 'status' | 'agents' | 'desktop'>): string {
+  if (!agent.on) return 'The switch is off, so the app is not looking for the bridge and no outside agent can reach it.'
+  if (agent.status !== 'connected') {
+    return agent.desktop
+      ? 'The app is looking for the bridge that the desktop app runs. It keeps trying until it finds it.'
+      : 'Nothing answers on this machine. Run npm run bridge in a terminal in the app folder; the app keeps trying until it finds it.'
+  }
+  if (agent.agents.length === 0) {
+    return 'The bridge is running and the app is on it, but no agent has come yet. The rows below copy the line that points one here.'
+  }
+  return 'The agents on the bridge now, by the name each gave. What they do shows for a moment in the top bar and as steps in the agent window.'
+}
+
 /** How long a copy row says Copied. */
 const COPIED_MS = 1500
 
@@ -96,7 +131,15 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
   const commands = agent.on ? agent.commands : null
   return (
     <>
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Outside agent</p>
+      <p
+        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps(
+          'Outside agent',
+          'Whether an agent outside the app, such as Claude Code or Codex, may work in it. It reaches the app over a bridge on this machine and uses the same tools as the agent window.',
+        )}
+      >
+        Outside agent
+      </p>
       <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Outside agent">
         {[false, true].map((on) => (
           <button
@@ -112,6 +155,7 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
             }
             className={`al-cell w-[90px] last:border-r-0 ${agent.on === on ? 'al-cell--on' : ''}`}
             data-testid={`outside-agent-${on ? 'on' : 'off'}`}
+            {...infoProps(on ? 'Outside agent on' : 'Outside agent off', outsideAgentSwitchInfo(on, agent))}
           >
             {on ? 'On' : 'Off'}
           </button>
@@ -122,6 +166,7 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
         role="status"
         data-testid="outside-agent-status"
         data-status={agent.status}
+        {...infoProps('Bridge', outsideAgentStatusInfo(agent))}
       >
         {outsideAgentStatus(agent)}
       </p>
@@ -139,6 +184,10 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
             className="al-tab w-full"
             title={`Run once in a terminal: ${line}`}
             data-testid={`outside-agent-copy-${which}`}
+            {...infoProps(
+              label,
+              `Copies the line that tells ${which === 'codex' ? 'Codex' : 'Claude Code'} where the app is. Run it once in a terminal; after that the agent finds the app whenever this switch is on.`,
+            )}
           >
             {copied === which ? 'Copied' : label}
           </button>
@@ -248,6 +297,12 @@ export default function SettingsMenu({
         aria-controls="settings-panel"
         className={`al-cell w-[60px] border-r-0 border-l border-al-border ${open ? 'al-cell--on' : ''}`}
         data-testid="settings-toggle"
+        {...infoProps(
+          'Settings',
+          open
+            ? infoText('Closes the settings panel. A press anywhere outside it does the same.', keyLine('overlay.dismiss'))
+            : 'Opens a panel with the colour scheme, the list of keyboard shortcuts, Clear field and Sign out.',
+        )}
       >
         Settings
       </button>
@@ -262,8 +317,18 @@ export default function SettingsMenu({
             style={{ top: anchor.top, right: anchor.right }}
             onKeyDown={handleKeyDown}
             data-testid="settings-panel"
+            {...infoProps(
+              'Settings',
+              'The colour scheme, the list of keyboard shortcuts, clearing the field and signing out. Tab and the arrow keys move through the rows; Esc or a press outside closes the panel.',
+            )}
           >
-            <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
+            <p
+              className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+              {...infoProps(
+                'Colour scheme',
+                'The row below picks the colours the whole page is drawn in. The choice is kept in this browser.',
+              )}
+            >
               Colour scheme
             </p>
             <SchemeSwitch
@@ -276,6 +341,10 @@ export default function SettingsMenu({
               onClick={() => run(onShortcuts)}
               className="al-tab w-full justify-between"
               data-testid="settings-shortcuts"
+              {...infoProps(
+                'Keyboard shortcuts',
+                infoText('Opens the list of every key the page answers to, with what each one does.', keyLine('overlay.shortcuts')),
+              )}
             >
               Keyboard shortcuts
               <kbd className="font-mono text-[10px] text-al-dim">?</kbd>
@@ -288,6 +357,12 @@ export default function SettingsMenu({
               className={`al-tab w-full ${account ? '' : 'border-b-0'}`}
               title="Take every stroke off the field (undo brings them back)"
               data-testid="clear-field"
+              {...infoProps(
+                'Clear field',
+                canClear
+                  ? 'Takes every stroke off the field in one step. Undo brings them back.'
+                  : 'The field is empty already: there are no strokes to take off.',
+              )}
             >
               Clear field
             </button>
@@ -298,6 +373,10 @@ export default function SettingsMenu({
                 className="al-tab w-full justify-between gap-1.5 border-b-0"
                 title={`Signed in as ${account}`}
                 data-testid="sign-out"
+                {...infoProps(
+                  'Sign out',
+                  `Signs ${account} out. What is on the field stays in this browser; the sessions saved to the account wait there until you sign in again.`,
+                )}
               >
                 Sign out
                 <span className="min-w-0 truncate text-[10px] text-al-dim">{account}</span>

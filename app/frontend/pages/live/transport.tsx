@@ -1,6 +1,9 @@
 import type { CSSProperties } from 'react'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
 import { tapeLabel, tapeReach } from '@/audio/tape'
+import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
@@ -76,6 +79,14 @@ export const RECORD_TITLES: Record<RecordingState, string> = {
   finishing: 'Finishing the take…',
 }
 
+/** What the info view says the record button does, by where the recording stands. */
+const RECORD_INFO: Record<RecordingState, string> = {
+  idle: 'Records the live input onto the field: it opens the input if needed and starts the loop if it is not playing. Each time the loop comes round, what was played lands as a stroke and the next layer starts on the rows below.',
+  arming: 'Opening the live input. Recording starts as soon as it is open.',
+  recording: 'Stops recording here and lays the take in progress on the field as a stroke. The loop plays on with it.',
+  finishing: 'The last of the take is arriving. It lands on the field as a stroke in a moment.',
+}
+
 /** Where Keep stands, as the bar shows it. */
 export interface KeepStatus {
   state: KeepState
@@ -102,7 +113,41 @@ export function keepTitle(keep: KeepStatus, isMac: boolean = isMacPlatform()): s
     : `Keep the last ${seconds} s of ${channel} as a new brush under Takes (${keys})`
 }
 
+/** What the info view says the keep button does, by what there is to keep. */
+export function keepInfo(keep: KeepStatus, enabled: boolean): string {
+  const channel = KEEP_SOURCE_LABELS[keep.source]
+  const keys = infoText(keyLine('transport.keep'), 'The key left of 1 and the middle or left pedal of a MIDI keyboard keep too.')
+  if (!enabled) {
+    return infoText(
+      'Keeps what was just played, with nothing armed beforehand. It listens once the sound is on: press Play or a key first.',
+      keys,
+    )
+  }
+  if (keep.state === 'keeping') {
+    return 'Keeping: it waits for the sound to die away, or for the next note, so the tail is not cut off. The section then lands as a stroke.'
+  }
+  const lands = keepLands(keep.source)
+  const seconds = Math.max(1, Math.round(keep.heldSec))
+  return infoText(
+    lands
+      ? keep.heldSec > 0
+        ? `Keeps everything drawn on the field as played, ${seconds} s of ${channel}, as strokes where it shows. Press one section on the field to keep only that one.`
+        : `Nothing to keep yet. Play, and what ${channel} sounds shows on the field as you go; this keeps all of it as strokes, with nothing armed beforehand.`
+      : keep.heldSec > 0
+        ? `Keeps the last ${seconds} s of ${channel} as a new brush under Takes.`
+        : `Nothing to keep yet. It keeps what ${channel} sounded in the last pass of the loop as a new brush under Takes.`,
+    keys,
+  )
+}
+
 const FOLLOW_KEYS = shortcutKeys('view.follow')
+
+/** What the info view says about following, by where it stands. */
+const FOLLOW_INFO: Record<FollowState, string> = {
+  on: 'The timeline moves with the playhead, so it stays in view when the field is zoomed in. Turn it off and the view stays where you put it.',
+  held: 'Following is waiting, because you scrolled the timeline or edited a stroke while it played. A press makes the view follow the playhead again, as the next Play does.',
+  off: 'The timeline stays where you put it while the playhead runs on. Turn it on and the view moves with the playhead.',
+}
 
 /** What the follow button says, by where following stands. */
 export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform()): string {
@@ -163,6 +208,21 @@ export default function Transport({
         }
         aria-label={playing ? 'Pause' : 'Play'}
         title={playTitle(playing, tape !== undefined)}
+        {...infoProps(
+          playing ? 'Pause' : 'Play',
+          infoText(
+            playing
+              ? 'Stops the sound and leaves the playhead where it is, so Play carries on from there.'
+              : transport === 'paused'
+                ? 'Carries on from where it was paused. Space starts from where the playhead was last put instead.'
+                : 'Plays the field from the playhead. To start somewhere else, click the ruler or the open field first.',
+            tape !== undefined &&
+              (tape.locked
+                ? 'The tape stays at its own speed while a take is recorded.'
+                : 'Held, it is a hand on the tape: drag right to push the strokes faster and higher, left to pull them slower and lower. Letting go brings it back up to speed.'),
+            keyLine(playing || transport === 'paused' ? 'transport.continue' : 'transport.spaceStop'),
+          ),
+        )}
       >
         {drifting && (
           <span
@@ -189,6 +249,15 @@ export default function Transport({
         data-testid="transport-stop"
         aria-label="Stop"
         title="Stop and go back to where the playhead was put (Space); again for the start"
+        {...infoProps(
+          'Stop',
+          transport === 'stopped'
+            ? infoText('Stopped already: a press now sends the playhead back to the start of the loop.', keyLine('transport.home'))
+            : infoText(
+                'Stops playing and puts the playhead back where it was last put on the ruler or the field. A second Stop sends it to the start.',
+                playing && keyLine('transport.spaceStop'),
+              ),
+        )}
       >
         <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
           <rect x="1.5" y="1.5" width="7" height="7" fill="currentColor" />
@@ -205,6 +274,15 @@ export default function Transport({
           data-testid="transport-record"
           data-recording={recording}
           title={RECORD_TITLES[recording]}
+          {...infoProps(
+            'Record',
+            infoText(
+              recordEnabled
+                ? RECORD_INFO[recording]
+                : 'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.',
+              recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('transport.record'),
+            ),
+          )}
         >
           <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
             <circle cx="5" cy="5" r="3.5" fill="currentColor" />
@@ -225,6 +303,7 @@ export default function Transport({
             data-keep={keep.state}
             data-held={keep.heldSec > 0}
             title={keepTitle(keep)}
+            {...infoProps('Keep', keepInfo(keep, keepEnabled))}
           >
             {/* Corners round a dot: what just sounded, taken hold of. */}
             <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
@@ -240,6 +319,13 @@ export default function Transport({
             className="al-field al-keep-source"
             data-testid="transport-keep-source"
             title={`What Keep listens to. ${KEEP_SOURCE_HINTS[keep.source]}`}
+            {...infoProps(
+              'Keep from',
+              infoText(
+                `What Keep listens to, ${KEEP_SOURCE_LABELS[keep.source]} now. ${KEEP_SOURCE_HINTS[keep.source]}`,
+                keep.state === 'keeping' && 'Held while a section is being kept.',
+              ),
+            )}
           >
             {KEEP_SOURCES.map((source) => (
               <option key={source} value={source} title={KEEP_SOURCE_HINTS[source]}>
@@ -257,6 +343,13 @@ export default function Transport({
         aria-label="Loop"
         data-testid="transport-loop"
         title={`Loop (${shortcutLabel('loop.toggle')})`}
+        {...infoProps(
+          'Loop',
+          infoText(
+            `Starts the field over each time playing reaches the end of its ${LOOP_LENGTH_SEC} seconds. Off, the field plays once and stops there.`,
+            keyLine('loop.toggle'),
+          ),
+        )}
       >
         <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
           <path d="M2.5 6.5 V4 a1.5 1.5 0 0 1 1.5 -1.5 H9.5 M8 1 L9.5 2.5 L8 4" />
@@ -273,6 +366,7 @@ export default function Transport({
           data-testid="transport-follow"
           data-follow={follow}
           title={followTitle(follow)}
+          {...infoProps('Follow', infoText(FOLLOW_INFO[follow], keyLine('view.follow')))}
         >
           <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
             <path d="M1 5 H7 M4.5 2.5 L7 5 L4.5 7.5" />
@@ -283,6 +377,10 @@ export default function Transport({
       <span
         className="flex items-center border-r border-al-border bg-al-sunken px-1.5 font-mono text-[10px] tabular-nums text-al-muted"
         data-testid="playhead-readout"
+        {...infoProps(
+          'Playhead',
+          'Where the playhead is, in seconds from the start of the loop, and after the slash how long the loop is. A click on the ruler or the open field puts the playhead there.',
+        )}
       >
         <span className="text-al-control-value">{playheadSec.toFixed(2).padStart(5, '0')}</span>
         <span className="px-1 text-al-dim">/</span>
@@ -292,6 +390,12 @@ export default function Transport({
             className={`w-[5ch] text-right ${tape.locked ? 'text-al-dim' : 'text-al-control-value'}`}
             data-testid="tape-speed"
             aria-live="off"
+            {...infoProps(
+              'Tape speed',
+              tape.locked
+                ? `${TAPE_LOCKED_TITLE}.`
+                : 'How much faster or slower than its own speed the tape is running, while Play is held and dragged and until it is back up to speed. It stands where the length of the loop is otherwise.',
+            )}
             title={
               tape.locked
                 ? TAPE_LOCKED_TITLE
@@ -316,6 +420,12 @@ export default function Transport({
             className="al-cell w-5 max-[1269px]:hidden"
             aria-label="Previous pass"
             data-testid="pass-back"
+            {...infoProps(
+              'Previous pass',
+              pass <= 0
+                ? 'This is the first pass of the loop: there is none before it.'
+                : 'Goes back a pass of the loop, to hear what it had: the strokes left to chance that sounded on it, and where the chords had drifted to.',
+            )}
             title="Go back a pass: hear what it had"
           >
             −
@@ -327,6 +437,13 @@ export default function Transport({
             aria-label={`Pass ${pass + 1}: go back to pass 1`}
             data-testid="pass-readout"
             data-pass={pass + 1}
+            {...infoProps(
+              'Pass',
+              infoText(
+                'Which pass of the loop is playing, counted from Stop. Strokes left to chance and drifting chords are the same on a pass every time, for one seed.',
+                pass > 0 ? 'A press goes back to pass 1.' : 'It is the first pass now.',
+              ),
+            )}
             title={passTitle(pass)}
           >
             <span className="pr-1 text-al-dim">Pass</span>
@@ -338,6 +455,10 @@ export default function Transport({
             className="al-cell w-5 max-[1269px]:hidden"
             aria-label="Next pass"
             data-testid="pass-forward"
+            {...infoProps(
+              'Next pass',
+              'Goes on a pass of the loop, to hear what it will have: the strokes left to chance that sound on it, and where the chords will have drifted to.',
+            )}
             title="Go on a pass: hear what it will have"
           >
             +
@@ -354,6 +475,15 @@ export default function Transport({
             aria-label="Zoom out"
             data-testid="zoom-out"
             title="Zoom the timeline out (-)"
+            {...infoProps(
+              'Zoom out',
+              infoText(
+                zoom <= ZOOM_MIN
+                  ? 'The whole loop is in view already, so there is no further out to go.'
+                  : 'Zooms the timeline out one step, to half the size, until the whole loop is in view at 1×.',
+                keyLine('view.zoomOut'),
+              ),
+            )}
           >
             −
           </button>
@@ -365,6 +495,15 @@ export default function Transport({
             aria-label={`Zoom ${zoomLabel(zoom)}: show the whole loop`}
             data-testid="zoom-readout"
             title="How far the timeline is zoomed in. Click to see the whole loop; Ctrl or Cmd and the wheel zooms where the pointer is"
+            {...infoProps(
+              'Zoom',
+              infoText(
+                `How far the timeline is zoomed in: 1× fits the whole loop in the pane, and it goes up to ${ZOOM_MAX}×.${
+                  zoom > ZOOM_MIN ? ' A press shows the whole loop again.' : ''
+                }`,
+                'Ctrl or Cmd with the wheel zooms where the pointer is.',
+              ),
+            )}
           >
             {zoomLabel(zoom)}
           </button>
@@ -376,6 +515,15 @@ export default function Transport({
             aria-label="Zoom in"
             data-testid="zoom-in"
             title="Zoom the timeline in (+)"
+            {...infoProps(
+              'Zoom in',
+              infoText(
+                zoom >= ZOOM_MAX
+                  ? `Zoomed in as far as it goes, ${ZOOM_MAX}×.`
+                  : `Zooms the timeline in one step, to twice the size, up to ${ZOOM_MAX}×. With Follow on, the view keeps the playhead in sight.`,
+                keyLine('view.zoomIn'),
+              ),
+            )}
           >
             +
           </button>

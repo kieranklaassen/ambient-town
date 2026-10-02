@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  ScoreDocument,
   decodeWav,
   holdRenderAt,
   readWavInfo,
@@ -44,7 +45,16 @@ import {
 } from '@kieranklaassen/live-mix/testing'
 import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 
-import { brushLaneId, brushTrackName, instrumentOf, soundOps } from './arrangement-score'
+import { standInFor, type StandIn } from '@/agent/testing-engine'
+
+import {
+  MASTER_LIMITER,
+  brushLaneId,
+  brushTrackName,
+  createArrangementScore,
+  instrumentOf,
+  soundOps,
+} from './arrangement-score'
 import {
   BOUNCE_SILENCE_FLOOR,
   BOUNCE_TAIL_MAX_SEC,
@@ -107,25 +117,51 @@ beforeAll(async () => {
   }
 })
 
-async function build() {
+/** The master's limiter as a piece starts with it, in the document and as an export captures it. */
+const LIMITER = 'ambient-limiter-1'
+const LIMITER_STATE = { id: MASTER_LIMITER, params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 } }
+
+async function build(document?: ScoreDocument) {
   const { LiveEngine } = await import('./live-engine')
   const ctx = createMockContext({ sampleRate: SAMPLE_RATE })
-  const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, devices)
-  return { ctx, live }
+  // Every arrangement has the master's limiter, and node cannot load its
+  // module: every one made, the piece's and then each render's, is listed.
+  let limiters: StandIn[] = []
+  const live = await LiveEngine.create(
+    asAudioContext(ctx) as AudioContext,
+    { ...devices, register: (registry) => (limiters = standInFor(registry, MASTER_LIMITER)) },
+    document,
+  )
+  return { ctx, live, limiters }
+}
+
+/** A piece whose master has had its limiter taken off. */
+function withoutLimiter(): ScoreDocument {
+  const document = new ScoreDocument(createArrangementScore())
+  document.apply({ type: 'device.remove', id: LIMITER }, { history: false })
+  return document
 }
 
 /** What the mocks "render": the same level on both channels, frame by frame. */
 function rendered(ctx: MockOfflineAudioContext, shape: (frame: number) => number): MockAudioBuffer {
   const buffer = new MockAudioBuffer(2, ctx.length, ctx.sampleRate)
-  const channel = Float32Array.from({ length: ctx.length }, (_, frame) => shape(frame))
+  // A plain loop: `Float32Array.from` with a function takes far longer over a render's frames.
+  const channel = new Float32Array(ctx.length)
+  for (let frame = 0; frame < channel.length; frame += 1) channel[frame] = shape(frame)
   buffer.copyToChannel(channel, 0)
   buffer.copyToChannel(channel, 1)
   return buffer
 }
 
-/** One second of sound, so a bounce has something to end on. */
-const blip = (ctx: MockOfflineAudioContext): MockAudioBuffer =>
-  rendered(ctx, (frame) => (frame < SAMPLE_RATE ? 0.25 : 0))
+/**
+ * One second of sound, so a bounce has something to end on. Filled where it
+ * lies: a render of many passes is millions of frames of silence after it.
+ */
+const blip = (ctx: MockOfflineAudioContext): MockAudioBuffer => {
+  const buffer = new MockAudioBuffer(2, ctx.length, ctx.sampleRate)
+  for (const channel of [0, 1]) buffer.getChannelData(channel).fill(0.25, 0, SAMPLE_RATE)
+  return buffer
+}
 
 let offline: MockOfflineAudioContext[] = []
 /** Fills in the rendered audio; a test may set its own. */
@@ -289,7 +325,8 @@ describe('captureMix', () => {
     expect(mix.brushes[0].effects.map((effect) => effect.id)).toEqual(['filter'])
     expect(mix.brushes[0].effects[0].params.frequency).toBe(400)
     expect(mix.brushes[1].effects).toEqual([])
-    expect(mix.masterEffects.map((effect) => effect.id)).toEqual(['eq3'])
+    // The limiter is the master's from the start; the EQ was put on the graph after it by hand.
+    expect(mix.masterEffects).toEqual([LIMITER_STATE, expect.objectContaining({ id: 'eq3' })])
   })
 
   it('names the sounds that are painted but not decoded', async () => {
@@ -324,7 +361,9 @@ describe('bounce', () => {
     vi.useFakeTimers()
     configureMocks({ advanceTimers: vi.advanceTimersByTimeAsync })
     try {
-      const { ctx, live } = await build()
+      // On a bare master: a live graph makes the limiter before its tracks
+      // and a render after them, which only renumbers the nodes compared here.
+      const { ctx, live } = await build(withoutLimiter())
       await arrange(live)
       live.engine.transport.start(0)
       await advance(ctx, 6, 40)
@@ -454,8 +493,29 @@ describe('bounce', () => {
     live.engine.master.addInsert(
       new MissingNativeDevice(asAudioContext(ctx), 'native:VST3-Gone-1-2', { p7: 0.3 }),
     )
-    expect(captureMix(live).masterEffects).toEqual([])
+    expect(captureMix(live).masterEffects).toEqual([LIMITER_STATE])
     await expect(bounce(live, { devices, createContext })).resolves.toBeDefined()
+  })
+
+  it('renders through the master’s limiter as it stands: one, on its settings, and none when it is off', async () => {
+    const { live, limiters } = await build()
+    await arrange(live)
+    expect(limiters).toHaveLength(1)
+    live.document.apply({ type: 'device.setParams', device: LIMITER, params: { ceiling: -3 } })
+    await live.whenRendered()
+
+    await bounce(live, { devices, createContext })
+    // The render's own, and only one: the one a new piece starts with is not a second.
+    expect(limiters).toHaveLength(2)
+    expect(limiters[1].device.getParam('ceiling')).toBe(-3)
+    expect(limiters[1].device.getParam('gain')).toBe(0)
+    expect(limiters[0].disposed).toBe(false)
+
+    live.document.apply({ type: 'device.bypass', device: LIMITER, bypass: true })
+    await live.whenRendered()
+    expect(captureMix(live).masterEffects).toEqual([])
+    await bounce(live, { devices, createContext })
+    expect(limiters).toHaveLength(2)
   })
 
   it('stops when a plug-in that is playing does not load for the file', async () => {
@@ -1312,6 +1372,9 @@ describe('holdRender', () => {
 
 describe('trimToSound', () => {
   const second = SAMPLE_RATE
+  /** Whether two channels hold the same samples; `toEqual` takes seconds over this many. */
+  const sameSamples = (a: Float32Array, b: Float32Array): boolean =>
+    a.length === b.length && a.every((sample, frame) => sample === b[frame])
 
   it('ends after the last frame above the floor, plus the margin', () => {
     // Audible for 6 s, then just under the floor.
@@ -1359,13 +1422,15 @@ describe('trimToSound', () => {
     const channel = tone(10 * second, (frame) => (frame < 6 * second ? 0.1 : 0))
     const kept = trimToSound(planar(channel), { marginSec: 0.5 })
     const view = trimToSound(planar(channel), { marginSec: 0.5, inPlace: true })
-    expect(view.channels[0]).toEqual(kept.channels[0])
+    expect(view.channels[0]).toHaveLength(6.5 * second)
+    expect(sameSamples(view.channels[0], kept.channels[0])).toBe(true)
     expect(view.channels[0].buffer).toBe(channel.buffer)
     expect(kept.channels[0].buffer).not.toBe(channel.buffer)
     // A tail cut by the cap is faded in the audio itself.
     const cut = tone(10 * second, () => 0.2)
     const faded = trimToSound(planar(cut), { fadeSec: 2, inPlace: true })
-    expect(faded.channels[0]).toEqual(trimToSound(planar(tone(10 * second, () => 0.2)), { fadeSec: 2 }).channels[0])
+    const copied = trimToSound(planar(tone(10 * second, () => 0.2)), { fadeSec: 2 })
+    expect(sameSamples(faded.channels[0], copied.channels[0])).toBe(true)
     expect(Math.abs(cut[10 * second - 1])).toBeLessThan(1e-6)
   })
 

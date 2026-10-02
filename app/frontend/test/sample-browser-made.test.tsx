@@ -19,6 +19,8 @@ import SampleBrowser, {
 } from '@/pages/live/sample-browser'
 import { SAMPLE_DRAG_MIME, readSampleDragData } from '@/pages/live/sample-drag'
 
+import { undescribedControls } from './info-coverage'
+
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
 afterEach(cleanup)
@@ -240,6 +242,30 @@ describe('SampleBrowser Made tab', () => {
     expect(rows()).toHaveLength(2)
     expect(row('Rain on tin').textContent).toContain(formatLength(75))
   })
+
+  it('says in the info view what every control of the Made tab does', () => {
+    // Made sounds: one in use, one the brush with its colour, one sounding.
+    const listed = show({
+      madeInUse: new Set([GLASS.id]),
+      brushSampleId: RAIN.id,
+      brushColours: new Map([[RAIN.id, 2]]),
+      playingSampleId: BELL.id,
+      previewMode: true,
+      onPreviewModeChange: vi.fn(),
+    })
+    fireEvent.click(tab('made'))
+    expect(screen.getAllByTestId('made-delete')).toHaveLength(MADE.length)
+    expect(undescribedControls(listed.container)).toEqual([])
+    // A filter that nothing matches.
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'tuba' } })
+    expect(undescribedControls(listed.container)).toEqual([])
+    listed.unmount()
+
+    // Nothing made yet.
+    const empty = show({ madeSamples: [] })
+    fireEvent.click(tab('made'))
+    expect(undescribedControls(empty.container)).toEqual([])
+  })
 })
 
 describe('SampleBrowser shown by the page', () => {
@@ -344,5 +370,61 @@ describe('SampleBrowser shown by the page', () => {
     fireEvent.click(tab('made'))
     expect(selected('made')).toBe(true)
     expect(onViewChange).toHaveBeenCalledWith({ mode: 'samples', tab: 'made' })
+  })
+
+  it('says in the info view what every control of the other tabs does', () => {
+    const MINE = { id: 1, name: 'Mine', url: '/mine.wav' }
+    const TAKES = [
+      { id: 21, name: 'Take 1', url: 'take:21', durationSec: 12 },
+      { id: 22, name: 'Take 2', url: 'take:22', durationSec: 40 },
+    ]
+    const panels = {
+      presets: <p data-testid="presets-panel">presets</p>,
+      chains: <p data-testid="chains-panel">chains</p>,
+    }
+    const at = (tab: BrowserView['tab'], overrides: Partial<Props> = {}) => {
+      const shown = show({ view: { mode: 'samples', tab }, takes: [], ...panels, ...overrides })
+      expect(selected(tab)).toBe(true)
+      return shown
+    }
+
+    // Library: the upload row before and after a file is chosen, and a sample with its ×.
+    const library = at('library', { samples: [MINE] })
+    expect(rows()).toHaveLength(1)
+    expect(undescribedControls(library.container)).toEqual([])
+    const file = screen.getByTestId('sample-upload-form').querySelector('input[type="file"]')!
+    fireEvent.change(file, { target: { files: [new File(['a'], 'rain.wav', { type: 'audio/wav' })] } })
+    expect(screen.getByTestId('sample-upload-form').textContent).toContain('rain.wav')
+    expect(undescribedControls(library.container)).toEqual([])
+    library.unmount()
+    const noUploads = at('library')
+    expect(undescribedControls(noUploads.container)).toEqual([])
+    noUploads.unmount()
+
+    // Local: a folder open with a file and Clear, and no folder yet.
+    const local = at('local', { localSamples: [{ id: -1, name: 'kick.wav', url: 'blob:kick' }], localFolderName: 'Drums' })
+    expect(screen.getByTestId('clear-local-folder')).toBeTruthy()
+    expect(undescribedControls(local.container)).toEqual([])
+    local.unmount()
+    const noFolder = at('local')
+    expect(screen.queryByTestId('clear-local-folder')).toBeNull()
+    expect(undescribedControls(noFolder.container)).toEqual([])
+    noFolder.unmount()
+
+    // Takes: one in use, each with its ↓ and ×, in a browser that is not keeping them; and none recorded.
+    const takes = at('takes', {
+      takes: TAKES,
+      takesInUse: new Set([21]),
+      takesPersistent: false,
+      onSaveTake: vi.fn(),
+      onDeleteTake: vi.fn(),
+    })
+    expect(screen.getAllByTestId('take-save')).toHaveLength(TAKES.length)
+    expect(screen.getAllByTestId('take-delete')).toHaveLength(TAKES.length)
+    expect(screen.getByTestId('takes-not-kept')).toBeTruthy()
+    expect(undescribedControls(takes.container)).toEqual([])
+    takes.unmount()
+    const noTakes = at('takes')
+    expect(undescribedControls(noTakes.container)).toEqual([])
   })
 })

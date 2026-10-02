@@ -910,7 +910,8 @@ describe('Arrangement', () => {
 
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
-    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 } })
+    // Beside the mark every piece carries: that it was given its master limiter.
+    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 }, masterLimiter: { given: true } })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
     expect(clip()).toMatchObject({
       gainDb: half.levelDb,
@@ -1058,7 +1059,8 @@ describe('Arrangement', () => {
     const arrangement = new Arrangement()
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
-    expect('meta' in arrangement.score).toBe(false)
+    // Neither is written until it is set: a new piece's meta says only that it has its master limiter.
+    expect(arrangement.score.meta).toEqual({ masterLimiter: { given: true } })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
     arrangement.commit([stroke()], 'Paint')
@@ -1403,6 +1405,28 @@ describe('strokes that age', () => {
       ['a', 4],
       ['b', 10],
       ['c', 2],
+    ])
+  })
+
+  it('counts a change of a stroke’s chance as work on it: it sits the pass out, and so does its undo', () => {
+    const arrangement = aging()
+    arrangement.age()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, chance: 0.5 } : item)),
+      'Sounds',
+    )
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 8],
+    ])
+    // Taking the chance back is work on the stroke too.
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => item.chance)).toEqual([1, 1])
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 10],
     ])
   })
 

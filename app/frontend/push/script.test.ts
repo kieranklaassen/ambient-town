@@ -292,9 +292,11 @@ describe('the device page', () => {
     expect(host.page.deviceChannel).toBe('master')
     const screen = script.render()
     expect(screen?.title).toBe('Master · Master')
-    expect(screen?.top.slice(0, 3).map((button) => button?.label ?? null)).toEqual([
+    // The master's own page, its reverb, and the limiter every piece starts with.
+    expect(screen?.top.slice(0, 4).map((button) => button?.label ?? null)).toEqual([
       'Master',
       'Reverb',
+      'Ambient Limiter',
       null,
     ])
     expect(screen?.cells[0]).toMatchObject({ label: 'Gain', value: '-1.9 dB' })
@@ -329,7 +331,10 @@ describe('the device page', () => {
     const shown = script.render()
     expect(shown?.title).toBe('Master · Tape Echo · 1/2')
     expect(shown?.bottom[7]).toMatchObject({ label: 'On', on: true })
-    const echo = engine.effectHost('master')!.host.inserts.at(-1)!
+    // The echo went in front of the limiter, which stays last.
+    expect(screen?.top[3]?.label).toBe('Ambient Limiter')
+    const theEcho = () => engine.effectHost('master')!.host.inserts.find((device) => device.id === 'tape-echo')!
+    const echo = theEcho()
     const before = echo.getParam('time')
     push.touch('track1', true)
     push.turn('track1', 30)
@@ -339,7 +344,7 @@ describe('the device page', () => {
     expect(echo.getParam('time')).toBeGreaterThan(before)
     host.arrangement.undo()
     await engine.whenRendered()
-    expect(engine.effectHost('master')!.host.inserts.at(-1)!.getParam('time')).toBe(before)
+    expect(theEcho().getParam('time')).toBe(before)
     // The second bank, and the effect's switch.
     push.tap('pageRight')
     expect(script.render()?.title).toBe('Master · Tape Echo · 2/2')

@@ -7,6 +7,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { findInfo, resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -14,12 +15,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth-ruler'
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
 import PaintToolbar from '@/pages/live/paint-toolbar'
-import { TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
+import { PAINT_TOOLS, TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
+import { proposalHint, type Proposal } from '@/pages/live/proposals'
 import StrokeHandles, {
   AutomationGuide,
   FADE_KNOB_PX,
+  HANDLE_INFO,
   LEVEL_GRIP_HEIGHT_PX,
+  LEVEL_POINT_INFO,
 } from '@/pages/live/stroke-handles'
+import Timeline, { fieldInfo, proposalInfo, strokeInfo } from '@/pages/live/timeline'
+import { strokeNotes } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import {
   LEVEL_GRIP_HALF_PX,
@@ -29,7 +35,14 @@ import {
   strokeNameEndPx,
 } from '@/pages/live/use-clip-drag'
 
+import { undescribedControls } from './info-coverage'
+
 afterEach(cleanup)
+
+/** What the info view would say with the pointer on the element with this test id. */
+function infoOf(testId: string) {
+  return resolveInfo(screen.getAllByTestId(testId)[0], document.body)
+}
 
 function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
   return {
@@ -95,6 +108,40 @@ describe('PaintToolbar Mix cell', () => {
     fireEvent.click(cell)
     expect(props.onMixShownChange).toHaveBeenCalledWith(false)
   })
+
+  it('says in the info view what every control does, and what the Mix cell would show now', () => {
+    toolbar()
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('mixer-toggle')?.text).toMatch(/^Shows the mix in the bottom bar/)
+    cleanup()
+    toolbar({ mixShown: true })
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('mixer-toggle')?.text).toMatch(/shows the chain again/)
+  })
+
+  it('says what the count of ghosts and Keep all and Drop all do, while ghosts wait', () => {
+    toolbar({ proposed: 3 })
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('proposals-count')).toMatchObject({
+      title: 'Proposed strokes',
+      text: expect.stringMatching(/^How many strokes an agent has proposed/),
+    })
+    expect(infoOf('proposals-keep')?.text).toMatch(/one undo step\.$/)
+    expect(infoOf('proposals-drop')?.text).toMatch(/^Drops every proposed stroke/)
+  })
+
+  it('says what each rate of aging does to the strokes left alone', () => {
+    toolbar()
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('age-0')).toEqual({
+      title: 'Keep',
+      text: 'Strokes do not age: every stroke stays where it was put, however often the loop comes round.',
+    })
+    expect(infoOf('age-2')?.text).toMatch(/sinks 2 rows back through the room.*\nThe aging is part of the piece/)
+    expect(infoOf('age-1')?.text).toMatch(/sinks 1 row back/)
+    // The word Age beside them is the field's.
+    expect(infoOf('age-field')?.title).toBe('Age')
+  })
 })
 
 describe('PaintToolbar proposals', () => {
@@ -133,6 +180,42 @@ describe('PaintToolbar hint', () => {
     const hint = screen.getByTestId('tool-hint')
     expect(hint.textContent).toBe('Drag to fade in. Double-click resets.')
     expect(hint.getAttribute('aria-live')).toBe('off')
+  })
+
+  it('says in the info view what every control does, with a brush and without one', () => {
+    toolbar({ tool: 'paint' })
+    expect(undescribedControls(document.body)).toEqual([])
+    // A tool's entry is its hint, under its name, with its key last.
+    for (const { tool, label, key, liveKey } of PAINT_TOOLS) {
+      const keys = liveKey ? `${key}, or ${liveKey}` : key
+      expect(infoOf(`tool-${tool}`)).toEqual({ title: label, text: `${TOOL_HINTS[tool]}\nKey: ${keys}.` })
+    }
+    expect(infoOf('brush-readout')?.text).toMatch(/^The sample the Paint tool lays down/)
+    expect(infoOf('tool-hint')?.title).toBe('Hint')
+    cleanup()
+    toolbar({ tool: 'paint', brushName: null, brushColour: null })
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('tool-paint')?.text).toBe(
+      `${TOOL_HINTS.paint}\n${toolHint('paint', null, { hasBrush: false })}\nKey: 2, or B.`,
+    )
+    expect(infoOf('brush-readout')?.text).toMatch(/^No sample is picked as the brush/)
+  })
+
+  it('says how loud each brush size paints, and when it resizes the selected stroke', () => {
+    toolbar()
+    expect(infoOf('brush-size-1')).toEqual({
+      title: 'Brush size',
+      text: "Sets the brush 1 row tall. Height is loudness: a stroke this tall plays at -6 dB against the sample's own level.",
+    })
+    expect(infoOf('brush-size-2')?.text).toMatch(/2 rows tall.*plays the sample at its own level\.$/)
+    expect(infoOf('brush-size-4')?.text).toMatch(/at \+6 dB against/)
+    cleanup()
+    toolbar({ selected: stroke() })
+    expect(infoOf('brush-size-3')?.text).toMatch(/The selected stroke takes this size too\.$/)
+    cleanup()
+    // Only the select tool resizes the selection.
+    toolbar({ selected: stroke(), tool: 'paint' })
+    expect(infoOf('brush-size-3')?.text).not.toMatch(/selected stroke/)
   })
 })
 
@@ -261,6 +344,52 @@ describe('PaintToolbar selection', () => {
     cleanup()
     toolbar({ selected: stroke() })
     expect(screen.queryByRole('button', { name: 'Clear auto' })).toBeNull()
+  })
+
+  it('says in the info view what every control does, with no stroke selected and with one', () => {
+    toolbar()
+    expect(undescribedControls(document.body)).toEqual([])
+    // The empty row says why it is empty.
+    expect(resolveInfo(screen.getByTestId('stroke-bar-empty'), document.body)).toMatchObject({
+      title: 'Selected stroke',
+      text: expect.stringMatching(/^No stroke is selected/),
+    })
+    cleanup()
+    toolbar({ selected: stroke() })
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('stroke-bar')?.text).toMatch(/^What can be set on the selected stroke/)
+    for (const [id, title] of [
+      ['stroke-name', 'Stroke name'],
+      ['fade-in-field', 'Fade in'],
+      ['fade-out-field', 'Fade out'],
+      ['level-field', 'Level'],
+      ['automate-stroke', 'Automate'],
+      ['reverse-stroke', 'Reverse'],
+    ] as const) {
+      expect(infoOf(id)?.title, id).toBe(title)
+      expect(infoOf(id)?.text.length, id).toBeGreaterThan(20)
+    }
+    cleanup()
+    // Everything a stroke can show at once: automation to clear, muted, reversed, the automate tool.
+    toolbar({
+      tool: 'automate',
+      selected: stroke({ automation: [[0.5, 0.5]], muted: true, reversed: true }),
+    })
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('has the info view follow what a click on a lit cell would do', () => {
+    const text = (name: string) => resolveInfo(screen.getByRole('button', { name }), document.body)?.text
+    toolbar({ selected: stroke() })
+    expect(text('Mute')).toMatch(/^Silences the selected stroke.*\nKey: 0\.$/)
+    expect(text('Reverse')).toMatch(/^Plays the selected stroke backwards.*\nKey: R\.$/)
+    expect(text('Automate')).toMatch(/^Switches to the Automate tool.*\nKey: 4\.$/)
+    expect(text('Delete')).toMatch(/\nKey: Delete\.$/)
+    cleanup()
+    toolbar({ tool: 'automate', selected: stroke({ muted: true, reversed: true }) })
+    expect(text('Mute')).toMatch(/^The selected stroke is muted/)
+    expect(text('Reverse')).toMatch(/plays it forwards again/)
+    expect(text('Automate')).toMatch(/^The Automate tool is on/)
   })
 })
 
@@ -508,6 +637,27 @@ describe('StrokeHandles', () => {
     expect(screen.getByTestId('fade-handle-in')).toBeTruthy()
     expect(screen.queryByTestId('trim-grip-start')).toBeNull()
   })
+
+  it('says in the info view what dragging each handle changes', () => {
+    const clip = stroke({ fadeInSec: 1 })
+    const { container } = render(
+      <StrokeHandles clip={clip} fades={clip} pxPerSec={pxPerSec} hot="gain" dragging="fade-in" />,
+    )
+    expect(undescribedControls(container)).toEqual([])
+    for (const [id, part] of [
+      ['fade-handle-in', 'fade-in'],
+      ['fade-handle-out', 'fade-out'],
+      ['trim-grip-start', 'trim-start'],
+      ['trim-grip-end', 'trim-end'],
+      ['level-grip', 'gain'],
+    ] as const) {
+      expect(infoOf(id), id).toEqual(HANDLE_INFO[part])
+      expect(HANDLE_INFO[part].text, id).toMatch(/^Drag /)
+    }
+    for (const id of ['level-line', 'level-readout', 'fade-readout']) {
+      expect(infoOf(id)?.text.length, id).toBeGreaterThan(20)
+    }
+  })
 })
 
 describe('AutomationGuide', () => {
@@ -540,6 +690,22 @@ describe('AutomationGuide', () => {
     expect(Number(hot.getAttribute('x')) + Number(hot.getAttribute('width')) / 2).toBe(100)
     expect(Number(hot.getAttribute('y')) + Number(hot.getAttribute('height')) / 2).toBe(20)
   })
+
+  it('says in the info view what its line, its ghost and its marked point are', () => {
+    const view = render(<AutomationGuide clip={stroke()} pxPerSec={25} ghost={[60, 12]} hotNode={-1} />)
+    expect(undescribedControls(view.container)).toEqual([])
+    expect(infoOf('automation-rest-line')?.title).toBe('Level line')
+    expect(infoOf('automation-ghost')?.title).toBe('New level point')
+    view.rerender(
+      <AutomationGuide
+        clip={stroke({ automation: [[0.5, 0.5]] })}
+        pxPerSec={25}
+        ghost={null}
+        hotNode={0}
+      />,
+    )
+    expect(infoOf('automation-hot-point')).toEqual(LEVEL_POINT_INFO)
+  })
 })
 
 describe('PaintToolbar depth', () => {
@@ -567,6 +733,15 @@ describe('PaintToolbar depth', () => {
     fireEvent.change(field, { target: { value: '250' } })
     expect(props.onDepthChange).toHaveBeenLastCalledWith(1)
     expect(field.value).toBe('100')
+  })
+
+  it('says in the info view what the depth does to a stroke low on the field', () => {
+    toolbar({ depth: 0.5 })
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('depth-field')).toMatchObject({
+      title: 'Depth',
+      text: expect.stringMatching(/up to 12 dB quieter.*At 0 every row sounds the same\.\nThe arrow keys step by 10\.$/),
+    })
   })
 })
 
@@ -646,6 +821,319 @@ describe('DepthRuler', () => {
     render(<DepthRuler amount={1} heightPx={fieldPx} marked={null} />)
     expect(screen.queryByTestId('depth-marker')).toBeNull()
   })
+
+  it('says in the info view what the ruler draws, and where the selected stroke stands on it', () => {
+    const { container } = render(<DepthRuler amount={1} heightPx={fieldPx} marked={null} />)
+    expect(undescribedControls(container)).toEqual([])
+    expect(infoOf('depth-ruler')).toMatchObject({
+      title: 'Depth ruler',
+      text: expect.stringMatching(/^What a stroke's height on the field does to its sound/),
+    })
+    expect(infoOf('depth-ruler')?.text).not.toMatch(/The dot/)
+    // The line is the ruler's; a mark says the level at its own height.
+    expect(infoOf('depth-weave')).toEqual(infoOf('depth-ruler'))
+    expect(screen.getAllByTestId('depth-mark').map((mark) => resolveInfo(mark)?.text)[1]).toMatch(
+      /plays at -3 dB against one at the top/,
+    )
+    cleanup()
+
+    // Seven rows under the top is between 3 and 4 dB down and, most of the way round the weave, off to the left.
+    const low = { row: 7, rows: 2 }
+    const place = strokePlace(low)
+    expect(place.levelDb).toBeLessThan(-3)
+    expect(place.levelDb).toBeGreaterThan(-4)
+    expect(place.pan).toBeLessThan(0)
+    render(<DepthRuler amount={1} heightPx={fieldPx} marked={low} />)
+    // The ruler writes a level whole where it is whole, else to one decimal.
+    const level = `${Number(place.levelDb.toFixed(1))} dB`
+    const side = `${Math.round(-place.pan * 100)}% to the left`
+    expect(infoOf('depth-ruler')?.text).toMatch(new RegExp(`\\nThe dot is the selected stroke: ${level}, ${side}\\.$`))
+    expect(infoOf('depth-marker')).toMatchObject({
+      title: 'Selected stroke',
+      text: expect.stringContaining(`${level}, ${side}.`),
+    })
+    cleanup()
+
+    // A flat field says so, and a stroke on it is in the middle at 0 dB.
+    render(<DepthRuler amount={0} heightPx={fieldPx} marked={low} />)
+    expect(infoOf('depth-ruler')?.text).toMatch(
+      /^Depth is at 0, so a stroke sounds the same on every row\..*\nThe dot is the selected stroke: 0 dB, in the middle\.$/,
+    )
+  })
+})
+
+describe('The field in the info view', () => {
+  function field(overrides: Partial<ComponentProps<typeof Timeline>> = {}) {
+    const props: ComponentProps<typeof Timeline> = {
+      regions: [],
+      clipFades: new Map(),
+      sampleInfo: new Map(),
+      brushColours: new Map(),
+      tool: 'select',
+      brush: { sampleId: 1, name: 'pad', url: '/u', rows: 2 },
+      selectedId: null,
+      depth: 1,
+      playheadSec: 0,
+      startSec: 0,
+      onSeek: vi.fn(),
+      zoom: 1,
+      onZoomChange: vi.fn(),
+      follow: false,
+      onFollowHold: vi.fn(),
+      onDropSample: vi.fn(),
+      onClipAdd: vi.fn(),
+      onClipChange: vi.fn(),
+      onClipRemove: vi.fn(),
+      onErase: vi.fn(),
+      onGestureStart: vi.fn(),
+      onGestureEnd: vi.fn(),
+      onSelect: vi.fn(),
+      onPaintStart: vi.fn(),
+      onPaintEnd: vi.fn(),
+      ...overrides,
+    }
+    return { props, view: render(<Timeline {...props} />) }
+  }
+
+  /** jsdom lays nothing out: the field is given a size, so it draws its strokes. */
+  function laidOut(run: () => void) {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(30 * ROW_PX)
+    try {
+      run()
+    } finally {
+      width.mockRestore()
+      height.mockRestore()
+    }
+  }
+
+  it('says over the open field what the tool in hand does there, under the tool\u2019s name', () => {
+    for (const { tool, label } of PAINT_TOOLS) {
+      const entry = fieldInfo(tool, { hasBrush: true, depth: 1 })
+      expect(entry.title).toBe(label)
+      // The toolbar's own words first, then what a press on the open field does.
+      const [hint, open, depth, ...rest] = entry.text.split('\n')
+      expect(hint).toBe(toolHint(tool))
+      expect(open).toMatch(/open field|from that point/)
+      expect(rest).toEqual([])
+      // Depth is where a stroke is put: the select tool has it added, the paint
+      // tool's hint already says what lower means, and the others place nothing.
+      if (tool === 'select') expect(depth).toMatch(/^Height is depth: .*further into the room\.$/)
+      else expect(depth).toBeUndefined()
+    }
+    // Without a brush the paint tool says how to get one, and what a click does until then.
+    const bare = fieldInfo('paint', { hasBrush: false, depth: 1 }).text.split('\n')
+    expect(bare[0]).toBe(toolHint('paint', null, { hasBrush: false }))
+    expect(bare[1]).toMatch(/puts the playhead there/)
+    expect(bare[2]).toMatch(/^Height is depth/)
+    // On a flat field no tool that places a stroke promises a depth.
+    for (const tool of ['select', 'paint'] as const) {
+      expect(fieldInfo(tool, { hasBrush: true, depth: 0 }).text.split('\n').at(-1)).toBe(
+        'Depth is at 0, so a stroke sounds the same on every row.',
+      )
+    }
+  })
+
+  it('puts that entry on the field, and the ruler and the pane say what they are', () => {
+    const { props, view } = field()
+    expect(undescribedControls(view.container)).toEqual([])
+    expect(infoOf('timeline-surface')).toEqual(fieldInfo('select', { hasBrush: true, depth: 1 }))
+    // The empty field's own line is read as the field.
+    expect(infoOf('timeline-empty')).toEqual(infoOf('timeline-surface'))
+    expect(infoOf('paint-timeline')?.title).toBe('Paint field')
+    expect(infoOf('timeline-ruler')).toMatchObject({
+      title: 'Time ruler',
+      text: expect.stringMatching(/^The seconds of the loop, 0 to 32\. A click puts the playhead there/),
+    })
+    expect(infoOf('timeline-ruler')?.text).not.toMatch(/triangle/)
+    expect(infoOf('playhead')?.title).toBe('Playhead')
+    expect(infoOf('depth-ruler')?.title).toBe('Depth ruler')
+
+    view.rerender(<Timeline {...props} tool="paint" brush={null} depth={0} startSec={4} playheadSec={6} />)
+    expect(infoOf('timeline-surface')).toEqual(fieldInfo('paint', { hasBrush: false, depth: 0 }))
+    // The place the playhead was put shows once it has run on: the ruler says what the second mark is.
+    expect(infoOf('timeline-ruler')?.text).toMatch(/\nThe triangle left behind marks where the playhead was last put\.$/)
+    expect(infoOf('start-marker')?.title).toBe('Start marker')
+  })
+
+  it('says what a press does to a stroke with each tool, and to each part of it with the select tool', () => {
+    const whole = { hasBrush: true, trimmable: true }
+    expect(strokeInfo('select', null, whole)).toEqual(strokeInfo('select', 'move', whole))
+    expect(strokeInfo('select', 'move', whole).infoTitle).toBeUndefined()
+    expect(strokeInfo('select', 'move', whole).info.split('\n')[0]).toBe(HANDLE_INFO.move.text)
+    expect(strokeInfo('select', 'move', whole).info).toMatch(/double-click on a knob or the grip resets it/)
+    for (const part of ['trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain'] as const) {
+      expect(strokeInfo('select', part, whole)).toEqual({
+        info: HANDLE_INFO[part].text,
+        infoTitle: HANDLE_INFO[part].title,
+      })
+    }
+    // Until its sound has decoded a stroke can only be moved, whatever is under the pointer.
+    expect(strokeInfo('select', 'move', { hasBrush: true, trimmable: false }).info).toMatch(
+      /still loading.*can only be moved\.$/,
+    )
+    expect(strokeInfo('paint', null, whole).info).toMatch(/^The brush paints over what is there.*\n.*double-click lays two/)
+    expect(strokeInfo('paint', null, { hasBrush: false, trimmable: true }).info).toMatch(
+      /^No brush is picked.*puts the playhead there/,
+    )
+    expect(strokeInfo('erase', null, whole).info).toMatch(/^A click removes the stroke\. A drag cuts a gap/)
+    expect(strokeInfo('automate', 'level', whole).info).toMatch(/^A click adds a level point.*\nAlt-click on a point removes it/)
+    expect(strokeInfo('automate', 'point', whole)).toEqual({
+      info: LEVEL_POINT_INFO.text,
+      infoTitle: LEVEL_POINT_INFO.title,
+    })
+    // Every one of them is about a click, a drag and Alt, and names no stroke.
+    for (const { tool } of PAINT_TOOLS) {
+      const { info } = strokeInfo(tool, null, whole)
+      expect(info, tool).toMatch(/click/)
+      expect(info, tool).toMatch(/drag/i)
+      expect(info, tool).toMatch(/Alt/)
+    }
+  })
+
+  it('writes that entry on the stroke as it is drawn, with what its marks mean', () => {
+    const plain = stroke()
+    const marked = stroke({ muted: true, reversed: true, rows: 4, durationSec: 12 })
+    expect(strokeNotes(plain)).toBe('')
+    expect(strokeNotes(marked, { crossfade: true, bpm: 90 })).toBe(
+      'Muted: it stays on the field and is left out of playback. It plays backwards. It is longer than its sound, so it repeats it. It crossfades with a stroke it overlaps. 90 bpm is the tempo found in its sound. +6 dB is how loud it plays against its sample, from its size and its level.',
+    )
+    laidOut(() => {
+      const { props, view } = field({ regions: [plain, marked], selectedId: plain.id })
+      const entries = () =>
+        screen.getAllByTestId('timeline-clip').map((clip) => resolveInfo(clip, document.body))
+      expect(undescribedControls(view.container)).toEqual([])
+      const select = strokeInfo('select', null, { hasBrush: true, trimmable: true }).info
+      expect(entries()).toEqual([
+        { title: 'Stroke', text: select },
+        { title: 'Stroke', text: `${select}\n${strokeNotes(marked)}` },
+      ])
+      // Its name and its wave are the stroke too.
+      expect(resolveInfo(screen.getAllByTestId('timeline-clip')[0].querySelector('svg'), document.body)).toEqual(
+        entries()[0],
+      )
+      // The handles over a selected stroke carry what the stroke says for the part under the pointer.
+      expect(infoOf('fade-handle-in')).toEqual(HANDLE_INFO['fade-in'])
+
+      view.rerender(<Timeline {...props} tool="erase" />)
+      expect(entries()[0]).toEqual({
+        title: 'Stroke',
+        text: strokeInfo('erase', null, { hasBrush: true, trimmable: true }).info,
+      })
+      expect(infoOf('timeline-surface')?.title).toBe('Erase')
+    })
+  })
+
+  it('has a stroke say what the part of it under the pointer does, since its handles take no pointer', () => {
+    // 8 s from 4 s on row 3 of a field 800 px wide: 200 by 40 px at 100, 60.
+    const clip = stroke()
+    const measure = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const box =
+          this.dataset.testid === 'timeline-surface'
+            ? { left: 0, top: 0, width: 800, height: 30 * ROW_PX }
+            : this.dataset.testid === 'timeline-clip'
+              ? { left: 100, top: 60, width: 200, height: 40 }
+              : { left: 0, top: 0, width: 0, height: 0 }
+        return { ...box, right: box.left + box.width, bottom: box.top + box.height } as DOMRect
+      })
+    try {
+      laidOut(() => {
+        const { props, view } = field({ regions: [clip] })
+        const drawn = () => screen.getByTestId('timeline-clip')
+        const entry = () => resolveInfo(drawn(), document.body)
+        const over = (clientX: number, clientY: number) =>
+          fireEvent.pointerMove(drawn(), { clientX, clientY, pointerId: 1 })
+        const whole = { hasBrush: true, trimmable: true }
+
+        over(200, 85)
+        expect(entry()).toEqual({ title: 'Stroke', text: strokeInfo('select', 'move', whole).info })
+        over(121, 62)
+        expect(entry()).toEqual(HANDLE_INFO['fade-in'])
+        over(279, 62)
+        expect(entry()).toEqual(HANDLE_INFO['fade-out'])
+        over(103, 90)
+        expect(entry()).toEqual(HANDLE_INFO['trim-start'])
+        over(297, 90)
+        expect(entry()).toEqual(HANDLE_INFO['trim-end'])
+        // The grip stands in the middle of a stroke that shows no name, on its level line.
+        const { level } = clipHandles(clipShape(clip, clip, 200, 40, 1 / 25))
+        if (!level?.grip) throw new Error('a stroke this long has a level grip')
+        over(100 + level.x, 60 + level.y)
+        expect(entry()).toEqual(HANDLE_INFO.gain)
+
+        // With the automate tool the stroke is where a click adds a point.
+        view.rerender(<Timeline {...props} tool="automate" />)
+        over(200, 85)
+        expect(entry()).toEqual({ title: 'Stroke', text: strokeInfo('automate', 'level', whole).info })
+        view.rerender(
+          <Timeline {...props} tool="automate" regions={[{ ...clip, automation: [[0.5, 0.5]] }]} />,
+        )
+        over(200, 80)
+        expect(entry()).toEqual(LEVEL_POINT_INFO)
+      })
+    } finally {
+      measure.mockRestore()
+    }
+  })
+
+  it('has the field and a stroke under a ghost speak for the ghost while the pointer is over it', () => {
+    // A ghost over the same place as the stroke: 8 s from 4 s on rows 3 and 4, 100 to 300 px across.
+    const clip = stroke()
+    const proposal: Proposal = {
+      id: 'ghost-1',
+      stroke: stroke({ id: 'ghost-1', name: 'swell' }),
+      note: 'a swell into the second half.',
+      by: 'Claude Code',
+      at: 0,
+    }
+    expect(proposalInfo('paint', proposal)).toEqual({
+      title: 'Proposed stroke',
+      text: 'swell, proposed: a ghost that does not sound and is not saved until you keep it.\nClaude Code: a swell into the second half. Click or drag over it to keep it.',
+    })
+    for (const { tool } of PAINT_TOOLS) {
+      expect(proposalInfo(tool, proposal).text.split('\n')[1], tool).toBe(proposalHint(proposal, tool))
+      expect(proposalInfo(tool, { ...proposal, note: 'x'.repeat(140) }).text.length, tool).toBeLessThanOrEqual(310)
+    }
+
+    const measure = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const box =
+          this.dataset.testid === 'timeline-surface'
+            ? { left: 0, top: 0, width: 800, height: 30 * ROW_PX }
+            : { left: 0, top: 0, width: 0, height: 0 }
+        return { ...box, right: box.left + box.width, bottom: box.top + box.height } as DOMRect
+      })
+    try {
+      laidOut(() => {
+        const onProposalHover = vi.fn()
+        const { view } = field({ regions: [clip], proposals: [proposal], tool: 'erase', onProposalHover })
+        expect(undescribedControls(view.container)).toEqual([])
+        const whole = { hasBrush: true, trimmable: true }
+        const stood = { title: 'Stroke', text: strokeInfo('erase', null, whole).info }
+        expect(infoOf('timeline-clip')).toEqual(stood)
+        expect(infoOf('timeline-surface')).toEqual(fieldInfo('erase', { hasBrush: true, depth: 1 }))
+
+        // The ghost draws over the stroke and takes no pointer: the pointer is on the stroke, and on the ghost.
+        // A row is as high as the pane makes it, so the place is counted in rows.
+        const rowPx = Number(screen.getByTestId('timeline-surface').dataset.rowPx)
+        fireEvent.pointerMove(screen.getByTestId('timeline-clip'), { clientX: 200, clientY: 3.5 * rowPx, pointerId: 1 })
+        expect(onProposalHover).toHaveBeenLastCalledWith(proposal)
+        expect(infoOf('timeline-clip')).toEqual(proposalInfo('erase', proposal))
+        expect(infoOf('timeline-surface')).toEqual(proposalInfo('erase', proposal))
+
+        // Off the ghost, each says what it is again.
+        fireEvent.pointerMove(screen.getByTestId('timeline-surface'), { clientX: 600, clientY: 10 * rowPx, pointerId: 1 })
+        expect(onProposalHover).toHaveBeenLastCalledWith(null)
+        expect(infoOf('timeline-clip')).toEqual(stood)
+        expect(infoOf('timeline-surface')).toEqual(fieldInfo('erase', { hasBrush: true, depth: 1 }))
+      })
+    } finally {
+      measure.mockRestore()
+    }
+  })
 })
 
 describe('PaintToolbar Realign', () => {
@@ -661,6 +1149,32 @@ describe('PaintToolbar Realign', () => {
     const order = (testId: string) => screen.getByTestId(testId).compareDocumentPosition(select)
     expect(order('age-field') & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(order('mixer-toggle') & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('says in the info view what the choice does, as it stands', () => {
+    toolbar({
+      realign: {
+        value: '10m',
+        onChange: vi.fn(),
+        loopEnabled: true,
+        meetsInSec: 581.4,
+        lanes: [{ name: 'Glass', lengthSec: 38 }],
+      },
+    })
+    const choice = findInfo(screen.getByTestId('realign'), document.body)
+    expect(choice?.entry.title).toBe('Realign')
+    expect(choice?.entry.text).toContain('Set to 10 minutes')
+    expect(choice?.entry.text).toContain('Stop starts the sounds together again')
+    const meets = findInfo(screen.getByTestId('realign-meets'), document.body)
+    expect(meets?.entry.title).toBe('Meets in')
+    expect(meets?.entry.text).toContain('Glass 38 s')
+  })
+
+  it('says it is locked while the loop is off', () => {
+    toolbar({ realign: { value: 'off', onChange: vi.fn(), loopEnabled: false, meetsInSec: 0, lanes: [] } })
+    expect(findInfo(screen.getByTestId('realign'), document.body)?.entry.text).toContain('Locked while the loop is off')
+    expect(undescribedControls(document.body)).toEqual([])
   })
 
   it('is left out where nothing sets it', () => {
