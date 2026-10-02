@@ -368,6 +368,59 @@
   that sit inside a device body.
 */
 @layer components {
+  /*
+    The top bar: rows of the module, 20px each. Its cells stand in one row
+    where the window is wide enough. Where it is not, the right half
+    (`al-topbar__end`) goes onto a second row as one, and in a window
+    narrower still the cells wrap one by one. The notes between the halves
+    keep at least six cells of their row. A hairline closes every row,
+    drawn over the cells so a lit cell does not cover it.
+  */
+  .al-topbar {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    align-content: flex-start;
+  }
+
+  .al-topbar > *,
+  .al-topbar__end > * {
+    box-sizing: border-box;
+    block-size: 20px;
+  }
+
+  .al-topbar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0 19px,
+      var(--color-al-rule) 19px 20px
+    );
+    pointer-events: none;
+  }
+
+  .al-topbar__notes {
+    display: flex;
+    flex: 1 1 120px;
+    align-items: center;
+    justify-content: flex-end;
+    min-inline-size: 0;
+  }
+
+  .al-topbar > .al-topbar__end {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: stretch;
+    justify-content: flex-end;
+    max-inline-size: 100%;
+    block-size: auto;
+    margin-inline-start: auto;
+  }
+
   .al-cell {
     display: inline-flex;
     flex: 0 0 auto;
@@ -1124,6 +1177,7 @@
     the chain belongs to, lit, as a list that opens another.
   */
   .al-back,
+  .al-door,
   .al-here {
     display: flex;
     flex: 0 0 20px;
@@ -1153,6 +1207,25 @@
     color: var(--lm-muted);
     cursor: pointer;
     user-select: none;
+  }
+
+  /* A row of the Mix's left column that goes somewhere, as the Chain row of a strip does. */
+  .al-door {
+    gap: 0;
+    padding-inline-end: 0;
+    background: transparent;
+    color: var(--lm-text);
+    font-size: 10px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-door:hover {
+    background: var(--lm-raised);
+  }
+
+  .al-door > .al-arrow {
+    color: var(--lm-accent);
   }
 
   .al-back:hover {

@@ -76,11 +76,12 @@ app in a folder.
 
 ## Using plug-ins
 
-1. The device strip at the bottom has a **Plug-ins** tab: the host's state,
-   what it found, and **Scan**. The first launch scans by itself; **Rescan
+1. The Mix in the bar at the bottom has a **Plug-ins** row: it opens the
+   host's state, what it found, and **Scan**. **Mix** at the top goes back. The first launch scans by itself; **Rescan
    all** looks again at plug-ins that failed before.
-2. Audio starts with the app. Open **Master**, **Sound** or **Input** and
-   open **Add effect** at the end of the chain: plug-ins are in its list, and a chip
+2. Audio starts with the app. Press **Chain** at the foot of a strip in the
+   Mix (the master, a sound, Keys or Mic) and open **Add effect** at the end
+   of the chain: plug-ins are in its list, and a chip
    for each format found (**VST3**, say) shows them alone. Plug-in instruments are in the picker
    the **Instrument** block's name opens, under its **Plug-ins** chip.
 3. A plug-in shows its first parameters as knobs. **Edit** opens the
@@ -88,7 +89,7 @@ app in a folder.
    undone.
 4. **Export** renders through the same plug-ins.
 
-**Buffer** on the Plug-ins tab is how much sound is held between the page and
+**Buffer** in the Plug-ins list is how much sound is held between the page and
 the host. Auto follows the audio device; raise it if a plug-in crackles. It
 adds that much latency to the channel the plug-in is on, and takes effect for
 plug-ins added afterwards.

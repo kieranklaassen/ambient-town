@@ -70,8 +70,7 @@ interface TransportProps {
   onZoomChange?: (zoom: number) => void
   /**
    * The counted pass of the loop, 0 the first time through; left out, the bar
-   * has no pass counter. In a narrow window the − and + are left off and the
-   * count alone stays (a click on it still goes back to the first pass).
+   * has no pass counter. A click on the count goes back to the first pass.
    */
   pass?: number
   onPassChange?: (pass: number) => void
@@ -141,7 +140,7 @@ function TempoField({ bpm, onChange }: TempoFieldProps) {
   const shown = draft ?? bpmLabel(bpm)
   return (
     <label
-      className="flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim max-[1840px]:pr-0"
+      className="flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim"
       title={`Tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The field is ${FIELD_BARS} bars, so the loop is ${formatSeconds(loopLengthAt(bpm))} seconds long at this tempo. Strokes keep their bar and beat when it changes, and play at their own speed`}
       {...infoProps(
         'Tempo',
@@ -171,12 +170,11 @@ function TempoField({ bpm, onChange }: TempoFieldProps) {
         aria-label="Tempo"
         // No spinner: it would take half the cell. The arrow keys still step.
         className="al-field [appearance:textfield] px-1 text-right font-mono text-[10px] tabular-nums text-al-control-value [&::-webkit-inner-spin-button]:appearance-none"
-        // As wide as what it says, and never narrower than three figures: the bar has no room to spare.
+        // As wide as what it says, and never narrower than three figures.
         style={{ width: `calc(${Math.max(3, shown.length)}ch + 8px)` }}
         data-testid="tempo"
       />
-      {/* The unit gives way first where the bar is full: the number is the tempo with or without it. */}
-      <span className="pl-1 max-[1840px]:hidden">bpm</span>
+      <span className="pl-1">bpm</span>
     </label>
   )
 }
@@ -335,7 +333,7 @@ export default function Transport({
           type="button"
           onClick={onLinkToggle}
           disabled={!linkable}
-          className={`al-cell min-w-10 border-l border-al-border max-[1840px]:min-w-0 ${link.status === 'on' ? 'al-cell--on' : ''} ${
+          className={`al-cell min-w-10 border-l border-al-border ${link.status === 'on' ? 'al-cell--on' : ''} ${
             link.status === 'on' && (link.unfollowedBpm !== null || link.offsetBeats !== 0) ? 'al-cell--target' : ''
           }`}
           aria-pressed={link.status === 'on'}
@@ -629,7 +627,7 @@ export default function Transport({
             type="button"
             onClick={() => onPassChange(pass - 1)}
             disabled={pass <= 0}
-            className="al-cell w-5 max-[1269px]:hidden"
+            className="al-cell w-5"
             aria-label="Previous pass"
             data-testid="pass-back"
             {...infoProps(
@@ -664,7 +662,7 @@ export default function Transport({
           <button
             type="button"
             onClick={() => onPassChange(pass + 1)}
-            className="al-cell w-5 max-[1269px]:hidden"
+            className="al-cell w-5"
             aria-label="Next pass"
             data-testid="pass-forward"
             {...infoProps(

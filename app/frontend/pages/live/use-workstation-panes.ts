@@ -6,6 +6,7 @@ import {
   DEFAULT_AGENT_COLS,
   DEFAULT_BROWSER_COLS,
   DEFAULT_VIEW_ROWS,
+  HEADER_ROWS,
   WORKSTATION_CELL,
   agentPaneFits,
   layoutWorkstation,
@@ -28,6 +29,11 @@ interface DragState {
 
 export interface WorkstationPanes {
   shellRef: RefObject<HTMLElement | null>
+  /**
+   * Goes on the element that holds the top bar's cells: where the window is
+   * too narrow for them in one row they wrap, and the bar takes that many rows.
+   */
+  barRef: RefObject<HTMLDivElement | null>
   layout: WorkstationLayout
   /** What the bottom bar shows. Each view keeps its own height. */
   stripView: StripView
@@ -77,6 +83,8 @@ interface StripPane {
  */
 export function useWorkstationPanes(storage: StorageLike | null = null, agentOpen = false): WorkstationPanes {
   const shellRef = useRef<HTMLElement | null>(null)
+  const barRef = useRef<HTMLDivElement | null>(null)
+  const [headerRows, setHeaderRows] = useState(HEADER_ROWS)
   const dragRef = useRef<DragState | null>(null)
   const [cellPx, setCellPx] = useState(WORKSTATION_CELL)
   const [shellSize, setShellSize] = useState({ widthPx: 0, heightPx: 0 })
@@ -137,6 +145,20 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
     return () => observer.disconnect()
   }, [measure])
 
+  // The top bar's cells wrap where they do not fit; the bar is as many rows as they take.
+  useLayoutEffect(() => {
+    const el = barRef.current
+    if (!el) return
+    const count = () => {
+      // A bar not laid out has no height to read: the row count stays.
+      if (el.offsetHeight > 0 && cellPx > 0) setHeaderRows(Math.max(HEADER_ROWS, Math.round(el.offsetHeight / cellPx)))
+    }
+    count()
+    const observer = new ResizeObserver(count)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [cellPx])
+
   const layout = layoutWorkstation(
     { widthPx: shellSize.widthPx, heightPx: shellSize.heightPx, cellPx },
     {
@@ -144,6 +166,7 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
       deviceRows,
       agentCols: agentOpen && agentPane === 'docked' ? agentCols : 0,
       infoView,
+      headerRows,
     },
   )
 
@@ -223,6 +246,7 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
 
   return {
     shellRef,
+    barRef,
     layout,
     stripView: strip.view,
     setStripView,
