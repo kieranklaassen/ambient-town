@@ -17,9 +17,11 @@ import { exposeTools } from '@/agent/webmcp'
 
 /** What the Rails app says about the model behind the agent window; absent in the static build. */
 export interface AgentServer {
-  /** The provider has a key: the window can talk. */
+  /** The provider has a key, and someone is signed in to reach it through: the window can talk. */
   available: boolean
   model: string
+  /** Nobody is signed in, and the model is reached through the account. */
+  signedOut?: boolean
 }
 
 type EntryContent =

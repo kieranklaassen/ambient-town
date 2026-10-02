@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-101 things a person can do: 96 an agent can do too, through 86 tools, and 5 only a person can.
+105 things a person can do: 100 an agent can do too, through 91 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -153,10 +153,14 @@ A new control needs its tool and its row:
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
 | Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
-| Save now | Mod+S (it also saves by itself) | `save_now` |  |
+| Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
+| Start a new session: clear the field, the instrument and the effects | Header, New, which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
+| Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S | `save_session` | Rails app, signed in. |
+| See the sessions saved to the account and open one | Header, Open; Mod+O | `list_saved_sessions`, `open_session` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. Rails app, signed in. |
+| Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
-| Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
+| Sign in and out | Header, Sign in (and under Open and Save while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu | Header, Agent; header, gear; Mod+, opens the settings | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
 ### Transport and history
@@ -308,6 +312,11 @@ A new control needs its tool and its row:
 | `set_outside_agent` | Let an outside agent in |  |
 | `save_now` | Save now |  |
 | `get_performance` | Processor and memory |  |
+| `new_session` | Start a new session | cannot be undone |
+| `list_saved_sessions` | List saved sessions | reads only |
+| `save_session` | Save the session |  |
+| `open_session` | Open a saved session | cannot be undone |
+| `delete_saved_session` | Delete a saved session | cannot be undone |
 
 ### Transport and history
 

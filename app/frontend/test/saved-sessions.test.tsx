@@ -1,0 +1,836 @@
+// @vitest-environment jsdom
+//
+// Signing in and the sessions saved to the account: the hook that keeps track
+// of which saved session is on the field, and the header's New, Open, Save
+// and Sign in cells, with the Rails app stood in for by a server in memory.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { parseScore, type Score } from '@kieranklaassen/live-mix'
+
+import { memoryStorage } from '@/agent/testing'
+import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { Arrangement } from '@/pages/live/arrangement'
+import type { SaveState } from '@/pages/live/arrangement-storage'
+import { MadeLibrary } from '@/pages/live/made-library'
+import {
+  SESSION_LINK_KEY,
+  ServerError,
+  readSessionLink,
+  type Account,
+  type SavedSession,
+  type SessionDraft,
+  type SessionServer,
+} from '@/pages/live/saved-sessions'
+import SessionControls, { SignInCell, type SessionPanel } from '@/pages/live/session-controls'
+import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+const OWNER = { email: 'kieran@example.com' }
+const PASSWORD = 'ambient-live'
+const MADE = MADE_SAMPLE_ID_BASE
+
+/** The account as the Rails app keeps it: sessions by id, a name used once, a sign-in that can lapse. */
+function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
+  const kept = new Map<number, SavedSession>()
+  let lastId = 0
+  let clock = 0
+  const state = { signedIn, down: false }
+  const calls: string[] = []
+
+  const reach = (call: string) => {
+    calls.push(call)
+    if (state.down) throw new ServerError('The server could not be reached.', 0)
+  }
+  const account = (call: string) => {
+    reach(call)
+    if (!state.signedIn) throw new ServerError('Sign in to save sessions and open them again.', 401)
+  }
+  const summary = ({ id, name, updatedAt }: SavedSession) => ({ id, name, updatedAt })
+
+  const server: SessionServer = {
+    async signIn(email, password) {
+      reach('signIn')
+      if (email !== OWNER.email || password !== PASSWORD) {
+        throw new ServerError('Try another email address or password.', 401)
+      }
+      state.signedIn = true
+      return OWNER
+    },
+    async signOut() {
+      reach('signOut')
+      state.signedIn = false
+    },
+    async list() {
+      account('list')
+      return [...kept.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary)
+    },
+    async open(id) {
+      account(`open ${id}`)
+      const saved = kept.get(id)
+      if (!saved) throw new ServerError('That saved session is gone.', 404)
+      return JSON.parse(JSON.stringify(saved)) as SavedSession
+    },
+    async save({ id, name, score, made }: SessionDraft) {
+      account(id === undefined ? 'create' : `update ${id}`)
+      if (id !== undefined && !kept.has(id)) throw new ServerError('That saved session is gone.', 404)
+      if ([...kept.values()].some((other) => other.name === name && other.id !== id)) {
+        throw new ServerError('Name is already the name of a saved session', 422)
+      }
+      const saved: SavedSession = {
+        id: id ?? ++lastId,
+        name,
+        updatedAt: new Date(Date.UTC(2026, 9, 2, 4, 0, ++clock)).toISOString(),
+        score: JSON.parse(JSON.stringify(score)) as unknown,
+        made: JSON.parse(JSON.stringify(made)) as unknown[],
+      }
+      kept.set(saved.id, saved)
+      return summary(saved)
+    },
+    async remove(id) {
+      account(`remove ${id}`)
+      if (!kept.delete(id)) throw new ServerError('That saved session is gone.', 404)
+    },
+  }
+  return { server, kept, state, calls }
+}
+
+function stroke(id: string, sampleId = 7, url = '/rain.wav'): SampleRegion {
+  return {
+    ...createSampleRegion({ sampleId, name: 'Rain', url, startSec: 3, sourceDurationSec: 10 }),
+    id,
+  }
+}
+
+function madeSound(sampleId: number, name: string): MadeSound {
+  return {
+    sampleId,
+    name,
+    kind: 'pad',
+    description: 'A held sine.',
+    patch: { id: 'sound', name, category: 'made', description: '', instrument: { deviceId: 'sine' }, effects: [] },
+    notes: [{ note: 60, atSec: 0, durSec: 2, gain: 0.7 }],
+    source: null,
+    durationSec: 4,
+    skipSec: 0,
+    loopCrossfadeSec: 1,
+    fadeOutSec: 0.05,
+    peakDb: -6,
+  }
+}
+
+interface Setup {
+  server?: SessionServer | null
+  account?: Account | null
+  arrangement?: Arrangement
+  made?: MadeLibrary
+  storage?: ReturnType<typeof memoryStorage>
+  saveState?: SaveState
+  /** What the page's swap refuses with, when it does. */
+  refusal?: { message: string | null }
+}
+
+/** The header's session cells on a page of their own, wired the way the live page wires them. */
+function setup({
+  server = null,
+  account = null,
+  arrangement = new Arrangement(),
+  made = new MadeLibrary(),
+  storage = memoryStorage(),
+  saveState = 'saved',
+  refusal = { message: null },
+}: Setup = {}) {
+  const held: { sessions: SavedSessions | null } = { sessions: null }
+  const swap = vi.fn((score: Score | null) => {
+    if (refusal.message) throw new Error(refusal.message)
+    arrangement.replace(score ?? undefined)
+  })
+  const beforeSave = vi.fn(async () => {})
+  const onAccountChange = vi.fn()
+  const saveNow = vi.fn()
+
+  function Page({ servedAccount }: { servedAccount: Account | null }) {
+    const [panel, setPanel] = useState<SessionPanel | null>(null)
+    const [error, setError] = useState<string | null>(null)
+    const sessions = useSavedSessions({
+      server,
+      account: servedAccount,
+      arrangement,
+      made,
+      storage,
+      swap,
+      beforeSave,
+      onAccountChange,
+    })
+    held.sessions = sessions
+    return (
+      <div data-lm-theme="graphite">
+        <header className="al-bar">
+          <SessionControls
+            sessions={sessions}
+            saveState={saveState}
+            panel={panel}
+            onPanelChange={setPanel}
+            onSave={() => {
+              saveNow()
+              if (!sessions.available) return
+              if (!sessions.account || !sessions.current) return setPanel('save')
+              sessions.save().catch((failure: Error) => setError(failure.message))
+            }}
+          />
+          {error && <span data-testid="session-error">{error}</span>}
+          <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />
+        </header>
+        <button type="button" data-testid="elsewhere">
+          Elsewhere
+        </button>
+      </div>
+    )
+  }
+
+  const view = render(<Page servedAccount={account} />)
+  return {
+    arrangement,
+    made,
+    storage,
+    swap,
+    beforeSave,
+    onAccountChange,
+    saveNow,
+    refusal,
+    /** The hook's latest value. */
+    get sessions(): SavedSessions {
+      if (!held.sessions) throw new Error('the page has not rendered')
+      return held.sessions
+    },
+    /** The server hands the page its props again. */
+    serve: (next: Account | null) => view.rerender(<Page servedAccount={next} />),
+    unmount: view.unmount,
+  }
+}
+
+/** Lets the requests a render started be answered. */
+async function settle() {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+}
+
+/** What a request was refused with; the refusal is caught inside `act`, which a rejection would leave unfinished. */
+async function refusal(doing: () => Promise<unknown>): Promise<Error> {
+  let caught: unknown = null
+  await act(async () => {
+    caught = await doing().then(
+      () => null,
+      (error: unknown) => error,
+    )
+  })
+  if (!(caught instanceof Error)) throw new Error('it was not refused')
+  return caught
+}
+
+function type(testId: string, value: string) {
+  fireEvent.change(screen.getByTestId(testId), { target: { value } })
+}
+
+describe('saved sessions, without a server', () => {
+  it('offers New and nothing to sign in to', () => {
+    const page = setup()
+    expect(page.sessions.available).toBe(false)
+    expect(screen.getByTestId('session-new')).toBeTruthy()
+    expect(screen.queryByTestId('session-open')).toBeNull()
+    expect(screen.queryByTestId('session-save')).toBeNull()
+    expect(screen.queryByTestId('sign-in')).toBeNull()
+    expect(screen.getByTestId('save-state').textContent).toBe('Saved')
+  })
+
+  it('reads no saved-session link left by the Rails app at the same address', () => {
+    const storage = memoryStorage()
+    storage.setItem(SESSION_LINK_KEY, JSON.stringify({ id: 4, name: 'Rain study', edited: false }))
+    const page = setup({ storage })
+    expect(page.sessions.current).toBeNull()
+    expect(screen.getByTestId('save-state').textContent).toBe('Saved')
+  })
+
+  it('says the browser would not store the session', () => {
+    setup({ saveState: 'failed' })
+    const state = screen.getByTestId('save-state')
+    expect(state.textContent).toBe('Not saved')
+    expect(state.getAttribute('data-save-state')).toBe('failed')
+  })
+
+  it('refuses to save, open or sign in, and says there is no server', async () => {
+    const page = setup()
+    const noServer = /no server to save on/
+    expect((await refusal(() => page.sessions.save('Rain'))).message).toMatch(noServer)
+    expect((await refusal(() => page.sessions.open(1))).message).toMatch(noServer)
+    expect((await refusal(() => page.sessions.signIn('a@b.c', 'x'))).message).toMatch(noServer)
+  })
+})
+
+describe('New', () => {
+  it('asks first, and clears the field only on a yes', () => {
+    const page = setup()
+    page.arrangement.commit([stroke('a')], 'Paint')
+
+    fireEvent.click(screen.getByTestId('session-new'))
+    const confirm = screen.getByTestId('new-session-confirm')
+    expect(confirm.textContent).toContain('Start a new session?')
+    expect(confirm.textContent).toContain('This cannot be undone.')
+    // The confirm takes the focus, so Enter is the yes.
+    expect(document.activeElement).toBe(screen.getByTestId('new-session-confirm-button'))
+
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(screen.queryByTestId('new-session-confirm')).toBeNull()
+    expect(page.arrangement.strokes).toHaveLength(1)
+    expect(page.swap).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(screen.getByTestId('new-session-confirm-button'))
+    expect(page.swap).toHaveBeenCalledExactlyOnceWith(null)
+    expect(page.arrangement.strokes).toEqual([])
+    expect(page.arrangement.snapshot.canUndo).toBe(false)
+    expect(screen.queryByTestId('new-session-confirm')).toBeNull()
+    expect(page.sessions.unsaved).toBe(false)
+  })
+
+  it('closes on Escape or a press elsewhere, with the field as it was', () => {
+    const page = setup()
+    page.arrangement.commit([stroke('a')], 'Paint')
+    const cell = screen.getByTestId('session-new')
+
+    fireEvent.click(cell)
+    fireEvent.keyDown(screen.getByTestId('new-session-confirm-button'), { key: 'Escape' })
+    expect(screen.queryByTestId('new-session-confirm')).toBeNull()
+    expect(document.activeElement).toBe(cell)
+    expect(cell.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(cell)
+    expect(cell.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.pointerDown(screen.getByTestId('elsewhere'))
+    expect(screen.queryByTestId('new-session-confirm')).toBeNull()
+    expect(page.arrangement.strokes).toHaveLength(1)
+  })
+
+  it('says why, and stays open, when the page cannot start one right now', () => {
+    const page = setup({ refusal: { message: 'A take is being recorded. Stop recording first.' } })
+    page.arrangement.commit([stroke('a')], 'Paint')
+
+    fireEvent.click(screen.getByTestId('session-new'))
+    fireEvent.click(screen.getByTestId('new-session-confirm-button'))
+    expect(screen.getByTestId('new-session-error').textContent).toBe(
+      'A take is being recorded. Stop recording first.',
+    )
+    expect(page.arrangement.strokes).toHaveLength(1)
+  })
+
+  it('says what becomes of a session saved to the account', async () => {
+    const { server } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+
+    fireEvent.click(screen.getByTestId('session-new'))
+    expect(screen.getByTestId('new-session-confirm').textContent).toContain(
+      '“Rain study” stays saved in your account.',
+    )
+    fireEvent.click(screen.getByText('Cancel'))
+
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    fireEvent.click(screen.getByTestId('session-new'))
+    expect(screen.getByTestId('new-session-confirm').textContent).toContain(
+      '“Rain study” stays as it was last saved; the changes since are lost.',
+    )
+    fireEvent.click(screen.getByTestId('new-session-confirm-button'))
+
+    // The field is a session of its own again; the saved one is where it was.
+    expect(page.sessions.current).toBeNull()
+    expect(readSessionLink(page.storage)).toBeNull()
+    expect(screen.getByTestId('save-state').textContent).toBe('Untitled')
+    expect(page.sessions.sessions.map((saved) => saved.name)).toEqual(['Rain study'])
+  })
+})
+
+describe('signing in', () => {
+  it('asks for it under Open and Save, and at the right of the header', async () => {
+    const { server } = fakeServer({ signedIn: false })
+    setup({ server })
+    await settle()
+    expect(screen.getByTestId('sign-in')).toBeTruthy()
+    expect(screen.getByTestId('save-state').textContent).toBe('Saved')
+
+    fireEvent.click(screen.getByTestId('session-open'))
+    expect(screen.getByTestId('session-open-panel').textContent).toContain(
+      'Sign in to save sessions and open them again.',
+    )
+    expect(document.activeElement).toBe(screen.getByTestId('sign-in-email'))
+    expect(screen.queryByTestId('saved-sessions')).toBeNull()
+
+    // Save with nobody signed in asks the same.
+    fireEvent.click(screen.getByTestId('session-save'))
+    expect(screen.queryByTestId('session-open-panel')).toBeNull()
+    expect(screen.getByTestId('session-save-panel').textContent).toContain('Sign in to save sessions')
+  })
+
+  it('signs in where the page stands and tells the page who it is', async () => {
+    const { server, calls } = fakeServer({ signedIn: false })
+    const page = setup({ server })
+    page.arrangement.commit([stroke('a')], 'Paint')
+
+    fireEvent.click(screen.getByTestId('sign-in'))
+    type('sign-in-email', OWNER.email)
+    type('sign-in-password', PASSWORD)
+    fireEvent.submit(screen.getByTestId('sign-in-form'))
+    await waitFor(() => expect(page.sessions.account).toEqual(OWNER))
+
+    expect(page.onAccountChange).toHaveBeenCalledTimes(1)
+    // The cell and its panel are gone; what was painted is still there.
+    expect(screen.queryByTestId('sign-in')).toBeNull()
+    expect(screen.queryByTestId('sign-in-form')).toBeNull()
+    expect(page.arrangement.strokes).toHaveLength(1)
+    expect(screen.getByTestId('save-state').textContent).toBe('Untitled')
+    await waitFor(() => expect(calls).toContain('list'))
+  })
+
+  it('goes on to the saved sessions when signing in from Open', async () => {
+    const { server } = fakeServer({ signedIn: false })
+    const page = setup({ server })
+    fireEvent.click(screen.getByTestId('session-open'))
+    type('sign-in-email', OWNER.email)
+    type('sign-in-password', PASSWORD)
+    fireEvent.submit(screen.getByTestId('sign-in-form'))
+    await waitFor(() => expect(screen.getByTestId('saved-sessions')).toBeTruthy())
+    expect(screen.getByTestId('saved-sessions-empty')).toBeTruthy()
+    expect(page.sessions.account).toEqual(OWNER)
+  })
+
+  it('says what the server said when it refuses, and stays signed out', async () => {
+    const { server } = fakeServer({ signedIn: false })
+    const page = setup({ server })
+    fireEvent.click(screen.getByTestId('sign-in'))
+    type('sign-in-email', OWNER.email)
+    type('sign-in-password', 'wrong')
+    fireEvent.submit(screen.getByTestId('sign-in-form'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('sign-in-error').textContent).toBe('Try another email address or password.'),
+    )
+    expect(page.sessions.account).toBeNull()
+    expect(page.onAccountChange).not.toHaveBeenCalled()
+    expect(screen.getByTestId('sign-in')).toBeTruthy()
+  })
+
+  it('signs out, and keeps what is on the field', async () => {
+    const { server, state } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+
+    await act(async () => void (await page.sessions.signOut()))
+    expect(state.signedIn).toBe(false)
+    expect(page.sessions.account).toBeNull()
+    expect(page.sessions.sessions).toEqual([])
+    expect(page.onAccountChange).toHaveBeenCalledTimes(1)
+    expect(page.arrangement.strokes).toHaveLength(1)
+    expect(screen.getByTestId('sign-in')).toBeTruthy()
+  })
+
+  it('follows the account the page is served with', async () => {
+    const { server, state } = fakeServer({ signedIn: false })
+    const page = setup({ server })
+    expect(page.sessions.account).toBeNull()
+    state.signedIn = true
+    page.serve(OWNER)
+    await settle()
+    expect(page.sessions.account).toEqual(OWNER)
+    page.serve(null)
+    expect(page.sessions.account).toBeNull()
+  })
+
+  it('is signed in again when the server says so after a sign-out, as in development', async () => {
+    const { server, state } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    await act(async () => void (await page.sessions.signOut()))
+    expect(page.sessions.account).toBeNull()
+
+    // The page asks for its props again, and auto-login has signed the owner back in.
+    state.signedIn = true
+    page.serve({ ...OWNER })
+    await settle()
+    expect(page.sessions.account).toEqual(OWNER)
+    expect(screen.queryByTestId('sign-in')).toBeNull()
+  })
+
+  it('treats a request refused for want of a sign-in as signed out', async () => {
+    const { server, state } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await settle()
+
+    // Signed out in another tab.
+    state.signedIn = false
+    expect(await refusal(() => page.sessions.save('Rain study'))).toMatchObject({ status: 401 })
+    expect(page.sessions.account).toBeNull()
+    expect(page.sessions.busy).toBeNull()
+    expect(screen.getByTestId('sign-in')).toBeTruthy()
+    expect(page.arrangement.strokes).toHaveLength(1)
+  })
+})
+
+describe('Save', () => {
+  it('asks a session that has never been saved for a name, then saves it to the account', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await settle()
+    expect(screen.getByTestId('save-state').textContent).toBe('Untitled')
+    expect(page.sessions.unsaved).toBe(true)
+
+    fireEvent.click(screen.getByTestId('session-save'))
+    expect(page.saveNow).toHaveBeenCalledTimes(1)
+    const name = screen.getByTestId<HTMLInputElement>('save-session-name')
+    expect(document.activeElement).toBe(name)
+    expect(screen.getByTestId<HTMLButtonElement>('save-session-submit').disabled).toBe(true)
+    expect(screen.queryByTestId('save-session-copy')).toBeNull()
+
+    type('save-session-name', '  Rain   study ')
+    fireEvent.submit(screen.getByTestId('save-session-form'))
+    await waitFor(() => expect(screen.queryByTestId('save-session-form')).toBeNull())
+
+    expect(page.beforeSave).toHaveBeenCalledTimes(1)
+    expect([...kept.values()].map((saved) => saved.name)).toEqual(['Rain study'])
+    expect(new Arrangement(parseScore(kept.get(1)!.score)).strokes).toEqual(page.arrangement.strokes)
+    expect(page.sessions.current).toEqual({ id: 1, name: 'Rain study', edited: false })
+    expect(readSessionLink(page.storage)).toEqual({ id: 1, name: 'Rain study', edited: false })
+    expect(page.sessions.unsaved).toBe(false)
+    const state = screen.getByTestId('save-state')
+    expect(state.textContent).toBe('Rain study')
+    expect(state.getAttribute('data-session-edited')).toBe('false')
+  })
+
+  it('marks a saved session edited as soon as it changes, and not once the change is undone', async () => {
+    const { server } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    expect(screen.getByTestId('save-state').getAttribute('data-session-edited')).toBe('true')
+    expect(screen.getByLabelText('edited')).toBeTruthy()
+    expect(readSessionLink(page.storage)?.edited).toBe(true)
+    expect(page.sessions.unsaved).toBe(true)
+
+    act(() => void page.arrangement.undo())
+    expect(screen.getByTestId('save-state').getAttribute('data-session-edited')).toBe('false')
+    expect(readSessionLink(page.storage)?.edited).toBe(false)
+
+    // What the app works out for itself is not an edit.
+    act(() => page.arrangement.sourceLoaded(7, 12))
+    expect(page.sessions.unsaved).toBe(false)
+  })
+
+  it('saves a named session over itself with one press', async () => {
+    const { server, kept, calls } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    fireEvent.click(screen.getByTestId('session-save'))
+    expect(screen.queryByTestId('save-session-form')).toBeNull()
+    await waitFor(() => expect(calls).toContain('update 1'))
+    await settle()
+
+    expect(kept.size).toBe(1)
+    expect(new Arrangement(parseScore(kept.get(1)!.score)).strokes).toHaveLength(2)
+    expect(screen.getByTestId('save-state').getAttribute('data-session-edited')).toBe('false')
+  })
+
+  it('renames it, or saves a copy under another name, from the name in the header', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+
+    fireEvent.click(screen.getByTestId('save-state'))
+    const copy = () => screen.getByTestId<HTMLButtonElement>('save-session-copy')
+    expect(screen.getByTestId<HTMLInputElement>('save-session-name').value).toBe('Rain study')
+    expect(screen.getByTestId('save-session-submit').textContent).toBe('Save')
+    // A copy needs a name of its own.
+    expect(copy().disabled).toBe(true)
+
+    type('save-session-name', 'Rain, longer')
+    expect(screen.getByTestId('save-session-submit').textContent).toBe('Rename and save')
+    expect(copy().disabled).toBe(false)
+    fireEvent.click(copy())
+    await waitFor(() => expect(screen.queryByTestId('save-session-form')).toBeNull())
+    expect([...kept.values()].map((saved) => [saved.id, saved.name])).toEqual([
+      [1, 'Rain study'],
+      [2, 'Rain, longer'],
+    ])
+    // The copy is what is on the field now.
+    expect(page.sessions.current).toMatchObject({ id: 2, name: 'Rain, longer' })
+    expect(page.sessions.sessions.map((saved) => saved.id)).toEqual([2, 1])
+
+    fireEvent.click(screen.getByTestId('save-state'))
+    type('save-session-name', 'Rain, longest')
+    fireEvent.submit(screen.getByTestId('save-session-form'))
+    await waitFor(() => expect(page.sessions.current?.name).toBe('Rain, longest'))
+    expect(kept.get(2)?.name).toBe('Rain, longest')
+    expect(kept.size).toBe(2)
+  })
+
+  it('says what the server said when it will not save, and keeps the panel open', async () => {
+    const { server } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    await act(async () => void (await page.sessions.save('Rain study')))
+    act(() => page.sessions.startNew())
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+
+    fireEvent.click(screen.getByTestId('session-save'))
+    type('save-session-name', 'Rain study')
+    fireEvent.submit(screen.getByTestId('save-session-form'))
+    await waitFor(() =>
+      expect(screen.getByTestId('save-session-error').textContent).toBe(
+        'Name is already the name of a saved session',
+      ),
+    )
+    expect(page.sessions.current).toBeNull()
+    expect(page.sessions.busy).toBeNull()
+  })
+
+  it('shows a save that fails without a panel beside the cells', async () => {
+    const { server, state } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    state.down = true
+    fireEvent.click(screen.getByTestId('session-save'))
+    await waitFor(() =>
+      expect(screen.getByTestId('session-error').textContent).toBe('The server could not be reached.'),
+    )
+    // Still to be saved.
+    expect(page.sessions.current).toMatchObject({ id: 1, edited: true })
+  })
+
+  it('saves afresh a session deleted from the account in another browser', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+
+    kept.clear()
+    await act(async () => void (await page.sessions.save()))
+    expect([...kept.values()].map((saved) => [saved.id, saved.name])).toEqual([[2, 'Rain study']])
+    expect(page.sessions.current).toEqual({ id: 2, name: 'Rain study', edited: false })
+  })
+
+  it('counts an edit made while the save was out as not yet saved', async () => {
+    const { server } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    // The next stroke lands while the request is out.
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementationOnce(async (draft) => {
+      page.arrangement.commit([stroke('a'), stroke('b')], 'Paint')
+      return save(draft)
+    })
+
+    await act(async () => void (await page.sessions.save('Rain study')))
+    expect(page.sessions.current).toEqual({ id: 1, name: 'Rain study', edited: true })
+  })
+
+  it('still knows after a reload that the session had changes the account lacks', async () => {
+    const { server } = fakeServer()
+    const storage = memoryStorage()
+    const first = setup({ server, account: OWNER, storage })
+    first.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await first.sessions.save('Rain study')))
+    act(() => first.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    const stored = first.arrangement.serialize()
+    first.unmount()
+
+    // The browser kept the arrangement; the page starts again with nothing to undo.
+    const second = setup({
+      server,
+      account: OWNER,
+      storage,
+      arrangement: new Arrangement(parseScore(stored)),
+    })
+    await settle()
+    expect(second.sessions.current).toEqual({ id: 1, name: 'Rain study', edited: true })
+    act(() => second.arrangement.commit([stroke('a'), stroke('b'), stroke('c')], 'Paint'))
+    act(() => void second.arrangement.undo())
+    expect(second.sessions.current?.edited).toBe(true)
+
+    await act(async () => void (await second.sessions.save()))
+    expect(second.sessions.current?.edited).toBe(false)
+  })
+})
+
+describe('Open', () => {
+  /** An account with two saved sessions, and a page with neither on its field. */
+  async function withTwoSaved() {
+    const account = fakeServer()
+    const writer = setup({ server: account.server, account: OWNER })
+    writer.arrangement.commit([stroke('one')], 'Paint')
+    await act(async () => void (await writer.sessions.save('One')))
+    writer.arrangement.commit([stroke('one'), stroke('two')], 'Paint')
+    await act(async () => void (await writer.sessions.save('Two', { copy: true })))
+    writer.unmount()
+    cleanup()
+    account.calls.length = 0
+    const page = setup({ server: account.server, account: OWNER })
+    await settle()
+    return { ...account, page }
+  }
+
+  it('lists what the account holds, latest first, and opens one at a press when nothing would be lost', async () => {
+    const { page, calls } = await withTwoSaved()
+    fireEvent.click(screen.getByTestId('session-open'))
+    await settle()
+    // Read when the page opened and again when the panel did.
+    expect(calls.filter((call) => call === 'list')).toHaveLength(2)
+
+    const rows = screen.getAllByTestId('saved-session-open')
+    expect(rows.map((row) => row.textContent?.replace(/\d.*$/, ''))).toEqual(['Two', 'One'])
+
+    fireEvent.click(rows[1])
+    await waitFor(() => expect(screen.queryByTestId('saved-sessions')).toBeNull())
+    expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['one'])
+    expect(page.arrangement.snapshot.canUndo).toBe(false)
+    expect(page.sessions.current).toEqual({ id: 1, name: 'One', edited: false })
+    expect(readSessionLink(page.storage)).toEqual({ id: 1, name: 'One', edited: false })
+    expect(screen.getByTestId('save-state').textContent).toBe('One')
+  })
+
+  it('asks before dropping changes that are saved nowhere', async () => {
+    const { page } = await withTwoSaved()
+    act(() => page.arrangement.commit([stroke('mine')], 'Paint'))
+
+    fireEvent.click(screen.getByTestId('session-open'))
+    await settle()
+    fireEvent.click(screen.getAllByTestId('saved-session-open')[0])
+    const ask = screen.getByTestId('saved-session-ask')
+    expect(ask.textContent).toContain('Drop the unsaved changes?')
+    expect(page.swap).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(screen.queryByTestId('saved-session-ask')).toBeNull()
+    expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['mine'])
+
+    fireEvent.click(screen.getAllByTestId('saved-session-open')[0])
+    fireEvent.click(screen.getByTestId('saved-session-yes'))
+    await waitFor(() => expect(page.sessions.current?.name).toBe('Two'))
+    expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['one', 'two'])
+  })
+
+  it('goes back to how the session on the field was saved when it is opened again', async () => {
+    const { page } = await withTwoSaved()
+    await act(async () => void (await page.sessions.open(2)))
+    act(() => page.arrangement.commit([stroke('one')], 'Erase'))
+    expect(page.sessions.current?.edited).toBe(true)
+
+    await act(async () => void (await page.sessions.open(2)))
+    expect(page.arrangement.strokes).toHaveLength(2)
+    expect(page.sessions.current).toEqual({ id: 2, name: 'Two', edited: false })
+  })
+
+  it('leaves the field and its session alone when the one asked for cannot be opened', async () => {
+    const { page, kept } = await withTwoSaved()
+    await act(async () => void (await page.sessions.open(1)))
+
+    // Gone from the account.
+    kept.delete(2)
+    expect((await refusal(() => page.sessions.open(2))).message).toBe('That saved session is gone.')
+    // Not something this app saved.
+    kept.set(3, { id: 3, name: 'Broken', updatedAt: '2026-10-02T05:00:00Z', score: { tracks: [] }, made: [] })
+    expect((await refusal(() => page.sessions.open(3))).message).toMatch(/cannot be read by this version/)
+    // The page refuses it (a take is being recorded, or this browser cannot play it).
+    page.refusal.message = 'This saved session cannot be played here. What was on the field is still there.'
+    kept.set(4, { ...kept.get(1)!, id: 4, name: 'Unplayable' })
+    expect((await refusal(() => page.sessions.open(4))).message).toMatch(/cannot be played here/)
+
+    expect(page.arrangement.strokes.map((entry) => entry.id)).toEqual(['one'])
+    expect(page.sessions.current).toEqual({ id: 1, name: 'One', edited: false })
+    expect(page.sessions.busy).toBeNull()
+  })
+
+  it('shows why a session would not open, in the panel', async () => {
+    const { kept } = await withTwoSaved()
+    fireEvent.click(screen.getByTestId('session-open'))
+    await settle()
+    kept.delete(2)
+    fireEvent.click(screen.getAllByTestId('saved-session-open')[0])
+    await waitFor(() =>
+      expect(screen.getByTestId('saved-sessions-error').textContent).toBe('That saved session is gone.'),
+    )
+    expect(screen.getByTestId('saved-sessions')).toBeTruthy()
+  })
+
+  it('brings the made sounds a session uses into a browser that never made them', async () => {
+    const account = fakeServer()
+    const theirs = new MadeLibrary()
+    theirs.saveSound(madeSound(MADE, 'Glass'))
+    const writer = setup({ server: account.server, account: OWNER, made: theirs })
+    writer.arrangement.commit([stroke('glass', MADE, madeSoundUrl(MADE))], 'Paint')
+    await act(async () => void (await writer.sessions.save('Glass study')))
+    writer.unmount()
+    cleanup()
+
+    // This browser made a different sound first, under the same id.
+    const mine = new MadeLibrary()
+    mine.saveSound(madeSound(MADE, 'Made here'))
+    const page = setup({ server: account.server, account: OWNER, made: mine })
+    await act(async () => void (await page.sessions.open(1)))
+
+    expect(mine.sound(MADE)?.name).toBe('Made here')
+    expect(mine.sound(MADE + 1)?.name).toBe('Glass')
+    expect(page.arrangement.strokes.map((entry) => [entry.sampleId, entry.url])).toEqual([
+      [MADE + 1, madeSoundUrl(MADE + 1)],
+    ])
+  })
+
+  it('deletes a saved session after asking, and keeps the list open', async () => {
+    const { page, kept } = await withTwoSaved()
+    await act(async () => void (await page.sessions.open(2)))
+
+    fireEvent.click(screen.getByTestId('session-open'))
+    await settle()
+    fireEvent.click(screen.getAllByTestId('saved-session-delete')[0])
+    expect(screen.getByTestId('saved-session-ask').textContent).toContain('Delete “Two”?')
+    expect(kept.size).toBe(2)
+
+    fireEvent.click(screen.getByTestId('saved-session-yes'))
+    await waitFor(() => expect(screen.getAllByTestId('saved-session')).toHaveLength(1))
+    expect([...kept.keys()]).toEqual([1])
+    expect(screen.getByTestId('saved-sessions')).toBeTruthy()
+
+    // It was the one on the field: the field stays, saved nowhere.
+    expect(page.arrangement.strokes).toHaveLength(2)
+    expect(page.sessions.current).toBeNull()
+    expect(readSessionLink(page.storage)).toBeNull()
+    expect(page.sessions.unsaved).toBe(true)
+    expect(screen.getByTestId('save-state').textContent).toBe('Untitled')
+  })
+
+  it('takes one already deleted elsewhere off the list without complaint', async () => {
+    const { page, kept } = await withTwoSaved()
+    kept.delete(1)
+    await act(async () => void (await page.sessions.remove(1)))
+    expect(page.sessions.sessions.map((saved) => saved.id)).toEqual([2])
+  })
+})

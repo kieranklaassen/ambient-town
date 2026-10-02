@@ -13,6 +13,12 @@ module SessionTestHelper
     cookies.delete("session_id")
   end
 
+  # The initial page JSON lives in a script element (see
+  # config.use_script_element_for_initial_page in the inertia initializer).
+  def inertia_props
+    JSON.parse(Nokogiri::HTML(response.body).at_css("script[type='application/json'][data-page]").text)
+  end
+
   # Only config/environments/development.rb enables auto-login, so exercising it here
   # means flipping the same config flag the concern reads.
   def with_auto_login
@@ -21,6 +27,15 @@ module SessionTestHelper
     yield
   ensure
     Rails.configuration.x.auto_login = previous
+  end
+
+  # The login page in front of everything, as AMBIENT_OWNER_ONLY=true sets it.
+  def with_owner_only
+    previous = Rails.configuration.x.owner_only
+    Rails.configuration.x.owner_only = true
+    yield
+  ensure
+    Rails.configuration.x.owner_only = previous
   end
 end
 

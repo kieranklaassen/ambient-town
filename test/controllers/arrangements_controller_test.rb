@@ -1,0 +1,136 @@
+require "test_helper"
+
+class ArrangementsControllerTest < ActionDispatch::IntegrationTest
+  SCORE = { "id" => "ambient-live", "tracks" => [ { "id" => "synth", "kind" => "instrument" } ], "groups" => [ { "id" => "clips" } ] }.freeze
+
+  setup do
+    @user = users(:owner)
+    sign_in_as @user
+  end
+
+  test "index lists the account's saved sessions, latest first, without their scores" do
+    older = save_arrangement("Older")
+    newer = save_arrangement("Newer")
+    older.update_columns(updated_at: 1.hour.ago)
+    save_arrangement("Not yours", user: users(:other))
+
+    get arrangements_path
+
+    assert_response :success
+    listed = response.parsed_body["arrangements"]
+    assert_equal %w[ Newer Older ], listed.pluck("name")
+    assert_equal [ newer.id, older.id ], listed.pluck("id")
+    assert_equal %w[ id name updated_at ], listed.first.keys.sort
+  end
+
+  test "show hands back the score and the made sounds as they were saved" do
+    # A list with a null in it is what params would have spoiled.
+    score = SCORE.merge("lanes" => [ { "breakpoints" => [ nil, 1.5 ] } ])
+    arrangement = save_arrangement("Dusk", score: score, made: [ { "sampleId" => 2_000_000_000 } ])
+
+    get arrangement_path(arrangement)
+
+    assert_response :success
+    assert_equal "Dusk", response.parsed_body["name"]
+    assert_equal score, response.parsed_body["score"]
+    assert_equal [ { "sampleId" => 2_000_000_000 } ], response.parsed_body["made"]
+  end
+
+  test "create saves a session under a name" do
+    score = SCORE.merge("lanes" => [ { "breakpoints" => [ nil, 1.5 ] } ])
+
+    assert_difference -> { @user.arrangements.count }, +1 do
+      post arrangements_path, params: { name: " Dusk ", score: score, made: [] }, as: :json
+    end
+
+    assert_response :created
+    saved = @user.arrangements.sole
+    assert_equal({ "id" => saved.id, "name" => "Dusk", "updated_at" => saved.updated_at.iso8601 }, response.parsed_body)
+    assert_equal score, saved.score
+  end
+
+  test "create says why a session was not saved" do
+    save_arrangement("Dusk")
+
+    assert_no_difference -> { Arrangement.count } do
+      post arrangements_path, params: { name: "Dusk", score: SCORE }, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal "Name is already the name of a saved session", response.parsed_body["error"]
+
+    post arrangements_path, params: { name: "Other", score: "not a score" }, as: :json
+    assert_response :unprocessable_entity
+  end
+
+  test "create refuses a body that is not JSON" do
+    post arrangements_path, params: "not json", headers: { "Content-Type" => "application/json" }
+
+    assert_response :unprocessable_entity
+  end
+
+  test "update saves over a session, and renames it" do
+    arrangement = save_arrangement("Dusk")
+    arrangement.update_columns(updated_at: 1.hour.ago)
+    next_score = SCORE.merge("meta" => { "key" => { "root" => 2 } })
+
+    patch arrangement_path(arrangement), params: { name: "Dawn", score: next_score, made: [] }, as: :json
+
+    assert_response :success
+    assert_equal "Dawn", arrangement.reload.name
+    assert_equal next_score, arrangement.score
+    assert_operator arrangement.updated_at, :>, 1.minute.ago
+  end
+
+  test "destroy deletes a saved session" do
+    arrangement = save_arrangement("Dusk")
+
+    assert_difference -> { Arrangement.count }, -1 do
+      delete arrangement_path(arrangement), as: :json
+    end
+
+    assert_response :no_content
+  end
+
+  test "another account's sessions are out of reach" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+
+    get arrangement_path(theirs)
+    assert_response :not_found
+    assert_equal "That saved session is gone.", response.parsed_body["error"]
+
+    patch arrangement_path(theirs), params: { name: "Mine", score: SCORE }, as: :json
+    assert_response :not_found
+
+    delete arrangement_path(theirs), as: :json
+    assert_response :not_found
+    assert_equal "Theirs", theirs.reload.name
+  end
+
+  test "everything needs a sign-in, and says so instead of redirecting" do
+    sign_out
+
+    get arrangements_path
+    assert_response :unauthorized
+    assert_equal "Sign in to save sessions and open them again.", response.parsed_body["error"]
+
+    assert_no_difference -> { Arrangement.count } do
+      post arrangements_path, params: { name: "Dusk", score: SCORE }, as: :json
+    end
+    assert_response :unauthorized
+  end
+
+  test "a session too large for the account is refused in words" do
+    stub_const(ArrangementsController, :MAX_BODY_SIZE, 64) do
+      post arrangements_path, params: { name: "Dusk", score: SCORE.merge("pad" => "x" * 100) }, as: :json
+    end
+
+    assert_response :content_too_large
+    assert_match "too large", response.parsed_body["error"]
+  end
+
+  private
+    def save_arrangement(name, user: @user, score: SCORE, made: [])
+      user.arrangements.create!(name: name, score: score, made: made)
+    end
+end

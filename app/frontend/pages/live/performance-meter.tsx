@@ -302,43 +302,48 @@ export default function PerformanceMeter({
   const tone = dropped ? 'over' : cpu.tone
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => onOpenChange(!open)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls="performance-panel"
-        title={meterTitle(reading)}
-        // Where the window is too narrow for the whole bar the memory half gives way first, then the cell.
-        className={`al-cell w-[60px] border-l border-r-0 p-0 max-[991px]:hidden min-[1080px]:w-[140px] ${open ? 'bg-al-raised' : ''}`}
-        data-testid="performance-meter"
-        data-tone={tone}
-      >
-        <span className="relative flex h-full w-[60px] items-center justify-between px-1.5">
-          <span className="text-al-dim">CPU</span>
-          <span
-            className={`font-mono text-[10px] tabular-nums ${TONE_TEXT[tone]}`}
-            data-testid="performance-cpu"
-          >
-            {cpu.text}
+      {/*
+        The one cell of the bar that gives way: its place shrinks when the bar's other cells need the room, whatever
+        they are, and the cell fits itself to what is left. The memory half goes first, then the cell.
+      */}
+      <span className="@container flex min-w-0 shrink grow-0 basis-[140px] justify-end overflow-hidden">
+        <button
+          ref={buttonRef}
+          type="button"
+          onClick={() => onOpenChange(!open)}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls="performance-panel"
+          title={meterTitle(reading)}
+          className={`al-cell hidden w-[60px] border-l border-r-0 p-0 @min-[60px]:inline-flex @min-[140px]:w-[140px] ${open ? 'bg-al-raised' : ''}`}
+          data-testid="performance-meter"
+          data-tone={tone}
+        >
+          <span className="relative flex h-full w-[60px] items-center justify-between px-1.5">
+            <span className="text-al-dim">CPU</span>
+            <span
+              className={`font-mono text-[10px] tabular-nums ${TONE_TEXT[tone]}`}
+              data-testid="performance-cpu"
+            >
+              {cpu.text}
+            </span>
+            <span
+              aria-hidden="true"
+              className={`absolute bottom-0 left-0 h-0.5 ${TONE_BAR[tone]}`}
+              style={{ width: `${cpu.level * 100}%` }}
+            />
           </span>
-          <span
-            aria-hidden="true"
-            className={`absolute bottom-0 left-0 h-0.5 ${TONE_BAR[tone]}`}
-            style={{ width: `${cpu.level * 100}%` }}
-          />
-        </span>
-        <span className="hidden h-full w-20 items-center justify-between border-l border-al-border px-1.5 min-[1080px]:flex">
-          <span className="text-al-dim">RAM</span>
-          <span
-            className="font-mono text-[10px] tabular-nums text-al-text"
-            data-testid="performance-ram"
-          >
-            {formatBytes(shownMemoryBytes(reading), true)}
+          <span className="hidden h-full w-20 items-center justify-between border-l border-al-border px-1.5 @min-[140px]:flex">
+            <span className="text-al-dim">RAM</span>
+            <span
+              className="font-mono text-[10px] tabular-nums text-al-text"
+              data-testid="performance-ram"
+            >
+              {formatBytes(shownMemoryBytes(reading), true)}
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+      </span>
       {anchor &&
         createPortal(
           <div

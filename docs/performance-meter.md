@@ -34,7 +34,7 @@ Why:
 
 - The cell's bar is the load; it turns amber from 50 % and red from 80 %. Removing or bypassing the devices at the top of the panel's list is what brings it down.
 - Load counts devices that run, whether or not they are heard. A removed effect stops costing time once it is gone.
-- In a window narrower than 1080 px the RAM half gives way; under 992 px the cell does.
+- It is the one cell of the header that gives way: where the header's other cells need the room, the RAM half goes first, then the cell. (With the cells a signed-out page has today that is under 1112 px and under 1032 px.)
 
 ## For an agent
 
