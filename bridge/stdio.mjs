@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// What an agent runs to use Ambient Live:
+// What an agent runs to use Ambient Town:
 //
 //   claude mcp add --scope user ambient-live -- node /…/ambient-live/bridge/stdio.mjs
 //

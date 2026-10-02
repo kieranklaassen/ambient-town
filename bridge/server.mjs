@@ -1,5 +1,5 @@
 // The bridge: a small HTTP server on this machine that stands between an
-// outside agent (Claude Code, Codex) and the Ambient Live page. The agent
+// outside agent (Claude Code, Codex) and the Ambient Town page. The agent
 // speaks MCP to /mcp and shows a token; the page keeps a stream open on
 // /page/events, says which tools it has, and is sent each call to run.
 //
@@ -27,7 +27,7 @@ const APP_ORIGIN = 'app://ambient-live'
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 /** The largest JSON body read; a tool list or a rendered result is far below it. */
 const MAX_BODY = 8 * 1024 * 1024
-const CLOSED = 'Ambient Live was closed before it answered.'
+const CLOSED = 'Ambient Town was closed before it answered.'
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 const span = (ms) => (ms >= 120_000 ? `${Math.round(ms / 60_000)} minutes` : `${ms / 1000} seconds`)
@@ -178,7 +178,7 @@ export function startBridge(options = {}) {
           const id = `r${++requestCount}`
           return new Promise((answered) => {
             const timer = setTimeout(
-              () => settle(id, { ok: false, error: `Ambient Live did not answer within ${span(callTimeoutMs)}.` }),
+              () => settle(id, { ok: false, error: `Ambient Town did not answer within ${span(callTimeoutMs)}.` }),
               callTimeoutMs,
             )
             timer.unref()
@@ -304,7 +304,7 @@ export function startBridge(options = {}) {
           body.id,
           body.ok === true
             ? { ok: true, result: body.result }
-            : { ok: false, error: typeof body.error === 'string' ? body.error : 'Ambient Live refused without saying why.' },
+            : { ok: false, error: typeof body.error === 'string' ? body.error : 'Ambient Town refused without saying why.' },
         )
       }
       response.writeHead(204)

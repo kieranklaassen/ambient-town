@@ -52,7 +52,7 @@ const OFF: BridgeState = { status: 'off', agents: [], commands: null }
 
 /** What an agent reads first when it connects: MCP's `instructions`. */
 export const BRIDGE_INSTRUCTIONS =
-  'Ambient Live is a workstation for ambient music, open on this machine with a person at it. Read get_guide once, then get_state. Every tool does something the person can do by hand, and they see it happen. You cannot hear: check your work by measurement (get_sound, get_mix). Put strokes on the field as proposals (propose_strokes): each shows as a ghost stroke the person keeps by painting over it or drops with the eraser, and nothing sounds or is saved until then; list_proposals with waitSec waits for their answer. Paint outright (add_strokes) only when they ask you to.'
+  'Ambient Town is a workstation for ambient music, open on this machine with a person at it. Read get_guide once, then get_state. Every tool does something the person can do by hand, and they see it happen. You cannot hear: check your work by measurement (get_sound, get_mix). Put strokes on the field as proposals (propose_strokes): each shows as a ghost stroke the person keeps by painting over it or drops with the eraser, and nothing sounds or is saved until then; list_proposals with waitSec waits for their answer. Paint outright (add_strokes) only when they ask you to.'
 
 /** Every tool as MCP lists one. */
 export function bridgeTools() {
@@ -234,7 +234,7 @@ export class BridgeLink {
             'bridge',
             typeof params.agent === 'string' && params.agent.trim() ? params.agent.trim() : null,
           )
-        : { ok: false as const, error: `Ambient Live does not know the request "${String(method)}".` }
+        : { ok: false as const, error: `Ambient Town does not know the request "${String(method)}".` }
     try {
       await this.post(`${this.url}/page/reply`, { page, id, ...outcome })
     } catch {

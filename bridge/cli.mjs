@@ -12,7 +12,7 @@ import { startBridge } from './server.mjs'
 
 const HELP = `Usage: npm run bridge -- [options]
 
-Lets an outside agent (Claude Code, Codex) use Ambient Live open in a browser.
+Lets an outside agent (Claude Code, Codex) use Ambient Town open in a browser.
 
   --port <n>         the port to listen on (default 47447, or AMBIENT_LIVE_BRIDGE_PORT)
   --origin <origin>  an address the app is served from besides this machine,
@@ -71,7 +71,7 @@ try {
 }
 
 const commands = agentCommands(bridge)
-console.log(`Ambient Live bridge on ${bridge.url}
+console.log(`Ambient Town bridge on ${bridge.url}
 
 In the app: Settings, Outside agent, On. (The desktop app runs its own bridge and needs none of this.)
 

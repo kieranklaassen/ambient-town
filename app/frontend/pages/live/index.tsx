@@ -1809,7 +1809,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         style={{ '--al-row-count': layout.rowCount } as CSSProperties}
         data-lm-theme={scheme}
       >
-        <Head title="Ambient Live" />
+        <Head title="Ambient Town" />
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -1848,7 +1848,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               data-audio-status={audioStatus}
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
-            <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Live</h1>
+            <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Town</h1>
           </div>
           <Transport
             transport={transport}

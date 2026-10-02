@@ -1,4 +1,4 @@
-# Ambient Live instrument core
+# Ambient Town instrument core
 
 The portable instrument: a sine voice pool with click-free envelopes and a PCM sample voice, summed dry. Written in portable C++17, compiled to WASM for the browser, and hosted by the [live-mix](https://github.com/kieranklaassen/live-mix) engine as a `WasmDevice` on an `InstrumentTrack`.
 

@@ -226,7 +226,7 @@ describe('an agent and a page', () => {
     expect(session).toMatch(/^[0-9a-f-]{36}$/)
     expect(started.body.result).toMatchObject({
       protocolVersion: '2025-06-18',
-      serverInfo: { name: 'ambient-live', title: 'Ambient Live', version: '3' },
+      serverInfo: { name: 'ambient-live', title: 'Ambient Town', version: '3' },
       instructions: 'Ask before you delete.',
     })
     expect(await page.next('agents')).toEqual({ agents: [{ name: 'Claude Code', version: '2.1' }] })
@@ -375,7 +375,7 @@ describe('more than one page, and pages that go', () => {
     expect((await newer.next('request')).params.name).toBe('set_tempo')
     await newer.close()
     expect((await failing).body.result).toEqual({
-      content: [{ type: 'text', text: 'Ambient Live was closed before it answered.' }],
+      content: [{ type: 'text', text: 'Ambient Town was closed before it answered.' }],
       isError: true,
     })
     await waitFor(() => bridge.logs.includes('page p2 left'))
@@ -434,7 +434,7 @@ describe('more than one page, and pages that go', () => {
     await page.sayHello(TOOLS)
     const answer = await rpc(bridge, call('get_arrangement', {}))
     expect(answer.body.result).toEqual({
-      content: [{ type: 'text', text: 'Ambient Live did not answer within 0.04 seconds.' }],
+      content: [{ type: 'text', text: 'Ambient Town did not answer within 0.04 seconds.' }],
       isError: true,
     })
     // The answer that comes too late is let go.
