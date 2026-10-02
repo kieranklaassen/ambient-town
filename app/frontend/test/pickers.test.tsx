@@ -806,6 +806,22 @@ describe('The instrument and preset picker', () => {
     expect(preview.stop).toHaveBeenCalled()
   })
 
+  it('stops the preview when an instrument or a preset is loaded', async () => {
+    const { live } = await withInstruments()
+    const preview: PresetPreview = { playingId: 'device-preset:bell:Glassy', renderingId: null, play: vi.fn(), stop: vi.fn() }
+    render(<Keys live={live} preview={preview} />)
+    // A preset of the loaded instrument, with the panel kept open.
+    fireEvent.click(screen.getByTestId('instrument-preset'))
+    type(soundSearch(), 'loud')
+    await press(soundSearch(), 'Enter', true)
+    expect(preview.stop).toHaveBeenCalledTimes(1)
+    // Another instrument.
+    type(soundSearch(), 'bell')
+    await press(soundSearch(), 'Enter')
+    expect(preview.stop).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(live.instrumentId).toBe('bell'))
+  })
+
   it('has no play cells where there is no preview', async () => {
     const { live } = await withInstruments()
     render(<Keys live={live} />)

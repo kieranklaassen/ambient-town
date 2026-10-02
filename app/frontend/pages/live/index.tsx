@@ -649,6 +649,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   async function changeInstrument(id: string, author?: Author, params?: Readonly<Record<string, number>>) {
     const engine = engineRef.current
     if (!engine || instrumentLoadingId !== null) return
+    factory.preview.stop()
     setInstrumentLoadingId(id)
     setInstrumentError(null)
     try {

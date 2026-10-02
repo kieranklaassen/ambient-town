@@ -463,6 +463,8 @@ function LoadedBlock({
 
   function loadInstrument(instrument: PickInstrument, keepOpen: boolean) {
     if (loading || instrument.id === device.id) return
+    // What was being heard off to the side stops: the loaded one plays from here.
+    preview?.stop()
     prefs.noteRecent(deviceKey(instrument.id))
     onInstrumentChange(instrument.id)
     if (!keepOpen) close()
@@ -470,6 +472,7 @@ function LoadedBlock({
 
   function loadPreset(row: PresetRow, keepOpen: boolean) {
     if (loading) return
+    preview?.stop()
     if (row.instrument.id === device.id) {
       applyPreset(row.preset)
     } else {
