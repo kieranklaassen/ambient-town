@@ -153,7 +153,6 @@ import {
   stepZoom,
   storeFollow,
   storeZoom,
-  zoomMax,
   type FollowState,
 } from './timeline-view'
 import SettingsMenu from './settings-menu'
@@ -922,11 +921,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setZoom(kept)
     storeZoom(browserStorage(), kept)
   }, [])
-
-  // A piece made shorter zooms in less far: the zoom comes back to what it allows.
-  useEffect(() => {
-    if (zoom > zoomMax(bars)) changeZoom(zoom)
-  }, [bars, changeZoom, zoom])
 
   const changeFollow = useCallback((next: boolean) => {
     setFollow(next)

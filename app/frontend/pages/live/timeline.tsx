@@ -78,6 +78,7 @@ import {
   scrollForAnchor,
   wheelZoom,
   zoomAnchor,
+  zoomMax,
   type Following,
   type ZoomAnchor,
 } from './timeline-view'
@@ -642,6 +643,15 @@ export default function Timeline({
 
   const pxPerSec = loopPx > 0 ? loopPx / LOOP_LENGTH_SEC : 0
   const lengthDragging = lengthView !== null
+
+  // A piece made shorter zooms in less far: the zoom comes back to what it
+  // allows. The scale stands still while the end of the brace is held, as it
+  // does under a wheel, so the zoom waits there for the end to be let go.
+  useEffect(() => {
+    if (lengthDragging) return
+    const most = zoomMax(bars)
+    if (zoom > most) onZoomChangeRef.current(most)
+  }, [bars, lengthDragging, zoom])
 
   // The end of the brace was let go: the loop is fitted to the pane again, so
   // measure it now, not a frame later with the strokes drawn at the drag's scale.
