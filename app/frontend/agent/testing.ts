@@ -271,6 +271,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     exportPasses: 1,
     exportFormat: 'wav',
     exportShape: 'one-shot',
+    exportFadeSec: 20,
     sounds: [],
     localFolderName: null,
     sampleInfo: new Map(),
@@ -919,9 +920,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (settings.passes !== undefined) page.exportPasses = settings.passes
       if (settings.format !== undefined) page.exportFormat = settings.format
       if (settings.shape !== undefined) page.exportShape = settings.shape
+      if (settings.fadeSec !== undefined) page.exportFadeSec = settings.fadeSec
       const kind = [
         page.exportFormat === 'wav' ? '' : page.exportFormat,
         page.exportShape === 'loop' ? 'loop' : '',
+        page.exportShape === 'fade-out' ? `fade ${page.exportFadeSec} s` : '',
       ]
         .filter(Boolean)
         .join(' ')

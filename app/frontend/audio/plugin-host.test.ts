@@ -9,6 +9,7 @@ import {
   type NativePluginInfo,
 } from '@kieranklaassen/live-mix/native'
 import {
+  FAKE_BROKEN_REASON,
   FAKE_HOST_ADDRESS,
   FAKE_REVERB,
   FAKE_SYNTH,
@@ -199,6 +200,8 @@ describe('PluginHost', () => {
     expect(host.state.failed).toEqual(['/plugins/Broken.vst3'])
     expect(host.state.crashed).toEqual([])
     expect(host.state.names).toEqual({ '/plugins/Broken.vst3': 'Broken' })
+    // with what the scan found wrong with it.
+    expect(host.state.reasons).toEqual({ '/plugins/Broken.vst3': FAKE_BROKEN_REASON })
     expect(host.state.scanning).toBeNull()
   })
 
@@ -217,6 +220,8 @@ describe('PluginHost', () => {
       '/plugins/Stuck.vst3': 'Stuck',
       '/plugins/Empty.vst3': 'Empty',
     })
+    // So is what was wrong with a file, for the ones that were merely not loaded.
+    expect(host.state.reasons).toEqual({ '/plugins/Empty.vst3': FAKE_BROKEN_REASON })
     await host.scan()
     expect(host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
     expect(host.state.failed).toEqual(['/plugins/Empty.vst3', '/plugins/Broken.vst3'])

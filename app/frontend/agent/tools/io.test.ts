@@ -1009,6 +1009,26 @@ describe('export_audio', () => {
     expect(await refusal(host, 'export_audio', { shape: 'tail' })).toContain('do not fit export_audio')
   })
 
+  it('exports a fade-out with the fade it is given, which the Fade field then shows', async () => {
+    const host = hostThatExports()
+    await paint(host)
+    expect(await call(host, 'export_audio', { shape: 'fade-out', passes: 5, fadeSec: 45 })).toMatchObject({
+      shape: 'fade-out',
+      passes: 5,
+      fadeSec: 45,
+    })
+    expect(host.page).toMatchObject({ exportShape: 'fade-out', exportPasses: 5, exportFadeSec: 45 })
+    // Left out, the field's seconds stand.
+    expect(await call(host, 'export_audio')).toMatchObject({ shape: 'fade-out', fadeSec: 45 })
+    // A shape without a fade answers without one, and the field keeps its seconds for the next fade-out.
+    expect(await call(host, 'export_audio', { shape: 'one-shot' })).not.toHaveProperty('fadeSec')
+    expect(host.page.exportFadeSec).toBe(45)
+    expect(host.log).toEqual(['export fade 45 s 5 passes', 'export fade 45 s 5 passes', 'export 5 passes'])
+    for (const fadeSec of [0, 121, 2.5]) {
+      expect(await refusal(host, 'export_audio', { fadeSec })).toContain('do not fit export_audio')
+    }
+  })
+
   it('exports as many passes as it is given, which the Passes field then shows', async () => {
     const host = hostThatExports()
     await paint(host)

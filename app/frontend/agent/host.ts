@@ -273,8 +273,10 @@ export interface AgentPageState {
   exportMeetsAfterPasses?: number | null
   /** The files an export writes, as the panel's Format says. */
   exportFormat: ExportSettings['format']
-  /** A file to play once, with its tail, or one to play round and round, as the panel's Shape says. */
+  /** A file to play once, with its tail, one to play round and round, or one that fades out, as the panel's Shape says. */
   exportShape: ExportSettings['shape']
+  /** How many seconds a fade-out's fade takes, as the panel's Fade says; kept while another shape is chosen. */
+  exportFadeSec: number
   /** Every sound the browser lists, across its tabs. */
   sounds: readonly SoundEntry[]
   localFolderName: string | null

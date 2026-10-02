@@ -445,6 +445,11 @@ describe('Ambient Town desktop', { skip }, () => {
     const failed = page.getByTestId('plugin-host-failed')
     assert.match(await failed.textContent(), /1 could not be loaded/)
     assert.match(await failed.textContent(), /Broken/)
+    // with what is wrong with it under its name.
+    assert.equal(
+      await failed.getByTestId('plugin-host-reason').textContent(),
+      'The bundle holds no program for this system.',
+    )
     assert.equal(await page.getByTestId('plugin-host-crashed').count(), 0)
   })
 
@@ -608,6 +613,7 @@ describe('Ambient Town desktop', { skip }, () => {
     // The host kept what it could not load: it is named again with no scan run,
     const failed = page.getByTestId('plugin-host-failed')
     assert.match(await failed.textContent(), /1 could not be loaded/)
+    assert.match(await failed.textContent(), /The bundle holds no program for this system\./)
     // and Try again looks at that one once more. It still holds no plug-in.
     await failed.locator('summary').click()
     await failed.getByRole('button', { name: 'Try Broken again' }).click()
@@ -617,6 +623,7 @@ describe('Ambient Town desktop', { skip }, () => {
         'ready',
     )
     assert.match(await failed.textContent(), /1 could not be loaded/)
+    assert.match(await failed.textContent(), /The bundle holds no program for this system\./)
     assert.equal(await page.getByTestId('plugin-row').count(), 2)
     // Audio starts with the app; the header's dot says when it is running.
     await page.getByTestId('audio-started').waitFor()

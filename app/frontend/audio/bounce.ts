@@ -24,6 +24,12 @@
 // file, and the file ends on the loop's edge without a tail. Played on repeat, its end runs into
 // its start as the piece does when it comes round.
 //
+// A third shape is a one shot with another ending. A fade-out starts on the
+// first pass too, and after the last the piece plays on, into the passes
+// that would come next, while the file is turned down to nothing over a
+// number of seconds. Every pass asked for is heard whole, and the file ends
+// on silence where the fade does, with no tail after it.
+//
 // The instrument is in the file for what plays it without a hand on it: the
 // notes the latch holds and the generated chords. An instrument takes notes
 // as messages with no timestamp, so the render is held at each note's time,
@@ -96,6 +102,10 @@ export const BOUNCE_TAIL_MARGIN_SEC = 0.25
 /** The fade a tail gets when it is still sounding at the cap. */
 export const BOUNCE_CUT_FADE_SEC = 2
 export const BOUNCE_BIT_DEPTH: WavBitDepth = 24
+/** How long a fade-out's fade is when nothing else is asked: slow enough to be heard as an ending. */
+export const BOUNCE_FADE_SEC = 20
+export const BOUNCE_FADE_MIN_SEC = 1
+export const BOUNCE_FADE_MAX_SEC = 120
 /** A stroke this close under the lead-in's start is on it, worked out with another rounding. */
 const LEAD_EDGE_SEC = 1e-6
 /** The block an audio context renders in: a note can only start on one. */
@@ -292,8 +302,23 @@ export function leadClipId(clipId: string, instance = 0): string {
   return instance === 0 ? `${clipId}@lead` : `${clipId}@lead${instance + 1}`
 }
 
-/** A file to play once, with its tail, or one to play round and round. */
-export type BounceShape = 'one-shot' | 'loop'
+/**
+ * A file to play once, with its tail; one to play round and round; or one to
+ * play once that plays on past its last pass and fades to silence.
+ */
+export type BounceShape = 'one-shot' | 'loop' | 'fade-out'
+
+/** A fade's length in seconds, from anything typed: a whole number of them, within what a fade may be. */
+export function clampFadeSec(fadeSec: number): number {
+  if (!Number.isFinite(fadeSec)) return BOUNCE_FADE_SEC
+  return Math.min(BOUNCE_FADE_MAX_SEC, Math.max(BOUNCE_FADE_MIN_SEC, Math.round(fadeSec)))
+}
+
+/** How many passes after the last a fade of `fadeSec` plays into: the piece goes on under it. */
+export function fadePasses(fadeSec: number, passSec: number = LOOP_LENGTH_SEC): number {
+  if (!(fadeSec > 0) || !(passSec > 0)) return 0
+  return Math.ceil(fadeSec / passSec - LEAD_EDGE_SEC)
+}
 
 /**
  * The passes a render lays end to end, in order (0 is the piece's first). A
@@ -501,6 +526,18 @@ export function loopComesRound(
     const turns = totalSec / laneSec
     return Math.abs(turns - Math.round(turns)) * laneSec <= LEAD_EDGE_SEC
   })
+}
+
+/**
+ * The brushes with only the strokes that start before `endSec`: what a
+ * render that stops there plays. A stroke that starts before it and runs on
+ * past it stays whole, and is cut with the render.
+ */
+export function startingBefore(brushes: readonly BrushState[], endSec: number): BrushState[] {
+  return brushes.map((brush) => ({
+    ...brush,
+    clips: brush.clips.filter((clip) => clip.startSec < endSec - LEAD_EDGE_SEC),
+  }))
 }
 
 /** Where the last stroke ends, in seconds; 0 for an empty field. */
@@ -820,8 +857,13 @@ export interface BounceOptions {
    * 1 to `MAX_EXPORT_PASSES`. Default 1.
    */
   passes?: number
-  /** A file to play once, with its tail (the default), or one to play round and round. */
+  /** A file to play once, with its tail (the default), one to play round and round, or one that fades out. */
   shape?: BounceShape
+  /**
+   * How long a fade-out's fade is, in seconds: the piece plays on that long
+   * after the last pass. Default `BOUNCE_FADE_SEC`; other shapes have none.
+   */
+  fadeSec?: number
   /** How long a one shot's tail may ring after the end of the last pass. Default `BOUNCE_TAIL_MAX_SEC`. */
   tailSec?: number
   bitDepth?: WavBitDepth
@@ -839,19 +881,25 @@ export interface BounceOptions {
 /** A finished render, before it is written to a file of any kind. */
 export interface Rendered {
   audio: PlanarAudio
-  /** Length of the file: a one shot's to where the sound ends, tail included; a loop's is its passes. */
+  /**
+   * Length of the file: a one shot's to where the sound ends, tail included;
+   * a loop's is its passes; a fade-out's is its passes and its fade.
+   */
   durationSec: number
   /** Where the last stroke ends on the render's timeline, muted ones included. */
   arrangementSec: number
   /**
    * How much of the piece was played: to the end of the last stroke that
    * sounds, or to the end of the last pass when the instrument plays and
-   * that is longer. A loop's is its passes, to the loop's edge.
+   * that is longer. A loop's is its passes, to the loop's edge; a fade-out's
+   * is its passes and what plays on under the fade.
    */
   passSec: number
-  /** How many passes of the loop are in the file. */
+  /** How many passes of the loop are in the file; a fade-out's fade comes after them. */
   passes: number
   shape: BounceShape
+  /** How long the file's fade is, in seconds; 0 for a shape without one. */
+  fadeSec: number
   /** Highest sample in the file, linear; above 1 the file clips. */
   peak: number
 }
@@ -902,8 +950,10 @@ const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampl
  * pass, through the same mixer and effects. `passes` is how many times round
  * the loop it goes. A one shot rings out after the last pass and ends where
  * its sound does; a loop is led in with the end of itself, which is not kept,
- * and ends on the loop's edge. With `notes`, the instrument plays them over
- * those passes and lets go at the end of the last.
+ * and ends on the loop's edge; a fade-out plays on past the last pass for
+ * `fadeSec` while it is turned down, and ends there. With `notes`, the
+ * instrument plays them over those passes (and under a fade) and lets go at
+ * the end.
  */
 export async function renderBounce(
   live: LiveEngine,
@@ -913,20 +963,23 @@ export async function renderBounce(
   const passes = clampExportPasses(options.passes ?? 1)
   const shape = options.shape ?? 'one-shot'
   const loop = shape === 'loop'
+  const fade = shape === 'fade-out'
+  const fadeSec = fade ? clampFadeSec(options.fadeSec ?? BOUNCE_FADE_SEC) : 0
+  // Where a fade-out ends: its passes, and the fade after them.
+  const fadeEndSec = passes * LOOP_LENGTH_SEC + fadeSec
   const leadPasses = loop
     ? loopLeadPasses(captured.brushes, passes, captured.seed, LOOP_LENGTH_SEC)
     : 0
-  const mix = {
-    ...captured,
-    brushes: unrollPasses(
-      captured.brushes,
-      passes,
-      captured.seed,
-      LOOP_LENGTH_SEC,
-      shape,
-      leadPasses,
-    ),
-  }
+  // Under a fade the piece goes on into the passes that come next, as far as the fade reaches.
+  const unrolled = unrollPasses(
+    captured.brushes,
+    passes + fadePasses(fadeSec),
+    captured.seed,
+    LOOP_LENGTH_SEC,
+    loop ? 'loop' : 'one-shot',
+    leadPasses,
+  )
+  const mix = { ...captured, brushes: fade ? startingBefore(unrolled, fadeEndSec) : unrolled }
   const notes = options.notes ?? NO_NOTES
   const playing = hasNotes(notes)
   const arrangementSec = arrangementEndSec(mix)
@@ -940,16 +993,23 @@ export async function renderBounce(
   if (undecodedSamples(mix).length > 0) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
-  // A loop is its passes and no more, behind its lead-in. In a one shot, held
-  // notes and chords have no end of their own: they get the loop for each
-  // pass, or as far as the strokes reach past the last.
+  // A loop is its passes and no more, behind its lead-in, and a fade-out is
+  // its passes and its fade. In a one shot, held notes and chords have no end
+  // of their own: they get the loop for each pass, or as far as the strokes
+  // reach past the last.
   const leadSec = leadPasses * LOOP_LENGTH_SEC
   const passSec = loop
     ? passes * LOOP_LENGTH_SEC
-    : playing
-      ? Math.max(arrangementSec, passes * LOOP_LENGTH_SEC)
-      : arrangementSec
-  const durationSec = loop ? leadSec + passSec : passSec + (options.tailSec ?? BOUNCE_TAIL_MAX_SEC)
+    : fade
+      ? fadeEndSec
+      : playing
+        ? Math.max(arrangementSec, passes * LOOP_LENGTH_SEC)
+        : arrangementSec
+  const durationSec = loop
+    ? leadSec + passSec
+    : fade
+      ? passSec
+      : passSec + (options.tailSec ?? BOUNCE_TAIL_MAX_SEC)
   const events = playing ? planNotes(notes, passSec, mix.instrument.keyGain, leadSec) : []
   const devices = options.devices ?? {}
 
@@ -1004,9 +1064,11 @@ export async function renderBounce(
     // The render's own copy, read by nothing else: cut where it lies.
     const audio = loop
       ? keepLoop(rendered.audio, leadSec, passSec)
-      : trimToSound(rendered.audio, { inPlace: true })
+      : fade
+        ? fadeOut(rendered.audio, passSec, fadeSec)
+        : trimToSound(rendered.audio, { inPlace: true })
     const peak = peakOf(audio.channels)
-    if (audio.channels[0].length === 0 || (loop && peak <= BOUNCE_SILENCE_FLOOR)) {
+    if (audio.channels[0].length === 0 || ((loop || fade) && peak <= BOUNCE_SILENCE_FLOOR)) {
       throw new Error('Nothing to export: every sound is silent or muted.')
     }
     tell(durationSec)
@@ -1017,6 +1079,7 @@ export async function renderBounce(
       passSec,
       passes,
       shape,
+      fadeSec,
       peak,
     }
   } finally {
@@ -1036,6 +1099,36 @@ export function keepLoop(audio: PlanarAudio, leadSec: number, lengthSec: number)
   const from = Math.round(leadSec * sampleRate)
   const to = from + Math.round(lengthSec * sampleRate)
   return { channels: audio.channels.map((channel) => channel.subarray(from, to)), sampleRate }
+}
+
+/**
+ * How loud a fade is `position` of the way through it, 0 to 1: a raised
+ * cosine. It leaves full level slowly and arrives at nothing slowly, which is
+ * heard as one even turn of the fader; a straight line is heard as nothing
+ * much and then a drop.
+ */
+export function fadeGain(position: number): number {
+  if (position <= 0) return 1
+  if (position >= 1) return 0
+  return 0.5 * (1 + Math.cos(Math.PI * position))
+}
+
+/**
+ * A fade-out's part of its render: the first `lengthSec`, with the last
+ * `fadeSec` of that turned down to nothing where they lie. The last frame is
+ * silence, so the file has an end and no tail is kept after it.
+ */
+export function fadeOut(audio: PlanarAudio, lengthSec: number, fadeSec: number): PlanarAudio {
+  const { sampleRate } = audio
+  const frames = audio.channels[0]?.length ?? 0
+  const end = Math.min(frames, Math.round(lengthSec * sampleRate))
+  const fade = Math.min(end, Math.round(fadeSec * sampleRate))
+  const channels = audio.channels.map((channel) => channel.subarray(0, end))
+  for (let i = 0; i < fade; i += 1) {
+    const gain = fadeGain((i + 1) / fade)
+    for (const channel of channels) channel[end - fade + i] *= gain
+  }
+  return { channels, sampleRate }
 }
 
 /** `renderBounce`, written as a WAV file. */

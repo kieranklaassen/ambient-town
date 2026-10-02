@@ -61,22 +61,27 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path
 }
 
-/** One plug-in a scan could not load or left out: its name, and a way to have it looked at again. */
+/**
+ * One plug-in a scan could not load or left out: its name, what is wrong with
+ * it where the scan could tell, and a way to have it looked at again.
+ */
 function LeftOutRow({
   file,
   name,
+  reason,
   usable,
   locked,
   onRetry,
 }: {
   file: string
   name: string
+  reason?: string
   usable: boolean
   locked: string | undefined
   onRetry: (file: string) => void
 }) {
   return (
-    <li className="flex items-center gap-1" data-testid="plugin-host-left-out">
+    <li className="flex flex-wrap items-center gap-x-1" data-testid="plugin-host-left-out">
       <span className="min-w-0 flex-1 truncate" title={file}>
         {name}
       </span>
@@ -97,6 +102,18 @@ function LeftOutRow({
       >
         Try again
       </button>
+      {reason && (
+        <span
+          className="w-full text-al-dim"
+          data-testid="plugin-host-reason"
+          {...infoProps(
+            'Why not',
+            'What the scan found wrong with this plug-in file: no program in it, a program built for another kind of processor than this app runs on, or what the system said when it was asked to load it.',
+          )}
+        >
+          {reason}
+        </span>
+      )}
     </li>
   )
 }
@@ -117,7 +134,8 @@ export default function PluginsPanel({
   onStop,
   onBufferChange,
 }: PluginsPanelProps) {
-  const { status, plugins, failed, crashed, names, scanning, stopped, error, info, buffer } = state
+  const { status, plugins, failed, crashed, names, reasons, scanning, stopped, error, info, buffer } =
+    state
   const busy = status === 'scanning' || status === 'connecting'
   const usable = status === 'ready'
   const effects = plugins.filter((plugin) => !plugin.isInstrument).length
@@ -260,7 +278,7 @@ export default function PluginsPanel({
               data-testid="plugin-host-failed"
               {...infoProps(
                 'Not loaded',
-                'The plug-in files a scan could load no plug-in from. They are left out of every list and kept between launches, so a scan does not open them again; Try again looks at one once more, and Rescan all at all of them.',
+                'The plug-in files a scan could load no plug-in from, each with what the scan found wrong with it where it could tell. They are left out of every list and kept between launches, so a scan does not open them again; Try again looks at one once more, and Rescan all at all of them.',
               )}
             >
               <summary
@@ -278,6 +296,7 @@ export default function PluginsPanel({
                     key={file}
                     file={file}
                     name={names[file] ?? fileName(file)}
+                    reason={reasons[file]}
                     usable={usable}
                     locked={SCAN_LOCKED[status]}
                     onRetry={onRetry}
