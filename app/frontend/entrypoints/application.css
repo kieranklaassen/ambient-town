@@ -4,6 +4,28 @@
 @import '@fontsource-variable/jost';
 @import '@fontsource-variable/jetbrains-mono';
 
+/* The same two files under the names the kit's themes ask for. Its parts
+   (device panels, chains, faders) ask for "Jost" and "JetBrains Mono" in
+   their font tokens, while the imports above register
+   "Jost Variable" and "JetBrains Mono Variable": without these the kit's
+   text fell back to whatever the machine has. */
+@font-face {
+  font-family: 'Jost';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/jost/files/jost-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2')
+    format('woff2-variations');
+}
+
 @plugin '@tailwindcss/typography';
 @plugin '@tailwindcss/forms';
 
@@ -108,9 +130,9 @@
   arrows are masks, so their colour is the theme's.
 
   The kit draws a channel's effects as one element (`lm-chain`); inside the
-  strip (`al-chain`) each of its devices after the first, and its picker, is
-  set one cell off its neighbour and the same audio connector is drawn in the
-  gap. Unlayered, like the palette: the kit's own rules are.
+  strip (`al-chain`) each of its devices after the first is set one cell off
+  its neighbour and the same audio connector is drawn in the gap. Unlayered,
+  like the palette: the kit's own rules are.
 */
 .workstation-shell {
   --al-arrow-audio: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 19 19' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9.5H14'/%3E%3Cpath d='M11 6.5L14.5 9.5L11 12.5'/%3E%3C/svg%3E");
@@ -185,15 +207,6 @@
 
 .al-chain .lm-chain > * + *::after {
   background: var(--lm-accent);
-}
-
-/* The picker is the chain's last block: its edge runs the strip's height. */
-.al-chain .lm-chain__add {
-  border-inline-end: 1px solid var(--lm-grid-line-strong);
-}
-
-.al-chain .lm-chain__picker {
-  border-inline-end: 0;
 }
 
 /* A channel's level in its row of the list. On the lit row the bar would be
@@ -1023,3 +1036,464 @@
     box-shadow: none;
   }
 }
+
+/*
+  The browser's lists (r9): the search row that heads one, the chips and kind
+  cells under it, the star that ends a row and the chips a chain's row names
+  its effects with. The pane can be as narrow as six cells, so the chips and
+  kind cells wrap, the search row gives up its magnifier and its count before
+  it gives up the field, and a row gives up everything but its name.
+*/
+@layer components {
+  .al-search {
+    container-type: inline-size;
+  }
+
+  .al-search__glass,
+  .al-search__count {
+    display: flex;
+  }
+
+  .al-search__field {
+    padding-inline-start: 2px;
+  }
+
+  .al-search__preview {
+    inline-size: 60px;
+  }
+
+  @container (max-width: 199px) {
+    .al-search__glass,
+    .al-search__count {
+      display: none;
+    }
+
+    .al-search__field {
+      padding-inline-start: 6px;
+    }
+
+    .al-search__preview {
+      inline-size: auto;
+    }
+  }
+
+  /* The letters a search found in a name. */
+  .al-match {
+    background: none;
+    color: var(--lm-accent);
+  }
+
+  /* On a lit row's own accent the found letters would vanish: there they are underlined instead. */
+  .al-cell--on .al-match {
+    color: inherit;
+    text-decoration: underline;
+  }
+
+  /* Chips and kind cells sit one pixel past the right and bottom edge of the
+     box that clips them, so the last cell of a row and the last row draw no
+     second line against the pane's. */
+  .al-chips {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 -1px -1px 0;
+  }
+
+  .al-kinds {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+    margin: 0 -1px -1px 0;
+  }
+
+  .al-chip,
+  .al-kind {
+    block-size: 20px;
+    gap: 4px;
+    border-block-end: 1px solid var(--lm-border);
+    font-size: 10px;
+  }
+
+  .al-chip {
+    flex: 1 0 auto;
+    justify-content: flex-start;
+    max-inline-size: calc(100% + 1px);
+    padding: 0 6px;
+  }
+
+  .al-kind {
+    justify-content: space-between;
+    padding: 0 5px;
+  }
+
+  /* A star not yet given is dim; given, it is the accent. */
+  .al-star {
+    align-self: flex-start;
+    block-size: 19px;
+    color: var(--lm-dim);
+  }
+
+  .al-star--on,
+  .al-star--on:hover:not(:disabled) {
+    color: var(--lm-accent);
+  }
+
+  /* A list measures itself: under nine cells a row keeps its name and gives
+     up what stands beside it (a length, an instrument, a chain's effects),
+     and a chain's row is one line again. The footer still says the rest. */
+  .al-list {
+    container-type: inline-size;
+  }
+
+  /* The list has the keys: up and down pick, Space plays. An accent line
+     along its top says so, after a click as much as after Tab. */
+  .al-list:focus {
+    outline: none;
+    box-shadow: inset 0 1px 0 var(--lm-accent);
+  }
+
+  .al-row--tall {
+    block-size: 40px;
+  }
+
+  /* One effect of a chain, named on its row; the arrow between two is the
+     chain's own, drawn narrower than in the bottom bar. */
+  .al-step {
+    min-inline-size: 0;
+    overflow: hidden;
+    padding: 0 3px;
+    border: 1px solid var(--lm-hairline);
+    color: var(--lm-text);
+    font-size: 9px;
+    line-height: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* Unlayered, so it holds over a `flex` utility on the same element. */
+@container (max-width: 179px) {
+  .al-list__aside {
+    display: none;
+  }
+
+  .al-row--tall {
+    block-size: 20px;
+  }
+}
+
+/* Unlayered, as `al-arrow` is. */
+.al-arrow--tight {
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+/* ---- Pickers: the Add effect picker and the instrument and preset picker ---- */
+
+/*
+  A picker is a panel that opens upward from a cell of the bottom bar
+  (`al-pick`): rows of the module like everything else, with the accent along
+  its top edge. First the search row, then one or two rows of chips
+  (`al-pick-chip`), then lists of results (`al-pick__row`, the cursor's row
+  raised) and at the foot the one action, filled with the accent. The cells
+  that open one are the chain's last block (`al-add`) and the two names of
+  the Instrument block (`al-inst`).
+*/
+@layer components {
+  .al-pick {
+    position: fixed;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    overflow: hidden;
+    border-block-start: 1px solid var(--lm-accent);
+    outline: 1px solid var(--lm-rule);
+    background: var(--lm-panel);
+    color: var(--lm-text);
+    font-size: var(--lm-font-size);
+    line-height: 1;
+  }
+
+  /* The search field sits on the row's own ground, with no ring of its own: the row is the field. */
+  .al-pick__field,
+  .al-pick__field:focus {
+    outline: 0;
+    background: transparent;
+    caret-color: var(--lm-accent);
+  }
+
+  .al-pick__list {
+    min-block-size: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--lm-hairline) transparent;
+  }
+
+  .al-pick__row {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    block-size: 20px;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-pick__row:hover {
+    background: color-mix(in srgb, var(--lm-raised) 50%, transparent);
+  }
+
+  /* The row return acts on. */
+  .al-pick__row--cursor,
+  .al-pick__row--cursor:hover {
+    background: var(--lm-raised);
+    box-shadow: inset 2px 0 0 var(--lm-accent);
+  }
+
+  /* The instrument whose presets show while the cursor is among them. */
+  .al-pick__row--shown,
+  .al-pick__row--shown:hover {
+    background: var(--lm-raised);
+  }
+
+  .al-pick__action {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    box-sizing: border-box;
+    block-size: 20px;
+    min-inline-size: 0;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 0;
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+    font: inherit;
+    font-size: var(--lm-font-size);
+    line-height: 1;
+    text-align: start;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .al-pick__action:disabled {
+    background: var(--lm-raised);
+    color: var(--lm-dim);
+    cursor: default;
+  }
+
+  .al-pick-chip {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 4px;
+    block-size: 100%;
+    padding: 0 6px;
+    border: 0;
+    border-inline-end: 1px solid var(--lm-border);
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    font: inherit;
+    font-size: 10px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  /*
+    The kinds are many: closer set, and they share out what is left of the
+    row. With the desktop app's plug-ins there is one more than a row holds,
+    so the row may break into a second.
+  */
+  .al-pick-chips--kinds {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    overflow: hidden;
+  }
+
+  .al-pick-chip--kind {
+    flex-grow: 1;
+    justify-content: center;
+    gap: 3px;
+    block-size: 20px;
+    padding: 0 4px;
+    border-block-end: 1px solid var(--lm-border);
+  }
+
+  .al-pick-chip:hover:not(:disabled) {
+    background: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
+  .al-pick-chip:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .al-pick-chip__count {
+    color: var(--lm-dim);
+    font-family: var(--font-mono);
+    font-size: 9px;
+  }
+
+  .al-pick-chip--on,
+  .al-pick-chip--on:hover:not(:disabled) {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
+  .al-pick-chip--on .al-pick-chip__count {
+    color: inherit;
+  }
+
+  /* The star that leads a row: an outline until the row is starred. */
+  .al-pick-star {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    padding: 0;
+    border: 0;
+    border-inline-end: 1px solid var(--lm-grid-line-strong);
+    border-color: var(--lm-grid-line-strong);
+    border-radius: 0;
+    background: transparent;
+    color: color-mix(in srgb, var(--lm-dim) 60%, transparent);
+    cursor: pointer;
+  }
+
+  .al-pick-star:hover {
+    color: var(--lm-text);
+  }
+
+  .al-pick-star--on,
+  .al-pick-star--on:hover {
+    color: var(--lm-accent);
+  }
+
+  .al-keycap {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    box-sizing: border-box;
+    block-size: 12px;
+    padding: 0 3px;
+    border: 1px solid var(--lm-hairline);
+    color: var(--lm-dim);
+    font-family: inherit;
+    font-size: 8px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  /* A preset's name in the detail of an effect: something to read, not to press. */
+  .al-tag {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    block-size: 14px;
+    padding: 0 4px;
+    border: 1px solid var(--lm-hairline);
+    color: var(--lm-text);
+    font-size: 9px;
+    white-space: nowrap;
+  }
+
+  /* The chain's last block: the Add effect cell in the title row, and room under it for what it says. */
+  .al-add {
+    display: flex;
+    flex: 0 0 100px;
+    flex-direction: column;
+    box-sizing: border-box;
+    inline-size: 100px;
+    border-inline-end: 1px solid var(--lm-grid-line-strong);
+    background: var(--lm-panel);
+  }
+
+  .al-add__cell,
+  .al-inst__name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-inline-size: 0;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-text);
+    font: inherit;
+    font-size: var(--lm-font-size);
+    line-height: 1;
+    text-align: start;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-add__cell {
+    flex: 0 0 20px;
+    justify-content: space-between;
+    box-sizing: border-box;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+    color: var(--lm-muted);
+    font-size: 10px;
+  }
+
+  .al-add__cell:hover:not(:disabled),
+  .al-inst__name:hover:not(:disabled) {
+    background: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
+  .al-add__cell:disabled,
+  .al-inst__name:disabled {
+    cursor: default;
+  }
+
+  .al-add__cell:disabled {
+    opacity: 0.45;
+  }
+
+  .al-add[data-open] .al-add__cell,
+  .al-add[data-open] .al-add__cell:hover {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
+  /* The Instrument block: the instrument's name in the title row, its preset's under it. */
+  .al-inst__head {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: stretch;
+    box-sizing: border-box;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+  }
+
+  .al-inst__head > h3 {
+    display: flex;
+    align-items: center;
+    margin: 0;
+  }
+
+  .al-inst__name {
+    flex: 1 1 0;
+  }
+
+  .al-inst__name > svg {
+    color: var(--lm-muted);
+  }
+
+  /* While the picker is open the block it came from is marked, as a pressed cell is. */
+  .al-inst[data-open] .al-inst__head {
+    background: var(--lm-accent-soft);
+    box-shadow: inset 0 1px 0 var(--lm-accent);
+  }
+}
+
+/* ---- end of the pickers ---- */

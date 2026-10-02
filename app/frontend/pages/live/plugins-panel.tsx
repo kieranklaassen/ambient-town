@@ -33,8 +33,8 @@ function bufferLabel(buffer: PluginBuffer): string {
 }
 
 /**
- * What the plug-in host found: the VST3 and Audio Unit plug-ins every "Add
- * effect…" list and the instrument list offer, with a rescan and the buffer
+ * What the plug-in host found: the VST3 and Audio Unit plug-ins every Add
+ * effect picker and the instrument picker offer, with a rescan and the buffer
  * the trip to the host is given.
  */
 export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsPanelProps) {
@@ -130,8 +130,8 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
           )}
           {usable && (
             <p className="text-al-dim">
-              Effects are under Plug-ins in every “Add effect…” list, instruments in the instrument
-              list. Edit on a plug-in opens its own window.
+              Effects are under Plug-ins in every Add effect picker, instruments in the instrument
+              picker. Edit on a plug-in opens its own window.
             </p>
           )}
         </div>

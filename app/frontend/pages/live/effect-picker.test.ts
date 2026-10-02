@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest'
+
+import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
+import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
+import { isInsertDevice } from '@kieranklaassen/live-mix/react'
+
+import { DEVICE_CHANNELS } from './device-strip'
+import { CHANNEL_FITS, effectResults, effectRows, findEffects, type EffectContext } from './effect-picker'
+import { deviceKey } from './pick-prefs'
+
+// The library's own effects: what the picker lists in a browser tab.
+const ROWS = effectRows(STOCK_WASM_DEVICES.filter(isInsertDevice))
+const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id)
+
+const results = (
+  over: Partial<Parameters<typeof effectResults>[0]> & { context?: EffectContext } = {},
+) =>
+  effectResults({
+    rows: ROWS,
+    query: '',
+    channel: 'master',
+    forChannel: true,
+    context: 'all',
+    kind: null,
+    inPiece: new Set(),
+    starred: new Set(),
+    recent: [],
+    ...over,
+  })
+
+describe('CHANNEL_FITS', () => {
+  it('names kinds the kit has, for every channel, and never the instruments', () => {
+    const kinds = new Set(DEVICE_CATEGORIES.map((category) => category.id))
+    for (const { id } of DEVICE_CHANNELS) {
+      expect(CHANNEL_FITS[id].length, id).toBeGreaterThan(0)
+      for (const kind of CHANNEL_FITS[id]) {
+        expect(kinds.has(kind), `${id}: ${kind}`).toBe(true)
+        expect(kind).not.toBe('instrument')
+      }
+    }
+  })
+})
+
+describe('effectRows', () => {
+  it('lists every effect once, in the kit’s order, with its kind, controls and presets', () => {
+    expect(ROWS).toHaveLength(STOCK_WASM_DEVICES.filter(isInsertDevice).length)
+    expect(new Set(ids(ROWS)).size).toBe(ROWS.length)
+    const order = DEVICE_CATEGORIES.map((category) => category.label)
+    const places = ROWS.map((row) => order.indexOf(row.kind))
+    expect(places).toEqual([...places].sort((a, b) => a - b))
+    const shimmer = ROWS.find((row) => row.id === 'shimmer')!
+    expect(shimmer).toMatchObject({ name: 'Shimmer', kind: 'Reverb', plugin: false, format: null, maker: null })
+    expect(shimmer.controls).toContain('Mix')
+    expect(shimmer.presets.length).toBeGreaterThan(0)
+    // One the library has no sentence for has none here either.
+    expect(ROWS.find((row) => row.id === 'dattorro')!.description).toBeNull()
+  })
+})
+
+describe('findEffects', () => {
+  it('finds everything for an empty search', () => {
+    expect(findEffects(ROWS, '')).toEqual({ named: ROWS, deep: [] })
+  })
+
+  it('finds by name first, best first, and by kind', () => {
+    const { named } = findEffects(ROWS, 'tape')
+    // The names that start with the word lead, in the list's order.
+    expect(ids(named).slice(0, 3)).toEqual(['tape-echo', 'tape-loop', 'tape'])
+    const reverbs = ids(ROWS.filter((row) => row.kind === 'Reverb'))
+    expect(ids(findEffects(ROWS, 'reverb').named).sort()).toEqual([...reverbs].sort())
+  })
+
+  it('finds an effect by a control or a preset of its own, and says which', () => {
+    const { named, deep } = findEffects(ROWS, 'feedback')
+    expect(named).toEqual([])
+    expect(deep.length).toBeGreaterThan(0)
+    for (const { row, found } of deep) {
+      expect(found!.where, row.id).toBe('control')
+      expect(found!.text.toLowerCase()).toContain('feedback')
+      expect(row.controls).toContain(found!.text)
+    }
+    const byPreset = findEffects(ROWS, 'three heads').deep.find((entry) => entry.row.id === 'tape-echo')
+    expect(byPreset?.found).toEqual({ where: 'preset', text: 'Three heads' })
+  })
+
+  it('finds nothing for a word nothing has', () => {
+    expect(findEffects(ROWS, 'zzzz')).toEqual({ named: [], deep: [] })
+  })
+})
+
+describe('effectResults', () => {
+  it('puts what suits the channel first and everything else under it, hiding nothing', () => {
+    const { groups, shown } = results({ channel: 'master' })
+    expect(groups.map((group) => group.label)).toEqual(['Fits a master', 'Everything else'])
+    const fits = new Set<string>(CHANNEL_FITS.master)
+    expect(groups[0].rows.every(({ row }) => fits.has(row.category))).toBe(true)
+    expect(groups[1].rows.some(({ row }) => fits.has(row.category))).toBe(false)
+    expect(shown).toBe(ROWS.length)
+    // Another channel, another first group.
+    expect(results({ channel: 'instrument' }).groups[0].label).toBe('Fits keys')
+    expect(ids(results({ channel: 'instrument' }).groups[0].rows.map((entry) => entry.row))).toContain('chorus')
+    expect(ids(results({ channel: 'master' }).groups[0].rows.map((entry) => entry.row))).not.toContain('chorus')
+  })
+
+  it('lists the effects under their kinds once "For" is off', () => {
+    const { groups } = results({ forChannel: false })
+    expect(groups.map((group) => group.label)).toEqual([...new Set(ROWS.map((row) => row.kind))])
+    expect(groups.find((group) => group.label === 'Delay')!.rows.every(({ row }) => row.category === 'delay')).toBe(true)
+  })
+
+  it('counts each kind for the search and the filter, before a kind narrows the rows', () => {
+    const { kinds } = results({ query: 'tape' })
+    expect(kinds.get('Delay')).toBe(2)
+    expect(kinds.get('Texture')).toBe(1)
+    const narrowed = results({ query: 'tape', kind: 'Texture' })
+    expect(narrowed.shown).toBe(1)
+    // The counts are still those of the search, so another kind can be gone to.
+    expect(narrowed.kinds.get('Delay')).toBe(2)
+  })
+
+  it('keeps what only a control or preset answers in a group of its own, last', () => {
+    const { groups } = results({ query: 'feedback' })
+    expect(groups.map((group) => group.key)).toEqual(['deep'])
+    expect(groups[0].label).toBe('Found in a control')
+  })
+
+  it('narrows to what the piece uses, what is starred and what was picked lately', () => {
+    const inPiece = new Set(['shimmer', 'tape'])
+    expect(ids(results({ context: 'piece', inPiece }).groups.flatMap((g) => g.rows).map((e) => e.row)).sort()).toEqual([
+      'shimmer',
+      'tape',
+    ])
+    const starred = new Set([deviceKey('chorus')])
+    expect(results({ context: 'starred', starred }).shown).toBe(1)
+    expect(results({ context: 'starred' }).shown).toBe(0)
+    expect(results({ context: 'recent', recent: [deviceKey('tape'), 'sound:7'] }).shown).toBe(1)
+    // The library's own are all built in; no plug-in is among them.
+    expect(results({ context: 'builtin' }).shown).toBe(ROWS.length)
+    expect(results({ context: 'format:VST3' }).shown).toBe(0)
+  })
+})

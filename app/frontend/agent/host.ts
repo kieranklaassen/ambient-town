@@ -26,6 +26,7 @@ import type { LayerFadeDb } from '@/pages/live/layer-fade'
 import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
 import type { PaintTool } from '@/pages/live/paint-tools'
+import type { PickPrefs } from '@/pages/live/pick-prefs'
 import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
 import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
@@ -195,6 +196,8 @@ export interface AgentHost {
   readonly noteRouter: NoteRouter
   /** The desktop app's plug-in host; null in a browser tab. */
   readonly plugins: PluginHost | null
+  /** What the person starred and what they picked lately, for the pickers' Starred and Recent. */
+  readonly picks: PickPrefs
   /** An Ableton Push 2 or 3: whether one is connected, and what its pads and display are set to. */
   push: PushControl
   /** Null until audio has started. */

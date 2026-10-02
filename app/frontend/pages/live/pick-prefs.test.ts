@@ -1,0 +1,70 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import {
+  RECENT_LIMIT,
+  RECENT_STORAGE_KEY,
+  STARRED_STORAGE_KEY,
+  createPickPrefs,
+  deviceKey,
+  presetKey,
+  sampleKey,
+} from './pick-prefs'
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const items = new Map(Object.entries(initial))
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
+  }
+}
+
+describe('pick-prefs', () => {
+  it('keys a sample by its id, and a local file, whose id is new on every visit, by its name', () => {
+    expect(sampleKey(1_000_000_103, 'Glass bell A')).toBe('sample:1000000103')
+    expect(sampleKey(12)).toBe('sample:12')
+    expect(sampleKey(-3, 'rain.wav')).toBe('sample:local:rain.wav')
+  })
+
+  it('stars and unstars, tells its listeners and keeps the stars in storage', () => {
+    const storage = memoryStorage()
+    const prefs = createPickPrefs(storage)
+    const listener = vi.fn()
+    prefs.subscribe(listener)
+    prefs.toggleStar(deviceKey('tape-echo'))
+    expect(prefs.getSnapshot().starred.has('device:tape-echo')).toBe(true)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(createPickPrefs(storage).getSnapshot().starred.has('device:tape-echo')).toBe(true)
+    prefs.toggleStar(deviceKey('tape-echo'))
+    expect(prefs.getSnapshot().starred.size).toBe(0)
+    expect(storage.getItem(STARRED_STORAGE_KEY)).toBe('[]')
+  })
+
+  it('keeps recent picks newest first, each once, up to the limit', () => {
+    const storage = memoryStorage()
+    const prefs = createPickPrefs(storage)
+    for (let i = 0; i < RECENT_LIMIT + 3; i++) prefs.noteRecent(presetKey('ember', `p${i}`))
+    prefs.noteRecent(presetKey('ember', 'p5'))
+    const { recent } = prefs.getSnapshot()
+    expect(recent).toHaveLength(RECENT_LIMIT)
+    expect(recent[0]).toBe('preset:ember:p5')
+    expect(recent.filter((key) => key === 'preset:ember:p5')).toHaveLength(1)
+    expect(JSON.parse(storage.getItem(RECENT_STORAGE_KEY) ?? '[]')).toEqual(recent)
+  })
+
+  it('starts empty when storage is missing or holds something else', () => {
+    expect(createPickPrefs(null).getSnapshot().recent).toEqual([])
+    const prefs = createPickPrefs(memoryStorage({ [STARRED_STORAGE_KEY]: '{"not":"a list"}', [RECENT_STORAGE_KEY]: 'x' }))
+    expect(prefs.getSnapshot().starred.size).toBe(0)
+    expect(prefs.getSnapshot().recent).toEqual([])
+  })
+
+  it('leaves the snapshot alone when nothing changes', () => {
+    const prefs = createPickPrefs(memoryStorage())
+    prefs.noteRecent('sound:a')
+    const before = prefs.getSnapshot()
+    prefs.noteRecent('sound:a')
+    prefs.setStarred('sound:a', false)
+    expect(prefs.getSnapshot()).toBe(before)
+  })
+})
