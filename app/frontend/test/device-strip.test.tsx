@@ -45,6 +45,7 @@ import DeviceStrip, {
   type PluginsProps,
 } from '@/pages/live/device-strip'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
+import { resetPickPrefs } from '@/pages/live/pick-prefs'
 import { effectsText, levelText, strokesText, type MixChannel, type MixProps } from '@/pages/live/mixer'
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
 import { TOOL_BAR_DB } from '@/pages/live/strip-tool-cells'
@@ -59,7 +60,12 @@ import {
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  // Stars and recent picks are the page's own store, kept in the browser.
+  window.localStorage.clear()
+  resetPickPrefs()
+})
 
 const here = dirname(fileURLToPath(import.meta.url))
 let engineModule: WebAssembly.Module
@@ -339,6 +345,29 @@ function Strip({
 }
 
 const tab = (id: string) => screen.getByTestId(`device-tab-${id}`)
+
+/** A press of a key in a picker's search field, where the focus is while a picker is open. */
+function press(field: 'pick-search' | 'sound-search', key: string, shiftKey = false) {
+  return act(async () => {
+    fireEvent.keyDown(screen.getByTestId(field), { key, shiftKey })
+  })
+}
+
+/**
+ * Adds an effect the way a person does: opens the chain's picker with its
+ * Add effect cell, types the effect's name and presses return.
+ */
+async function addEffect(chain: 'instrument' | 'sound' | 'input' | 'master', name: string) {
+  fireEvent.click(screen.getByTestId(`${chain}-chain-add`))
+  fireEvent.change(screen.getByTestId('pick-search'), { target: { value: name } })
+  await press('pick-search', 'Enter')
+}
+
+/** The effect picker's rows, top to bottom, by registry id. */
+const pickRows = () =>
+  [...screen.getByTestId('pick-list').querySelectorAll('[role="option"]')].map((row) =>
+    row.getAttribute('data-testid')!.replace('pick-row-', ''),
+  )
 /** The rows of the channel list; the view switch above it has tabs of its own. */
 const channelTabs = () => within(screen.getByTestId('device-tabs')).getAllByRole('tab', { hidden: true })
 const headings = () => screen.queryAllByRole('heading').map((heading) => heading.textContent)
@@ -352,7 +381,9 @@ const chainOrder = () =>
   [
     ...screen
       .getByTestId('device-chain')
-      .querySelectorAll('[data-testid="flow-notes"], [data-testid="flow-audio"], section.lm-device, [role="list"]'),
+      .querySelectorAll(
+        '[data-testid="flow-notes"], [data-testid="flow-audio"], section.lm-device, [role="list"], .al-add',
+      ),
   ]
     .filter((element) => !element.closest('[hidden]') && !element.parentElement!.closest('[role="list"]'))
     .map((element) => element.getAttribute('data-testid'))
@@ -537,16 +568,19 @@ describe('Plug-ins in the desktop app', () => {
     registerFake(live, ctx, `native:${FAKE_SYNTH.id}`, 'Fake Synth', 'instrument')
     registerFake(live, ctx, `native:${FAKE_REVERB.id}`, 'Fake Verb', 'plugin')
     render(<Strip live={live} plugins={hostProps().plugins} />)
-    const list = within(screen.getByTestId('instrument-list'))
-    expect(list.getAllByRole('option').map((option) => option.textContent)).toContain('Fake Synth')
-    const picker = screen.getByTestId('instrument-chain-add')
-    const group = within(picker).getByRole('group', { name: 'Plug-ins' })
-    expect(within(group).getAllByRole('option').map((option) => option.textContent)).toEqual([
-      'Fake Verb',
-    ])
-    await act(async () => {
-      fireEvent.change(picker, { target: { value: `native:${FAKE_REVERB.id}` } })
-    })
+    // The instrument picker lists it, and has a chip for plug-ins alone.
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    expect(screen.getByTestId(`instrument-native:${FAKE_SYNTH.id}`).textContent).toContain('Fake Synth')
+    fireEvent.click(screen.getByTestId('sound-filter-plugins'))
+    expect(within(screen.getByTestId('instrument-list')).getAllByRole('option')).toHaveLength(1)
+    await press('sound-search', 'Escape')
+    // The effect picker has it under Plug-ins, and chips for the built-in ones and the plug-ins.
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    expect(screen.getByTestId('instrument-chain-add-context-builtin')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('instrument-chain-add-context-format:Plug-ins'))
+    expect(pickRows()).toEqual([`native:${FAKE_REVERB.id}`])
+    expect(screen.getByTestId('pick-detail').textContent).toContain('Fake Verb')
+    await press('pick-search', 'Enter')
     await waitFor(() =>
       expect(live.synth.strip.inserts.map((d) => d.id)).toEqual([`native:${FAKE_REVERB.id}`]),
     )
@@ -555,7 +589,7 @@ describe('Plug-ins in the desktop app', () => {
 })
 
 describe('DeviceStrip before audio starts', () => {
-  it('shows the Keys channel with its list locked, and the keyboard and MIDI', () => {
+  it('shows the Keys channel with its instrument locked, and the keyboard and MIDI', () => {
     render(<Strip />)
     expect(DEVICE_CHANNELS.map((channel) => channel.id)).toEqual([
       'instrument',
@@ -564,10 +598,12 @@ describe('DeviceStrip before audio starts', () => {
       'master',
     ])
     expect(tab('instrument').getAttribute('aria-selected')).toBe('true')
-    const options = within(screen.getByTestId('instrument-list')).getAllByRole('option')
-    expect(options[0].textContent).toContain('Sine')
-    expect(options[0].getAttribute('aria-selected')).toBe('true')
-    expect(options.every((option) => (option as HTMLButtonElement).disabled)).toBe(true)
+    // The Instrument block names the sine; there is nothing to pick from until there is an engine.
+    const block = within(screen.getByTestId('device-instrument'))
+    expect(screen.getByTestId('instrument-name').textContent).toBe('Sine')
+    expect(block.getAllByRole('button').every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
     expect(screen.queryByTestId('instrument-panel')).toBeNull()
     expect(screen.queryByTestId('instrument-chain')).toBeNull()
     expect(screen.getByTestId('device-keyboard')).toBeTruthy()
@@ -945,16 +981,21 @@ describe('DeviceStrip with audio', () => {
     expect(within(panel).getByRole('slider', { name: 'Gain' })).toBeTruthy()
     expect(within(panel).queryByRole('button', { name: /power/ })).toBeNull()
 
-    fireEvent.click(screen.getByTestId('instrument-string-machine'))
+    // The instrument's presets are picked in the Instrument block, not on its panel.
+    expect(within(panel).queryByRole('combobox')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    fireEvent.doubleClick(screen.getByTestId('instrument-string-machine'))
     expect(onInstrumentChange).toHaveBeenCalledWith('string-machine')
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
   })
 
-  it('locks the list while an instrument loads and reports a failure', async () => {
+  it('locks the Instrument block while an instrument loads and reports a failure', async () => {
     const { live } = await buildEngine()
     render(<Strip live={live} loadingId="string-machine" error="Could not load String Machine" />)
-    const options = within(screen.getByTestId('instrument-list')).getAllByRole('option')
-    expect(options.every((option) => (option as HTMLButtonElement).disabled)).toBe(true)
-    expect(screen.getByTestId('instrument-string-machine').textContent).toContain('…')
+    const block = within(screen.getByTestId('device-instrument'))
+    expect(block.getAllByRole('button').every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
+    expect(screen.getByTestId('preset-position').textContent).toBe('loading…')
     expect(screen.getByTestId('instrument-error').textContent).toContain('Could not load')
   })
 
@@ -974,12 +1015,22 @@ describe('DeviceStrip with audio', () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, 'echo', 'Echo', 'delay')
     render(<Strip live={live} />)
-    const picker = screen.getByTestId('instrument-chain-add')
-    expect(within(picker).getAllByRole('option')[0].textContent).toContain('Add effect…')
-    expect(within(picker).queryByRole('option', { name: 'String Machine' })).toBeNull()
-    await act(async () => {
-      fireEvent.change(picker, { target: { value: 'echo' } })
-    })
+    const cell = screen.getByTestId('instrument-chain-add')
+    expect(cell.textContent).toBe('Add effect')
+    expect(cell.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(cell.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(cell)
+    expect(cell.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('dialog', { name: 'Add an effect to Keys' })).toBeTruthy()
+    // An instrument is a source, not an effect: the picker does not know it.
+    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'String Machine' } })
+    expect(pickRows()).toEqual([])
+    expect(screen.getByTestId('pick-empty').textContent).toContain('No effect answers')
+    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'echo' } })
+    expect(pickRows()[0]).toBe('echo')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Keys, after Sine')
+    await press('pick-search', 'Enter')
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
     await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
     expect(screen.getByRole('heading', { name: 'Echo' })).toBeTruthy()
     // The effect is in the arrangement, beside the instrument it is on.
@@ -1010,11 +1061,16 @@ describe('DeviceStrip with audio', () => {
     const track = live.brushTrack(7)!.track
     expect(track.strip.inserts).toHaveLength(1)
     expect(within(screen.getByTestId('sound-chain')).queryAllByRole('heading')).toEqual([])
-    expect(chainOrder()).toEqual(['device-sound', 'flow-audio', 'sound-chain', 'flow-audio', 'device-out'])
+    expect(chainOrder()).toEqual([
+      'device-sound',
+      'flow-audio',
+      'sound-chain',
+      'sound-chain-add-block',
+      'flow-audio',
+      'device-out',
+    ])
     expect(within(screen.getByTestId('device-out')).getByTestId('flow-to-master')).toBeTruthy()
-    await act(async () => {
-      fireEvent.change(screen.getByTestId('sound-chain-add'), { target: { value: 'echo' } })
-    })
+    await addEffect('sound', 'Echo')
     await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'echo']))
     expect((screen.getByRole('button', { name: 'Move echo earlier' }) as HTMLButtonElement).disabled).toBe(true)
     // The effect is in the arrangement, so it is saved and one undo takes it off again.
@@ -1041,21 +1097,17 @@ describe('DeviceStrip with audio', () => {
     registerFake(live, ctx, 'echo', 'Echo', 'delay')
     render(<Strip live={live} />)
     fireEvent.click(tab('input'))
-    await act(async () => {
-      fireEvent.change(screen.getByTestId('input-chain-add'), { target: { value: 'echo' } })
-    })
+    await addEffect('input', 'Echo')
     await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['echo']))
 
     fireEvent.click(tab('master'))
     expect(headings().slice(0, 3)).toEqual(['In', 'Master', 'Reverb'])
-    await act(async () => {
-      fireEvent.change(screen.getByTestId('master-chain-add'), { target: { value: 'echo' } })
-    })
+    await addEffect('master', 'Echo')
     await waitFor(() => expect(live.engine.master.inserts).toHaveLength(2))
     expect(live.engine.master.inserts[0]).toBe(live.plate)
     expect(within(screen.getByTestId('master-chain')).getAllByRole('heading')).toHaveLength(1)
     expect((screen.getByRole('button', { name: 'Move echo earlier' }) as HTMLButtonElement).disabled).toBe(true)
-    // In, the gain, the plate, then the chain (its effect and the picker) and out to the speakers.
+    // In, the gain, the plate, then the chain, the Add effect cell and out to the speakers.
     expect(chainOrder()).toEqual([
       'device-in',
       'flow-audio',
@@ -1065,20 +1117,28 @@ describe('DeviceStrip with audio', () => {
       'flow-audio',
       'master-chain',
       'flow-audio',
+      'master-chain-add-block',
+      'flow-audio',
       'device-out',
     ])
     expect(within(screen.getByTestId('device-out')).getByRole('meter', { name: 'Master output level' })).toBeTruthy()
     fireEvent.click(tab('input'))
-    expect(chainOrder()).toEqual(['device-live-input', 'flow-audio', 'input-chain', 'flow-audio', 'device-out'])
+    expect(chainOrder()).toEqual([
+      'device-live-input',
+      'flow-audio',
+      'input-chain',
+      'flow-audio',
+      'input-chain-add-block',
+      'flow-audio',
+      'device-out',
+    ])
   })
 
-  it('draws the Keys channel with audio: the instrument, its effects, the picker, out', async () => {
+  it('draws the Keys channel with audio: the instrument, its effects, the Add effect cell, out', async () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, 'echo', 'Echo', 'delay')
     render(<Strip live={live} />)
-    await act(async () => {
-      fireEvent.change(screen.getByTestId('instrument-chain-add'), { target: { value: 'echo' } })
-    })
+    await addEffect('instrument', 'Echo')
     await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
     expect(headings()).toEqual(['Keyboard', 'MIDI', 'Play', 'Chords', 'Instrument', 'Sine', 'Echo', 'Out'])
     expect(chainOrder()).toEqual([
@@ -1094,15 +1154,15 @@ describe('DeviceStrip with audio', () => {
       'flow-audio',
       'instrument-chain',
       'flow-audio',
+      'instrument-chain-add-block',
+      'flow-audio',
       'device-out',
     ])
-    // The effects and the picker are the chain's own children, in signal
-    // order: the stylesheet draws a connector in front of each after the first.
+    // The effects are the chain's own children, in signal order: the
+    // stylesheet draws a connector in front of each after the first. The kit's
+    // own drop-down is gone; the Add effect cell stands after the chain.
     const chain = screen.getByTestId('instrument-chain')
-    expect([...chain.children].map((child) => child.className.split(' ')[0])).toEqual([
-      'lm-chain__item',
-      'lm-chain__add',
-    ])
+    expect([...chain.children].map((child) => child.className.split(' ')[0])).toEqual(['lm-chain__item'])
     expect(screen.getByTestId('device-chain').classList.contains('al-chain')).toBe(true)
   })
 

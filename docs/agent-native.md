@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-105 things a person can do: 100 an agent can do too, through 91 tools, and 5 only a person can.
+117 things a person can do: 112 an agent can do too, through 94 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -148,7 +148,7 @@ A new control needs its tool and its row:
 | Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
 | Change the colour scheme | Settings menu | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
-| Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the filter | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
+| Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
@@ -179,7 +179,10 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` |  |
-| Filter the list | Browser filter box | `list_sounds` | The agent filters with query, source and kind. |
+| Search the samples, and narrow them to one kind | Browser, Samples: search field (Mod+F, Escape clears); kind cells under it | `list_sounds` | The agent searches with query, source and kind. What the field holds and which kind cell is lit are the person's view. |
+| Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
+| Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
+| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
 | Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
@@ -194,6 +197,10 @@ A new control needs its tool and its row:
 | Change a made sound | Agent window | `update_sound` |  |
 | Delete a made sound | Made row, × | `delete_sound` |  |
 | Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` |  |
+| Search the presets and the chains, and narrow them to one kind | Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it | `list_patches` | The agent searches with query, type and category. What the field holds and which kind cell is lit are the person's view. |
+| Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | Browser, Presets and Chains: chips under the search | `list_patches`, `get_state`, `get_picks` | Which chip is lit is the person's view. get_state names the instrument on Keys; the groups that lead for a channel are CHAIN_GROUPS_FOR. |
+| Star a preset or a chain, and take the star off | Preset or chain row, the star at its end | `set_starred` | Keys are sound:<id> and chain:<id>. |
+| Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
 | Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition` |  |
 | Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
 | Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
@@ -244,9 +251,14 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Switch the device strip between channels | Device strip tabs; the effects row of a mixer strip | `show_channel` |  |
 | Read a channel's instrument and effects | Device strip | `get_channel` |  |
-| Choose the instrument | Instrument list | `set_instrument` |  |
+| Choose the instrument | Instrument block, its name; an instrument row of the picker | `set_instrument` |  |
+| Pick one of the instrument's own presets; step to the next one and the one before | Instrument block, the preset's name and ‹ ›; a preset row of the picker | `set_instrument_params` | The agent names the preset; get_device lists them in the order the cells step through. |
+| Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | One edit for the person: the instrument starts on the preset. Two calls for the agent: the instrument, then the preset. |
+| Hear an instrument's preset before loading it | Instrument picker, a preset row's play cell | `audition_instrument_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
-| Add an effect to the instrument, a sound, the input or the master | Add effect… | `add_effect` |  |
+| Add an effect to the instrument, a sound, the input or the master | Add effect cell at the end of a chain; a row of its picker, return or a double-click | `add_effect` |  |
+| Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
+| Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, pick its preset, bypass it | Effect panel | `update_effect` |  |
 | Reorder effects | Effect panel ◂ ▸; drag | `move_effect` |  |
 | Remove an effect | Effect panel × | `remove_effect` |  |
@@ -258,7 +270,7 @@ A new control needs its tool and its row:
 | See the plug-in host, the plug-ins it found and the files that failed | Device strip, Plug-ins | `get_plugins` |  |
 | Scan for plug-ins, or scan again from nothing | Plug-ins, Scan and Rescan all | `scan_plugins` |  |
 | Set the buffer plug-ins run at | Plug-ins, Buffer | `set_plugin_buffer` |  |
-| Use a plug-in as the instrument or as an effect | Instrument list; Add effect… | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
+| Use a plug-in as the instrument or as an effect | Instrument picker; Add effect picker, under Plug-ins | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
 | Open and close a plug-in's own window | Device panel, Edit | `open_device_window` | The window is the plug-in maker's and only the person can see into it; the agent turns the same parameters with update_effect and set_instrument_params. |
 
 ### Playing
@@ -309,6 +321,8 @@ A new control needs its tool and its row:
 | `start_audio` | Wait for audio |  |
 | `set_theme` | Change the colour scheme |  |
 | `set_layout` | Arrange the panes |  |
+| `get_picks` | Read what is starred and what was picked lately | reads only |
+| `set_starred` | Star something, or take its star off |  |
 | `set_outside_agent` | Let an outside agent in |  |
 | `save_now` | Save now |  |
 | `new_session` | Start a new session | cannot be undone |
@@ -401,6 +415,7 @@ A new control needs its tool and its row:
 | `show_channel` | Show a channel |  |
 | `set_instrument` | Choose the instrument | needs audio |
 | `set_instrument_params` | Turn the instrument's knobs | needs audio |
+| `audition_instrument_preset` | Preview an instrument's own preset | needs audio |
 | `add_effect` | Add an effect | needs audio |
 | `update_effect` | Turn an effect's knobs | needs audio |
 | `move_effect` | Reorder an effect | needs audio |

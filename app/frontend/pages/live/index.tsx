@@ -66,6 +66,7 @@ import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
 import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
+import { pickPrefs } from './pick-prefs'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import PaneSplitter from './pane-splitter'
@@ -200,7 +201,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The timer that clears that mark when the sample has played out.
   const auditionEndRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => clearAuditionEnd, [])
-  const [loadingSampleId, setLoadingSampleId] = useState<number | null>(null)
   // Every stroke lives in the arrangement's score document: the engine plays
   // it, the browser saves it, and undo walks back through it.
   const {
@@ -315,6 +315,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
+  // Bumped by every instrument pick, so an older one it took over from leaves the state alone.
+  const instrumentPickRef = useRef(0)
   const [exporting, setExporting] = useState(false)
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
@@ -652,18 +654,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [started, brushSample])
 
   /** `author` is who picks it when that is not the person at the screen (an agent). */
-  async function changeInstrument(id: string, author?: Author) {
+  async function changeInstrument(id: string, author?: Author, params?: Readonly<Record<string, number>>) {
     const engine = engineRef.current
-    if (!engine || instrumentLoadingId !== null) return
+    if (!engine) return
+    // A pick made while one is loading takes over, as the engine's last pick
+    // is the one that lands: only that pick says what is loading or went wrong.
+    const pick = ++instrumentPickRef.current
+    factory.preview.stop()
     setInstrumentLoadingId(id)
     setInstrumentError(null)
     try {
       // Picking the instrument already playing changes nothing.
-      if (await engine.setInstrument(id, undefined, undefined, author)) factory.clearPreset()
+      if (await engine.setInstrument(id, params, undefined, author)) factory.clearPreset()
     } catch (error) {
-      setInstrumentError(error instanceof Error ? error.message : String(error))
+      if (pick === instrumentPickRef.current) {
+        setInstrumentError(error instanceof Error ? error.message : String(error))
+      }
     } finally {
-      setInstrumentLoadingId(null)
+      if (pick === instrumentPickRef.current) setInstrumentLoadingId(null)
     }
   }
 
@@ -913,24 +921,39 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }
 
+  // The audition asked for last: a row landed on while another is still being read takes its place.
+  const auditionAskRef = useRef(0)
+  // The sample asked for and not yet heard: its row shows stop, without the line that runs with the sound.
+  const [readingSampleId, setReadingSampleId] = useState<number | null>(null)
+
   async function playSample(sample: SampleItem) {
     const engine = engineRef.current
-    if (!engine || loadingSampleId !== null) return
-    setLoadingSampleId(sample.id)
-    // One thing is auditioned at a time.
+    if (!engine) return
+    const ask = ++auditionAskRef.current
+    // One thing is auditioned at a time: what sounded stops now, and the row
+    // asked for is marked as being read, so Space stops it even before it is heard.
     factory.preview.stop()
+    engine.stopSample()
+    clearAuditionEnd()
+    setPlayingSampleId(null)
+    setReadingSampleId(sample.id)
     try {
       await ensureSampleLoaded(sample.id, sample.url)
+      // Walking the list with the arrows asks for row after row: only the last one sounds.
+      if (ask !== auditionAskRef.current) return
       engine.playSample(sample.id)
       markSamplePlaying(sample.id)
     } catch {
-      setPlayingSampleId(null)
+      if (ask === auditionAskRef.current) setPlayingSampleId(null)
     } finally {
-      setLoadingSampleId(null)
+      if (ask === auditionAskRef.current) setReadingSampleId(null)
     }
   }
 
   function stopSample() {
+    // A sample still being read is not to start once it has been.
+    auditionAskRef.current += 1
+    setReadingSampleId(null)
     engineRef.current?.stopSample()
     clearAuditionEnd()
     setPlayingSampleId(null)
@@ -1006,6 +1029,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     for (const sound of madeLibrary.sounds) if (sound.source !== null) used.add(sound.source)
     return used
   }, [sounds, madeLibrary.sounds])
+
+  /** The samples with a stroke on the field: the browser's "In this piece". */
+  const samplesInPiece = useMemo(() => {
+    const used = new Set<number>()
+    for (const sound of sounds) if (sound.strokes > 0) used.add(sound.sampleId)
+    return used
+  }, [sounds])
 
   function removeMadeSound(sampleId: number) {
     if (playingSampleId === sampleId) stopSample()
@@ -1595,6 +1625,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     surface,
     noteRouter,
     plugins: pluginHost,
+    picks: pickPrefs(),
     push: push.connection,
     engine: () => engineRef.current,
     state: () => pageState,
@@ -1893,6 +1924,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               enabled={started}
               canLoad={instrumentLoadingId === null}
               loadedId={factory.presetId}
+              instrumentId={instrumentId}
               loadingId={factory.presetLoadingId}
               preview={factory.preview}
               error={factory.error}
@@ -1924,13 +1956,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           }
           localSamples={localSamples}
           localFolderName={localFolderName}
-          enabled={started && loadingSampleId === null}
+          enabled={started}
           playingSampleId={playingSampleId}
+          readingSampleId={readingSampleId}
           onPlay={(sample) => void playSample(sample)}
           onStop={stopSample}
           brushSampleId={brushSample?.id ?? null}
           onPickBrush={pickBrush}
           brushColours={brushColours}
+          inPiece={samplesInPiece}
           sampleInfo={sampleInfo}
           knownLocalSounds={knownLocalSounds}
           onLocalSamplesChange={changeLocalSamples}
@@ -2047,7 +2081,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           instrumentId={instrumentId}
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
-          onInstrumentChange={(id) => void changeInstrument(id)}
+          onInstrumentChange={(id, params) => void changeInstrument(id, undefined, params)}
+          presetPreview={{
+            playingId: factory.preview.previewingId,
+            renderingId: factory.preview.renderingId,
+            play: factory.previewPreset,
+            stop: factory.preview.stop,
+          }}
           plugins={
             pluginHost && pluginState
               ? {
