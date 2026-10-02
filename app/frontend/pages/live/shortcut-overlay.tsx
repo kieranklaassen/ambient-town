@@ -1,3 +1,6 @@
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, SHORTCUT_HELP } from './keymap'
 
 interface ShortcutOverlayProps {
@@ -18,6 +21,10 @@ export default function ShortcutOverlay({ open, onClose }: ShortcutOverlayProps)
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
+      {...infoProps(
+        'Dimmed page',
+        infoText('The page is dimmed while the list of shortcuts is open. A press here closes the list.', keyLine('Esc')),
+      )}
     >
       <div
         role="dialog"
@@ -25,6 +32,13 @@ export default function ShortcutOverlay({ open, onClose }: ShortcutOverlayProps)
         aria-labelledby="shortcut-overlay-title"
         data-testid="shortcut-overlay"
         className="max-h-[min(80dvh,32rem)] w-full max-w-md overflow-auto rounded-[1px] border border-al-border bg-al-panel shadow-none"
+        {...infoProps(
+          'Keyboard shortcuts',
+          infoText(
+            'Every key and gesture the page answers to: what it does on the left, the key on the right.',
+            keyLine('?'),
+          ),
+        )}
       >
         <div className="flex items-center justify-between border-b border-al-border bg-al-raised px-sg-2 py-sg-1">
           <h2
@@ -38,6 +52,10 @@ export default function ShortcutOverlay({ open, onClose }: ShortcutOverlayProps)
             onClick={onClose}
             className="rounded-[1px] border border-al-hairline bg-al-sunken px-2 py-0.5 text-[10px] uppercase tracking-wide text-al-muted"
             data-testid="shortcut-overlay-close"
+            {...infoProps(
+              'Close',
+              infoText('Closes the list of shortcuts. A press on the dimmed page around it does the same.', keyLine('Esc')),
+            )}
           >
             Esc
           </button>

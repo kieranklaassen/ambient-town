@@ -1,3 +1,6 @@
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
@@ -32,7 +35,22 @@ export const RECORD_TITLES: Record<RecordingState, string> = {
   finishing: 'Finishing the take…',
 }
 
+/** What the info view says the record button does, by where the recording stands. */
+const RECORD_INFO: Record<RecordingState, string> = {
+  idle: 'Records the live input onto the field: it opens the input if needed and starts the loop if it is not playing. Each time the loop comes round, what was played lands as a stroke and the next layer starts on the rows below.',
+  arming: 'Opening the live input. Recording starts as soon as it is open.',
+  recording: 'Stops recording here and lays the take in progress on the field as a stroke. The loop plays on with it.',
+  finishing: 'The last of the take is arriving. It lands on the field as a stroke in a moment.',
+}
+
 const FOLLOW_KEYS = 'Mod+Shift+F'
+
+/** What the info view says about following, by where it stands. */
+const FOLLOW_INFO: Record<FollowState, string> = {
+  on: 'The timeline moves with the playhead, so it stays in view when the field is zoomed in. Turn it off and the view stays where you put it.',
+  held: 'Following is waiting, because you scrolled the timeline or edited a stroke while it played. A press makes the view follow the playhead again, as the next Play does.',
+  off: 'The timeline stays where you put it while the playhead runs on. Turn it on and the view moves with the playhead.',
+}
 
 /** What the follow button says, by where following stands. */
 export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform()): string {
@@ -73,6 +91,23 @@ export default function Transport({
         data-testid="transport-play-pause"
         aria-label={playing ? 'Pause' : 'Play'}
         title={playing ? 'Pause where it is (Shift+Space)' : 'Play from the playhead (Space)'}
+        {...infoProps(
+          playing ? 'Pause' : 'Play',
+          playing
+            ? infoText(
+                'Stops the sound and leaves the playhead where it is, so Play carries on from there.',
+                keyLine('Shift+Space'),
+              )
+            : transport === 'paused'
+              ? infoText(
+                  'Carries on from where it was paused. Space starts from where the playhead was last put instead.',
+                  keyLine('Shift+Space'),
+                )
+              : infoText(
+                  'Plays the field from the playhead. To start somewhere else, click the ruler or the open field first.',
+                  keyLine('Space'),
+                ),
+        )}
       >
         {playing ? (
           <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
@@ -92,6 +127,15 @@ export default function Transport({
         data-testid="transport-stop"
         aria-label="Stop"
         title="Stop and go back to where the playhead was put (Space); again for the start"
+        {...infoProps(
+          'Stop',
+          transport === 'stopped'
+            ? infoText('Stopped already: a press now sends the playhead back to the start of the loop.', keyLine('Home'))
+            : infoText(
+                'Stops playing and puts the playhead back where it was last put on the ruler or the field. A second Stop sends it to the start.',
+                playing && keyLine('Space'),
+              ),
+        )}
       >
         <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
           <rect x="1.5" y="1.5" width="7" height="7" fill="currentColor" />
@@ -108,6 +152,15 @@ export default function Transport({
           data-testid="transport-record"
           data-recording={recording}
           title={RECORD_TITLES[recording]}
+          {...infoProps(
+            'Record',
+            infoText(
+              recordEnabled
+                ? RECORD_INFO[recording]
+                : 'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.',
+              recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('R'),
+            ),
+          )}
         >
           <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
             <circle cx="5" cy="5" r="3.5" fill="currentColor" />
@@ -122,6 +175,13 @@ export default function Transport({
         aria-label="Loop"
         data-testid="transport-loop"
         title="Loop (L)"
+        {...infoProps(
+          'Loop',
+          infoText(
+            `Starts the field over each time playing reaches the end of its ${LOOP_LENGTH_SEC} seconds. Off, the field plays once and stops there.`,
+            keyLine('L'),
+          ),
+        )}
       >
         <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
           <path d="M2.5 6.5 V4 a1.5 1.5 0 0 1 1.5 -1.5 H9.5 M8 1 L9.5 2.5 L8 4" />
@@ -138,6 +198,7 @@ export default function Transport({
           data-testid="transport-follow"
           data-follow={follow}
           title={followTitle(follow)}
+          {...infoProps('Follow', infoText(FOLLOW_INFO[follow], keyLine(FOLLOW_KEYS)))}
         >
           <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
             <path d="M1 5 H7 M4.5 2.5 L7 5 L4.5 7.5" />
@@ -148,6 +209,10 @@ export default function Transport({
       <span
         className="flex items-center border-r border-al-border bg-al-sunken px-1.5 font-mono text-[10px] tabular-nums text-al-muted"
         data-testid="playhead-readout"
+        {...infoProps(
+          'Playhead',
+          'Where the playhead is, in seconds from the start of the loop, and after the slash how long the loop is. A click on the ruler or the open field puts the playhead there.',
+        )}
       >
         <span className="text-al-control-value">{playheadSec.toFixed(2).padStart(5, '0')}</span>
         <span className="px-1 text-al-dim">/</span>
@@ -163,6 +228,15 @@ export default function Transport({
             aria-label="Zoom out"
             data-testid="zoom-out"
             title="Zoom the timeline out (-)"
+            {...infoProps(
+              'Zoom out',
+              infoText(
+                zoom <= ZOOM_MIN
+                  ? 'The whole loop is in view already, so there is no further out to go.'
+                  : 'Zooms the timeline out one step, to half the size, until the whole loop is in view at 1×.',
+                keyLine('-'),
+              ),
+            )}
           >
             −
           </button>
@@ -174,6 +248,15 @@ export default function Transport({
             aria-label={`Zoom ${zoomLabel(zoom)}: show the whole loop`}
             data-testid="zoom-readout"
             title="How far the timeline is zoomed in. Click to see the whole loop; Ctrl or Cmd and the wheel zooms where the pointer is"
+            {...infoProps(
+              'Zoom',
+              infoText(
+                `How far the timeline is zoomed in: 1× fits the whole loop in the pane, and it goes up to ${ZOOM_MAX}×.${
+                  zoom > ZOOM_MIN ? ' A press shows the whole loop again.' : ''
+                }`,
+                'Ctrl or Cmd with the wheel zooms where the pointer is.',
+              ),
+            )}
           >
             {zoomLabel(zoom)}
           </button>
@@ -185,6 +268,15 @@ export default function Transport({
             aria-label="Zoom in"
             data-testid="zoom-in"
             title="Zoom the timeline in (+)"
+            {...infoProps(
+              'Zoom in',
+              infoText(
+                zoom >= ZOOM_MAX
+                  ? `Zoomed in as far as it goes, ${ZOOM_MAX}×.`
+                  : `Zooms the timeline in one step, to twice the size, up to ${ZOOM_MAX}×. With Follow on, the view keeps the playhead in sight.`,
+                keyLine('+'),
+              ),
+            )}
           >
             +
           </button>

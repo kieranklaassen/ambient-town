@@ -1,4 +1,7 @@
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
 import type { SaveState } from './arrangement-storage'
+import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
 
 interface HistoryControlsProps {
@@ -28,6 +31,15 @@ export default function HistoryControls({
         data-testid="undo"
         aria-label="Undo"
         title={`Undo (${formatShortcutKeys('Mod+Z', mac)})`}
+        {...infoProps(
+          'Undo',
+          infoText(
+            canUndo
+              ? 'Takes back the last change to the arrangement, whether to a stroke, to the mix or to an effect chain. Press again to go further back.'
+              : 'There is nothing to take back. Undo works once the arrangement has been changed.',
+            keyLine('Mod+Z'),
+          ),
+        )}
       >
         <svg
           viewBox="0 0 12 10"
@@ -48,6 +60,15 @@ export default function HistoryControls({
         data-testid="redo"
         aria-label="Redo"
         title={`Redo (${formatShortcutKeys('Mod+Shift+Z', mac)})`}
+        {...infoProps(
+          'Redo',
+          infoText(
+            canRedo
+              ? 'Brings back the change that Undo last took away.'
+              : 'There is nothing to bring back right now. Redo works after an Undo.',
+            keyLine('Mod+Shift+Z'),
+          ),
+        )}
       >
         <svg
           viewBox="0 0 12 10"
@@ -71,6 +92,15 @@ export default function HistoryControls({
             ? 'The browser would not store the arrangement; it will be lost on reload'
             : 'The arrangement is kept in this browser and comes back on reload'
         }
+        {...infoProps(
+          saveState === 'failed' ? 'Not saved' : 'Saved',
+          infoText(
+            saveState === 'failed'
+              ? 'The browser would not store the arrangement, so it will be lost when the page is reloaded. Its storage may be full or blocked.'
+              : 'The arrangement is kept in this browser and comes back when the page is opened again. It saves by itself a moment after every change.',
+            keyLine('Mod+S'),
+          ),
+        )}
       >
         {saveState === 'failed' ? 'Not saved' : 'Saved'}
       </span>

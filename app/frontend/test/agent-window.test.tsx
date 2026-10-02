@@ -16,6 +16,8 @@ import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
 import AgentWindow, { AGENT_WINDOW_PLACE_KEY, progressWords, summarizeArguments } from '@/pages/live/agent-window'
 import type { AgentWindowModel, TranscriptEntry } from '@/pages/live/use-agent'
 
+import { undescribedControls } from './info-coverage'
+
 beforeEach(() => {
   window.innerWidth = 1024
   window.innerHeight = 768
@@ -432,6 +434,56 @@ describe('AgentWindow', () => {
     expect(model.setOpen).toHaveBeenCalledTimes(1)
     expect(model.setOpen).toHaveBeenCalledWith(false)
   })
+
+  it('says in the info view what every control does', () => {
+    // Nothing said yet: the things to ask for.
+    const empty = show()
+    expect(screen.getAllByTestId('agent-suggestion')).toHaveLength(4)
+    expect(undescribedControls(empty.container)).toEqual([])
+    empty.unmount()
+
+    // A conversation while the agent works: steps done, undone, failed and from outside, each opened.
+    const working = show({
+      busy: true,
+      progress: { done: 3, running: { tool: 'create_sound', title: 'Make a sound', arguments: { name: 'Bells' } } },
+      usage: { input: 120, output: 30 },
+      undoFor: vi.fn<AgentWindowModel['undoFor']>((asked) =>
+        asked.id === 1 ? { changes: 2 } : asked.id === 2 ? 'undone' : null,
+      ),
+      entries: [
+        { id: 1, kind: 'person', text: 'Paint it' },
+        { id: 2, kind: 'tool', activity: activity({ id: 1, steps: [4] }) },
+        { id: 3, kind: 'tool', activity: activity({ id: 2, steps: [5], caller: 'webmcp' }) },
+        { id: 4, kind: 'tool', activity: activity({ id: 3, outcome: { ok: false, error: 'There is no such sound.' } }) },
+        { id: 5, kind: 'agent', text: 'Painted.' },
+      ],
+    })
+    for (const row of screen.getAllByTestId('agent-tool-row')) fireEvent.click(row.querySelector('button')!)
+    expect(screen.getByTestId('agent-undo')).toBeTruthy()
+    expect(screen.getByTestId('agent-stop')).toBeTruthy()
+    expect(undescribedControls(working.container)).toEqual([])
+    working.unmount()
+
+    // Stopped short of an answer: Try again.
+    const stopped = show({
+      canResume: true,
+      entries: [
+        { id: 1, kind: 'person', text: 'Paint it' },
+        { id: 2, kind: 'note', text: 'Stopped.', tone: 'plain' },
+      ],
+    })
+    expect(screen.getByTestId('agent-resume')).toBeTruthy()
+    expect(undescribedControls(stopped.container)).toEqual([])
+    stopped.unmount()
+
+    // No chat here: what works from outside, and what an outside agent did.
+    const outside = show({
+      server: null,
+      entries: [{ id: 1, kind: 'tool', activity: activity({ caller: 'script' }) }],
+    })
+    expect(screen.getAllByTestId('agent-group')).toHaveLength(2)
+    expect(undescribedControls(outside.container)).toEqual([])
+  })
 })
 
 describe('progressWords', () => {
@@ -506,6 +558,20 @@ describe('AgentWindow docked', () => {
     expect(button.title).toBe('The page is too narrow to dock the agent')
     fireEvent.click(button)
     expect(narrow.onDockedChange).not.toHaveBeenCalled()
+  })
+
+  it('says in the info view what every control does, docked and held back from docking', () => {
+    // The divider is this file's stand-in for the page's own, which says what it resizes.
+    const missing = () =>
+      undescribedControls(screen.getByTestId('agent-window')).filter((name) => name !== '[data-testid="divider"]')
+    dock()
+    expect(screen.getByTestId('agent-float')).toBeTruthy()
+    expect(missing()).toEqual([])
+    cleanup()
+
+    dock({}, false, false)
+    expect((screen.getByTestId('agent-dock') as HTMLButtonElement).disabled).toBe(true)
+    expect(missing()).toEqual([])
   })
 })
 

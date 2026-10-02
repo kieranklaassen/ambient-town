@@ -7,6 +7,9 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine } from './info-keys'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 
 interface SettingsMenuProps {
@@ -154,6 +157,12 @@ export default function SettingsMenu({
         aria-controls="settings-panel"
         className={`al-cell w-[60px] border-r-0 border-l border-al-border ${open ? 'al-cell--on' : ''}`}
         data-testid="settings-toggle"
+        {...infoProps(
+          'Settings',
+          open
+            ? infoText('Closes the settings panel. A press anywhere outside it does the same.', keyLine('Esc'))
+            : 'Opens a panel with the colour scheme, the list of keyboard shortcuts, Clear field and Sign out.',
+        )}
       >
         Settings
       </button>
@@ -168,8 +177,18 @@ export default function SettingsMenu({
             style={{ top: anchor.top, right: anchor.right }}
             onKeyDown={handleKeyDown}
             data-testid="settings-panel"
+            {...infoProps(
+              'Settings',
+              'The colour scheme, the list of keyboard shortcuts, clearing the field and signing out. Tab and the arrow keys move through the rows; Esc or a press outside closes the panel.',
+            )}
           >
-            <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
+            <p
+              className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+              {...infoProps(
+                'Colour scheme',
+                'The row below picks the colours the whole page is drawn in. The choice is kept in this browser.',
+              )}
+            >
               Colour scheme
             </p>
             <SchemeSwitch
@@ -182,6 +201,10 @@ export default function SettingsMenu({
               onClick={() => run(onShortcuts)}
               className="al-tab w-full justify-between"
               data-testid="settings-shortcuts"
+              {...infoProps(
+                'Keyboard shortcuts',
+                infoText('Opens the list of every key the page answers to, with what each one does.', keyLine('?')),
+              )}
             >
               Keyboard shortcuts
               <kbd className="font-mono text-[10px] text-al-dim">?</kbd>
@@ -193,6 +216,12 @@ export default function SettingsMenu({
               className="al-tab w-full"
               title="Take every stroke off the field (undo brings them back)"
               data-testid="clear-field"
+              {...infoProps(
+                'Clear field',
+                canClear
+                  ? 'Takes every stroke off the field in one step. Undo brings them back.'
+                  : 'The field is empty already: there are no strokes to take off.',
+              )}
             >
               Clear field
             </button>
@@ -201,6 +230,10 @@ export default function SettingsMenu({
               onClick={() => run(onSignOut)}
               className="al-tab w-full border-b-0"
               data-testid="sign-out"
+              {...infoProps(
+                'Sign out',
+                'Ends your session and returns to the sign-in page. The arrangement stays saved in this browser.',
+              )}
             >
               Sign out
             </button>

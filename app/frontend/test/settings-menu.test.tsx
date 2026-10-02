@@ -14,6 +14,8 @@ import HistoryControls from '@/pages/live/history-controls'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import SettingsMenu from '@/pages/live/settings-menu'
 
+import { undescribedControls } from './info-coverage'
+
 afterEach(cleanup)
 
 function setup({ canClear = true, initiallyOpen = false } = {}) {
@@ -177,6 +179,18 @@ describe('SettingsMenu', () => {
       expect(screen.queryByTestId('settings-panel'), testId).toBeNull()
     }
   })
+
+  it('says in the info view what every control does', () => {
+    // The shell's two other buttons are this file's own, there to be pressed outside the menu.
+    const own = ['[data-testid="elsewhere"]', '[data-testid="close-from-page"]']
+    for (const state of [{}, { initiallyOpen: true }, { initiallyOpen: true, canClear: false }]) {
+      setup(state)
+      expect(screen.queryByTestId('settings-panel') !== null, JSON.stringify(state)).toBe(state.initiallyOpen === true)
+      const missing = undescribedControls(screen.getByTestId('shell')).filter((name) => !own.includes(name))
+      expect(missing, JSON.stringify(state)).toEqual([])
+      cleanup()
+    }
+  })
 })
 
 describe('HistoryControls', () => {
@@ -191,5 +205,17 @@ describe('HistoryControls', () => {
     expect((screen.getByTestId('redo') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByTestId('save-state').textContent).toBe('Saved')
     expect(screen.queryByTestId('clear-field')).toBeNull()
+  })
+
+  it('says in the info view what every control does', () => {
+    for (const saveState of ['saved', 'failed'] as const) {
+      const { container, unmount } = render(
+        <HistoryControls canUndo canRedo={false} saveState={saveState} onUndo={vi.fn()} onRedo={vi.fn()} />,
+      )
+      expect(undescribedControls(container), saveState).toEqual([])
+      // The note beside them is no control, and says what it means all the same.
+      expect(screen.getByTestId('save-state').getAttribute('data-lm-info'), saveState).toBeTruthy()
+      unmount()
+    }
   })
 })

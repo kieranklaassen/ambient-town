@@ -139,8 +139,20 @@ const AUDIO_STATUS_TITLES: Record<AudioStatus, string> = {
   failed: 'Audio off',
 }
 
+/** What the info view says about the status square, by where the audio stands. */
+const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
+  starting: 'The audio engine is starting. The square before the name lights up once the page can sound.',
+  held: 'Waiting: the audio engine is built, but the browser holds sound back until the page is used. A click or a key anywhere starts it.',
+  live: 'The square before the name is lit: the audio engine runs and the page can sound.',
+  failed: 'The audio engine did not start, so nothing can sound. The reason is further along this bar, with Retry to start it again.',
+}
+
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
 const BRUSH_COLOURS = 6
+
+/** What the info view says the header's meter measures. */
+const OUTPUT_LEVEL_INFO =
+  'The peak level of the master output: everything you hear, after the master fader. It stays empty until the audio has started.'
 
 /** Master peak off the provided engine; an empty bar until audio has started. */
 function OutputMeter({ live }: { live: boolean }) {
@@ -149,10 +161,11 @@ function OutputMeter({ live }: { live: boolean }) {
     bars: ['peak'],
     showReadout: false,
     label: 'Output level',
+    info: OUTPUT_LEVEL_INFO,
     'data-testid': 'output-meter',
   } as const
   return (
-    <div className="w-20 px-1.5">
+    <div className="w-20 px-1.5" {...infoProps('Output level', OUTPUT_LEVEL_INFO)}>
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
@@ -1422,6 +1435,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             orientation="vertical"
             edge="left"
             label="Resize agent"
+            info="Drag left or right to set how wide the agent pane is. The field takes the room that is left."
             testId="pane-splitter-agent"
             onPointerDown={startAgentDrag}
             onPointerMove={moveAgentDrag}
@@ -1431,15 +1445,30 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
         <header
           className="workstation-region al-bar sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-stretch border-b border-al-rule bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
+          {...infoProps(
+            'Top bar',
+            'Playing and recording on the left, then undo and redo. On the right: export, the output level, the info view, the agent and the settings. Notes about the audio and about exports show in between.',
+          )}
         >
-          <div className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5">
+          <div
+            className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5"
+            {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
+          >
             <span
               className={`size-1.5 shrink-0 ${audioStatus === 'live' ? 'bg-al-accent' : 'bg-al-dim'}`}
               data-testid={audioStatus === 'live' ? 'audio-started' : undefined}
               data-audio-status={audioStatus}
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
-            <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Live</h1>
+            <h1
+              className="truncate text-[11px] font-normal text-al-text"
+              {...infoProps(
+                'Ambient Live',
+                'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
+              )}
+            >
+              Ambient Live
+            </h1>
           </div>
           <Transport
             transport={transport}
@@ -1464,7 +1493,15 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           />
           <div className="flex min-w-0 flex-1 items-center justify-end">
             {audioStatus === 'held' && (
-              <p className="truncate px-1.5 text-[10px] text-al-muted" role="status" data-testid="audio-held">
+              <p
+                className="truncate px-1.5 text-[10px] text-al-muted"
+                role="status"
+                data-testid="audio-held"
+                {...infoProps(
+                  'Sound is waiting',
+                  'Browsers do not let a page sound before it is used. A click anywhere, or any key, turns the sound on, and this note goes away.',
+                )}
+              >
                 Click anywhere to turn sound on
               </p>
             )}
@@ -1474,6 +1511,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
                 title={startError}
                 role="alert"
                 data-testid="audio-error"
+                {...infoProps(
+                  'Audio error',
+                  'Why the audio engine did not start. Retry, to the right of this note, tries again.',
+                )}
               >
                 Audio did not start: {startError}
               </p>
@@ -1484,12 +1525,23 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
                 title={recording.error}
                 role="alert"
                 data-testid="record-error"
+                {...infoProps(
+                  'Recording error',
+                  'Why the last recording did not start or was cut short. The next recording clears it.',
+                )}
               >
                 {recording.error}
               </p>
             )}
             {unplayableNote && (
-              <p className="truncate px-1.5 text-[10px] text-al-danger" title={unplayableNote}>
+              <p
+                className="truncate px-1.5 text-[10px] text-al-danger"
+                title={unplayableNote}
+                {...infoProps(
+                  'Arrangement set aside',
+                  'The arrangement saved in this browser could not be played by this version of the page, so the page started on an empty one. A copy of the saved one is kept in the browser.',
+                )}
+              >
                 {unplayableNote}
               </p>
             )}
@@ -1499,6 +1551,12 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
                 title={exportNote.text}
                 role="status"
                 data-testid="export-note"
+                {...infoProps(
+                  'Export',
+                  exportNote.kind === 'error'
+                    ? 'Why the last export stopped. No file was written.'
+                    : 'The file the last export wrote, and how long it is. If it says the file clips, lower the master and export again.',
+                )}
               >
                 {exportNote.text}
               </p>
@@ -1511,6 +1569,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               className="al-cell w-10 border-l border-r-0"
               data-testid="audio-retry"
               title="Try starting the audio engine again"
+              {...infoProps(
+                'Retry',
+                'Tries to start the audio engine again after it failed. The note beside it says what went wrong.',
+              )}
             >
               Retry
             </button>
@@ -1546,6 +1608,12 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             title="The agent: ask for sounds and changes in words"
             className={`al-cell w-[60px] border-l ${agent.window.open ? 'al-cell--on' : ''}`}
             data-testid="agent-toggle"
+            {...infoProps(
+              'Agent',
+              agent.window.open
+                ? 'Hides the agent. Its conversation is kept, and work in hand carries on.'
+                : 'Opens the agent: ask in words for sounds and changes, and it makes them with the same controls you use.',
+            )}
           >
             Agent
           </button>
@@ -1633,6 +1701,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           <PaneSplitter
             orientation="vertical"
             label="Resize browser"
+            info="Drag left or right to set how wide the browser is. The field takes the room that is left."
             testId="pane-splitter-browser"
             onPointerDown={startBrowserDrag}
             onPointerMove={moveBrowserDrag}
@@ -1726,6 +1795,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             <PaneSplitter
               orientation="horizontal"
               label="Resize devices"
+              info="Drag up or down to set how tall the info view and the bottom bar beside it are. The field takes the room that is left."
               testId="pane-splitter-info"
               onPointerDown={startDeviceDrag}
               onPointerMove={moveDeviceDrag}
@@ -1831,6 +1901,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           <PaneSplitter
             orientation="horizontal"
             label="Resize devices"
+            info="Drag up or down to set how tall the bottom bar is. Chain and mix each keep their own height, and the field takes the room that is left."
             testId="pane-splitter-devices"
             onPointerDown={startDeviceDrag}
             onPointerMove={moveDeviceDrag}
