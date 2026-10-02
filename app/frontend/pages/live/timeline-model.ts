@@ -127,6 +127,14 @@ export function clampStrokeGainDb(gainDb: number): number {
   return Math.round(kept * 10) / 10 || 0
 }
 
+/**
+ * The grid step of a drag: Alt lets go of the grid for the length of the
+ * press, and so does Cmd, which is the key for it on a Mac in Ableton Live.
+ */
+export function dragSnapSec(event: { altKey: boolean; metaKey?: boolean }): number {
+  return event.altKey || event.metaKey ? 0 : SNAP_SEC
+}
+
 /** Rounds to the snap grid; `stepSec` of 0 leaves the time free. */
 export function snapSec(sec: number, stepSec: number = SNAP_SEC): number {
   if (stepSec <= 0) return sec

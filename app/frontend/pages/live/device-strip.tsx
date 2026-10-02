@@ -404,6 +404,7 @@ export default function DeviceStrip({
                 onNoteOn={onNoteOn}
                 onNoteOff={onNoteOff}
                 compact
+                computerKeys={play.computerKeys}
                 lock={play.scaleOn ? play.scale : null}
                 latched={play.latched}
               />

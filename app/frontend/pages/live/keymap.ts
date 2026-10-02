@@ -1,14 +1,17 @@
 /**
- * Central live-page shortcut map — single source of truth for the handler
- * and the `?` cheat sheet.
+ * Central live-page shortcut map — single source of truth for the handler,
+ * the `?` cheat sheet and the keys the buttons' titles name.
  *
- * Synth collision policy (see `keyboard.tsx` KEYS):
- * bare letter keys a/w/s/e/d/f/t/g/y/h/u/j/k drive the sine keyboard.
- * Z/X shift octave (Ableton computer-keyboard convention) and are not note keys.
- * Transport shortcuts therefore never bind those bare letters (L loops, R records).
- * Focus-filter uses Mod+F (not bare F) so F3 remains playable.
- * The chord control sits on the brackets and the shifted digits, which
- * neither the synth nor the tools use.
+ * The keys are Ableton Live's wherever Live has a key for what the app does
+ * (docs/shortcuts.md lists them side by side). Where Live has none (the
+ * select and erase tools, the chord control, the sheet itself) the app keeps
+ * a key of its own that Live leaves free.
+ *
+ * Letters work as they do in Live: with the computer keyboard on (M), the
+ * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
+ * shift the octave; with it off, those letters are shortcuts (A automation,
+ * S solo, W whole loop). Letters that are no note key (B, M, R) are shortcuts
+ * either way.
  */
 
 export type ShortcutAction =
@@ -20,7 +23,12 @@ export type ShortcutAction =
   | 'view.follow'
   | 'view.zoomIn'
   | 'view.zoomOut'
+  | 'view.zoomAll'
+  | 'view.mixer'
+  | 'view.settings'
+  | 'view.midiMap'
   | 'browser.focusFilter'
+  | 'keyboard.toggle'
   | 'keyboard.octaveDown'
   | 'keyboard.octaveUp'
   | 'overlay.shortcuts'
@@ -29,16 +37,23 @@ export type ShortcutAction =
   | 'tool.paint'
   | 'tool.erase'
   | 'tool.automate'
+  | 'tool.drawMode'
+  | 'tool.automationMode'
   | 'stroke.delete'
   | 'stroke.mute'
   | 'stroke.reverse'
   | 'stroke.duplicate'
+  | 'nudge.left'
+  | 'nudge.right'
+  | 'mixer.solo'
   | 'history.undo'
   | 'history.redo'
   | 'session.save'
+  | 'session.export'
   | 'chord.nudgeDown'
   | 'chord.nudgeUp'
   | ChordPickAction
+  | MixerMuteAction
 
 /** The chord control's target becomes this chord of the key: scale degrees 0 to 6. */
 export type ChordPickAction = `chord.pick.${0 | 1 | 2 | 3 | 4 | 5 | 6}`
@@ -62,7 +77,55 @@ export function chordPickDegree(action: ChordPickAction): number {
   return CHORD_PICKS.indexOf(action)
 }
 
-/** Offset 0 is the default C3–C4 computer-keyboard range (MIDI 48–60). */
+/** Mute or unmute this strip of the mixer, counted from 1 as Live counts its tracks on F1 to F8. */
+export type MixerMuteAction = `mixer.mute.${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`
+
+const MIXER_MUTES: readonly MixerMuteAction[] = [
+  'mixer.mute.1',
+  'mixer.mute.2',
+  'mixer.mute.3',
+  'mixer.mute.4',
+  'mixer.mute.5',
+  'mixer.mute.6',
+  'mixer.mute.7',
+  'mixer.mute.8',
+]
+
+export function isMixerMute(action: ShortcutAction): action is MixerMuteAction {
+  return (MIXER_MUTES as readonly ShortcutAction[]).includes(action)
+}
+
+/** Which strip a mute action names, counted from 0. */
+export function mixerMuteIndex(action: MixerMuteAction): number {
+  return MIXER_MUTES.indexOf(action)
+}
+
+/**
+ * The computer keyboard, laid out as Live's: the home row is the white keys
+ * from C, the row above it the black ones. Offset 0 puts A on C3.
+ */
+export const COMPUTER_KEYS: readonly { note: number; key: string; black: boolean }[] = [
+  { note: 48, key: 'a', black: false },
+  { note: 49, key: 'w', black: true },
+  { note: 50, key: 's', black: false },
+  { note: 51, key: 'e', black: true },
+  { note: 52, key: 'd', black: false },
+  { note: 53, key: 'f', black: false },
+  { note: 54, key: 't', black: true },
+  { note: 55, key: 'g', black: false },
+  { note: 56, key: 'y', black: true },
+  { note: 57, key: 'h', black: false },
+  { note: 58, key: 'u', black: true },
+  { note: 59, key: 'j', black: false },
+  { note: 60, key: 'k', black: false },
+  { note: 61, key: 'o', black: true },
+  { note: 62, key: 'l', black: false },
+  { note: 63, key: 'p', black: true },
+]
+
+const NOTE_KEYS: ReadonlySet<string> = new Set(COMPUTER_KEYS.map((entry) => entry.key))
+
+/** Offset 0 is the default C3–D#4 computer-keyboard range (MIDI 48–63). */
 export const KEYBOARD_OCTAVE_MIN = -4
 export const KEYBOARD_OCTAVE_MAX = 5
 
@@ -80,114 +143,165 @@ export interface KeyEventDescriptor {
   typing: boolean
   /** Whether a dismissible overlay (e.g. shortcuts sheet) is open. */
   overlayOpen: boolean
+  /** The computer keyboard plays notes (M): its letters are the instrument's, not shortcuts. */
+  computerKeys: boolean
+  /** True when the target moves with the arrow keys itself: a slider, a list, a menu. */
+  arrowsTaken: boolean
 }
 
 export interface ShortcutHelpEntry {
   keys: string
   description: string
+  /** The app's own key: Live has none for this. */
+  own?: boolean
+  /** A letter that plays a note while the computer keyboard is on: the shortcut needs it off. */
+  keysOff?: boolean
   deferred?: boolean
   deferredReason?: string
 }
 
-/** Active bindings shown in the cheat sheet and handled by resolveShortcutAction. */
-export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
+export interface ShortcutHelpSection {
+  title: string
+  entries: readonly ShortcutHelpEntry[]
+}
+
+/** The keys an action sits on, as the sheet and the buttons' titles show them. */
+const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
+  'transport.spaceStop': 'Space',
+  'transport.continue': 'Shift+Space',
+  'transport.home': 'Home',
+  'transport.record': 'F9',
+  'loop.toggle': 'Mod+L',
+  'view.follow': 'Mod+Shift+F',
+  'view.zoomIn': '+',
+  'view.zoomOut': '-',
+  'view.zoomAll': 'W',
+  'view.mixer': 'Mod+Alt+M',
+  'view.settings': 'Mod+,',
+  'view.midiMap': 'Mod+M',
+  'browser.focusFilter': 'Mod+F',
+  'keyboard.toggle': 'M',
+  'keyboard.octaveDown': 'Z',
+  'keyboard.octaveUp': 'X',
+  'overlay.shortcuts': '?',
+  'overlay.dismiss': 'Esc',
+  'tool.select': '1',
+  'tool.paint': '2',
+  'tool.erase': '3',
+  'tool.automate': '4',
+  'tool.drawMode': 'B',
+  'tool.automationMode': 'A',
+  'stroke.delete': 'Delete',
+  'stroke.mute': '0',
+  'stroke.reverse': 'R',
+  'stroke.duplicate': 'Mod+D',
+  'nudge.left': '←',
+  'nudge.right': '→',
+  'mixer.solo': 'S',
+  'history.undo': 'Mod+Z',
+  'history.redo': 'Mod+Shift+Z',
+  'session.save': 'Mod+S',
+  'session.export': 'Mod+Shift+R',
+  'chord.nudgeDown': '[',
+  'chord.nudgeUp': ']',
+}
+
+/** The keys of an action as written in this file ("Mod+L"); `formatShortcutKeys` makes them the platform's. */
+export function shortcutKeys(action: ShortcutAction): string {
+  if (isChordPick(action)) return `Shift+${chordPickDegree(action) + 1}`
+  if (isMixerMute(action)) return `F${mixerMuteIndex(action) + 1}`
+  return ACTION_KEYS[action] ?? ''
+}
+
+/** The keys of an action as this platform prints them: "⌘+L" on a Mac, "Ctrl+L" elsewhere. */
+export function shortcutLabel(action: ShortcutAction, isMac: boolean = isMacPlatform()): string {
+  return formatShortcutKeys(shortcutKeys(action), isMac)
+}
+
+/** Active bindings, grouped as Live's manual groups its own, handled by resolveShortcutAction. */
+export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
   {
-    keys: 'Click the ruler or the open field',
-    description: 'Put the playhead there; playing, it carries on from that point',
+    title: 'Transport',
+    entries: [
+      { keys: 'Space', description: 'Play from where the playhead was put / stop and return to it' },
+      { keys: 'Shift+Space', description: 'Continue play / pause at current playhead' },
+      { keys: 'Home', description: 'Put the playhead at the start (Fn+← on a Mac laptop)' },
+      { keys: 'F9', description: 'Record the live input onto the field / stop recording' },
+      { keys: 'Mod+L', description: 'Toggle arrangement loop' },
+      {
+        keys: 'Click the ruler or the open field',
+        description: 'Put the playhead there; playing, it carries on from that point',
+      },
+    ],
   },
   {
-    keys: 'Space',
-    description: 'Play from where the playhead was put / stop and return to it',
+    title: 'Editing',
+    entries: [
+      { keys: '0', description: 'Mute or unmute the selected stroke' },
+      { keys: 'R', description: 'Play the selected stroke backwards, or forwards again' },
+      { keys: 'Mod+D', description: 'Duplicate the selected stroke' },
+      { keys: 'Delete', description: 'Remove the selected stroke' },
+      {
+        keys: '← / →',
+        description: 'Nudge the selected stroke one grid step; with none selected, the playhead',
+      },
+      { keys: 'Alt+drag', description: 'Move or trim a stroke off the half-second grid' },
+      { keys: 'Mod+Z', description: 'Undo the last edit to the arrangement' },
+      { keys: 'Mod+Shift+Z', description: 'Redo (Ctrl+Y too)' },
+      { keys: 'Mod+S', description: 'Save the arrangement now (it also saves by itself)' },
+      { keys: 'Mod+Shift+R', description: 'Export the loop as a WAV file' },
+    ],
   },
   {
-    keys: 'Shift+Space',
-    description: 'Continue play / pause at current playhead',
+    title: 'Tools',
+    entries: [
+      { keys: 'B', description: 'Draw mode: the paint tool, or back to select' },
+      { keys: 'A', description: 'Automation mode: the automate tool, or back to select', keysOff: true },
+      { keys: '1 / 2 / 3 / 4', description: 'Select, paint, erase or automate', own: true },
+    ],
   },
   {
-    keys: 'Home or .',
-    description: 'Put the playhead at the start',
+    title: 'View',
+    entries: [
+      { keys: 'Mod+Shift+F', description: 'Follow: the timeline moves with the playhead, or stays put' },
+      { keys: '+ / -', description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)' },
+      { keys: 'W', description: 'Show the whole loop', keysOff: true },
+      { keys: 'Mod+Alt+M', description: 'Show the mixer in the bottom bar, or the chain again' },
+      { keys: 'Mod+F', description: 'Search in the browser' },
+      { keys: 'Mod+,', description: 'Open the settings' },
+      { keys: '?', description: 'Show keyboard shortcuts', own: true },
+      { keys: 'Esc', description: 'Dismiss overlays / blur active control' },
+    ],
   },
   {
-    keys: 'L',
-    description: 'Toggle arrangement loop',
+    title: 'Mixer and MIDI',
+    entries: [
+      { keys: 'F1 … F8', description: 'Mute or unmute strip 1 to 8 of the mixer' },
+      { keys: 'S', description: 'Solo the selected sound', keysOff: true },
+      { keys: 'Mod+M', description: 'Show the MIDI map, to learn a controller' },
+    ],
   },
   {
-    keys: 'Mod+Shift+F',
-    description: 'Follow: the timeline moves with the playhead, or stays put',
-  },
-  {
-    keys: '+ / -',
-    description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)',
-  },
-  {
-    keys: 'R',
-    description: 'Record the live input onto the field / stop recording',
-  },
-  {
-    keys: '1 / 2 / 3 / 4',
-    description: 'Select, paint, erase or automate',
-  },
-  {
-    keys: 'Delete',
-    description: 'Remove the selected stroke',
-  },
-  {
-    keys: '0',
-    description: 'Mute or unmute the selected stroke',
-  },
-  {
-    keys: '9',
-    description: 'Play the selected stroke backwards, or forwards again',
-  },
-  {
-    keys: 'Mod+D',
-    description: 'Duplicate the selected stroke',
-  },
-  {
-    keys: 'Alt+drag',
-    description: 'Move or trim a stroke off the half-second grid',
-  },
-  {
-    keys: 'Mod+F',
-    description: 'Focus sample browser filter (bare F is synth F3)',
-  },
-  {
-    keys: 'Z',
-    description: 'Octave down',
-  },
-  {
-    keys: 'X',
-    description: 'Octave up',
-  },
-  {
-    keys: '?',
-    description: 'Show keyboard shortcuts',
-  },
-  {
-    keys: 'Esc',
-    description: 'Dismiss overlays / blur active control',
-  },
-  {
-    keys: '[ / ]',
-    description: 'Move the chord that plays one step round the ring, to its nearest relative',
-  },
-  {
-    keys: 'Shift+1 … Shift+7',
-    description: 'Swap the chord that plays for chord 1 to 7 of the key',
-  },
-  {
-    keys: 'Mod+Z',
-    description: 'Undo the last edit to the arrangement',
-  },
-  {
-    keys: 'Mod+Shift+Z',
-    description: 'Redo',
-  },
-  {
-    keys: 'Mod+S',
-    description: 'Save the arrangement now (it also saves by itself)',
+    title: 'Playing',
+    entries: [
+      { keys: 'M', description: 'Computer keyboard on or off: its letters play notes, or are shortcuts' },
+      { keys: 'A S D F G H J K L', description: 'White keys, from C' },
+      { keys: 'W E T Y U O P', description: 'Black keys' },
+      { keys: 'Z', description: 'Octave down' },
+      { keys: 'X', description: 'Octave up' },
+      {
+        keys: '[ / ]',
+        description: 'Move the chord that plays one step round the ring, to its nearest relative',
+        own: true,
+      },
+      { keys: 'Shift+1 … Shift+7', description: 'Swap the chord that plays for chord 1 to 7 of the key', own: true },
+    ],
   },
 ] as const
+
+export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = SHORTCUT_SECTIONS.flatMap(
+  (section) => section.entries,
+)
 
 export function isMacPlatform(
   userAgent: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -201,7 +315,9 @@ export function modLabel(isMac: boolean): string {
 }
 
 export function formatShortcutKeys(keys: string, isMac: boolean): string {
-  return keys.split('Mod').join(modLabel(isMac))
+  const withMod = keys.split('Mod').join(modLabel(isMac))
+  // Live's manual calls the key by the platform's name for it.
+  return isMac ? withMod.split('Alt').join('⌥') : withMod
 }
 
 export function isTypingTarget(target: EventTarget | null): boolean {
@@ -236,12 +352,36 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest('[contenteditable=""], [contenteditable="true"]'))
 }
 
+/** Controls the arrow keys already move: a stroke is not nudged from inside one. */
+const ARROW_CONTROLS =
+  'input, select, textarea, [role="slider"], [role="spinbutton"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="dialog"]'
+
+export function takesArrowKeys(target: EventTarget | null): boolean {
+  if (typeof Element === 'undefined' || !(target instanceof Element)) return false
+  return target.closest(ARROW_CONTROLS) !== null
+}
+
 function hasMod(event: KeyEventDescriptor): boolean {
   return event.metaKey || event.ctrlKey
 }
 
 function bareKey(event: KeyEventDescriptor): boolean {
   return !event.metaKey && !event.ctrlKey && !event.altKey
+}
+
+/**
+ * The letter a key types, lower-cased. With Alt held, or on a layout without
+ * Latin letters, the key types something else and its place names it.
+ */
+function letterOf(event: KeyEventDescriptor): string | null {
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase()
+  const placed = /^Key([A-Z])$/.exec(event.code)
+  return placed ? placed[1].toLowerCase() : null
+}
+
+/** True when a key press is one of the computer keyboard's notes, and so not a shortcut while it is on. */
+export function isNoteKey(key: string): boolean {
+  return NOTE_KEYS.has(key.toLowerCase())
 }
 
 /**
@@ -262,37 +402,31 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
   // loop / seek firing while the user reads the cheat sheet.
   if (event.overlayOpen) return null
 
+  const letter = letterOf(event)
+  const mod = hasMod(event)
+
   // "?" can arrive as Shift+/ depending on layout — accept both key and code.
   if (bareKey(event) && (event.key === '?' || (event.code === 'Slash' && event.shiftKey))) {
     return 'overlay.shortcuts'
   }
 
   if (event.code === 'Space' || event.key === ' ') {
-    if (event.altKey || hasMod(event)) return null
+    if (event.altKey || mod) return null
     return event.shiftKey ? 'transport.continue' : 'transport.spaceStop'
   }
 
-  if (bareKey(event) && !event.shiftKey && (event.key === 'Home' || event.code === 'Home')) {
-    return 'transport.home'
-  }
+  if (bareKey(event) && !event.shiftKey) {
+    if (event.key === 'Home' || event.code === 'Home') return 'transport.home'
 
-  // Period as Home alternative on compact keyboards.
-  if (bareKey(event) && !event.shiftKey && (event.key === '.' || event.code === 'Period')) {
-    return 'transport.home'
-  }
+    // Live's function keys: F1 to F8 are the track activators, F9 is Record.
+    const fn = /^F([1-9])$/.exec(event.code || event.key)
+    if (fn) return fn[1] === '9' ? 'transport.record' : MIXER_MUTES[Number(fn[1]) - 1]
 
-  if (
-    bareKey(event) &&
-    !event.shiftKey &&
-    (event.key === 'l' || event.key === 'L' || event.code === 'KeyL')
-  ) {
-    return 'loop.toggle'
-  }
-
-  // Follow is Ableton's: Ctrl+Shift+F, or Alt+Shift+F as on a Mac. Bare F is
-  // a synth key and Mod+F the filter.
-  if (event.shiftKey && event.code === 'KeyF' && hasMod(event) !== event.altKey) {
-    return 'view.follow'
+    // Left and right nudge what is selected by the grid, as in Live's Arrangement.
+    if (!event.arrowsTaken) {
+      if (event.key === 'ArrowLeft' || event.code === 'ArrowLeft') return 'nudge.left'
+      if (event.key === 'ArrowRight' || event.code === 'ArrowRight') return 'nudge.right'
+    }
   }
 
   // Zoom on + and -, as in Ableton: the two keys left of Backspace (by place,
@@ -305,16 +439,8 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     return 'view.zoomOut'
   }
 
-  // R is no synth key (the row above the notes stops at W, E, T, Y, U).
-  if (
-    bareKey(event) &&
-    !event.shiftKey &&
-    (event.key === 'r' || event.key === 'R' || event.code === 'KeyR')
-  ) {
-    return 'transport.record'
-  }
-
-  // Tools sit on the digits, which no synth key uses.
+  // The tools Live has no key for sit on the digits, which no note key uses;
+  // 0 is Live's own, the activator of what is selected.
   if (bareKey(event) && !event.shiftKey) {
     switch (event.code) {
       case 'Digit1':
@@ -327,8 +453,6 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
         return 'tool.automate'
       case 'Digit0':
         return 'stroke.mute'
-      case 'Digit9':
-        return 'stroke.reverse'
       case 'Delete':
       case 'Backspace':
         return 'stroke.delete'
@@ -345,48 +469,73 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     if (digit) return CHORD_PICKS[Number(digit[1]) - 1]
   }
 
-  // Mod+D only: bare D is a synth key.
-  if (hasMod(event) && !event.altKey && !event.shiftKey && event.code === 'KeyD') {
-    return 'stroke.duplicate'
+  // Follow is Ableton's: Ctrl+Shift+F, or Alt+Shift+F as on a Mac.
+  if (event.shiftKey && letter === 'f' && mod !== event.altKey) {
+    return 'view.follow'
   }
 
-  // Mod+F only — bare F is the synth F3 key.
-  if (
-    hasMod(event) &&
-    !event.altKey &&
-    !event.shiftKey &&
-    (event.key === 'f' || event.key === 'F' || event.code === 'KeyF')
-  ) {
-    return 'browser.focusFilter'
+  // Mod and a letter, each where Live has it.
+  if (mod && letter !== null) {
+    if (event.altKey) {
+      // Live shows and hides its mixer on Mod+Alt+M.
+      return !event.shiftKey && letter === 'm' ? 'view.mixer' : null
+    }
+    if (event.shiftKey) {
+      if (letter === 'z') return 'history.redo'
+      // Export Audio/Video.
+      if (letter === 'r') return 'session.export'
+      return null
+    }
+    switch (letter) {
+      case 'd':
+        return 'stroke.duplicate'
+      case 'f':
+        return 'browser.focusFilter'
+      case 'l':
+        return 'loop.toggle'
+      case 'm':
+        return 'view.midiMap'
+      case 's':
+        // The arrangement saves by itself; Mod+S writes it now and keeps the browser's own save dialog away.
+        return 'session.save'
+      case 'z':
+        return 'history.undo'
+      case 'y':
+        // Redo where that is the habit: Live's own on Windows.
+        return event.ctrlKey && !event.metaKey ? 'history.redo' : null
+    }
+    return null
   }
 
-  // Undo and redo: Mod+Z, Mod+Shift+Z, and Ctrl+Y where that is the habit.
-  if (hasMod(event) && !event.altKey && event.code === 'KeyZ') {
-    return event.shiftKey ? 'history.redo' : 'history.undo'
-  }
-  if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.code === 'KeyY') {
-    return 'history.redo'
+  // Live's Preferences.
+  if (mod && !event.altKey && !event.shiftKey && (event.key === ',' || event.code === 'Comma')) {
+    return 'view.settings'
   }
 
-  // The arrangement saves by itself; Mod+S writes it now and keeps the browser's own save dialog away.
-  if (hasMod(event) && !event.altKey && !event.shiftKey && event.code === 'KeyS') {
-    return 'session.save'
-  }
-
-  // Bare Z/X — Mod+Z is undo, not octave.
-  if (
-    bareKey(event) &&
-    !event.shiftKey &&
-    (event.key === 'z' || event.key === 'Z' || event.code === 'KeyZ')
-  ) {
-    return 'keyboard.octaveDown'
-  }
-  if (
-    bareKey(event) &&
-    !event.shiftKey &&
-    (event.key === 'x' || event.key === 'X' || event.code === 'KeyX')
-  ) {
-    return 'keyboard.octaveUp'
+  // Bare letters. The ones that are no note key work whatever the computer keyboard is doing.
+  if (bareKey(event) && !event.shiftKey && letter !== null) {
+    switch (letter) {
+      case 'b':
+        return 'tool.drawMode'
+      case 'm':
+        return 'keyboard.toggle'
+      case 'r':
+        return 'stroke.reverse'
+    }
+    if (event.computerKeys) {
+      // Z and X shift the octave; every other letter is a note or nothing.
+      if (letter === 'z') return 'keyboard.octaveDown'
+      if (letter === 'x') return 'keyboard.octaveUp'
+      return null
+    }
+    switch (letter) {
+      case 'a':
+        return 'tool.automationMode'
+      case 's':
+        return 'mixer.solo'
+      case 'w':
+        return 'view.zoomAll'
+    }
   }
 
   return null
@@ -412,7 +561,8 @@ export function keyboardNoteLabel(midiNote: number): string {
 
 /** Whether the resolved action should call preventDefault (Space scroll, etc.). */
 export function shouldPreventDefault(action: ShortcutAction): boolean {
-  if (isChordPick(action)) return true
+  // F1 to F8 are the browser's own (help, find, reload) unless they are kept from it.
+  if (isChordPick(action) || isMixerMute(action)) return true
   switch (action) {
     case 'transport.spaceStop':
     case 'transport.continue':
@@ -420,27 +570,38 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'transport.record':
     case 'loop.toggle':
     case 'view.follow':
+    case 'view.mixer':
+    case 'view.settings':
+    case 'view.midiMap':
     case 'browser.focusFilter':
     case 'keyboard.octaveDown':
     case 'keyboard.octaveUp':
     case 'overlay.shortcuts':
     case 'overlay.dismiss':
     case 'stroke.duplicate':
+    case 'nudge.left':
+    case 'nudge.right':
     case 'history.undo':
     case 'history.redo':
     case 'session.save':
+    case 'session.export':
     case 'chord.nudgeDown':
     case 'chord.nudgeUp':
       return true
     case 'view.zoomIn':
     case 'view.zoomOut':
+    case 'view.zoomAll':
+    case 'keyboard.toggle':
     case 'tool.select':
     case 'tool.paint':
     case 'tool.erase':
     case 'tool.automate':
+    case 'tool.drawMode':
+    case 'tool.automationMode':
     case 'stroke.delete':
     case 'stroke.mute':
     case 'stroke.reverse':
+    case 'mixer.solo':
       return false
     default: {
       const _exhaustive: never = action

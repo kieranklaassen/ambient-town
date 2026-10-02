@@ -1,0 +1,90 @@
+// The mixer from the keyboard: F1 to F8 and S flip a strip's mute and solo
+// through the same document the strip's own M and S cells write to, on the
+// real engine.
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import type { LiveEngine } from '@/audio/live-engine'
+import type { AgentHost } from '@/agent/host'
+import { runTool } from '@/agent/run'
+import { createAudioTestHost } from '@/agent/testing-engine'
+
+import { toggleStrip } from './mix-keys'
+
+// A tool's result is plain JSON; a test reads into it where it asserts.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Result = Record<string, any>
+
+async function ok(host: AgentHost, name: string, args: unknown = {}): Promise<Result> {
+  const outcome = await runTool(host, name, args, 'script')
+  if (!outcome.ok) throw new Error(`${name} was refused: ${outcome.error}`)
+  return outcome.result as Result
+}
+
+const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
+
+const engines: LiveEngine[] = []
+
+async function audioHost() {
+  const made = await createAudioTestHost({ library: [RAIN] })
+  engines.push(made.engine)
+  return made
+}
+
+afterEach(async () => {
+  for (const engine of engines.splice(0)) await engine.close()
+})
+
+describe('toggleStrip', () => {
+  it('mutes and unmutes a painted sound as an edit of the arrangement, one undo step each', async () => {
+    const { host, engine } = await audioHost()
+    // The sound gets its strip, as painting its first stroke gives it one.
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1 })
+    const strip = engine.brushTrack(RAIN.id)!.track.strip
+
+    toggleStrip(engine, strip, 'mute')
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds[0]).toMatchObject({ soundId: RAIN.id, mute: true, solo: false })
+    expect(strip.mute).toBe(true)
+
+    toggleStrip(engine, strip, 'mute')
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds[0].mute).toBe(false)
+
+    // Undo walks back through the two presses.
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).sounds[0].mute).toBe(true)
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).sounds[0].mute).toBe(false)
+  })
+
+  it('solos a painted sound and leaves its mute alone', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1 })
+    toggleStrip(engine, engine.brushTrack(RAIN.id)!.track.strip, 'solo')
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds[0]).toMatchObject({ mute: false, solo: true })
+  })
+
+  it('reads the press off the document, so two presses before the engine catches up still cancel out', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1 })
+    const strip = engine.brushTrack(RAIN.id)!.track.strip
+    toggleStrip(engine, strip, 'mute')
+    toggleStrip(engine, strip, 'mute')
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).sounds[0].mute).toBe(false)
+  })
+
+  it('mutes the keys through the arrangement too, and solos the mic on the engine itself', async () => {
+    const { host, engine } = await audioHost()
+    toggleStrip(engine, engine.synth.strip, 'mute')
+    await engine.whenRendered()
+    toggleStrip(engine, engine.input.strip, 'solo')
+    expect((await ok(host, 'get_mix')).channels).toEqual([
+      { channel: 'instrument', name: 'Keys', mute: true, solo: false },
+      { channel: 'input', name: 'Mic', mute: false, solo: true },
+    ])
+    expect(engine.input.strip.solo).toBe(true)
+  })
+})

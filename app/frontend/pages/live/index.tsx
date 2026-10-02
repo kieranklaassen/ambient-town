@@ -52,7 +52,13 @@ import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-stri
 import ExportButton from './export-button'
 import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
 import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
-import { chordPickDegree, isChordPick, type ShortcutAction } from './keymap'
+import {
+  chordPickDegree,
+  isChordPick,
+  isMixerMute,
+  mixerMuteIndex,
+  type ShortcutAction,
+} from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
@@ -67,9 +73,12 @@ import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-br
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
+import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
+import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
+  ZOOM_MIN,
   clampZoom,
   readStoredFollow,
   readStoredZoom,
@@ -86,6 +95,7 @@ import {
   duplicateClip,
   effectiveFades,
   eraseSpan,
+  moveClip,
   reverseClip,
   setClipGain,
   setFadeIn,
@@ -93,8 +103,11 @@ import {
 } from './timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
+  LOOP_LENGTH_SEC,
+  SNAP_SEC,
   clampRows,
   createSampleRegion,
+  snapSec,
   type SampleRegion,
 } from './timeline-model'
 import Transport from './transport'
@@ -249,6 +262,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const [followHeld, setFollowHeld] = useState(false)
   // Whether a click on a row of the browser plays it as well as picking it.
   const [previewMode, setPreviewMode] = useState(() => readStoredPreviewMode(browserStorage()))
+  // Whether the computer's letter keys play notes or are shortcuts, as in Live (M).
+  const [computerKeys, setComputerKeys] = useState(() => readStoredComputerKeys(browserStorage()))
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
@@ -541,6 +556,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   function changeScheme(next: Scheme) {
     setScheme(next)
     storeScheme(browserStorage(), next)
+  }
+
+  function changeComputerKeys(on: boolean) {
+    setComputerKeys(on)
+    storeComputerKeys(browserStorage(), on)
   }
 
   function changePreviewMode(on: boolean) {
@@ -1085,12 +1105,71 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setSelectedId(null)
   }
 
+  // Audio is running and there is something to render: a stroke, a held note or the chords.
+  const canExport =
+    started && (regions.some((region) => !region.muted) || latched.length > 0 || chords.tools.playing)
+
+  /**
+   * A press on the field takes the keys with it. The field keeps a press from
+   * moving the focus, so a knob touched earlier would go on taking the arrow
+   * keys meant for the stroke just picked.
+   */
+  const selectOnField = useCallback((clipId: string | null) => {
+    setSelectedId(clipId)
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
+  }, [])
+
   const beginGesture = useCallback(() => arrangement.beginGesture(), [arrangement])
   const endGesture = useCallback(() => arrangement.endGesture(), [arrangement])
+
+  /** The arrow keys, as in Live: the selected stroke moves a grid step, and with none selected the playhead does. */
+  function nudge(direction: 1 | -1) {
+    if (selected) {
+      const moved = moveClip(selected, snapSec(selected.startSec + direction * SNAP_SEC) - selected.startSec)
+      if (moved !== selected) changeClip(moved)
+      return
+    }
+    const next = snapSec(playheadSec + direction * SNAP_SEC)
+    placePlayhead(Math.min(LOOP_LENGTH_SEC - SNAP_SEC, Math.max(0, next)))
+  }
+
+  /** F1 to F8: the mixer's strips in the order it draws them, every painted sound, then the keys, then the mic. */
+  function toggleStripMute(index: number) {
+    const engine = engineRef.current
+    if (!engine) return
+    if (index < mixChannels.length) {
+      toggleStrip(engine, mixChannels[index].track.strip, 'mute')
+    } else if (index === mixChannels.length) {
+      toggleStrip(engine, engine.synth.strip, 'mute')
+    } else if (index === mixChannels.length + 1) {
+      // The mic's mute is its monitor switch, turned round.
+      changeControl('input.monitor', controlsRef.current['input.monitor'] < 0.5 ? 1 : 0)
+    }
+  }
+
+  /** S: solo on the strip of the sound that is selected, or that the brush holds. */
+  function toggleActiveSolo() {
+    const engine = engineRef.current
+    const strip = activeSound && engine?.brushTrack(activeSound.sampleId)?.track.strip
+    if (engine && strip) toggleStrip(engine, strip, 'solo')
+  }
+
+  /** Mod+M: the MIDI map, in the Keys chain where it lives, opened or closed. */
+  function toggleMidiMap() {
+    setDeviceChannel('instrument')
+    setStripView('chain')
+    const map = document.querySelector<HTMLDetailsElement>('[data-testid="midi-map"]')
+    if (map) map.open = !map.open
+  }
 
   function handleShortcut(action: ShortcutAction) {
     if (isChordPick(action)) {
       chords.tools.onSwap(chordPickDegree(action))
+      return
+    }
+    if (isMixerMute(action)) {
+      toggleStripMute(mixerMuteIndex(action))
       return
     }
     switch (action) {
@@ -1118,6 +1197,18 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       case 'view.zoomOut':
         changeZoom(stepZoom(zoom, -1))
         return
+      case 'view.zoomAll':
+        changeZoom(ZOOM_MIN)
+        return
+      case 'view.mixer':
+        setStripView(stripView === 'mix' ? 'chain' : 'mix')
+        return
+      case 'view.settings':
+        setSettingsOpen(true)
+        return
+      case 'view.midiMap':
+        toggleMidiMap()
+        return
       case 'transport.record':
         recording.toggle()
         return
@@ -1133,12 +1224,18 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       case 'session.save':
         saveNow()
         return
+      case 'session.export':
+        if (canExport) void exportWav()
+        return
       case 'browser.focusFilter':
         document
           .querySelector<HTMLInputElement>(
             '[data-testid="sample-filter"], [data-testid="patch-filter"]',
           )
           ?.focus()
+        return
+      case 'keyboard.toggle':
+        changeComputerKeys(!computerKeys)
         return
       case 'keyboard.octaveDown':
       case 'keyboard.octaveUp':
@@ -1160,6 +1257,13 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       case 'tool.automate':
         setTool('automate')
         return
+      case 'tool.drawMode':
+        // Live's B: into the pencil, and out of it again.
+        setTool(tool === 'paint' ? 'select' : 'paint')
+        return
+      case 'tool.automationMode':
+        setTool(tool === 'automate' ? 'select' : 'automate')
+        return
       case 'stroke.delete':
         if (selected) removeClip(selected.id)
         return
@@ -1171,6 +1275,15 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
         return
       case 'stroke.duplicate':
         duplicateSelected()
+        return
+      case 'nudge.left':
+        nudge(-1)
+        return
+      case 'nudge.right':
+        nudge(1)
+        return
+      case 'mixer.solo':
+        toggleActiveSolo()
         return
       case 'chord.nudgeDown':
         chords.tools.onNudge(-1)
@@ -1198,7 +1311,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     }
   }
 
-  useLiveShortcuts({ onAction: handleShortcut, overlayOpen: shortcutsOpen || settingsOpen })
+  useLiveShortcuts({
+    onAction: handleShortcut,
+    overlayOpen: shortcutsOpen || settingsOpen,
+    computerKeys,
+  })
 
   function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
     const info = sampleInfo.get(sample.sampleId)
@@ -1242,6 +1359,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     audio: { started, status: audioStatus, error: startError },
     scheme,
     previewMode,
+    computerKeys,
     panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows },
     stripView,
     agentPane,
@@ -1321,6 +1439,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     startAudio: retryAudio,
     setScheme: changeScheme,
     setPreviewMode: changePreviewMode,
+    setComputerKeys: changeComputerKeys,
     setPanes,
     setStripView,
     setAgentPane,
@@ -1397,7 +1516,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
         data-lm-theme={scheme}
       >
         <Head title="Ambient Live" />
-        <ShortcutOverlay open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <ShortcutOverlay
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+          computerKeys={computerKeys}
+        />
         <AgentWindow
           model={agent.window}
           storage={browserStorage()}
@@ -1508,10 +1631,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             </button>
           )}
           <ExportButton
-            enabled={
-              started &&
-              (regions.some((region) => !region.muted) || latched.length > 0 || chords.tools.playing)
-            }
+            enabled={canExport}
             exporting={exporting}
             onExport={() => void exportWav()}
           />
@@ -1649,7 +1769,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onErase={eraseClip}
           onGestureStart={beginGesture}
           onGestureEnd={endGesture}
-          onSelect={setSelectedId}
+          onSelect={selectOnField}
           onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
@@ -1749,6 +1869,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             scale,
             onScaleChange: (next) => arrangement.setKey(next),
             latched,
+            computerKeys,
+            onComputerKeysChange: changeComputerKeys,
           }}
           chords={chords.tools}
           surface={surface}

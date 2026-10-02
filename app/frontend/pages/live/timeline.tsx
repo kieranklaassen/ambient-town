@@ -42,7 +42,7 @@ import {
 import {
   LOOP_LENGTH_SEC,
   ROW_PX,
-  SNAP_SEC,
+  dragSnapSec,
   createSampleRegion,
   snapSec,
   type AutomationPoint,
@@ -506,7 +506,7 @@ export default function Timeline({
       onFollowHold('edit')
       capture(event)
       event.preventDefault()
-      const stepSec = event.altKey ? 0 : SNAP_SEC
+      const stepSec = dragSnapSec(event)
       const span = paintedSpan(at.sec, at.sec, stepSec)
       const info = sampleInfo.get(brush.sampleId)
       const region = createSampleRegion({
@@ -553,7 +553,7 @@ export default function Timeline({
       if (!gesture.moved) return
       const clip = regionsRef.current.find((region) => region.id === gesture.id)
       if (!clip) return
-      const span = paintedSpan(gesture.anchorSec, at.sec, event.altKey ? 0 : SNAP_SEC)
+      const span = paintedSpan(gesture.anchorSec, at.sec, dragSnapSec(event))
       if (span.startSec === clip.startSec && span.durationSec === clip.durationSec) return
       onClipChange({ ...clip, ...span })
       return
@@ -622,7 +622,7 @@ export default function Timeline({
         if (gesture.pressedId) onClipRemove(gesture.pressedId)
         return
       }
-      const step = event.altKey ? 0 : SNAP_SEC
+      const step = dragSnapSec(event)
       const from = snapSec(Math.min(gesture.fromSec, at.sec), step)
       const to = snapSec(Math.max(gesture.fromSec, at.sec), step)
       // One drag of the eraser is one edit, however many strokes it crosses.
