@@ -13,8 +13,10 @@
 //   track  brush-<sampleId>      that sound's strokes, as clips
 //     insert brush-<id>-trim     a utility the level lane writes to
 //   lane   brush-<id>-level      the strokes' level automation, in dB
+//   master insert                the limiter every piece starts with, last
 //   meta   key, chords           the key of the scale bar and the chord loop
 //   meta   depth                 how much a stroke's height on the field does to its sound
+//   meta   masterLimiter         that the piece has been given its limiter
 //   transport.seed               what everything left to chance is drawn from
 //
 // A sound's source, track and lane are made together the first time the sound
@@ -25,18 +27,27 @@
 // The synth track is there from the start. An arrangement saved before the
 // instrument was part of the document has none; `upgradeOps` gives it one
 // with the sine core on it, which is what such an arrangement played.
+//
+// So is a limiter on the master, set very soft: the mix cannot leave the page
+// over full scale, and under that it is left alone. It is an effect of the
+// master's chain like any other, so it can be switched off, turned or taken
+// away, and that is kept: a piece is given its limiter once (`upgradeOps` for
+// one saved before there was one) and `meta.masterLimiter` says it has been.
 
 import {
+  MASTER_OWNER,
   allDevices,
   createScore,
   defaultStrip,
   findTrack,
   groupDestination,
   masterDestination,
+  patchEffectOps,
   validateScore,
   type DeviceRegistry,
   type JsonObject,
   type Operation,
+  type Patch,
   type Score,
   type ScoreAudioTrack,
   type ScoreDevice,
@@ -73,6 +84,14 @@ export const DEPTH_META = 'depth'
  * says what that does.
  */
 export const AGE_META = 'age'
+/**
+ * The entry that holds the timeline's markers: `{ list: [{ id, sec, name? }] }`.
+ * `pages/live/markers.ts` reads and writes it.
+ */
+export const MARKERS_META = 'markers'
+
+/** The entry that says the piece has been given its master limiter: `{ given: true }`. */
+export const MASTER_LIMITER_META = 'masterLimiter'
 
 /** The seed a piece starts on (`audio/passes.ts` says what it is drawn for). */
 export const NEW_PIECE_SEED = 1
@@ -81,6 +100,22 @@ export const NEW_PIECE_SEED = 1
 export const SYNTH_TRACK = 'synth'
 /** The app's own sine core, as the engine's registry knows it: what the keys play until another instrument is picked. */
 export const BUILT_IN_INSTRUMENT = 'sine'
+
+/** The registry device that limits the master: the Limit cell of the Master strip. */
+export const MASTER_LIMITER = 'ambient-limiter'
+/**
+ * What it is set to in a piece that starts with it, very soft: nothing is
+ * pushed into it, so it does nothing until the mix comes within 1.5 dB of
+ * full scale, and then it rides a sustained over down slowly ahead of a
+ * true-peak ceiling at -1 dB. These are the device's own "Master" settings,
+ * written out so a saved piece keeps them whatever that preset becomes.
+ */
+export const MASTER_LIMITER_PARAMS: Readonly<Record<string, number>> = {
+  ceiling: -1,
+  gain: 0,
+  release: 1.5,
+  ride: 1,
+}
 
 const BRUSH_PREFIX = 'brush-'
 
@@ -131,7 +166,16 @@ function synthTrack(score: Score): ScoreInstrumentTrack {
   }
 }
 
-/** An arrangement with nothing painted: the clips group, the instrument and the loop. */
+function masterLimiter(score: Score): ScoreDevice {
+  return {
+    id: freshDeviceId(score, MASTER_LIMITER),
+    deviceId: MASTER_LIMITER,
+    params: { ...MASTER_LIMITER_PARAMS },
+    bypass: false,
+  }
+}
+
+/** An arrangement with nothing painted: the clips group, the instrument, the loop and the master's limiter. */
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Town' })
   score.transport.loop = { enabled: true, lengthSec: LOOP_LENGTH_SEC }
@@ -140,7 +184,26 @@ export function createArrangementScore(): Score {
     { id: CLIPS_GROUP, name: 'Clips', destination: masterDestination(), strip: defaultStrip() },
   ]
   score.tracks = [synthTrack(score)]
+  score.master.inserts = [masterLimiter(score)]
+  score.meta = { [MASTER_LIMITER_META]: { given: true } }
   return score
+}
+
+/** The limiter on the document's master, on or bypassed: the last one when there are several. */
+export function masterLimiterOf(score: Score): ScoreDevice | null {
+  const limiters = score.master.inserts.filter((device) => device.deviceId === MASTER_LIMITER)
+  return limiters[limiters.length - 1] ?? null
+}
+
+/**
+ * Where an effect added to a chain goes when nobody says where: the end, and
+ * on the master in front of the limiter when that is the last thing there, so
+ * the ceiling stays after whatever is added. Undefined is the end.
+ */
+export function addedEffectIndex(score: Score, owner: string): number | undefined {
+  if (owner !== MASTER_OWNER) return undefined
+  const last = score.master.inserts.length - 1
+  return last >= 0 && score.master.inserts[last].deviceId === MASTER_LIMITER ? last : undefined
 }
 
 /** The instrument the document puts under the keys, or null in one that has no synth track yet. */
@@ -150,8 +213,34 @@ export function instrumentOf(score: Score): ScoreDevice | null {
 }
 
 /**
+ * The edits that put a chain on `owner` in place of the effects it has, after
+ * its first `pinned` inserts. On the master the limiter stays, on or off as
+ * it was, and ends up last: a chain is what comes before the ceiling. A chain
+ * that brings a limiter of its own puts that one in its place.
+ */
+export function chainOps(
+  score: Score,
+  owner: string,
+  chain: Pick<Patch, 'effects'>,
+  pinned = 0,
+): Operation[] {
+  const ops = patchEffectOps(score, owner, chain, { pinned })
+  const limiter = owner === MASTER_OWNER ? masterLimiterOf(score) : null
+  if (!limiter || chain.effects.some((effect) => effect.deviceId === MASTER_LIMITER)) return ops
+  // Everything but the limiter comes off, and the chain goes in front of it in order.
+  let added = 0
+  return ops.flatMap((op): Operation[] => {
+    if (op.type === 'device.remove') return op.id === limiter.id ? [] : [op]
+    if (op.type === 'device.add') return [{ ...op, index: pinned + added++ }]
+    return [op]
+  })
+}
+
+/**
  * What it takes to bring a document written by an earlier build up to this
- * one: the synth track and the seed, when it has none. Nothing for a current
+ * one: the synth track and the seed, when it has none, and the master's
+ * limiter for a piece that was never given one. A piece saved with a limiter
+ * on its master keeps that one as it is, on or off. Nothing for a current
  * document.
  */
 export function upgradeOps(score: Score): Operation[] {
@@ -161,6 +250,12 @@ export function upgradeOps(score: Score): Operation[] {
   }
   if (score.transport.seed === undefined) {
     ops.push({ type: 'transport.seed', seed: NEW_PIECE_SEED })
+  }
+  if (score.meta?.[MASTER_LIMITER_META] === undefined) {
+    if (!masterLimiterOf(score)) {
+      ops.push({ type: 'device.add', owner: MASTER_OWNER, device: masterLimiter(score) })
+    }
+    ops.push({ type: 'score.setMeta', patch: { [MASTER_LIMITER_META]: { given: true } } })
   }
   return ops
 }

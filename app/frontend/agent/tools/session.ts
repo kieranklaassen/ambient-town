@@ -10,6 +10,7 @@ import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
 import { agentGuide } from '../guide'
+import { describeMarkers } from './markers'
 import type { AgentHost } from '../host'
 import {
   NO_ARGUMENTS,
@@ -169,6 +170,8 @@ export function describeState(host: AgentHost) {
       snapSec: SNAP_SEC,
       follow: state.follow,
       zoom: round(state.zoom, 2),
+      // Places to send the playhead to, counted from the left (set_marker, go_to_marker).
+      markers: describeMarkers(host),
     },
     timeline: {
       strokes: strokes.length,
@@ -359,7 +362,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
-      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "chain": one channel drawn as a signal chain; "mix": the mixer, an upright strip for every painted sound, the keys, the mic and the master), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
       browserMode: choice('What the browser lists.', ['samples', 'presets', 'chains']),

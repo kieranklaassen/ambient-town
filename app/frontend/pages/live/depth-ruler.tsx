@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { DEPTH_ROWS, placeAt, strokeCentreRow, type StrokePlace, type StrokeRows } from './paint-depth'
@@ -91,6 +93,8 @@ interface DepthRulerProps {
   rowPx?: number
   /** The stroke whose place is pointed out: the selected one. */
   marked: StrokeRows | null
+  /** What sits under the ruler's own heading, beside the lane under the seconds: the markers' Set cell. */
+  corner?: ReactNode
 }
 
 export default function DepthRuler({
@@ -98,6 +102,7 @@ export default function DepthRuler({
   heightPx,
   rowPx = ROW_PX,
   marked,
+  corner,
 }: DepthRulerProps) {
   const markedRow = marked ? strokeCentreRow(marked) : null
   const markedPlace = markedRow === null ? null : placeAt(markedRow, amount)
@@ -108,11 +113,11 @@ export default function DepthRuler({
       title="Depth: a stroke lower on the field plays quieter, duller, off to a side and further into the room. The numbers are dB, the line is left to right."
       data-testid="depth-ruler"
       data-depth={amount}
-      aria-hidden="true"
       {...infoProps('Depth ruler', depthRulerInfo(amount, markedPlace))}
     >
       <div
         className="h-5 shrink-0 border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim"
+        aria-hidden="true"
         {...infoProps(
           'Depth',
           `Heads the ruler down the left of the field: what a stroke's height does to its sound. Depth is at ${Math.round(amount * 100)} percent, set with Depth in the toolbar.`,
@@ -120,7 +125,8 @@ export default function DepthRuler({
       >
         Depth
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      {corner}
+      <div className="relative min-h-0 flex-1 overflow-hidden" aria-hidden="true">
         {depthMarks(heightPx, amount, rowPx).map((mark) => (
           <span
             key={mark.y}

@@ -14,6 +14,7 @@ import {
   sessionName,
   storeSessionLink,
   takesIn,
+  takesNamedBy,
   unpackSession,
   type Account,
   type SavedSummary,
@@ -250,7 +251,7 @@ export function useSavedSessions({
           throw new Error('This saved session cannot be read by this version of the app.')
         }
         // Its takes come first: the strokes that use them have something to play.
-        const moved = await fetchTakes(target, takesRef.current, saved.takes)
+        const moved = await fetchTakes(target, takesRef.current, saved.takes, takesNamedBy(saved))
         const score = unpackSession(saved, made, moved)
         swapRef.current(score)
         relink({ id: saved.id, name: saved.name, edited: false })

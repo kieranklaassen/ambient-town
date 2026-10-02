@@ -11,8 +11,10 @@ import {
 
 import {
   AGENT_AUTHOR,
+  controlTargetKey,
   encodeWav,
   type Author,
+  type ControlSurfaceChange,
   type PlanarAudio,
   type Score,
   type StorageLike,
@@ -35,6 +37,7 @@ import {
 import { describeFactoryDevice, planarFromSample, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import {
+  KEY_MAP_STORAGE_KEY,
   clampLiveControl,
   createLiveControlSurface,
   defaultLiveControls,
@@ -74,11 +77,36 @@ import {
   isChordPick,
   isMixerMute,
   mixerMuteIndex,
+  shortcutLabel,
   type ShortcutAction,
 } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
+import MapOverlay from './map-overlay'
+import MapPanel from './map-panel'
+import {
+  MAP_SKIP,
+  MARKER_NEXT_ACTION,
+  MARKER_PREVIOUS_ACTION,
+  MARKER_SET_ACTION,
+  findMapSpots,
+  markerJumpNumber,
+  markerMapTargets,
+  uiAction,
+} from './map-targets'
+import {
+  addMarker,
+  markerAt,
+  markerByNumber,
+  markerPlaceFor,
+  moveMarker,
+  nextMarker,
+  previousMarker,
+  removeMarker,
+  renameMarker,
+  type Marker,
+} from './markers'
 import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import { pickPrefs } from './pick-prefs'
@@ -150,10 +178,11 @@ import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
+import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
 import { useStrokeAge } from './use-stroke-age'
-import { useTakes } from './use-takes'
+import { takesNamed, useTakes } from './use-takes'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
 
@@ -221,8 +250,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // One surface for the page's life: it holds the stored mapping table (U27's
   // format-1 table included) before audio starts and binds to the engine once
   // there is one; every edit saves.
+  // What a mapped key or pad does when it is an action of the page (a marker
+  // to jump to, a button to press): set on every render, so it acts on the
+  // page as it is now.
+  const mapActionRef = useRef<(id: string) => (() => void) | undefined>(() => undefined)
   const [surface] = useState(() =>
-    createLiveControlSurface(() => engineRef.current, { storage: browserStorage() }),
+    createLiveControlSurface(() => engineRef.current, {
+      storage: browserStorage(),
+      action: (id) => mapActionRef.current(id),
+    }),
+  )
+  // The computer's keys have a table of their own, as in Live: a control can
+  // have a key and a controller both.
+  const [keySurface] = useState(() =>
+    createLiveControlSurface(() => engineRef.current, {
+      storage: browserStorage(),
+      key: KEY_MAP_STORAGE_KEY,
+      action: (id) => mapActionRef.current(id),
+    }),
   )
   // Set when the saved arrangement could not be played and the engine started on an empty one.
   const [unplayableNote, setUnplayableNote] = useState<string | null>(null)
@@ -246,6 +291,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     depth,
     seed,
     age,
+    markers,
     canUndo,
     canRedo,
     saveState,
@@ -271,8 +317,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
-  // What has been recorded from the live input, kept in this browser.
-  const takes = useTakes()
+  // What has been recorded from the live input, kept in this browser. The
+  // takes the piece and the made sounds name hold their numbers, audio or not.
+  const namedTakes = useMemo(() => takesNamed(sounds, madeLibrary.sounds), [sounds, madeLibrary.sounds])
+  const takes = useTakes(namedTakes)
   // Signing in, and the sessions saved to the account: the one on the field
   // is still kept in this browser, as it is with nobody signed in.
   const saved = useSavedSessions({
@@ -351,6 +399,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const brushColoursRef = useRef(brushColours)
   brushColoursRef.current = brushColours
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // The marker picked in its lane: the arrows, Delete and Rename are about it while it is.
+  const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
+  const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
   // How far the timeline is zoomed in, and whether it follows the playhead.
   const [zoom, setZoom] = useState(() => readStoredZoom(browserStorage()))
@@ -458,6 +509,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   } = useWorkstationPanes(browserStorage(), agent.window.open)
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
+  // A marker an undo took away is no longer the one selected.
+  const selectedMarker = useMemo(
+    () => markers.find((marker) => marker.id === pickedMarkerId) ?? null,
+    [markers, pickedMarkerId],
+  )
+  // One thing is selected at a time: picking a stroke lets go of the marker.
+  useEffect(() => {
+    if (selectedId !== null) setPickedMarkerId(null)
+  }, [selectedId])
   const selected = useMemo(
     () => regions.find((region) => region.id === selectedId) ?? null,
     [regions, selectedId],
@@ -579,6 +639,72 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     [locate],
   )
+
+  // Markers ---------------------------------------------------------------------
+
+  /** Picks a marker, or none; the keys go to the field with it, as with a stroke. */
+  const selectMarker = useCallback((markerId: string | null) => {
+    setPickedMarkerId(markerId)
+    if (markerId === null) return
+    setSelectedId(null)
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
+  }, [])
+
+  /** Sets a marker at a place and picks it; where one stands already, that one is picked. */
+  const setMarkerAt = useCallback(
+    (sec: number, name?: string): Marker | null => {
+      const edit = addMarker(arrangement.snapshot.markers, sec, name === undefined ? {} : { name })
+      if (!edit.marker) return null
+      arrangement.setMarkers(edit.markers, 'Set marker')
+      selectMarker(edit.marker.id)
+      return edit.marker
+    },
+    [arrangement, selectMarker],
+  )
+
+  const removeMarkerById = useCallback(
+    (markerId: string) => {
+      arrangement.setMarkers(removeMarker(arrangement.snapshot.markers, markerId), 'Remove marker')
+      setPickedMarkerId((picked) => (picked === markerId ? null : picked))
+      setRenamingMarkerId((renaming) => (renaming === markerId ? null : renaming))
+    },
+    [arrangement],
+  )
+
+  // Stopped, the playhead can stand on a marker; playing, it only passes them.
+  const markerAtPlayhead = useMemo(
+    () => (transport === 'playing' ? null : markerAt(markers, playheadSec)),
+    [markers, playheadSec, transport],
+  )
+
+  /** Set, as in Live: a marker where the playhead is, or the one it stands on taken away. */
+  function toggleMarkerAtPlayhead() {
+    const playing = transportRef.current === 'playing'
+    const there = playing ? null : markerAt(arrangement.snapshot.markers, playheadSec)
+    if (there) removeMarkerById(there.id)
+    else setMarkerAt(markerPlaceFor(playheadSec, playing))
+  }
+
+  const jumpToMarker = useCallback((marker: Marker) => placePlayhead(marker.sec), [placePlayhead])
+
+  /** The marker before the playhead, or the next one. Before the first one is the start, as in Live. */
+  function stepMarker(direction: 1 | -1) {
+    const list = arrangement.snapshot.markers
+    if (direction > 0) {
+      const next = nextMarker(list, playheadSec)
+      if (next) placePlayhead(next.sec)
+      return
+    }
+    const previous = previousMarker(list, playheadSec, transportRef.current === 'playing')
+    placePlayhead(previous?.sec ?? 0)
+  }
+
+  /** Marker `number`, counted from the left from 1: what a key or a pad mapped to it does. */
+  function jumpToMarkerNumber(number: number) {
+    const marker = markerByNumber(arrangement.snapshot.markers, number)
+    if (marker) placePlayhead(marker.sec)
+  }
 
   const changeExportPasses = useCallback((next: number) => {
     const kept = clampExportPasses(next)
@@ -850,21 +976,25 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     changeControl(REVERB_SETTING_TARGETS[field], value)
   }
 
-  // A controller writes to the engine through the surface; the knobs follow.
-  useEffect(
-    () =>
-      surface.onChange((change) => {
-        if (change.type !== 'applied' || change.unit === null) return
-        const spec = liveControlFor(change.change.target)
-        if (!spec) return
-        controlsRef.current = {
-          ...controlsRef.current,
-          [spec.id]: liveControlFromUnit(spec, change.unit),
-        }
-        setControls(controlsRef.current)
-      }),
-    [surface],
-  )
+  // A controller or a mapped key writes to the engine through its surface; the knobs follow.
+  useEffect(() => {
+    const follow = (change: ControlSurfaceChange) => {
+      if (change.type !== 'applied' || change.unit === null) return
+      const spec = liveControlFor(change.change.target)
+      if (!spec) return
+      controlsRef.current = {
+        ...controlsRef.current,
+        [spec.id]: liveControlFromUnit(spec, change.unit),
+      }
+      setControls(controlsRef.current)
+    }
+    const offMidi = surface.onChange(follow)
+    const offKeys = keySurface.onChange(follow)
+    return () => {
+      offMidi()
+      offKeys()
+    }
+  }, [surface, keySurface])
 
   // Live input -----------------------------------------------------------------
 
@@ -1383,6 +1513,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
     keep.clear()
     setSelectedId(null)
+    setPickedMarkerId(null)
+    setRenamingMarkerId(null)
     setUnplayableNote(null)
     setExportNote(null)
     setSessionError(null)
@@ -1416,6 +1548,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    */
   const selectOnField = useCallback((clipId: string | null) => {
     setSelectedId(clipId)
+    setPickedMarkerId(null)
     const focused = document.activeElement
     if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
   }, [])
@@ -1425,6 +1558,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /** The arrow keys, as in Live: the selected stroke moves a grid step, and with none selected the playhead does. */
   function nudge(direction: 1 | -1) {
+    if (selectedMarker) {
+      arrangement.setMarkers(
+        moveMarker(markers, selectedMarker.id, snapSec(selectedMarker.sec + direction * SNAP_SEC)),
+        'Move marker',
+      )
+      return
+    }
     if (selected) {
       const moved = moveClip(selected, snapSec(selected.startSec + direction * SNAP_SEC) - selected.startSec)
       if (moved !== selected) changeClip(moved)
@@ -1455,12 +1595,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (engine && strip) toggleStrip(engine, strip, 'solo')
   }
 
-  /** Mod+M: the MIDI map, in the Keys chain where it lives, opened or closed. */
-  function toggleMidiMap() {
-    setDeviceChannel('instrument')
-    setStripView('chain')
-    const map = document.querySelector<HTMLDetailsElement>('[data-testid="midi-map"]')
-    if (map) map.open = !map.open
+  // Key Map and MIDI Map: in either mode a click picks a control, and the
+  // next key or controller move is given to it.
+  const mapping = useMapping({
+    keys: keySurface,
+    midi: surface,
+    storage: browserStorage(),
+    blocked: shortcutsOpen || settingsOpen || sessionPanel !== null,
+  })
+  mapActionRef.current = (id) => {
+    const marker = markerJumpNumber(id)
+    if (marker !== null) return () => jumpToMarkerNumber(marker)
+    switch (id) {
+      case MARKER_SET_ACTION:
+        return toggleMarkerAtPlayhead
+      case MARKER_PREVIOUS_ACTION:
+        return () => stepMarker(-1)
+      case MARKER_NEXT_ACTION:
+        return () => stepMarker(1)
+    }
+    return uiAction(id)
   }
 
   function handleShortcut(action: ShortcutAction) {
@@ -1507,7 +1661,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         setSettingsOpen(true)
         return
       case 'view.midiMap':
-        toggleMidiMap()
+        mapping.toggle('midi')
+        return
+      case 'view.keyMap':
+        mapping.toggle('key')
         return
       case 'view.info':
         setInfoView(!infoView)
@@ -1577,7 +1734,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         setTool(tool === 'automate' ? 'select' : 'automate')
         return
       case 'stroke.delete':
-        if (selected) removeClip(selected.id)
+        // What is selected goes: a marker, or a stroke.
+        if (selectedMarker) removeMarkerById(selectedMarker.id)
+        else if (selected) removeClip(selected.id)
+        return
+      case 'marker.set':
+        toggleMarkerAtPlayhead()
+        return
+      case 'marker.previous':
+        stepMarker(-1)
+        return
+      case 'marker.next':
+        stepMarker(1)
+        return
+      case 'marker.rename':
+        if (selectedMarker) setRenamingMarkerId(selectedMarker.id)
         return
       case 'stroke.mute':
         if (selected) changeClip({ ...selected, muted: !selected.muted })
@@ -1635,6 +1806,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onAction: handleShortcut,
     overlayOpen: shortcutsOpen || settingsOpen || sessionPanel !== null,
     computerKeys,
+    markerSelected: selectedMarker !== null,
+    takeKey: mapping.takeKey,
   })
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
@@ -1746,6 +1919,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     brush: brushSample,
     brushRows,
     selectedId,
+    selectedMarkerId: selectedMarker?.id ?? null,
+    map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
     activeSound,
     instrumentId,
@@ -1807,6 +1982,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     made,
     proposals,
     surface,
+    keySurface,
     noteRouter,
     plugins: pluginHost,
     picks: pickPrefs(),
@@ -1852,6 +2028,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setBrushRows: (rows) => setBrushRows(clampRows(rows)),
     setTool,
     select: setSelectedId,
+    selectMarker,
     ensureSound,
     keepProposals,
     dropProposals,
@@ -1867,6 +2044,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     previewChain: factory.previewChain,
     stopPreview: factory.preview.stop,
     setControl: changeControl,
+    setMapMode: (mode) => (mode === null ? mapping.leave() : mapping.enter(mode)),
+    pickMapTarget: mapping.select,
+    mapTargets: () => {
+      const onPage = findMapSpots(shellRef.current ?? document, engineRef.current)
+      const there = new Set(onPage.map((spot) => spot.key))
+      return [
+        ...onPage.map(({ target, label }) => ({ target, label })),
+        ...markerMapTargets().filter((item) => !there.has(controlTargetKey(item.target))),
+      ]
+    },
+    mapLabel: mapping.labelFor,
+    mapControl: mapping.map,
+    unmapControl: mapping.unmap,
+    clearMap: mapping.clear,
     setLatch,
     setScaleOn,
     setScale: (next) => arrangement.setKey(next),
@@ -1949,7 +2140,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           )}
         >
           <div
-            className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5"
+            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1"
             {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
           >
             <span
@@ -1988,6 +2179,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             pass={pass}
             onPassChange={setPass}
             tape={tape}
+            markers={{
+              count: markers.length,
+              onPrevious: () => stepMarker(-1),
+              onNext: () => stepMarker(1),
+            }}
           />
           <HistoryControls
             canUndo={canUndo}
@@ -2156,6 +2352,48 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onOpenChange={setPerformanceOpen}
             deviceName={deviceName}
           />
+          <div className="flex items-stretch border-l border-al-border" role="group" aria-label="Mapping" {...{ [MAP_SKIP]: '' }}>
+            <button
+              type="button"
+              onClick={() => mapping.toggle('key')}
+              aria-pressed={mapping.mode === 'key'}
+              title={`Key Map: give a control or a marker a key of the computer keyboard (${shortcutLabel('view.keyMap')})`}
+              className={`al-cell w-[30px] px-0 ${mapping.mode === 'key' ? 'al-cell--on' : ''}`}
+              data-testid="key-map-toggle"
+              data-mappings={mapping.keyTable.length}
+              {...infoProps(
+                'Key Map',
+                infoText(
+                  mapping.mode === 'key'
+                    ? 'Key Map is on: click a boxed control or a marker, then press the key it should have. Press again, or Esc, to leave.'
+                    : 'Gives keys of the computer keyboard to buttons, markers and knobs, as in Ableton Live: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
+                  keyLine('view.keyMap'),
+                ),
+              )}
+            >
+              Key
+            </button>
+            <button
+              type="button"
+              onClick={() => mapping.toggle('midi')}
+              aria-pressed={mapping.mode === 'midi'}
+              title={`MIDI Map: give a control or a marker a knob, fader or pad of a controller (${shortcutLabel('view.midiMap')})`}
+              className={`al-cell w-[30px] border-r-0 px-0 ${mapping.mode === 'midi' ? 'al-cell--on' : ''}`}
+              data-testid="midi-map-toggle"
+              data-mappings={mapping.midiTable.length}
+              {...infoProps(
+                'MIDI Map',
+                infoText(
+                  mapping.mode === 'midi'
+                    ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
+                    : 'Gives the knobs, faders and pads of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
+                  keyLine('view.midiMap'),
+                ),
+              )}
+            >
+              MIDI
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setInfoView(!infoView)}
@@ -2293,6 +2531,30 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPointerUp={endDrag}
           />
         </SampleBrowser>
+        {mapping.mode !== null && (
+          <>
+            {/* In the browser's place, over it: the browser keeps its list and its search underneath. */}
+            <MapPanel
+              model={mapping}
+              kind={mapping.mode}
+              className="relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1"
+              style={paneVars({
+                col: 1,
+                span: layout.browserCols,
+                row: layout.contentStart,
+                rows: layout.contentRows,
+              })}
+            />
+            <MapOverlay
+              kind={mapping.mode}
+              table={mapping.table(mapping.mode)}
+              selectedKey={mapping.selected?.key ?? null}
+              waiting={mapping.waiting}
+              live={live}
+              onSelect={mapping.select}
+            />
+          </>
+        )}
         <Timeline
           className={`sg-col-1 ${layout.agentCols > 0 ? 'sg-span-1' : 'sg-span-edge'} sg-row-1 sg-rows-1`}
           style={paneVars({
@@ -2339,6 +2601,33 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onProposalDrop={(id) => dropProposals([id])}
           onProposalPress={hearProposal}
           onProposalHover={setProposalHover}
+          markers={{
+            list: markers,
+            selectedId: selectedMarker?.id ?? null,
+            renamingId: renamingMarkerId,
+            atPlayhead: markerAtPlayhead,
+            onToggleAtPlayhead: toggleMarkerAtPlayhead,
+            onAdd: (sec) => void setMarkerAt(sec),
+            onJump: jumpToMarker,
+            onPlay: (marker) => {
+              placePlayhead(marker.sec)
+              if (transportRef.current !== 'playing') changeTransport('playing')
+            },
+            onSelect: selectMarker,
+            onMove: (markerId, sec) =>
+              arrangement.setMarkers(moveMarker(arrangement.snapshot.markers, markerId, sec), 'Move marker'),
+            onMoveStart: beginGesture,
+            onMoveEnd: endGesture,
+            onRename: (markerId, name) => {
+              setRenamingMarkerId(null)
+              if (name !== null) {
+                arrangement.setMarkers(
+                  renameMarker(arrangement.snapshot.markers, markerId, name),
+                  'Name marker',
+                )
+              }
+            },
+          }}
           toolbar={
             <PaintToolbar
               tool={tool}
@@ -2486,6 +2775,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           }}
           chords={chords.tools}
           surface={surface}
+          midiMap={{ count: mapping.midiTable.length, on: mapping.mode === 'midi', onToggle: () => mapping.toggle('midi') }}
           push={push}
           liveInput={{
             input: liveInput,

@@ -21,6 +21,10 @@ export type ShortcutAction =
   | 'transport.continue'
   | 'transport.home'
   | 'transport.record'
+  | 'marker.set'
+  | 'marker.previous'
+  | 'marker.next'
+  | 'marker.rename'
   | 'transport.keep'
   | 'loop.toggle'
   | 'view.follow'
@@ -30,6 +34,7 @@ export type ShortcutAction =
   | 'view.mixer'
   | 'view.settings'
   | 'view.midiMap'
+  | 'view.keyMap'
   | 'view.info'
   | 'browser.focusFilter'
   | 'keyboard.toggle'
@@ -153,6 +158,8 @@ export interface KeyEventDescriptor {
   computerKeys: boolean
   /** True when the target moves with the arrow keys itself: a slider, a list, a menu. */
   arrowsTaken: boolean
+  /** A marker is selected in its lane: Rename is about it. */
+  markerSelected?: boolean
 }
 
 export interface ShortcutHelpEntry {
@@ -177,6 +184,10 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'transport.continue': 'Shift+Space',
   'transport.home': 'Home',
   'transport.record': 'F9',
+  'marker.set': 'Shift+M',
+  'marker.previous': ',',
+  'marker.next': '.',
+  'marker.rename': 'Mod+R',
   'transport.keep': 'Mod+Shift+C',
   'loop.toggle': 'Mod+L',
   'view.follow': 'Mod+Shift+F',
@@ -186,6 +197,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'view.mixer': 'Mod+Alt+M',
   'view.settings': 'Mod+,',
   'view.midiMap': 'Mod+M',
+  'view.keyMap': 'Mod+K',
   'view.info': '?',
   'browser.focusFilter': 'Mod+F',
   'keyboard.toggle': 'M',
@@ -250,15 +262,35 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     ],
   },
   {
+    title: 'Markers',
+    entries: [
+      {
+        keys: 'Shift+M',
+        description: 'Set a marker where the playhead is, or remove the one it stands on',
+        own: true,
+      },
+      { keys: ', / .', description: 'Send the playhead to the marker before it, or the next one', own: true },
+      {
+        keys: 'Click a marker',
+        description: 'Put the playhead on it; a double click plays from it, a drag moves it',
+      },
+      { keys: 'Mod+R', description: 'Name the selected marker' },
+      {
+        keys: 'Mod+K, then a marker, then a key',
+        description: 'Give a marker a key of its own: the key then sends the playhead there',
+      },
+    ],
+  },
+  {
     title: 'Editing',
     entries: [
       { keys: '0', description: 'Mute or unmute the selected stroke' },
       { keys: 'R', description: 'Play the selected stroke backwards, or forwards again' },
       { keys: 'Mod+D', description: 'Duplicate the selected stroke' },
-      { keys: 'Delete', description: 'Remove the selected stroke' },
+      { keys: 'Delete', description: 'Remove the selected stroke or marker' },
       {
         keys: '← / →',
-        description: 'Nudge the selected stroke one grid step; with none selected, the playhead',
+        description: 'Nudge the selected stroke or marker one grid step; with none selected, the playhead',
       },
       { keys: 'Alt+drag', description: 'Move or trim a stroke off the half-second grid' },
       { keys: 'Mod+Z', description: 'Undo the last edit to the arrangement' },
@@ -313,7 +345,16 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       { keys: 'F1 … F8', description: 'Mute or unmute strip 1 to 8 of the mixer' },
       { keys: 'S', description: 'Solo the selected sound', keysOff: true },
-      { keys: 'Mod+M', description: 'Show the MIDI map, to learn a controller' },
+      {
+        keys: 'Mod+M',
+        description:
+          'MIDI Map mode: click a control, then move a knob or hit a pad to give it that; Mod+M or Esc to leave',
+      },
+      {
+        keys: 'Mod+K',
+        description:
+          'Key Map mode: click a control, then press a key to give it that; a mapped key is no longer its shortcut',
+      },
     ],
   },
   {
@@ -507,7 +548,12 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
   if (bareKey(event) && !event.shiftKey) {
     if (event.code === 'BracketLeft') return 'chord.nudgeDown'
     if (event.code === 'BracketRight') return 'chord.nudgeUp'
+    // Markers: Live has no keys for its locators, so the two beside M step between them.
+    if (event.code === 'Comma') return 'marker.previous'
+    if (event.code === 'Period') return 'marker.next'
   }
+  // M is the computer keyboard's switch; shifted, it sets a marker.
+  if (bareKey(event) && event.shiftKey && letter === 'm') return 'marker.set'
   if (bareKey(event) && event.shiftKey) {
     const digit = /^Digit([1-7])$/.exec(event.code)
     if (digit) return CHORD_PICKS[Number(digit[1]) - 1]
@@ -537,6 +583,8 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
         return 'stroke.duplicate'
       case 'f':
         return 'browser.focusFilter'
+      case 'k':
+        return 'view.keyMap'
       case 'l':
         return 'loop.toggle'
       case 'm':
@@ -546,6 +594,9 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
         return 'session.new'
       case 'o':
         return 'session.open'
+      case 'r':
+        // Live's Rename. With no marker selected the key stays the browser's own (reload).
+        return event.markerSelected ? 'marker.rename' : null
       case 's':
         // The arrangement saves by itself; Mod+S saves it to the account, or writes it now, and keeps the browser's own save dialog away.
         return 'session.save'
@@ -625,6 +676,8 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'view.mixer':
     case 'view.settings':
     case 'view.midiMap':
+    case 'view.keyMap':
+    case 'marker.rename':
     case 'browser.focusFilter':
     case 'keyboard.octaveDown':
     case 'keyboard.octaveUp':
@@ -657,6 +710,9 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'stroke.mute':
     case 'stroke.reverse':
     case 'mixer.solo':
+    case 'marker.set':
+    case 'marker.previous':
+    case 'marker.next':
       return false
     default: {
       const _exhaustive: never = action

@@ -32,7 +32,7 @@ const TOOL_INFO: Record<StripToolId, string> = {
   eq: 'An EQ made for ambient sound: broad tone controls, and Clear, which turns down whatever rings on above the rest as layers and reverbs build up.',
   comp: 'A compressor made for ambient sound: a slow hand on the fader that rides swells over seconds, is not driven by sub rumble and leaves a dying tail to die away.',
   limit:
-    'A true-peak ceiling on the whole mix. It turns a sustained swell down smoothly first, so a drone leaning on it stays clean.',
+    'A true-peak ceiling on the whole mix, on from the start in every piece and set soft: it leaves quiet music as it is. It turns a sustained swell down smoothly first, so a drone leaning on it stays clean.',
 }
 
 /** What the bar along the foot of a cell measures. */

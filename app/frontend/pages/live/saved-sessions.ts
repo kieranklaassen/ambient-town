@@ -403,6 +403,27 @@ export function takesIn(score: Score, made: MadeLibrary): number[] {
   return [...takes]
 }
 
+/**
+ * The takes a saved session names, read from it as it was saved: the same as
+ * `takesIn`, from its own recipes rather than this browser's library. Not all
+ * of them are in its `takes`: one whose audio the browser saving it no longer
+ * had was left out (see `keepTakes`).
+ */
+export function takesNamedBy(saved: Pick<SavedSession, 'score' | 'made'>): number[] {
+  const takes = new Set<number>()
+  try {
+    for (const sampleId of soundIds(parseScore(saved.score))) {
+      if (isTakeSampleId(sampleId)) takes.add(sampleId)
+    }
+  } catch {
+    // Not a score this build can read: opening it says so (`unpackSession`).
+  }
+  for (const recipe of saved.made) {
+    if (isMadeSound(recipe) && recipe.source !== null && isTakeSampleId(recipe.source)) takes.add(recipe.source)
+  }
+  return [...takes]
+}
+
 /** What saving and opening need of this browser's takes (use-takes.ts). */
 export interface TakeShelf {
   /** A take with the uid it keeps, given now if it had none; null for one this browser does not have. */
@@ -451,14 +472,16 @@ export async function keepTakes(
  * went: the sample id the saved score names it by, to its sample id here. A
  * take already here (this browser recorded it, or opened it before) is used
  * where it is; another is fetched from the account and kept here under a free
- * id. One the account no longer has gets a free id with nothing behind it, so
- * its strokes are silent and not played with whichever take here happens to
- * have its number.
+ * id. One the account no longer has, and one the session names but lists
+ * nothing for (`named`, from `takesNamedBy`), get a free id with nothing
+ * behind them, so their strokes are silent and not played with whichever take
+ * here happens to have their number.
  */
 export async function fetchTakes(
   server: Pick<SessionServer, 'takeAudio'>,
   shelf: TakeShelf,
   takes: readonly unknown[],
+  named: readonly number[] = [],
 ): Promise<Map<number, number>> {
   const moved = new Map<number, number>()
   for (const take of takes) {
@@ -472,6 +495,9 @@ export async function fetchTakes(
         : await shelf.reserve()
     }
     moved.set(take.sampleId, here)
+  }
+  for (const sampleId of named) {
+    if (!moved.has(sampleId)) moved.set(sampleId, await shelf.reserve())
   }
   return moved
 }
