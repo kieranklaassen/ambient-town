@@ -418,15 +418,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }, [selected, brushSample, brushColours])
 
-  // A preset's load is a pick like any other: once a later pick has taken
-  // over, its end leaves what that pick says is loading alone.
-  const presetPickRef = useRef<(() => boolean) | null>(null)
-  function presetInstrumentLoading(deviceId: string | null) {
-    if (deviceId !== null) {
-      presetPickRef.current = instrumentPicks.take()
-      setInstrumentLoadingId(deviceId)
-    } else if (presetPickRef.current?.()) {
-      setInstrumentLoadingId(null)
+  // A preset's load is a pick like any other: it takes its own turn, and
+  // once a later pick has taken over, its end leaves what that pick says is
+  // loading alone.
+  function presetInstrumentLoading(deviceId: string) {
+    const latest = instrumentPicks.take()
+    setInstrumentLoadingId(deviceId)
+    return () => {
+      if (latest()) setInstrumentLoadingId(null)
     }
   }
 
