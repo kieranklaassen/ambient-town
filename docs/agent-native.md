@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-174 things a person can do: 165 an agent can do too, through 123 tools, and 9 only a person can.
+175 things a person can do: 166 an agent can do too, through 123 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -408,7 +408,8 @@ A new control needs its tool and its row:
 | See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
 | Export the piece to a file, of one pass of the loop or many | Header, Export; Mod+Shift+R opens the panel, and again exports | `export_audio` | The files land in the person's downloads. Many passes are rendered from the piece's first, with chance and drift as the seed has them. |
 | Choose what an export writes: a WAV, an MP3 or both | Export panel, Format | `export_audio` | The choice is the export's own argument; it stays set in the panel. |
-| Choose an export's shape: a one shot with its tail, or a loop that ends on the loop's edge | Export panel, Shape | `export_audio` |  |
+| Choose an export's shape: a one shot with its tail, a loop that ends on the loop's edge, or a fade-out that plays on past the last pass and fades to silence | Export panel, Shape | `export_audio` |  |
+| Set how many seconds an export's fade-out takes | Export panel, Fade, with Fade out chosen | `export_audio` | fadeSec. The fade starts where the last pass ends, so the file is its passes and the fade long. |
 | Set how many passes an export holds | Export panel, Length | `export_audio` |  |
 | See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
 | Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |

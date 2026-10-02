@@ -47,7 +47,7 @@ import {
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
 import { SILENT_READING } from './signal-flow'
-import StripToolCells from './strip-tool-cells'
+import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 
 /** One brush in the mix: the sample, its colour, and the track its strokes play through. */
 export interface MixChannel {
@@ -116,9 +116,12 @@ export function levelText(level: number): string {
   return minus(db <= FADER_MIN_DB ? '-∞ dB' : formatControlValue(db, 'dB'))
 }
 
-/** A meter's reading in dB to one decimal; "−∞" when there is nothing. */
-function readingText(db: number): string {
-  return Number.isFinite(db) ? minus(db.toFixed(1)) : '−∞'
+/** Under this a reading is silence: a reverb's tail dies away through −100 and −200 dB long after it can be heard. */
+export const READING_FLOOR_DB = -90
+
+/** A meter's reading in dB to one decimal; "−∞" when there is nothing, or nothing that can be heard. */
+export function readingText(db: number): string {
+  return db > READING_FLOOR_DB ? minus(db.toFixed(1)) : '−∞'
 }
 
 /** A Chain row shows this many plate colours; the count beside them says the rest. */
@@ -226,6 +229,9 @@ interface StripProps {
   tools?: ReactNode
   /** Rows in place of pan, mute and solo, where the strip has none. */
   readouts?: ReactNode
+  /** A meter of what a tool takes off, beside the level meter in the well, and its number beside the fader's. */
+  reduction?: ReactNode
+  reductionNumber?: ReactNode
   /** The fader, as a linear level (1 is 0 dB). */
   level: number
   onLevelChange: (level: number) => void
@@ -269,6 +275,8 @@ function Strip({
   solo,
   tools,
   readouts,
+  reduction,
+  reductionNumber,
   level,
   onLevelChange,
   onLevelStart,
@@ -500,8 +508,14 @@ function Strip({
         ) : (
           <Meter {...meterProps} look="segments" reading={SILENT_READING} />
         )}
+        {reduction}
       </div>
-      {readouts ? (
+      {reductionNumber ? (
+        <div className="al-strip__row al-strip__foot">
+          {db('al-strip__db')}
+          {reductionNumber}
+        </div>
+      ) : readouts ? (
         db('al-strip__row al-strip__db')
       ) : (
         <div className="al-strip__row al-strip__foot">
@@ -854,6 +868,7 @@ export default function MixView({
       }}
     />
   )
+  const masterEffects = live && { host: live.engine.master, pinned: MASTER_PINNED_INSERTS }
   const masterStrip = (effects: number, plates?: readonly (string | null)[]) => (
     <Strip
       id="master"
@@ -866,12 +881,14 @@ export default function MixView({
         <StripToolCells
           live={live}
           channel="master"
-          target={live && { host: live.engine.master, pinned: MASTER_PINNED_INSERTS }}
+          target={masterEffects}
           name="Master"
           id="master"
         />
       }
       readouts={<MasterReadouts master={live?.engine.master ?? null} />}
+      reductionNumber={<ToolReductionReadout target={masterEffects} tool="limit" testId="mixer-master-limit" />}
+      reduction={<ToolReductionMeter target={masterEffects} tool="limit" testId="mixer-strip-master-reduction" />}
       level={master.level}
       onLevelChange={master.onLevelChange}
       maxLevel={maxLevel}
