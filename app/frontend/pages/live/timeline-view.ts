@@ -204,6 +204,19 @@ export function scrollForAnchor(anchor: ZoomAnchor, pxPerSec: number, viewPx: nu
   return Math.min(max, Math.max(0, anchor.sec * pxPerSec - anchor.viewPx))
 }
 
+/** How wide the post at the end of the loop brace is drawn, in px. */
+export const BRACE_END_PX = 10
+
+/**
+ * Where in the pane the end of the piece stays once the end of the brace is
+ * let go: where it was held, or as near to that as has its post in the pane.
+ * The end goes to the bar, so near an edge of the pane it can be let go on a
+ * bar line a little way past it.
+ */
+export function heldInPane(heldPx: number, viewPx: number): number {
+  return Math.min(viewPx, Math.max(Math.min(BRACE_END_PX, viewPx), heldPx))
+}
+
 export function readStoredZoom(storage: StorageLike | null): number {
   try {
     const stored = storage?.getItem(ZOOM_STORAGE_KEY)
