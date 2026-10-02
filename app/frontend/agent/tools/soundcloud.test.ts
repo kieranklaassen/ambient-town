@@ -748,8 +748,9 @@ describe('SoundCloud in the parity matrix', () => {
     expect(privately).toHaveLength(1)
     expect(privately[0].action).toMatch(/as a private track/)
     expect(privately[0].tools).toEqual(['upload_to_soundcloud'])
-    // Those two and the six from before: a browser's prompts, the logins, and listening.
-    expect(coverageCounts().personOnly).toBe(8)
+    // Those two, the six from before (a browser's prompts, the logins, and listening), and
+    // since then the API key the person gives the desktop app.
+    expect(coverageCounts().personOnly).toBe(9)
   })
 
   it('has a row for what each control of the Upload panel does', () => {

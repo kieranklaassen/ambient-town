@@ -28,6 +28,7 @@ import type { MadeSound } from '@/audio/made-sounds'
 import type { PerformanceReading } from '@/audio/performance'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
+import type { AgentKeyStatus } from './desktop'
 import type { Arrangement } from '@/pages/live/arrangement'
 import type { SaveState } from '@/pages/live/arrangement-storage'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
@@ -261,6 +262,12 @@ export interface AgentPageState {
    * `desktop` is the desktop app, which runs the bridge itself.
    */
   outsideAgent: BridgeState & { on: boolean; desktop: boolean }
+  /**
+   * The API key the desktop app's agent window asks its model with: where the
+   * app found it, never the key. `looking` until the app has looked; null
+   * anywhere but the desktop app, where the key is the server's or there is no chat.
+   */
+  agentKey: AgentKeyStatus | 'looking' | null
 }
 
 /**
@@ -329,6 +336,11 @@ export interface AgentHost {
   setShortcutsOpen(open: boolean): void
   /** Looks for the local bridge an outside agent comes in over, or stops looking. */
   setOutsideAgent(on: boolean): void
+  /**
+   * Has the desktop app look for the agent window's API key on this computer again, first switching that
+   * looking on or off when `automatic` is given. Resolves once it has looked; nothing happens outside the desktop app.
+   */
+  lookForAgentKey(automatic?: boolean): Promise<void>
   showBrowser(view: Partial<BrowserView>): void
   saveNow(): void
   /** An empty session in place of the one on the field: what New does once the person has said yes. Throws when it cannot right now. */

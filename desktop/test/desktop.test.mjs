@@ -12,7 +12,9 @@
 // Needs a display (xvfb-run on a machine without one) and the standalone
 // build in standalone/dist. Skipped when the host or its test plug-ins have
 // not been built, unless AMBIENT_LIVE_REQUIRE_DESKTOP is set. The outside
-// agent's test at the end needs the standalone build only.
+// agent's test and the agent window's at the end need the standalone build
+// only. No key in this file is real, and the model they ask is a stand-in on
+// this machine.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -24,7 +26,10 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -853,6 +858,255 @@ describe(
       await app.close()
       app = null
       await assert.rejects(fetch(agent.url, { method: 'POST', body: '{}' }))
+    })
+  },
+)
+
+/**
+ * A stand-in for Anthropic's Messages API on this machine: it keeps what it
+ * was asked and answers with what the test queued, so no request leaves the
+ * machine and no real key is needed.
+ */
+async function standInModel() {
+  const requests = []
+  const replies = []
+  const server = createServer((request, response) => {
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      requests.push({ key: request.headers['x-api-key'], body: JSON.parse(body) })
+      const content = replies.shift() ?? [{ type: 'text', text: 'The stand-in has nothing left to say.' }]
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          id: `msg_${requests.length}`,
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-sonnet-5-5',
+          content,
+          stop_reason: content.some((block) => block.type === 'tool_use') ? 'tool_use' : 'end_turn',
+          usage: { input_tokens: 120, output_tokens: 30 },
+        }),
+      )
+    })
+  })
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    replies,
+    close() {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+/**
+ * The surroundings of a launch in which the only keys are the test's own:
+ * whatever this machine exports is left out, the person's shell files are the
+ * made-up home's, and what is asked goes to the stand-in.
+ */
+function keyless(home, model) {
+  return {
+    AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+    ANTHROPIC_API_BASE: model.url,
+    ANTHROPIC_API_KEY: '',
+    ANTHROPIC_BASE_URL: '',
+    AMBIENT_LIVE_HOME: '',
+    AMBIENT_LIVE_AGENT_MODEL: '',
+    CLAUDE_CONFIG_DIR: '',
+    SHELL: '/bin/bash',
+  }
+}
+
+describe(
+  'Ambient Town desktop and the key its agent window runs on',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    const GIVEN = 'sk-ant-api03-made-up-for-the-tests-0001'
+    const FROM_SHELL = 'sk-ant-api03-made-up-for-the-tests-0002'
+    let model
+    let home
+    let app
+    let page
+    let problems
+    let clipboardBefore
+
+    const keyLine = () => page.getByTestId('agent-key-status')
+    const openSettings = async () => {
+      if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      await keyLine().waitFor()
+    }
+    const closeSettings = async () => {
+      if ((await page.getByTestId('settings-panel').count()) > 0) await page.keyboard.press('Escape')
+      await page.getByTestId('settings-panel').waitFor({ state: 'detached' })
+    }
+    const openAgent = async () => {
+      if ((await page.getByTestId('agent-window').count()) === 0) await page.getByTestId('agent-toggle').click()
+      await page.getByTestId('agent-window').waitFor()
+    }
+    /** Everything the page holds that a key could have got into. */
+    const pageHolds = () =>
+      page.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage }))
+
+    before(async () => {
+      model = await standInModel()
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      ;({ app, page, problems } = await launch(home, keyless(home, model)))
+      clipboardBefore = await app.evaluate(({ clipboard }) => clipboard.readText())
+    })
+
+    after(async () => {
+      await app?.evaluate(({ clipboard }, text) => clipboard.writeText(text), clipboardBefore ?? '')
+      await app?.close()
+      model?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('finds no key in an empty home, and says the one thing to do', async () => {
+      await openAgent()
+      const first = page.getByTestId('agent-no-key').first()
+      await first.filter({ hasText: 'No API key was found on this computer.' }).waitFor({ timeout: 20000 })
+      assert.match(await first.textContent(), /Use key on clipboard under Agent key in Settings/)
+      assert.equal(await page.getByTestId('agent-input').isDisabled(), true)
+
+      await openSettings()
+      assert.equal(await keyLine().textContent(), 'No API key found on this computer.')
+      assert.equal(await page.getByTestId('agent-key-automatic').getAttribute('aria-checked'), 'true')
+      assert.equal(await page.getByTestId('agent-key-forget').count(), 0)
+    })
+
+    it('does not keep what is no API key: a Claude Code login on the clipboard', async () => {
+      await app.evaluate(({ clipboard }) => clipboard.writeText('sk-ant-oat01-made-up-for-the-tests-0003'))
+      await openSettings()
+      await page.getByTestId('agent-key-clipboard').click()
+      await keyLine().filter({ hasText: 'That is a Claude Code login, not an API key.' }).waitFor()
+      assert.equal(existsSync(join(home, '.ambient-live', 'agent.json')), false)
+    })
+
+    it('keeps the key on the clipboard as its own, in a file only the person can read', async () => {
+      await app.evaluate(({ clipboard }, key) => clipboard.writeText(key), GIVEN)
+      await openSettings()
+      await page.getByTestId('agent-key-clipboard').click()
+      await keyLine().filter({ hasText: 'Using the key you gave · …0001' }).waitFor()
+      assert.equal(await keyLine().getAttribute('data-source'), 'given')
+
+      const file = join(home, '.ambient-live', 'agent.json')
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: 1, automatic: true, key: GIVEN })
+      if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
+      // The page was told where the key came from and how it ends, and nothing more of it.
+      assert.equal((await pageHolds()).includes(GIVEN), false)
+      await closeSettings()
+    })
+
+    it('asks the model with that key, and shows what it answers', async () => {
+      model.replies.push([{ type: 'text', text: 'It is quiet in here: nothing is painted yet.' }])
+      await openAgent()
+      const input = page.getByTestId('agent-input')
+      await input.waitFor()
+      assert.equal(await input.isDisabled(), false)
+      assert.equal(await page.getByTestId('agent-unavailable').count(), 0)
+      await input.fill('What is on the timeline?')
+      await page.getByTestId('agent-send').click()
+
+      const said = page.getByTestId('agent-said-agent')
+      await said.filter({ hasText: 'It is quiet in here: nothing is painted yet.' }).waitFor({ timeout: 20000 })
+      const [asked] = model.requests
+      assert.equal(asked.key, GIVEN)
+      assert.equal(asked.body.model, 'claude-sonnet-5-5')
+      assert.match(asked.body.system[0].text, /^You are the agent inside Ambient Town/)
+      assert.ok(asked.body.tools.some((tool) => tool.name === 'set_agent_key'))
+      assert.match(asked.body.messages.at(-1).content, /^What is on the timeline\?/)
+      // Nothing of the request names the key: it went in the header alone.
+      assert.equal(JSON.stringify(asked.body).includes(GIVEN), false)
+    })
+
+    it('carries out what the model asks for with the page’s own tools', async () => {
+      model.replies.push(
+        [{ type: 'tool_use', id: 'toolu_1', name: 'set_theme', input: { theme: 'paper' } }],
+        [{ type: 'text', text: 'The page is paper now.' }],
+      )
+      const before = model.requests.length
+      await page.getByTestId('agent-input').fill('Make it paper.')
+      await page.getByTestId('agent-send').click()
+      await page.getByTestId('agent-said-agent').filter({ hasText: 'The page is paper now.' }).waitFor({ timeout: 20000 })
+
+      assert.equal(await page.locator('[data-lm-theme]').first().getAttribute('data-lm-theme'), 'paper')
+      assert.equal(model.requests.length, before + 2)
+      const result = model.requests.at(-1).body.messages.at(-1)
+      assert.equal(result.role, 'user')
+      assert.equal(result.content[0].type, 'tool_result')
+      assert.equal(result.content[0].tool_use_id, 'toolu_1')
+      assert.equal((await pageHolds()).includes(GIVEN), false)
+    })
+
+    it('tells an agent where the key came from, and never the key', async () => {
+      const outcome = await page.evaluate(() => globalThis.ambientLive.call('set_agent_key', {}))
+      assert.equal(outcome.ok, true)
+      assert.deepEqual(
+        { ...outcome.result, found: undefined },
+        {
+          desktop: true,
+          available: true,
+          automatic: true,
+          source: 'given',
+          found: undefined,
+          hint: '…0001',
+          passed: [],
+          model: 'claude-sonnet-5-5',
+        },
+      )
+    })
+
+    it('forgets the given key when asked, and the window says there is none again', async () => {
+      await openSettings()
+      await page.getByTestId('agent-key-forget').click()
+      await keyLine().filter({ hasText: 'No API key found on this computer.' }).waitFor()
+      assert.deepEqual(JSON.parse(readFileSync(join(home, '.ambient-live', 'agent.json'), 'utf8')), {
+        version: 1,
+        automatic: true,
+      })
+      await closeSettings()
+      await page.getByTestId('agent-no-key').first().waitFor()
+      assert.equal(await page.getByTestId('agent-input').isDisabled(), true)
+    })
+
+    it('finds the key the person’s shell exports, as an app opened from the Finder has to', async () => {
+      // What ~/.zshrc is to zsh: the file a login bash reads.
+      writeFileSync(join(home, '.bash_profile'), `export ANTHROPIC_API_KEY=${FROM_SHELL}\n`)
+      await openSettings()
+      await page.getByTestId('agent-key-look').click()
+      await keyLine().filter({ hasText: 'Using ANTHROPIC_API_KEY from your shell · …0002' }).waitFor({ timeout: 20000 })
+      assert.equal(await keyLine().getAttribute('data-source'), 'shell')
+      await closeSettings()
+
+      model.replies.push([{ type: 'text', text: 'Still here.' }])
+      await page.getByTestId('agent-input').fill('Are you there?')
+      await page.getByTestId('agent-send').click()
+      await page.getByTestId('agent-said-agent').filter({ hasText: 'Still here.' }).waitFor({ timeout: 20000 })
+      assert.equal(model.requests.at(-1).key, FROM_SHELL)
+    })
+
+    it('stops looking when it is switched off, and remembers that', async () => {
+      await openSettings()
+      await page.getByTestId('agent-key-off').click()
+      await keyLine().filter({ hasText: 'Not looking, and no key given.' }).waitFor()
+      assert.equal(await page.getByTestId('agent-key-look').count(), 0)
+      assert.equal(JSON.parse(readFileSync(join(home, '.ambient-live', 'agent.json'), 'utf8')).automatic, false)
+      await closeSettings()
+      await page.getByTestId('agent-no-key').filter({ hasText: 'Agent key in Settings is off' }).waitFor()
+
+      // An agent can switch it back on, as the person can.
+      const outcome = await page.evaluate(() => globalThis.ambientLive.call('set_agent_key', { automatic: true }))
+      assert.equal(outcome.ok, true)
+      assert.equal(outcome.result.source, 'shell')
+      await page.getByTestId('agent-unavailable').waitFor({ state: 'detached' })
+      assert.equal((await pageHolds()).includes(FROM_SHELL), false)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
     })
   },
 )

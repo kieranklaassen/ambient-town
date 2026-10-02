@@ -262,6 +262,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     patchError: null,
     // A browser tab with the bridge not looked for, as a first visit is.
     outsideAgent: { on: false, status: 'off', agents: [], commands: null, desktop: false },
+    // A browser tab: the key is no business of the page's.
+    agentKey: null,
   }
   // As on the page: in a piece cut shorter than where the playhead stands, the
   // playhead is folded into what is left and the start marker goes to the start.
@@ -534,6 +536,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // No bridge runs under a test: switched on, the page looks and finds none.
     setOutsideAgent: (on) => {
       page.outsideAgent = { ...page.outsideAgent, on, status: on ? 'looking' : 'off' }
+    },
+    // As the desktop app with an empty home: looking finds nothing, and the switch is kept.
+    lookForAgentKey: async (automatic) => {
+      const key = page.agentKey
+      if (key && key !== 'looking' && automatic !== undefined) page.agentKey = { ...key, automatic }
     },
     showBrowser: (view) => {
       page.browser = { ...page.browser, ...view }

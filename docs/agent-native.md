@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-165 things a person can do: 157 an agent can do too, through 116 tools, and 8 only a person can.
+167 things a person can do: 158 an agent can do too, through 117 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -67,11 +67,11 @@ sentence that says what to do instead.
 |---|---|---|---|
 | The Rails app (`bin/dev`) | Yes, once a key is set | Yes, with `npm run bridge` | Yes |
 | The static build (`npm run standalone`, GitHub Pages) | No: there is no server to reach a model through. The window says so. | Yes, with `npm run bridge` (and `--origin` for a copy not served from this machine) | Yes |
-| The desktop app (`npm run desktop`) | No: it shows the static build | Yes: the app runs the bridge | Yes, plug-in tools included |
+| The desktop app (`npm run desktop`) | Yes, once the app has a key: it looks for one on the machine | Yes: the app runs the bridge | Yes, plug-in tools included |
 
 ## Setting up the model
 
-The agent window talks to a model through the Rails app, with
+In the Rails app the agent window talks to a model through the server, with
 [RubyLLM](https://rubyllm.com). The key is server configuration and is never
 committed.
 
@@ -85,6 +85,54 @@ Without a key the app works as before, the window says which variable to set,
 and `POST /agent/turns` answers 503. The README has the same table and a
 stand-in provider (`test/support/fake_anthropic.rb`) for trying the window
 with no key.
+
+### A key that is already on the machine
+
+Nobody should have to set anything up to try the agent on their own computer,
+so the app looks for an Anthropic API key there and uses the first it finds.
+
+The desktop app has no server, so its shell asks the model itself
+(`desktop/agent-turn.mjs`, Anthropic's API through its own SDK, the same
+request and answer the page exchanges with `POST /agent/turns`). It looks, in
+this order (`desktop/agent-key.mjs`):
+
+| Source | Where |
+|---|---|
+| given | A key the person gave the app: **Settings**, **Agent key**, **Use key on clipboard**. Kept in `~/.ambient-live/agent.json`, which only their user can read. |
+| environment | `ANTHROPIC_API_KEY` where the app was started. |
+| shell | `ANTHROPIC_API_KEY` as a login shell sets it (`~/.zshrc`, say). An app opened from the Finder never sees that, so the shell is asked once. |
+| claude-code | `ANTHROPIC_API_KEY` in the `env` of Claude Code's settings, `~/.claude/settings.json`. |
+
+**Settings**, **Agent key** says which of these the key came from and how it
+ends, and **Off** stops the app looking: then only a given key is used. The
+`set_agent_key` tool does the same for an agent, and reports; no tool reads a
+key or is handed one.
+
+The Rails app in development (`bin/dev`) reads the first and the last of these
+when it has no key of its own (`Agent::LocalKey`); what the shell exports is
+in its environment already. Nowhere else: a deployed server has the key it was
+given.
+
+**A Claude Code login is not a key.** Signing in to Claude Code with a Claude
+subscription leaves a login token (in the Keychain on a Mac; `claude
+setup-token` prints a long-lived one). Anthropic keeps those for Claude Code
+and its own apps, and asks other programs to use an API key from the Claude
+Console ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance),
+"Authentication and credential use"). So the app never opens Claude Code's
+credentials, a login token found where a key should be is passed over, and
+the window says so. What it takes once: create an API key at
+[platform.claude.com](https://platform.claude.com), copy it, and press **Use
+key on clipboard**. Giving it to the app this way, rather than exporting
+`ANTHROPIC_API_KEY` in the shell, also leaves Claude Code on its subscription:
+with that variable set, Claude Code asks to use the key in place of the
+subscription.
+
+The key stays in the shell's process. It goes to Anthropic in the request's
+header and nowhere else: the page is told the source and the last four
+characters, so the key is in no saved session, no browser storage and no log.
+`ANTHROPIC_API_BASE`, set where the app is started, names another host that
+speaks Anthropic's API and is sent the key instead; the tests point it at a
+stand-in on the same machine.
 
 ## How it is built
 
@@ -166,6 +214,8 @@ A new control needs its tool and its row:
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
+| Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | Settings menu, Agent key (desktop app) | `set_agent_key` | The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only. |
+| Give the desktop app an API key of your own from the clipboard, and have it forget that key | Settings menu, Agent key: Use key on clipboard, Forget given key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. |
 | Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane, the settings menu, and on a small screen the top bar's menu and the paint toolbar's Piece cells | Header, Agent; header, gear; Mod+, opens the settings; top bar, Menu; paint toolbar, Piece | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
@@ -374,6 +424,7 @@ A new control needs its tool and its row:
 | `get_picks` | Read what is starred and what was picked lately | reads only |
 | `set_starred` | Star something, or take its star off |  |
 | `set_outside_agent` | Let an outside agent in |  |
+| `set_agent_key` | Find the agent window's key |  |
 | `save_now` | Save now |  |
 | `get_performance` | Processor and memory | reads only |
 | `new_session` | Start a new session | cannot be undone |

@@ -222,13 +222,15 @@ Everything a person can do in the app, an agent can do through the same code pat
 
 An agent can also suggest without painting. What it proposes shows on the field as ghost strokes that do not sound and are not saved: painting over one keeps it, the eraser drops it, and the toolbar has **Keep all** and **Drop all**. Set-up and how it works: [`docs/outside-agent.md`](docs/outside-agent.md).
 
-The window's chat needs the Rails app and a key (next section). The static build and the desktop app have no server to reach a model through, so there the window says so; WebMCP and `window.ambientLive` work everywhere.
+The window's chat needs a key (next section) and something to ask the model with it: the Rails app does, and so does the desktop app, which finds a key on the machine. The static build in a browser has neither, so there the window says so; WebMCP and `window.ambientLive` work everywhere.
 
 ### The agent's model and key
 
 The agent's tools live in the browser and run there. The Rails app's part is one endpoint, `POST /agent/turns` (`app/models/agent/turn.rb`): it takes the conversation so far and the browser's tool definitions, asks a language model for the next message through [RubyLLM](https://rubyllm.com), and hands back that message with the tool calls it wants run. It runs no tool and stores nothing. The three SoundCloud tools are the one case where a tool's work leaves the browser: they ask the Rails app's SoundCloud endpoints exactly as the Upload panel does ([`docs/soundcloud.md`](docs/soundcloud.md)).
 
 The key is yours to supply and is never committed. Without one the app works as before and the endpoint answers 503, naming the variable to set.
+
+On your own machine nothing has to be set if an Anthropic API key is already there. The desktop app looks for one and asks the model itself: a key you gave it (**Settings**, **Agent key**, **Use key on clipboard**), `ANTHROPIC_API_KEY` where it was started or in your login shell, then the `env` of Claude Code's settings. `bin/dev` reads the key given to the desktop app and Claude Code's settings when it has none of its own. A Claude Code login is not used: Anthropic keeps it for Claude Code, so it takes an API key from the Claude Console. [`docs/agent-native.md`](docs/agent-native.md#a-key-that-is-already-on-the-machine) has the whole of it.
 
 | Variable | What it sets |
 |---|---|

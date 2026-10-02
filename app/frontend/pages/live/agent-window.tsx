@@ -12,6 +12,7 @@ import {
 import type { StorageLike } from '@kieranklaassen/live-mix'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import type { AgentKeyStatus, KeyPassed } from '@/agent/desktop'
 import type { ToolActivity, ToolCaller } from '@/agent/run'
 import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
 
@@ -318,6 +319,28 @@ const TOOLS_BY_AREA = TOOL_AREAS.map((area) => ({
   tools: AGENT_TOOLS.filter((tool) => tool.area === area.id).map((tool) => tool.name),
 }))
 
+/** What the desktop app saw where a key could be and left alone, each in a sentence. */
+const PASSED_OVER: Record<KeyPassed, string> = {
+  login: 'A Claude Code login was found and left alone.',
+  gateway: 'A key that is for a gateway, not for Anthropic, was found and left alone.',
+  admin: 'An admin key was found and left alone: it cannot ask a model anything.',
+}
+
+/** Why the desktop app has no key to ask its model with, and the one thing to do about it. */
+export function missingKeyWords(key: AgentKeyStatus | 'looking'): string[] {
+  if (key === 'looking') return ['Looking for an API key on this computer…']
+  const give =
+    'Create an API key in the Claude Console (platform.claude.com), copy it, and press Use key on clipboard under Agent key in Settings.'
+  if (!key.automatic) {
+    return [`The app is not looking for an API key: Agent key in Settings is off, and it was given none. ${give}`]
+  }
+  return [
+    `No API key was found on this computer. ${give}`,
+    ...key.passed.filter((passed) => passed !== 'login').map((passed) => PASSED_OVER[passed]),
+    `${key.passed.includes('login') ? PASSED_OVER.login : 'Being signed in to Claude Code does not count.'} Anthropic keeps that login for Claude Code itself, so another app may not run on it.`,
+  ]
+}
+
 /** Why the chat cannot run here, and what works all the same. */
 function Unavailable({ model }: { model: AgentWindowModel }) {
   const outside =
@@ -331,11 +354,19 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
           'Chat not available',
           model.server?.signedOut
             ? 'The chat needs you signed in: its model is reached through your account. An agent outside the page can use every control all the same.'
-            : 'Why the chat cannot run here, and what works all the same: an agent outside the page can use every control.',
+            : model.server?.key
+              ? 'The chat asks its model with an API key from this computer, and the app has none. Agent key in Settings shows where it looked and takes a key from the clipboard. An agent outside the app can use every control all the same.'
+              : 'Why the chat cannot run here, and what works all the same: an agent outside the page can use every control.',
         )}
       >
         {model.server?.signedOut ? (
           <p data-testid="agent-signed-out">Sign in to talk to the agent: its model is reached through your account.</p>
+        ) : model.server?.key ? (
+          missingKeyWords(model.server.key).map((words, index) => (
+            <p key={words} className={index > 0 ? 'mt-1' : undefined} data-testid="agent-no-key">
+              {words}
+            </p>
+          ))
         ) : model.server ? (
           <p>
             The agent has no API key yet. Set <span className="font-mono text-al-text">ANTHROPIC_API_KEY</span> in the
@@ -517,7 +548,7 @@ export default function AgentWindow({
           Agent
           <span
             className="truncate text-[10px] text-al-muted"
-            title={model.server ? `The model is ${model.server.model}` : undefined}
+            title={model.server?.model ? `The model is ${model.server.model}` : undefined}
             data-testid="agent-status"
             {...statusInfo}
           >
