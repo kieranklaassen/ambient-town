@@ -111,6 +111,7 @@ import {
   DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
   SNAP_SEC,
+  clampRow,
   clampRows,
   createSampleRegion,
   snapSec,
@@ -131,6 +132,7 @@ import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
+import { useStrokeAge } from './use-stroke-age'
 import { useTakes } from './use-takes'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
@@ -209,6 +211,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     key: scale,
     chords: chordSetup,
     depth,
+    age,
     canUndo,
     canRedo,
     saveState,
@@ -472,6 +475,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     resetSchedule,
     adoptEngine,
   } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+
+  // Strokes left alone sink through the room and fade, a step each time the loop comes round.
+  useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
   // Play picks the view up again: following that was waiting follows from here.
   useEffect(() => {
@@ -2031,10 +2037,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               }
               brushRows={brushRows}
               onBrushRowsChange={(rows) => {
-                setBrushRows(clampRows(rows))
+                const brush = clampRows(rows)
+                setBrushRows(brush)
                 // In select mode the size buttons resize the selected stroke; while
-                // painting they only set the next stroke's size.
-                if (selected && tool === 'select') changeClip({ ...selected, rows: clampRows(rows) })
+                // painting they only set the next stroke's size. A stroke grown at
+                // the back wall comes up to stay whole inside the room.
+                if (selected && tool === 'select') {
+                  changeClip({ ...selected, row: clampRow(selected.row, brush), rows: brush })
+                }
               }}
               selected={selected}
               onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}
@@ -2048,6 +2058,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
+              age={age}
+              onAgeChange={(rows) => arrangement.setAge(rows)}
               mixShown={stripView === 'mix'}
               onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
               proposed={proposed.length}

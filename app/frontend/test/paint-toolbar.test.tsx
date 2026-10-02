@@ -63,6 +63,8 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onAutomateSelected: vi.fn(),
     depth: 1,
     onDepthChange: vi.fn(),
+    age: 0,
+    onAgeChange: vi.fn(),
     mixShown: false,
     onMixShownChange: vi.fn(),
     proposed: 0,
@@ -568,16 +570,44 @@ describe('PaintToolbar depth', () => {
   })
 })
 
+describe('PaintToolbar age', () => {
+  it('keeps the strokes until a speed is picked, and says which is', () => {
+    toolbar({ age: 0 })
+    const group = screen.getByRole('radiogroup', { name: 'Age' })
+    expect(group.dataset.age).toBe('0')
+    expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('age-0').textContent).toBe('Keep')
+    expect(['age-1', 'age-2', 'age-4'].map((id) => screen.getByTestId(id).textContent)).toEqual([
+      '1',
+      '2',
+      '4',
+    ])
+    cleanup()
+    toolbar({ age: 2, selected: stroke() })
+    expect(screen.getByTestId('age-2').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('radio', { name: '2 rows a pass' })).toBe(screen.getByTestId('age-2'))
+  })
+
+  it('hands the rows a pass on when one is picked', () => {
+    const props = toolbar({ age: 0 })
+    fireEvent.click(screen.getByTestId('age-4'))
+    expect(props.onAgeChange).toHaveBeenLastCalledWith(4)
+    fireEvent.click(screen.getByTestId('age-0'))
+    expect(props.onAgeChange).toHaveBeenLastCalledWith(0)
+  })
+})
+
 describe('DepthRuler', () => {
   const fieldPx = 30 * ROW_PX
 
-  it('marks the level every six rows from where a top stroke has its middle, down to the back', () => {
+  it('marks the level in even steps from where a top stroke has its middle, down to the back', () => {
     expect(depthMarks(fieldPx, 1)).toEqual([
       { y: 1 * ROW_PX, label: '0' },
-      { y: 7 * ROW_PX, label: '-3' },
-      { y: 13 * ROW_PX, label: '-6' },
-      { y: 19 * ROW_PX, label: '-9' },
-      { y: 25 * ROW_PX, label: '-12' },
+      { y: 6.5 * ROW_PX, label: '-3' },
+      { y: 12 * ROW_PX, label: '-6' },
+      { y: 17.5 * ROW_PX, label: '-9' },
+      { y: 23 * ROW_PX, label: '-12' },
     ])
     // Half the depth is half the fall; a short field has the marks that fit it.
     expect(depthMarks(fieldPx, 0.5).map((mark) => mark.label)).toEqual(['0', '-1.5', '-3', '-4.5', '-6'])

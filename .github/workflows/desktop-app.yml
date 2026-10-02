@@ -1,0 +1,144 @@
+name: Desktop app
+
+# The Mac app to download: Ambient Live with its page and its plug-in host
+# inside, as a disk image on the repository's Releases page under the tag
+# `desktop-latest`.
+#
+# Run it by hand (Actions → Desktop app → Run workflow) when a new download is
+# wanted. It does not run on every push: a Mac runner costs several times a
+# Linux one on a private repository. A pull request that changes how the app
+# is packaged builds and tests it too, without publishing.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - desktop/package.mjs
+      - .github/workflows/desktop-app.yml
+
+permissions:
+  contents: read
+
+# One build per branch at a time; a newer run replaces the one before it.
+concurrency:
+  group: desktop-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Mac app
+    runs-on: macos-latest
+    permissions:
+      # The release at the end.
+      contents: write
+    env:
+      # The plug-in host for Apple and Intel chips in one binary, back to macOS 11.
+      CMAKE_OSX_ARCHITECTURES: arm64;x86_64
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      # Same git access as CI: @kieranklaassen/live-mix is a github: dependency.
+      - name: Authenticate git for the live-mix dependency
+        run: |
+          git config --global url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "git@github.com:"
+        env:
+          LIVE_MIX_NPM_TOKEN: ${{ secrets.LIVE_MIX_NPM_TOKEN }}
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Install Electron and the packager
+        run: npm --prefix desktop ci
+
+      # Built from the live-mix version package-lock.json pins, with the two
+      # small plug-ins the test loads (they stay out of the app).
+      - name: Cache the plug-in host build
+        uses: actions/cache@v6
+        with:
+          path: desktop/build/host
+          key: plugin-host-universal-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Build the plug-in host
+        run: node node_modules/@kieranklaassen/live-mix/native/host/build.mjs --out desktop/build/host --test-plugins
+
+      - name: Package the app
+        run: npm run desktop:package -- --universal
+
+      # What a person downloads is the disk image, so that is what is checked:
+      # the app is taken out of it the way dragging it to Applications does.
+      - name: Take the app out of the disk image
+        run: |
+          image="desktop/build/dist/Ambient-Live-mac-universal.dmg"
+          test -f "$image"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" "$image"
+          mkdir -p "$RUNNER_TEMP/app"
+          ditto "$RUNNER_TEMP/image/Ambient Live.app" "$RUNNER_TEMP/app/Ambient Live.app"
+          hdiutil detach "$RUNNER_TEMP/image"
+          echo "AMBIENT_LIVE_APP=$RUNNER_TEMP/app/Ambient Live.app" >> "$GITHUB_ENV"
+
+      - name: Check what is inside
+        run: |
+          app="$AMBIENT_LIVE_APP"
+          host="$app/Contents/Resources/host/LiveMixPluginHost_artefacts/Release/live-mix-plugin-host.app"
+          test -f "$app/Contents/Resources/site/index.html"
+          test -f "$app/Contents/Resources/bridge/stdio.mjs"
+          # Both chips, in the app and in the host.
+          for binary in "$app/Contents/MacOS/Ambient Live" "$host/Contents/MacOS/live-mix-plugin-host"; do
+            archs="$(lipo -archs "$binary")"
+            echo "$binary: $archs"
+            case "$archs" in *arm64*) ;; *) exit 1 ;; esac
+            case "$archs" in *x86_64*) ;; *) exit 1 ;; esac
+          done
+          # The ad-hoc signature holds for everything in the bundle.
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --verbose=2 "$app" 2>&1 | grep -E "Signature|flags|Identifier"
+          # For the record: what Gatekeeper says about an app without a Developer ID.
+          spctl --assess --type execute --verbose=2 "$app" || true
+
+      - name: Run the desktop app test on the packaged app
+        run: npm run desktop:test
+        env:
+          AMBIENT_LIVE_REQUIRE_DESKTOP: '1'
+
+      - name: Publish the download
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=desktop-latest
+          {
+            echo "Ambient Live for the Mac (Apple and Intel chips, macOS 11 or newer), built from ${GITHUB_SHA}."
+            echo
+            echo "Open the disk image and drag Ambient Live to Applications."
+            echo
+            echo "The app is not signed with an Apple Developer ID, so the Mac asks before the first launch. Open it once, close the warning, then go to System Settings → Privacy & Security and press **Open Anyway** next to Ambient Live. Or, in Terminal:"
+            echo
+            echo '    xattr -dr com.apple.quarantine "/Applications/Ambient Live.app"'
+            echo
+            echo "desktop/README.md in the repository has the rest: plug-ins, a Push, MIDI, and what has not been checked."
+          } > "$RUNNER_TEMP/notes.md"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+          gh release create "$tag" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Ambient Live for Mac, latest build" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            desktop/build/dist/Ambient-Live-mac-universal.dmg
