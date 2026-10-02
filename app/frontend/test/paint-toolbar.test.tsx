@@ -15,9 +15,19 @@ import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
 import PaintToolbar from '@/pages/live/paint-toolbar'
 import { TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
-import StrokeHandles, { AutomationGuide, FADE_KNOB_PX } from '@/pages/live/stroke-handles'
+import StrokeHandles, {
+  AutomationGuide,
+  FADE_KNOB_PX,
+  LEVEL_GRIP_HEIGHT_PX,
+} from '@/pages/live/stroke-handles'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
-import { clipHandles, clipShape } from '@/pages/live/use-clip-drag'
+import {
+  LEVEL_GRIP_HALF_PX,
+  LEVEL_NAME_GAP_PX,
+  clipHandles,
+  clipShape,
+  strokeNameEndPx,
+} from '@/pages/live/use-clip-drag'
 
 afterEach(cleanup)
 
@@ -49,6 +59,7 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onClearAutomation: vi.fn(),
     onFadeInSelected: vi.fn(),
     onFadeOutSelected: vi.fn(),
+    onLevelSelected: vi.fn(),
     onAutomateSelected: vi.fn(),
     depth: 1,
     onDepthChange: vi.fn(),
@@ -105,6 +116,18 @@ describe('PaintToolbar selection', () => {
     toolbar()
     expect(screen.queryByTestId('selection-actions')).toBeNull()
     expect(screen.queryByTestId('fade-in-field')).toBeNull()
+    // The stroke's row stays, so the field does not jump when one is picked.
+    expect(screen.getByTestId('stroke-bar-empty').textContent).toMatch(/No stroke picked/)
+  })
+
+  it('names the picked stroke on a row of its own, under the tools, the depth and the mix', () => {
+    toolbar({ selected: stroke({ name: 'Organ drone C' }) })
+    const row = screen.getByTestId('stroke-bar')
+    expect(screen.getByTestId('stroke-name').textContent).toBe('Organ drone C')
+    expect(row.contains(screen.getByTestId('selection-actions'))).toBe(true)
+    for (const id of ['tool-hint', 'depth-field', 'mixer-toggle']) {
+      expect(row.contains(screen.getByTestId(id)), id).toBe(false)
+    }
   })
 
   it('shows the selected stroke’s fades in seconds, stepped by half a second up to the room it has', () => {
@@ -148,6 +171,46 @@ describe('PaintToolbar selection', () => {
     expect(props.onFadeInSelected).toHaveBeenLastCalledWith(5)
     // The field goes back to what the stroke holds, not the number typed.
     expect(fadeIn.value).toBe('0')
+  })
+
+  it('shows the selected stroke\u2019s level in dB beside its fades, stepped by one over its range', () => {
+    toolbar({ selected: stroke({ gainDb: -7.5 }) })
+    const level = screen.getByTestId('level-field') as HTMLInputElement
+    expect(level.value).toBe('-7.5')
+    expect(level.type).toBe('number')
+    expect(level.min).toBe('-36')
+    expect(level.max).toBe('6')
+    expect(level.step).toBe('1')
+    expect(screen.getByLabelText('Level')).toBe(level)
+    // After the fades, in the same group.
+    const fields = [...screen.getByTestId('selection-actions').querySelectorAll('input')]
+    expect(fields.map((field) => field.dataset.testid)).toEqual([
+      'fade-in-field',
+      'fade-out-field',
+      'level-field',
+    ])
+    cleanup()
+    toolbar({ selected: stroke() })
+    expect((screen.getByTestId('level-field') as HTMLInputElement).value).toBe('0')
+  })
+
+  it('hands a typed level on in dB, waits out a number half typed, and keeps it in range', () => {
+    const props = toolbar({ selected: stroke() })
+    const level = screen.getByTestId('level-field') as HTMLInputElement
+    fireEvent.change(level, { target: { value: '-6' } })
+    expect(props.onLevelSelected).toHaveBeenLastCalledWith(-6)
+    fireEvent.change(level, { target: { value: '' } })
+    expect(props.onLevelSelected).toHaveBeenCalledTimes(1)
+    fireEvent.blur(level)
+    expect(level.value).toBe('0')
+
+    fireEvent.change(level, { target: { value: '-80' } })
+    expect(props.onLevelSelected).toHaveBeenLastCalledWith(-36)
+    fireEvent.change(level, { target: { value: '12' } })
+    expect(props.onLevelSelected).toHaveBeenLastCalledWith(6)
+    // The field goes back to what the stroke holds, not the number typed.
+    expect(level.value).toBe('0')
+    expect(props.onFadeInSelected).not.toHaveBeenCalled()
   })
 
   it('switches to the automate tool for the selected stroke', () => {
@@ -240,6 +303,171 @@ describe('StrokeHandles', () => {
       <StrokeHandles clip={clip} fades={clip} pxPerSec={pxPerSec} hot="move" dragging="move" />,
     )
     expect(screen.queryByTestId('fade-readout')).toBeNull()
+  })
+
+  it('draws the level line across the stroke with its grip in the middle, where a press takes it', () => {
+    for (const [rows, gainDb] of [
+      [1, 0],
+      [2, 0],
+      [2, -18],
+      [4, -36],
+      [4, 6],
+    ] as const) {
+      const clip = stroke({ rows, gainDb })
+      render(<StrokeHandles clip={clip} fades={clip} pxPerSec={pxPerSec} hot={null} dragging={null} />)
+      const { level } = clipHandles(clipShape(clip, clip, 200, rows * ROW_PX, 1 / pxPerSec))
+      if (!level) throw new Error('a drawn stroke has a level line')
+      const line = screen.getByTestId('level-line')
+      const grip = screen.getByTestId('level-grip')
+      expect(Math.abs(parseFloat(line.style.top) - level.y), `${rows} rows`).toBeLessThanOrEqual(0.5)
+      // The grip's middle is on the line, and in the middle of the stroke's length.
+      const middle = parseFloat(grip.style.top) + (LEVEL_GRIP_HEIGHT_PX - 1) / 2
+      expect(middle).toBe(parseFloat(line.style.top))
+      expect(parseFloat(grip.style.left) + LEVEL_GRIP_HALF_PX).toBe(level.x)
+      expect(grip.style.width).toBe(`${2 * LEVEL_GRIP_HALF_PX}px`)
+      // Nothing is read out while the pointer is somewhere else.
+      expect(screen.queryByTestId('level-readout')).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('passes the line behind the stroke\u2019s name and stands the grip beside it', () => {
+    const clip = stroke()
+    // The stroke as the kit draws it under the overlay: 200 by 40 px at 100, 60, its name 14 to 120 px in.
+    const rects = new Map<string, Partial<DOMRect>>([
+      ['stroke-handles', { left: 100, right: 300, top: 60, bottom: 100 }],
+      ['kit-stroke', { left: 100, right: 300, top: 60, bottom: 100 }],
+      ['kit-name', { left: 114, right: 220, top: 72, bottom: 86 }],
+    ])
+    const measure = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        return { left: 0, right: 0, top: 0, bottom: 0, ...rects.get(this.dataset.testid ?? '') } as DOMRect
+      })
+    try {
+      render(
+        <div>
+          <div data-region={clip.id} data-testid="kit-stroke">
+            <span className="lm-stroke__tag" data-testid="kit-name" />
+          </div>
+          <StrokeHandles clip={clip} fades={clip} pxPerSec={pxPerSec} hot={null} dragging={null} />
+        </div>,
+      )
+      expect(strokeNameEndPx(screen.getByTestId('kit-stroke'))).toBe(120)
+      // 0 dB on two rows is 15 px down: inside the name's 12 to 26.
+      const spans = screen.getAllByTestId('level-line').map((line) => [
+        parseFloat(line.style.left),
+        parseFloat(line.style.left) + parseFloat(line.style.width),
+      ])
+      expect(spans).toEqual([
+        [0, 14],
+        [120, 200],
+      ])
+      const grip = screen.getByTestId('level-grip')
+      expect(parseFloat(grip.style.left)).toBe(120 + LEVEL_NAME_GAP_PX)
+      const { level } = clipHandles(clipShape(clip, clip, 200, 2 * ROW_PX, 1 / pxPerSec, 120))
+      expect(parseFloat(grip.style.left) + LEVEL_GRIP_HALF_PX).toBe(level?.x)
+      cleanup()
+
+      // In a drag the name grows with the level it shows; the grip stays where it was taken.
+      const held = (dragging: 'gain' | null, gainDb: number) => {
+        const dragged = { ...clip, gainDb }
+        return (
+          <div>
+            <div data-region={clip.id} data-testid="kit-stroke">
+              <span className="lm-stroke__tag" data-testid="kit-name" />
+            </div>
+            <StrokeHandles
+              clip={dragged}
+              fades={dragged}
+              pxPerSec={pxPerSec}
+              hot={dragging}
+              dragging={dragging}
+            />
+          </div>
+        )
+      }
+      const view = render(held('gain', 0))
+      const gripLeft = () => parseFloat(screen.getByTestId('level-grip').style.left)
+      expect(gripLeft()).toBe(120 + LEVEL_NAME_GAP_PX)
+      rects.set('kit-name', { left: 114, right: 250, top: 72, bottom: 86 })
+      view.rerender(held('gain', -6))
+      expect(gripLeft()).toBe(120 + LEVEL_NAME_GAP_PX)
+      // Let go, it stands beside the name again.
+      view.rerender(held(null, -6))
+      expect(gripLeft()).toBe(150 + LEVEL_NAME_GAP_PX)
+      rects.set('kit-name', { left: 114, right: 220, top: 72, bottom: 86 })
+      cleanup()
+
+      // Turned down under the name, the line is whole again.
+      const quiet = stroke({ gainDb: -30 })
+      render(
+        <div>
+          <div data-region={quiet.id} data-testid="kit-stroke">
+            <span className="lm-stroke__tag" data-testid="kit-name" />
+          </div>
+          <StrokeHandles clip={quiet} fades={quiet} pxPerSec={pxPerSec} hot={null} dragging={null} />
+        </div>,
+      )
+      expect(screen.getAllByTestId('level-line')).toHaveLength(1)
+      expect(screen.getByTestId('level-line').style.width).toBe('200px')
+    } finally {
+      measure.mockRestore()
+    }
+  })
+
+  it('has no name to step round on a stroke that shows none', () => {
+    render(<div data-testid="bare" />)
+    expect(strokeNameEndPx(screen.getByTestId('bare'))).toBeUndefined()
+  })
+
+  it('reads the level out while the pointer is on the grip and while it is dragged', () => {
+    const clip = stroke({ gainDb: -6 })
+    const view = render(
+      <StrokeHandles clip={clip} fades={clip} pxPerSec={pxPerSec} hot="gain" dragging={null} />,
+    )
+    expect(screen.getByTestId('level-readout').textContent).toBe('\u22126.0 dB')
+    expect(screen.getByTestId('level-grip').className).toContain('bg-al-text')
+    const dragged = { ...clip, gainDb: -17.5 }
+    view.rerender(
+      <StrokeHandles clip={dragged} fades={dragged} pxPerSec={pxPerSec} hot="gain" dragging="gain" />,
+    )
+    expect(screen.getByTestId('level-readout').textContent).toBe('\u221217.5 dB')
+    view.rerender(
+      <StrokeHandles clip={dragged} fades={dragged} pxPerSec={pxPerSec} hot="move" dragging="move" />,
+    )
+    expect(screen.queryByTestId('level-readout')).toBeNull()
+    expect(screen.getByTestId('level-grip').className).toContain('bg-al-panel')
+  })
+
+  it('leaves the grip off a stroke with no room for it, and keeps the line', () => {
+    // One row and under two seconds: the fade handles take the whole top band.
+    const low = stroke({ rows: 1, durationSec: 2 })
+    const view = render(
+      <StrokeHandles clip={low} fades={low} pxPerSec={pxPerSec} hot={null} dragging={null} />,
+    )
+    expect(screen.getByTestId('level-line')).toBeTruthy()
+    expect(screen.queryByTestId('level-grip')).toBeNull()
+    expect(screen.getByTestId('fade-handle-in')).toBeTruthy()
+    // A drag that began where there was room keeps its grip to the end.
+    view.rerender(
+      <StrokeHandles clip={low} fades={low} pxPerSec={pxPerSec} hot="gain" dragging="gain" />,
+    )
+    expect(screen.getByTestId('level-grip')).toBeTruthy()
+  })
+
+  it('draws its handles once a stroke that could only be moved has decoded', () => {
+    const waiting = stroke({ sourceDurationSec: null })
+    const view = render(
+      <StrokeHandles clip={waiting} fades={waiting} pxPerSec={pxPerSec} hot={null} dragging={null} />,
+    )
+    expect(screen.queryByTestId('stroke-handles')).toBeNull()
+    const decoded = stroke()
+    view.rerender(
+      <StrokeHandles clip={decoded} fades={decoded} pxPerSec={pxPerSec} hot={null} dragging={null} />,
+    )
+    expect(screen.getByTestId('level-grip')).toBeTruthy()
+    expect(screen.getByTestId('fade-handle-in')).toBeTruthy()
   })
 
   it('draws nothing on a stroke that can only be moved, and no grips on a short one', () => {

@@ -6,6 +6,7 @@ import {
   DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
   clampRows,
+  clampStrokeGainDb,
   createRegionId,
   type AutomationPoint,
   type SampleRegion,
@@ -72,6 +73,23 @@ export function reverseClip(clip: SampleRegion): SampleRegion {
  */
 export function strokeGainDb(rows: number): number {
   return 6 * Math.log2(clampRows(rows) / DEFAULT_STROKE_ROWS)
+}
+
+/** Sets the stroke's own level, kept inside its range. */
+export function setClipGain(clip: SampleRegion, gainDb: number): SampleRegion {
+  const kept = clampStrokeGainDb(gainDb)
+  if (kept === clip.gainDb) return clip
+  return { ...clip, gainDb: kept }
+}
+
+/**
+ * How tall a stroke draws its waveform for its own level, as a share of the
+ * full height: half for every 10 dB down, the way loudness is heard. So −6 dB
+ * is two thirds, −18 dB under a third, and −36 dB a twelfth: nearly flat, and
+ * still there. Over 0 dB the quiet parts of the wave fill out.
+ */
+export function levelWaveScale(gainDb: number): number {
+  return 2 ** (gainDb / 10)
 }
 
 /** True when two strokes share at least one row of the field. */

@@ -8,6 +8,9 @@ export const DEFAULT_STROKE_ROWS = 2
 export const MAX_STROKE_ROWS = 4
 /** Strokes land on half seconds unless the snap is held off. */
 export const SNAP_SEC = 0.5
+/** How far a stroke's own level goes, in dB: down to nearly gone, and a little over the sample's level. */
+export const STROKE_GAIN_MIN_DB = -36
+export const STROKE_GAIN_MAX_DB = 6
 
 /** One level-automation breakpoint: how far along the stroke (0..1) and how loud (0..1). */
 export type AutomationPoint = readonly [t: number, value: number]
@@ -26,7 +29,8 @@ export type AutomationPoint = readonly [t: number, value: number]
  * repeat) then means on a reversed stroke what it means on a forward one.
  *
  * `row` and `rows` place it on the paint field: the top row and the brush
- * size, which is also how loud it plays (`strokeGainDb`).
+ * size, which is also how loud it plays (`strokeGainDb`). `gainDb` is the
+ * stroke's own level on top of that, set by the line across it.
  */
 export interface SampleRegion {
   id: string
@@ -41,6 +45,8 @@ export interface SampleRegion {
   fadeOutSec: number
   row: number
   rows: number
+  /** The stroke's own level in dB, added to what its size and its place give; 0 leaves them as they are. */
+  gainDb: number
   /** A muted stroke stays on the field and is left out of playback. */
   muted: boolean
   /** Plays the sound backwards. */
@@ -101,6 +107,7 @@ export function createSampleRegion(input: {
     fadeOutSec: 0,
     row: Math.max(0, Math.round(input.row ?? 0)),
     rows: clampRows(input.rows ?? DEFAULT_STROKE_ROWS),
+    gainDb: 0,
     muted: false,
     reversed: false,
     automation: [],
@@ -110,6 +117,14 @@ export function createSampleRegion(input: {
 
 export function clampRows(rows: number): number {
   return Math.min(MAX_STROKE_ROWS, Math.max(1, Math.round(rows)))
+}
+
+/** A stroke's own level kept inside its range, to a tenth of a dB; anything that is not a number is 0. */
+export function clampStrokeGainDb(gainDb: number): number {
+  if (!Number.isFinite(gainDb)) return 0
+  const kept = Math.min(STROKE_GAIN_MAX_DB, Math.max(STROKE_GAIN_MIN_DB, gainDb))
+  // No float dust, and no negative zero.
+  return Math.round(kept * 10) / 10 || 0
 }
 
 /** Rounds to the snap grid; `stepSec` of 0 leaves the time free. */

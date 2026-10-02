@@ -12,6 +12,8 @@ import {
   dragAutomationPoint,
   fadeFieldValue,
   fadeReadout,
+  levelFieldValue,
+  levelReadout,
   paintRow,
   paintedSpan,
   strokeCursor,
@@ -292,7 +294,16 @@ describe('strokesUnderErase', () => {
 
 describe('toolHint', () => {
   const tools: PaintTool[] = ['select', 'paint', 'erase', 'automate']
-  const parts: StrokeHover[] = ['move', 'trim-start', 'trim-end', 'fade-in', 'fade-out', 'point', 'level']
+  const parts: StrokeHover[] = [
+    'move',
+    'trim-start',
+    'trim-end',
+    'fade-in',
+    'fade-out',
+    'gain',
+    'point',
+    'level',
+  ]
 
   it('says what each tool does while the pointer is over no stroke', () => {
     for (const tool of tools) {
@@ -300,7 +311,7 @@ describe('toolHint', () => {
       expect(toolHint(tool, null), tool).toBe(TOOL_HINTS[tool])
     }
     expect(TOOL_HINTS.select).toBe(
-      'Drag a stroke to move it. Drag an end to trim or loop it. Drag a top corner to fade.',
+      'Drag a stroke to move it. Ends trim or loop, top corners fade, the line sets its level.',
     )
     expect(TOOL_HINTS.automate).toContain('Alt-click removes one')
   })
@@ -308,6 +319,7 @@ describe('toolHint', () => {
   it('says what a press would do to the part of a stroke under the select tool', () => {
     expect(toolHint('select', 'fade-in')).toBe('Drag to fade in. Double-click resets.')
     expect(toolHint('select', 'fade-out')).toBe('Drag to fade out. Double-click resets.')
+    expect(toolHint('select', 'gain')).toBe('Drag to set level. Double-click resets.')
     expect(toolHint('select', 'trim-start')).toBe('Drag to trim the start.')
     expect(toolHint('select', 'trim-end')).toBe('Drag to trim. Pull out to loop.')
     expect(toolHint('select', 'move')).toBe('Drag to move. Alt leaves the grid.')
@@ -370,6 +382,7 @@ describe('strokeCursor', () => {
     expect(strokeCursor('select', 'trim-end')).toBe('ew-resize')
     expect(strokeCursor('select', 'fade-in')).toBe('nwse-resize')
     expect(strokeCursor('select', 'fade-out')).toBe('nesw-resize')
+    expect(strokeCursor('select', 'gain')).toBe('ns-resize')
   })
 
   it('keeps the cursor of a drag in flight wherever the pointer has got to', () => {
@@ -378,6 +391,8 @@ describe('strokeCursor', () => {
     expect(strokeCursor('select', 'move', 'trim-end')).toBe('ew-resize')
     expect(strokeCursor('select', 'trim-start', 'fade-in')).toBe('nwse-resize')
     expect(strokeCursor('select', 'move', 'fade-out')).toBe('nesw-resize')
+    // The grip lags the pointer on a low stroke: the cursor stays what the drag is.
+    expect(strokeCursor('select', 'move', 'gain')).toBe('ns-resize')
   })
 
   it('leaves the other tools their own cursors', () => {
@@ -405,6 +420,24 @@ describe('fadeReadout and fadeFieldValue', () => {
     expect(fadeFieldValue(1.23456)).toBe('1.23')
     expect(fadeFieldValue(0.1 + 0.2)).toBe('0.3')
     expect(fadeFieldValue(-0.5)).toBe('0')
+  })
+})
+
+describe('levelReadout and levelFieldValue', () => {
+  it('reads a level out to a tenth of a dB with its sign', () => {
+    expect(levelReadout(-6)).toBe('\u22126.0 dB')
+    expect(levelReadout(-17.5)).toBe('\u221217.5 dB')
+    expect(levelReadout(3)).toBe('+3.0 dB')
+    expect(levelReadout(0)).toBe('0.0 dB')
+    expect(levelReadout(-0.04)).toBe('0.0 dB')
+  })
+
+  it('shows a level in its field as a number a field can take', () => {
+    expect(levelFieldValue(0)).toBe('0')
+    expect(levelFieldValue(-6)).toBe('-6')
+    expect(levelFieldValue(-6.5)).toBe('-6.5')
+    expect(levelFieldValue(2.26)).toBe('2.3')
+    expect(levelFieldValue(-0.04)).toBe('0')
   })
 })
 

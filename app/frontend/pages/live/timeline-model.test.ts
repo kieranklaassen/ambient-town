@@ -6,8 +6,11 @@ import {
   MAX_STROKE_ROWS,
   PLACEHOLDER_DURATION_SEC,
   SNAP_SEC,
+  STROKE_GAIN_MAX_DB,
+  STROKE_GAIN_MIN_DB,
   advancePlayhead,
   clampRows,
+  clampStrokeGainDb,
   createSampleRegion,
   snapSec,
   timeToX,
@@ -53,6 +56,7 @@ describe('createSampleRegion', () => {
     expect(region.row).toBe(0)
     expect(region.rows).toBe(DEFAULT_STROKE_ROWS)
     expect(region.rows).toBe(2)
+    expect(region.gainDb).toBe(0)
     expect(region.muted).toBe(false)
     expect(region.automation).toEqual([])
     expect(region.fixedLength).toBe(false)
@@ -131,5 +135,24 @@ describe('snapSec', () => {
 describe('advancePlayhead', () => {
   it('wraps within the loop length', () => {
     expect(advancePlayhead(LOOP_LENGTH_SEC - 0.25, 0.5)).toBeCloseTo(0.25, 5)
+  })
+})
+
+describe('clampStrokeGainDb', () => {
+  it('keeps a stroke\u2019s level between the ends of its range', () => {
+    expect(clampStrokeGainDb(-6)).toBe(-6)
+    expect(clampStrokeGainDb(-100)).toBe(STROKE_GAIN_MIN_DB)
+    expect(clampStrokeGainDb(100)).toBe(STROKE_GAIN_MAX_DB)
+  })
+
+  it('rounds to a tenth of a dB and never to a negative zero', () => {
+    expect(clampStrokeGainDb(-5.96)).toBe(-6)
+    expect(clampStrokeGainDb(1.234)).toBe(1.2)
+    expect(Object.is(clampStrokeGainDb(-0.04), 0)).toBe(true)
+  })
+
+  it('reads anything that is not a number as no change of level', () => {
+    expect(clampStrokeGainDb(Number.NaN)).toBe(0)
+    expect(clampStrokeGainDb(Number.POSITIVE_INFINITY)).toBe(0)
   })
 })

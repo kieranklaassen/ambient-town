@@ -94,6 +94,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Move, resize, repeat, trim a stroke; on or off the grid', where: 'Stroke body and edges; Alt+drag', tools: ['update_strokes'], note: 'Up and down is also nearer and further away: the row sets a stroke\'s place in the depth.' },
       { action: 'Set how much a stroke\'s height on the field changes its sound', where: 'Paint toolbar, Depth', tools: ['set_depth'] },
       { action: 'Fade in and out; crossfade two strokes of a sound', where: 'Stroke top corners; toolbar Fade in and Fade out', tools: ['update_strokes'], note: 'A crossfade is what overlapping strokes of one sound on shared rows do.' },
+      { action: 'Set a stroke\'s own level', where: 'Grip on the stroke\'s line; toolbar Level', tools: ['update_strokes'], note: 'A sound\'s level for all of its strokes is its mixer strip.' },
       { action: 'Mute, reverse', where: 'Toolbar; 0, 9', tools: ['update_strokes'] },
       { action: 'Draw, move and clear level automation', where: 'Automate tool; toolbar Automate and Clear', tools: ['update_strokes'] },
       { action: 'Duplicate', where: 'Toolbar; Mod+D', tools: ['duplicate_strokes'] },

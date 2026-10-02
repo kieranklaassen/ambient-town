@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-86 things a person can do: 81 an agent can do too, through 77 tools, and 5 only a person can.
+87 things a person can do: 82 an agent can do too, through 77 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -197,6 +197,7 @@ A new control needs its tool and its row:
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
+| Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
 | Mute, reverse | Toolbar; 0, 9 | `update_strokes` |  |
 | Draw, move and clear level automation | Automate tool; toolbar Automate and Clear | `update_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
