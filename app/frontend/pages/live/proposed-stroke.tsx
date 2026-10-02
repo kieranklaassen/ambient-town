@@ -45,7 +45,8 @@ export default function ProposedStroke({ proposal, peaks, analysis, brush, pxPer
     <Stroke
       aria-hidden="true"
       className="al-proposed-stroke"
-      style={{ left: stroke.startSec * pxPerSec, top: stroke.row * rowPx }}
+      // In the style, as a painted stroke has it: the kit's own rule for a stroke outranks a class here.
+      style={{ position: 'absolute', left: stroke.startSec * pxPerSec, top: stroke.row * rowPx }}
       width={width}
       height={height}
       brush={brush}

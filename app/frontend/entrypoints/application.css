@@ -575,7 +575,6 @@
      dashed ring, no fill and a faint wave say it is not on the field yet; it
      takes no pointer, so the tool in hand decides what a press on it means. */
   .al-proposed-stroke {
-    position: absolute;
     pointer-events: none;
     z-index: 3;
     border-style: dashed;

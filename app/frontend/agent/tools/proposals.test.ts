@@ -381,7 +381,7 @@ describe('set_outside_agent', () => {
   it('hands over the lines that connect an agent once the bridge has given them', async () => {
     const { host } = await setup()
     const commands = {
-      claudeCode: 'claude mcp add ambient-live -- node /app/bridge/stdio.mjs',
+      claudeCode: 'claude mcp add --scope user ambient-live -- node /app/bridge/stdio.mjs',
       codex: 'codex mcp add ambient-live -- node /app/bridge/stdio.mjs',
     }
     host.page.outsideAgent = { on: true, status: 'connected', agents: ['Claude Code'], commands, desktop: true }

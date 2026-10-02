@@ -34,7 +34,7 @@ export function findBridge(): BridgeAddress | null {
 /** `looking` is on, with no bridge answering yet. */
 export type BridgeStatus = 'off' | 'looking' | 'connected'
 
-/** What to run in a terminal so an agent finds the app. */
+/** What to run in a terminal so an agent finds the app; the bridge writes the lines. */
 export interface AgentCommands {
   claudeCode: string
   codex: string
@@ -44,7 +44,7 @@ export interface BridgeState {
   status: BridgeStatus
   /** The agents that have come over the bridge, by the names they gave. */
   agents: readonly string[]
-  /** Null until the bridge has said where its command is. */
+  /** Null until the bridge has said what they are. */
   commands: AgentCommands | null
 }
 
@@ -53,20 +53,6 @@ const OFF: BridgeState = { status: 'off', agents: [], commands: null }
 /** What an agent reads first when it connects: MCP's `instructions`. */
 export const BRIDGE_INSTRUCTIONS =
   'Ambient Live is a workstation for ambient music, open on this machine with a person at it. Read get_guide once, then get_state. Every tool does something the person can do by hand, and they see it happen. You cannot hear: check your work by measurement (get_sound, get_mix). Put strokes on the field as proposals (propose_strokes): each shows as a ghost stroke the person keeps by painting over it or drops with the eraser, and nothing sounds or is saved until then; list_proposals with waitSec waits for their answer. Paint outright (add_strokes) only when they ask you to.'
-
-/** A program and its arguments as one line for a shell. */
-function shellLine(command: readonly string[]): string {
-  return command.map((part) => (/[\s"'\\$`]/.test(part) ? JSON.stringify(part) : part)).join(' ')
-}
-
-/** The lines that add the bridge to Claude Code and to Codex as an MCP server. */
-export function agentCommands(command: readonly string[]): AgentCommands {
-  const line = shellLine(command)
-  return {
-    claudeCode: `claude mcp add ambient-live -- ${line}`,
-    codex: `codex mcp add ambient-live -- ${line}`,
-  }
-}
 
 /** Every tool as MCP lists one. */
 export function bridgeTools() {
@@ -119,6 +105,11 @@ function agentNames(value: unknown): string[] {
     return typeof name === 'string' && name.trim() ? [name.trim()] : []
   })
   return [...new Set(names)]
+}
+
+function agentCommands(value: unknown): AgentCommands | null {
+  const { claudeCode, codex } = (value ?? {}) as Partial<Record<keyof AgentCommands, unknown>>
+  return typeof claudeCode === 'string' && typeof codex === 'string' ? { claudeCode, codex } : null
 }
 
 function postJson(url: string, body: unknown): Promise<unknown> {
@@ -192,9 +183,6 @@ export class BridgeLink {
       const hello = parse(event.data)
       if (!mine() || !hello || typeof hello.page !== 'string') return
       this.page = hello.page
-      const command = Array.isArray(hello.command) && hello.command.every((part) => typeof part === 'string')
-        ? (hello.command as string[])
-        : null
       const page = hello.page
       void this.post(`${this.url}/page/hello`, { page, tools: bridgeTools(), instructions: BRIDGE_INSTRUCTIONS }).then(
         () => {
@@ -202,7 +190,7 @@ export class BridgeLink {
           this.set({
             status: 'connected',
             agents: agentNames(hello.agents),
-            commands: command ? agentCommands(command) : null,
+            commands: agentCommands(hello.commands),
           })
         },
         // The stream's own error is on its way and starts the search again.

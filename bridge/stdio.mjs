@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // What an agent runs to use Ambient Live:
 //
-//   claude mcp add ambient-live -- node /…/ambient-live/bridge/stdio.mjs
+//   claude mcp add --scope user ambient-live -- node /…/ambient-live/bridge/stdio.mjs
 //
 // MCP on stdin and stdout, passed on to the bridge the app (or `npm run
 // bridge`) is running; see stdio-server.mjs. Standard output carries the

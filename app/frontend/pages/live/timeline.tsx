@@ -984,7 +984,7 @@ export default function Timeline({
                         key={`${take.pass}-${take.sampleId}`}
                         aria-hidden="true"
                         className="al-recording-stroke"
-                        style={{ left: take.startSec * pxPerSec, top: take.row * rowPx }}
+                        style={{ position: 'absolute', left: take.startSec * pxPerSec, top: take.row * rowPx }}
                         // Never thinner than a hairline, so the first moment of a take shows.
                         width={Math.max(take.durationSec * pxPerSec, 2)}
                         height={take.rows * rowPx}

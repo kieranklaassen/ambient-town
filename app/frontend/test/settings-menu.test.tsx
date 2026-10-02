@@ -29,7 +29,7 @@ const NO_BRIDGE: Omit<OutsideAgent, 'setOn'> = {
 }
 
 const COMMANDS = {
-  claudeCode: 'claude mcp add ambient-live -- node /app/bridge/stdio.mjs',
+  claudeCode: 'claude mcp add --scope user ambient-live -- node /app/bridge/stdio.mjs',
   codex: 'codex mcp add ambient-live -- node /app/bridge/stdio.mjs',
 }
 

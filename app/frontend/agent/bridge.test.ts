@@ -4,7 +4,6 @@ import {
   BRIDGE_INSTRUCTIONS,
   BRIDGE_RETRY_MS,
   BridgeLink,
-  agentCommands,
   bridgeTools,
   findBridge,
   type BridgeSource,
@@ -14,7 +13,10 @@ import { createTestHost, type TestHost } from './testing'
 import { AGENT_TOOLS } from './tools'
 
 const URL = 'http://127.0.0.1:47447'
-const COMMAND = ['node', '/Applications/Ambient Live.app/bridge/stdio.mjs']
+const COMMANDS = {
+  claudeCode: 'claude mcp add --scope user ambient-live -- node /home/k/ambient-live/bridge/stdio.mjs',
+  codex: 'codex mcp add ambient-live -- node /home/k/ambient-live/bridge/stdio.mjs',
+}
 
 /** The bridge's event stream, as the page sees it. */
 class FakeSource implements BridgeSource {
@@ -86,7 +88,7 @@ async function settled(done: () => boolean = () => true): Promise<void> {
 async function connected(extra: Record<string, unknown> = {}) {
   const rig = setup()
   rig.link.open()
-  rig.sources[0].send('hello', { page: 'p1', command: COMMAND, agents: [], ...extra })
+  rig.sources[0].send('hello', { page: 'p1', commands: COMMANDS, agents: [], ...extra })
   await settled(() => rig.link.state.status === 'connected')
   return rig
 }
@@ -103,18 +105,6 @@ describe('findBridge', () => {
     expect(findBridge()).toEqual({ url: 'http://127.0.0.1:5000' })
     Object.assign(globalThis, { ambientLiveBridge: { url: 5000 } })
     expect(findBridge()).toBeNull()
-  })
-})
-
-describe('agentCommands', () => {
-  it('writes the line each agent adds the bridge with, quoting a path with a space in it', () => {
-    expect(agentCommands(['node', '/home/k/ambient-live/bridge/stdio.mjs'])).toEqual({
-      claudeCode: 'claude mcp add ambient-live -- node /home/k/ambient-live/bridge/stdio.mjs',
-      codex: 'codex mcp add ambient-live -- node /home/k/ambient-live/bridge/stdio.mjs',
-    })
-    expect(agentCommands(COMMAND).claudeCode).toBe(
-      'claude mcp add ambient-live -- node "/Applications/Ambient Live.app/bridge/stdio.mjs"',
-    )
   })
 })
 
@@ -164,26 +154,28 @@ describe('BridgeLink', () => {
   it('answers the bridge’s hello with its tools, and is then connected', async () => {
     const { link, sources, posted } = setup()
     link.open()
-    sources[0].send('hello', { page: 'p1', command: COMMAND, agents: [{ name: 'Claude Code', version: '2.0' }] })
+    sources[0].send('hello', { page: 'p1', commands: COMMANDS, agents: [{ name: 'Claude Code', version: '2.0' }] })
     expect(link.state.status).toBe('looking')
     await settled(() => link.state.status === 'connected')
 
     expect(posted).toHaveLength(1)
     expect(posted[0].url).toBe(`${URL}/page/hello`)
     expect(posted[0].body).toEqual({ page: 'p1', tools: bridgeTools(), instructions: BRIDGE_INSTRUCTIONS })
-    expect(link.state).toEqual({ status: 'connected', agents: ['Claude Code'], commands: agentCommands(COMMAND) })
+    expect(link.state).toEqual({ status: 'connected', agents: ['Claude Code'], commands: COMMANDS })
   })
 
-  it('has no line to hand over when the bridge names no command', async () => {
-    const { link } = await connected({ command: 'node stdio.mjs' })
-    expect(link.state.commands).toBeNull()
+  it('has no line to hand over when the bridge gives none, and leaves the token out if it gave one', async () => {
+    expect((await connected({ commands: undefined })).link.state.commands).toBeNull()
+    expect((await connected({ commands: { claudeCode: 'claude mcp add' } })).link.state.commands).toBeNull()
+    const { link } = await connected({ commands: { ...COMMANDS, http: 'Bearer secret' } })
+    expect(link.state.commands).toEqual(COMMANDS)
   })
 
   it('keeps looking when its hello does not get through', async () => {
     const rig = setup()
     rig.post.mockRejectedValueOnce(new Error('refused'))
     rig.link.open()
-    rig.sources[0].send('hello', { page: 'p1', command: COMMAND, agents: [] })
+    rig.sources[0].send('hello', { page: 'p1', commands: COMMANDS, agents: [] })
     await settled(() => rig.post.mock.calls.length === 1)
     await settled()
     expect(rig.link.state.status).toBe('looking')
@@ -240,7 +232,7 @@ describe('BridgeLink', () => {
   it('answers a call that comes before the page has rendered with a refusal, not silence', async () => {
     const rig = setup(null)
     rig.link.open()
-    rig.sources[0].send('hello', { page: 'p1', command: COMMAND, agents: [] })
+    rig.sources[0].send('hello', { page: 'p1', commands: COMMANDS, agents: [] })
     await settled(() => rig.link.state.status === 'connected')
     rig.sources[0].send('request', { id: 'r1', method: 'call', params: { name: 'get_state', arguments: {} } })
     await settled(() => rig.replies().length === 1)
@@ -265,7 +257,7 @@ describe('BridgeLink', () => {
     expect(sources).toHaveLength(1)
 
     // The bridge is back and greets the page under a new name.
-    sources[0].send('hello', { page: 'p2', command: COMMAND, agents: [] })
+    sources[0].send('hello', { page: 'p2', commands: COMMANDS, agents: [] })
     await settled(() => link.state.status === 'connected')
     sources[0].send('request', { id: 'r1', method: 'call', params: { name: 'get_state', arguments: {} } })
     await settled(() => replies().length === 1)
@@ -303,7 +295,7 @@ describe('BridgeLink', () => {
 
     sources[0].send('request', { id: 'r1', method: 'call', params: { name: 'get_state', arguments: {} } })
     sources[0].send('agents', { agents: [{ name: 'Codex' }] })
-    sources[0].send('hello', { page: 'p9', command: COMMAND, agents: [] })
+    sources[0].send('hello', { page: 'p9', commands: COMMANDS, agents: [] })
     sources[0].send('error')
     await settled()
     expect(replies()).toEqual([])

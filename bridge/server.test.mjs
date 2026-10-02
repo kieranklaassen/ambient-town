@@ -142,6 +142,18 @@ describe('who may ask', () => {
     expect(agent.status).toBe(403)
   })
 
+  it('turns away what a browser fetched for another site without naming it', async () => {
+    const bridge = await test.bridge()
+    // An <img> or a frame on a page elsewhere: a GET with no Origin, marked as crossing sites.
+    for (const site of ['cross-site', 'same-site']) {
+      const events = await fetch(`${bridge.url}/page/events`, { headers: { 'Sec-Fetch-Site': site } })
+      expect(events.status, site).toBe(403)
+    }
+    // The address typed into the browser's own bar is nobody else's request.
+    const typed = await fetch(`${bridge.url}/mcp`, { headers: { 'Sec-Fetch-Site': 'none' } })
+    expect(typed.status).toBe(405)
+  })
+
   it('lets in the origins it was started with', async () => {
     const bridge = await test.bridge({ origins: ['https://someone.github.io'] })
     const page = await test.page(bridge, 'https://someone.github.io')
@@ -195,8 +207,14 @@ describe('an agent and a page', () => {
       version: '3',
       mcpUrl: bridge.mcpUrl,
       command: bridge.command,
+      commands: {
+        claudeCode: `claude mcp add --scope user ambient-live -- node ${bridge.command[1]}`,
+        codex: `codex mcp add ambient-live -- node ${bridge.command[1]}`,
+      },
       agents: [],
     })
+    // The page is not shown the token, in the lines or anywhere else.
+    expect(JSON.stringify(page.hello)).not.toContain(bridge.token)
     expect((await page.sayHello(TOOLS, 'Ask before you delete.')).status).toBe(204)
     expect(readState(stateDir)).toMatchObject({ tools: TOOLS, instructions: 'Ask before you delete.' })
 

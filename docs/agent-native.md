@@ -23,17 +23,25 @@ The matrix further down lists them all. A test holds it to the code: a tool
 no row names, a row naming a tool that is gone, or a table here that no longer
 matches fails `npm test`.
 
-## Three ways in, one set of tools
+## Four ways in, one set of tools
 
 | Way in | Who it is for | What it needs |
 |---|---|---|
 | The agent window (header, **Agent**) | The person, asking in words | The Rails app and a model key (below) |
+| The bridge (MCP on this machine) | An agent outside the app: Claude Code or Codex in a terminal | One line run once in a terminal; in a browser, `npm run bridge` and Settings, Outside agent, On ([`outside-agent.md`](outside-agent.md)) |
 | WebMCP (`navigator.modelContext`) | An agent built into the browser, or one that speaks WebMCP | A browser that has WebMCP; nothing to set up in the app |
-| `window.ambientLive` | An agent that drives the page by script: Codex, Playwright, a devtools console | Nothing |
+| `window.ambientLive` | An agent that drives the page by script: Playwright, a devtools console | Nothing |
 
-All three call `runTool` (`app/frontend/agent/run.ts`). A call is checked
+All four call `runTool` (`app/frontend/agent/run.ts`). A call is checked
 against the tool's JSON Schema, run, and shown as a row in the agent window
-with who made it, so nothing an agent does is silent.
+with who made it, so nothing an agent does is silent. An agent that comes
+over the bridge is shown by the name it gave.
+
+An agent does not have to paint to suggest. `propose_strokes` puts strokes on
+the field as ghosts: they do not sound and are not saved until the person
+keeps them by painting over them, and the eraser drops them. The agent reads
+the answer with `list_proposals`. [`outside-agent.md`](outside-agent.md) has
+the whole of it.
 
 ```js
 // In any page that has Ambient Live open:
@@ -55,11 +63,11 @@ sentence that says what to do instead.
 
 ## Where it runs
 
-| | Agent window chat | WebMCP and `window.ambientLive` |
-|---|---|---|
-| The Rails app (`bin/dev`) | Yes, once a key is set | Yes |
-| The static build (`npm run standalone`, GitHub Pages, the try-it page) | No: there is no server to reach a model through. The window says so. | Yes |
-| The desktop app (`npm run desktop`) | No: it shows the static build | Yes, plug-in tools included |
+| | Agent window chat | The bridge | WebMCP and `window.ambientLive` |
+|---|---|---|---|
+| The Rails app (`bin/dev`) | Yes, once a key is set | Yes, with `npm run bridge` | Yes |
+| The static build (`npm run standalone`, GitHub Pages) | No: there is no server to reach a model through. The window says so. | Yes, with `npm run bridge` (and `--origin` for a copy not served from this machine) | Yes |
+| The desktop app (`npm run desktop`) | No: it shows the static build | Yes: the app runs the bridge | Yes, plug-in tools included |
 
 ## Setting up the model
 

@@ -14,10 +14,11 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 
+import { agentCommands } from './commands.mjs'
 import { NOT_OPEN, createMcp, rpcError } from './mcp.mjs'
 import { ensureToken, readState, stateFileOf, writeState } from './state.mjs'
 
-export { agentCommands } from './commands.mjs'
+export { agentCommands }
 
 /** The stdio server an agent is given as a command. */
 const STDIO = fileURLToPath(new URL('./stdio.mjs', import.meta.url))
@@ -265,7 +266,9 @@ export function startBridge(options = {}) {
       response.flushHeaders()
       request.socket.setNoDelay(true)
       pages.push(page)
-      emit(page, 'hello', { page: page.id, version, mcpUrl, command, agents: agents() })
+      // The lines that connect an agent, for the app's settings to offer; the token stays here.
+      const { claudeCode, codex } = agentCommands({ command, mcpUrl, token })
+      emit(page, 'hello', { page: page.id, version, mcpUrl, command, commands: { claudeCode, codex }, agents: agents() })
       log(`page ${page.id} connected`)
       response.on('close', () => {
         pages.splice(pages.indexOf(page), 1)
@@ -355,6 +358,12 @@ export function startBridge(options = {}) {
       const { origin } = request.headers
       if (origin !== undefined && !originAllowed(origin, origins)) {
         return plain(response, 403, 'This page may not use the bridge. Start it with --origin and the address of the page.')
+      }
+      // A browser leaves the origin off a plain GET made for another site (an
+      // image, a frame) but still says the request crossed sites. Nothing here is for those.
+      const site = request.headers['sec-fetch-site']
+      if (origin === undefined && site !== undefined && site !== 'same-origin' && site !== 'none') {
+        return plain(response, 403, 'This page may not use the bridge.')
       }
       const pathname = (request.url ?? '').split('?')[0]
       if (pathname === '/mcp') return onMcp(request, response)
