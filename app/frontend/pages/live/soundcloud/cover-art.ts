@@ -19,7 +19,7 @@ import { seededRandom } from '@kieranklaassen/live-mix'
 
 import { PUSH_SCREEN_FONT } from '@/push/screen'
 import { strokeGainDb } from '../timeline-clips'
-import { LOOP_LENGTH_SEC, MAX_STROKE_ROWS, ROOM_ROWS, STROKE_GAIN_MAX_DB } from '../timeline-model'
+import { LOOP_LENGTH_SEC, ROOM_ROWS } from '../timeline-model'
 import { COVER_BYTE_LIMIT, COVER_SIZE } from './track-text'
 
 /** A stroke as the cover needs it: fields of the page's own stroke, and its sound's colour. */
@@ -73,7 +73,7 @@ export interface CoverBand {
   width: number
   height: number
   color: string
-  /** How heavily it is painted, 0 to 1: its level. */
+  /** How heavily it is painted, 0 to 1: its level against the loudest stroke of the piece. */
   weight: number
   /** How far its edges fade out. */
   soft: number
@@ -102,13 +102,22 @@ export interface CoverScene {
 /** The height of one row of the room on the cover. */
 const ROW = 1 / ROOM_ROWS
 /** A band sits up to this many rows off its own row, so strokes on one row do not line up like a chart. */
-const DRIFT_ROWS = 0.35
-/** How soft a variation is as a whole, in rows: from brush marks to mist. */
-const SOFT_MIN_ROWS = 0.45
-const SOFT_MAX_ROWS = 1.4
+const DRIFT_ROWS = 0.75
+/**
+ * How soft a variation is as a whole, from brush marks to mist: the share
+ * of a band's own height its edges fade over at the front of the room. It
+ * goes by the band's height because a stroke of the default brush is two
+ * rows tall: blurred by more than that it thins out to nothing, and its
+ * cover is all but bare.
+ */
+const SOFT_MIN = 0.11
+const SOFT_MAX = 0.25
 /** A band rings on for this many of its own heights in front, and this many at the back wall. */
 const TAIL_FRONT = 1
 const TAIL_BACK = 3.5
+/** How long a variation rings as a whole: from clipped short to drawn out. */
+const RING_MIN = 0.4
+const RING_MAX = 1.8
 /** A chord's band is this many rows tall, and they keep this far from the top and the bottom. */
 const CHORD_ROWS = 4
 const CHORD_MARGIN = 0.14
@@ -127,13 +136,20 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * How heavily a level is painted. The loudest a stroke can be (the biggest
- * brush, its own level all the way up) is 1, every 20 dB under that is half,
- * and the quietest is still there.
+ * How heavily a level is painted, before the piece's loudest is taken as
+ * full: every 20 dB less is half, and the quietest is still there.
  */
 function levelWeight(levelDb: number): number {
-  const loudestDb = strokeGainDb(MAX_STROKE_ROWS) + STROKE_GAIN_MAX_DB
-  return Math.min(1, 2 ** ((levelDb - loudestDb) / 20))
+  return 2 ** (levelDb / 20)
+}
+
+/**
+ * The bands with the loudest painted in full and the others against it, so
+ * a piece of quiet strokes is not a faint cover.
+ */
+function againstTheLoudest(bands: CoverBand[]): CoverBand[] {
+  const loudest = Math.max(...bands.map((band) => band.weight))
+  return bands.map((band) => ({ ...band, weight: band.weight / loudest }))
 }
 
 /**
@@ -145,7 +161,8 @@ function bandAt(
   place: Pick<CoverBand, 'x' | 'y' | 'width' | 'height'>,
   color: string,
   weight: number,
-  softRows: number,
+  soft: number,
+  ring: number,
   random: () => number,
 ): CoverBand {
   const back = place.y + place.height / 2
@@ -153,8 +170,8 @@ function bandAt(
     ...place,
     color,
     weight,
-    soft: softRows * ROW * (1 + back) * (0.8 + 0.4 * random()),
-    tail: place.height * (TAIL_FRONT + (TAIL_BACK - TAIL_FRONT) * back) * (0.8 + 0.4 * random()),
+    soft: place.height * soft * (1 + back) * (0.8 + 0.4 * random()),
+    tail: place.height * (TAIL_FRONT + (TAIL_BACK - TAIL_FRONT) * back) * ring * (0.8 + 0.4 * random()),
   }
 }
 
@@ -216,7 +233,8 @@ export function coverScene(piece: CoverPiece, look: CoverLook): CoverScene {
   // a stroke added to the piece leaves the others and the grain as they were.
   const draws = (...parts: (string | number)[]) => seededRandom(piece.seed, 'cover', variation, ...parts)
   const colour = (brush: number) => palette.brushes[(brush - 1) % palette.brushes.length]
-  const softRows = SOFT_MIN_ROWS + (SOFT_MAX_ROWS - SOFT_MIN_ROWS) * draws('soft')()
+  const soft = SOFT_MIN + (SOFT_MAX - SOFT_MIN) * draws('soft')()
+  const ring = RING_MIN + (RING_MAX - RING_MIN) * draws('ring')()
 
   // A muted stroke is left out of the export, so it is left off its cover.
   const sounding = piece.strokes.filter((stroke) => !stroke.muted)
@@ -230,7 +248,7 @@ export function coverScene(piece: CoverPiece, look: CoverLook): CoverScene {
     const drift = (random() * 2 - 1) * DRIFT_ROWS * ROW
     const y = clamp(stroke.row * ROW + drift, 0, 1 - height)
     const weight = levelWeight(strokeGainDb(stroke.rows) + stroke.gainDb)
-    bands.push(bandAt({ x, y, width, height }, colour(stroke.brush), weight, softRows, random))
+    bands.push(bandAt({ x, y, width, height }, colour(stroke.brush), weight, soft, ring, random))
   })
 
   // A piece of chords alone: each chord is a band across its share of the
@@ -243,13 +261,13 @@ export function coverScene(piece: CoverPiece, look: CoverLook): CoverScene {
     piece.chords.forEach((name, index) => {
       const y = CHORD_MARGIN + draws('chord', name)() * (1 - 2 * CHORD_MARGIN - height)
       const place = { x: index * width, y, width, height }
-      bands.push(bandAt(place, colour(names.indexOf(name) + 1), levelWeight(0), softRows, draws('band', index)))
+      bands.push(bandAt(place, colour(names.indexOf(name) + 1), levelWeight(0), soft, ring, draws('band', index)))
     })
   }
 
   return {
     background: palette.background,
-    bands,
+    bands: againstTheLoudest(bands),
     grain: grainOf(draws('grain')),
     title: { lines: titleLines(look.title), color: palette.ink },
   }

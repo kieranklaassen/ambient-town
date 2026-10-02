@@ -104,14 +104,36 @@ describe('the cover as a scene', () => {
     expect(bandOf(stroke({ brush: 7 })).color).toBe('#5fb3a6')
   })
 
-  it('gives a louder stroke more weight than a quieter one of the same sound', () => {
-    const loud = bandOf(stroke({ gainDb: 0 }))
-    const quiet = bandOf(stroke({ gainDb: -12 }))
-    expect(loud.weight).toBeGreaterThan(quiet.weight)
-    expect(quiet.weight).toBeGreaterThan(0)
-    expect(loud.weight).toBeLessThanOrEqual(1)
-    // The brush size is loudness too.
-    expect(bandOf(stroke({ rows: 4 })).weight).toBeGreaterThan(bandOf(stroke({ rows: 1 })).weight)
+  it('paints the loudest stroke of the piece in full and the others against it', () => {
+    const { bands } = coverScene(
+      piece({
+        strokes: [
+          stroke({ gainDb: 0 }),
+          stroke({ gainDb: -20, row: 12 }),
+          // The brush size is loudness too: twice the height is 6 dB more.
+          stroke({ rows: 4, row: 18 }),
+        ],
+      }),
+      look(),
+    )
+    expect(bands[2].weight).toBe(1)
+    expect(bands[0].weight).toBeCloseTo(2 ** (-6 / 20))
+    // Every 20 dB under the loudest is half, and the quietest is still there.
+    expect(bands[1].weight).toBeCloseTo(bands[0].weight / 2)
+    expect(bands[1].weight).toBeGreaterThan(0)
+  })
+
+  it('paints a piece of quiet strokes as heavily as a piece of loud ones', () => {
+    expect(bandOf(stroke({ gainDb: -12 })).weight).toBe(1)
+    expect(bandOf(stroke({ rows: 1, gainDb: -12 })).weight).toBe(1)
+  })
+
+  it('keeps the edges of a band inside its own height, so a thin stroke is not blurred away', () => {
+    for (let variation = 0; variation < 12; variation += 1) {
+      for (const band of coverScene(piece(), look({ variation })).bands) {
+        expect(band.soft).toBeLessThanOrEqual(band.height * 0.6)
+      }
+    }
   })
 
   it('makes a stroke at the back of the room softer and longer in its ring than one in front', () => {
