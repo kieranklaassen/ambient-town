@@ -306,16 +306,9 @@ export class IndexedDbRenderStore implements RenderStore {
     }
     transaction.objectStore(ENTRIES).put(entry)
     transaction.objectStore(AUDIO).put({ sampleRate: audio.sampleRate, channels: [...audio.channels] }, full)
-    const writing = finished(transaction).then(() => {
-      for (const gone of evicted) this.known.delete(gone.key)
-      this.known.set(full, entry)
-    })
-    this.writing.set(full, writing)
-    try {
-      await writing
-    } finally {
-      if (this.writing.get(full) === writing) this.writing.delete(full)
-    }
+    await finished(transaction)
+    for (const gone of evicted) this.known.delete(gone.key)
+    this.known.set(full, entry)
   }
 
   async setLook(key: string, look: SoundLook): Promise<void> {
