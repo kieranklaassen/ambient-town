@@ -130,7 +130,7 @@ export class SampleLoader {
       return
     }
     if (this.failed.has(`${sampleId} ${url}`)) return
-    if (urgency === 'idle' && !this.loading.has(sampleId) && !this.hasRoom()) {
+    if (urgency === 'idle' && !this.loading.has(sampleId) && !this.hasRoomFor(sampleId)) {
       // No room to hold it: it is still rendered and kept, so a later load only has to read it.
       const job = this.plainJob(sampleId, url)
       if (job) void this.host.renders()?.keep(job, 'idle').catch(() => {})
@@ -219,8 +219,13 @@ export class SampleLoader {
     return recipe && recipe.source === null ? { kind: 'made', recipe } : null
   }
 
-  private hasRoom(): boolean {
-    return this.predictedBytes < this.budgetBytes * 0.9
+  /**
+   * True when this sound may be held in the engine on a prediction. One the
+   * piece or the brush uses always may: its strokes are silent without it,
+   * and it is never one of those let go to make room.
+   */
+  private hasRoomFor(sampleId: number): boolean {
+    return this.host.inUse(sampleId) || this.predictedBytes < this.budgetBytes * 0.9
   }
 
   private touch(sampleId: number): void {
@@ -346,7 +351,7 @@ export class SampleLoader {
     }
     if (this.host.engine() !== engine) return null
     const already = engine.sample(sampleId)
-    if (!already && !entry.asked && entry.urgency === 'idle' && !this.hasRoom()) {
+    if (!already && !entry.asked && entry.urgency === 'idle' && !this.hasRoomFor(sampleId)) {
       // Background work with no room left to hold it: its render is kept, and that is enough.
       entry.leftOut = true
       return null

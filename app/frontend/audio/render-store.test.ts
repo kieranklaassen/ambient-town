@@ -97,6 +97,21 @@ describe('IndexedDbRenderStore', () => {
     expect([...audio!.channels[0]]).toEqual(new Array(8).fill(0.5))
   })
 
+  it('keeps what is said of a render while its audio is still being written', async () => {
+    const factory = new IDBFactory()
+    const store = await open(factory)
+    // A sound asked for is in the engine, and described, before its megabytes are on disk.
+    const writing = store.put('sound:pad', audioOf(8))
+    const described = store.setLook('sound:pad', look)
+    expect(store.has('sound:pad')).toBe(false)
+    await Promise.all([writing, described])
+    expect(store.look('sound:pad')).toEqual(look)
+    expect((await open(factory)).look('sound:pad')).toEqual(look)
+    // Nothing is said of a render that is neither kept nor on its way.
+    await store.setLook('sound:nowhere', look)
+    expect(store.look('sound:nowhere')).toBeUndefined()
+  })
+
   it('drops what another build or another sample rate rendered', async () => {
     const factory = new IDBFactory()
     const old = await open(factory, 'v1:abc:48000:')

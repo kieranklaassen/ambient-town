@@ -182,6 +182,8 @@ export class IndexedDbRenderStore implements RenderStore {
   private readonly now: () => number
   private readonly known = new Map<string, RenderEntry>()
   private readonly used = new Set<string>()
+  /** Renders being written: what is said of one meanwhile waits for it to be there. */
+  private readonly putting = new Map<string, Promise<void>>()
   private usesTimer: ReturnType<typeof setTimeout> | null = null
 
   private constructor(database: IDBDatabase, options: RenderStoreOptions) {
@@ -271,8 +273,20 @@ export class IndexedDbRenderStore implements RenderStore {
     }, USES_WRITTEN_AFTER_MS)
   }
 
-  async put(key: string, rendered: PlanarAudio): Promise<void> {
+  put(key: string, rendered: PlanarAudio): Promise<void> {
     const full = this.prefix + key
+    // One write of a render at a time: a second waits for the first, whether or not it landed.
+    const before = this.putting.get(full)
+    const writing = (before ? before.catch(() => {}) : Promise.resolve()).then(() => this.write(full, rendered))
+    this.putting.set(full, writing)
+    const done = () => {
+      if (this.putting.get(full) === writing) this.putting.delete(full)
+    }
+    writing.then(done, done)
+    return writing
+  }
+
+  private async write(full: string, rendered: PlanarAudio): Promise<void> {
     const audio = compactAudio(rendered)
     const entry: RenderEntry = {
       key: full,
@@ -299,6 +313,8 @@ export class IndexedDbRenderStore implements RenderStore {
 
   async setLook(key: string, look: SoundLook): Promise<void> {
     const full = this.prefix + key
+    // The audio is still being written (a sound is taken in faster than it is kept): its look waits for it.
+    await this.putting.get(full)?.catch(() => {})
     const entry = this.known.get(full)
     if (!entry) return
     const next = { ...entry, look }

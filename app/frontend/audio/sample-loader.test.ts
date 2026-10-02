@@ -397,6 +397,43 @@ describe('SampleLoader', () => {
     expect(host.loaded).not.toHaveBeenCalled()
   })
 
+  it('takes in a sound the piece uses even with no room left for predictions: its strokes are silent without it', async () => {
+    const { loader, samples, inUse, run } = setup({ budgetBytes: BYTES })
+    loader.preload(pad.id, pad.url, 'idle')
+    await settle()
+    expect(samples.has(pad.id)).toBe(true)
+    // The budget is spent. One nobody uses is only rendered and kept; one with strokes is taken in.
+    inUse.add(keys.id)
+    loader.preload(bell.id, bell.url, 'idle')
+    loader.preload(keys.id, keys.url, 'idle')
+    await settle()
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(samples.has(bell.id)).toBe(false)
+    expect(samples.has(keys.id)).toBe(true)
+  })
+
+  it('takes in a sound that came into use while its background render ran with no room left', async () => {
+    const { loader, samples, inUse, run } = setup({ budgetBytes: 2 * BYTES })
+    let release = () => {}
+    run.mockImplementationOnce(
+      (_job, sampleRate) =>
+        new Promise<PlanarAudio>((resolve) => {
+          release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+        }),
+    )
+    loader.preload(bass.id, bass.url, 'idle')
+    await settle()
+    // While it renders, others fill the budget, and a stroke of it is painted.
+    loader.preload(pad.id, pad.url, 'near')
+    loader.preload(bell.id, bell.url, 'near')
+    await settle()
+    expect(loader.predictedIds.sort()).toEqual([pad.id, bell.id].sort())
+    inUse.add(bass.id)
+    release()
+    await settle()
+    expect(samples.has(bass.id)).toBe(true)
+  })
+
   describe('the key of the piece', () => {
     const GENERATED = 2_000_000_010
     const BY_HAND = 2_000_000_011
