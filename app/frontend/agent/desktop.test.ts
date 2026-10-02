@@ -8,7 +8,13 @@ const REPLY: TurnReply = { message: { role: 'assistant', content: 'Hello.' }, us
 
 function shell(turn: DesktopAgent['turn']): DesktopAgent & { stopped: string[] } {
   const stopped: string[] = []
-  return { key: () => Promise.resolve(null), turn, stop: (id) => void stopped.push(id), stopped }
+  return {
+    key: () => Promise.resolve(null),
+    model: () => Promise.resolve(null),
+    turn,
+    stop: (id) => void stopped.push(id),
+    stopped,
+  }
 }
 
 afterEach(() => {
@@ -30,6 +36,10 @@ describe('findDesktopAgent', () => {
 
   it('takes nothing that is only half there', () => {
     vi.stubGlobal('ambientLiveDesktop', { agent: { key: () => Promise.resolve(null) } })
+    expect(findDesktopAgent()).toBeNull()
+    // A shell from before the model could be picked: the page and the shell come as one, so it is not taken either.
+    const { model: _model, ...older } = shell(() => Promise.resolve(null))
+    vi.stubGlobal('ambientLiveDesktop', { agent: older })
     expect(findDesktopAgent()).toBeNull()
   })
 })

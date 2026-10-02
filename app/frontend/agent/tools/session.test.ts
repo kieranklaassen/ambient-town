@@ -5,6 +5,7 @@ import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { SNAP_SEC, createSampleRegion } from '@/pages/live/timeline-model'
 
+import type { AgentKeyStatus } from '../desktop'
 import { agentGuide } from '../guide'
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
@@ -596,7 +597,16 @@ describe('get_picks and set_starred', () => {
 
 describe('set_agent_key', () => {
   // The desktop app on a machine with no key anywhere it looks. No key is ever in the page, so none is here.
-  const none = { available: false, source: null, hint: null, automatic: true, passed: [], model: 'claude-test' } as const
+  const none: AgentKeyStatus = {
+    available: false,
+    source: null,
+    hint: null,
+    automatic: true,
+    passed: [],
+    model: 'claude-test',
+    modelFrom: 'default',
+    models: [{ id: 'claude-test', name: 'Test' }],
+  }
 
   it('says in a browser that the key is not the app’s, and changes nothing', async () => {
     const host = createTestHost()
@@ -667,6 +677,80 @@ describe('set_agent_key', () => {
       'lookAgain',
     ])
     expect(tool.description).toContain('No tool reads the key or is handed one')
+  })
+})
+
+describe('set_agent_model', () => {
+  const models = [
+    { id: 'claude-test', name: 'Test', note: 'the one the tests ask' },
+    { id: 'claude-other', name: 'Other', note: 'another, slower' },
+  ]
+  // The desktop app with a key from the person's shell. No key is ever in the page, so none is here.
+  const status: AgentKeyStatus = {
+    available: true,
+    source: 'shell',
+    hint: '…0001',
+    automatic: true,
+    passed: [],
+    model: 'claude-test',
+    modelFrom: 'default',
+    models,
+  }
+
+  it('says in a browser where the model is set, and changes nothing', async () => {
+    const host = createTestHost()
+    const report = await call(host, 'set_agent_model')
+    expect(report.desktop).toBe(false)
+    expect(report.note).toMatch(/^This is not the desktop app/)
+    expect(await refusal(host, 'set_agent_model', { model: 'claude-other' })).toMatch(
+      /^This is not the desktop app.* Nothing was changed\.$/,
+    )
+    expect(host.page.agentKey).toBeNull()
+  })
+
+  it('reports the model in use, where that came from and the ones there are', async () => {
+    const host = createTestHost()
+    host.page.agentKey = status
+    const pick = vi.spyOn(host, 'setAgentModel')
+    expect(await call(host, 'set_agent_model')).toEqual({
+      desktop: true,
+      model: 'claude-test',
+      modelFrom: 'default',
+      from: 'the one the app asks when none is picked',
+      models,
+    })
+    // Reporting alone asks the app for nothing.
+    expect(pick).not.toHaveBeenCalled()
+  })
+
+  it('picks one of the models on offer', async () => {
+    const host = createTestHost()
+    host.page.agentKey = status
+    const pick = vi.spyOn(host, 'setAgentModel')
+    expect(await call(host, 'set_agent_model', { model: 'claude-other' })).toMatchObject({
+      model: 'claude-other',
+      modelFrom: 'chosen',
+      from: 'picked under Agent key in Settings',
+    })
+    expect(pick).toHaveBeenCalledWith('claude-other')
+  })
+
+  it('takes no model that is not on offer, and names those that are', async () => {
+    const host = createTestHost()
+    host.page.agentKey = status
+    const pick = vi.spyOn(host, 'setAgentModel')
+    expect(await refusal(host, 'set_agent_model', { model: 'gpt-9' })).toBe(
+      'No model "gpt-9" to pick. There are: claude-test, claude-other. Nothing was changed.',
+    )
+    expect(pick).not.toHaveBeenCalled()
+    expect(host.page.agentKey).toBe(status)
+  })
+
+  it('waits for the app to have said which models there are', async () => {
+    const host = createTestHost()
+    host.page.agentKey = 'looking'
+    expect(await call(host, 'set_agent_model')).toEqual({ desktop: true, looking: true })
+    expect(await refusal(host, 'set_agent_model', { model: 'claude-other' })).toMatch(/nothing was changed\.$/)
   })
 })
 

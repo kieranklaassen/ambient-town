@@ -148,6 +148,8 @@ describe('AgentWindow', () => {
       automatic: true,
       passed: [],
       model: 'claude-test',
+      modelFrom: 'default',
+      models: [{ id: 'claude-test', name: 'Test' }],
     }
     const { model } = show({ server: { available: false, model: 'claude-test', key: none } })
     const note = screen.getByTestId('agent-unavailable')
@@ -167,7 +169,15 @@ describe('AgentWindow', () => {
   })
 
   it('says what the desktop app left alone, and why a Claude Code login is not a key', () => {
-    const none = { available: false, source: null, hint: null, automatic: true, model: 'claude-test' } as const
+    const none = {
+      available: false,
+      source: null,
+      hint: null,
+      automatic: true,
+      model: 'claude-test',
+      modelFrom: 'default',
+      models: [{ id: 'claude-test', name: 'Test' }],
+    } as const
     expect(missingKeyWords('looking')).toEqual(['Looking for an API key on this computer…'])
     expect(missingKeyWords({ ...none, passed: ['login', 'gateway', 'admin'] })).toEqual([
       'No API key was found on this computer. Create an API key in the Claude Console (platform.claude.com), copy it, and press Use key on clipboard under Agent key in Settings.',
@@ -195,6 +205,8 @@ describe('AgentWindow', () => {
       automatic: true,
       passed: [],
       model: 'claude-test',
+      modelFrom: 'default',
+      models: [{ id: 'claude-test', name: 'Test' }],
     }
     show({ server: { available: true, model: 'claude-test', key: found } })
     expect(screen.queryByTestId('agent-unavailable')).toBeNull()

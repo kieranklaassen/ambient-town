@@ -13,7 +13,7 @@ import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
 import { agentGuide } from '../guide'
 import { describeMarkers } from './markers'
-import type { KeySource } from '../desktop'
+import type { KeySource, ModelFrom } from '../desktop'
 import type { AgentHost } from '../host'
 import {
   NO_ARGUMENTS,
@@ -142,6 +142,24 @@ export function describeAgentKey(host: AgentHost) {
           note: 'The agent window cannot talk until the app has an API key. Being signed in to Claude Code does not count: Anthropic keeps that login for Claude Code. The person creates a key in the Claude Console, copies it and presses Use key on clipboard under Agent key in Settings; or sets ANTHROPIC_API_KEY in their shell, after which lookAgain finds it.',
         }),
   }
+}
+
+const NO_MODEL_HERE =
+  'This is not the desktop app, so there is no model to pick here: in the Rails app the model is the server\'s setting (AMBIENT_LIVE_AGENT_MODEL), and the static build in a browser has no chat.'
+
+/** Where the model in use came from, in a few words. */
+const MODEL_FROM: Record<ModelFrom, string> = {
+  chosen: 'picked under Agent key in Settings',
+  environment: 'named by AMBIENT_LIVE_AGENT_MODEL where the app was started',
+  default: 'the one the app asks when none is picked',
+}
+
+/** The model the desktop app's agent asks, and the ones there are to pick from, as the settings panel shows them. */
+export function describeAgentModel(host: AgentHost) {
+  const key = host.state().agentKey
+  if (key === null) return { desktop: false, note: NO_MODEL_HERE }
+  if (key === 'looking') return { desktop: true, looking: true }
+  return { desktop: true, model: key.model, modelFrom: key.modelFrom, from: MODEL_FROM[key.modelFrom], models: key.models }
 }
 
 const NO_SERVER =
@@ -557,6 +575,27 @@ export const sessionTools: AgentTool[] = [
       }
       await host.settle()
       return describeAgentKey(host)
+    },
+  },
+  {
+    name: 'set_agent_model',
+    title: 'Pick the agent\'s model',
+    description:
+      'The model the agent window of the desktop app and Make in the browser ask: Model, under Agent key in the settings panel. model is the id of one of the models the answer lists (models: each with its id, its name and how it stands beside the others). The next message goes to it and a conversation under way carries on, this one included, so pick another only when the person asks for it. With no model the answer only reports: the one in use (model) and where that came from (modelFrom: "chosen" in Settings, "environment" for AMBIENT_LIVE_AGENT_MODEL, "default" for neither). Anywhere but the desktop app this changes nothing and says where the model is set instead.',
+    area: 'session',
+    input: object({ model: string('The id of the model to ask, as the answer lists them: claude-opus-5-5, say.') }),
+    run: async (args: { model?: string }, host) => {
+      if (args.model !== undefined) {
+        const key = host.state().agentKey
+        if (key === null) fail(`${NO_MODEL_HERE} Nothing was changed.`)
+        if (key === 'looking') fail('The app has not said yet which models there are. Ask again in a moment; nothing was changed.')
+        if (!key.models.some((model) => model.id === args.model)) {
+          fail(`No model "${args.model}" to pick. There are: ${key.models.map((model) => model.id).join(', ')}. Nothing was changed.`)
+        }
+        await host.setAgentModel(args.model)
+      }
+      await host.settle()
+      return describeAgentModel(host)
     },
   },
   {

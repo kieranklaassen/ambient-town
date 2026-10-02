@@ -142,6 +142,12 @@ app looking, **Look again** looks once more, and **Use key on clipboard**
 keeps a key you copied as the app's own, in `~/.ambient-live/agent.json`,
 readable by your user only.
 
+**Model**, in the same rows, picks the model that is asked: Sonnet 5.5 (the
+one asked unless another is picked), Opus 5.5, Fable 5.1 or Haiku 4.5. The
+pick is kept in the same file and holds from the next message on, for the
+chat and for **Make** in the browser. With nothing picked the app asks
+`AMBIENT_LIVE_AGENT_MODEL`, where that is set.
+
 Being signed in to Claude Code does not give the app a key. That login is
 Anthropic's for Claude Code and its own apps, so the app never opens Claude
 Code's credentials and passes over a login token (`sk-ant-oat…`). Create an
@@ -203,8 +209,9 @@ Ableton Link session, scan, a plug-in on the master with sound through it, its e
 through both, the CPU and memory figures, a restart, the menu's keys, a
 launch without the host, and the agent window's key: none in an empty home, a
 key from the clipboard, a conversation with a tool call through it, a key a
-login bash exports, and the switch. The keys there are made up and the model
-is a stand-in on the same machine. It uses the two small plug-ins live-mix builds for
+login bash exports, the switch, and another model picked in Settings and by
+an agent. The keys there are made up and the model
+is a stand-in on the same machine, so no real model has been asked, under any of the four names. It uses the two small plug-ins live-mix builds for
 its own tests (build the host with `--test-plugins` for that). CI runs it on
 Linux from the checkout. The **Desktop app** workflow runs it on a Mac runner
 against the packaged app, taken out of the disk image as a person would
@@ -228,9 +235,9 @@ opened from the Finder with a key in `~/.zshrc`.
 | `AMBIENT_LIVE_PLUGIN_HOST` | A host binary or build directory other than `desktop/build/host` |
 | `AMBIENT_LIVE_SITE`        | A built page other than `standalone/dist`                       |
 | `ANTHROPIC_API_KEY`        | The agent window's key, when set where the app is started       |
-| `AMBIENT_LIVE_AGENT_MODEL` | The agent window's model; `claude-sonnet-5-5` unless set        |
+| `AMBIENT_LIVE_AGENT_MODEL` | The agent window's model where none is picked in Settings; `claude-sonnet-5-5` unless set |
 | `ANTHROPIC_API_BASE`       | Another host speaking Anthropic's API; it is sent the key       |
-| `AMBIENT_LIVE_HOME`        | Another folder than `~/.ambient-live` for the bridge's file and the given key |
+| `AMBIENT_LIVE_HOME`        | Another folder than `~/.ambient-live` for the bridge's file, the given key and the picked model |
 | `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
 
 In the packaged app the page and the host come from inside it and the first

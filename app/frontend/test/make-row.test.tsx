@@ -467,7 +467,16 @@ describe('Make: when it cannot be used', () => {
     signedOut.unmount()
 
     // The desktop app finds the key itself, and Settings is where one is given.
-    const none = { available: false, source: null, hint: null, automatic: true, passed: [], model: 'claude-test' } as const
+    const none = {
+      available: false,
+      source: null,
+      hint: null,
+      automatic: true,
+      passed: [],
+      model: 'claude-test',
+      modelFrom: 'default',
+      models: [{ id: 'claude-test', name: 'Test' }],
+    } as const
     const noKeyHere = setup({ server: { available: false, model: 'claude-test', key: none } })
     expect(line()!.textContent).toBe(
       'Making in words needs the agent, and the app has no API key yet. Agent key, in Settings, takes one.',

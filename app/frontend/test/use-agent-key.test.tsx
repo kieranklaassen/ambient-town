@@ -22,6 +22,11 @@ const NONE: AgentKeyStatus = {
   automatic: true,
   passed: [],
   model: 'claude-test',
+  modelFrom: 'default',
+  models: [
+    { id: 'claude-test', name: 'Test', note: 'the one the tests ask' },
+    { id: 'claude-other', name: 'Other', note: 'another, slower' },
+  ],
 }
 const FOUND: AgentKeyStatus = { ...NONE, available: true, source: 'shell', hint: '…0001' }
 
@@ -35,8 +40,13 @@ function shell(first: AgentKeyStatus = NONE) {
     stands = status
     return Promise.resolve(answer)
   })
-  const agent: DesktopAgent = { key, turn: () => Promise.resolve(null), stop: () => {} }
-  return { agent, key, answers }
+  // As the shell picks: the model asked from then on, and said to be chosen.
+  const model = vi.fn<DesktopAgent['model']>((id) => {
+    stands = { ...stands, model: id, modelFrom: 'chosen' }
+    return Promise.resolve(stands)
+  })
+  const agent: DesktopAgent = { key, model, turn: () => Promise.resolve(null), stop: () => {} }
+  return { agent, key, model, answers }
 }
 
 describe('useAgentKey', () => {
@@ -96,6 +106,18 @@ describe('useAgentKey', () => {
     expect(result.current.key?.status?.source).toBe('shell')
   })
 
+  it('asks the shell for another model, and tells the window which one answers', async () => {
+    const { agent, model } = shell(FOUND)
+    const { result } = renderHook(() => useAgentKey(() => agent))
+    await waitFor(() => expect(result.current.server?.model).toBe('claude-test'))
+
+    await act(() => result.current.key!.setModel('claude-other'))
+    expect(model).toHaveBeenCalledWith('claude-other')
+    expect(result.current.key?.status).toEqual({ ...FOUND, model: 'claude-other', modelFrom: 'chosen' })
+    expect(result.current.server?.model).toBe('claude-other')
+    expect(result.current.key?.busy).toBe(false)
+  })
+
   it('says why the clipboard was not kept, until the next press', async () => {
     const { agent, answers } = shell()
     const { result } = renderHook(() => useAgentKey(() => agent))
@@ -113,6 +135,7 @@ describe('useAgentKey', () => {
   it('says so when the shell does not answer', async () => {
     const agent: DesktopAgent = {
       key: () => Promise.reject(new Error('gone')),
+      model: () => Promise.reject(new Error('gone')),
       turn: () => Promise.resolve(null),
       stop: () => {},
     }

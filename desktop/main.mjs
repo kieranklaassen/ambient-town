@@ -44,7 +44,8 @@ import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/
 
 import { startBridge } from '../bridge/server.mjs'
 import { AgentKey } from './agent-key.mjs'
-import { DEFAULT_MODEL, TurnFailed, answerTurn } from './agent-turn.mjs'
+import { chooseModel, modelNow } from './agent-model.mjs'
+import { TurnFailed, answerTurn } from './agent-turn.mjs'
 import { UsageMeter } from './usage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -377,12 +378,23 @@ const usage = new UsageMeter()
 
 /** The key the agent window's model is asked with. It is held here and goes to Anthropic, nowhere else. */
 const agentKey = new AgentKey()
-const AGENT_MODEL = process.env.AMBIENT_LIVE_AGENT_MODEL || DEFAULT_MODEL
 /** The requests to the model that are under way, by the id the page gave each, so Stop can end one. */
 const agentTurns = new Map()
 
-/** What the page may know of the key: where it came from, how it ends, and the model it asks. */
-async function agentKeyAnswer(action) {
+/**
+ * `change`, then what the page may know: where the key came from, how it
+ * ends, the model it asks and the models there are to pick from.
+ */
+async function agentAnswer(change) {
+  try {
+    return { ...(await change()), ...modelNow() }
+  } catch (error) {
+    // The app's own folder could not be written, most likely.
+    return { ...(await agentKey.status()), ...modelNow(), failed: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+function agentKeyAnswer(action) {
   const answers = {
     status: () => agentKey.status(),
     look: () => agentKey.look(),
@@ -392,13 +404,15 @@ async function agentKeyAnswer(action) {
     clipboard: async () => agentKey.give(await clipboard.readText()),
     forget: () => agentKey.forget(),
   }
-  if (!Object.hasOwn(answers, action)) return null
-  try {
-    return { ...(await answers[action]()), model: AGENT_MODEL }
-  } catch (error) {
-    // The app's own folder could not be written, most likely.
-    return { ...(await agentKey.status()), model: AGENT_MODEL, failed: error instanceof Error ? error.message : String(error) }
-  }
+  return Object.hasOwn(answers, action) ? agentAnswer(answers[action]) : null
+}
+
+/** Picks the model the agent asks from the next request on; a name that is not on offer changes nothing. */
+function agentModelAnswer(id) {
+  return agentAnswer(() => {
+    chooseModel(id)
+    return agentKey.status()
+  })
 }
 
 async function agentTurn(id, request) {
@@ -407,7 +421,8 @@ async function agentTurn(id, request) {
   try {
     const reply = await answerTurn(request, {
       apiKey: await agentKey.key(),
-      model: AGENT_MODEL,
+      // Read at each request, so a choice made in Settings holds from the next one.
+      model: modelNow().model,
       // Another host speaking Anthropic's API, as for the Rails app: a stand-in, in the tests.
       baseURL: process.env.ANTHROPIC_API_BASE,
       signal: stop.signal,
@@ -446,6 +461,9 @@ if (!app.requestSingleInstanceLock()) {
 
   ipcMain.handle('ambient-live:agent-key', (event, action) =>
     fromApp(event.senderFrame?.url) ? agentKeyAnswer(action) : null,
+  )
+  ipcMain.handle('ambient-live:agent-model', (event, id) =>
+    fromApp(event.senderFrame?.url) && typeof id === 'string' ? agentModelAnswer(id) : null,
   )
   ipcMain.handle('ambient-live:agent-turn', (event, id, request) =>
     fromApp(event.senderFrame?.url) && typeof id === 'string' ? agentTurn(id, request) : null,

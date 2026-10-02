@@ -291,7 +291,8 @@ export interface AgentPageState {
   outsideAgent: BridgeState & { on: boolean; desktop: boolean }
   /**
    * The API key the desktop app's agent window asks its model with: where the
-   * app found it, never the key. `looking` until the app has looked; null
+   * app found it, never the key, and with it the model asked and the ones
+   * there are to pick from. `looking` until the app has looked; null
    * anywhere but the desktop app, where the key is the server's or there is no chat.
    */
   agentKey: AgentKeyStatus | 'looking' | null
@@ -376,6 +377,8 @@ export interface AgentHost {
    * looking on or off when `automatic` is given. Resolves once it has looked; nothing happens outside the desktop app.
    */
   lookForAgentKey(automatic?: boolean): Promise<void>
+  /** Picks the model the desktop app's agent asks, by its id. Resolves once the app has kept it; nothing happens outside the desktop app. */
+  setAgentModel(id: string): Promise<void>
   showBrowser(view: Partial<BrowserView>): void
   saveNow(): void
   /** An empty session in place of the one on the field: what New does once the person has said yes. Throws when it cannot right now. */
