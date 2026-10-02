@@ -2048,13 +2048,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         if (!exportOpen) setExportOpen(true)
         else if (canExport) void exportAudio()
         return
-      case 'browser.focusFilter':
-        document
-          .querySelector<HTMLInputElement>(
-            '[data-testid="sample-filter"], [data-testid="patch-filter"]',
-          )
-          ?.focus()
+      case 'browser.focusFilter': {
+        const focusFilter = () =>
+          document
+            .querySelector<HTMLInputElement>(
+              '[data-testid="sample-filter"], [data-testid="patch-filter"]',
+            )
+            ?.focus()
+        // A browser put away comes back first: its search is not on screen, so it cannot take the typing yet.
+        if (layout.browser === 'hidden') {
+          setBrowserShown(true)
+          requestAnimationFrame(focusFilter)
+        } else focusFilter()
         return
+      }
       case 'keyboard.toggle':
         changeComputerKeys(!computerKeys)
         return
@@ -3054,20 +3061,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPointerUp={endDrag}
           />
         </SampleBrowser>
-        {mapping.mode !== null && layout.browser !== 'hidden' && (
+        {mapping.mode !== null && (
           <>
             {/* In the browser's place, over it: the browser keeps its list and its search underneath. */}
-            <MapPanel
-              model={mapping}
-              kind={mapping.mode}
-              className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : ''}`}
-              style={paneVars({
-                col: 1,
-                span: layout.browserCols,
-                row: layout.contentStart,
-                rows: layout.contentRows,
-              })}
-            />
+            {layout.browser !== 'hidden' && (
+              <MapPanel
+                model={mapping}
+                kind={mapping.mode}
+                className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : ''}`}
+                style={paneVars({
+                  col: 1,
+                  span: layout.browserCols,
+                  row: layout.contentStart,
+                  rows: layout.contentRows,
+                })}
+              />
+            )}
+            {/* The boxes over the controls are the page's own: they stay whether the browser is there or not. */}
             <MapOverlay
               kind={mapping.mode}
               table={mapping.table(mapping.mode)}
