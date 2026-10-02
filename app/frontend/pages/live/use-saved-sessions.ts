@@ -604,6 +604,9 @@ export function useSavedSessions({
         return { account: 'saved' }
       } catch (error) {
         if (error instanceof SessionConflict) return { account: 'newer' }
+        // The file has the save and the account does not, whether or not it had the session before.
+        const now = linkRef.current
+        if (now && !now.behind) relink({ ...now, behind: true })
         if (error instanceof ServerError && error.status === 401) {
           signedOut()
           return { account: 'behind', note: 'Saved to its file. Sign in again to save it to your account too.' }
@@ -636,10 +639,13 @@ export function useSavedSessions({
         if (written.path === null) return file
         // The session is on this file from here on, under the file's name. Saved as another file, it
         // leaves the account's copy behind with the first one; a session that had no file keeps it.
-        const id = as && current?.file != null ? null : (current?.id ?? null)
+        const detached = as && current?.file != null
+        const id = detached ? null : (current?.id ?? null)
         const revision = id === null ? null : (current?.revision ?? null)
-        const goes = accountRef.current !== null && (id !== null || toAccount)
-        relink({ id, file: written.path, name: written.name, edited: false, revision, behind: id !== null })
+        // A save the account was meant to have and did not get is owed it still, and goes with this one.
+        const behind = id !== null || (!detached && current?.behind === true)
+        const goes = accountRef.current !== null && (behind || toAccount)
+        relink({ id, file: written.path, name: written.name, edited: false, revision, behind })
         markSaved(mark)
         // On another file now, and not in the account: what was asked of the first one is not asked of this.
         if (as && id === null) setNewer(null)
@@ -810,7 +816,9 @@ export function useSavedSessions({
   syncRef.current = sync
   useEffect(() => {
     if (!server || email === null) {
+      // Signed out, here or by a token the shell found dead: the list goes, and so does any question about the account's copy.
       setSessions([])
+      setNewer(null)
       return
     }
     void syncRef.current({ pull: true })
