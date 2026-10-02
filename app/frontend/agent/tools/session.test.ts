@@ -456,6 +456,24 @@ describe('set_layout', () => {
     }
   })
 
+  it('draws the page larger on a touch screen, and refuses where the page cannot be scaled', async () => {
+    const host = createTestHost()
+    // A desktop: the view does not speak of a size, and asking for one changes nothing.
+    expect((await call(host, 'get_state')).view).not.toHaveProperty('displaySize')
+    expect(await refusal(host, 'set_layout', { displaySize: 125, barOpen: false })).toContain('only on a touch screen')
+    expect(host.page.barOpen).toBe(true)
+    expect(host.page.displaySize.size).toBe(100)
+
+    host.page.displaySize = { size: 125, applies: true }
+    expect((await call(host, 'get_state')).view.displaySize).toBe(125)
+    expect((await call(host, 'set_layout', { displaySize: 150 })).displaySize).toBe(150)
+    expect(host.page.displaySize).toEqual({ size: 150, applies: true })
+    expect((await call(host, 'set_layout', { stripView: 'mix' })).displaySize).toBe(150)
+    for (const args of [{ displaySize: 110 }, { displaySize: '125' }]) {
+      expect(await refusal(host, 'set_layout', args)).toContain('do not fit set_layout')
+    }
+  })
+
   it('docks and floats the agent, and sizes its pane, without opening or closing it', async () => {
     const host = createTestHost()
     expect(await call(host, 'set_layout', { agentPane: 'floating' })).toMatchObject({ agentPane: 'floating', agentOpen: false })

@@ -6,6 +6,7 @@ import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { NOTE_NAMES } from '@/audio/play-tools'
+import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
@@ -283,6 +284,8 @@ export function describeState(host: AgentHost) {
       infoView: state.infoView,
       browserShown: state.browserShown,
       barOpen: state.barOpen,
+      // Only where it can be changed: a touch screen, in a page that is the whole tab.
+      ...(state.displaySize.applies ? { displaySize: state.displaySize.size } : {}),
       shortcutsOpen: state.shortcutsOpen,
       ...state.panes,
     },
@@ -392,7 +395,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
-      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row (what a phone or an iPad starts with to leave the field the room), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row (what a phone or an iPad starts with to leave the field the room), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
       browserMode: choice('What the browser lists.', ['samples', 'presets', 'chains']),
@@ -406,6 +409,7 @@ export const sessionTools: AgentTool[] = [
       infoView: boolean('Show the info view in the bottom left corner: it names the control under the pointer and says what it does. The person\'s own setting, kept across visits.'),
       browserShown: boolean('Show the browser: a pane at the left of the field, or on a narrow screen a drawer over it, which starts shut. Put away, the field takes its columns.'),
       barOpen: boolean('Open the bottom bar, or fold it down to one row so the field takes its rows. What plays through it goes on playing.'),
+      displaySize: choice('How large the whole page is drawn, in percent: 100 is a 20-point row, 125 what a phone starts at, 150 the easiest for a finger. Only on a touch screen, in a page that is the whole tab: elsewhere it is refused.', DISPLAY_SIZES),
       shortcutsOpen: boolean('Show the keyboard-shortcut sheet.'),
     }),
     run: async (
@@ -421,10 +425,14 @@ export const sessionTools: AgentTool[] = [
         infoView?: boolean
         browserShown?: boolean
         barOpen?: boolean
+        displaySize?: DisplaySize
         shortcutsOpen?: boolean
       },
       host,
     ) => {
+      if (args.displaySize !== undefined && !host.state().displaySize.applies) {
+        fail('The page can be drawn larger only on a touch screen, where it is the whole tab: not on a desktop, and not inside another page. Nothing was changed.')
+      }
       if (args.browserMode !== undefined || args.browserTab !== undefined) {
         host.showBrowser({
           ...(args.browserMode !== undefined ? { mode: args.browserMode } : {}),
@@ -447,6 +455,7 @@ export const sessionTools: AgentTool[] = [
       if (args.infoView !== undefined) host.setInfoView(args.infoView)
       if (args.browserShown !== undefined) host.setBrowserShown(args.browserShown)
       if (args.barOpen !== undefined) host.setBarOpen(args.barOpen)
+      if (args.displaySize !== undefined) host.setDisplaySize(args.displaySize)
       if (args.shortcutsOpen !== undefined) host.setShortcutsOpen(args.shortcutsOpen)
       await host.settle()
       return describeState(host).view

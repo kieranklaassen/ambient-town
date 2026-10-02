@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
 import type { LinkAudioState } from '@/audio/link-sync'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
@@ -57,6 +58,15 @@ interface SettingsMenuProps {
   onSignOut: () => void
   /** Ableton Link's switches; left out where Link cannot run (a browser tab). */
   link?: LinkSettings
+  /** How large the page is drawn; left out where it cannot be changed (a desktop, a page inside another). */
+  displaySize?: { size: DisplaySize; onChange: (size: DisplaySize) => void }
+}
+
+/** What the info view says of each size. */
+const DISPLAY_SIZE_INFO: Record<DisplaySize, string> = {
+  100: 'Draws the page at its own size: a row is 20 points high. The most fits on the screen, and it suits a pencil better than a finger.',
+  125: 'Draws the whole page a quarter larger: a row is 25 points high. What a phone starts at.',
+  150: 'Draws the whole page half as large again: a row is 30 points high, the easiest for a finger. Less fits, and more of the top bar waits in its menu.',
 }
 
 /** Where the panel hangs: in the themed shell, under the Settings cell, right edges together. */
@@ -256,6 +266,7 @@ export default function SettingsMenu({
   account = null,
   onSignOut,
   link,
+  displaySize,
 }: SettingsMenuProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -375,6 +386,35 @@ export default function SettingsMenu({
               Colour scheme
             </p>
             <SchemeSwitch scheme={scheme} onSchemeChange={onSchemeChange} className="al-bar" />
+            {displaySize && (
+              <>
+                <p
+                  className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+                  {...infoProps(
+                    'Size',
+                    'The row below picks how large the whole page is drawn on this touch screen. Larger is easier for a finger and shows less. The choice is kept in this browser.',
+                  )}
+                >
+                  Size
+                </p>
+                <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Size">
+                  {DISPLAY_SIZES.map((size) => (
+                    <button
+                      key={size}
+                      type="button"
+                      role="radio"
+                      aria-checked={displaySize.size === size}
+                      onClick={() => displaySize.onChange(size)}
+                      className={`al-cell w-[60px] last:border-r-0 ${displaySize.size === size ? 'al-cell--on' : ''}`}
+                      data-testid={`display-size-${size}`}
+                      {...infoProps(`Size ${size}%`, DISPLAY_SIZE_INFO[size])}
+                    >
+                      {size}%
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             {link && (
               <>
                 <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">

@@ -72,7 +72,7 @@ export interface WorkstationPanes {
    */
   browserShown: boolean
   setBrowserShown: (shown: boolean) => void
-  /** Whether the bottom bar is open; folded, it is one row. A short screen keeps its own choice and starts folded. */
+  /** Whether the bottom bar is open; folded, it is one row. A small screen (narrow or short) keeps its own choice and starts folded. */
   barOpen: boolean
   setBarOpen: (open: boolean) => void
   /** Whether the rest of a one-row top bar is open under it as a menu. */
@@ -176,14 +176,14 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
   )
   const [tallBar, setTallBar] = useState(() => readStoredSwitch(storage, BAR_STORAGE_KEY) ?? true)
   const [shortBar, setShortBar] = useState(() => readStoredSwitch(storage, SHORT_BAR_STORAGE_KEY) ?? false)
-  const barWanted = form.short ? shortBar : tallBar
+  const barWanted = small ? shortBar : tallBar
   const setBarOpen = useCallback(
     (open: boolean) => {
-      if (form.short) setShortBar(open)
+      if (small) setShortBar(open)
       else setTallBar(open)
-      storeSwitch(storage, form.short ? SHORT_BAR_STORAGE_KEY : BAR_STORAGE_KEY, open)
+      storeSwitch(storage, small ? SHORT_BAR_STORAGE_KEY : BAR_STORAGE_KEY, open)
     },
-    [storage, form.short],
+    [storage, small],
   )
   const [menuOpen, setMenuOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
