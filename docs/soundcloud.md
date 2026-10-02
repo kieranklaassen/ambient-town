@@ -1,0 +1,93 @@
+# Upload to SoundCloud
+
+**Upload** in the header, beside Export, puts the piece on the field onto your own SoundCloud account: it renders the piece exactly as Export does, sends the file with a cover and text made from the piece, and gives the track's link back. The track is private unless you switch the panel to Public for that upload, and it is never offered for download.
+
+Nothing in this work was ever sent to the real SoundCloud. It was built from SoundCloud's published API description and tested against a stand-in (`test/support/fake_soundcloud.rb`). What to look at on the first real upload is at the end.
+
+## What you set up, once
+
+1. **Register an app** at <https://soundcloud.com/you/apps>. SoundCloud gives one app per person. Its registration page mentions Artist Pro; if your account is refused there, nothing here can upload, and the cover and the text still work (Download cover, Copy).
+2. **Register one redirect address** on that app: `https://ambient.town/soundcloud/callback` for the hosted app. The panel shows the exact address to register while the server has no client set. SoundCloud takes one address, so an app registered for ambient.town cannot also connect from `localhost`.
+3. **Set the two keys** on the server and restart it:
+
+| Variable | What it sets |
+|---|---|
+| `SOUNDCLOUD_CLIENT_ID` | The app's client id. `soundcloud: { client_id: }` in the Rails credentials works too. |
+| `SOUNDCLOUD_CLIENT_SECRET` | The app's client secret. It stays on the server and never reaches the page. |
+| `SOUNDCLOUD_REDIRECT_URI` | Optional. The registered address, when it is not this server's own `/soundcloud/callback`. |
+| `SOUNDCLOUD_API_BASE`, `SOUNDCLOUD_AUTH_BASE` | Optional. Another host that speaks SoundCloud's API, such as the stand-in below. |
+
+Without the keys the app works as before, and the panel says which to add. With Kamal they are two optional secrets (`DEPLOYING.md`).
+
+## Connecting
+
+**Connect** in the panel opens SoundCloud's own consent page in a new tab. The app's tab never navigates, so what is playing carries on and nothing on the field is lost. When you approve, the new tab says so and can be closed, and the panel shows the account.
+
+The server keeps the access and refresh tokens encrypted in its database (Active Record encryption, keys derived from `secret_key_base` unless the credentials name their own) and refreshes them by itself. No token, code or verifier is in any answer to the page, in a tool result or in the log. When SoundCloud stops accepting the sign-in, the panel says so and offers **Connect again**. **Disconnect** makes the app forget its tokens; SoundCloud is not told, so remove the app in SoundCloud's settings as well if you mean to revoke it.
+
+While auto-login is on in development, the SoundCloud endpoints answer only at `localhost`, so a visitor through a tunnel cannot use your SoundCloud account.
+
+## The text and the cover
+
+Both are made in the page from the piece, so they work with no server and no SoundCloud app.
+
+- **Title, Description, Tags** start as text written from facts about the piece: its key and chords, the instrument and preset, the sounds on the field and their strokes, its length, passes and seed (`app/frontend/pages/live/soundcloud/track-text.ts`). Every field is yours to edit, and a field you typed in is left alone when the piece changes.
+- **Draft** asks the model the agent uses (`ANTHROPIC_API_KEY`) for better text from the same facts. It replaces every field, yours included, because you pressed it. Without a key, or when the model fails, the text stays and the panel says so. A draft stands for the piece it was written for: change the piece and the fields you have not typed in follow the facts again. A line under the fields says who wrote the text.
+- **The cover** is drawn in code from the piece (`cover-art.ts`): its strokes where they sit in time and in the room, in the colours of the current theme, with the title on it. The same piece gives the same cover. **Another** draws a different one, and **Download cover** saves it as a 1400 px JPEG. **Copy** puts the text on the clipboard.
+
+## Uploading
+
+Upload takes the text, the sharing and the cover as they are at the press, then:
+
+1. **Rendering.** The same render as Export, with the same passes and held notes. A render that clips stops here and says by how much; **Upload anyway** sends it.
+2. **Sending.** The browser puts the file to the Rails app in slices of 8 MB, since one request has thirty seconds behind Thruster and the proxy. A slice that does not get through is sent again at half the size. Leaving the page now would lose the piece, so the browser asks first.
+3. **Publishing on SoundCloud.** A job posts the track once, then sets the cover in a second request. From here the upload carries on with the panel closed or the page gone; a reloaded page or a second tab shows where it stands.
+4. **Done**, with the track's link. When SoundCloud took the audio but not the cover, the upload still succeeds and the panel says the cover was left off.
+
+One upload runs at a time per account. After each upload the panel goes back to Private, so every public track is a fresh choice.
+
+When it does not end well:
+
+- **Failed** has SoundCloud's reason in words (a full account, a refused file, a lost sign-in). **Send again** sends the same file for up to a day, with the text as it is now, without rendering again.
+- **Cut off** means the connection was lost after the audio had begun to leave, or the job was stopped halfway, as by a deploy. The app cannot tell whether SoundCloud made the track, and it never posts a track twice by itself: look on SoundCloud first, then Send again if it is not there.
+- A transfer that stops before the server has the whole piece (a closed tab, a lost connection) is over after two minutes, and Upload sends the piece again.
+
+The staged file lives under `storage/soundcloud/` on the server's volume, at most one per account and up to 500 MB, until SoundCloud has it or the next upload replaces it.
+
+## Limits the app keeps to
+
+Title 100 characters, description 4,000, 12 tags of 30 characters each, a WAV of up to 500 MB, a JPEG cover under 2 MB. The file and cover sizes are assumed, not taken from SoundCloud's description; they are constants in `app/models/soundcloud.rb` and `track-text.ts`. Where SoundCloud's real limit is lower, it refuses and its message is shown. Every track is sent with the genre Ambient.
+
+## Where it does not work
+
+The static build, the desktop app and the try-it page have no server to hold the sign-in. There the panel still gives the cover and the text, and says that uploading needs the signed-in hosted app. So a piece made in the desktop app, which is every piece that plays a VST3 or Audio Unit plug-in, cannot be uploaded from there: export it, download the cover, copy the text and put it up on SoundCloud's own page.
+
+## Agents
+
+An agent has `get_soundcloud`, `set_soundcloud` (the text, the sharing, the cover) and `upload_to_soundcloud`. The upload tool always sends a private track and refuses while the panel is set to Public: publishing publicly is your own press. Connecting and disconnecting are yours alone. See `docs/agent-native.md`.
+
+## Trying it with no account
+
+```bash
+ruby test/support/fake_soundcloud.rb 4020
+SOUNDCLOUD_CLIENT_ID=fake SOUNDCLOUD_CLIENT_SECRET=fake \
+  SOUNDCLOUD_API_BASE=http://127.0.0.1:4020 SOUNDCLOUD_AUTH_BASE=http://127.0.0.1:4020 bin/dev
+```
+
+The stand-in plays the consent page, the token endpoint and the three API calls, as the account `fake-artist`. It can be told to fail the next request of a kind:
+
+```bash
+curl "http://127.0.0.1:4020/fake/refuse?on=cover&status=422"   # token, me, track or cover
+curl "http://127.0.0.1:4020/fake/hang_up?on=track"
+```
+
+It keeps what it is sent in memory, so use short pieces.
+
+## Never run against the real SoundCloud: look at these on the first upload
+
+- **The track is still private and not downloadable after its cover was set.** The cover goes up in a second request, and SoundCloud's description does not say whether a field left out of an update keeps its value, so the app repeats the sharing and "not downloadable" there. Open the track's page signed out, or its settings, and check both.
+- **An upload more than an hour after connecting works.** Access tokens last an hour; the first upload after that is the first real refresh.
+- **The cover on your plan.** SoundCloud's description marks artwork "only for PRO users" and does not say whether other accounts are refused or ignored. Either way the panel should say the cover was attached or left off, and the audio should be up.
+- **What a full account says.** On a free plan SoundCloud's example quota is three hours of audio in all. A full account refuses only after the whole file has been sent; the panel should show SoundCloud's own sentence.
+- **The private track's link** opens for you when signed in to SoundCloud.
+- **The consent page** comes back to `/soundcloud/callback` with the app's tab untouched.

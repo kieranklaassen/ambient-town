@@ -37,6 +37,10 @@ env:
     # The key the agent's chat asks a model with. May be empty: the chat then
     # says it has no key and the rest of the app is unchanged.
     - ANTHROPIC_API_KEY
+    # The SoundCloud app that Upload goes through. May be empty: the Upload
+    # panel then says which to add and the rest of the app is unchanged.
+    - SOUNDCLOUD_CLIENT_ID
+    - SOUNDCLOUD_CLIENT_SECRET
   clear:
     APP_HOSTS: <%= ENV.fetch("KAMAL_PROXY_HOSTS") %>
     OWNER_EMAIL: <%= ENV.fetch("OWNER_EMAIL") %>
