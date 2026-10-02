@@ -364,7 +364,13 @@ function strokePlaceOf(rows: { row: number; rows: number }) {
 describe('useLiveRecording', () => {
   /** A stand-in for the engine and the arrangement: what the hook asks of each. */
   function setup(
-    options: { layerFadeDb?: number; input?: boolean; transport?: TransportState; depth?: number } = {},
+    options: {
+      layerFadeDb?: number
+      input?: boolean
+      transport?: TransportState
+      depth?: number
+      loopStarting?: () => boolean
+    } = {},
   ) {
     const order: string[] = []
     let handlers: LoopRecordingHandlers | null = null
@@ -422,6 +428,7 @@ describe('useLiveRecording', () => {
         layerFadeDb: () => fade.db,
         transportRef,
         changeTransport,
+        loopStarting: options.loopStarting,
         takeIds,
         takesReady: async () => {},
         colourSample: () => 1,
@@ -469,6 +476,37 @@ describe('useLiveRecording', () => {
     await act(() => hook.result.current.start())
     expect(changeTransport).not.toHaveBeenCalled()
     expect(hook.result.current.state).toBe('recording')
+  })
+
+  it('waits for a loop that Link is about to start, and records from there', async () => {
+    // Play has asked the session for its place in the bar; the loop runs two looks later.
+    const { hook, looper } = setup({ loopStarting: () => true })
+    looper.start.mockReturnValueOnce(false).mockReturnValueOnce(false)
+    await act(() => hook.result.current.start())
+    expect(looper.start).toHaveBeenCalledTimes(3)
+    expect(hook.result.current.state).toBe('recording')
+    expect(hook.result.current.error).toBeNull()
+  })
+
+  it('says the loop is not running when nothing is about to start it', async () => {
+    const { hook, looper } = setup()
+    looper.start.mockReturnValue(false)
+    await act(() => hook.result.current.start())
+    expect(looper.start).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.state).toBe('idle')
+    expect(hook.result.current.error).toMatch(/the loop is not running/)
+  })
+
+  it('goes back to idle without a word when the loop is stopped while it waits', async () => {
+    const { hook, looper, changeTransport } = setup({ loopStarting: () => true })
+    looper.start.mockImplementation(() => {
+      // Stop is pressed before the session has answered.
+      if (looper.start.mock.calls.length === 2) changeTransport('stopped')
+      return false
+    })
+    await act(() => hook.result.current.start())
+    expect(hook.result.current.state).toBe('idle')
+    expect(hook.result.current.error).toBeNull()
   })
 
   it('says why when there is no input to record', async () => {

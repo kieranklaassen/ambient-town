@@ -40,6 +40,14 @@ export interface RecordingStroke {
   landing: boolean
 }
 
+/**
+ * How long Record waits for a loop that Play has asked for and that has not
+ * started: in a Link session Play asks the session for its place in the bar
+ * first, which takes the plug-in host a moment to answer.
+ */
+export const LOOP_START_WAIT_MS = 3000
+const LOOP_START_POLL_MS = 10
+
 /** A layer shorter than this is a slip of the record button, not a take. */
 export const MIN_TAKE_SEC = 0.05
 /** A layer that never gets louder than this (−60 dB) had nothing played into it. */
@@ -82,6 +90,12 @@ interface UseLiveRecordingOptions {
   layerFadeDb: () => number
   transportRef: RefObject<TransportState>
   changeTransport: (next: TransportState) => void
+  /**
+   * Play was pressed and the loop is still to start: a Link session is being
+   * asked where in its bar it is. Record waits for that. Left out, Play
+   * starts the loop at once.
+   */
+  loopStarting?: () => boolean
   /** Every take id in use, and a promise that the stored ones are among them. */
   takeIds: RefObject<Set<number>>
   takesReady: () => Promise<void>
@@ -318,7 +332,19 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       layersRef.current = new Set()
       // Record runs the loop: from where it is paused, or from the top.
       if (transportRef.current !== 'playing') changeTransport('playing')
-      if (!looper.start()) throw new Error('Recording could not start: the loop is not running.')
+      // In a Link session the loop starts a moment after Play: the take starts with it.
+      const giveUpAt = performance.now() + LOOP_START_WAIT_MS
+      while (!looper.start()) {
+        // Stopped again while it waited: that was the person's doing, and is no failure.
+        if (transportRef.current !== 'playing') {
+          move('idle')
+          return
+        }
+        if (!optionsRef.current.loopStarting?.() || performance.now() >= giveUpAt) {
+          throw new Error('Recording could not start: the loop is not running.')
+        }
+        await new Promise((resolve) => setTimeout(resolve, LOOP_START_POLL_MS))
+      }
       move('recording')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))

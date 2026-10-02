@@ -14,7 +14,12 @@
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server-derived state.
 
-import type { NativeHostClient, NativeLink } from '@kieranklaassen/live-mix/native'
+import {
+  LinkAudioReceiver,
+  type LinkAudioReceiverStatus,
+  type NativeHostClient,
+  type NativeLink,
+} from '@kieranklaassen/live-mix/native'
 
 /** A Link Audio channel by the names a person knows it by. */
 export interface LinkChannelName {
@@ -82,7 +87,7 @@ export function linkSenderLabel({ peerName, name }: LinkChannelName): string {
   return peerName ? `${peerName}: ${name}` : name
 }
 
-export type LinkAudioReceiverStatus = 'connecting' | 'open' | 'closed'
+export type { LinkAudioReceiverStatus }
 
 /** The slice of live-mix's `LinkAudioReceiver` this app uses. */
 export interface LinkAudioReceiverLike {
@@ -110,17 +115,19 @@ export interface LinkAudioReceiverLike {
  * again (`npm run desktop:host`).
  */
 export function hostReceivesLinkAudio(client: NativeHostClient): boolean {
-  // `linkAudioReceive` is not in the pinned live-mix's `NativeHostInfo` yet: this cast goes when the pin moves.
-  return (client.info as { linkAudioReceive?: boolean }).linkAudioReceive === true
+  return client.info.linkAudioReceive === true
 }
 
-/** Opens the receiver for one channel. Filled in when the live-mix pin carries LinkAudioReceiver. */
-export async function openLinkReceiver(
-  _context: BaseAudioContext,
-  _client: NativeHostClient,
-  _link: NativeLink,
-  _channelId: string,
+/**
+ * Opens the receiver for one channel: the host starts listening to it, and
+ * its sound comes out of the receiver's node a steady delay behind its
+ * sender, which the receiver chooses from how the first audio arrives.
+ */
+export function openLinkReceiver(
+  context: BaseAudioContext,
+  client: NativeHostClient,
+  link: NativeLink,
+  channelId: string,
 ): Promise<LinkAudioReceiverLike> {
-  // PIN: replace with `LinkAudioReceiver.create(context, client, link, { channel: channelId })`.
-  throw new Error('This build of the app cannot receive Link audio yet.')
+  return LinkAudioReceiver.create(context, client, link, { channel: channelId })
 }

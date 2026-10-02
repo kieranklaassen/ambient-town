@@ -199,20 +199,6 @@ Link in the host. A host binary built before it lists no channels, and
 Settings says in one line that it needs building again: `npm run
 desktop:host`.
 
-**Until the live-mix pin moves, no channel plays in.** Everything above is
-in the app and is checked against stand-ins, but the two pieces of live-mix
-it stands on are in a later version than the one this app is pinned to: the
-host that can receive, and `LinkAudioReceiver`, which turns a channel into
-sound in the page. The host is built from the pinned live-mix, so with the
-pin as it is the host does not say it can receive: no channel is listed, no
-note shows, and Settings says the host needs building again, which helps
-only once the pin has moved. One spot then fills the receiver in:
-`openLinkReceiver` in `app/frontend/audio/link-receive.ts`, marked `PIN:`.
-Left as it is against a host that can receive, a channel that is switched on
-says it `could not be opened on Link`. `hostReceivesLinkAudio` beside it
-reads a field of the host's greeting through a cast that goes at the same
-time.
-
 **For the agent.** `get_live_input` lists the channels after the hardware
 inputs (`kind: "link"`, with `channel` and `peerName`; `announced: true` on
 the ones the top bar's note is up for), and says how a Link input stands
@@ -255,23 +241,38 @@ loopback driver has been tried.
   across a tempo change, a sounding stroke playing on through one, the slide
   and the jump back into step, the tape.
 
-Link Audio in has been checked less than the rest:
+Link Audio in:
 
-- In this app: unit and component tests on stand-ins for the host, the
-  session and the receiver. They cover the list of channels, opening a
-  channel, waiting for one and attaching when it appears, letting go of it,
-  the engine taking a node as its input (through the channel modes, to the
-  meter, the mix and the recorder's taps), how far a take is moved, the
-  panel, the Settings rows, the top bar's note and the agent's tools. No
-  audio from a Link channel has passed through this app, in a test or
-  otherwise: the pinned live-mix has no receiver.
-- On live-mix's side, measured there while the receiver was built and not
-  run from this app: in headless Chromium against a second Link peer on the
-  same machine, a channel's delay settled about a quarter of a second after
-  it opened, at 65 ms, and every click was heard within 0.04 ms of its beat.
-  A sender's audio arrives in pieces of about 128 frames.
-- Not tried: Ableton Live, or any real Link Audio sender; a take recorded
-  from a Link channel in this app; anything by ear.
+- Unit and component tests on stand-ins for the host, the session and the
+  receiver: the list of channels, opening a channel, waiting for one and
+  attaching when it appears, letting go of it, the engine taking a node as
+  its input (through the channel modes, to the meter, the mix and the
+  recorder's taps), how far a take is moved, the panel, the Settings rows,
+  the top bar's note and the agent's tools.
+- The built page (`npm run standalone`) in headless Chromium with the real
+  host, and a second peer on the same machine (Ableton's library) sending a
+  44.1 kHz stereo channel with a click on every beat:
+  - Joining Link puts `Other app: Drums is on Link` in the top bar; **Use as
+    input** makes it the input, and it plays (`link.state: "playing"`) with a
+    delay that settled between 24 and 35 ms from run to run.
+  - Monitored, the clicks go out on the master and back to the peer on this
+    app's **Main**, where they arrive 29.28 to 29.31 ms after their beats in
+    a run where the panel said takes are moved 29.3 ms earlier: the figure
+    takes are placed by is the figure the sound is late by.
+  - A take recorded across the loop's end with the monitor off, the piece
+    then rendered to a file: every click of the take is 1.77 to 1.86 ms after
+    a beat of the file, of which 1.75 ms is the master limiter's look-ahead
+    that everything in a render sits behind. So the take is within about a
+    tenth of a millisecond of the beat it was played on.
+  - Record pressed from stop while Link is on used to refuse ("the loop is
+    not running": Link starts the loop a moment after Play, once the session
+    has said where its bar is). Record now waits for that.
+  - That machine's audio output drops buffers when it is busy, and each time
+    the channel is off the beat by a few milliseconds until it has slid back
+    (2 ms a second; a move of more than 5 ms is followed at once). A take
+    recorded in such a moment has that in it.
+- Not tried: Ableton Live, or any real Link Audio sender; two machines; a
+  Mac; anything by ear.
 
 Not checked: Ableton Live, any other Link app, two machines on a real
 network, Wi-Fi, a real audio interface, Windows, and anything by ear.

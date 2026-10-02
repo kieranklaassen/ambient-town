@@ -79,18 +79,21 @@ describe('what the plug-in host can do', () => {
   it('receives Link Audio only when it says so at hello', async () => {
     const host = new FakePluginHost()
     const client = await NativeHostClient.connect(FAKE_HOST_ADDRESS, { createSocket: host.createSocket })
+    expect(hostReceivesLinkAudio(client)).toBe(true)
     // A host built before it could receive says nothing of it.
+    Object.assign(client.info, { linkAudioReceive: undefined })
     expect(hostReceivesLinkAudio(client)).toBe(false)
     Object.assign(client.info, { linkAudioReceive: false })
     expect(hostReceivesLinkAudio(client)).toBe(false)
-    Object.assign(client.info, { linkAudioReceive: true })
-    expect(hostReceivesLinkAudio(client)).toBe(true)
   })
 
-  // PIN: this goes with the stub in `openLinkReceiver`, when the pinned live-mix has a receiver to open.
-  it('cannot open a receiver until the library that has one is pinned', async () => {
-    await expect(
-      openLinkReceiver({} as BaseAudioContext, {} as never, {} as never, 'ch-1'),
-    ).rejects.toThrow('This build of the app cannot receive Link audio yet.')
+  it('opens a receiver through the library, which refuses a host that cannot receive', async () => {
+    const host = new FakePluginHost()
+    const client = await NativeHostClient.connect(FAKE_HOST_ADDRESS, { createSocket: host.createSocket })
+    Object.assign(client.info, { linkAudioReceive: false })
+    const link = { available: true } as never
+    await expect(openLinkReceiver({} as BaseAudioContext, client, link, 'ch-1')).rejects.toThrow(
+      'too old to receive Link Audio',
+    )
   })
 })

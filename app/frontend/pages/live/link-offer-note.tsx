@@ -47,7 +47,7 @@ export function LinkOfferNote({ showing, onUse, onDismiss }: LinkOfferNoteProps)
   if (!first || !text) return null
   return (
     <div
-      className="al-note-cells gap-1 pl-1.5 text-[10px] text-al-muted"
+      className="al-note-cells gap-1 pl-1.5 text-[10px] text-al-text"
       role="status"
       data-testid="link-offer"
       {...infoProps('Audio on Link', linkOfferInfo(showing))}
@@ -58,7 +58,7 @@ export function LinkOfferNote({ showing, onUse, onDismiss }: LinkOfferNoteProps)
       <button
         type="button"
         onClick={() => onUse(linkInputId(first))}
-        className="al-cell border-l border-r-0 text-al-text"
+        className="al-cell border-l border-r-0 text-al-accent"
         data-testid="link-offer-use"
         {...infoProps('Use as input', linkOfferUseInfo(first))}
       >
@@ -68,7 +68,7 @@ export function LinkOfferNote({ showing, onUse, onDismiss }: LinkOfferNoteProps)
         type="button"
         onClick={onDismiss}
         aria-label="Not now"
-        className="al-cell w-5 border-l border-r-0"
+        className="al-cell w-5 border-l border-r-0 text-al-muted"
         data-testid="link-offer-dismiss"
         {...infoProps('Not now', LINK_OFFER_DISMISS_INFO)}
       >

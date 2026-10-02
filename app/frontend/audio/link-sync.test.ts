@@ -105,8 +105,8 @@ async function open(options: Setup = {}) {
   const w = world()
   const host = new FakePluginHost({ linkClock: w.hostClock, link: options.link })
   const client = await NativeHostClient.connect(FAKE_HOST_ADDRESS, { createSocket: host.createSocket })
-  // What a host that can receive says of itself at hello; the fake host is older than that.
-  if (options.receives ?? true) Object.assign(client.info, { linkAudioReceive: true })
+  // What a host says of itself at hello: one built before it could receive says nothing.
+  Object.assign(client.info, { linkAudioReceive: options.receives ?? true })
   const transport = new Transport({
     now: () => w.context.currentTime,
     loop: { enabled: true, lengthSec: 32 },

@@ -1304,6 +1304,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     layerFadeDb: input.layerFadeNow,
     transportRef,
     changeTransport,
+    loopStarting: () => linkRef.current?.state.waiting ?? false,
     takeIds: takes.ids,
     takesReady: takes.ready,
     colourSample,
