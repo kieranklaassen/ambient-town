@@ -384,13 +384,22 @@ export function isNoteKey(key: string): boolean {
   return NOTE_KEYS.has(key.toLowerCase())
 }
 
+/** Held, an arrow walks the nudge along the grid as Live's does; every other action acts once per press. */
+function repeatsOnHold(action: ShortcutAction): boolean {
+  return action === 'nudge.left' || action === 'nudge.right'
+}
+
 /**
  * Resolve a key event descriptor to a shortcut action, or null if ignored.
  * Pure: no DOM, no side effects — unit-tested.
  */
 export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction | null {
-  if (event.repeat) return null
+  const action = resolveKeyPress(event)
+  if (action === null || (event.repeat && !repeatsOnHold(action))) return null
+  return action
+}
 
+function resolveKeyPress(event: KeyEventDescriptor): ShortcutAction | null {
   // Esc dismisses even from typing contexts (leave a field / close sheet).
   if (event.key === 'Escape') {
     return 'overlay.dismiss'

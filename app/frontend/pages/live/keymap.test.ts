@@ -274,8 +274,14 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'Escape', overlayOpen: true }))).toBe('overlay.dismiss')
   })
 
-  it('ignores key repeat', () => {
+  it('ignores key repeat, except on the nudge a held arrow walks along the grid', () => {
     expect(resolveShortcutAction(event({ key: ' ', code: 'Space', repeat: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'ArrowLeft', code: 'ArrowLeft', repeat: true }))).toBe(
+      'nudge.left',
+    )
+    expect(
+      resolveShortcutAction(event({ key: 'ArrowRight', code: 'ArrowRight', repeat: true })),
+    ).toBe('nudge.right')
   })
 
   it('maps the digits 1-4 to the paint tools', () => {
