@@ -601,6 +601,33 @@
   }
 
   /*
+    A cell of a row that shows while the pointer is over the row, or while it
+    has the focus. A touch screen has nothing to hover with, so there it
+    always shows.
+  */
+  .al-on-hover {
+    opacity: 0;
+  }
+
+  .group:hover .al-on-hover,
+  .al-on-hover:focus-visible {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .al-on-hover {
+      opacity: 1;
+    }
+  }
+
+  /* A × pressed once with a finger: it waits for the second press that does it. */
+  .al-cell--armed,
+  .al-cell--armed:hover:not(:disabled) {
+    background: var(--color-al-danger);
+    color: var(--lm-bg);
+  }
+
+  /*
     A marker in the lane under the ruler: a stem at its place on the
     timeline, a flag, and its number or name. It is as tall as the lane, so
     the whole of it can be pressed.
