@@ -8,7 +8,9 @@ import {
   INPUT_SETTINGS_KEY,
   LINK_INPUT_REFUSALS,
   linkInputNotice,
+  microphonePlace,
   microphoneRefusal,
+  recordRefusal,
   outputPath,
   readInputSettings,
   storeInputSettings,
@@ -234,6 +236,61 @@ describe('linkInputNotice', () => {
       linkInputNotice(main, { status: 'failed', during: 'playing', detail: '' }),
     ]
     for (const words of all) expect(words).not.toMatch(/[—–]/)
+  })
+})
+
+describe('recordRefusal', () => {
+  const NOT_ALLOWED = microphoneRefusal(new DOMException('Permission denied', 'NotAllowedError'))
+  const NOT_FOUND = microphoneRefusal(new DOMException('Requested device not found', 'NotFoundError'))
+  const IN_USE = microphoneRefusal(new DOMException('Could not start audio source', 'NotReadableError'))
+
+  it('says what Record needs, what the browser said, and what to do about it', () => {
+    expect(recordRefusal(NOT_FOUND, 'browser')).toBe(
+      'Record needs the live input. No microphone was found. Plug an input in or switch it on, then pick it under Device on the Input tab.',
+    )
+    expect(recordRefusal(IN_USE, 'browser')).toBe(
+      'Record needs the live input. The microphone is in use elsewhere or could not be started. Close what is holding it, or pick another under Device on the Input tab.',
+    )
+  })
+
+  it('sends a refused microphone to whoever allows it where the app runs', () => {
+    expect(recordRefusal(NOT_ALLOWED, 'browser')).toContain('Allow the microphone for this page in the browser')
+    expect(recordRefusal(NOT_ALLOWED, 'desktop')).toContain('System Settings, Privacy & Security, Microphone')
+    expect(recordRefusal(NOT_ALLOWED, 'frame')).toContain('open the app in a tab of its own')
+    for (const place of ['browser', 'desktop', 'frame'] as const) {
+      expect(recordRefusal(NOT_ALLOWED, place)).toContain('The microphone is not allowed on this page.')
+    }
+  })
+
+  it('points at the Input tab when the input gave no reason, or one of its own', () => {
+    expect(recordRefusal(null, 'browser')).toBe(
+      'Record needs the live input. It could not be opened. The Input tab has the device to pick and says more.',
+    )
+    expect(recordRefusal('No audio input in this browser.', 'browser')).toBe(
+      'Record needs the live input. No audio input in this browser. The Input tab has the device to pick and says more.',
+    )
+  })
+})
+
+describe('microphonePlace', () => {
+  it('knows the desktop app, a page inside another page, and a tab of its own', () => {
+    const tab = { self: {} as unknown, top: null as unknown }
+    tab.top = tab.self
+    expect(microphonePlace(tab)).toBe('browser')
+    expect(microphonePlace({ self: {}, top: {} })).toBe('frame')
+    expect(microphonePlace({ ambientLiveDesktop: {}, self: {}, top: {} })).toBe('desktop')
+    // Not a page at all (a test, a worker): nobody is round it.
+    expect(microphonePlace({})).toBe('browser')
+  })
+
+  it('takes a page that may not look outward for one inside another', () => {
+    const walled = {
+      self: {},
+      get top(): unknown {
+        throw new DOMException('Blocked a frame', 'SecurityError')
+      },
+    }
+    expect(microphonePlace(walled)).toBe('frame')
   })
 })
 

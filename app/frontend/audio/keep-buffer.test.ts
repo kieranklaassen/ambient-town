@@ -826,6 +826,22 @@ describe('KeepBuffer', () => {
     expect(fresh!.startSec).toBeGreaterThan(8.9)
   })
 
+  it('hears what is played the moment it is let go, with no wait for a ring', () => {
+    const { buffer, advance, sound, ghosts } = rig({ lengthSec: 32 })
+    // A take is recorded, and the playing runs on past the end of it without a pause.
+    buffer.hold(true)
+    sound(1, 12)
+    advance(4)
+    expect(ghosts()).toEqual([])
+    // Nothing of the take was held here, so what comes in is new playing.
+    buffer.hold(false)
+    advance(2)
+    const [fresh] = ghosts()
+    expect(ghosts()).toHaveLength(1)
+    expect(fresh!.startSec).toBeGreaterThan(3.9)
+    expect(fresh!.durationSec).toBeGreaterThan(1)
+  })
+
   it('stops listening when it is disposed', () => {
     const { buffer, advance, play, shown } = rig()
     buffer.dispose()

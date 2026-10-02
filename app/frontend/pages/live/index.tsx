@@ -215,10 +215,12 @@ import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
+import { recordRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
+import { decodeSoundFile } from './session-audio-files'
 import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useMapping } from './use-mapping'
@@ -389,6 +391,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     beforeSave: async () => void (await engineRef.current?.capturePluginState()),
     // The library and the agent are the account's: the server hands the page its props again.
     onAccountChange: () => router.reload(),
+    // A session file carries the audio files of its Local and Library sounds: each is read from where the
+    // browser lists it now, and one a file brings is decoded where every sample is, on the engine.
+    soundFiles: {
+      listed: (sampleId) => library.get(sampleId) ?? null,
+      decode: (bytes) => decodeSoundFile(bytes, engineRef.current?.context),
+    },
   })
   const [sessionPanel, setSessionPanel] = useState<SessionPanel | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
@@ -1306,6 +1314,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // Recording the live input ---------------------------------------------------
 
+  /** The Input tab, in front of the mix: where the device is picked and a refusal is spelled out. */
+  const showInput = useCallback(() => {
+    setDeviceChannel('input')
+    setStripView('chain')
+  }, [setStripView])
+
   const recording = useLiveRecording({
     engineRef,
     arrangement,
@@ -1315,6 +1329,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       setDeviceChannel('input')
       return input.ensure()
     },
+    inputRefusal: () => recordRefusal(input.refusal()),
     latencySec: () => input.compensationRef.current.sec,
     layerFadeDb: input.layerFadeNow,
     transportRef,
@@ -1327,6 +1342,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onTake: keepTake,
   })
 
+  // The input is on after all (picked on the Input tab, allowed in the browser): the refusal is old news.
+  const clearRecordError = recording.clearError
+  const inputOn = input.capture.enabled
+  useEffect(() => {
+    if (inputOn) clearRecordError()
+  }, [inputOn, clearRecordError])
+
   // Keep: what the keys just played, cut out of a buffer that is always
   // listening, and laid on the field where it was played.
   const keep = useKeep({
@@ -1336,7 +1358,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     storage: browserStorage(),
     inputLatencySec: () => input.compensationRef.current.sec,
     inputOn: input.capture.enabled,
-    recording: recording.state !== 'idle',
+    // Only once a take is really being recorded: a Record press that is still
+    // opening the input, or that fails, keeps nothing and takes nothing away.
+    recording: recording.state === 'recording' || recording.state === 'finishing',
     takeIds: takes.ids,
     takesReady: takes.ready,
     nextColour: (brushColours.size % BRUSH_COLOURS) + 1,
@@ -2807,7 +2831,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           data-testid="record-error"
           {...infoProps(
             'Recording error',
-            'Why the last recording did not start or was cut short. The next recording clears it.',
+            'Why the last recording did not start or was cut short, as the note under the record button says in full. The next recording clears it.',
           )}
         >
           {recording.error}
@@ -2981,6 +3005,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             recording={recording.state}
             recordEnabled={started}
             onRecordToggle={recording.toggle}
+            recordError={recording.error}
+            onShowInput={showInput}
             keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
             keepEnabled={started}
             onKeep={() => void keep.keep()}

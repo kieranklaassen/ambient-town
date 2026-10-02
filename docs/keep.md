@@ -41,7 +41,8 @@ step. The cell lights when there is something to keep.
 | Mix | Everything, as it leaves the master | One take, made the brush |
 
 Changing it lets go of what was held of a channel it no longer listens to.
-The choice is kept for the next visit.
+Played and Input both listen to the input, so its phrases stay drawn when the
+picker goes from the one to the other. The choice is kept for the next visit.
 
 ## What a section is
 
@@ -96,8 +97,11 @@ and the last pass of the loop is there to keep.
   the Input tab.
 - **While a take is being recorded** the input is not held here as well: the
   take has it, and the same playing is not offered twice. What Keep held of
-  the input is let go when Record goes on, and it listens again when Record
-  goes off. The keys are held throughout.
+  the input is let go once a take is really being recorded (a press that is
+  still opening the input, or that does not start, takes nothing away), and
+  it listens again from the press that ends the recording: playing that runs
+  on past that press is held from there, with no wait for it to pause. The
+  keys are held throughout.
 
 ## Where a section lands
 
@@ -150,10 +154,12 @@ loop.
   `LiveEngine.noteOn` and `noteOff`, which everything that plays the
   instrument goes through.
 - `LiveEngine.keepInputBuffer()` makes a second one, with a recorder of its
-  own, for the live input beside the keys. `use-keep.ts` asks for it once the
-  input is on and Keep is set to Played, and merges what the two hold into
-  one list of ghosts, each with the channel it is from. `holdKeepInput` keeps
-  the input out of both while a take is recorded.
+  own, for the live input beside the keys. It holds the input under Played and
+  under Input alike, so pointing Keep from the one to the other keeps what it
+  has heard. `use-keep.ts` asks for it once the input is on and Keep listens
+  to it, and merges what the two buffers hold into one list of ghosts, each
+  with the channel it is from. `holdKeepInput` keeps the input out of it
+  while a take is recorded.
 - A buffer told its channel is `measured` (the input) reads silence off the
   floor it keeps (`KeepBuffer.level` and `silencePeak`); the plan in
   `keep-plan.ts` is the same for both.
@@ -220,6 +226,11 @@ which is twice what counts as silence on a channel made in the page:
   `at` and `from: "input"` kept one by name.
 - While a take was recorded nothing of the input was held, and what had been
   held was let go; with the recording over it was held again.
+- With a microphone that hardly pauses (`after-record.mjs` beside it, 13
+  checks): the picker taken from Played to Input and back kept the phrase
+  drawn, from where it began; and playing that ran on past the end of a
+  recording was held again a tenth of a second after the press, from the
+  press on.
 
 Not checked:
 

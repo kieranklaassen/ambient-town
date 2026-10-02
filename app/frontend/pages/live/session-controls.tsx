@@ -589,7 +589,7 @@ const SIGN_IN_LEAD = 'Sign in to save sessions and open them again.'
 
 /** What a session file holds, for the info view. */
 const FILE_HOLDS =
-  'the strokes, their sounds, the instrument and the effects, with the audio of anything recorded. Factory and generated sounds are made again where the file is opened, so the file stays small'
+  'the strokes, their sounds, the instrument and the effects, with the audio of anything recorded and of the Local and Library sounds in use. Factory and generated sounds are made again where the file is opened, so only that audio makes the file large'
 
 /** How many of the files opened lately the File menu lists; the desktop app's own menu has them all. */
 const RECENT_ROWS = 5

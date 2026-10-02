@@ -256,13 +256,15 @@ export class KeepBuffer {
   /**
    * Holds the buffer, or lets it listen again. Held, it hears nothing and
    * holds nothing: the channel is being recorded as a take, and what a take
-   * keeps is not offered a second time. Let go, it starts afresh, and what
-   * still rings of the take is not heard as new playing.
+   * keeps is not offered a second time. Let go, it starts afresh and hears
+   * from that moment: nothing of the take is in hand, so what is played next
+   * is new playing and not a ring to be waited out.
    */
   hold(on: boolean): void {
     if (on === this.held) return
     this.held = on
-    this.clear()
+    if (on) this.clear()
+    else this.reset()
   }
 
   /**
