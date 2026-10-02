@@ -41,6 +41,7 @@ describe('get_state', () => {
       state: 'stopped',
       positionSec: 0,
       placedSec: 0,
+      tapeSpeed: 1,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
@@ -103,6 +104,12 @@ describe('get_state', () => {
     host.arrangement.setLoopEnabled(false)
     const { transport } = await call(host, 'get_state')
     expect(transport).toMatchObject({ state: 'playing', positionSec: 7.13, loop: false })
+  })
+
+  it('says how fast the tape runs while a hand pushes it', async () => {
+    const host = createTestHost()
+    host.page.tapeSpeed = 1.03449
+    expect((await call(host, 'get_state')).transport.tapeSpeed).toBe(1.034)
   })
 
   it('shows the tool, the brush and the selection the person has', async () => {

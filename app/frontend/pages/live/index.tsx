@@ -132,6 +132,7 @@ import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
+import { useTape } from './use-tape'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
 import { useKeep } from './use-keep'
@@ -395,8 +396,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     now: () => engineRef.current?.context.currentTime ?? 0,
     timeline: (clock) => {
       const engine = engineRef.current
-      return engine ? timelineSeconds(engine.engine.transport, clock) : null
+      return engine ? timelineSeconds(engine.engine.transport, clock, engine.runPass ?? undefined) : null
     },
+    speed: () => engineRef.current?.speed ?? 1,
     noteOn: (note, share) => noteRouter.start(note, share),
     noteOff: (note) => noteRouter.stop(note),
   })
@@ -505,9 +507,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     changeTransport,
     locate,
     playFromStart,
+    setTapeSpeed,
     resetSchedule,
     adoptEngine,
   } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+  // Play, held, is a hand on the tape: dragged, it pushes and pulls the timeline's speed.
+  const { tape, hold: holdTape } = useTape({
+    transportRef,
+    changeTransport,
+    setSpeed: setTapeSpeed,
+    locked: () => engineRef.current?.speedHeld ?? false,
+  })
 
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
@@ -1613,6 +1623,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     transport,
     playheadSec,
     startSec,
+    tapeSpeed: tape.speed,
     zoom,
     follow: followState,
     saveState,
@@ -1714,6 +1725,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setTransport: changeTransport,
     seek: placePlayhead,
     playFromStart,
+    holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
     loadSample: ensureSampleLoaded,
@@ -1842,6 +1854,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onFollowToggle={toggleFollow}
             zoom={zoom}
             onZoomChange={changeZoom}
+            tape={tape}
           />
           <HistoryControls
             canUndo={canUndo}

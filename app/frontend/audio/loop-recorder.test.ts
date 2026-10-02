@@ -95,7 +95,8 @@ function fakeTransport(positionSec = 0, loop = { enabled: true, lengthSec: LOOP 
   return {
     transport,
     change(reason: string) {
-      if (reason !== 'start') {
+      // A start and a change of speed leave it playing; anything else has stopped or moved it.
+      if (reason !== 'start' && reason !== 'rate') {
         transport.state = reason === 'pause' ? 'paused' : 'stopped'
         transport.anchor = null
       }
@@ -107,7 +108,13 @@ function fakeTransport(positionSec = 0, loop = { enabled: true, lengthSec: LOOP 
 /** A stand-in played straight into `node`. */
 const plain = (ctx: MockAudioContext, node: MockAudioNode) => plainStandIn(asAudioContext(ctx), asAudioNode(node))
 
-async function build(options: { positionSec?: number; loop?: { enabled: boolean; lengthSec: number } } = {}) {
+async function build(
+  options: {
+    positionSec?: number
+    loop?: { enabled: boolean; lengthSec: number }
+    steady?: (transport: ReturnType<typeof fakeTransport>['transport']) => void
+  } = {},
+) {
   const ctx = createMockContext({ sampleRate: RATE, currentTime: STARTED_AT })
   const recorder = await TakeRecorder.create(asAudioContext(ctx), { createNode })
   const pump = pumpFor(ctx, ctx.workletNodes[0]!)
@@ -134,6 +141,7 @@ async function build(options: { positionSec?: number; loop?: { enabled: boolean;
       bridged.push(pass)
       return plain(ctx, output)
     },
+    steady: options.steady && (() => options.steady!(transport)),
     onLayer: (layer) => layers.push(layer),
     onProgress: (now) => progress.push(now),
     onEnd: (error) => ended.push(error),
@@ -351,6 +359,52 @@ describe('LoopRecorder', () => {
     await runTo(STARTED_AT + 0.5)
     change('start')
     expect(looper.state).toBe('recording')
+  })
+
+  it('a change of speed does not end one either', async () => {
+    const { looper, change, runTo, ended } = await build()
+    looper.start()
+    await runTo(STARTED_AT + 0.5)
+    change('rate')
+    await settle()
+    expect(looper.state).toBe('recording')
+    expect(ended).toEqual([])
+  })
+
+  it('has the transport put back on the clock before it reads where the timeline is', async () => {
+    // The tape was running fast: at the press it is further on than the clock alone would have it.
+    const steadied: number[] = []
+    const { ctx, looper, layers, runTo } = await build({
+      steady: (transport) => {
+        steadied.push(ctx.currentTime)
+        transport.anchor = { contextTime: ctx.currentTime, positionSec: 1.5, iteration: 0 }
+      },
+    })
+    await runTo(STARTED_AT + 1)
+    expect(looper.start()).toBe(true)
+    expect(steadied).toHaveLength(1)
+    expect(steadied[0]).toBeCloseTo(STARTED_AT + 1, 9)
+    await runTo(STARTED_AT + 2)
+    await looper.stop()
+    // Laid down from where the tape had got to, not from where a steady one
+    // would be. What was played in the round trip before the press was played
+    // at the other speed, and is left out.
+    expect(layers[0]!.layer.startSec).toBeCloseTo(1.5, 4)
+    expect(layers[0]!.layer.durationSec).toBeCloseTo(1, 4)
+  })
+
+  it('leaves the speed alone when it does not start', async () => {
+    const steady = vi.fn()
+    const { looper, transport } = await build({ steady })
+    transport.state = 'stopped'
+    expect(looper.start()).toBe(false)
+    expect(steady).not.toHaveBeenCalled()
+    transport.state = 'playing'
+    expect(looper.start()).toBe(true)
+    expect(steady).toHaveBeenCalledTimes(1)
+    // Already recording: nothing to steady again.
+    expect(looper.start()).toBe(false)
+    expect(steady).toHaveBeenCalledTimes(1)
   })
 
   it('silences stand-ins it has handed over when the transport stops', async () => {

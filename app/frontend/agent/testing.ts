@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { AGENT_AUTHOR, type StorageLike } from '@kieranklaassen/live-mix'
 import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
+import { clampTapeSpeed } from '@/audio/tape'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
@@ -132,6 +133,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     transport: 'stopped',
     playheadSec: 0,
     startSec: 0,
+    tapeSpeed: 1,
     zoom: 1,
     follow: 'on',
     saveState: 'saved',
@@ -369,6 +371,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.playheadSec = page.startSec
       page.transport = 'playing'
       if (page.follow === 'held') page.follow = 'on'
+    },
+    holdTape: (speed) => {
+      if (speed !== 1 && page.recording.state !== 'idle') return false
+      page.tapeSpeed = clampTapeSpeed(speed)
+      return true
     },
     setZoom: (zoom) => {
       page.zoom = clampZoom(zoom)
