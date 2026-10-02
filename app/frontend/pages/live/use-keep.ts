@@ -12,6 +12,7 @@ import type { SampleItem } from './sample-library'
 import { TAKE_ROWS, phraseRow } from './take-rows'
 import { LOOP_LENGTH_SEC, ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 import { worthKeeping } from './use-live-recording'
+import { createValueStore, type ReadableValue } from './value-store'
 
 export { KEEP_SOURCES, type KeepSource }
 
@@ -226,6 +227,14 @@ export function keptStrokes(
   }))
 }
 
+/** What the buffer holds: its sections, and the one that is being kept. */
+interface Held {
+  ghosts: readonly KeepGhost[]
+  keeping: number | null
+}
+
+const NOTHING_HELD: Held = { ghosts: [], keeping: null }
+
 interface UseKeepOptions {
   engineRef: RefObject<LiveEngine | null>
   /** Audio has started: the buffer can be made and begins to listen. */
@@ -263,12 +272,10 @@ export function useKeep(options: UseKeepOptions) {
   const sourceRef = useRef(source)
   const [state, setState] = useState<KeepState>('idle')
   const stateRef = useRef(state)
-  const [held, setHeld] = useState<{ ghosts: readonly KeepGhost[]; keeping: number | null }>({
-    ghosts: [],
-    keeping: null,
-  })
-  const heldRef = useRef(held)
-  heldRef.current = held
+  // What the buffer holds. It says so again every moment something is in it,
+  // so this is kept out of the page's state: what draws it listens for it, and
+  // the page is not rendered again each time.
+  const [held] = useState(() => createValueStore<Held>(NOTHING_HELD))
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null)
   const bufferRef = useRef<KeepBuffer | null>(null)
   // Counts the sessions this page has held: a Keep begun in one does not land in the next.
@@ -282,13 +289,13 @@ export function useKeep(options: UseKeepOptions) {
     engine.setKeepSource(sourceRef.current)
     const made = await engine.keepBuffer({
       inputLatencySec: () => optionsRef.current.inputLatencySec(),
-      onGhost: (ghosts, keeping) => setHeld({ ghosts, keeping }),
+      onGhost: (ghosts, keeping) => held.set({ ghosts, keeping }),
     })
     // The engine went away while the capture loaded.
     if (engineRef.current !== engine) return null
     bufferRef.current = made
     return made
-  }, [engineRef])
+  }, [engineRef, held])
 
   // Nothing is armed: the buffer listens from the moment there is sound.
   useEffect(() => {
@@ -298,9 +305,9 @@ export function useKeep(options: UseKeepOptions) {
     })
     return () => {
       bufferRef.current = null
-      setHeld({ ghosts: [], keeping: null })
+      held.set(NOTHING_HELD)
     }
-  }, [buffer, started])
+  }, [buffer, held, started])
 
   useEffect(() => {
     if (!note) return
@@ -330,9 +337,9 @@ export function useKeep(options: UseKeepOptions) {
   const clear = useCallback(() => {
     sessionRef.current += 1
     bufferRef.current?.clear()
-    setHeld({ ghosts: [], keeping: null })
+    held.set(NOTHING_HELD)
     setNote(null)
-  }, [])
+  }, [held])
 
   /** Keeps one section, the one a ghost names, or with none named everything the buffer holds. */
   const keep = useCallback(async (section?: number): Promise<KeepOutcome> => {
@@ -354,7 +361,7 @@ export function useKeep(options: UseKeepOptions) {
     const under: readonly Laid[] =
       named === undefined
         ? []
-        : (keepSections(heldRef.current.ghosts, arrangement.strokes).get(named)?.under ?? [])
+        : (keepSections(held.get().ghosts, arrangement.strokes).get(named)?.under ?? [])
     const session = sessionRef.current
     const left = (): KeepOutcome | null =>
       sessionRef.current === session ? null : { kept: false, reason: 'The session was replaced, so nothing was kept.' }
@@ -439,13 +446,13 @@ export function useKeep(options: UseKeepOptions) {
       stateRef.current = 'idle'
       setState('idle')
     }
-  }, [arrangement, buffer, engineRef])
+  }, [arrangement, buffer, engineRef, held])
 
   /** Keeps the section drawn at a time on the loop; everything that is drawn when no time is given. */
   const keepAt = useCallback(
     async (atSec?: number): Promise<KeepOutcome> => {
       if (typeof atSec !== 'number') return keep()
-      const section = sectionAt(heldRef.current.ghosts, atSec)
+      const section = sectionAt(held.get().ghosts, atSec)
       if (section === null) {
         const reason = `No section of what was played is drawn at ${atSec.toFixed(1)} s.`
         setNote({ text: reason, error: false })
@@ -453,29 +460,51 @@ export function useKeep(options: UseKeepOptions) {
       }
       return keep(section)
     },
-    [keep],
+    [held, keep],
   )
 
   // What the buffer holds, drawn where it would land. A fold has no place on the field.
+  // Read and listened for where it is drawn: it is worked out once for each thing the buffer says.
   const strokes = arrangement.strokes
   const { nextColour } = options
-  const ghosts: readonly KeepGhostStroke[] = useMemo(() => {
-    if (!keepLands(source) || held.ghosts.length === 0) return NO_GHOSTS
-    return keepGhostStrokes(held.ghosts, held.keeping, strokes, nextColour)
+  const ghosts: ReadableValue<readonly KeepGhostStroke[]> = useMemo(() => {
+    let from: Held | null = null
+    let drawn: readonly KeepGhostStroke[] = NO_GHOSTS
+    return {
+      get() {
+        const now = held.get()
+        if (now !== from) {
+          from = now
+          drawn =
+            !keepLands(source) || now.ghosts.length === 0
+              ? NO_GHOSTS
+              : keepGhostStrokes(now.ghosts, now.keeping, strokes, nextColour)
+        }
+        return drawn
+      },
+      subscribe: held.subscribe,
+    }
   }, [source, held, strokes, nextColour])
 
   /** Seconds of everything the buffer holds: what the Keep button would keep right now. */
-  const heldSec = held.ghosts.reduce((total, ghost) => total + ghost.durationSec, 0)
+  const heldSec: ReadableValue<number> = useMemo(
+    () => ({
+      get: () => held.get().ghosts.reduce((total, ghost) => total + ghost.durationSec, 0),
+      subscribe: held.subscribe,
+    }),
+    [held],
+  )
 
-  const sections: readonly KeepSection[] = useMemo(
-    () =>
-      held.ghosts.map((ghost) => ({
+  /** The sections the buffer holds now, as the agent is told of them. */
+  const sections = useCallback(
+    (): readonly KeepSection[] =>
+      held.get().ghosts.map((ghost) => ({
         startSec: ghost.startSec,
         durationSec: ghost.durationSec,
         notes: ghost.notes.length,
         newest: ghost.newest,
       })),
-    [held.ghosts],
+    [held],
   )
 
   return {

@@ -28,16 +28,54 @@ describe('useClipTransport', () => {
 
     act(() => hook.result.current.changeTransport('playing'))
     for (let i = 0; i < 60; i += 1) frame()
-    const before = hook.result.current.playheadSec
+    const before = hook.result.current.playhead.get()
     expect(before).toBeGreaterThan(0.9)
 
     // 30 ms on from the playhead: nearer than the audio clock's grain is told from a jump.
     act(() => hook.result.current.locate(before + 0.03))
-    expect(hook.result.current.playheadSec).toBeCloseTo(before + 0.03, 2)
+    expect(hook.result.current.playhead.get()).toBeCloseTo(before + 0.03, 2)
     frame()
     // Not back beside where it was, creeping over: on from where it was put.
-    expect(hook.result.current.playheadSec).toBeGreaterThan(before + 0.03)
-    expect(hook.result.current.playheadSec).toBeLessThan(before + 0.03 + 0.04)
+    expect(hook.result.current.playhead.get()).toBeGreaterThan(before + 0.03)
+    expect(hook.result.current.playhead.get()).toBeLessThan(before + 0.03 + 0.04)
+  })
+
+  it('moves the playhead in its store while it plays, and renders nothing again for it', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    let renders = 0
+    const hook = renderHook(() => {
+      renders += 1
+      return useClipTransport({ engineRef, started: false, loopEnabled: true })
+    })
+    const { playhead } = hook.result.current
+    const heard: number[] = []
+    playhead.subscribe(() => heard.push(playhead.get()))
+
+    act(() => hook.result.current.changeTransport('playing'))
+    const playing = renders
+    for (let i = 0; i < 120; i += 1) act(() => vi.advanceTimersToNextFrame())
+    // Two seconds of frames: the store was told of each, to the millisecond, and the hook was not rendered once.
+    expect(renders).toBe(playing)
+    expect(heard.length).toBeGreaterThan(100)
+    expect(playhead.get()).toBeGreaterThan(1.9)
+    expect(playhead.get()).toBe(Math.round(playhead.get() * 1000) / 1000)
+    // The same store for the life of the hook: what listens to it stays listening.
+    expect(hook.result.current.playhead).toBe(playhead)
+
+    // A pause leaves it where the last frame drew it; a click and Stop put it in the store too.
+    act(() => hook.result.current.changeTransport('paused'))
+    const paused = playhead.get()
+    for (let i = 0; i < 10; i += 1) act(() => vi.advanceTimersToNextFrame())
+    expect(playhead.get()).toBe(paused)
+    act(() => hook.result.current.locate(12.345))
+    expect(playhead.get()).toBe(12.35)
+    expect(heard[heard.length - 1]).toBe(12.35)
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(playhead.get()).toBe(12.345)
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(playhead.get()).toBe(0)
+    expect(playhead.elapsed()).toBe(0)
   })
 
   it('counts how long the timeline has run since Stop: through the loop, a pause and a click', () => {
@@ -48,28 +86,28 @@ describe('useClipTransport', () => {
       act(() => void vi.advanceTimersByTime(ms))
       act(() => vi.advanceTimersToNextFrame())
     }
-    expect(hook.result.current.elapsedSec).toBe(0)
+    expect(hook.result.current.playhead.elapsed()).toBe(0)
 
     act(() => hook.result.current.changeTransport('playing'))
     run(40_000)
     // Once round the 32 s loop and 8 s on.
-    expect(hook.result.current.playheadSec).toBeCloseTo(8, 0)
-    expect(hook.result.current.elapsedSec).toBeCloseTo(40, 0)
-    expect(hook.result.current.elapsedSec - hook.result.current.playheadSec).toBe(32)
+    expect(hook.result.current.playhead.get()).toBeCloseTo(8, 0)
+    expect(hook.result.current.playhead.elapsed()).toBeCloseTo(40, 0)
+    expect(hook.result.current.playhead.elapsed() - hook.result.current.playhead.get()).toBe(32)
 
     // A pause keeps the count, and so does putting the playhead elsewhere in the pass.
     act(() => hook.result.current.changeTransport('paused'))
     run(5_000)
-    expect(hook.result.current.elapsedSec).toBeCloseTo(40, 0)
+    expect(hook.result.current.playhead.elapsed()).toBeCloseTo(40, 0)
     act(() => hook.result.current.locate(20))
-    expect(hook.result.current.playheadSec).toBe(20)
-    expect(hook.result.current.elapsedSec).toBe(52)
+    expect(hook.result.current.playhead.get()).toBe(20)
+    expect(hook.result.current.playhead.elapsed()).toBe(52)
 
     // Stop starts the count again, from where the playhead was put.
     act(() => hook.result.current.changeTransport('stopped'))
-    expect(hook.result.current.elapsedSec).toBe(20)
+    expect(hook.result.current.playhead.elapsed()).toBe(20)
     act(() => hook.result.current.changeTransport('stopped'))
-    expect(hook.result.current.elapsedSec).toBe(0)
+    expect(hook.result.current.playhead.elapsed()).toBe(0)
   })
 
   it('says when the transport is set playing, so an audition from the browser can stop', () => {
@@ -104,8 +142,8 @@ describe('useClipTransport', () => {
     act(() => hook.result.current.changeTransport('playing'))
     run(LOOP_LENGTH_SEC + 2)
     expect(hook.result.current.pass).toBe(1)
-    expect(hook.result.current.playheadSec).toBeGreaterThan(1.5)
-    expect(hook.result.current.playheadSec).toBeLessThan(3)
+    expect(hook.result.current.playhead.get()).toBeGreaterThan(1.5)
+    expect(hook.result.current.playhead.get()).toBeLessThan(3)
 
     // A pause and a click on the timeline stay in the pass.
     act(() => hook.result.current.changeTransport('paused'))
@@ -119,7 +157,7 @@ describe('useClipTransport', () => {
     // Stop goes back to the first, wherever the playhead was put.
     act(() => hook.result.current.changeTransport('stopped'))
     expect(hook.result.current.pass).toBe(0)
-    expect(hook.result.current.playheadSec).toBe(20)
+    expect(hook.result.current.playhead.get()).toBe(20)
   })
 
   it('goes to a pass by hand, playing or not, and counts on from it', () => {
@@ -139,13 +177,13 @@ describe('useClipTransport', () => {
     expect(hook.result.current.pass).toBe(13)
 
     // While it plays: the playhead stays where it is in the loop.
-    const before = hook.result.current.playheadSec
+    const before = hook.result.current.playhead.get()
     act(() => hook.result.current.setPass(4))
     expect(hook.result.current.pass).toBe(4)
     expect(hook.result.current.transport).toBe('playing')
     run(1)
-    expect(hook.result.current.playheadSec).toBeGreaterThan(before + 0.5)
-    expect(hook.result.current.playheadSec).toBeLessThan(before + 1.5)
+    expect(hook.result.current.playhead.get()).toBeGreaterThan(before + 0.5)
+    expect(hook.result.current.playhead.get()).toBeLessThan(before + 1.5)
     run(LOOP_LENGTH_SEC)
     expect(hook.result.current.pass).toBe(5)
 
@@ -163,11 +201,11 @@ describe('useClipTransport', () => {
       while (performance.now() < end) act(() => vi.advanceTimersToNextFrame())
     }
     /** How far the timeline had run when the pass it is in began. */
-    const passStart = () => hook.result.current.elapsedSec - hook.result.current.playheadSec
+    const passStart = () => hook.result.current.playhead.elapsed() - hook.result.current.playhead.get()
 
     // Stopped: the run is at the start of that pass at once, with no frame drawn.
     act(() => hook.result.current.setPass(13))
-    expect(hook.result.current.elapsedSec).toBe(13 * LOOP_LENGTH_SEC)
+    expect(hook.result.current.playhead.elapsed()).toBe(13 * LOOP_LENGTH_SEC)
 
     // Playing: the same moment the pass changes, before the next frame.
     act(() => hook.result.current.changeTransport('playing'))
@@ -180,26 +218,24 @@ describe('useClipTransport', () => {
     act(() => hook.result.current.changeTransport('paused'))
     act(() => hook.result.current.setPass(9))
     expect(passStart()).toBeCloseTo(9 * LOOP_LENGTH_SEC, 6)
-    expect(hook.result.current.elapsedSec).toBeCloseTo(9 * LOOP_LENGTH_SEC + 5, 0)
+    expect(hook.result.current.playhead.elapsed()).toBeCloseTo(9 * LOOP_LENGTH_SEC + 5, 0)
   })
 
-  it('counts straight through the loop coming round: no render has the run a pass ahead of the playhead', () => {
+  it('counts straight through the loop coming round: nothing that listens hears the run a pass ahead of the playhead', () => {
     vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     const engineRef = { current: null as LiveEngine | null }
-    // Every render, not only the last of a frame: a run torn for one render is still read by what draws from it.
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    // Every change that is told, not only the last of a frame: a run torn for one telling is still read by what draws from it.
     const rendered: number[] = []
-    const hook = renderHook(() => {
-      const transport = useClipTransport({ engineRef, started: false, loopEnabled: true })
-      rendered.push(transport.elapsedSec)
-      return transport
-    })
+    const { playhead } = hook.result.current
+    playhead.subscribe(() => rendered.push(playhead.elapsed()))
     act(() => hook.result.current.locate(LOOP_LENGTH_SEC - 0.5))
     act(() => hook.result.current.changeTransport('playing'))
     rendered.length = 0
     // The transport says nothing when the loop comes round: the frame reads the pass and the place in it off one clock.
     for (let frame = 0; frame < 90; frame += 1) act(() => vi.advanceTimersToNextFrame())
     expect(hook.result.current.pass).toBe(1)
-    expect(hook.result.current.playheadSec).toBeLessThan(1.5)
+    expect(hook.result.current.playhead.get()).toBeLessThan(1.5)
     expect(rendered.length).toBeGreaterThan(60)
     let before = LOOP_LENGTH_SEC - 0.5
     for (const elapsedSec of rendered) {
@@ -219,7 +255,7 @@ describe('useClipTransport', () => {
         const end = performance.now() + seconds * 1000
         while (performance.now() < end) act(() => vi.advanceTimersToNextFrame())
       }
-      const passStart = () => hook.result.current.elapsedSec - hook.result.current.playheadSec
+      const passStart = () => hook.result.current.playhead.elapsed() - hook.result.current.playhead.get()
       /** The tempo changes as the page changes it: the field is told first, then the transport. */
       const tempo = (bpm: number, ratio: number) =>
         act(() => {
@@ -230,30 +266,30 @@ describe('useClipTransport', () => {
       // Stopped on the fourteenth pass, 8 s in: 120 to 60 bpm makes every second of the run two.
       act(() => hook.result.current.locate(8))
       act(() => hook.result.current.setPass(13))
-      expect(hook.result.current.elapsedSec).toBe(13 * 32 + 8)
+      expect(hook.result.current.playhead.elapsed()).toBe(13 * 32 + 8)
       tempo(60, 2)
       expect(LOOP_LENGTH_SEC).toBe(64)
-      expect(hook.result.current.playheadSec).toBe(16)
+      expect(hook.result.current.playhead.get()).toBe(16)
       expect(passStart()).toBe(13 * 64)
-      expect(hook.result.current.elapsedSec).toBe(2 * (13 * 32 + 8))
+      expect(hook.result.current.playhead.elapsed()).toBe(2 * (13 * 32 + 8))
 
       // Paused part of the way through a pass: back to 120 halves it, with no frame drawn.
       act(() => hook.result.current.changeTransport('playing'))
       run(5)
       act(() => hook.result.current.changeTransport('paused'))
-      const paused = hook.result.current.elapsedSec
+      const paused = hook.result.current.playhead.elapsed()
       expect(paused).toBeCloseTo(13 * 64 + 21, 0)
       tempo(120, 0.5)
-      expect(hook.result.current.elapsedSec).toBeCloseTo(paused / 2, 2)
+      expect(hook.result.current.playhead.elapsed()).toBeCloseTo(paused / 2, 2)
       expect(passStart()).toBeCloseTo(13 * 32, 2)
 
       // Playing: the same moment the tempo changes, before the next frame.
       act(() => hook.result.current.changeTransport('playing'))
       run(2)
-      const playing = hook.result.current.elapsedSec
+      const playing = hook.result.current.playhead.elapsed()
       tempo(96, 1.25)
       expect(passStart()).toBeCloseTo(13 * 40, 2)
-      expect(hook.result.current.elapsedSec).toBeCloseTo(playing * 1.25, 1)
+      expect(hook.result.current.playhead.elapsed()).toBeCloseTo(playing * 1.25, 1)
     } finally {
       setFieldTempo(DEFAULT_BPM)
     }
@@ -269,7 +305,7 @@ describe('useClipTransport', () => {
       expect(hook.result.current.setTapeSpeed(1.06)).toBe(true)
       act(() => void vi.advanceTimersByTime(1000))
       // A second at its own speed and a second pushed.
-      expect(hook.result.current.playheadSec).toBeCloseTo(2.06, 1)
+      expect(hook.result.current.playhead.get()).toBeCloseTo(2.06, 1)
 
       // Audio starts under the hand: the engine's timeline takes the place and the speed.
       const calls: string[] = []
@@ -314,14 +350,14 @@ describe('useClipTransport', () => {
         hook.result.current.retime(2)
       })
       expect(hook.result.current.startSec).toBe(16)
-      expect(hook.result.current.playheadSec).toBe(16)
+      expect(hook.result.current.playhead.get()).toBe(16)
       // The wall-clock transport, before audio has started, has the longer loop: 40 s is inside it now.
       act(() => hook.result.current.locate(40))
-      expect(hook.result.current.playheadSec).toBe(40)
+      expect(hook.result.current.playhead.get()).toBe(40)
       // Stop goes back to where the playhead was put, in the new seconds.
       act(() => hook.result.current.changeTransport('playing'))
       act(() => hook.result.current.changeTransport('stopped'))
-      expect(hook.result.current.playheadSec).toBe(40)
+      expect(hook.result.current.playhead.get()).toBe(40)
     } finally {
       setFieldTempo(DEFAULT_BPM)
     }
@@ -336,7 +372,7 @@ describe('useClipTransport', () => {
     try {
       act(() => hook.result.current.setPass(2))
       act(() => hook.result.current.locate(8))
-      expect(hook.result.current.elapsedSec).toBe(2 * loopBefore + 8)
+      expect(hook.result.current.playhead.elapsed()).toBe(2 * loopBefore + 8)
 
       // 120 to 60 bpm while it does not play: the engine rescales its transport
       // a render later, so the run is doubled here to stay in the playhead's
@@ -345,9 +381,9 @@ describe('useClipTransport', () => {
         setFieldTempo(60)
         hook.result.current.retime(2)
       })
-      expect(hook.result.current.elapsedSec).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
+      expect(hook.result.current.playhead.elapsed()).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
       act(() => transport.rescale(2, LOOP_LENGTH_SEC))
-      expect(hook.result.current.elapsedSec).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
+      expect(hook.result.current.playhead.elapsed()).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
     } finally {
       setFieldTempo(DEFAULT_BPM)
     }
@@ -370,14 +406,14 @@ describe('useClipTransport', () => {
       hook.rerender({ bars: 32 })
       expect(LOOP_LENGTH_SEC).toBe(64)
       act(() => hook.result.current.locate(50))
-      expect(hook.result.current.playheadSec).toBe(50)
+      expect(hook.result.current.playhead.get()).toBe(50)
       act(() => hook.result.current.changeTransport('playing'))
       run(10_000)
       // Past where sixteen bars ended, and not round yet.
-      expect(hook.result.current.playheadSec).toBeCloseTo(60, 0)
+      expect(hook.result.current.playhead.get()).toBeCloseTo(60, 0)
       expect(hook.result.current.pass).toBe(0)
       run(8_000)
-      expect(hook.result.current.playheadSec).toBeCloseTo(4, 0)
+      expect(hook.result.current.playhead.get()).toBeCloseTo(4, 0)
       expect(hook.result.current.pass).toBe(1)
     } finally {
       setFieldBars(DEFAULT_BARS)
@@ -396,19 +432,19 @@ describe('useClipTransport', () => {
       act(() => setFieldBars(4))
       hook.rerender({ bars: 4 })
       // Four bars are 8 s: 20 s is 4 s into the third time round.
-      expect(hook.result.current.playheadSec).toBe(4)
+      expect(hook.result.current.playhead.get()).toBe(4)
       expect(hook.result.current.startSec).toBe(0)
       // Stop goes to the start, not to a place the piece no longer has.
       act(() => hook.result.current.changeTransport('playing'))
       act(() => hook.result.current.changeTransport('stopped'))
-      expect(hook.result.current.playheadSec).toBe(0)
+      expect(hook.result.current.playhead.get()).toBe(0)
 
       // A start marker that is still inside the piece stays.
       act(() => hook.result.current.locate(6))
       act(() => setFieldBars(8))
       hook.rerender({ bars: 8 })
       expect(hook.result.current.startSec).toBe(6)
-      expect(hook.result.current.playheadSec).toBe(6)
+      expect(hook.result.current.playhead.get()).toBe(6)
     } finally {
       setFieldBars(DEFAULT_BARS)
     }
@@ -429,7 +465,7 @@ describe('useClipTransport', () => {
       // The engine takes the new loop from the document at its next render.
       act(() => transport.setLoop({ enabled: true, lengthSec: LOOP_LENGTH_SEC }))
       expect(transport.position().positionSec).toBe(4)
-      expect(hook.result.current.playheadSec).toBe(4)
+      expect(hook.result.current.playhead.get()).toBe(4)
       expect(hook.result.current.startSec).toBe(0)
     } finally {
       setFieldBars(DEFAULT_BARS)

@@ -346,6 +346,11 @@ export const LIVE_ENGINE_OPTIONS = {
     return { enabled: true, lengthSec: LOOP_LENGTH_SEC }
   },
   tickMs: SCHEDULE_TICK_MS,
+  // The sounds whose mixer row only sets a level send into one room between
+  // them instead of a convolver each: the same sound for about two thirds of
+  // the audio thread's work in a piece of many sounds. A sound with effects,
+  // EQ or Comp on, or a pan, keeps a room of its own.
+  sharedSpace: true,
 } satisfies Omit<EngineOptions, 'context'>
 
 export type ReverbParam = 'mix' | 'decay' | 'damping' | 'predelayMs'

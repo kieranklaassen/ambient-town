@@ -12,9 +12,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { KeepGhost, keepGhostInfo } from '@/pages/live/keep-ghost'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import { playedAt } from '@/pages/live/timeline'
 import Transport, { keepInfo, type KeepStatus } from '@/pages/live/transport'
 import { KEEP_SOURCES, type KeepGhostStroke } from '@/pages/live/use-keep'
+import { createValueStore } from '@/pages/live/value-store'
 import { undescribedControls } from './info-coverage'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
@@ -27,11 +29,11 @@ function renderBar(keep: KeepStatus, enabled = true) {
   return render(
     <Transport
       transport="playing"
-      playheadSec={3.5}
+      playhead={createPlayheadStore(3.5)}
       loopEnabled
       onTransportChange={vi.fn()}
       onLoopEnabledChange={vi.fn()}
-      keep={keep}
+      keep={{ ...keep, heldSec: createValueStore(keep.heldSec) }}
       keepEnabled={enabled}
       onKeep={vi.fn()}
       onKeepSourceChange={vi.fn()}
