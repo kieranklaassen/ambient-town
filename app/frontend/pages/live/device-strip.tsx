@@ -12,7 +12,7 @@ import InstrumentRack, { CHAIN_PANEL, LIST_FRAME, instrumentChoices } from './in
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
 import MidiControls from './midi-controls'
-import MidiMapPanel from './midi-map-panel'
+import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixSide, type MixProps } from './mixer'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
@@ -89,6 +89,8 @@ interface DeviceStripProps {
   chords: ChordTools
   /** Where MIDI control events land; the map panel edits its table. */
   surface: ControlSurface
+  /** MIDI Map mode, where a controller is given to a control; left out, the MIDI block has no way into it. */
+  midiMap?: MidiMapLink
   /** An Ableton Push as a note source and control surface; left out, the strip has no Push block. */
   push?: PushHandle | null
   liveInput: LiveInputPanelProps
@@ -216,6 +218,7 @@ export default function DeviceStrip({
   play,
   chords,
   surface,
+  midiMap,
   push = null,
   liveInput,
   instrumentId,
@@ -436,7 +439,7 @@ export default function DeviceStrip({
                 storage={storage}
                 hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
               >
-                <MidiMapPanel enabled={enabled} surface={surface} />
+                {midiMap && <MidiMapCell {...midiMap} />}
               </MidiControls>
             </DeviceFrame>
             {push && (

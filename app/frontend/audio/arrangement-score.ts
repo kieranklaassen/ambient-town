@@ -73,6 +73,11 @@ export const DEPTH_META = 'depth'
  * says what that does.
  */
 export const AGE_META = 'age'
+/**
+ * The entry that holds the timeline's markers: `{ list: [{ id, sec, name? }] }`.
+ * `pages/live/markers.ts` reads and writes it.
+ */
+export const MARKERS_META = 'markers'
 
 /** The seed a piece starts on (`audio/passes.ts` says what it is drawn for). */
 export const NEW_PIECE_SEED = 1

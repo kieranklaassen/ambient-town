@@ -64,6 +64,7 @@ import {
   CHORDS_META,
   DEPTH_META,
   KEY_META,
+  MARKERS_META,
   brushLaneId,
   brushTrackName,
   brushTracksOf,
@@ -76,6 +77,7 @@ import {
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
+import { markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
@@ -481,6 +483,8 @@ export interface ArrangementSnapshot {
   seed: number
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows
+  /** The places on the timeline the playhead can be sent to, from the left. */
+  markers: readonly Marker[]
   canUndo: boolean
   canRedo: boolean
 }
@@ -585,6 +589,7 @@ export class Arrangement {
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
+  private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
 
   constructor(score: Score = createArrangementScore()) {
     this.document = new ScoreDocument(score)
@@ -624,6 +629,7 @@ export class Arrangement {
       depth: depthAmountOf(score),
       seed: seedOf(score),
       age: ageRowsOf(score),
+      markers: this.markersEntry.of(score),
       canUndo,
       canRedo,
     }
@@ -638,6 +644,7 @@ export class Arrangement {
       previous.depth === next.depth &&
       previous.seed === next.seed &&
       previous.age === next.age &&
+      previous.markers === next.markers &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
     this.snapshotValue = unchanged ? previous : next
@@ -780,6 +787,16 @@ export class Arrangement {
     const age = clampAgeRows(rows)
     if (age === ageRowsOf(this.document.score)) return
     this.setMeta(AGE_META, { rows: age }, 'Change age')
+  }
+
+  /**
+   * The timeline's markers: an undo step, or part of the gesture that is
+   * open, so a marker dragged along the lane is one step however far it went.
+   */
+  setMarkers(markers: readonly Marker[], label: string): void {
+    const next = markersToJson(markers)
+    if (sameJson(markersToJson(this.markersEntry.of(this.document.score)), next)) return
+    this.setMeta(MARKERS_META, next, label)
   }
 
   /**

@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import { DEPTH_ROWS, placeAt, strokeCentreRow, type StrokeRows } from './paint-depth'
 import { ROW_PX } from './timeline-model'
 
@@ -70,6 +72,8 @@ interface DepthRulerProps {
   rowPx?: number
   /** The stroke whose place is pointed out: the selected one. */
   marked: StrokeRows | null
+  /** What sits under the ruler's own heading, beside the lane under the seconds: the markers' Set cell. */
+  corner?: ReactNode
 }
 
 export default function DepthRuler({
@@ -77,6 +81,7 @@ export default function DepthRuler({
   heightPx,
   rowPx = ROW_PX,
   marked,
+  corner,
 }: DepthRulerProps) {
   const markedRow = marked ? strokeCentreRow(marked) : null
   const markedPlace = markedRow === null ? null : placeAt(markedRow, amount)
@@ -87,12 +92,15 @@ export default function DepthRuler({
       title="Depth: a stroke lower on the field plays quieter, duller, off to a side and further into the room. The numbers are dB, the line is left to right."
       data-testid="depth-ruler"
       data-depth={amount}
-      aria-hidden="true"
     >
-      <div className="h-5 shrink-0 border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim">
+      <div
+        className="h-5 shrink-0 border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim"
+        aria-hidden="true"
+      >
         Depth
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      {corner}
+      <div className="relative min-h-0 flex-1 overflow-hidden" aria-hidden="true">
         {depthMarks(heightPx, amount, rowPx).map((mark) => (
           <span
             key={mark.y}

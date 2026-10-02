@@ -49,6 +49,7 @@ describe('get_state', () => {
       snapSec: SNAP_SEC,
       follow: 'on',
       zoom: 1,
+      markers: [],
     })
     expect(state.timeline).toEqual({
       strokes: 0,

@@ -374,6 +374,106 @@
     color: var(--lm-bg);
   }
 
+  /*
+    A marker in the lane under the ruler: a stem at its place on the
+    timeline, a flag, and its number or name. It is as tall as the lane, so
+    the whole of it can be pressed.
+  */
+  .al-marker {
+    position: absolute;
+    inset-block: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-inline-size: 96px;
+    padding: 0 3px 0 0;
+    border: 0;
+    border-inline-start: 1px solid currentColor;
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .al-marker:hover {
+    color: var(--lm-text);
+  }
+
+  .al-marker--selected,
+  .al-marker--selected:hover {
+    background: var(--lm-accent-soft);
+    color: var(--lm-accent);
+  }
+
+  .al-marker-name {
+    position: absolute;
+    inset-block: 0;
+    inline-size: 96px;
+    padding: 0 3px;
+    border: 1px solid var(--lm-accent);
+    border-radius: 0;
+    background: var(--lm-bg);
+    color: var(--lm-text);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    line-height: 1;
+  }
+
+  .al-marker-name:focus {
+    outline: none;
+    box-shadow: none;
+  }
+
+  /*
+    Key Map and MIDI Map: a box over every control that can be given a key
+    or a controller. The layer is only drawn (it takes no press); a mapped
+    control's box says what it has, and the picked one is ringed.
+  */
+  .al-map-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .al-map-box {
+    position: fixed;
+    box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, var(--lm-accent) 45%, transparent);
+    background: color-mix(in srgb, var(--lm-accent) 8%, transparent);
+  }
+
+  .al-map-box--mapped {
+    background: color-mix(in srgb, var(--lm-accent) 26%, transparent);
+  }
+
+  .al-map-box--selected {
+    border: 2px solid var(--lm-accent);
+    background: color-mix(in srgb, var(--lm-accent) 38%, transparent);
+  }
+
+  .al-map-box__source {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    max-inline-size: 100%;
+    overflow: hidden;
+    padding: 0 2px;
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    line-height: 11px;
+    white-space: nowrap;
+  }
+
   /* The pane the loop is seen through. Zoomed in it scrolls sideways, with a
      wheel, a trackpad or by following the playhead; a bar under the field
      would take a row from it, so the ruler's top edge shows the place instead. */

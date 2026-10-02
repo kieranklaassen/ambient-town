@@ -10,6 +10,7 @@ import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
 import { agentGuide } from '../guide'
+import { describeMarkers } from './markers'
 import type { AgentHost } from '../host'
 import {
   NO_ARGUMENTS,
@@ -169,6 +170,8 @@ export function describeState(host: AgentHost) {
       snapSec: SNAP_SEC,
       follow: state.follow,
       zoom: round(state.zoom, 2),
+      // Places to send the playhead to, counted from the left (set_marker, go_to_marker).
+      markers: describeMarkers(host),
     },
     timeline: {
       strokes: strokes.length,

@@ -29,7 +29,7 @@ asks the browser once. From then on:
   without asking again; while the keyboard picked last time is unplugged
   every input plays, and its name stays kept.
 - **The wheels are for mapping.** The mod wheel, pitch bend, aftertouch and
-  any knob or fader can drive a control through **Map** (below). Pitch bend
+  any knob or fader can drive a control through MIDI Map mode (below). Pitch bend
   does not bend the notes: the instruments take a pitch when a note starts
   and have no way to move it afterwards. That needs work in the instruments
   and is not built.
@@ -128,11 +128,24 @@ entry and are rewritten in the library's format 2 on the first edit. The key
 is removed when the table is empty. Malformed entries, unknown ids and foreign
 formats are dropped entry by entry, never thrown.
 
-## UI
+## UI: MIDI Map mode
 
-The MIDI device panel gains a collapsible **Map** section once MIDI is
-connected: one row per control (`useLearn`) with its current binding
-(`CC 74 · ch 1`), a **Learn** button (turns into **Cancel** while armed) and
-**×** to unbind, plus **Clear all** (`useControlSurface`). Test ids:
-`midi-map`, `midi-map-<id>`, `midi-map-<id>-source`, `midi-map-<id>-learn`,
-`midi-map-<id>-unmap`, `midi-map-clear`.
+The MIDI block's table of its own (a row and a **Learn** button per control)
+is gone. Mapping is a mode of the whole page, as in Ableton Live: **MIDI** in
+the top bar, **Mod+M**, or **Map** in the MIDI block turn it on, every control
+that can be mapped is boxed, a click picks one, and the next knob, fader or
+pad moved on the controller is given to it. The same mode with the computer
+keyboard as the source is **Key Map** (**Mod+K**). Both, what is mappable and
+how a control names itself to the surface are in
+`docs/markers-and-mapping.md`.
+
+The controls in the table above are still mappable by id, for the stored
+tables and the agent tools `get_midi_map`, `map_midi_control` and
+`unmap_midi_control`. On the page they are the reverb's four knobs and the
+master, keys and mic strips of the mixer. A mapping made in the mode onto any
+other control (a painted sound's strip, an effect's knob, a button, a marker)
+is in the same table under its own target, and `withLiveControlSemantics`
+only settles how a press reads for it: a key or a pad on a switch flips it.
+
+Test ids: `midi-map` (the cell in the MIDI block), `midi-map-toggle` and
+`key-map-toggle` (top bar), `map-panel`, `map-overlay`.

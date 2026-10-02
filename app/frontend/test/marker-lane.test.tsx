@@ -1,0 +1,199 @@
+// @vitest-environment jsdom
+//
+// The marker lane as a person meets it: a click sends the playhead to a
+// marker, a double click plays from it or sets one on the open lane, a drag
+// moves it along the grid, and its name is typed where it stands.
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { MarkerCorner, MarkerLane, markerTitle, setMarkerTitle, type TimelineMarkers } from '@/pages/live/marker-lane'
+import type { Marker } from '@/pages/live/markers'
+import { LOOP_LENGTH_SEC } from '@/pages/live/timeline-model'
+
+const LIST: Marker[] = [
+  { id: 'a', sec: 4, name: '' },
+  { id: 'b', sec: 16, name: 'Bridge' },
+]
+
+/** The lane is this wide, so a second is ten pixels of it. */
+const WIDTH = LOOP_LENGTH_SEC * 10
+const x = (sec: number) => sec * 10
+
+function handlers() {
+  return {
+    onToggleAtPlayhead: vi.fn(),
+    onAdd: vi.fn(),
+    onJump: vi.fn(),
+    onPlay: vi.fn(),
+    onSelect: vi.fn(),
+    onMove: vi.fn(),
+    onMoveStart: vi.fn(),
+    onMoveEnd: vi.fn(),
+    onRename: vi.fn(),
+  }
+}
+
+function lane(overrides: Partial<TimelineMarkers> = {}) {
+  const calls = handlers()
+  const view = render(
+    <MarkerLane list={LIST} selectedId={null} renamingId={null} atPlayhead={null} {...calls} {...overrides} />,
+  )
+  return { calls, view }
+}
+
+beforeEach(() => {
+  // jsdom lays nothing out: the lane is given its width, and has no pointer capture.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: WIDTH,
+    bottom: 20,
+    width: WIDTH,
+    height: 20,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('the marker lane', () => {
+  it('stands each marker at its place, with its number or its name', () => {
+    lane()
+    const first = screen.getByTestId('marker-1')
+    const second = screen.getByTestId('marker-2')
+    expect(first.style.left).toBe('12.5%')
+    expect(second.style.left).toBe('50%')
+    expect(first.textContent).toBe('1')
+    expect(second.textContent).toBe('Bridge')
+    expect(second.getAttribute('aria-label')).toBe('Marker 2, Bridge')
+    expect(second.getAttribute('data-map-target')).toBe('marker.jump.2')
+    expect(screen.getByTestId('marker-lane').getAttribute('data-markers')).toBe('2')
+  })
+
+  it('says it is the place for markers while it has none', () => {
+    lane({ list: [] })
+    expect(screen.getByTestId('marker-lane').textContent).toBe('Markers')
+  })
+
+  it('sends the playhead to a marker that is clicked, and selects it', () => {
+    const { calls } = lane()
+    const marker = screen.getByTestId('marker-2')
+    fireEvent.pointerDown(marker, { pointerId: 1, button: 0, clientX: x(16) })
+    fireEvent.pointerUp(marker, { pointerId: 1, clientX: x(16) })
+    expect(calls.onSelect).toHaveBeenCalledWith('b')
+    expect(calls.onJump).toHaveBeenCalledWith(LIST[1])
+    expect(calls.onMoveStart).not.toHaveBeenCalled()
+  })
+
+  it('jumps on a press that came from no pointer: a mapped key, a screen reader', () => {
+    const { calls } = lane()
+    screen.getByTestId('marker-1').click()
+    expect(calls.onJump).toHaveBeenCalledWith(LIST[0])
+  })
+
+  it('plays from a marker that is double-clicked, and sets none there', () => {
+    const { calls } = lane()
+    fireEvent.doubleClick(screen.getByTestId('marker-1'))
+    expect(calls.onPlay).toHaveBeenCalledWith(LIST[0])
+    expect(calls.onAdd).not.toHaveBeenCalled()
+  })
+
+  it('moves a dragged marker along the grid as one edit, and does not jump', () => {
+    const { calls } = lane()
+    const marker = screen.getByTestId('marker-1')
+    fireEvent.pointerDown(marker, { pointerId: 1, button: 0, clientX: x(4) + 2 })
+    // A hand that only trembles is still a click.
+    fireEvent.pointerMove(marker, { pointerId: 1, clientX: x(4) + 3 })
+    expect(calls.onMoveStart).not.toHaveBeenCalled()
+    fireEvent.pointerMove(marker, { pointerId: 1, clientX: x(9.1) + 2 })
+    fireEvent.pointerMove(marker, { pointerId: 1, clientX: x(10.3) + 2 })
+    fireEvent.pointerUp(marker, { pointerId: 1, clientX: x(10.3) + 2 })
+    expect(calls.onMoveStart).toHaveBeenCalledTimes(1)
+    expect(calls.onMove.mock.calls).toEqual([
+      ['a', 9],
+      ['a', 10.5],
+    ])
+    expect(calls.onMoveEnd).toHaveBeenCalledTimes(1)
+    expect(calls.onJump).not.toHaveBeenCalled()
+  })
+
+  it('lets go of the grid with Alt held', () => {
+    const { calls } = lane()
+    const marker = screen.getByTestId('marker-1')
+    fireEvent.pointerDown(marker, { pointerId: 1, button: 0, clientX: x(4) })
+    fireEvent.pointerMove(marker, { pointerId: 1, clientX: x(9.13), altKey: true })
+    expect(calls.onMove).toHaveBeenCalledWith('a', 9.13)
+  })
+
+  it('sets a marker where the open lane is double-clicked, and lets go of the selection on a press there', () => {
+    const { calls } = lane({ selectedId: 'a' })
+    const open = screen.getByTestId('marker-lane')
+    fireEvent.pointerDown(open, { pointerId: 1, button: 0, clientX: x(22.2) })
+    expect(calls.onSelect).toHaveBeenCalledWith(null)
+    fireEvent.doubleClick(open, { clientX: x(22.2) })
+    expect(calls.onAdd).toHaveBeenCalledWith(22)
+  })
+
+  it('shows which marker is selected', () => {
+    lane({ selectedId: 'b' })
+    expect(screen.getByTestId('marker-2').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('marker-1').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('takes a name typed where the marker stands: Enter keeps it, Esc leaves it', () => {
+    const { calls, view } = lane({ renamingId: 'b' })
+    const field = screen.getByTestId('marker-name-field') as HTMLInputElement
+    expect(field.value).toBe('Bridge')
+    expect(document.activeElement).toBe(field)
+    fireEvent.change(field, { target: { value: 'Coda' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(calls.onRename).toHaveBeenCalledWith('b', 'Coda')
+    // The blur that follows says nothing more.
+    fireEvent.blur(field)
+    expect(calls.onRename).toHaveBeenCalledTimes(1)
+    view.unmount()
+
+    const again = lane({ renamingId: 'a' })
+    const other = screen.getByTestId('marker-name-field') as HTMLInputElement
+    fireEvent.change(other, { target: { value: 'Nope' } })
+    fireEvent.keyDown(other, { key: 'Escape' })
+    expect(again.calls.onRename).toHaveBeenCalledWith('a', null)
+  })
+
+  it('keeps what was typed when the field is clicked away from', () => {
+    const { calls } = lane({ renamingId: 'a' })
+    const field = screen.getByTestId('marker-name-field') as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'Intro' } })
+    fireEvent.blur(field)
+    expect(calls.onRename).toHaveBeenCalledWith('a', 'Intro')
+  })
+})
+
+describe('the Set cell', () => {
+  it('sets a marker at the playhead, and removes the one the playhead stands on', () => {
+    const onToggleAtPlayhead = vi.fn()
+    const { rerender } = render(<MarkerCorner atPlayhead={null} onToggleAtPlayhead={onToggleAtPlayhead} />)
+    const cell = screen.getByTestId('marker-set')
+    expect(cell.textContent).toBe('Set')
+    expect(cell.getAttribute('data-map-target')).toBe('marker.set')
+    fireEvent.click(cell)
+    expect(onToggleAtPlayhead).toHaveBeenCalledTimes(1)
+    rerender(<MarkerCorner atPlayhead={LIST[0]} onToggleAtPlayhead={onToggleAtPlayhead} />)
+    expect(cell.textContent).toBe('Del')
+    expect(cell.getAttribute('aria-label')).toBe('Remove the marker at the playhead')
+  })
+
+  it('says its key, as the platform writes it', () => {
+    expect(setMarkerTitle(false, false)).toContain('(Shift+M)')
+    expect(markerTitle(2, '', true)).toContain('⌘+R names it')
+    expect(setMarkerTitle(true, false)).toMatch(/^Remove the marker/)
+    expect(markerTitle(2, 'Bridge', false)).toMatch(/^Marker 2, Bridge\. Click to put the playhead here/)
+    expect(markerTitle(2, '', false)).toContain('Ctrl+R names it')
+  })
+})

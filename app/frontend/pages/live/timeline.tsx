@@ -15,6 +15,7 @@ import type { SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
 import { PaintField, Stroke, automationPositions } from '@kieranklaassen/live-mix/react'
 
 import DepthRuler from './depth-ruler'
+import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
 import {
   automationAt,
   automationNodeAt,
@@ -202,6 +203,8 @@ interface TimelineProps {
   onProposalHover?: (proposal: Proposal | null) => void
   /** The tool row above the ruler. */
   toolbar?: ReactNode
+  /** The markers, in their lane under the ruler; left out, the timeline has no lane. */
+  markers?: TimelineMarkers
   className?: string
   style?: CSSProperties
 }
@@ -245,6 +248,7 @@ export default function Timeline({
   onProposalPress,
   onProposalHover,
   toolbar,
+  markers,
   className = '',
   style,
 }: TimelineProps) {
@@ -835,6 +839,14 @@ export default function Timeline({
           heightPx={size.height > 0 ? fieldPx : 0}
           rowPx={rowPx}
           marked={regions.find((region) => region.id === selectedId) ?? null}
+          corner={
+            markers && (
+              <MarkerCorner
+                atPlayhead={markers.atPlayhead}
+                onToggleAtPlayhead={markers.onToggleAtPlayhead}
+              />
+            )
+          }
         />
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div
@@ -878,6 +890,7 @@ export default function Timeline({
                   style={{ left: playheadPx }}
                 />
               </div>
+              {markers && <MarkerLane {...markers} />}
               <div
                 ref={roomRef}
                 // What the rows do not fill (under a row's worth each) stays empty under the back of the room.
@@ -1027,6 +1040,19 @@ export default function Timeline({
                       data-testid="erase-span"
                     />
                   )}
+                  {pxPerSec > 0 &&
+                    markers?.list.map((marker) => (
+                      // Where a marker stands, down the field: faint, under the strokes.
+                      <div
+                        key={marker.id}
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-y-0 border-l ${
+                          marker.id === markers.selectedId ? 'border-al-accent/60' : 'border-al-muted/25'
+                        }`}
+                        style={{ left: Math.round(marker.sec * pxPerSec) }}
+                        data-testid="marker-line"
+                      />
+                    ))}
                   {startMarked && (
                     <div
                       aria-hidden="true"
