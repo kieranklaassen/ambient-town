@@ -425,7 +425,7 @@ export const playingTools: AgentTool[] = [
     name: 'generate_chords',
     title: 'Generate new chords',
     description:
-      'Rolls four new chords in the current feel and key (the panel\'s New button), or with replace only the chord in that place, 0 to 3 (the Another button). Returns their names. One undo step.',
+      'Rolls four new chords in the current feel and key (the panel\'s New four button), or with replace only the chord in that place, 0 to 3 (the New chord button). Returns their names. One undo step.',
     area: 'playing',
     input: object({ replace: { ...SLOT, description: 'Replace only the chord in this place.' } }),
     run: async (args: { replace?: number }, host) => {

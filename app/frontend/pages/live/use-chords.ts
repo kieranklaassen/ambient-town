@@ -104,6 +104,7 @@ export function useChords(options: UseChordsOptions): Chords {
     hold,
     target,
     drift,
+    progress: () => player.progress,
     onPlayingChange: (on) => {
       if (on && !options.canPlay()) return
       if (on) player.start()

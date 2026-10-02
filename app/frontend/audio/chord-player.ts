@@ -115,6 +115,13 @@ export class ChordPlayer {
     return this.handle !== null
   }
 
+  /** How far the chord that sounds is through its length, 0 to 1 as of the last tick; 0 while stopped. */
+  get progress(): number {
+    if (!this.playing || this.last === null) return 0
+    const length = this.engine.loopBeats(this.parameters) / 4
+    return (((this.last.beat % length) + length) % length) / length
+  }
+
   /** Starts with the first chord, or where the timeline is if it is playing. */
   start(): void {
     if (this.playing) return

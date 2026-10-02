@@ -142,7 +142,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all', where: 'Chords panel', tools: ['set_chords'] },
       { action: 'Swap one chord for another of the key; step it round the ring', where: 'Chords grid; [ and ]; Shift+1 to Shift+7', tools: ['swap_chord'], note: 'A click on a chord\'s name chooses where the keys land; the agent names the place outright.' },
       { action: 'Hold the loop on one chord; let the chords drift', where: 'Chords panel, Hold and Drift', tools: ['set_chords'] },
-      { action: 'Roll four new chords, or another for one place', where: 'Chords panel, New and Another', tools: ['generate_chords'] },
+      { action: 'Roll four new chords, or another for one place', where: 'Chords panel, New four and New chord', tools: ['generate_chords'] },
     ],
   },
   {

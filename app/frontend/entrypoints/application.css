@@ -368,60 +368,120 @@
   }
 
   /*
-    The chord control's grid: the key's seven chords across, the loop's four
-    places down. A cell is lit where a place plays that chord, in the accent
-    on the row that sounds; an empty cell carries a dot the heavier the more
-    notes that chord shares with the one before it.
+    The chord control's body: the action bar across the top, the grid under
+    it and the six settings at the grid's right. A strip of seven rows has
+    five under the bar, so there the settings take the bar's row as well and
+    the bar ends at the grid's edge; from eight rows up the bar runs the
+    whole width.
+  */
+  .al-chords {
+    block-size: 100%;
+    container-type: size;
+    display: grid;
+    grid-template:
+      'bar settings' 20px
+      'grid settings' minmax(0, 1fr)
+      / auto minmax(0, 1fr);
+  }
+
+  .al-chords__bar {
+    grid-area: bar;
+    border-inline-end: 1px solid var(--lm-border);
+  }
+
+  .al-chords__grid {
+    grid-area: grid;
+  }
+
+  .al-chords__settings {
+    grid-area: settings;
+  }
+
+  @container (min-height: 130px) {
+    .al-chords__bar {
+      grid-column-end: settings;
+      border-inline-end: 0;
+    }
+
+    .al-chords__settings {
+      grid-row-start: grid;
+    }
+  }
+
+  /*
+    The chord control's grid: the key's seven chords across, each with its
+    numeral, the loop's four places down. A cell is lit where a place plays
+    that chord; an empty cell carries up to three pips, one for each note that
+    chord shares with the one before it.
   */
   .al-chord-head {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: center;
+    gap: 3px;
     overflow: hidden;
-    color: var(--lm-muted);
+    padding-block-start: 4px;
+    color: var(--lm-text);
+    font-size: 10px;
     line-height: 1;
     white-space: nowrap;
   }
 
-  .al-chord {
+  .al-chord-head__numeral {
+    color: var(--lm-dim);
+    font-size: 8px;
+  }
+
+  /* A place of the loop: its number, its chord and the chord's notes. */
+  .al-chord-place {
     position: relative;
-    padding: 0;
-    font-size: 9px;
+    justify-content: flex-start;
+    gap: 6px;
+    overflow: hidden;
+    padding: 0 6px;
   }
 
-  .al-chord::after {
-    content: '';
-    inline-size: 2px;
+  .al-chord-place--on,
+  .al-chord-place--on:hover:not(:disabled) {
+    background: var(--lm-accent-soft);
+  }
+
+  /* How far the chord that sounds is through its length. */
+  .al-chord-fill {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline: 0;
     block-size: 2px;
-    background: currentColor;
-    opacity: 0;
+    background: var(--lm-accent);
+    transform: scaleX(0);
+    transform-origin: 0 50%;
+    pointer-events: none;
   }
 
-  .al-chord[data-shared='1']::after {
-    opacity: 0.25;
-  }
-
-  .al-chord[data-shared='2']::after,
-  .al-chord[data-shared='3']::after,
-  .al-chord[data-shared='4']::after,
-  .al-chord[data-shared='5']::after {
-    opacity: 0.7;
+  .al-chord {
+    padding: 0;
+    font-size: 10px;
   }
 
   .al-chord--on,
   .al-chord--on:hover:not(:disabled) {
-    background: var(--lm-accent-soft);
-    color: var(--lm-text);
-  }
-
-  .al-chord--on::after {
-    content: none;
-  }
-
-  [data-sounding] > .al-chord--on,
-  [data-sounding] > .al-chord--on:hover:not(:disabled) {
     background: var(--lm-accent);
     color: var(--lm-bg);
+  }
+
+  .al-pips {
+    display: flex;
+    gap: 2px;
+  }
+
+  .al-pip {
+    inline-size: 3px;
+    block-size: 3px;
+    box-shadow: inset 0 0 0 0.5px var(--lm-hairline);
+  }
+
+  .al-pip--on {
+    background: var(--lm-muted);
   }
 
   /* The record cell: the one control in the bar that is red, lit while a take is running. */
@@ -758,6 +818,18 @@
   .al-field--boxed {
     block-size: 20px;
     border: 1px solid var(--lm-border);
+  }
+
+  /* A field that is the value of a labelled row: on the row's own ground, set to its right edge. */
+  .al-field--value {
+    background: transparent;
+    text-align: end;
+    text-align-last: end;
+    cursor: pointer;
+  }
+
+  .al-field--value:hover {
+    background: var(--lm-raised);
   }
 
   .al-field::placeholder {
