@@ -76,6 +76,25 @@ describe('connecting a Push', () => {
     expect(push.pad(0, 0).color).not.toBe(0)
   })
 
+  it('lets go of a Push that failed while it was taken up, so the next try has it to itself', async () => {
+    const { connection, push, host } = await rig()
+    const state = host.state
+    host.state = () => {
+      throw new Error('the page is not ready')
+    }
+    await connection.connect()
+    expect(connection.status()).toMatchObject({ midi: 'off', model: null })
+    expect(connection.status().error).toMatch(/did not connect: the page is not ready/)
+    expect(connection.screen).toBeNull()
+    // Closed like any other: the device has its own pressure mode back.
+    expect(push.aftertouchMode).toBe('channel')
+    host.state = state
+    await connection.connect()
+    expect(connection.status()).toMatchObject({ midi: 'on', error: null })
+    expect(push.aftertouchMode).toBe('poly')
+    expect(push.pad(0, 0).color).not.toBe(0)
+  })
+
   it('darkens the device and stays away once disconnected', async () => {
     const { connection, push, storage } = await rig()
     await connection.connect()

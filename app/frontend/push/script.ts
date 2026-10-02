@@ -211,7 +211,7 @@ export class PushScript {
     if (page) for (const index of [...this.heldPads.keys()]) this.releasePad(page, index)
     this.heldPads.clear()
     // A pedal that was down when the device went holds nothing any more.
-    if (page && this.pedalDown) page.noteRouter.sustain = false
+    if (page && this.pedalDown) page.noteRouter.pedal(PUSH_NOTE_SOURCE, false)
     this.pedalDown = false
     for (const param of this.touched.values()) param?.release?.()
     this.touched.clear()
@@ -245,7 +245,7 @@ export class PushScript {
         // A sustain pedal holds what is played while it is down.
         if (event.pedal !== 1) return
         this.pedalDown = event.value >= 0.5
-        page.noteRouter.sustain = this.pedalDown
+        page.noteRouter.pedal(PUSH_NOTE_SOURCE, this.pedalDown)
         return
       default:
         return

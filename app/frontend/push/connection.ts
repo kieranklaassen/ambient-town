@@ -268,6 +268,7 @@ export class PushConnection implements PushControl {
     this.wanted = true
     this.store()
     this.update({ midi: 'connecting', error: null })
+    let opening: PushDevice | null = null
     try {
       if (!this.access) {
         let access: PushMidiAccess
@@ -287,11 +288,14 @@ export class PushConnection implements PushControl {
         return
       }
       const device = new PushDevice(ports)
+      opening = device
       await device.open({ colors: PUSH_LED_COLORS, touchStrip: { hostLeds: true } })
       if (attempt !== this.attempt) {
+        opening = null
         await device.close()
         return
       }
+      opening = null
       this.ports = ports
       this.device = device
       this.script = new PushScript(device, this.host, {
@@ -312,8 +316,13 @@ export class PushConnection implements PushControl {
       // The display too, when the browser already knows the device.
       await this.connectScreen(false)
     } catch (error) {
+      // A device that failed half way through opening still listens on its
+      // ports and may have been told to change: it is closed before anything
+      // else can open the same ports.
+      await opening?.close().catch(() => undefined)
       if (attempt !== this.attempt) return
-      this.update({ midi: 'off', error: `The Push did not connect: ${message(error)}` })
+      // One that opened and then failed is let go of like any other.
+      await this.release(`The Push did not connect: ${message(error)}`)
     }
   }
 

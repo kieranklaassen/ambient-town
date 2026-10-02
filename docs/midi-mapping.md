@@ -8,13 +8,18 @@ asks the browser once. From then on:
 - **Every keyboard plays.** The picker starts on **All inputs**: whatever is
   plugged in is listened to, and one plugged in later is taken up when it
   appears. Picking one port listens to that one alone; **None** to nothing.
+  Each keyboard's held keys are its own: two of them on one pitch do not end
+  each other's note, and plugging one in or pulling it leaves what the others
+  hold. A picked keyboard that is unplugged is taken up again when it is back.
 - **How hard a key is hit is how loud it is** (`velocityToGain`). Every MIDI
   channel is heard. Keys go through the same router as the on-screen keys,
   so **latch** and **scale lock** apply to them.
 - **The sustain pedal holds** (controller 64, down at 64 and up). While it is
   down a key that comes up keeps its note, a key struck again sounds again,
-  and letting the pedal go ends what it held (`NoteRouter.sustain` in
+  and letting the pedal go ends what it held (`NoteRouter.pedal` in
   `audio/play-tools.ts`). It holds the on-screen keys and a Push's pads too.
+  With several pedals (two keyboards, or a keyboard and a Push) the hold
+  lasts until the last one comes up.
   A pedal mapped to a control (below) is that control instead.
 - **It comes back by itself.** That MIDI was connected, and the input by
   name, are kept in `localStorage` (`ambient-live:midi`). On the next visit
@@ -51,7 +56,7 @@ MIDIInput (every port, or the one picked in the MIDI panel)
       │                              → surface.onChange('applied') → the knobs follow
       └─ input.onMessage             notes: mapped or being learned → skipped
                                      otherwise → NoteRouter → InstrumentTrack.noteOn/off
-                                     controller 64, unless mapped → NoteRouter.sustain
+                                     controller 64, unless mapped → NoteRouter.pedal
 Knobs and faders → Live page changeControl → surface.set(target, unit)
 ```
 

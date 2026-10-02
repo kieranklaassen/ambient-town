@@ -552,12 +552,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     [noteRouter],
   )
   // The pedal holds whatever the keys play, on screen and off.
-  const midiSustain = useCallback(
-    (down: boolean) => {
-      noteRouter.sustain = down
-    },
-    [noteRouter],
-  )
+  const midiSustain = useCallback((down: boolean) => noteRouter.pedal('midi', down), [noteRouter])
 
   /** The one path every on-screen control takes — knobs, faders — into state and, through the surface, the engine. */
   const changeControl = useCallback(

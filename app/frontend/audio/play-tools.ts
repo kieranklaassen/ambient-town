@@ -108,7 +108,8 @@ export class NoteRouter {
   private readonly latchedGains = new Map<number, number | null>()
   /** Notes the app itself is playing (the chord player), and each one's share of the key level. */
   private readonly started = new Map<number, number>()
-  private sustainValue = false
+  /** The inputs whose sustain pedal is down. */
+  private readonly pedals = new Set<string>()
   /** Notes whose keys came up under the sustain pedal, and how many presses of each it still holds. */
   private readonly sustained = new Map<number, number>()
   private readonly listeners = new Set<() => void>()
@@ -135,19 +136,22 @@ export class NoteRouter {
     if (!on) this.releaseLatched()
   }
 
+  /** True while any input's sustain pedal is down. */
   get sustain(): boolean {
-    return this.sustainValue
+    return this.pedals.size > 0
   }
 
   /**
-   * A sustain pedal. While it is down a key that comes up keeps its note;
-   * when it comes up, those notes end. Keys still held stay, and so do
-   * latched notes and the app's own.
+   * An input's sustain pedal. While one is down a key that comes up keeps its
+   * note, whichever input played it; when the last one comes up, those notes
+   * end. Keys still held stay, and so do latched notes and the app's own.
    */
-  set sustain(down: boolean) {
-    if (this.sustainValue === down) return
-    this.sustainValue = down
-    if (!down) this.releaseSustained()
+  pedal(source: string, down: boolean): void {
+    if (down) {
+      this.pedals.add(source)
+      return
+    }
+    if (this.pedals.delete(source) && this.pedals.size === 0) this.releaseSustained()
   }
 
   /** The notes the latch is holding. */
@@ -204,7 +208,7 @@ export class NoteRouter {
     const sounding = stack.pop()
     if (stack.length === 0) this.presses.delete(key)
     if (sounding === null || sounding === undefined) return
-    if (this.sustainValue) this.sustained.set(sounding, (this.sustained.get(sounding) ?? 0) + 1)
+    if (this.sustain) this.sustained.set(sounding, (this.sustained.get(sounding) ?? 0) + 1)
     else this.drop(sounding)
   }
 

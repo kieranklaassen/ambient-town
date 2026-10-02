@@ -8,6 +8,7 @@ import {
   type ControlSurface,
   type MidiAccessLike,
   type MidiMessage,
+  type MidiPortInfo,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 
@@ -53,6 +54,12 @@ interface AttachedPort {
   selection: string
   ids: readonly string[]
   detach: () => void
+}
+
+/** What one port holds: the keys that are down on it, and whether its pedal is. */
+interface PortHolds {
+  notes: Set<number>
+  pedal: boolean
 }
 
 /** The picker's choice for every connected input at once: whatever is plugged in plays. */
@@ -136,14 +143,17 @@ export default function MidiControls({
   const accessRef = useRef<MIDIAccess | null>(null)
   const bridgeRef = useRef<MidiAccessLike | null>(null)
   const portRef = useRef<AttachedPort | null>(null)
-  const activeNotesRef = useRef<Set<number>>(new Set())
-  const pedalDownRef = useRef(false)
+  /** Per port, so two keyboards on one pitch, or with a pedal each, do not end each other's. */
+  const holdsRef = useRef<Map<string, PortHolds>>(new Map())
   const surfaceRef = useRef(surface)
   const onNoteOnRef = useRef(onNoteOn)
   const onNoteOffRef = useRef(onNoteOff)
   const onSustainRef = useRef(onSustain)
   /** The choice as the handlers below read it; `selectedId` is the same value for the picker. */
   const selectionRef = useRef('')
+  /** The picked port's name, and the name of one that was picked and went away, to take it up when it is back. */
+  const selectedNameRef = useRef('')
+  const awayRef = useRef<string | null>(null)
   const mountedRef = useRef(true)
   const refreshInputsRef = useRef<(access: MIDIAccess) => void>(() => {})
 
@@ -154,19 +164,28 @@ export default function MidiControls({
     onSustainRef.current = onSustain
   }, [surface, onNoteOn, onNoteOff, onSustain])
 
-  const releaseAll = useCallback(() => {
-    for (const note of activeNotesRef.current) {
-      onNoteOffRef.current(note)
-    }
-    activeNotesRef.current.clear()
-    // A pedal that was down when its keyboard went holds nothing any more.
-    if (pedalDownRef.current) onSustainRef.current?.(false)
-    pedalDownRef.current = false
-  }, [])
+  const pedalDown = useCallback(() => [...holdsRef.current.values()].some((held) => held.pedal), [])
+
+  /** Ends what the ports hold, but for those in `keep`: a port that is still listened to keeps its keys and pedal. */
+  const releaseHeld = useCallback(
+    (keep: readonly string[] = []) => {
+      const pedalWas = pedalDown()
+      for (const [id, held] of holdsRef.current) {
+        if (keep.includes(id)) continue
+        for (const note of held.notes) onNoteOffRef.current(note)
+        holdsRef.current.delete(id)
+      }
+      // A pedal that was down when its keyboard went holds nothing any more.
+      if (pedalWas && !pedalDown()) onSustainRef.current?.(false)
+    },
+    [pedalDown],
+  )
 
   const select = useCallback(
     (selection: string, name: string = selection) => {
       selectionRef.current = selection
+      selectedNameRef.current = name
+      awayRef.current = null
       setSelectedId(selection)
       try {
         storage?.setItem(MIDI_STORAGE_KEY, JSON.stringify({ connected: true, input: name }))
@@ -179,67 +198,86 @@ export default function MidiControls({
 
   // Notes for the synth. Control events reach the surface through
   // `surface.connect`, which fires after this for the same message.
-  const handleMessage = useCallback((message: MidiMessage) => {
-    switch (message.type) {
-      case 'note-on': {
-        // A mapped note — or one an armed learn is about to bind — is a control, not a key.
-        const current = surfaceRef.current
-        const taken =
-          current.learning !== null ||
-          controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
-        if (taken) return
-        // Skip duplicate note-ons so the shared refcount only sees one hold per pitch.
-        if (activeNotesRef.current.has(message.note)) return
-        activeNotesRef.current.add(message.note)
-        onNoteOnRef.current(
-          message.note,
-          midiToFrequency(message.note),
-          velocityToGain(message.velocity),
-        )
-        return
+  const handleMessage = useCallback(
+    (message: MidiMessage, port: MidiPortInfo | null) => {
+      const id = port?.id ?? ''
+      const holds = (): PortHolds => {
+        let held = holdsRef.current.get(id)
+        if (!held) {
+          held = { notes: new Set(), pedal: false }
+          holdsRef.current.set(id, held)
+        }
+        return held
       }
-      case 'note-off':
-        // A sounding note always releases, even if it was mapped mid-hold; only
-        // release notes this MIDI path actually started (avoid silencing keyboard holds).
-        if (activeNotesRef.current.delete(message.note)) onNoteOffRef.current(message.note)
-        return
-      case 'cc': {
-        if (message.controller !== SUSTAIN_CONTROLLER) return
-        // A pedal mapped to a control, or about to be, is that control and not the sustain.
-        const current = surfaceRef.current
-        const taken =
-          current.learning !== null ||
-          controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
-        if (taken) return
-        pedalDownRef.current = message.value >= 64
-        onSustainRef.current?.(pedalDownRef.current)
-        return
+      switch (message.type) {
+        case 'note-on': {
+          // A mapped note — or one an armed learn is about to bind — is a control, not a key.
+          const current = surfaceRef.current
+          const taken =
+            current.learning !== null ||
+            controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
+          if (taken) return
+          // A note-on for a key this port already holds is no second press.
+          const held = holds()
+          if (held.notes.has(message.note)) return
+          held.notes.add(message.note)
+          onNoteOnRef.current(
+            message.note,
+            midiToFrequency(message.note),
+            velocityToGain(message.velocity),
+          )
+          return
+        }
+        case 'note-off':
+          // A sounding note always releases, even if it was mapped mid-hold; only
+          // release notes this port actually started (avoid silencing another's holds).
+          if (holdsRef.current.get(id)?.notes.delete(message.note)) onNoteOffRef.current(message.note)
+          return
+        case 'cc': {
+          if (message.controller !== SUSTAIN_CONTROLLER) return
+          // A pedal mapped to a control, or about to be, is that control and not the sustain.
+          const current = surfaceRef.current
+          const taken =
+            current.learning !== null ||
+            controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
+          if (taken) return
+          // The sustain is down while any keyboard's pedal is.
+          const was = pedalDown()
+          holds().pedal = message.value >= 64
+          const now = pedalDown()
+          if (now !== was) onSustainRef.current?.(now)
+          return
+        }
+        case 'pitchbend':
+        case 'aftertouch':
+        case 'program':
+          return
+        default: {
+          const _exhaustive: never = message
+          return _exhaustive
+        }
       }
-      case 'pitchbend':
-      case 'aftertouch':
-      case 'program':
-        return
-      default: {
-        const _exhaustive: never = message
-        return _exhaustive
-      }
-    }
-  }, [])
+    },
+    [pedalDown],
+  )
 
-  const detachInput = useCallback(() => {
-    portRef.current?.detach()
-    portRef.current = null
-    releaseAll()
-  }, [releaseAll])
+  const detachInput = useCallback(
+    (keep: readonly string[] = []) => {
+      portRef.current?.detach()
+      portRef.current = null
+      releaseHeld(keep)
+    },
+    [releaseHeld],
+  )
 
   const attachInput = useCallback(
     (access: MIDIAccess, bridge: MidiAccessLike, selection: string, ids: readonly string[]): boolean => {
-      detachInput()
-      if (!selection) return false
-      if (selection !== ALL_INPUTS) {
-        const port = access.inputs.get(selection)
-        if (!port || port.state !== 'connected') return false
-      }
+      const there =
+        selection === ALL_INPUTS || (selection !== '' && access.inputs.get(selection)?.state === 'connected')
+      // A port that is listened to before and after keeps what it holds: a
+      // second keyboard plugged in does not cut the first one's notes.
+      detachInput(there ? ids : [])
+      if (!there) return false
       if (ids.length === 0) {
         // Every input, and there is none yet: the first one plugged in is taken up.
         portRef.current = { selection, ids, detach: () => {} }
@@ -296,10 +334,22 @@ export default function MidiControls({
         return
       }
       if (selection && !next.some((entry) => entry.id === selection)) {
-        // The one port that was picked is gone. The stored choice stays, for when it is back.
+        // The one port that was picked is gone. The stored choice stays, and
+        // its name is kept here, for when it is back.
         detachInput()
+        awayRef.current = selectedNameRef.current
         selectionRef.current = ''
         setSelectedId('')
+        return
+      }
+      if (!selection && awayRef.current !== null) {
+        // The picked port is back (its cable, or a Push that let go of it): listen to it again.
+        const back = next.find((entry) => entry.name === awayRef.current)
+        if (back && listenTo(access, back.id, next)) {
+          awayRef.current = null
+          selectionRef.current = back.id
+          setSelectedId(back.id)
+        }
       }
     },
     [detachInput, hidePort, listenTo],
@@ -370,6 +420,7 @@ export default function MidiControls({
     }
     if (!listenTo(access, id, inputs)) {
       selectionRef.current = ''
+      awayRef.current = null
       setSelectedId('')
       return
     }

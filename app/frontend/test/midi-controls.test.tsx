@@ -170,6 +170,81 @@ describe('a MIDI keyboard', () => {
     expect(played).toEqual(['pedal down', 'pedal up', 'pedal down', 'pedal up'])
   })
 
+  it('keeps two keyboards apart: each holds its own keys and its own pedal', async () => {
+    const keys = port('1', 'Keystation 61')
+    const piano = port('2', 'Piano')
+    midi([keys, piano])
+    render(block())
+    await connect()
+    played.length = 0
+    send(keys, 0x90, 60, 127)
+    // The same key again from the same keyboard is no second press; from the other one it is.
+    send(keys, 0x90, 60, 127)
+    send(piano, 0x90, 60, 127)
+    expect(played).toEqual(['on 60 0.80', 'on 60 0.80'])
+    // Each release ends its own press, so the first keyboard's hold outlasts the second's.
+    send(piano, 0x80, 60, 0)
+    send(piano, 0x80, 60, 0)
+    expect(played).toEqual(['on 60 0.80', 'on 60 0.80', 'off 60'])
+    send(keys, 0x80, 60, 0)
+    expect(played).toEqual(['on 60 0.80', 'on 60 0.80', 'off 60', 'off 60'])
+
+    // The sustain is down while either pedal is.
+    played.length = 0
+    send(keys, 0xb0, 64, 127)
+    send(piano, 0xb0, 64, 127)
+    send(keys, 0xb0, 64, 0)
+    expect(played).toEqual(['pedal down'])
+    send(piano, 0xb0, 64, 0)
+    expect(played).toEqual(['pedal down', 'pedal up'])
+  })
+
+  it('cuts nothing a keyboard holds when another is plugged in or pulled', async () => {
+    const keys = port('1', 'Keystation 61')
+    const { plug, unplug } = midi([keys])
+    render(block())
+    await connect()
+    played.length = 0
+    send(keys, 0x90, 60, 127)
+    send(keys, 0xb0, 64, 127)
+    const late = port('2', 'Piano')
+    await plug(late)
+    send(late, 0x90, 48, 127)
+    expect(played).toEqual(['on 60 0.80', 'pedal down', 'on 48 0.80'])
+    // The one that is pulled lets go of its own key; the other's key and pedal stay.
+    await unplug(late)
+    expect(played).toEqual(['on 60 0.80', 'pedal down', 'on 48 0.80', 'off 48'])
+    send(keys, 0x80, 60, 0)
+    send(keys, 0xb0, 64, 0)
+    expect(played.slice(4)).toEqual(['off 60', 'pedal up'])
+  })
+
+  it('takes a picked keyboard up again when its cable goes back in', async () => {
+    const pads = port('2', 'Pads')
+    const { plug, unplug } = midi([port('1', 'Keystation 61'), pads])
+    const storage = memoryStorage()
+    render(block({ storage }))
+    await connect()
+    await pick('2')
+    send(pads, 0x90, 36, 127)
+    await unplug(pads)
+    expect(played.at(-1)).toBe('off 36')
+    expect(picker().value).toBe('')
+    // Back under another id, as some browsers hand it out.
+    const again = port('7', 'Pads')
+    await plug(again)
+    expect(picker().value).toBe('7')
+    send(again, 0x90, 38, 127)
+    expect(played.at(-1)).toBe('on 38 0.80')
+    expect(JSON.parse(storage.data.get(MIDI_STORAGE_KEY)!)).toEqual({ connected: true, input: 'Pads' })
+
+    // None that the person picked stays None, whatever is plugged in.
+    await pick('')
+    await unplug(again)
+    await plug(port('8', 'Pads'))
+    expect(picker().value).toBe('')
+  })
+
   it('listens to one keyboard alone when that is picked', async () => {
     const keys = port('1', 'Keystation 61')
     const pads = port('2', 'Pads')
@@ -281,5 +356,11 @@ describe('next to a Push', () => {
     await settle()
     expect(picker().value).toBe('')
     expect(live.onmidimessage).toBeNull()
+
+    // Let go of as a Push, it is the picked keyboard again.
+    rerender(block())
+    await settle()
+    expect(picker().value).toBe('1')
+    expect(live.onmidimessage).not.toBeNull()
   })
 })
