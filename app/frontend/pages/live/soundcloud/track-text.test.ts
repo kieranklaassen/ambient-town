@@ -26,7 +26,8 @@ function piece(patch: Partial<TextPiece> = {}): TextPiece {
       { name: 'Rain on glass', strokes: 3 },
       { name: 'Tape hiss', strokes: 1 },
     ],
-    loopLengthSec: 32,
+    bars: 16,
+    bpm: 120,
     passes: 4,
     seed: 1234,
     date: new Date(2026, 9, 2, 14, 30),
@@ -61,6 +62,8 @@ describe('the facts of a piece', () => {
         { name: 'Tape hiss', strokes: 1 },
       ],
       strokes: 4,
+      bars: 16,
+      bpm: 120,
       loopSec: 32,
       passes: 4,
       seed: 1234,
@@ -96,7 +99,7 @@ describe('the text written from the facts', () => {
       'Warm Pad',
       'Rain on glass (3 strokes)',
       'Tape hiss (1 stroke)',
-      '4 passes of a 32 second loop',
+      'Length: 4 passes of 16 bars at 120 bpm, 0:32 each',
       '1234',
       '2 October 2026',
       'Ambient Town',
@@ -117,7 +120,29 @@ describe('the text written from the facts', () => {
     expect(text.description).not.toContain('preset')
     expect(text.description).not.toContain('null')
     expect(text.description).toContain('Instrument: Glass Keys')
-    expect(text.description).toContain('1 pass of a 32 second loop')
+    expect(text.description).toContain('Length: 1 pass of 16 bars at 120 bpm, 0:32\n')
+  })
+
+  it('says the length in bars and in minutes at a tempo that does not divide evenly', () => {
+    // Sixteen bars at 72 bpm are 53.333333333333336 seconds.
+    const facts = pieceFacts(piece({ bpm: 72 }))
+    expect(facts).toMatchObject({ bars: 16, bpm: 72, loopSec: 53.33 })
+    const text = textFromFacts(facts)
+    expect(text.description).toContain('Length: 4 passes of 16 bars at 72 bpm, 0:53 each\n')
+
+    // A tempo taken from a Link session, and a piece of one bar.
+    const linked = pieceFacts(piece({ bpm: 98.5371, bars: 1, passes: 1 }))
+    expect(linked).toMatchObject({ bars: 1, bpm: 98.54, loopSec: 2.44 })
+    expect(textFromFacts(linked).description).toContain('Length: 1 pass of 1 bar at 98.54 bpm, 0:02\n')
+  })
+
+  it('never prints a number further than two places, in the title, the description or the tags', () => {
+    for (const bpm of [40, 72, 77.77, 98.5371, 133, 240]) {
+      for (const bars of [1, 7, 16, 256]) {
+        const text = textFromFacts(pieceFacts(piece({ bpm, bars, sessionName: null })))
+        for (const words of [text.title, text.description, ...text.tags]) expect(words).not.toMatch(/\.\d{3}/)
+      }
+    }
   })
 
   it('takes its title from the key and the date when the piece has no saved name', () => {

@@ -15,6 +15,7 @@ import {
   followPlaying,
   followScroll,
   glideLeft,
+  heldInPane,
   readStoredFollow,
   readStoredZoom,
   barLabel,
@@ -235,6 +236,26 @@ describe('zooming around a place', () => {
     expect(scrollForAnchor({ sec: 0, viewPx: 400 }, 50, 800, 1600)).toBe(0)
     expect(scrollForAnchor({ sec: 32, viewPx: 0 }, 50, 800, 1600)).toBe(800)
     expect(scrollForAnchor({ sec: 16, viewPx: 400 }, 25, 800, 800)).toBe(0)
+  })
+})
+
+describe('the end of the brace, let go', () => {
+  it('stays where it was held in the pane', () => {
+    expect(heldInPane(412, 800)).toBe(412)
+    expect(heldInPane(800, 800)).toBe(800)
+  })
+
+  it('comes to the edge of the pane when it was let go on a bar line past it', () => {
+    expect(heldInPane(827, 800)).toBe(800)
+  })
+
+  it('keeps its post in the pane when it was let go past the left edge', () => {
+    expect(heldInPane(-40, 800)).toBe(10)
+    expect(heldInPane(3, 800)).toBe(10)
+  })
+
+  it('has somewhere to be in a pane with no width yet', () => {
+    expect(heldInPane(40, 0)).toBe(0)
   })
 })
 

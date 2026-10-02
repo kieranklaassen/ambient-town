@@ -87,6 +87,8 @@ const FACTS: PieceFacts = {
   preset: null,
   sounds: [{ name: 'Rain', strokes: 2 }],
   strokes: 2,
+  bars: 16,
+  bpm: 120,
   loopSec: 32,
   passes: 2,
   seed: 7,

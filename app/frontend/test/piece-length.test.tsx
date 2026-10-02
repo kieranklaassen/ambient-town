@@ -242,6 +242,31 @@ describe('The loop brace on the ruler', () => {
     }
   })
 
+  it('brings an end let go past the pane\'s right edge to that edge', () => {
+    // The pane is 800 px across and, four times in, the loop 3,200: a bar is 200 px.
+    const width = vi
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.dataset.testid === 'timeline-view' ? 800 : 3200
+      })
+    try {
+      const { props, view } = timeline({ bars: 16, zoom: 4 })
+      const pane = screen.getByTestId('timeline-view')
+      const end = screen.getByTestId('loop-brace-end')
+      fireEvent.pointerDown(end, { button: 0, pointerId: 1, clientX: 790 })
+      fireEvent.pointerMove(end, { pointerId: 1, clientX: 770 })
+      // A bar longer under the pointer, and its end 27 px past the pane's right edge.
+      view.rerender(<Timeline {...props} bars={17} />)
+      pane.scrollLeft = 3400 - 827
+      fireEvent.pointerUp(end, { pointerId: 1, clientX: 770 })
+      expect(props.onGestureEnd).toHaveBeenCalledTimes(1)
+      // Fitted again, the end of the loop is at the pane's right edge, not 27 px past it.
+      expect(pane.scrollLeft).toBe(3200 - 800)
+    } finally {
+      width.mockRestore()
+    }
+  })
+
   it('has no end to take hold of where the length cannot be changed', () => {
     timeline({ onBarsChange: undefined })
     expect(screen.getByTestId('loop-brace')).toBeTruthy()

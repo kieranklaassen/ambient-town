@@ -3,7 +3,7 @@ require "test_helper"
 class Soundcloud::DraftTest < ActiveSupport::TestCase
   FACTS = { name: "Low tide", key: "D dorian", scale: "dorian", chords: %w[ Dm G ], instrument: "Sine", preset: nil,
             sounds: [ { name: "Rain", strokes: 2 }, { name: "harbour bells.wav", strokes: 1 } ], strokes: 3,
-            loopSec: 32, passes: 2, seed: 7, date: "2026-10-02" }.freeze
+            bars: 16, bpm: 120, loopSec: 32, passes: 2, seed: 7, date: "2026-10-02" }.freeze
   TEXT = { title: "Low tide", description: "An ambient piece in D dorian, made in Ambient Town on 2 October 2026.",
            tags: [ "ambient", "d dorian" ] }.freeze
   BETTER = { title: "Low tide", description: "Rain and harbour bells over a sine in D dorian.",
