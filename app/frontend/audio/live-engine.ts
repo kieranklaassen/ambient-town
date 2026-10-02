@@ -131,12 +131,19 @@ import {
   type TakeBridge,
 } from './loop-recorder'
 import type { InstrumentMessage, InstrumentReply } from './messages'
+import { StrokeEdits } from './stroke-edits'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 
 export type { LoadedSample }
 export { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
 
 export const SCHEDULE_TICK_MS = 40
+/**
+ * How long edits have to rest before the strokes they changed are entered
+ * afresh under the playhead. A drag in flight changes a stroke many times a
+ * second; it is heard where it comes to rest, not at every step on the way.
+ */
+export const REJOIN_SETTLE_MS = 60
 export const DEFAULT_MASTER_GAIN = 0.8
 
 /**
@@ -336,6 +343,11 @@ export class LiveEngine {
   private readonly standInTails = new Map<number, { track: AudioTrack; into: AudioNode; endsAt: number }>()
   private standInVoices = 0
   private readonly brushes = new Map<number, BrushTrack>()
+  // Strokes an edit changed where a sounding voice cannot follow, by clip id
+  // with the sound each plays, until they have been entered afresh.
+  private readonly strokeEdits: StrokeEdits
+  private readonly rejoinDue = new Map<string, number>()
+  private rejoinTimer: ReturnType<typeof setTimeout> | null = null
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
   private readonly stopFollowing: () => void
@@ -343,6 +355,7 @@ export class LiveEngine {
   private readonly chainLoads = new WeakMap<PatchInsertHost, number>()
   private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
   private readonly stopFollowingPlugins: () => void
+  private readonly stopFollowingTransport: () => void
 
   private constructor(
     context: AudioContext,
@@ -365,9 +378,18 @@ export class LiveEngine {
     this.plate = plate
     this.audition = audition
     this.fedInstrument = this.synth.device
+    this.strokeEdits = new StrokeEdits(document.score)
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
-    this.stopFollowing = document.onChange(() => void this.announceRender())
+    this.stopFollowing = document.onChange(() => {
+      this.noteStrokeEdits()
+      void this.announceRender()
+    })
+    // Play and a jump both enter everything under the playhead as it now is:
+    // edits from before them have nothing left to be entered for.
+    this.stopFollowingTransport = engine.transport.onChange((change) => {
+      if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
+    })
     // A knob turned in a plug-in's own window is an edit like any other: it
     // goes into the arrangement, so it is saved and can be undone. What the
     // plug-in holds besides its knobs is kept there too, as it changes.
@@ -500,6 +522,45 @@ export class LiveEngine {
     }
     this.renderCountValue += 1
     for (const listener of [...this.renderListeners]) listener()
+  }
+
+  /**
+   * The document changed. Strokes that are new, or changed in a way a
+   * sounding voice cannot follow (moved, lengthened, trimmed, refaded,
+   * reversed, unmuted), are kept until the edits rest, then entered afresh:
+   * one the playhead is inside is heard at once, as it now is, instead of
+   * when its start next comes round.
+   */
+  private noteStrokeEdits(): void {
+    const edited = this.strokeEdits.changed(this.document.score)
+    if (edited.length === 0) return
+    for (const { clipId, sampleId } of edited) this.rejoinDue.set(clipId, sampleId)
+    if (this.rejoinTimer !== null) clearTimeout(this.rejoinTimer)
+    this.rejoinTimer = setTimeout(() => {
+      this.rejoinTimer = null
+      void this.rejoinEdited()
+    }, REJOIN_SETTLE_MS)
+  }
+
+  private forgetStrokeEdits(): void {
+    if (this.rejoinTimer !== null) clearTimeout(this.rejoinTimer)
+    this.rejoinTimer = null
+    this.rejoinDue.clear()
+  }
+
+  private async rejoinEdited(): Promise<void> {
+    await this.whenRendered()
+    // More edits came in meanwhile: their timer takes these along.
+    if (this.rejoinTimer !== null) return
+    const now = this.context.currentTime
+    const clipIds: string[] = []
+    for (const [clipId, sampleId] of this.rejoinDue) {
+      // A layer just recorded has its stand-in playing this pass of its stroke.
+      if (this.standIns.get(sampleId)?.bridge.playingAt(now)) continue
+      clipIds.push(clipId)
+    }
+    this.rejoinDue.clear()
+    this.engine.scheduler.rejoin(clipIds)
   }
 
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
@@ -1290,6 +1351,7 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
+    this.forgetStrokeEdits()
     this.loopRecorderValue?.dispose()
     this.takeRecorder?.dispose()
     for (const { bridge } of this.standIns.values()) bridge.stop()
@@ -1304,6 +1366,7 @@ export class LiveEngine {
     this.syncs.clear()
     this.stopFollowing()
     this.stopFollowingPlugins()
+    this.stopFollowingTransport()
     this.renderListeners.clear()
     this.arbiter.dispose()
     // The audition core is no track's, so the engine does not take it down.

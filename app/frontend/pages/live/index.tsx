@@ -69,6 +69,15 @@ import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
+import {
+  clampZoom,
+  readStoredFollow,
+  readStoredZoom,
+  stepZoom,
+  storeFollow,
+  storeZoom,
+  type FollowState,
+} from './timeline-view'
 import SettingsMenu from './settings-menu'
 import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
@@ -233,6 +242,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   brushColoursRef.current = brushColours
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
+  // How far the timeline is zoomed in, and whether it follows the playhead.
+  const [zoom, setZoom] = useState(() => readStoredZoom(browserStorage()))
+  const [follow, setFollow] = useState(() => readStoredFollow(browserStorage()))
+  // Following waits once the view is scrolled by hand or a stroke is edited while it plays.
+  const [followHeld, setFollowHeld] = useState(false)
   // Whether a click on a row of the browser plays it as well as picking it.
   const [previewMode, setPreviewMode] = useState(() => readStoredPreviewMode(browserStorage()))
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
@@ -385,8 +399,58 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     [sounds],
   )
 
-  const { transport, transportRef, playheadSec, changeTransport, seek, resetSchedule, adoptEngine } =
-    useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+  const {
+    transport,
+    transportRef,
+    playheadSec,
+    startSec,
+    changeTransport,
+    locate,
+    playFromStart,
+    resetSchedule,
+    adoptEngine,
+  } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+
+  // Play picks the view up again: following that was waiting follows from here.
+  useEffect(() => {
+    if (transport === 'playing') setFollowHeld(false)
+  }, [transport])
+
+  /** Puts the playhead somewhere, by a click or a key; a view that follows goes with it. */
+  const placePlayhead = useCallback(
+    (timeSec: number) => {
+      setFollowHeld(false)
+      locate(timeSec)
+    },
+    [locate],
+  )
+
+  const changeZoom = useCallback((next: number) => {
+    const kept = clampZoom(next)
+    setZoom(kept)
+    storeZoom(browserStorage(), kept)
+  }, [])
+
+  const changeFollow = useCallback((next: boolean) => {
+    setFollow(next)
+    setFollowHeld(false)
+    storeFollow(browserStorage(), next)
+  }, [])
+
+  /** The follow button: waiting, it follows again; otherwise it turns on or off. */
+  const toggleFollow = useCallback(() => {
+    changeFollow(followHeld ? true : !follow)
+  }, [changeFollow, follow, followHeld])
+
+  const holdFollow = useCallback(
+    (reason: 'scroll' | 'edit') => {
+      // Stopped, an edit moves nothing out from under the pointer: only a scroll makes it wait.
+      if (reason === 'edit' && transportRef.current !== 'playing') return
+      setFollowHeld(true)
+    },
+    [transportRef],
+  )
+  const followState: FollowState = !follow ? 'off' : followHeld ? 'held' : 'on'
   const rendered = useRenderCount(started ? engineRef.current : null)
 
   // The desktop app's window waits for this before it closes: what each
@@ -1031,20 +1095,28 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     }
     switch (action) {
       case 'transport.spaceStop':
-        // Ableton Space: stop returns to start; play always starts from 0.
+        // Ableton Space: play starts where the playhead was last put, and stop returns to it.
         if (transportRef.current === 'playing') {
           changeTransport('stopped')
           return
         }
-        seek(0)
-        changeTransport('playing')
+        playFromStart()
         return
       case 'transport.continue':
         // Shift+Space: pause/resume without relocating the playhead.
         changeTransport(transportRef.current === 'playing' ? 'paused' : 'playing')
         return
       case 'transport.home':
-        seek(0)
+        placePlayhead(0)
+        return
+      case 'view.follow':
+        toggleFollow()
+        return
+      case 'view.zoomIn':
+        changeZoom(stepZoom(zoom, 1))
+        return
+      case 'view.zoomOut':
+        changeZoom(stepZoom(zoom, -1))
         return
       case 'transport.record':
         recording.toggle()
@@ -1179,6 +1251,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     browser: browserView,
     transport,
     playheadSec,
+    startSec,
+    zoom,
+    follow: followState,
     fieldRows,
     saveState,
     unplayable: unplayableNote,
@@ -1253,7 +1328,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
     setTransport: changeTransport,
-    seek,
+    seek: placePlayhead,
+    playFromStart,
+    setZoom: changeZoom,
+    setFollow: changeFollow,
     loadSample: ensureSampleLoaded,
     adoptSample: adoptMadeSample,
     removeMadeSound,
@@ -1364,6 +1442,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             recording={recording.state}
             recordEnabled={started}
             onRecordToggle={recording.toggle}
+            follow={followState}
+            onFollowToggle={toggleFollow}
+            zoom={zoom}
+            onZoomChange={changeZoom}
           />
           <HistoryControls
             canUndo={canUndo}
@@ -1554,7 +1636,12 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           selectedId={selectedId}
           depth={depth}
           playheadSec={playheadSec}
-          onSeek={seek}
+          startSec={startSec}
+          onSeek={placePlayhead}
+          zoom={zoom}
+          onZoomChange={changeZoom}
+          follow={followState === 'on'}
+          onFollowHold={holdFollow}
           onDropSample={handleDropSample}
           onClipAdd={addClip}
           onClipChange={changeClip}

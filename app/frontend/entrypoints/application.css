@@ -361,6 +361,20 @@
     color: var(--lm-bg);
   }
 
+  /* The pane the loop is seen through. Zoomed in it scrolls sideways, with a
+     wheel, a trackpad or by following the playhead; a bar under the field
+     would take a row from it, so the ruler's top edge shows the place instead. */
+  .al-timeline-view {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .al-timeline-view::-webkit-scrollbar {
+    display: none;
+  }
+
   /*
     The line along a browser row while it sounds: it grows from the play cell
     to the row's end over the length of what plays (the element's

@@ -1,6 +1,8 @@
-// The transport and the arrangement's history: play, stop, seek, loop, undo.
+// The transport, the view of the timeline and the arrangement's history:
+// play, stop, seek, loop, follow and zoom, undo.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { ZOOM_MAX, ZOOM_MIN } from '@/pages/live/timeline-view'
 
 import {
   boolean,
@@ -20,9 +22,15 @@ function transportOf(host: AgentHost) {
   return {
     state: state.transport,
     positionSec: round(state.playheadSec, 2),
+    placedSec: round(state.startSec, 2),
     loop: host.arrangement.snapshot.loopEnabled,
     loopLengthSec: LOOP_LENGTH_SEC,
   }
+}
+
+function viewOf(host: AgentHost) {
+  const { zoom, follow } = host.state()
+  return { follow, zoom: round(zoom, 2), secondsInView: round(LOOP_LENGTH_SEC / zoom, 2) }
 }
 
 function historyOf(host: AgentHost) {
@@ -35,20 +43,28 @@ export const transportTools: AgentTool[] = [
     name: 'set_transport',
     title: 'Play, pause or stop',
     description:
-      'Runs the timeline: "playing" plays the strokes from the playhead (with fromStart, from 0, as Space does), "paused" holds the playhead where it is, "stopped" stops and returns to the start.',
+      'Runs the timeline. "playing" plays what is under the playhead and on from there: a stroke the playhead is inside sounds from that point in it, not only strokes that start later. It starts where the playhead is (the Play button); with from "placed", where the playhead was last put by seek or a click (placedSec: what Space does); with from "start", at 0. "paused" holds the playhead where it is. "stopped" stops and returns to where the playhead was last put; stopped again, it goes to 0.',
     area: 'transport',
     input: object(
       {
         state: choice('What the transport should do.', ['playing', 'paused', 'stopped']),
-        fromStart: boolean('With "playing": start from 0 instead of the playhead.'),
+        from: choice('With "playing": where to start. Default "here", where the playhead is.', [
+          'here',
+          'placed',
+          'start',
+        ]),
       },
       ['state'],
     ),
     needsAudio: true,
-    run: async (args: { state: 'playing' | 'paused' | 'stopped'; fromStart?: boolean }, host) => {
+    run: async (
+      args: { state: 'playing' | 'paused' | 'stopped'; from?: 'here' | 'placed' | 'start' },
+      host,
+    ) => {
       needEngine(host)
-      if (args.state === 'playing' && args.fromStart) host.seek(0)
-      host.setTransport(args.state)
+      if (args.state === 'playing' && args.from === 'start') host.seek(0)
+      if (args.state === 'playing' && args.from === 'placed') host.playFromStart()
+      else host.setTransport(args.state)
       await host.settle()
       return transportOf(host)
     },
@@ -56,7 +72,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'seek',
     title: 'Move the playhead',
-    description: `Moves the playhead to a time on the timeline, 0 to ${LOOP_LENGTH_SEC} seconds, playing or not: what a click in the ruler does.`,
+    description: `Puts the playhead at a time on the timeline, 0 to ${LOOP_LENGTH_SEC} seconds, and it stays there: what a click in the ruler or on the open field does. Playing, the timeline carries on from that point at once, with the strokes it lands inside sounding from there. Stopped, the next play from "placed" starts there and the stop after it comes back to it. A timeline that follows scrolls to it.`,
     area: 'transport',
     input: object(
       { positionSec: number('Seconds from the start.', { minimum: 0, maximum: LOOP_LENGTH_SEC }) },
@@ -68,6 +84,22 @@ export const transportTools: AgentTool[] = [
       host.seek(args.positionSec)
       await host.settle()
       return transportOf(host)
+    },
+  },
+  {
+    name: 'set_timeline_view',
+    title: 'Follow the playhead; zoom the timeline',
+    description: `How the timeline is looked at, which changes nothing that is heard. follow: on, the view moves with the playhead, turning the page when it runs off the side, as Follow does in Ableton Live; off, the view stays where it was put. Scrolling by hand or editing a stroke while it plays makes following wait ("held") until the next play, seek, or follow set on again. zoom: ${ZOOM_MIN} shows the whole ${LOOP_LENGTH_SEC}-second loop, ${ZOOM_MAX} a sixteenth of it; following only has somewhere to go when zoomed in. Call it with neither to read the view.`,
+    area: 'transport',
+    input: object({
+      follow: boolean('The view moves with the playhead.'),
+      zoom: number(`How far in: ${ZOOM_MIN} is the whole loop.`, { minimum: ZOOM_MIN, maximum: ZOOM_MAX }),
+    }),
+    run: async (args: { follow?: boolean; zoom?: number }, host) => {
+      if (args.zoom !== undefined) host.setZoom(args.zoom)
+      if (args.follow !== undefined) host.setFollow(args.follow)
+      await host.settle()
+      return viewOf(host)
     },
   },
   {
