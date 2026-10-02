@@ -149,6 +149,7 @@ import SessionControls, { SignInCell, type SessionPanel } from './session-contro
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
 import { droppedStroke, type DraggedSample, type SampleDragPayload } from './sample-drag'
+import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
@@ -470,6 +471,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
+  // Why each sound that could not be read has no audio: its row in the browser says so.
+  const [sampleFaults, setSampleFaults] = useState<SampleFaults>(NO_FAULTS)
   const [tool, setTool] = useState<PaintTool>('select')
   // What the pointer is over on the field, for the toolbar's hint line.
   const [strokeHover, setStrokeHover] = useState<StrokeHover | null>(null)
@@ -1437,6 +1440,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     inUse: (sampleId) =>
       brushSample?.id === sampleId || sounds.some((sound) => sound.sampleId === sampleId),
     setSampleInfo,
+    setSampleFaults,
     // Strokes of a sound were skipped while it had no audio; queue them now.
     onAudio: resetSchedule,
     // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
@@ -1651,9 +1655,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       })
       if (brushSample && removedIds.has(brushSample.id)) setBrushSample(null)
     }
-    // A file picked again may have changed; let it be fetched afresh.
+    // A file picked again may have changed; let it be fetched afresh, and say afresh whether it reads.
     failedLoadsRef.current.clear()
     retryPreloads()
+    setSampleFaults((faults) => withoutFaults(faults, [...localSamples, ...next].map((sample) => sample.id)))
     setLocalSamples(next)
     setLocalFolderName(folderName)
   }
@@ -2614,6 +2619,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     sounds: soundEntries,
     localFolderName,
     sampleInfo,
+    sampleFaults,
     brushColours,
     patchError: factory.error ?? factory.preview.error,
     outsideAgent: {
@@ -3348,6 +3354,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           brushColours={brushColours}
           inPiece={samplesInPiece}
           sampleInfo={sampleInfo}
+          sampleFaults={sampleFaults}
           knownLocalSounds={knownLocalSounds}
           onLocalSamplesChange={changeLocalSamples}
         >

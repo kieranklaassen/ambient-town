@@ -17,6 +17,7 @@
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
+import { UnreadableAudio } from './audio-file'
 import { planarFromSample } from './factory'
 import { factorySoundFromUrl } from './factory-sounds'
 import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
@@ -54,6 +55,8 @@ export interface SampleLoaderHost {
   fetch(url: string): Promise<ArrayBuffer>
   /** A sound now has audio in the engine. `asked` is false for one loaded on a prediction alone. */
   loaded(sampleId: number, sample: LoadedSample, asked: boolean): void
+  /** A sound has no audio and there is a reason to tell the person: its file is gone, or is not audio that can be decoded here. */
+  unreadable?(sampleId: number, reason: string): void
   /** True while the piece or the brush uses the sound: it is then never let go. */
   inUse(sampleId: number): boolean
   /** Resolves when the page has a moment to spare: a predicted sound is taken in then, not in the middle of a gesture. */
@@ -276,9 +279,14 @@ export class SampleLoader {
       hurry: null,
       leftOut: false,
     }
-    entry.promise = this.work(engine, sampleId, url, entry).finally(() => {
-      if (this.loading.get(sampleId) === entry) this.loading.delete(sampleId)
-    })
+    entry.promise = this.work(engine, sampleId, url, entry)
+      .catch((failure: unknown) => {
+        if (failure instanceof UnreadableAudio) this.host.unreadable?.(sampleId, failure.message)
+        throw failure
+      })
+      .finally(() => {
+        if (this.loading.get(sampleId) === entry) this.loading.delete(sampleId)
+      })
     this.loading.set(sampleId, entry)
     return entry.promise
   }
@@ -329,7 +337,7 @@ export class SampleLoader {
       }
     } else if (takeId !== null) {
       audio = await this.host.takeAudio(takeId)
-      if (!audio) throw new Error('This take is no longer kept in this browser.')
+      if (!audio) throw new UnreadableAudio('This take is no longer kept in this browser.')
     } else {
       const key = `fetch:${sampleId}:${url}`
       const fetching = () => this.host.fetch(url)

@@ -5,13 +5,15 @@ import { createHash } from 'node:crypto'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { encodeWav, parseScore, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { decodeWav, encodeWav, parseScore, readWavInfo, type PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { brushLaneId, brushTrackName, brushTrimId } from '@/audio/arrangement-score'
+import { UnreadableAudio } from '@/audio/audio-file'
 import { FACTORY_SAMPLE_ID_BASE } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import { memoryTakeShelf, tone } from '@/test/take-shelf'
+import { tinyAiff } from '@/test/tiny-aiff'
 
 import { Arrangement } from './arrangement'
 import { MadeLibrary } from './made-library'
@@ -151,6 +153,9 @@ describe('what is said of a carried file', () => {
     expect(soundFileType('rain.flac', 'Audio/X-WAV; charset=binary')).toBe('audio/x-wav')
     expect(soundFileType('drums/kick.WAV', '')).toBe('audio/wav')
     expect(soundFileType('rain.m4a', 'application/octet-stream')).toBe('audio/mp4')
+    expect(soundFileType('rain.caf', '')).toBe('audio/caf')
+    expect(soundFileType('rain.aifc', '')).toBe('audio/aiff')
+    expect(soundFileType('rain.opus', '')).toBe('audio/opus')
     expect(soundFileType('Rain', '')).toBe('')
     expect(soundFileType('notes.txt', 'application/octet-stream')).toBe('application/octet-stream')
   })
@@ -158,6 +163,12 @@ describe('what is said of a carried file', () => {
   it('ends in its name’s extension, else the one its type goes by', () => {
     expect(soundFileExtension({ name: 'drums/kick.WAV', type: '' })).toBe('wav')
     expect(soundFileExtension({ name: 'rain.aiff', type: 'audio/mpeg' })).toBe('aiff')
+    // A file is carried under the ending it came with, so it opens as the kind it is.
+    for (const ending of ['aifc', 'caf', 'opus', 'oga', 'weba', 'flac', 'aac']) {
+      expect(soundFileExtension({ name: `rain.${ending}`, type: '' })).toBe(ending)
+    }
+    expect(soundFileExtension({ name: 'Rain', type: 'audio/x-caf' })).toBe('caf')
+    expect(soundFileExtension({ name: 'Rain', type: 'audio/ogg; codecs=opus' })).toBe('ogg')
     expect(soundFileExtension({ name: 'Rain', type: 'audio/mpeg' })).toBe('mp3')
     expect(soundFileExtension({ name: 'Rain v1.2', type: 'audio/x-m4a' })).toBe('m4a')
     expect(soundFileExtension({ name: 'Rain', type: 'audio/x-wav' })).toBe('wav')
@@ -269,6 +280,21 @@ describe('decoding a carried file', () => {
     const { context, handed } = fakeContext()
     expect((await decodeSoundFile(wav, context)).channels[0]).toEqual(Float32Array.from([0.5]))
     expect(handed).toHaveLength(1)
+  })
+
+  it('hands an AIFF over as the WAV the decoder reads, since no browser reads AIFF', async () => {
+    const { context, handed } = fakeContext()
+    await decodeSoundFile(tinyAiff(), context)
+    expect(readWavInfo(handed[0])).toMatchObject({ sampleRate: 44_100, channelCount: 1, bitDepth: 16 })
+    expect([...decodeWav(handed[0]).channels[0]].map((value) => Math.round(value * 100) / 100)).toEqual([0.5, -0.5])
+  })
+
+  it('says why a file the decoder refuses cannot be read', async () => {
+    const context = { decodeAudioData: async () => Promise.reject(new Error('EncodingError')) } as unknown as BaseAudioContext
+    // A tag and nothing after it.
+    const refused = decodeSoundFile(bytesOf(0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0).buffer, context)
+    await expect(refused).rejects.toBeInstanceOf(UnreadableAudio)
+    await expect(refused).rejects.toThrow('This MP3 file is damaged or cut short.')
   })
 
   it('says so where there is nothing to decode with', async () => {

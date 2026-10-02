@@ -1,6 +1,8 @@
+import { isAudioFileName } from '@/audio/audio-file'
+
 import type { SampleItem } from './sample-library'
 
-const AUDIO_EXTENSIONS = new Set(['.wav','.wave','.mp3','.aif','.aiff','.flac','.ogg','.m4a','.aac'])
+export { isAudioFileName }
 
 export type LocalFolderMode = 'directory-picker' | 'file-input'
 export type PickLocalFolderResult =
@@ -34,17 +36,24 @@ export function localFolderMode(): LocalFolderMode {
   return canUseDirectoryPicker() ? 'directory-picker' : 'file-input'
 }
 
-export function isAudioFileName(name: string): boolean {
-  const lower = name.toLowerCase()
-  const dot = lower.lastIndexOf('.')
-  if (dot < 0) return false
-  return AUDIO_EXTENSIONS.has(lower.slice(dot))
+/** True for a name the system hides: a Mac leaves `._Kick.wav` beside `Kick.wav` on a drive that is not its own, and it is not audio. */
+function isHiddenName(name: string): boolean {
+  return name.slice(name.lastIndexOf('/') + 1).startsWith('.')
 }
 
+/**
+ * True for a file a folder lists: one whose name ends as an audio file's
+ * does (audio-file.ts has the kinds), or that the browser says is audio. A
+ * MIDI file is called audio too and holds none.
+ */
 export function isAudioFile(file: File): boolean {
-  if (file.type.startsWith('audio/')) return true
-  return isAudioFileName(file.name)
+  if (isHiddenName(file.name)) return false
+  if (isAudioFileName(file.name)) return true
+  return file.type.startsWith('audio/') && !file.type.includes('midi')
 }
+
+/** Names in the order a person reads them: `Pad 2` before `Pad 10`, capitals beside their small letters. */
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 export function nextLocalSampleId(existing: readonly Pick<SampleItem, 'id'>[]): number {
   let min = 0
@@ -67,7 +76,8 @@ export function filesToLocalSamples(
   // Fresh ids start below every id in use, so a new file never lands on a known sound's strokes.
   let nextId = nextLocalSampleId([...existing, ...known])
   const samples: SampleItem[] = []
-  for (const file of files) {
+  // A folder hands its files over in no order worth keeping.
+  for (const file of [...files].sort((a, b) => byName.compare(a.name, b.name))) {
     if (!isAudioFile(file)) continue
     const knownId = knownIds.get(file.name)
     knownIds.delete(file.name)
@@ -90,6 +100,7 @@ async function collectAudioFilesFromDirectory(
 ): Promise<File[]> {
   for await (const entry of handle.values()) {
     const path = prefix ? `${prefix}/${entry.name}` : entry.name
+    if (isHiddenName(entry.name)) continue
     if (entry.kind === 'file') {
       if (!isAudioFileName(entry.name)) continue
       const file = await entry.getFile()

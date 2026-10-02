@@ -90,7 +90,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
   {
     title: 'Sounds',
     rows: [
-      { action: 'Browse factory, made, library and local sounds, with kind, tempo and length', where: 'Browser, Samples', tools: ['list_sounds', 'get_sound'] },
+      { action: 'Browse factory, made, library and local sounds, with kind, tempo and length', where: 'Browser, Samples', tools: ['list_sounds', 'get_sound'], note: 'A file that was tried and could not be read is marked unreadable on its row; both tools give the reason under unreadable.' },
       { action: 'Search the samples, and narrow them to one kind', where: 'Browser, Samples: search field (Mod+F, Escape clears); kind cells under it', tools: ['list_sounds'], note: 'The agent searches with query, source and kind. What the field holds and which kind cell is lit are the person\'s view.' },
       { action: 'Show only the samples in the piece, the ones picked lately, or the starred', where: 'Browser, Samples: chips under the search (In this piece, All, Recent, Starred)', tools: ['list_sounds', 'get_picks'], note: 'Which chip is lit is the person\'s view. list_sounds gives each sound\'s strokes, so the ones in the piece are those with any.' },
       { action: 'Star a sample, and take the star off', where: 'Sample row, the star at its end', tools: ['set_starred'], note: 'The key is sample:<id>, or sample:local:<file name> for a local file.' },

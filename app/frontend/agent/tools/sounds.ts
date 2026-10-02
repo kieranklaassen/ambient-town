@@ -38,6 +38,8 @@ export function describeSound(host: AgentHost, sound: SoundEntry) {
     ...(sound.description ? { description: sound.description } : {}),
     strokes: used?.strokes ?? 0,
     ...(state.brush?.id === sound.id ? { brush: true } : {}),
+    // It was tried and has no audio: the same sentence its row in the browser gives.
+    ...(state.sampleFaults.has(sound.id) ? { unreadable: state.sampleFaults.get(sound.id) } : {}),
   }
 }
 
@@ -56,7 +58,7 @@ export const soundTools: AgentTool[] = [
     name: 'list_sounds',
     title: 'List sounds',
     description:
-      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline. Filter to keep the list short.',
+      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. Filter to keep the list short.',
     area: 'sounds',
     input: object({
       source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),
