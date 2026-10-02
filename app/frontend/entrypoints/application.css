@@ -1050,6 +1050,133 @@
     color: var(--lm-accent);
   }
 
+  .al-strip__count {
+    margin-inline-start: 4px;
+    color: var(--lm-control-value);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /*
+    A strip on its side, beside the chain it belongs to: the same rows as in
+    the Mix, as wide as the column, with the fader and the meter each laid
+    along a row of their own.
+  */
+  .al-strip--side {
+    flex: 0 0 auto;
+    inline-size: 100%;
+    border-inline-end: 0;
+    background: transparent;
+  }
+
+  .al-strip__side-meter {
+    gap: 6px;
+  }
+
+  .al-strip__side-meter .lm-meter--horizontal {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    block-size: 6px;
+  }
+
+  .al-strip__value {
+    flex: 0 0 auto;
+    color: var(--lm-control-value);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /*
+    The first rows of the bottom bar's left column say where you are. In the
+    Mix: its name, lit. In a chain: the way back to the Mix, then the channel
+    the chain belongs to, lit, as a list that opens another.
+  */
+  .al-back,
+  .al-here {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-inline-size: 0;
+    block-size: 20px;
+    margin: 0;
+    padding: 0 6px;
+    border: 0;
+    border-block-end: 1px solid var(--lm-border);
+    border-radius: 0;
+    font: inherit;
+    font-size: var(--lm-font-size);
+    font-weight: inherit;
+    line-height: 1;
+    text-align: start;
+    white-space: nowrap;
+  }
+
+  .al-back {
+    padding-inline-start: 0;
+    gap: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-back:hover {
+    background: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
+  .al-back > .al-arrow {
+    color: var(--lm-accent);
+  }
+
+  .al-arrow--back {
+    transform: scaleX(-1);
+  }
+
+  .al-here {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
+  .al-here > select {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    block-size: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  .al-here > select {
+    appearance: none;
+  }
+
+  /* The list's mark: a small caret at the row's right edge. */
+  .al-here:has(> select)::after {
+    content: '';
+    flex: 0 0 auto;
+    inline-size: 0;
+    block-size: 0;
+    border-inline: 3px solid transparent;
+    border-block-start: 4px solid currentColor;
+    pointer-events: none;
+  }
+
+  .al-here > select > option {
+    background: var(--lm-panel);
+    color: var(--lm-text);
+  }
+
   /* The fader between its scale and its meter; all three as tall as the strip leaves. */
   .al-strip__level {
     display: flex;
