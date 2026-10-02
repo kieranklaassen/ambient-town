@@ -13,6 +13,8 @@ import {
   readSessionLink,
   sessionName,
   storeSessionLink,
+  takesForFile,
+  takesFromFile,
   takesIn,
   takesNamedBy,
   unpackSession,
@@ -22,13 +24,28 @@ import {
   type SessionServer,
   type TakeShelf,
 } from './saved-sessions'
+import { packSessionFile, readSessionFile } from './session-file'
+import type { RecentFile, SessionFiles } from './session-files'
 
 /** What the session controls are waiting on, so they can say so and hold their buttons. */
 export type SessionBusy = 'signing-in' | 'saving' | 'opening' | 'deleting' | null
 
+/** A session file that was written or opened: its name, where it is when the app can say, and its size. */
+export interface SessionFile {
+  name: string
+  /** The file's path in the desktop app; null in a browser, where it is a copy the session does not stay on. */
+  path: string | null
+  bytes: number
+}
+
+/** What a session that has never been saved is called, in the file it is first saved to. */
+const UNTITLED = 'Untitled'
+
 interface UseSavedSessionsOptions {
-  /** The Rails app; null in the static build, which can start a new session and nothing else here. */
+  /** The Rails app; null in the static build and the desktop app, which keep sessions in files. */
   server: SessionServer | null
+  /** Where a session is written as a file and read from one; null where there is nowhere to. */
+  files?: SessionFiles | null
   /** Who the page was served to; null when signed out. */
   account: Account | null
   arrangement: Arrangement
@@ -54,8 +71,10 @@ export interface SavedSessions {
   account: Account | null
   /** The account's saved sessions, latest first; empty while signed out. */
   sessions: readonly SavedSummary[]
-  /** The saved session on the field, or null for one that has never been saved. */
+  /** Where the session on the field is saved, in the account, a file or both; null for one that has never been saved. */
   current: SessionLink | null
+  /** Sessions can be saved to a file and opened from one here; `keepsPaths` where a file is saved over again by itself. */
+  files: { keepsPaths: boolean } | null
   /** Something on the field would be lost by opening another session or starting a new one. */
   unsaved: boolean
   busy: SessionBusy
@@ -69,6 +88,20 @@ export interface SavedSessions {
   save: (name?: string, options?: { copy?: boolean }) => Promise<SavedSummary>
   open: (id: number) => Promise<SavedSummary>
   remove: (id: number) => Promise<void>
+  /**
+   * Writes the session to a file: over its own, or to one the person picks
+   * when it has none or `as` is set, and it is on that file from then on.
+   * Null when they cancel. In a browser every save asks, and the session
+   * stays where it was: the file is a copy.
+   */
+  saveFile: (options?: { as?: boolean }) => Promise<SessionFile | null>
+  /**
+   * Opens a session from the file at `path` (one saved or opened here
+   * before), or from one the person picks. Null when they cancel.
+   */
+  openFile: (path?: string) => Promise<SessionFile | null>
+  /** The files saved or opened lately that are still there, latest first; none in a browser. */
+  recentFiles: readonly RecentFile[]
   /** Clears the field, the instrument and the effects: an empty session, saved nowhere yet. Throws when it cannot right now. */
   startNew: () => void
 }
@@ -86,6 +119,7 @@ function touched(arrangement: Arrangement): boolean {
  */
 export function useSavedSessions({
   server,
+  files = null,
   account: servedAccount,
   arrangement,
   made,
@@ -98,13 +132,26 @@ export function useSavedSessions({
   const [account, setAccount] = useState<Account | null>(servedAccount)
   const [sessions, setSessions] = useState<readonly SavedSummary[]>([])
   const [busy, setBusy] = useState<SessionBusy>(null)
-  const [link, setLink] = useState<SessionLink | null>(() => (server ? readSessionLink(storage) : null))
+  const [link, setLink] = useState<SessionLink | null>(() => {
+    const kept = readSessionLink(storage)
+    if (!kept) return null
+    // A link to what this build cannot reach is none: an account with no server, a file with no way to it.
+    const id = server ? kept.id : null
+    const file = files?.keepsPaths ? kept.file : null
+    return id === null && file === null ? null : { ...kept, id, file }
+  })
   const linkRef = useRef(link)
-  // The arrangement's edit mark when it last matched what the account has.
-  // The page opens with nothing to undo, so that is mark 0, unless the session
-  // had changes the last visit left unsaved: then nothing matches.
-  const savedMarkRef = useRef<number>(link?.edited ? Number.NaN : 0)
-  const [isTouched, setTouched] = useState(() => touched(arrangement))
+  // The arrangement's edit mark when it last matched what was saved, or when
+  // it was put on the field. The page opens with nothing to undo, so that is
+  // mark 0, unless the session had changes the last visit left unsaved, or
+  // has never been saved at all: then nothing matches.
+  const savedMarkRef = useRef<number>(link && !link.edited ? 0 : Number.NaN)
+  // With no link: the field holds something that was neither opened nor started just now.
+  const loose = useCallback(
+    () => touched(arrangement) && arrangement.editMark !== savedMarkRef.current,
+    [arrangement],
+  )
+  const [isLoose, setLoose] = useState(loose)
   const swapRef = useRef(swap)
   swapRef.current = swap
   const beforeSaveRef = useRef(beforeSave)
@@ -124,27 +171,28 @@ export function useSavedSessions({
     [storage],
   )
 
-  /** The arrangement as it stands is what the account has (or, with no link, is a fresh start). */
+  /** The arrangement as it stands is what was saved (or, with no link, is a fresh start). */
   const markSaved = useCallback(
     (mark: number) => {
       savedMarkRef.current = mark
+      setLoose(loose())
       const current = linkRef.current
       const edited = arrangement.editMark !== mark
       if (current && current.edited !== edited) relink({ ...current, edited })
     },
-    [arrangement, relink],
+    [arrangement, loose, relink],
   )
 
   useEffect(
     () =>
       arrangement.onChange(() => {
-        setTouched(touched(arrangement))
+        setLoose(loose())
         const current = linkRef.current
         if (!current) return
         const edited = arrangement.editMark !== savedMarkRef.current
         if (current.edited !== edited) relink({ ...current, edited })
       }),
-    [arrangement, relink],
+    [arrangement, loose, relink],
   )
 
   // Whenever the server hands the page its props again, they say who is signed
@@ -224,7 +272,7 @@ export function useSavedSessions({
         // The audio of its takes goes first: the session is saved once the account has it.
         const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
         const packed = packSession(serialized, made, kept)
-        const over = options.copy || !current ? undefined : current.id
+        const over = options.copy || current?.id == null ? undefined : current.id
         let saved: SavedSummary
         try {
           saved = await target.save({ ...(over === undefined ? {} : { id: over }), name: wanted, ...packed })
@@ -233,7 +281,8 @@ export function useSavedSessions({
           if (!(error instanceof ServerError && error.status === 404 && over !== undefined)) throw error
           saved = await target.save({ name: wanted, ...packed })
         }
-        relink({ id: saved.id, name: saved.name, edited: false })
+        // A copy is a session of its own; the file, if it has one, stays the first one's.
+        relink({ id: saved.id, file: options.copy ? null : (current?.file ?? null), name: saved.name, edited: false })
         markSaved(mark)
         setSessions((listed) => [saved, ...listed.filter((entry) => entry.id !== saved.id)])
         return saved
@@ -254,7 +303,7 @@ export function useSavedSessions({
         const moved = await fetchTakes(target, takesRef.current, saved.takes, takesNamedBy(saved))
         const score = unpackSession(saved, made, moved)
         swapRef.current(score)
-        relink({ id: saved.id, name: saved.name, edited: false })
+        relink({ id: saved.id, file: null, name: saved.name, edited: false })
         markSaved(arrangement.editMark)
         return { id: saved.id, name: saved.name, updatedAt: saved.updatedAt }
       })
@@ -274,24 +323,96 @@ export function useSavedSessions({
         }
       })
       setSessions((listed) => listed.filter((entry) => entry.id !== id))
-      // What is on the field stays; it is no longer a saved session.
-      if (linkRef.current?.id === id) relink(null)
+      // What is on the field stays; it is no longer a session of the account, though its file is still its file.
+      const current = linkRef.current
+      if (current?.id !== id) return
+      if (current.file !== null) return relink({ ...current, id: null })
+      relink(null)
+      // Saved nowhere now: what is on the field would be lost.
+      savedMarkRef.current = Number.NaN
+      setLoose(loose())
     },
-    [asking, relink, requireServer],
+    [asking, loose, relink, requireServer],
   )
+
+  // The files saved or opened lately, as the shell last listed them.
+  const [recentFiles, setRecentFiles] = useState<readonly RecentFile[]>([])
+  const readRecent = useCallback(() => {
+    void files?.recent().then(setRecentFiles, () => {})
+  }, [files])
+  useEffect(readRecent, [readRecent])
+
+  const requireFiles = useCallback((): SessionFiles => {
+    if (!files) throw new Error('This build cannot save a session to a file: it is kept in this browser.')
+    return files
+  }, [files])
+
+  const saveFile = useCallback(
+    async ({ as = false }: { as?: boolean } = {}): Promise<SessionFile | null> => {
+      const target = requireFiles()
+      const current = linkRef.current
+      return asking('saving', async () => {
+        await beforeSaveRef.current?.()
+        // Read together: edits made while the file is written are not in it.
+        const mark = arrangement.editMark
+        const serialized = arrangement.serialize()
+        // The audio of its takes goes into the file with it.
+        const bundle = takesForFile()
+        const kept = await keepTakes(bundle.server, takesRef.current, takesIn(parseScore(serialized), made))
+        const name = current?.name ?? UNTITLED
+        const bytes = await packSessionFile({ name, ...packSession(serialized, made, kept) }, bundle.audio)
+        const written = await target.save({ path: as ? null : (current?.file ?? null), name, bytes })
+        if (!written) return null
+        readRecent()
+        if (written.path !== null) {
+          // The session is on this file from here on, under the file's name; Save As leaves the account's copy behind.
+          relink({ id: as ? null : (current?.id ?? null), file: written.path, name: written.name, edited: false })
+          markSaved(mark)
+        }
+        return { name: written.name, path: written.path, bytes: bytes.length }
+      })
+    },
+    [arrangement, asking, made, markSaved, readRecent, relink, requireFiles],
+  )
+
+  const openFile = useCallback(
+    async (path?: string): Promise<SessionFile | null> => {
+      // The dialog is the person's for as long as they like: nothing is held until there is a file to read.
+      const picked = await requireFiles().open(path)
+      if (!picked) return null
+      return asking('opening', async () => {
+        const file = await readSessionFile(picked.bytes)
+        if (!isReadableSession(file)) {
+          throw new Error('This session file cannot be read by this version of the app.')
+        }
+        // Its takes come first: the strokes that use them have something to play.
+        const moved = await fetchTakes(takesFromFile(file), takesRef.current, file.takes, takesNamedBy(file))
+        const score = unpackSession(file, made, moved)
+        swapRef.current(score)
+        // In a browser the file was only where it came from: the session is on none.
+        relink(picked.path === null ? null : { id: null, file: picked.path, name: picked.name, edited: false })
+        markSaved(arrangement.editMark)
+        readRecent()
+        return { name: picked.name, path: picked.path, bytes: picked.bytes.length }
+      })
+    },
+    [arrangement, asking, made, markSaved, readRecent, relink, requireFiles],
+  )
+
 
   const startNew = useCallback(() => {
     swapRef.current(null)
     relink(null)
-    savedMarkRef.current = arrangement.editMark
-  }, [arrangement, relink])
+    markSaved(arrangement.editMark)
+  }, [arrangement, markSaved, relink])
 
   return {
     available: server !== null,
     account,
     sessions,
     current: link,
-    unsaved: link ? link.edited : isTouched,
+    files: files ? { keepsPaths: files.keepsPaths } : null,
+    unsaved: link ? link.edited : isLoose,
     busy,
     signIn,
     signOut,
@@ -299,6 +420,9 @@ export function useSavedSessions({
     save,
     open,
     remove,
+    saveFile,
+    openFile,
+    recentFiles,
     startNew,
   }
 }

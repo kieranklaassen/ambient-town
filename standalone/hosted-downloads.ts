@@ -8,7 +8,7 @@
 // export) go into one zip under one prompt, and what is asked for meanwhile
 // waits its turn. Anywhere else (a plain static host, the local preview)
 // nothing changes.
-import { zipFiles } from './zip'
+import { zipFiles } from '@/pages/live/zip'
 
 interface HostedDownloads {
   save(request: { filename: string; data: Blob }): Promise<unknown>

@@ -283,6 +283,9 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 's', code: 'KeyS', metaKey: true }))).toBe(
       'session.save',
     )
+    expect(
+      resolveShortcutAction(event({ key: 'S', code: 'KeyS', metaKey: true, shiftKey: true })),
+    ).toBe('session.saveAs')
     // New, Open and Save are where Live has them.
     expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', metaKey: true }))).toBe(
       'session.new',
@@ -296,7 +299,14 @@ describe('resolveShortcutAction', () => {
     expect(
       resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, typing: true })),
     ).toBeNull()
-    for (const action of ['history.undo', 'history.redo', 'session.new', 'session.open', 'session.save'] as const) {
+    for (const action of [
+      'history.undo',
+      'history.redo',
+      'session.new',
+      'session.open',
+      'session.save',
+      'session.saveAs',
+    ] as const) {
       expect(shouldPreventDefault(action)).toBe(true)
     }
   })
@@ -631,6 +641,7 @@ describe('SHORTCUT_HELP', () => {
       'session.new',
       'session.open',
       'session.save',
+      'session.saveAs',
       'session.export',
     ]
     for (const action of actions) {

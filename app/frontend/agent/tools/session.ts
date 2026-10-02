@@ -9,6 +9,7 @@ import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/a
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
+import type { SessionFile } from '@/pages/live/use-saved-sessions'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
@@ -187,6 +188,19 @@ function describeSaved(saved: SavedSummary) {
   return { sessionId: saved.id, name: saved.name, savedAt: saved.updatedAt }
 }
 
+const NO_FILES = 'This build cannot write or read a session file. The session is kept in this browser by itself.'
+
+/** Stops a tool that needs session files where there are none. */
+function requireFiles(host: AgentHost): void {
+  if (host.state().session.files === null) fail(NO_FILES)
+}
+
+/** A session file that was written or opened; a browser is not told where it is. */
+function describeFile(file: SessionFile) {
+  // To the kilobyte: a session with nothing recorded in it is a few of them.
+  return { name: file.name, ...(file.path === null ? {} : { file: file.path }), megabytes: round(file.bytes / MEGABYTE, 3) }
+}
+
 /** The whole session in one object: what a person takes in at a glance. */
 /** A channel that has appeared on Link, as the top bar names it, with the id that makes it the input. */
 function linkOffer(deviceId: string) {
@@ -257,12 +271,17 @@ export function describeState(host: AgentHost) {
       account: state.session.account,
       saved: state.session.current
         ? {
-            sessionId: state.session.current.id,
+            // In the account, in a file on disk, or both.
+            ...(state.session.current.id === null ? {} : { sessionId: state.session.current.id }),
+            ...(state.session.current.file === null ? {} : { file: state.session.current.file }),
             name: state.session.current.name,
             changedSinceSaved: state.session.current.edited,
           }
         : null,
       unsavedChanges: state.session.unsaved,
+      ...(state.session.recentFiles.length > 0
+        ? { recentFiles: state.session.recentFiles.map((recent) => recent.path) }
+        : {}),
     },
     painting: {
       tool: state.tool,
@@ -640,7 +659,7 @@ export const sessionTools: AgentTool[] = [
     name: 'new_session',
     title: 'Start a new session',
     description:
-      'Clears the session and starts an empty one: every stroke and sound comes off the field, the instrument goes back to the built-in one, the effects, the key and the chords to how a session starts. The New cell in the top bar, which asks the person first; so ask them before calling this. It cannot be undone, and undo does not reach back past it. A session saved to the account stays there as it was last saved; changes since are lost (get_state says whether there are any, as session.unsavedChanges). The sounds in the browser, made sounds and takes are all kept.',
+      'Clears the session and starts an empty one: every stroke and sound comes off the field, the instrument goes back to the built-in one, the effects, the key and the chords to how a session starts. The New cell in the top bar, which asks the person first; so ask them before calling this. It cannot be undone, and undo does not reach back past it. A session saved to the account or to a file stays there as it was last saved; changes since are lost (get_state says whether there are any, as session.unsavedChanges). The sounds in the browser, made sounds and takes are all kept.',
     area: 'session',
     input: NO_ARGUMENTS,
     consequential: true,
@@ -724,6 +743,39 @@ export const sessionTools: AgentTool[] = [
       await asked(host.deleteSession(args.sessionId))
       await host.settle()
       return { deleted: args.sessionId, sessions: host.state().session.saved.map(describeSaved) }
+    },
+  },
+  {
+    name: 'save_session_file',
+    title: 'Save the session to a file',
+    description:
+      'Writes the whole session to one .ambient file on disk: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds and the audio of any recorded takes. Factory, generated and made sounds are made again where the file is opened, so the file is small unless something was recorded. In the desktop app a session stays on its file: with one already this saves over it at once, and with none, or with saveAs, the system\'s Save dialog opens for the person to pick the place and the name (you cannot pick them: say that the dialog is open). In a browser every call hands the person a copy to keep and the session stays where it was. The Save cell in the top bar, Mod+S, and Mod+Shift+S for saveAs. Answers cancelled when the person closes the dialog.',
+    area: 'session',
+    input: object({
+      saveAs: boolean('Ask where even when the session has a file. The session is on the new file from then on.'),
+    }),
+    run: async (args: { saveAs?: boolean }, host) => {
+      requireFiles(host)
+      const written = await asked(host.saveSessionFile(args.saveAs === true))
+      await host.settle()
+      return written ? describeFile(written) : { cancelled: true }
+    },
+  },
+  {
+    name: 'open_session_file',
+    title: 'Open a session file',
+    description:
+      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser. Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. The Open cell in the top bar, and Mod+O. Answers cancelled when the person closes the dialog.',
+    area: 'session',
+    input: object({ path: string('A file from session.recentFiles in get_state. The desktop app only.') }),
+    consequential: true,
+    run: async (args: { path?: string }, host) => {
+      requireFiles(host)
+      const opened = await asked(host.openSessionFile(args.path))
+      await host.settle()
+      if (!opened) return { cancelled: true }
+      const { strokes, sounds } = host.arrangement.snapshot
+      return { ...describeFile(opened), strokes: strokes.length, sounds: sounds.length }
     },
   },
 ]
