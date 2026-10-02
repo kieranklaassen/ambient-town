@@ -561,6 +561,13 @@ export class Arrangement {
    * with every stroke left alone.
    */
   private readonly touched = new Set<string>()
+  /**
+   * The passes of age that came round while a gesture was open. The field
+   * does not move under a pointer that is holding it: what the pointer holds
+   * is written from where it was picked up, which would put an aged stroke
+   * back. They land when the gesture ends.
+   */
+  private owed = 0
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
@@ -675,6 +682,10 @@ export class Arrangement {
   endGesture(): void {
     this.gesture = null
     this.document.endGesture()
+    // The loop came round while the pointer was down: the strokes age now.
+    const owed = this.owed
+    this.owed = 0
+    if (owed > 0) this.age(owed)
   }
 
   /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
@@ -747,12 +758,17 @@ export class Arrangement {
    * the back wall fades there until it is gone (`stroke-age.ts`). Nothing
    * happens while the piece keeps its strokes. Not an undo step: undo and
    * redo go on stepping through what a person did, and the strokes they
-   * leave untouched stay as old as they have grown. Returns the ids of the
+   * leave untouched stay as old as they have grown. While a gesture is open
+   * the passes are kept and land when it ends. Returns the ids of the
    * strokes that aged away.
    */
   age(passes = 1): readonly string[] {
     const whole = Math.floor(passes)
     if (whole <= 0) return []
+    if (this.gesture) {
+      this.owed += whole
+      return []
+    }
     // The pass is over for a piece that keeps its strokes too: what was
     // touched during it is not still touched when the piece is told to age.
     const touched = new Set(this.touched)

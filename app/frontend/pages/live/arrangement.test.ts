@@ -1115,6 +1115,58 @@ describe('strokes that age', () => {
     expect(rowsOf(arrangement)).toEqual([['a', 2]])
   })
 
+  it('waits for an open gesture to end before a pass of age lands', () => {
+    const arrangement = aging()
+    const held = arrangement.strokes[0]
+    arrangement.beginGesture()
+    // The loop comes round with the pointer down on a stroke it has not moved yet.
+    expect(arrangement.age()).toEqual([])
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 4],
+    ])
+    // The drag writes the stroke from where it was picked up: nothing has aged under it.
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...held, startSec: 5 } : item)),
+      'Move',
+    )
+    arrangement.endGesture()
+    // The pass lands: the stroke that was moved sits it out, the other sinks once.
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 6],
+    ])
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 8],
+    ])
+    // The drag is one undo step, and the age is none.
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => [item.id, item.startSec, item.row])).toEqual([
+      ['a', held.startSec, 2],
+      ['b', 12, 8],
+    ])
+  })
+
+  it('ages a stroke that was held and let go without a change', () => {
+    const arrangement = aging()
+    arrangement.beginGesture()
+    arrangement.age(2)
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 4],
+      ['b', 8],
+    ])
+    // Nothing is owed twice.
+    arrangement.beginGesture()
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 4],
+      ['b', 8],
+    ])
+  })
+
   it('does not take a commit that changes nothing for a touch', () => {
     const arrangement = aging()
     arrangement.commit([...arrangement.strokes], 'Nothing')
