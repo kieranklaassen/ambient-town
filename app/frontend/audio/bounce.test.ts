@@ -435,7 +435,8 @@ describe('bounce', () => {
     const plate = ctx.workletNodes[1]
     const options = plate.options?.processorOptions as { params: [number, number][] }
     expect(options.params).toContainEqual([expect.any(Number), 0.9])
-    expect(plate.port.posted.calls).toEqual([])
+    // Nothing is sent to it but the word to let go when the render is done.
+    expect(posted(plate)).toEqual([])
     // Every strip setting is one event at time zero with no time constant.
     const settings = [...ctx.gains, ...ctx.panners].flatMap((node) =>
       ('pan' in node ? node.pan : node.gain).events.filter(
@@ -485,6 +486,57 @@ describe('bounce', () => {
     expect(rendered.filters[0].frequency.events).toEqual([])
     // The bypassed delay is not rebuilt.
     expect(rendered.delays).toHaveLength(0)
+  })
+
+  // A render's context never runs again, and a device that is not disposed
+  // keeps its memory for as long as the page lives: a browser has room for
+  // about 120 of them, and the twentieth export on one page came out silent.
+  it('disposes every device it made when the file is done, and none of the piece’s', async () => {
+    const { ctx: page, live, limiters } = await build()
+    await arrange(live)
+    await bounce(live, { devices, createContext })
+
+    const [ctx] = offline
+    // The render's two instrument cores and its plate: each is told to let go, last of all.
+    expect(ctx.workletNodes.map((node) => node.name).sort()).toEqual([
+      'ambient-instrument',
+      'ambient-instrument',
+      'live-mix-wasm-device',
+    ])
+    for (const node of ctx.workletNodes) expect(allPosted(node).at(-1)).toEqual({ type: 'dispose' })
+    // The master's limiter is put on the render's strip by hand, and no strip disposes its inserts.
+    expect(limiters).toHaveLength(2)
+    expect(limiters[1].disposed).toBe(true)
+
+    // The piece plays on with its own.
+    expect(limiters[0].disposed).toBe(false)
+    for (const node of page.workletNodes) {
+      expect(allPosted(node).map((message) => message.type)).not.toContain('dispose')
+    }
+  })
+
+  it('disposes what it made when the render cannot be built', async () => {
+    const { ctx, live, limiters } = await build()
+    await arrange(live)
+    const node = asAudioContext(ctx).createGain()
+    // The limiter is made for the file before this one is refused.
+    live.engine.master.addInsert({
+      id: 'hosted-plugin',
+      input: node,
+      output: node,
+      params: {},
+      setParam: () => {},
+      getParam: () => 0,
+      bypass: false,
+      latencySec: 0,
+      dispose: () => node.disconnect(),
+    })
+    await expect(bounce(live, { devices, createContext })).rejects.toThrow(/hosted-plugin/)
+    for (const made of offline[0].workletNodes) {
+      expect(allPosted(made).at(-1)).toEqual({ type: 'dispose' })
+    }
+    expect(limiters.slice(1).every((limiter) => limiter.disposed)).toBe(true)
+    expect(limiters[0].disposed).toBe(false)
   })
 
   it('refuses an effect it cannot make again', async () => {

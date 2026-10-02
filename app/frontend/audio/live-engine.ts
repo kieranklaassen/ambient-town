@@ -1951,8 +1951,11 @@ export class LiveEngine {
     this.renderListeners.clear()
     this.arbiter.dispose()
     // The audition core is no track's, so the engine does not take it down;
-    // nor does a bus take down its inserts, and the vibe's stage holds a device.
+    // nor does a bus take down its inserts: the plate is this engine's to end,
+    // and the vibe's stage holds a device. Left alone each would keep its
+    // memory for as long as the page lives, and every export builds them anew.
     this.audition.dispose()
+    this.plate.dispose()
     this.vibeStage.dispose()
     this.engine.dispose()
   }
