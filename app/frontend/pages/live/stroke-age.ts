@@ -132,20 +132,29 @@ export interface PassTransport {
  * then is: only the loop's own end coming round to its start is a pass.
  */
 export class PassCounter {
-  private anchor: object | null = null
+  private run: object | number | null = null
   private iteration = 0
 
-  /** How many times the loop has come round since this was last read. */
-  read(transport: PassTransport): number {
+  /**
+   * How many times the loop has come round since this was last read.
+   *
+   * `runPass` is the pass the timeline started or was moved on
+   * (`LiveEngine.runPass`), which holds through a change of speed: that pins
+   * the transport anew where it is, and a pass under a hand on the tape is a
+   * pass all the same. Left out, the anchor stands for it and a change of
+   * speed reads as a move.
+   */
+  read(transport: PassTransport, runPass?: number | null): number {
     const anchor = transport.anchor
     if (transport.state !== 'playing' || anchor === null || !transport.loop.enabled) {
-      this.anchor = null
+      this.run = null
       return 0
     }
     const { iteration, finished } = transport.position()
-    if (anchor !== this.anchor || finished) {
-      // Pinned anew: started, or put somewhere else.
-      this.anchor = anchor
+    const run = runPass ?? anchor
+    if (run !== this.run || finished) {
+      // A run of its own: started, or put somewhere else.
+      this.run = run
       this.iteration = iteration
       return 0
     }

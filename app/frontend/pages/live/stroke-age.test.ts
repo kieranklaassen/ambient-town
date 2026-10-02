@@ -193,6 +193,23 @@ describe('PassCounter', () => {
     expect(counter.read(read)).toBe(1)
   })
 
+  it('counts a pass under a hand on the tape, which pins the timeline anew where it is', () => {
+    const { state, read } = transport()
+    const counter = new PassCounter()
+    counter.read(read, 0)
+    // A change of speed pins the transport again, on the pass it is in: the
+    // run pass is the same one, so the wrap that follows is a pass of age.
+    state.anchor = {}
+    state.iteration = 1
+    expect(counter.read(read, 0)).toBe(1)
+    // A move of the playhead is a run of its own, under the next pass number.
+    state.anchor = {}
+    state.iteration = 2
+    expect(counter.read(read, 2)).toBe(0)
+    state.iteration = 3
+    expect(counter.read(read, 2)).toBe(1)
+  })
+
   it('counts nothing while stopped, and starts again from where play resumes', () => {
     const { state, read } = transport()
     const counter = new PassCounter()

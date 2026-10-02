@@ -26,17 +26,19 @@ interface UseStrokeAgeOptions {
  * arrangement is told (`Arrangement.age`), which does nothing to a piece
  * that keeps its strokes but forget what was touched during the pass. Only
  * the engine's own transport counts, on the audio clock: a playhead that
- * moves before there is sound wears nothing down.
+ * moves before there is sound wears nothing down. The engine's run pass goes
+ * along, so a pass that comes round under a hand on the tape still counts.
  */
 export function useStrokeAge({ engineRef, started, arrangement, playing }: UseStrokeAgeOptions) {
   useEffect(() => {
     if (!started || !playing) return
-    const transport = engineRef.current?.engine.transport
-    if (!transport) return
+    const engine = engineRef.current
+    if (!engine) return
+    const transport = engine.engine.transport
     const counter = new PassCounter()
-    counter.read(transport)
+    counter.read(transport, engine.runPass)
     const timer = setInterval(() => {
-      const passes = counter.read(transport)
+      const passes = counter.read(transport, engine.runPass)
       if (passes > 0) arrangement.age(passes)
     }, AGE_TICK_MS)
     return () => clearInterval(timer)
