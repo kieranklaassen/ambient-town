@@ -1001,6 +1001,93 @@ describe('Arrangement', () => {
     expect(arrangement.strokes).toHaveLength(1)
   })
 
+  it('takes another arrangement in place of its own, with nothing left to undo back to', () => {
+    const other = new Arrangement()
+    other.commit([stroke({ id: 'theirs', sampleId: 9, name: 'Bell', url: '/bell.wav' })], 'Paint')
+    const saved = parseScore(other.serialize())
+
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    arrangement.undo()
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+
+    arrangement.replace(saved)
+    expect(listener).toHaveBeenCalled()
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['theirs'])
+    expect(soundsOf(arrangement.score).map((sound) => sound.sampleId)).toEqual([9])
+    expect(arrangement.snapshot).toMatchObject({ canUndo: false, canRedo: false })
+    expect(arrangement.undo()).toBe(false)
+    expect(arrangement.redo()).toBe(false)
+
+    // What is painted next is an ordinary step on top of it.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'mine' })], 'Paint')
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['theirs'])
+  })
+
+  it('is empty again after a new one takes its place, even mid-gesture', () => {
+    const arrangement = new Arrangement()
+    arrangement.setDepth(0.5)
+    arrangement.beginGesture()
+    arrangement.commit([stroke()], 'Paint')
+
+    arrangement.replace()
+    expect(arrangement.strokes).toEqual([])
+    expect(soundsOf(arrangement.score)).toEqual([])
+    expect(depthAmountOf(arrangement.score)).toBe(1)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    expect(parseScore(arrangement.serialize())).toEqual(parseScore(new Arrangement().serialize()))
+
+    // The gesture it interrupted does not swallow the next two edits.
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12 })], 'Paint')
+    arrangement.undo()
+    expect(arrangement.strokes).toHaveLength(1)
+  })
+
+  it('marks each edit, and comes back to the mark when the edit is undone', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.editMark).toBe(0)
+
+    arrangement.commit([stroke()], 'Paint')
+    const painted = arrangement.editMark
+    expect(painted).not.toBe(0)
+
+    arrangement.commit([stroke({ startSec: 9 })], 'Move')
+    const moved = arrangement.editMark
+    expect(moved).not.toBe(painted)
+
+    arrangement.undo()
+    expect(arrangement.editMark).toBe(painted)
+    arrangement.redo()
+    expect(arrangement.editMark).toBe(moved)
+    arrangement.undo()
+    arrangement.undo()
+    expect(arrangement.editMark).toBe(0)
+
+    // A different edit from the same place is not mistaken for the one undone.
+    arrangement.commit([stroke({ startSec: 20 })], 'Paint')
+    expect(arrangement.editMark).not.toBe(painted)
+    expect(arrangement.editMark).not.toBe(moved)
+  })
+
+  it('leaves the mark alone for what the app works out itself, and starts it over with a new arrangement', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    const painted = arrangement.editMark
+
+    arrangement.sourceLoaded(7, 12)
+    arrangement.setLoopEnabled(false)
+    arrangement.setChords(withChord(DEFAULT_CHORDS, 1, 4), 'Drift', { history: false })
+    expect(arrangement.snapshot.chords).toEqual(withChord(DEFAULT_CHORDS, 1, 4))
+    expect(arrangement.editMark).toBe(painted)
+
+    arrangement.replace()
+    expect(arrangement.editMark).toBe(0)
+  })
+
   it('soundOps is what ensureSound applies', () => {
     const arrangement = new Arrangement()
     expect(soundOps(arrangement.score, { sampleId: 7, name: 'Rain' }).map((op) => op.type)).toEqual([

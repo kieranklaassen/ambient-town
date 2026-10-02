@@ -329,10 +329,14 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
         data-testid="agent-unavailable"
         {...infoProps(
           'Chat not available',
-          'Why the chat cannot run here, and what works all the same: an agent outside the page can use every control.',
+          model.server?.signedOut
+            ? 'The chat needs you signed in: its model is reached through your account. An agent outside the page can use every control all the same.'
+            : 'Why the chat cannot run here, and what works all the same: an agent outside the page can use every control.',
         )}
       >
-        {model.server ? (
+        {model.server?.signedOut ? (
+          <p data-testid="agent-signed-out">Sign in to talk to the agent: its model is reached through your account.</p>
+        ) : model.server ? (
           <p>
             The agent has no API key yet. Set <span className="font-mono text-al-text">ANTHROPIC_API_KEY</span> in the
             server’s environment and restart it (the model is {model.server.model}).

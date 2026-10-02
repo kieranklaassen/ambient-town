@@ -73,6 +73,7 @@ import {
   type Patch,
   type PatchInsertHost,
   type PlanarAudio,
+  type Score,
   type ScoreRenderer,
 } from '@kieranklaassen/live-mix'
 import {
@@ -489,6 +490,19 @@ export class LiveEngine {
   }
 
   // Following the document -----------------------------------------------------
+
+  /**
+   * Another arrangement as this engine can play it, for the document to take
+   * in place of its own (a saved session being opened): brought up to this
+   * build like one read when the page opens, with a stand-in for any plug-in
+   * it names that is not here. Null when it cannot be played, and then
+   * nothing has changed. The graph follows once the document loads it.
+   */
+  playable(score: Score): Score | null {
+    registerMissingNativeDevices(score, this.engine.devices)
+    const scratch = new ScoreDocument(score)
+    return bringUpToDate(scratch, this.engine.devices) ? scratch.score : null
+  }
 
   /** Resolves once the graph reflects every change made to the document so far. */
   async whenRendered(): Promise<void> {
@@ -1388,25 +1402,32 @@ export class LiveEngine {
  * so the caller can keep it.
  */
 function makePlayable(document: ScoreDocument, engine: Engine): string | null {
-  if (isArrangementScore(document.score)) {
-    // Saved before the instrument was the arrangement's: it gets the track a new one starts with.
-    const upgrades = upgradeOps(document.score)
-    if (upgrades.length > 0) {
-      document.apply(
-        { type: 'batch', ops: upgrades, label: 'Add the instrument track' },
-        { history: false },
-      )
-    }
-    const repairs = repairOps(document.score, engine.devices)
-    if (repairs.length > 0) {
-      document.apply(
-        { type: 'batch', ops: repairs, label: 'Drop effects this build lacks' },
-        { history: false },
-      )
-    }
-    if (isRenderable(document.score, engine.devices)) return null
-  }
+  if (bringUpToDate(document, engine.devices)) return null
   const unplayable = serializeScore(document.score)
   document.load(createArrangementScore())
   return unplayable
+}
+
+/**
+ * Brings an arrangement written by an earlier build up to this one, in
+ * place. False when it still cannot be rendered, or this app did not write it.
+ */
+function bringUpToDate(document: ScoreDocument, devices: DeviceRegistry): boolean {
+  if (!isArrangementScore(document.score)) return false
+  // Saved before the instrument was the arrangement's: it gets the track a new one starts with.
+  const upgrades = upgradeOps(document.score)
+  if (upgrades.length > 0) {
+    document.apply(
+      { type: 'batch', ops: upgrades, label: 'Add the instrument track' },
+      { history: false },
+    )
+  }
+  const repairs = repairOps(document.score, devices)
+  if (repairs.length > 0) {
+    document.apply(
+      { type: 'batch', ops: repairs, label: 'Drop effects this build lacks' },
+      { history: false },
+    )
+  }
+  return isRenderable(document.score, devices)
 }

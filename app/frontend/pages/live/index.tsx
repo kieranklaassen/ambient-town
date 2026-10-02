@@ -14,11 +14,13 @@ import {
   encodeWav,
   type Author,
   type PlanarAudio,
+  type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import { LiveMixProvider, Meter, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
+import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
 import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
 import { planarFromSample, renderSound } from '@/audio/factory'
@@ -73,6 +75,8 @@ import HistoryControls from './history-controls'
 import { keyLine } from './info-keys'
 import InfoPane from './info-pane'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
+import { railsSessionServer, type Account } from './saved-sessions'
+import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
@@ -124,6 +128,7 @@ import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
+import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
@@ -135,6 +140,8 @@ interface LiveProps {
   samples: SampleItem[]
   /** The model behind the agent window, as the Rails app has it; absent in the static build, which has no server. */
   agent?: AgentServer
+  /** Who is signed in to the Rails app; null when nobody is, and absent in the static build. */
+  account?: Account | null
 }
 
 function browserStorage(): StorageLike | null {
@@ -186,8 +193,10 @@ function OutputMeter({ live }: { live: boolean }) {
   )
 }
 
-export default function Live({ samples, agent: agentServer }: LiveProps) {
+export default function Live({ samples, agent: agentServer, account: servedAccount }: LiveProps) {
   const engineRef = useRef<LiveEngine | null>(null)
+  // The Rails app is behind the page: there is somewhere to sign in and save. The static build has none.
+  const [sessionServer] = useState(() => (agentServer !== undefined ? railsSessionServer() : null))
   // One surface for the page's life: it holds the stored mapping table (U27's
   // format-1 table included) before audio starts and binds to the engine once
   // there is one; every edit saves.
@@ -240,7 +249,32 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
-  const agent = useAgent({ server: agentServer ?? null, storage: browserStorage() })
+  // Signing in, and the sessions saved to the account: the one on the field
+  // is still kept in this browser, as it is with nobody signed in.
+  const saved = useSavedSessions({
+    server: sessionServer,
+    account: servedAccount ?? null,
+    arrangement,
+    made,
+    storage: browserStorage(),
+    swap: swapArrangement,
+    // What each plug-in holds besides its knobs is read into the arrangement first.
+    beforeSave: async () => void (await engineRef.current?.capturePluginState()),
+    // The library and the agent are the account's: the server hands the page its props again.
+    onAccountChange: () => router.reload(),
+  })
+  const [sessionPanel, setSessionPanel] = useState<SessionPanel | null>(null)
+  const [sessionError, setSessionError] = useState<string | null>(null)
+  // The agent's model is reached through the account: signed out, the window says so.
+  const signedIn = saved.account !== null
+  const agentAccess = useMemo(
+    () =>
+      agentServer
+        ? { ...agentServer, available: agentServer.available && signedIn, signedOut: !signedIn }
+        : null,
+    [agentServer, signedIn],
+  )
+  const agent = useAgent({ server: agentAccess, storage: browserStorage() })
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
@@ -1168,6 +1202,61 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setSelectedId(null)
   }
 
+  /**
+   * Puts another arrangement in place of the one on the field: a saved
+   * session that was opened, or an empty one (null) for a new session. The
+   * engine goes on running and plays the new one; undo does not reach back
+   * past this. Throws what to tell the person when it cannot be done, and
+   * then nothing has changed.
+   */
+  function swapArrangement(score: Score | null) {
+    if (recording.state !== 'idle') {
+      throw new Error('A take is being recorded. Stop recording first.')
+    }
+    const engine = engineRef.current
+    const next = score ?? createArrangementScore()
+    // Before audio has started the engine checks it when it is built, like one read from storage.
+    const playable = engine ? engine.playable(next) : isArrangementScore(next) ? next : null
+    if (!playable) {
+      throw new Error('This saved session cannot be played here. What was on the field is still there.')
+    }
+    // What is sounding belongs to the session that is leaving.
+    stopAuditions()
+    chords.tools.onPlayingChange(false)
+    noteRouter.releaseLatched()
+    changeTransport('stopped')
+    placePlayhead(0)
+    arrangement.replace(playable)
+    resetSchedule()
+    // What an agent proposed was for the session that is leaving.
+    proposals.answer(
+      proposals.snapshot.waiting.map((proposal) => proposal.id),
+      'dropped',
+      'person',
+    )
+    setSelectedId(null)
+    setUnplayableNote(null)
+    setExportNote(null)
+    setSessionError(null)
+    // A sound that could not be fetched for the last session may be there for this one.
+    failedLoadsRef.current.clear()
+    factory.clearPreset()
+  }
+
+  /** Mod+S, and the Save cell: to the account when signed in, and to this browser either way. */
+  function saveSession() {
+    saveNow()
+    if (!saved.available) return
+    if (!saved.account || !saved.current) {
+      setSessionPanel('save')
+      return
+    }
+    setSessionError(null)
+    saved.save().catch((error: unknown) => {
+      setSessionError(error instanceof Error ? error.message : String(error))
+    })
+  }
+
   // Audio is running and there is something to render: a stroke, a held note or the chords.
   const canExport =
     started && (regions.some((region) => !region.muted) || latched.length > 0 || chords.tools.playing)
@@ -1287,8 +1376,14 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       case 'history.redo':
         arrangement.redo()
         return
+      case 'session.new':
+        setSessionPanel('new')
+        return
+      case 'session.open':
+        if (saved.available) setSessionPanel('open')
+        return
       case 'session.save':
-        saveNow()
+        saveSession()
         return
       case 'session.export':
         if (canExport) void exportWav()
@@ -1358,6 +1453,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
         chords.tools.onNudge(1)
         return
       case 'overlay.dismiss':
+        if (sessionPanel !== null) {
+          setSessionPanel(null)
+          return
+        }
         if (settingsOpen) {
           setSettingsOpen(false)
           return
@@ -1379,7 +1478,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
 
   useLiveShortcuts({
     onAction: handleShortcut,
-    overlayOpen: shortcutsOpen || settingsOpen,
+    overlayOpen: shortcutsOpen || settingsOpen || sessionPanel !== null,
     computerKeys,
   })
 
@@ -1440,6 +1539,12 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     zoom,
     follow: followState,
     saveState,
+    session: {
+      account: saved.account?.email ?? null,
+      current: saved.current,
+      unsaved: saved.unsaved,
+      saved: saved.sessions,
+    },
     unplayable: unplayableNote,
     tool,
     brush: brushSample,
@@ -1522,6 +1627,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setOutsideAgent: outsideAgent.setOn,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
+    newSession: saved.startNew,
+    listSessions: saved.refresh,
+    saveSession: (name, copy) => saved.save(name, { copy }),
+    openSession: saved.open,
+    deleteSession: saved.remove,
     setTransport: changeTransport,
     seek: placePlayhead,
     playFromStart,
@@ -1667,9 +1777,15 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           <HistoryControls
             canUndo={canUndo}
             canRedo={canRedo}
-            saveState={saveState}
             onUndo={() => arrangement.undo()}
             onRedo={() => arrangement.redo()}
+          />
+          <SessionControls
+            sessions={saved}
+            saveState={saveState}
+            panel={sessionPanel}
+            onPanelChange={setSessionPanel}
+            onSave={saveSession}
           />
           <div className="flex min-w-0 flex-1 items-center justify-end">
             {audioStatus === 'held' && (
@@ -1738,6 +1854,20 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
                 )}
               >
                 {outsideAgent.note}
+              </p>
+            )}
+            {sessionError && (
+              <p
+                className="truncate px-1.5 text-[10px] text-al-danger"
+                title={sessionError}
+                role="alert"
+                data-testid="session-error"
+                {...infoProps(
+                  'Account',
+                  'What went wrong saving the session to your account, or signing out. This browser still has the session, and the same press tries again.',
+                )}
+              >
+                {sessionError}
               </p>
             )}
             {exportNote && (
@@ -1814,6 +1944,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           >
             Agent
           </button>
+          <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />
           <SettingsMenu
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
@@ -1823,7 +1954,12 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             outsideAgent={outsideAgent}
             canClear={regions.length > 0}
             onClear={clearField}
-            onSignOut={() => router.delete('/session')}
+            account={saved.account?.email ?? null}
+            onSignOut={() => {
+              saved.signOut().catch((error: unknown) => {
+                setSessionError(error instanceof Error ? error.message : String(error))
+              })
+            }}
           />
         </header>
 

@@ -25,6 +25,8 @@ interface SettingsMenuProps {
   /** There is at least one stroke to take off the field. */
   canClear: boolean
   onClear: () => void
+  /** The email signed in with; null when nobody is, or the build has no server. */
+  account?: string | null
   onSignOut: () => void
 }
 
@@ -196,7 +198,7 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
 
 /**
  * The header's last cell and the panel it opens: the colour scheme, the
- * shortcut sheet, the outside agent, clearing the field and signing out. The header clips what
+ * shortcut sheet, the outside agent, clearing the field and, signed in, signing out. The header clips what
  * hangs out of it, so the panel is rendered into the shell beside it, where
  * the scheme's colours still reach it.
  */
@@ -209,6 +211,7 @@ export default function SettingsMenu({
   outsideAgent,
   canClear,
   onClear,
+  account = null,
   onSignOut,
 }: SettingsMenuProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -351,7 +354,7 @@ export default function SettingsMenu({
               type="button"
               onClick={() => run(onClear)}
               disabled={!canClear}
-              className="al-tab w-full"
+              className={`al-tab w-full ${account ? '' : 'border-b-0'}`}
               title="Take every stroke off the field (undo brings them back)"
               data-testid="clear-field"
               {...infoProps(
@@ -363,18 +366,22 @@ export default function SettingsMenu({
             >
               Clear field
             </button>
-            <button
-              type="button"
-              onClick={() => run(onSignOut)}
-              className="al-tab w-full border-b-0"
-              data-testid="sign-out"
-              {...infoProps(
-                'Sign out',
-                'Ends your session and returns to the sign-in page. The arrangement stays saved in this browser.',
-              )}
-            >
-              Sign out
-            </button>
+            {account && (
+              <button
+                type="button"
+                onClick={() => run(onSignOut)}
+                className="al-tab w-full justify-between gap-1.5 border-b-0"
+                title={`Signed in as ${account}`}
+                data-testid="sign-out"
+                {...infoProps(
+                  'Sign out',
+                  `Signs ${account} out. What is on the field stays in this browser; the sessions saved to the account wait there until you sign in again.`,
+                )}
+              >
+                Sign out
+                <span className="min-w-0 truncate text-[10px] text-al-dim">{account}</span>
+              </button>
+            )}
           </div>,
           anchor.host,
         )}

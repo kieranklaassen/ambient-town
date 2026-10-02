@@ -2,7 +2,7 @@
 //
 // The header's Settings cell and the panel it opens into the themed shell:
 // the colour scheme, the shortcut sheet, the outside agent, clearing the field
-// and signing out.
+// and, signed in, signing out.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -39,7 +39,13 @@ function setup({
   canClear = true,
   initiallyOpen = false,
   outsideAgent = {},
-}: { canClear?: boolean; initiallyOpen?: boolean; outsideAgent?: Partial<OutsideAgent> } = {}) {
+  account = 'kieran@example.com',
+}: {
+  canClear?: boolean
+  initiallyOpen?: boolean
+  outsideAgent?: Partial<OutsideAgent>
+  account?: string | null
+} = {}) {
   const onOutsideAgent = vi.fn()
   const onShortcuts = vi.fn()
   const onClear = vi.fn()
@@ -76,6 +82,7 @@ function setup({
             }}
             canClear={canClear}
             onClear={onClear}
+            account={account}
             onSignOut={onSignOut}
           />
         </header>
@@ -181,6 +188,21 @@ describe('SettingsMenu', () => {
     screen.getByTestId('outside-agent-on').focus()
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
     expect(document.activeElement).toBe(screen.getByTestId('sign-out'))
+  })
+
+  it('offers Sign out only to someone signed in, and says who that is', () => {
+    const signedIn = setup()
+    fireEvent.click(signedIn.toggle)
+    expect(screen.getByTestId('sign-out').textContent).toBe('Sign outkieran@example.com')
+    cleanup()
+
+    // Signed out, or the static build: Clear field is the last row.
+    const { toggle } = setup({ account: null })
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('sign-out')).toBeNull()
+    screen.getByTestId('clear-field').focus()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
+    expect(document.activeElement).toBe(screen.getByTestId('scheme-graphite'))
   })
 
   it('closes on a press outside it, and not on one inside', () => {
@@ -308,27 +330,25 @@ describe('SettingsMenu, outside agent', () => {
 })
 
 describe('HistoryControls', () => {
-  it('keeps undo, redo and the save state, and leaves clearing to the settings panel', () => {
+  it('keeps undo and redo, and leaves saving to the session cells and clearing to the settings panel', () => {
     const onUndo = vi.fn()
     const onRedo = vi.fn()
     render(
-      <HistoryControls canUndo canRedo={false} saveState="saved" onUndo={onUndo} onRedo={onRedo} />,
+      <HistoryControls canUndo canRedo={false} onUndo={onUndo} onRedo={onRedo} />,
     )
     fireEvent.click(screen.getByTestId('undo'))
     expect(onUndo).toHaveBeenCalledTimes(1)
     expect((screen.getByTestId('redo') as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByTestId('save-state').textContent).toBe('Saved')
+    expect(screen.queryByTestId('save-state')).toBeNull()
     expect(screen.queryByTestId('clear-field')).toBeNull()
   })
 
   it('says in the info view what every control does', () => {
-    for (const saveState of ['saved', 'failed'] as const) {
+    for (const canRedo of [false, true]) {
       const { container, unmount } = render(
-        <HistoryControls canUndo canRedo={false} saveState={saveState} onUndo={vi.fn()} onRedo={vi.fn()} />,
+        <HistoryControls canUndo canRedo={canRedo} onUndo={vi.fn()} onRedo={vi.fn()} />,
       )
-      expect(undescribedControls(container), saveState).toEqual([])
-      // The note beside them is no control, and says what it means all the same.
-      expect(screen.getByTestId('save-state').getAttribute('data-lm-info'), saveState).toBeTruthy()
+      expect(undescribedControls(container), String(canRedo)).toEqual([])
       unmount()
     }
   })

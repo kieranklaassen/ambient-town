@@ -1,9 +1,10 @@
 // The session as a whole: what is on screen, starting audio, the look and
-// layout of the page, saving.
+// layout of the page, saving, and the sessions saved to the account.
 
 import { chordNames } from '@/audio/chords'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { NOTE_NAMES } from '@/audio/play-tools'
+import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
@@ -17,6 +18,7 @@ import {
   integer,
   object,
   round,
+  string,
   type AgentTool,
 } from '../tool'
 import { AUDIO_HELD, AUDIO_OFF, describeDevice } from './shared'
@@ -38,6 +40,30 @@ export function describeOutsideAgent(host: AgentHost) {
       ? { note: 'No bridge is running: the person starts it with "npm run bridge" in the ambient-live folder.' }
       : {}),
   }
+}
+
+const NO_SERVER =
+  'This is the static build: there is no account to save to. The session is kept in this browser by itself, and new_session still works.'
+const SIGNED_OUT =
+  'Nobody is signed in, so there is no account to save to. Signing in is the person\'s: ask them to use Sign in at the top right. The session is kept in this browser meanwhile.'
+
+/** Stops a tool that needs the account where there is none, saying what there is instead. */
+function requireAccount(host: AgentHost): void {
+  if (!host.server) fail(NO_SERVER)
+  if (host.state().session.account === null) fail(SIGNED_OUT)
+}
+
+/** What the server or the page said went wrong, as a refusal the caller can act on. */
+async function asked<T>(doing: Promise<T> | (() => T)): Promise<T> {
+  try {
+    return await (typeof doing === 'function' ? doing() : doing)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function describeSaved(saved: SavedSummary) {
+  return { sessionId: saved.id, name: saved.name, savedAt: saved.updatedAt }
 }
 
 /** The whole session in one object: what a person takes in at a glance. */
@@ -85,6 +111,17 @@ export function describeState(host: AgentHost) {
       canUndo,
       canRedo,
       save: state.saveState,
+    },
+    session: {
+      account: state.session.account,
+      saved: state.session.current
+        ? {
+            sessionId: state.session.current.id,
+            name: state.session.current.name,
+            changedSinceSaved: state.session.current.edited,
+          }
+        : null,
+      unsavedChanges: state.session.unsaved,
     },
     painting: {
       tool: state.tool,
@@ -289,7 +326,7 @@ export const sessionTools: AgentTool[] = [
     name: 'save_now',
     title: 'Save now',
     description:
-      'Writes the arrangement to the browser\'s storage now. It also saves by itself a moment after every change, so this is only for "make sure it is saved".',
+      'Writes the arrangement to the browser\'s storage now. It also saves by itself a moment after every change, so this is only for "make sure it is saved". Saving to the person\'s account under a name is save_session.',
     area: 'session',
     input: NO_ARGUMENTS,
     run: async (_args, host) => {
@@ -298,6 +335,96 @@ export const sessionTools: AgentTool[] = [
       const save = host.state().saveState
       if (save === 'failed') fail('The browser refused to store the arrangement (storage full or blocked).')
       return { save }
+    },
+  },
+  {
+    name: 'new_session',
+    title: 'Start a new session',
+    description:
+      'Clears the session and starts an empty one: every stroke and sound comes off the field, the instrument goes back to the built-in one, the effects, the key and the chords to how a session starts. The New cell in the top bar, which asks the person first; so ask them before calling this. It cannot be undone, and undo does not reach back past it. A session saved to the account stays there as it was last saved; changes since are lost (get_state says whether there are any, as session.unsavedChanges). The sounds in the browser, made sounds and takes are all kept.',
+    area: 'session',
+    input: NO_ARGUMENTS,
+    consequential: true,
+    run: async (_args, host) => {
+      await asked(() => host.newSession())
+      await host.settle()
+      return describeState(host).session
+    },
+  },
+  {
+    name: 'list_saved_sessions',
+    title: 'List saved sessions',
+    description:
+      'The sessions saved to the person\'s account, latest first, each with the sessionId open_session and delete_saved_session take, and which of them is on the field now. Needs the Rails app and the person signed in; otherwise it says so.',
+    area: 'session',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: async (_args, host) => {
+      requireAccount(host)
+      const saved = await asked(host.listSessions())
+      const current = host.state().session.current
+      return {
+        sessions: saved.map((entry) => ({ ...describeSaved(entry), onTheField: entry.id === current?.id })),
+      }
+    },
+  },
+  {
+    name: 'save_session',
+    title: 'Save the session',
+    description:
+      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, and the recipes of any made sounds it uses. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar, and Mod+S. Needs the Rails app and the person signed in.',
+    area: 'session',
+    input: object({
+      name: string('What to call it. Needed for a session that has never been saved, and with copy.', {
+        minLength: 1,
+        maxLength: SESSION_NAME_LENGTH,
+      }),
+      copy: boolean('Save as a new session instead of over the one on the field.'),
+    }),
+    run: async (args: { name?: string; copy?: boolean }, host) => {
+      requireAccount(host)
+      const current = host.state().session.current
+      if (args.name === undefined && (!current || args.copy)) {
+        fail(
+          current
+            ? 'A copy needs a name of its own: pass name.'
+            : 'This session has never been saved: pass a name to save it under.',
+        )
+      }
+      const saved = await asked(host.saveSession(args.name, args.copy))
+      await host.settle()
+      return describeSaved(saved)
+    },
+  },
+  {
+    name: 'open_session',
+    title: 'Open a saved session',
+    description:
+      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs the Rails app and the person signed in.',
+    area: 'session',
+    input: object({ sessionId: integer('The saved session, as list_saved_sessions gives it.') }, ['sessionId']),
+    consequential: true,
+    run: async (args: { sessionId: number }, host) => {
+      requireAccount(host)
+      const opened = await asked(host.openSession(args.sessionId))
+      await host.settle()
+      const { strokes, sounds } = host.arrangement.snapshot
+      return { ...describeSaved(opened), strokes: strokes.length, sounds: sounds.length }
+    },
+  },
+  {
+    name: 'delete_saved_session',
+    title: 'Delete a saved session',
+    description:
+      'Deletes a session from the person\'s account. It cannot be undone, so ask the person first. Deleting the one on the field leaves the field as it is: it is then a session that has not been saved. Needs the Rails app and the person signed in.',
+    area: 'session',
+    input: object({ sessionId: integer('The saved session, as list_saved_sessions gives it.') }, ['sessionId']),
+    consequential: true,
+    run: async (args: { sessionId: number }, host) => {
+      requireAccount(host)
+      await asked(host.deleteSession(args.sessionId))
+      await host.settle()
+      return { deleted: args.sessionId, sessions: host.state().session.saved.map(describeSaved) }
     },
   },
 ]

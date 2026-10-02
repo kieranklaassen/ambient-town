@@ -25,19 +25,40 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_not cookies[:session_id].present?
   end
 
-  test "unauthenticated request to root redirects to login" do
-    get root_path
-    assert_redirected_to new_session_path
+  test "create from the page answers with the account and keeps the page where it is" do
+    post session_path, params: { email_address: @user.email_address, password: "password" }, as: :json
+
+    assert_response :created
+    assert_equal({ "account" => { "email" => @user.email_address } }, response.parsed_body)
+    assert cookies[:session_id].present?
   end
 
-  test "destroy terminates the session and gates subsequent requests" do
+  test "create from the page says what was wrong instead of redirecting" do
+    post session_path, params: { email_address: @user.email_address, password: "wrong" }, as: :json
+
+    assert_response :unauthorized
+    assert_equal "Try another email address or password.", response.parsed_body["error"]
+    assert_not cookies[:session_id].present?
+  end
+
+  test "destroy terminates the session and what needs one is gated again" do
     sign_in_as(@user)
 
     delete session_path
     assert_redirected_to new_session_path
 
+    get arrangements_path
+    assert_response :unauthorized
+  end
+
+  test "destroy from the page signs out without a redirect" do
+    sign_in_as(@user)
+
+    delete session_path, as: :json
+    assert_response :no_content
+
     get root_path
-    assert_redirected_to new_session_path
+    assert_nil inertia_props["props"]["account"]
   end
 
   test "auto-login is disabled unless the environment opts in" do
@@ -85,6 +106,16 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
 
       follow_redirect!
       assert_response :success
+    end
+  end
+
+  test "auto-login signs the page in again after it signed out" do
+    with_auto_login do
+      delete session_path, as: :json
+      assert_response :no_content
+
+      get root_path
+      assert_equal User::OWNER_EMAIL, inertia_props["props"]["account"]["email"]
     end
   end
 
