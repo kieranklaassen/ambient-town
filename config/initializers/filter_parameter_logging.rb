@@ -9,3 +9,7 @@ Rails.application.config.filter_parameters += [
 
 # A turn of the agent carries the whole conversation: private, and far too long for a log line.
 Rails.application.config.filter_parameters += [ :context, :messages, :tools ]
+
+# SoundCloud's consent comes back with a code that buys the account's tokens and the state that
+# says who asked. With the verifier, they are worth as much as a token.
+Rails.application.config.filter_parameters += [ :code, :state, :verifier ]
