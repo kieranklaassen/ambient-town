@@ -78,6 +78,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   localFolderName: string | null
   enabled: boolean
   playingSampleId: number | null
+  /** The sample asked for and still being read or rendered: its play cell shows stop before it sounds. */
+  readingSampleId?: number | null
   onPlay: (sample: SampleItem) => void
   onStop: () => void
   onLocalSamplesChange: (samples: SampleItem[], folderName: string | null) => void
@@ -132,7 +134,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
@@ -202,7 +204,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     onToggle: (sample) => {
       if (!enabled) return
       // Whatever sounds is stopped, the brush or one started from its play cell; in silence the brush plays.
-      if (playingSampleId !== null) return onStop()
+      if (playingSampleId !== null || readingSampleId !== null) return onStop()
       if (!sample) return
       if (brushSampleId !== sample.id) onPickBrush(sample)
       onPlay(sample)
@@ -266,6 +268,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
 
   function row(sample: SampleItem) {
     const playing = playingSampleId === sample.id
+    const reading = readingSampleId === sample.id
     const isBrush = brushSampleId === sample.id
     // The dot is for the brush and for what is painted. A row only walked past
     // with the arrows was given a colour too, and keeps it, but does not show it.
@@ -284,7 +287,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         data-testid="sample-row"
         data-row-key={sample.id}
       >
-        <PlayCell playing={playing} disabled={!enabled} onClick={() => { if (playing) onStop(); else onPlay(sample) }} label={playing ? 'Stop' : 'Play'} testId="sample-play" />
+        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
           <span className="min-w-0 flex-1 truncate"><Matched text={sample.name} query={filter} /></span>

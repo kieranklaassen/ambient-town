@@ -875,17 +875,20 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
 
   // The audition asked for last: a row landed on while another is still being read takes its place.
   const auditionAskRef = useRef(0)
+  // The sample asked for and not yet heard: its row shows stop, without the line that runs with the sound.
+  const [readingSampleId, setReadingSampleId] = useState<number | null>(null)
 
   async function playSample(sample: SampleItem) {
     const engine = engineRef.current
     if (!engine) return
     const ask = ++auditionAskRef.current
     // One thing is auditioned at a time: what sounded stops now, and the row
-    // asked for is the one marked, so Space stops it even before it is heard.
+    // asked for is marked as being read, so Space stops it even before it is heard.
     factory.preview.stop()
     engine.stopSample()
     clearAuditionEnd()
-    setPlayingSampleId(sample.id)
+    setPlayingSampleId(null)
+    setReadingSampleId(sample.id)
     try {
       await ensureSampleLoaded(sample.id, sample.url)
       // Walking the list with the arrows asks for row after row: only the last one sounds.
@@ -894,12 +897,15 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       markSamplePlaying(sample.id)
     } catch {
       if (ask === auditionAskRef.current) setPlayingSampleId(null)
+    } finally {
+      if (ask === auditionAskRef.current) setReadingSampleId(null)
     }
   }
 
   function stopSample() {
     // A sample still being read is not to start once it has been.
     auditionAskRef.current += 1
+    setReadingSampleId(null)
     engineRef.current?.stopSample()
     clearAuditionEnd()
     setPlayingSampleId(null)
@@ -1806,6 +1812,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           localFolderName={localFolderName}
           enabled={started}
           playingSampleId={playingSampleId}
+          readingSampleId={readingSampleId}
           onPlay={(sample) => void playSample(sample)}
           onStop={stopSample}
           brushSampleId={brushSample?.id ?? null}

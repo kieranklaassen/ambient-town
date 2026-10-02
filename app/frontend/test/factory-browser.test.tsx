@@ -1328,6 +1328,21 @@ describe('SampleBrowser with the factory bank', () => {
     expect(onPlay).toHaveBeenLastCalledWith(second)
   })
 
+  it('shows stop on a sample still being read, with no line yet, and Space or its cell stops it', () => {
+    const onPlay = vi.fn()
+    const onStop = vi.fn()
+    const [first] = FACTORY_SAMPLE_ITEMS
+    render(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPlay={onPlay} onStop={onStop} onPickBrush={() => {}} brushSampleId={first.id} readingSampleId={first.id} />)
+    const cell = within(sampleRows()[0]).getByTestId('sample-play')
+    expect(cell.getAttribute('aria-label')).toBe('Stop')
+    // The line runs with the sound, so it waits for it.
+    expect(within(sampleRows()[0]).queryByTestId('row-progress')).toBeNull()
+    fireEvent.keyDown(screen.getByTestId('sample-keys'), { key: ' ', code: 'Space' })
+    fireEvent.click(cell)
+    expect(onStop).toHaveBeenCalledTimes(2)
+    expect(onPlay).not.toHaveBeenCalled()
+  })
+
   it('with Preview off, a click on a row only picks; the play cell still plays', () => {
     const onPlay = vi.fn()
     const onPickBrush = vi.fn()
