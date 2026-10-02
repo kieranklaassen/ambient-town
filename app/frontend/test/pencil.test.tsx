@@ -132,6 +132,8 @@ function Field({
   pencil,
   zoom: initialZoom,
   played,
+  follow,
+  playheadSec,
   spies,
 }: {
   initial: readonly SampleRegion[]
@@ -139,11 +141,15 @@ function Field({
   pencil: boolean
   zoom: number
   played: readonly KeepGhostStroke[]
+  follow: boolean
+  playheadSec: number
   spies: Spies
 }) {
   const [regions, setRegions] = useState(initial)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [zoom, setZoom] = useState(initialZoom)
+  // Following waits once the field asks it to, as the page has it.
+  const [held, setHeld] = useState(false)
   onField = regions
   zoomNow = zoom
   return (
@@ -158,13 +164,16 @@ function Field({
         brush={{ sampleId: 1, name: 'pad', url: '/u', rows: 2 }}
         selectedId={selectedId}
         depth={1}
-        playheadSec={0}
+        playheadSec={playheadSec}
         startSec={0}
         zoom={zoom}
         onZoomChange={setZoom}
-        follow={false}
+        follow={follow && !held}
         playing={false}
-        onFollowHold={spies.onFollowHold}
+        onFollowHold={(why) => {
+          spies.onFollowHold(why)
+          setHeld(true)
+        }}
         onDropSample={() => {}}
         onSeek={spies.onSeek}
         onSelect={(id) => {
@@ -202,12 +211,16 @@ function field({
   pencil = true,
   zoom = 1,
   played = [],
+  follow = false,
+  playheadSec = 0,
 }: {
   initial?: readonly SampleRegion[]
   tool?: PaintTool
   pencil?: boolean
   zoom?: number
   played?: readonly KeepGhostStroke[]
+  follow?: boolean
+  playheadSec?: number
 } = {}) {
   const spies: Spies = {
     onSeek: vi.fn(),
@@ -223,7 +236,16 @@ function field({
     onKeepPlayed: vi.fn(),
   }
   const view = render(
-    <Field initial={initial} tool={tool} pencil={pencil} zoom={zoom} played={played} spies={spies} />,
+    <Field
+      initial={initial}
+      tool={tool}
+      pencil={pencil}
+      zoom={zoom}
+      played={played}
+      follow={follow}
+      playheadSec={playheadSec}
+      spies={spies}
+    />,
   )
   return { spies, view, surface: screen.getByTestId('timeline-surface') }
 }
@@ -668,6 +690,20 @@ describe('Two fingers', () => {
     expect(spies.onSeek).not.toHaveBeenCalled()
     expect(spies.onSelect).not.toHaveBeenCalled()
     expect(spies.onGestureStart).not.toHaveBeenCalled()
+  })
+
+  it('keep the place between them when the pinch leaves the playhead at the very edge of the pane', () => {
+    // Following is on, and pinched in the playhead stands a fraction of a pixel short of the pane's right edge.
+    const { spies, surface } = field({ pencil: false, follow: true, playheadSec: 23.992 })
+    land(surface, 300, 500)
+    // Opened a little at a time, so the place between them never moves: this is a pinch on the spot.
+    for (let step = 10; step <= 100; step += 10) spread(surface, 300 - step, 500 + step)
+    expect(zoomed()).toBe(2)
+    // Following draws that playhead on the pixel past the edge, and would go to it: it waits instead.
+    expect(scrolled()).toBe(400)
+    expect(spies.onFollowHold).toHaveBeenCalledWith('scroll')
+    lift(surface, 200, 600)
+    expect(scrolled()).toBe(400)
   })
 
   it('carry the loop along when they move together, and following waits', () => {

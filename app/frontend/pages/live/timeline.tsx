@@ -1018,8 +1018,9 @@ export default function Timeline({
     scrollViewTo(scrollForAnchor(anchor, scale, viewPx, contentPx))
     // Zooming in on a place pointed at is looking there by hand: where
     // following would leave it for the playhead, following waits, as after a scroll.
+    // (The playhead on its whole pixel, as following sees it: at the pane's very edge the two agree.)
     const leaves = followScroll({
-      playheadPx: playheadRef.current * scale,
+      playheadPx: Math.round(playheadRef.current * scale),
       scrollLeft: view.scrollLeft,
       viewPx,
       contentPx,
