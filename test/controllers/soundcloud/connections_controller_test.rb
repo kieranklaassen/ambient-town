@@ -1,6 +1,9 @@
 require "test_helper"
+require "test_helpers/soundcloud_upload_test_helper"
 
 class Soundcloud::ConnectionsControllerTest < ActionDispatch::IntegrationTest
+  include SoundcloudUploadTestHelper
+
   SETUP = "Set SOUNDCLOUD_CLIENT_ID and SOUNDCLOUD_CLIENT_SECRET in the server's environment and restart it."
 
   setup { @user = users(:owner) }
@@ -153,6 +156,51 @@ class Soundcloud::ConnectionsControllerTest < ActionDispatch::IntegrationTest
 
       get soundcloud_connection_path
       assert_nil response.parsed_body["connection"]
+    end
+  end
+
+  test "show includes the account's latest upload, as it reads now" do
+    sign_in_as(@user)
+
+    with_fake_soundcloud do
+      connect
+      create_upload.fail_with "The title is taken."
+      create_upload(user: users(:other), uid: OTHER_UID)
+      stage_upload(uid: OTHER_UID).claim
+
+      get soundcloud_connection_path
+      assert_equal({ "uid" => OTHER_UID, "status" => "sending", "title" => "Drift in D dorian", "description" => "Two sounds, 2′04″.",
+                     "tags" => [ "ambient", "tape loop" ], "sharing" => "private", "byte_size" => 40_000, "bytes_received" => 40_000,
+                     "duration" => 124.5, "permalink_url" => nil, "cover" => "none", "error" => nil, "can_retry" => false,
+                     "username" => "fake-artist" }, response.parsed_body["upload"])
+
+      travel 31.minutes
+      get soundcloud_connection_path
+      assert_equal [ OTHER_UID, "interrupted", true ], response.parsed_body["upload"].values_at("uid", "status", "can_retry")
+      assert_no_match(/token|secret|code|verifier|state/, response.body)
+    end
+  end
+
+  test "destroy is refused while an upload is running, and goes through once it has ended" do
+    sign_in_as(@user)
+
+    with_fake_soundcloud do
+      connect
+      upload = stage_upload
+
+      assert_no_difference -> { SoundcloudConnection.count } do
+        delete soundcloud_connection_path
+      end
+      assert_response :conflict
+      assert_equal({ "error" => "An upload is running; disconnect when it ends." }, response.parsed_body)
+
+      upload.fail_with "The title is taken."
+      assert_difference -> { SoundcloudConnection.count }, -1 do
+        delete soundcloud_connection_path
+      end
+      assert_response :success
+      assert_nil response.parsed_body["connection"]
+      assert_equal [ UID, "failed" ], response.parsed_body["upload"].values_at("uid", "status")
     end
   end
 

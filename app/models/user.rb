@@ -7,6 +7,7 @@ class User < ApplicationRecord
   has_many :arrangements, dependent: :destroy
   has_many :takes, dependent: :destroy
   has_one :soundcloud_connection, dependent: :destroy
+  has_many :soundcloud_uploads, dependent: :destroy
 
   normalizes :email_address, with: ->(e) { e.strip.downcase }
 
