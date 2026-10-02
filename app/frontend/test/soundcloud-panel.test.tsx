@@ -21,7 +21,7 @@ import type {
   SoundcloudStatus,
   SoundcloudUpload,
 } from '@/pages/live/soundcloud/server'
-import SoundcloudPanel, { SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
+import SoundcloudPanel, { ExportUpload, SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
 import { pieceFacts, textFromFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
 import { useSoundcloud, type Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
 import type { SavedSessions } from '@/pages/live/use-saved-sessions'
@@ -41,6 +41,8 @@ const SETUP = "Set SOUNDCLOUD_CLIENT_ID and SOUNDCLOUD_CLIENT_SECRET in the serv
 const RUNNING = 'An upload is running. Disconnect when it has finished.'
 const CUT_OFF = 'The upload was cut off. Look on SoundCloud for the track before sending it again.'
 const REFUSED = 'SoundCloud refused the track: the file is longer than your account has room for.'
+/** How the export panel is set, as the page says it to the Upload panel. */
+const RENDERS = 'WAV, one shot, 0:32 + tail'
 
 const CONNECTED: SoundcloudStatus = {
   configured: true,
@@ -293,6 +295,8 @@ interface Setup {
   file?: RenderedFile | (() => Promise<RenderedFile>)
   /** The panel is opened once the status is read. */
   open?: boolean
+  /** A file the export panel has, with its Upload cell beside the panel's. */
+  exported?: RenderedFile
 }
 
 /** The Upload cell and the header's note on a page of their own, wired the way the live page wires them. */
@@ -303,6 +307,7 @@ async function setup({
   soundOn = true,
   file,
   open = true,
+  exported,
 }: Setup = {}) {
   const held: { soundcloud: Soundcloud | null } = { soundcloud: null }
   const renderPiece = vi.fn(async () => (typeof file === 'function' ? file() : (file ?? rendered(3 * MB))))
@@ -347,12 +352,23 @@ async function setup({
       <div data-lm-theme="graphite">
         <header className="al-bar">
           <SoundcloudNote soundcloud={soundcloud} panelOpen={panelOpen} />
+          {exported && (
+            <ExportUpload
+              soundcloud={soundcloud}
+              format="mp3"
+              onPick={() => {
+                soundcloud.pickFile(exported)
+                setPanelOpen(true)
+              }}
+            />
+          )}
           <SoundcloudPanel
             soundcloud={soundcloud}
             sessions={sessions}
             open={panelOpen}
             onOpenChange={setPanelOpen}
             soundOn={soundOn}
+            renders={RENDERS}
           />
         </header>
       </div>
@@ -734,6 +750,8 @@ describe('uploading', () => {
     expect(stage.textContent).toBe('Uploaded')
     const track = screen.getByTestId('soundcloud-track') as HTMLAnchorElement
     expect(track.getAttribute('href')).toBe(LINK)
+    // Which track the link is to: the latest upload's, by its title.
+    expect(track.textContent).toBe(`Open “${WRITTEN.title}” on SoundCloud`)
     expect(track.getAttribute('target')).toBe('_blank')
     expect(screen.queryByTestId('soundcloud-cover-skipped')).toBeNull()
     expect(button('soundcloud-upload').disabled).toBe(false)
@@ -795,6 +813,91 @@ describe('uploading', () => {
     expect(words('soundcloud-error')).toBe(REFUSED)
     expect(screen.queryByTestId('soundcloud-retry')).toBeNull()
     expect(button('soundcloud-upload').disabled).toBe(false)
+  })
+})
+
+describe('what goes up', () => {
+  /** An MP3 as the export panel hands one over: 0:34 long, 400 KB. */
+  const exported = (peak = 0.5): RenderedFile => ({
+    blob: new Blob([new Uint8Array(400_000)], { type: 'audio/mpeg' }),
+    name: 'ambient-town-2026-10-02-0930.mp3',
+    durationSec: 34.4,
+    peak,
+  })
+
+  it('says a render is made as Export is set, and where a file that was exported is sent from', async () => {
+    const page = await setup()
+    expect(words('soundcloud-source')).toContain(`renders the piece as Export is set: ${RENDERS}`)
+    expect(words('soundcloud-source')).toMatch(/press Upload on it in the Export panel/)
+    expect(screen.queryByTestId('soundcloud-file')).toBeNull()
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('shows the picked file with its length and size, and sends it without a render', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, canRender: false, soundOn: false })
+    expect(button('soundcloud-upload').disabled).toBe(true)
+
+    await doing(() => page.soundcloud.pickFile(exported()))
+    expect(words('soundcloud-file')).toBe('ambient-town-2026-10-02-0930.mp30:34 · 400 KB')
+    expect(screen.queryByTestId('soundcloud-source')).toBeNull()
+    // A file is there to send, with the sound off and nothing on the field.
+    expect(button('soundcloud-upload').disabled).toBe(false)
+    expect(screen.queryByTestId('soundcloud-upload-note')).toBeNull()
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await press('soundcloud-upload')
+    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(fake.created).toHaveLength(1)
+    expect(fake.created[0]).toMatchObject({ byteSize: 400_000, contentType: 'audio/mpeg', durationSec: 34.4 })
+    // The pick was for this upload: the next one renders again.
+    expect(screen.queryByTestId('soundcloud-file')).toBeNull()
+    expect(words('soundcloud-source')).toContain(RENDERS)
+  })
+
+  it('picks a file from its Upload in the export panel, opens on it, and sends nothing yet', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake, open: false, exported: exported() })
+    expect(screen.queryByTestId('soundcloud-file')).toBeNull()
+
+    await press('export-upload-mp3')
+    expect(words('soundcloud-file')).toContain('ambient-town-2026-10-02-0930.mp3')
+    expect(fake.created).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    // One upload at a time: while it runs, another file cannot be picked over it.
+    fake.state.holding = true
+    await press('soundcloud-upload')
+    expect(button('export-upload-mp3').disabled).toBe(true)
+    expect(button('soundcloud-file-clear').disabled).toBe(true)
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('goes back to rendering on Render', async () => {
+    const page = await setup()
+    await doing(() => page.soundcloud.pickFile(exported()))
+    await press('soundcloud-file-clear')
+    expect(page.soundcloud.file).toBeNull()
+    expect(screen.queryByTestId('soundcloud-file')).toBeNull()
+    expect(words('soundcloud-source')).toContain(RENDERS)
+
+    await press('soundcloud-upload')
+    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+  })
+
+  it('says a picked file that clips is mended by exporting again', async () => {
+    const fake = fakeServer()
+    const page = await setup({ fake })
+    await doing(() => page.soundcloud.pickFile(exported(1.2)))
+    await press('soundcloud-upload')
+    expect(words('soundcloud-clipped')).toBe(
+      'ambient-town-2026-10-02-0930.mp3 clips by 1.6 dB. Export again with the master lower, or send it as it is.',
+    )
+    expect(fake.created).toHaveLength(0)
+
+    await press('soundcloud-upload-anyway')
+    expect(fake.created).toHaveLength(1)
+    expect(page.renderPiece).not.toHaveBeenCalled()
   })
 })
 

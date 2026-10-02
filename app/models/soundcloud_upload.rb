@@ -4,7 +4,9 @@
 # so that asking twice makes one upload.
 class SoundcloudUpload < ApplicationRecord
   UID = /\A[A-Za-z0-9_-]{8,64}\z/
-  AUDIO_CONTENT_TYPES = %w[ audio/wav audio/x-wav audio/wave audio/vnd.wave ].freeze
+  # What the page exports, under the names browsers give the two, and what a file of each is called.
+  AUDIO_FORMATS = { "audio/wav" => "wav", "audio/x-wav" => "wav", "audio/wave" => "wav", "audio/vnd.wave" => "wav",
+                    "audio/mpeg" => "mp3" }.freeze
   COVER_CONTENT_TYPE = "image/jpeg"
   SHARINGS = %w[ private public ].freeze
 
@@ -25,6 +27,7 @@ class SoundcloudUpload < ApplicationRecord
 
   TRANSFER_STOPPED = "The transfer stopped before the server had the whole piece. Press Upload to send it again."
   CUT_OFF = "The upload was cut off. Look on SoundCloud for the track before sending it again."
+  GAVE_WAY = "Another upload took its place."
 
   # Staged audio is a plain file beside the databases, on the one volume the server keeps.
   # Tests stage theirs elsewhere.
@@ -42,7 +45,7 @@ class SoundcloudUpload < ApplicationRecord
   validates :sharing, inclusion: { in: SHARINGS, message: "must be private or public" }
   validates :byte_size, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: Soundcloud::BYTE_LIMIT,
     message: "must be a number of bytes up to #{Soundcloud::BYTE_LIMIT / 1.megabyte} MB" }
-  validates :content_type, inclusion: { in: AUDIO_CONTENT_TYPES, message: "must be audio/wav" }
+  validates :content_type, inclusion: { in: AUDIO_FORMATS.keys, message: "must be audio/wav or audio/mpeg" }
   validate :tags_must_be_few_and_short
   validate :cover_must_be_a_small_jpeg
 
@@ -58,6 +61,12 @@ class SoundcloudUpload < ApplicationRecord
     # One upload runs at a time per account.
     def active_for?(user)
       where(user: user, status: ACTIVE).any?(&:active?)
+    end
+
+    # An upload whose audio is still arriving has sent nothing to SoundCloud, so the next one
+    # takes its place: the page that was sending it has let it go.
+    def make_way_for_another(user)
+      where(user: user, status: "receiving").update_all(status: "failed", error: GAVE_WAY, updated_at: Time.current)
     end
 
     # An account never holds more than one piece: a new upload takes the place of every earlier one's audio.
@@ -97,9 +106,10 @@ class SoundcloudUpload < ApplicationRecord
     status.in?(STOPPED)
   end
 
-  # Whether it can be sent again without the page rendering the piece again.
+  # Whether it can be sent again without the page rendering the piece again. Never once
+  # SoundCloud is known to have made the track: sending it again would make a second one.
   def can_retry?
-    stopped? && staged? && !expired?
+    stopped? && urn.blank? && staged? && !expired?
   end
 
   # What the page shows of the upload.
@@ -111,7 +121,7 @@ class SoundcloudUpload < ApplicationRecord
 
   # The file is named by the server alone: by whose it is and which upload.
   def staged_path
-    staging_root.join(user_id.to_s, "#{id}.wav")
+    staging_root.join(user_id.to_s, "#{id}.#{AUDIO_FORMATS.fetch(content_type)}")
   end
 
   def remove_staged_audio
@@ -182,9 +192,10 @@ class SoundcloudUpload < ApplicationRecord
     update!(status: "failed", error: sentence)
   end
 
-  # Nobody can say whether SoundCloud made the track.
+  # It ended without a word on how. When SoundCloud is known to have made the track, the piece
+  # is up, and all that may be missing is its cover. Otherwise nobody can say whether it did.
   def interrupt
-    update!(status: "interrupted", error: CUT_OFF)
+    urn.present? ? complete(cover.attached? ? "skipped" : "none") : update!(status: "interrupted", error: CUT_OFF)
   end
 
   # Back in the queue with the text and the sharing the panel holds now. The staged audio and

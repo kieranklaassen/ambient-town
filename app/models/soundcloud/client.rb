@@ -20,8 +20,8 @@ class Soundcloud::Client
   # Every track goes up under this genre.
   GENRE = "Ambient"
 
-  # What the page renders and draws: a WAV file and a JPEG.
-  AUDIO = { filename: "track.wav", content_type: "audio/wav" }.freeze
+  # What the page exports and draws: a WAV or an MP3, told apart by the file's extension, and a JPEG.
+  AUDIO_TYPES = { ".wav" => "audio/wav", ".mp3" => "audio/mpeg" }.freeze
   COVER = { filename: "cover.jpg", content_type: "image/jpeg" }.freeze
 
   Tokens = Data.define(:access_token, :refresh_token, :expires_at)
@@ -63,7 +63,7 @@ class Soundcloud::Client
     File.open(path, "rb") do |audio|
       form = Soundcloud::Multipart.new({ "track[title]" => title, "track[description]" => description,
         "track[tag_list]" => tag_list(tags), "track[genre]" => GENRE, **exposure(sharing),
-        "track[asset_data]" => Soundcloud::Multipart::Upload.new(io: audio, **AUDIO) }, &progress)
+        "track[asset_data]" => audio_part(audio, File.extname(path)) }, &progress)
 
       track = answer_to(form_request(Net::HTTP::Post, "/tracks", form))
       Track.new(urn: track["urn"], permalink_url: track["permalink_url"])
@@ -81,6 +81,11 @@ class Soundcloud::Client
   end
 
   private
+    # The file as the form's part. SoundCloud is told what it is by the name and the type.
+    def audio_part(io, extension)
+      Soundcloud::Multipart::Upload.new(io: io, filename: "track#{extension}", content_type: AUDIO_TYPES.fetch(extension))
+    end
+
     # Who may hear the track, and that nobody may take the file. A field left out or left empty
     # would get SoundCloud's default, public and downloadable, so only the word public is public.
     def exposure(sharing)

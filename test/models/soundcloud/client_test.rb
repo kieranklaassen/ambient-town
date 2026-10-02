@@ -89,9 +89,23 @@ class Soundcloud::ClientTest < ActiveSupport::TestCase
                      "track[tag_list]" => "drone", "track[genre]" => "Ambient", "track[sharing]" => "private",
                      "track[downloadable]" => "false" }, sent.fields)
       assert_equal AUDIO, sent.files["track[asset_data]"].body
-      assert_equal "audio/wav", sent.files["track[asset_data]"].content_type
+      assert_equal [ "track.wav", "audio/wav" ], sent.files["track[asset_data]"].to_h.values_at(:filename, :content_type)
 
       assert_equal [ "soundcloud:tracks:1", "https://soundcloud.com/fake-artist/track-1" ], [ track.urn, track.permalink_url ]
+    end
+  end
+
+  test "sends an MP3 under its own name and type" do
+    with_fake_soundcloud do |fake|
+      mp3 = Tempfile.create([ "piece", ".mp3" ], binmode: true).tap { |file| file.write(AUDIO) && file.close }
+
+      Soundcloud::Client.new(access_token: fake.issue_tokens[:access_token])
+        .create_track(path: mp3.path, title: "Drift", description: "Two sounds.", tags: [], sharing: "private")
+
+      sent = fake.requests.last.files["track[asset_data]"]
+      assert_equal [ "track.mp3", "audio/mpeg", AUDIO ], [ sent.filename, sent.content_type, sent.body ]
+    ensure
+      File.delete(mp3.path) if mp3
     end
   end
 

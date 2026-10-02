@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
-import { saveCover } from '../export-file'
+import { formatDuration, formatFileSize, saveCover } from '../export-file'
 import HeaderPanel, { PanelNote } from '../header-panel'
 import { csrfToken } from '../saved-sessions'
 import { SignInForm, messageOf } from '../session-controls'
@@ -49,7 +49,7 @@ function stageWords(stage: UploadStage): string {
   return `${STAGE_WORDS.sending} ${megabytes(stage.sentBytes)} of ${megabytes(stage.totalBytes)} MB`
 }
 
-/** How far over full scale a render is, as Export says it. */
+/** How far over full scale a file is, as Export says it. */
 const clipsBy = (overDb: number): string => `${overDb.toFixed(1)} dB`
 
 /** The tags as typed on one line, split at the commas, within what SoundCloud takes. */
@@ -412,6 +412,8 @@ function heldBack(soundcloud: Soundcloud, soundOn: boolean): { note: string; inf
   if (isRunning(soundcloud.stage)) {
     return { note: 'An upload is running.', info: 'An upload is running. This waits until it has ended.' }
   }
+  // A file that was exported is there to send, with the sound on or off.
+  if (soundcloud.file !== null) return null
   if (!soundOn) {
     return {
       note: 'The sound is off. Start it to render the piece.',
@@ -427,14 +429,70 @@ function heldBack(soundcloud: Soundcloud, soundOn: boolean): { note: string; inf
   return null
 }
 
-/** Private or Public, Upload, and where the upload is: its stage, how much has gone, and how it ended. */
-function UploadControls({ soundcloud, soundOn }: { soundcloud: Soundcloud; soundOn: boolean }) {
-  const { stage, sharing, latest } = soundcloud
+/**
+ * What goes up: the exported file picked for it in the export panel, with a
+ * way back to rendering, or a line saying how the piece will be rendered.
+ */
+function Source({ soundcloud, renders }: { soundcloud: Soundcloud; renders: string }) {
+  const { file } = soundcloud
+  if (!file) {
+    return (
+      <PanelNote testId="soundcloud-source">
+        Upload renders the piece as Export is set: {renders}. To send a file you exported, press Upload on it in the
+        Export panel.
+      </PanelNote>
+    )
+  }
+  const facts = `${formatDuration(file.durationSec)} · ${formatFileSize(file.blob.size)}`
+  return (
+    <div className="al-bar flex h-5 border-b border-al-border">
+      <p
+        className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-[10px] text-al-muted"
+        title={`${file.name} · ${facts}`}
+        data-testid="soundcloud-file"
+        {...infoProps(
+          'File to upload',
+          'The exported file that goes up, picked with its Upload in the Export panel: exactly what was exported and measured there. It is for one upload.',
+        )}
+      >
+        <span className="min-w-0 truncate text-al-text">{file.name}</span>
+        <span className="shrink-0 font-mono tabular-nums">{facts}</span>
+      </p>
+      <button
+        type="button"
+        onClick={() => soundcloud.pickFile(null)}
+        disabled={isRunning(soundcloud.stage)}
+        className="al-cell w-20 border-l border-r-0"
+        data-testid="soundcloud-file-clear"
+        {...infoProps(
+          'Render instead',
+          `Lets the picked file go. Upload then renders the piece as Export is set: ${renders}.`,
+        )}
+      >
+        Render
+      </button>
+    </div>
+  )
+}
+
+/** What goes up, Private or Public, Upload, and where the upload is: its stage, how much has gone, and how it ended. */
+function UploadControls({
+  soundcloud,
+  soundOn,
+  renders,
+}: {
+  soundcloud: Soundcloud
+  soundOn: boolean
+  renders: string
+}) {
+  const { stage, sharing, latest, file } = soundcloud
   const isPublic = sharing === 'public'
   const held = heldBack(soundcloud, soundOn)
+  const what = file ? `Puts ${file.name}` : 'Renders the piece as Export is set and puts it'
 
   return (
     <>
+      <Source soundcloud={soundcloud} renders={renders} />
       <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Who can hear the track">
         {SHARINGS.map((entry) => (
           <button
@@ -463,8 +521,8 @@ function UploadControls({ soundcloud, soundOn }: { soundcloud: Soundcloud; sound
             isPublic ? 'Upload publicly' : 'Upload',
             held?.info ??
               (isPublic
-                ? 'Renders the piece as Export does and puts it on SoundCloud for anyone to hear, with the cover and the text above. It is never offered for download there.'
-                : 'Renders the piece as Export does and puts it on SoundCloud as a private track, with the cover and the text above. It is never offered for download there.'),
+                ? `${what} on SoundCloud for anyone to hear, with the cover and the text above. It is never offered for download there.`
+                : `${what} on SoundCloud as a private track, with the cover and the text above. It is never offered for download there.`),
           )}
         >
           {isPublic ? 'Upload publicly' : 'Upload'}
@@ -494,7 +552,9 @@ function UploadControls({ soundcloud, soundOn }: { soundcloud: Soundcloud; sound
       {stage.kind === 'clipped' && (
         <>
           <PanelNote testId="soundcloud-clipped">
-            The render clips by {clipsBy(stage.overDb)}. Lower the master and press Upload, or send it as it is.
+            {file
+              ? `${file.name} clips by ${clipsBy(stage.overDb)}. Export again with the master lower, or send it as it is.`
+              : `The render clips by ${clipsBy(stage.overDb)}. Lower the master and press Upload, or send it as it is.`}
           </PanelNote>
           <div className="al-bar flex h-5 border-b border-al-border">
             <button
@@ -504,7 +564,7 @@ function UploadControls({ soundcloud, soundOn }: { soundcloud: Soundcloud; sound
               data-testid="soundcloud-upload-anyway"
               {...infoProps(
                 'Upload anyway',
-                'Sends the render as it is, clipping and all, without rendering again. To mend it instead, lower the master and press Upload.',
+                'Sends the file as it is, clipping and all, without rendering again. To mend it instead, lower the master and render again.',
               )}
             >
               Upload anyway
@@ -518,14 +578,15 @@ function UploadControls({ soundcloud, soundOn }: { soundcloud: Soundcloud; sound
           href={latest.permalinkUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className={`al-tab ${LINK}`}
+          className={`al-tab truncate ${LINK}`}
+          title={latest.title}
           data-testid="soundcloud-track"
           {...infoProps(
             'Track on SoundCloud',
-            'Opens the track on SoundCloud in a new tab. Sharing it, editing it and deleting it are done there.',
+            'Opens the track on SoundCloud in a new tab: the account\'s latest upload, by its title. Sharing it, editing it and deleting it are done there.',
           )}
         >
-          Open the track on SoundCloud
+          Open “{latest.title}” on SoundCloud
         </a>
       )}
       {stage.kind === 'done' && latest?.cover === 'skipped' && (
@@ -568,10 +629,12 @@ function Service({
   soundcloud,
   sessions,
   soundOn,
+  renders,
 }: {
   soundcloud: Soundcloud
   sessions: SavedSessions
   soundOn: boolean
+  renders: string
 }) {
   const { service, connection } = soundcloud
   if (soundcloud.unavailable !== null) {
@@ -629,8 +692,41 @@ function Service({
   return (
     <>
       <AccountRow soundcloud={soundcloud} connection={connection} />
-      <UploadControls soundcloud={soundcloud} soundOn={soundOn} />
+      <UploadControls soundcloud={soundcloud} soundOn={soundOn} renders={renders} />
     </>
+  )
+}
+
+/**
+ * Upload beside a file in the export panel: that file is picked to go up,
+ * and the page opens the Upload panel on it. Nothing is sent by this press.
+ */
+export function ExportUpload({
+  soundcloud,
+  format,
+  onPick,
+}: {
+  soundcloud: Soundcloud
+  format: 'wav' | 'mp3'
+  onPick: () => void
+}) {
+  const running = isRunning(soundcloud.stage)
+  return (
+    <button
+      type="button"
+      onClick={onPick}
+      disabled={running}
+      className="al-cell w-10 border-r-0 px-0"
+      data-testid={`export-upload-${format}`}
+      {...infoProps(
+        'Upload the file',
+        running
+          ? 'An upload to SoundCloud is running. This waits until it has ended.'
+          : 'Opens the Upload panel with this file picked to go up to SoundCloud: exactly what was exported and measured here, with the cover and the text of the piece. Nothing is sent until you press Upload there.',
+      )}
+    >
+      Upload
+    </button>
   )
 }
 
@@ -643,6 +739,8 @@ interface SoundcloudPanelProps {
   onOpenChange: (open: boolean) => void
   /** The audio is running: without it nothing can be rendered. */
   soundOn: boolean
+  /** How Export is set, in a few words: what a render for an upload will be. */
+  renders: string
 }
 
 /**
@@ -650,7 +748,14 @@ interface SoundcloudPanelProps {
  * in every state, since they need no SoundCloud; what stands under them is
  * decided by where the server and the account are.
  */
-export default function SoundcloudPanel({ soundcloud, sessions, open, onOpenChange, soundOn }: SoundcloudPanelProps) {
+export default function SoundcloudPanel({
+  soundcloud,
+  sessions,
+  open,
+  onOpenChange,
+  soundOn,
+  renders,
+}: SoundcloudPanelProps) {
   const running = isRunning(soundcloud.stage)
   return (
     <HeaderPanel
@@ -677,7 +782,7 @@ export default function SoundcloudPanel({ soundcloud, sessions, open, onOpenChan
       {/* The sign-in is what a signed-out panel waits for, so the focus starts there and not in Title. */}
       <TextFields soundcloud={soundcloud} focusTitle={soundcloud.unavailable !== null || soundcloud.signedIn} />
       <TextActions soundcloud={soundcloud} />
-      <Service soundcloud={soundcloud} sessions={sessions} soundOn={soundOn} />
+      <Service soundcloud={soundcloud} sessions={sessions} soundOn={soundOn} renders={renders} />
     </HeaderPanel>
   )
 }
@@ -699,7 +804,7 @@ function noteOf(stage: UploadStage): { text: string; info: string; error?: boole
     case 'clipped':
       return {
         text: `Clips by ${clipsBy(stage.overDb)}: open Upload to send it anyway`,
-        info: 'The render for the upload is over full scale, so nothing was sent. Upload in this bar opens the panel, to send it as it is; or lower the master and upload again.',
+        info: 'The file for the upload is over full scale, so nothing was sent. Upload in this bar opens the panel, to send it as it is; or lower the master and upload again.',
       }
     case 'done':
       return {

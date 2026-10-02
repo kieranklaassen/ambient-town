@@ -75,16 +75,18 @@ import {
   saveBlob,
   saveCover,
   summarizeExport,
+  type ExportFile,
   type ExportNote,
   type ExportResult,
   type RenderedFile,
 } from './export-file'
 import { runExport, type ExportProgress } from './export-job'
-import ExportPanel from './export-panel'
+import ExportPanel, { lengthLine } from './export-panel'
 import {
   passesToComeRound,
   readStoredExportChoices,
   storeExportChoices,
+  uploadFormat,
   type ExportSettings,
 } from './export-settings'
 import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
@@ -146,7 +148,7 @@ import { droppedStroke, type DraggedSample, type SampleDragPayload } from './sam
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
-import SoundcloudPanel, { SoundcloudNote } from './soundcloud/soundcloud-panel'
+import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { toggleStrip } from './mix-keys'
@@ -1157,14 +1159,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /**
    * What Upload sends when no exported file was picked for it: an export as
-   * the panel is set, kept in the panel and not saved. Of a WAV and an MP3
-   * the WAV goes up, since SoundCloud makes its own smaller copies.
+   * the panel is set, kept in the panel and not saved. Where the panel says
+   * both, the WAV goes up: SoundCloud makes its own smaller copies.
    */
   async function renderForUpload(): Promise<RenderedFile> {
     if (!engineRef.current) throw new Error('The sound is off: start it to render the piece.')
-    const result = await produceExport(exportSettings)
+    const result = await produceExport({ ...exportSettings, format: uploadFormat(exportSettings.format) })
     if (!result) throw new Error('An export is running. Upload when it is done.')
-    return renderedFile(result, result.files.find((file) => file.format === 'wav') ?? result.files[0])
+    return renderedFile(result, result.files[0])
   }
 
   // Every sound with a stroke on the field gets decoded once there is an
@@ -1744,6 +1746,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setUnplayableNote(null)
     setExportNote(null)
     setExportResult(null)
+    // A file picked to go up was the session's that is leaving.
+    soundcloud.pickFile(null)
     setSessionError(null)
     // A sound that could not be fetched for the last session may be there for this one.
     failedLoadsRef.current.clear()
@@ -1827,6 +1831,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   // The Upload cell's panel; the header's note about an upload shows while it is shut.
   const [uploadOpen, setUploadOpen] = useState(false)
+  // How a render for an upload will be, as the export panel is set: `WAV, one shot, 0:32 + tail`.
+  const uploadRenders = [
+    uploadFormat(exportSettings.format).toUpperCase(),
+    exportSettings.shape === 'loop' ? 'loop' : 'one shot',
+    lengthLine(exportSettings),
+  ].join(', ')
+
+  /** A file's Upload in the export panel: that file goes up, and the Upload panel opens on it. */
+  function uploadExported(file: ExportFile, result: ExportResult) {
+    soundcloud.pickFile(renderedFile(result, file))
+    setExportOpen(false)
+    setUploadOpen(true)
+  }
 
   /**
    * A press on the field takes the keys with it. The field keeps a press from
@@ -2406,6 +2423,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       await exportAudio({ ...exportSettings, ...settings })
     },
     saveCover: () => saveCover(soundcloud.coverJpeg),
+    pickUploadFile: (format) => {
+      if (format === null) {
+        soundcloud.pickFile(null)
+        return true
+      }
+      const file = exportResult?.files.find((each) => each.format === format)
+      if (!exportResult || !file) return false
+      soundcloud.pickFile(renderedFile(exportResult, file))
+      return true
+    },
   }
   agent.pageRef.current = page
 
@@ -2680,6 +2707,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onSave={(file) => saveBlob(file.blob, file.name)}
             sampleRate={started ? (engineRef.current?.context.sampleRate ?? null) : null}
             comesRound={exportComesRound}
+            // Where there is no server to upload through, a file has nowhere to go from here.
+            fileActions={
+              soundcloud.available
+                ? (file, result) => (
+                    <ExportUpload
+                      soundcloud={soundcloud}
+                      format={file.format}
+                      onPick={() => uploadExported(file, result)}
+                    />
+                  )
+                : undefined
+            }
           />
           <SoundcloudPanel
             soundcloud={soundcloud}
@@ -2687,6 +2726,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             open={uploadOpen}
             onOpenChange={setUploadOpen}
             soundOn={started}
+            renders={uploadRenders}
           />
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />

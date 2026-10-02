@@ -139,7 +139,7 @@ An agent exports with `export_audio` (`format`, `shape`, `passes`) and reads the
 
 ### Upload to SoundCloud
 
-**Upload** beside Export puts the piece on your own SoundCloud account: the same render as Export, a cover drawn in code from the strokes in the theme's colours, and a title, description and tags written from the piece (**Draft** asks the agent's model for better ones). The track is private unless the panel is switched to Public for that upload. It goes through the Rails app, which holds the SoundCloud sign-in, so it needs the signed-in hosted app and a SoundCloud app of your own (`SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET`); the static build and the desktop app give the cover and the text only. An agent has `get_soundcloud`, `set_soundcloud` and `upload_to_soundcloud`, which sends private tracks only. Nothing has been sent to the real SoundCloud yet: set-up, how it works and what to look at on the first upload are in [`docs/soundcloud.md`](docs/soundcloud.md).
+**Upload** beside Export puts the piece on your own SoundCloud account: a file you exported (**Upload** beside it in the Export panel) or a render made as Export is set, a cover drawn in code from the strokes in the theme's colours, and a title, description and tags written from the piece (**Draft** asks the agent's model for better ones). The track is private unless the panel is switched to Public for that upload. It goes through the Rails app, which holds the SoundCloud sign-in, so it needs the signed-in hosted app and a SoundCloud app of your own (`SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET`); the static build and the desktop app give the cover and the text only. An agent has `get_soundcloud`, `set_soundcloud` and `upload_to_soundcloud`, which sends private tracks only. Nothing has been sent to the real SoundCloud yet: set-up, how it works and what to look at on the first upload are in [`docs/soundcloud.md`](docs/soundcloud.md).
 
 ### Live input and looping
 
@@ -213,7 +213,7 @@ The window's chat needs the Rails app and a key (next section). The static build
 
 ### The agent's model and key
 
-The agent's tools live in the browser and run there. The Rails app's part is one endpoint, `POST /agent/turns` (`app/models/agent/turn.rb`): it takes the conversation so far and the browser's tool definitions, asks a language model for the next message through [RubyLLM](https://rubyllm.com), and hands back that message with the tool calls it wants run. It runs no tool and stores nothing.
+The agent's tools live in the browser and run there. The Rails app's part is one endpoint, `POST /agent/turns` (`app/models/agent/turn.rb`): it takes the conversation so far and the browser's tool definitions, asks a language model for the next message through [RubyLLM](https://rubyllm.com), and hands back that message with the tool calls it wants run. It runs no tool and stores nothing. The three SoundCloud tools are the one case where a tool's work leaves the browser: they ask the Rails app's SoundCloud endpoints exactly as the Upload panel does ([`docs/soundcloud.md`](docs/soundcloud.md)).
 
 The key is yours to supply and is never committed. Without one the app works as before and the endpoint answers 503, naming the variable to set.
 

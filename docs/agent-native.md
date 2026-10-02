@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-156 things a person can do: 149 an agent can do too, through 115 tools, and 7 only a person can.
+158 things a person can do: 150 an agent can do too, through 115 tools, and 8 only a person can.
 
 <!-- summary:end -->
 
@@ -190,7 +190,7 @@ A new control needs its tool and its row:
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
-| Sign in and out | Header, Sign in (and under Open and Save while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
+| Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane and the settings menu | Header, Agent; header, gear; Mod+, opens the settings | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
 ### Transport and history
@@ -362,7 +362,7 @@ A new control needs its tool and its row:
 | Set how many passes an export holds | Export panel, Length | `export_audio` |  |
 | See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
 | Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |
-| See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | Header, Upload, which opens the panel; the note beside it while an upload runs; in the panel, the account's name and "Open the track on SoundCloud" | `get_soundcloud` | The tool returns what the panel shows, both links included. The cover is its variation number: no picture is in a tool's answer. Opening the panel is the person's view. |
+| See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | Header, Upload, which opens the panel; the note beside it while an upload runs; in the panel, the account's name and the link to the track | `get_soundcloud` | The tool returns what the panel shows, both links included. The cover is its variation number: no picture is in a tool's answer. Opening the panel is the person's view. |
 | Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it | Upload panel, Connect, Connect again and Disconnect | Person only | Connecting is the person approving the app on SoundCloud's own page, and the account is theirs to let go of. get_soundcloud says which account is connected, and with waitSec waits for the person to connect one. |
 | Write the title, the description and the tags that go up with the track | Upload panel, Title, Description and Tags | `set_soundcloud` | They start as text written from the piece. A field that was set stops following the piece, for a person and an agent alike. |
 | Have the model draft the title, the description and the tags | Upload panel, Draft | `set_soundcloud` | With draft. Rails app, signed in, with a model key on the server; otherwise the tool says why and the text stays. |
@@ -370,9 +370,11 @@ A new control needs its tool and its row:
 | Draw another cover from the same piece | Upload panel, Another | `set_soundcloud` | Another steps to the next one. The agent names the variation, so it can also go back to one. |
 | Save the cover as a JPEG file | Upload panel, Download cover | `set_soundcloud` | With saveCover. The file lands in the person's downloads. |
 | Choose who can hear the track: private or public | Upload panel, Private and Public | `set_soundcloud` | The agent can set either for the person. The panel goes back to private after each upload. |
-| Upload the piece to SoundCloud, with its cover and text | Upload panel, Upload; Upload publicly while Public is chosen | `upload_to_soundcloud` | The agent's upload is always a private track: the tool refuses while the panel is set to Public, since publishing publicly is the person's own press. Rails app, signed in, with a SoundCloud account connected. |
-| Send a render that clips to SoundCloud as it is | Upload panel, Upload anyway | `upload_to_soundcloud` | With allowClipping, after a call that stopped on the clip: the same render goes up, without rendering again. |
-| Send a failed or cut-off upload again, from the file the server kept | Upload panel, Send again | `upload_to_soundcloud` | With retry, and never by itself. After a cut-off the track may already be on SoundCloud, so the person looks there first. |
+| Pick an exported file to go up as it is, or go back to a new render | Export panel, a file's Upload; Upload panel, Render | `set_soundcloud` | With file: wav or mp3 is that file of the last export, and render lets the pick go. A pick is for one upload. |
+| Upload the piece to SoundCloud as a private track, with its cover and text | Upload panel, Upload | `upload_to_soundcloud` | What goes up is the picked file, or a render made as the export panel is set. Rails app, signed in, with a SoundCloud account connected. |
+| Upload the piece to SoundCloud for anyone to hear | Upload panel, Upload publicly while Public is chosen | Person only | A public track cannot be made private again from here, so publishing is the person's own press. The agent's upload is always private: upload_to_soundcloud refuses while the panel is set to Public. |
+| Send a file that clips to SoundCloud as it is | Upload panel, Upload anyway | `upload_to_soundcloud` | With allowClipping, after a call that stopped on the clip: the same file goes up, without rendering again. |
+| Send a failed or cut-off upload again, from the file the server kept | Upload panel, Send again | `upload_to_soundcloud` | With retry, and never by itself. After a cut-off the track may already be on SoundCloud: the tool sends nothing more until the person has looked there, and is then told so with notOnSoundcloud. |
 
 <!-- matrix:end -->
 
@@ -537,7 +539,7 @@ A new control needs its tool and its row:
 | `export_audio` | Export to a file | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
-| `upload_to_soundcloud` | Upload to SoundCloud | needs audio, cannot be undone |
+| `upload_to_soundcloud` | Upload to SoundCloud | cannot be undone |
 | `get_map` | Read the key and MIDI maps | reads only |
 | `set_map_mode` | Key or MIDI Map mode |  |
 | `map_control` | Map a key or controller |  |

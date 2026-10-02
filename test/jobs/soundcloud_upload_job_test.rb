@@ -224,6 +224,44 @@ class SoundcloudUploadJobTest < ActiveJob::TestCase
     end
   end
 
+  test "a job that stops after SoundCloud made the track leaves no way to make a second" do
+    with_fake_soundcloud do |fake|
+      connect_to(fake)
+      upload = stage_upload(cover: true)
+      # The track is made and kept, and then the job is gone: the cover is never asked for.
+      assert upload.claim
+      upload.made Soundcloud::Client.new(access_token: @user.soundcloud_connection.access_token)
+        .create_track(path: upload.staged_path, title: upload.title, description: upload.description, tags: upload.tags, sharing: upload.sharing)
+
+      SoundcloudUploadJob.perform_now(upload)
+
+      upload.reload
+      assert_equal [ "done", "skipped", "https://soundcloud.com/fake-artist/track-1" ], [ upload.status, upload.cover_status, upload.permalink_url ]
+      assert_not_predicate upload, :can_retry?
+      assert_equal 1, fake.tracks.size
+    end
+  end
+
+  test "a failure after SoundCloud made the track ends done, not cut off" do
+    with_fake_soundcloud do |fake|
+      connect_to(fake)
+      upload = stage_upload
+      # Saying it is done fails the first time, as when the database is busy.
+      tries = 0
+      upload.define_singleton_method(:complete) do |cover_status|
+        raise ActiveRecord::StatementTimeout, "database is locked" if (tries += 1) == 1
+        super(cover_status)
+      end
+
+      SoundcloudUploadJob.perform_now(upload)
+
+      upload.reload
+      assert_equal [ "done", "none", "https://soundcloud.com/fake-artist/track-1" ], [ upload.status, upload.cover_status, upload.permalink_url ]
+      assert_not_predicate upload, :can_retry?
+      assert_equal 1, fake.tracks.size
+    end
+  end
+
   test "an upload that is done is left alone" do
     with_fake_soundcloud do |fake|
       connect_to(fake)

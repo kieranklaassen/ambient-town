@@ -47,12 +47,19 @@ class SoundcloudUploadTest < ActiveSupport::TestCase
     assert_equal "", create_upload(description: nil).description
   end
 
-  test "takes a WAV file of up to 500 MB" do
+  test "takes a WAV or an MP3 file of up to 500 MB" do
     assert_empty errors_with(byte_size: 500.megabytes, content_type: "audio/x-wav")
+    assert_empty errors_with(content_type: "audio/mpeg")
 
     assert_equal [ "Byte size must be a number of bytes up to 500 MB" ], errors_with(byte_size: 500.megabytes + 1)
     assert_equal [ "Byte size must be a number of bytes up to 500 MB" ], errors_with(byte_size: 0)
-    assert_equal [ "Content type must be audio/wav" ], errors_with(content_type: "text/plain")
+    assert_equal [ "Content type must be audio/wav or audio/mpeg" ], errors_with(content_type: "text/plain")
+    assert_equal [ "Content type must be audio/wav or audio/mpeg" ], errors_with(content_type: "audio/ogg")
+  end
+
+  test "stages its audio under the name of what it is" do
+    assert_equal ".wav", create_upload.staged_path.extname
+    assert_equal ".mp3", create_upload(uid: OTHER_UID, content_type: "audio/mpeg").staged_path.extname
   end
 
   test "takes a JPEG under 2 MB as its cover" do
@@ -183,6 +190,42 @@ class SoundcloudUploadTest < ActiveSupport::TestCase
     assert_predicate upload, :can_retry?
     travel 2.hours
     assert_not_predicate upload, :can_retry?
+  end
+
+  test "cannot be sent again once SoundCloud is known to have made the track" do
+    upload = stage_upload.tap { |staged| staged.fail_with "No." }
+    assert_predicate upload, :can_retry?
+
+    upload.made Soundcloud::Client::Track.new(urn: "soundcloud:tracks:1", permalink_url: "https://soundcloud.com/fake-artist/track-1")
+
+    assert_not_predicate upload, :can_retry?
+    assert_not upload.summary[:can_retry]
+  end
+
+  test "ending without a word after the track was made ends done, with the cover left off" do
+    track = Soundcloud::Client::Track.new(urn: "soundcloud:tracks:1", permalink_url: "https://soundcloud.com/fake-artist/track-1")
+    with_cover = stage_upload(cover: true).tap { |staged| staged.claim }
+    with_cover.made track
+    with_cover.interrupt
+    assert_equal [ "done", "skipped", nil ], [ with_cover.status, with_cover.cover_status, with_cover.error ]
+    assert_not File.exist?(with_cover.staged_path)
+
+    without = stage_upload(uid: OTHER_UID).tap { |staged| staged.claim }
+    without.made track
+    without.interrupt
+    assert_equal [ "done", "none" ], [ without.status, without.cover_status ]
+  end
+
+  test "one still taking audio makes way for another, and one that has all of it does not" do
+    receiving = create_upload
+    assert_equal 1, SoundcloudUpload.make_way_for_another(@user)
+    assert_equal [ "failed", "Another upload took its place." ], [ receiving.reload.status, receiving.error ]
+    assert_not SoundcloudUpload.active_for?(@user)
+
+    queued = stage_upload(uid: OTHER_UID)
+    assert_equal 0, SoundcloudUpload.make_way_for_another(@user)
+    assert_equal "queued", queued.reload.status
+    assert SoundcloudUpload.active_for?(@user)
   end
 
   test "cannot be sent again once its audio is gone" do

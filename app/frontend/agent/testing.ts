@@ -32,6 +32,7 @@ import type { SampleItem } from '@/pages/live/sample-library'
 import { ServerError, packSession, sessionName, unpackSession } from '@/pages/live/saved-sessions'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
+import { EXPORT_MIME, overFullScaleDb } from '@/pages/live/export-file'
 import { NO_SERVER, isRunning } from '@/pages/live/soundcloud/use-soundcloud'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
@@ -297,10 +298,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }),
   }
   let uploadsMade = 0
-  /** Rails has the upload: the panel goes back to private, and the upload ends as SoundCloud answers. */
+  /** Rails has the upload: the panel goes back to private with no file picked, and the upload ends as SoundCloud answers. */
   const publish = async (upload: SoundcloudUpload) => {
     soundcloud.latest = upload
     soundcloud.sharing = 'private'
+    soundcloud.file = null
     soundcloud.stage = { kind: 'publishing' }
     const ended = { ...upload, ...(await soundcloudRun.answer(upload)) }
     soundcloud.latest = ended
@@ -369,6 +371,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setVariation: (variation) => {
       soundcloud.variation = variation
     },
+    file: null,
     sharing: 'private',
     setSharing: (sharing) => {
       soundcloud.sharing = sharing
@@ -380,6 +383,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         (arrangement.strokes.some((stroke) => !stroke.muted) || page.latched.length > 0 || page.chordsPlaying)
       )
     },
+    get canSend() {
+      return soundcloud.file !== null || soundcloud.canRender
+    },
     stage: { kind: 'idle' },
     latest: null,
     rendered: null,
@@ -388,7 +394,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return ended && soundcloud.latest !== null && soundcloud.latest.canRetry
     },
     // As the hook does: the text and the sharing are taken at the call, a
-    // render that clips waits for Upload anyway, and that sends the render kept.
+    // picked file goes up in place of a render, a file that clips waits for
+    // Upload anyway, and that sends the file kept.
     upload: async (asked = {}) => {
       if (!server || isRunning(soundcloud.stage)) return
       // The log has what was asked for; what the upload was made as is in `latest`.
@@ -397,13 +404,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const words = { ...soundcloud.text, tags: [...soundcloud.text.tags] }
       const kept = soundcloud.stage.kind === 'clipped' && asked.allowClipping === true
       if (!kept) {
-        if (!soundcloud.canRender) {
-          soundcloud.stage = { kind: 'failed', error: 'There is nothing to upload yet.' }
-          return
+        let rendered: { durationSec: number; overDb: number }
+        if (soundcloud.file) {
+          log.push(`send ${soundcloud.file.name}`)
+          rendered = { durationSec: soundcloud.file.durationSec, overDb: overFullScaleDb(soundcloud.file.peak) }
+        } else {
+          if (!soundcloud.canRender) {
+            soundcloud.stage = { kind: 'failed', error: 'There is nothing to upload yet.' }
+            return
+          }
+          soundcloud.stage = { kind: 'rendering' }
+          log.push('render')
+          rendered = await soundcloudRun.render()
         }
-        soundcloud.stage = { kind: 'rendering' }
-        log.push('render')
-        const rendered = await soundcloudRun.render()
         soundcloud.rendered = rendered
         if (rendered.overDb > 0 && !asked.allowClipping) {
           soundcloud.stage = { kind: 'clipped', overDb: rendered.overDb }
@@ -855,6 +868,23 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     saveCover: async () => {
       log.push('save cover')
       return 'ambient-town-2026-10-02-0636-cover.jpg'
+    },
+    // The last export's file of that kind, as far as a summary of it goes: its name, size and length.
+    pickUploadFile: (format) => {
+      if (format === null) {
+        soundcloud.file = null
+        return true
+      }
+      const last = page.lastExport
+      const file = last?.files.find((each) => each.name.endsWith(`.${format}`))
+      if (!last || !file) return false
+      soundcloud.file = {
+        blob: new Blob([new Uint8Array(file.bytes)], { type: EXPORT_MIME[format] }),
+        name: file.name,
+        durationSec: last.lengthSec,
+        peak: last.truePeakDb !== null && last.truePeakDb > 0 ? 10 ** (last.truePeakDb / 20) : 0.5,
+      }
+      return true
     },
     attach(next) {
       engine = next

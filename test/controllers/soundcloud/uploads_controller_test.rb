@@ -89,7 +89,7 @@ class Soundcloud::UploadsControllerTest < ActionDispatch::IntegrationTest
       { { title: "t" * 101 } => "Title is too long (maximum is 100 characters)",
         { tags: Array.new(13) { |n| "tag #{n}" } } => "Tags can be 12 at most",
         { byte_size: 500.megabytes + 1 } => "Byte size must be a number of bytes up to 500 MB",
-        { content_type: "text/plain" } => "Content type must be audio/wav",
+        { content_type: "text/plain" } => "Content type must be audio/wav or audio/mpeg",
         { uid: "../etc" } => "Uid is not an upload's id",
         { cover: Rack::Test::UploadedFile.new(StringIO.new("words"), "text/plain", original_filename: "cover.jpg") } => "Cover must be a JPEG"
       }.each do |fields, sentence|
@@ -118,12 +118,12 @@ class Soundcloud::UploadsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "create is refused while another upload is receiving, queued or sending" do
+  test "create is refused while another upload is queued or sending" do
     with_fake_soundcloud do |fake|
       connect_to(fake)
-      running = create_upload
+      running = stage_upload
 
-      [ -> { }, -> { running.receive(StringIO.new(AUDIO), offset: 0, length: AUDIO.bytesize) }, -> { running.claim } ].each do |move_on|
+      [ -> { }, -> { running.claim } ].each do |move_on|
         move_on.call
         post soundcloud_uploads_path, params: form(uid: OTHER_UID)
 
@@ -133,6 +133,44 @@ class Soundcloud::UploadsControllerTest < ActionDispatch::IntegrationTest
 
       assert_equal [ "sending", 1 ], [ running.reload.status, SoundcloudUpload.count ]
       assert_equal AUDIO, File.binread(running.staged_path)
+    end
+  end
+
+  test "an upload still taking audio makes way for a new one, and takes no more audio" do
+    with_fake_soundcloud do |fake|
+      connect_to(fake)
+      post soundcloud_uploads_path, params: form
+      put audio_soundcloud_upload_path(UID, offset: 0), params: AUDIO[0, 25_000], headers: OCTETS
+      partial = SoundcloudUpload.sole.staged_path
+
+      post soundcloud_uploads_path, params: form(uid: OTHER_UID)
+      assert_response :created
+      assert_not File.exist?(partial)
+
+      get soundcloud_upload_path(UID)
+      assert_equal [ "failed", "Another upload took its place.", false ], response.parsed_body.values_at("status", "error", "can_retry")
+
+      put audio_soundcloud_upload_path(UID, offset: 25_000), params: AUDIO[25_000..], headers: OCTETS
+      assert_response :conflict
+      assert_equal "This upload is no longer taking audio. Press Upload to send the piece again.", response.parsed_body["error"]
+      assert_no_enqueued_jobs
+    end
+  end
+
+  test "an MP3 goes the whole way under its own name and type" do
+    with_fake_soundcloud do |fake|
+      connect_to(fake)
+      post soundcloud_uploads_path, params: form(content_type: "audio/mpeg")
+      assert_response :created
+
+      perform_enqueued_jobs do
+        put audio_soundcloud_upload_path(UID, offset: 0), params: AUDIO, headers: OCTETS
+      end
+
+      sent = fake.requests.find { |request| request.path == "/tracks" }.files["track[asset_data]"]
+      assert_equal [ "track.mp3", "audio/mpeg", AUDIO ], [ sent.filename, sent.content_type, sent.body ]
+      get soundcloud_upload_path(UID)
+      assert_equal "done", response.parsed_body["status"]
     end
   end
 
@@ -459,6 +497,11 @@ class Soundcloud::UploadsControllerTest < ActionDispatch::IntegrationTest
 
       put audio_soundcloud_upload_path(UID, offset: 0), params: AUDIO, headers: OCTETS, env: { "REMOTE_ADDR" => "127.0.0.1" }
       assert_response :forbidden
+
+      # A forwarded host is the visitor's to write: saying localhost in one opens nothing.
+      post soundcloud_uploads_path, params: form, headers: { "X-Forwarded-Host" => "localhost" }, env: { "REMOTE_ADDR" => "127.0.0.1" }
+      assert_response :forbidden
+      assert_equal 0, SoundcloudUpload.count
     end
   end
 

@@ -20,7 +20,7 @@ class Soundcloud::UploadsController < ApplicationController
       render json: upload.summary
     elsif !connected?
       render_error "Connect to SoundCloud before uploading.", :unprocessable_entity
-    elsif SoundcloudUpload.active_for?(Current.user)
+    elsif another_running?
       render_error "An upload is already running. Wait for it to end.", :conflict
     else
       begin_upload
@@ -71,6 +71,12 @@ class Soundcloud::UploadsController < ApplicationController
 
     def connection
       Current.user.soundcloud_connection
+    end
+
+    # One upload runs at a time. One that is still taking audio makes way for this one.
+    def another_running?
+      SoundcloudUpload.make_way_for_another(Current.user)
+      SoundcloudUpload.active_for?(Current.user)
     end
 
     # Connected, with a sign-in SoundCloud still accepts as far as the server knows.

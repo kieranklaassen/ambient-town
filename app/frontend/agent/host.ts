@@ -254,7 +254,10 @@ export interface AgentPageState {
  * person lets go of their account, and so is what only the panel's canvas and
  * its own effects use.
  */
-export type AgentSoundcloud = Omit<Soundcloud, 'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg'>
+export type AgentSoundcloud = Omit<
+  Soundcloud,
+  'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg' | 'pickFile'
+>
 
 export interface AgentHost {
   /** True in the Rails app: there is a server behind the library and uploads. False in the static build. */
@@ -441,4 +444,10 @@ export interface AgentHost {
   exportAudio(settings?: Partial<ExportSettings>): Promise<void>
   /** Hands the cover as it stands to the person's browser as a JPEG file, and says what it is called: Download cover. */
   saveCover(): Promise<string>
+  /**
+   * Picks the last export's file of that kind to go up to SoundCloud, as its
+   * Upload in the export panel does, or with null lets the pick go so Upload
+   * renders the piece. False when the last export wrote no such file.
+   */
+  pickUploadFile(format: 'wav' | 'mp3' | null): boolean
 }
