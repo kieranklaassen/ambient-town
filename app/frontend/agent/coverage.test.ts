@@ -58,7 +58,8 @@ describe('the parity matrix', () => {
   it('leaves only what a browser or a login keeps for a person', () => {
     const { actions, byAgent, personOnly } = coverageCounts()
     expect(byAgent + personOnly).toBe(actions)
-    expect(personOnly).toBeLessThanOrEqual(6)
+    // The seventh is a login too: SoundCloud's own, on its own page.
+    expect(personOnly).toBeLessThanOrEqual(7)
   })
 
   // `UPDATE_DOCS=1 npx vitest run app/frontend/agent/coverage.test.ts` rewrites the document's tables.

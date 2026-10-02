@@ -24,6 +24,7 @@ import {
 import { BEATS_PER_BAR, FIELD_BARS, FIELD_BEATS } from '@/audio/tempo'
 
 import DepthRuler from './depth-ruler'
+import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
 import {
@@ -304,6 +305,8 @@ interface TimelineProps {
   playheadSec: number
   /** Where the playhead was last put: where Space plays from and Stop returns to. */
   startSec: number
+  /** Where each sound that loops at a length of its own is, in its colour. */
+  lanePlayheads?: readonly LanePlayhead[]
   onSeek: (timeSec: number) => void
   /** How far in the loop is seen: 1 fits all of it in the pane. */
   zoom: number
@@ -358,6 +361,7 @@ interface TimelineProps {
 }
 
 const NO_RECORDING: readonly RecordingStroke[] = []
+const NO_LANE_PLAYHEADS: readonly LanePlayhead[] = []
 const NO_PROPOSALS: readonly Proposal[] = []
 const NO_PLAYED: readonly KeepGhostStroke[] = []
 const NO_KEEP = () => {}
@@ -374,6 +378,7 @@ export default function Timeline({
   depth,
   playheadSec,
   startSec,
+  lanePlayheads = NO_LANE_PLAYHEADS,
   onSeek,
   zoom,
   onZoomChange,
@@ -1090,6 +1095,16 @@ export default function Timeline({
                     {...START_MARKER_INFO}
                   />
                 )}
+                {lanePlayheads.map((head) => (
+                  <div
+                    key={head.sampleId}
+                    className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-[3px] border-t-[5px] border-x-transparent"
+                    style={{
+                      left: Math.round(head.positionSec * pxPerSec),
+                      borderTopColor: `var(--lm-brush-${head.colour})`,
+                    }}
+                  />
+                ))}
                 <div
                   className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
                   style={{ left: playheadPx }}
@@ -1306,6 +1321,20 @@ export default function Timeline({
                       {...START_MARKER_INFO}
                     />
                   )}
+                  {lanePlayheads.map((head) => (
+                    // A sound on a loop of its own length: its strokes sound as this line crosses them.
+                    <div
+                      key={head.sampleId}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 z-10 w-px opacity-80"
+                      style={{
+                        left: Math.round(head.positionSec * pxPerSec),
+                        background: `var(--lm-brush-${head.colour})`,
+                      }}
+                      data-testid="lane-playhead"
+                      data-sample-id={head.sampleId}
+                    />
+                  ))}
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"

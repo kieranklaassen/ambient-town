@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-150 things a person can do: 144 an agent can do too, through 114 tools, and 6 only a person can.
+156 things a person can do: 149 an agent can do too, through 115 tools, and 7 only a person can.
 
 <!-- summary:end -->
 
@@ -203,6 +203,7 @@ A new control needs its tool and its row:
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` |  |
+| Choose how long before the piece comes round to the same place: every pass, a time, or never | Paint toolbar, Realign | `set_realign` | Each sound then loops at a length of its own, picked from that one choice. get_state lists the lengths, where each lane is, and when they next all meet, as the bar's "meets in" does. |
 | Set a marker where the playhead is, or anywhere on the timeline | Timeline, the Set cell at the left of the marker lane; Shift+M; a double click in the lane | `set_marker` | Markers are saved with the piece and are an undo step. They are counted from the left: marker 3 is the third from the start. |
 | Send the playhead to a marker, to the next one or the one before; play from a marker | A click on a marker; the two cells beside the transport, or , and .; a double click plays from it; a key or pad mapped to it | `go_to_marker` |  |
 | Move, name and remove a marker | Marker lane: drag it (Alt lets go of the grid), or left and right arrows with it selected; Mod+R names it; Delete removes it, and so does the Set cell (Del) with the playhead on it | `set_marker`, `remove_marker` |  |
@@ -355,7 +356,12 @@ A new control needs its tool and its row:
 | Connect and disconnect an Ableton Push 2 or 3, and its screen | Chain, Keys, Push | `set_push`, `get_push` | The first time, the browser asks the person for MIDI, and for the screen they click Connect screen: a browser shows its USB chooser only on a click. |
 | Set what the Push pads and display are: notes or chords, the page, the layout, the octave, accent | Push block, Pads; the buttons on the Push | `set_push` |  |
 | See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
-| Export a WAV file of one pass of the loop or many | Header, Passes and Export; Mod+Shift+R | `export_wav` | The file lands in the person's downloads. Many passes are rendered from the piece's first, with chance and drift as the seed has them. |
+| Export the piece to a file, of one pass of the loop or many | Header, Export; Mod+Shift+R opens the panel, and again exports | `export_audio` | The files land in the person's downloads. Many passes are rendered from the piece's first, with chance and drift as the seed has them. |
+| Choose what an export writes: a WAV, an MP3 or both | Export panel, Format | `export_audio` | The choice is the export's own argument; it stays set in the panel. |
+| Choose an export's shape: a one shot with its tail, or a loop that ends on the loop's edge | Export panel, Shape | `export_audio` |  |
+| Set how many passes an export holds | Export panel, Length | `export_audio` |  |
+| See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
+| Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |
 | See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | Header, Upload, which opens the panel; the note beside it while an upload runs; in the panel, the account's name and "Open the track on SoundCloud" | `get_soundcloud` | The tool returns what the panel shows, both links included. The cover is its variation number: no picture is in a tool's answer. Opening the panel is the person's view. |
 | Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it | Upload panel, Connect, Connect again and Disconnect | Person only | Connecting is the person approving the app on SoundCloud's own page, and the account is theirs to let go of. get_soundcloud says which account is connected, and with waitSec waits for the person to connect one. |
 | Write the title, the description and the tags that go up with the track | Upload panel, Title, Description and Tags | `set_soundcloud` | They start as text written from the piece. A field that was set stops following the piece, for a person and an agent alike. |
@@ -403,6 +409,7 @@ A new control needs its tool and its row:
 | `set_tape_speed` | Push or pull the tape | needs audio |
 | `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
+| `set_realign` | Choose when the piece comes round |  |
 | `set_pass` | Go to a pass |  |
 | `set_seed` | Set the seed |  |
 | `set_tempo` | Set the tempo |  |
@@ -527,7 +534,7 @@ A new control needs its tool and its row:
 | `get_midi_map` | Read the MIDI map | reads only |
 | `map_midi_control` | Map a MIDI control |  |
 | `unmap_midi_control` | Remove a MIDI mapping |  |
-| `export_wav` | Export a WAV file | needs audio |
+| `export_audio` | Export to a file | needs audio |
 | `get_soundcloud` | Read SoundCloud | reads only |
 | `set_soundcloud` | Set up the SoundCloud track |  |
 | `upload_to_soundcloud` | Upload to SoundCloud | needs audio, cannot be undone |

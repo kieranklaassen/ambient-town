@@ -96,9 +96,8 @@ const GRAPHITE: CoverPalette = {
 /** A render of `size` bytes whose loudest sample is `peak`. */
 function rendered(size: number, peak = 0.5): RenderedFile {
   return {
-    bytes: new Uint8Array(size).buffer,
+    blob: new Blob([new Uint8Array(size)], { type: 'audio/wav' }),
     name: 'ambient-town-2026-10-02-0636.wav',
-    type: 'audio/wav',
     durationSec: 124.5,
     peak,
   }

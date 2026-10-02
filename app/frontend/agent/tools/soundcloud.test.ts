@@ -562,13 +562,13 @@ describe('what the SoundCloud tools hand over', () => {
 describe('SoundCloud in the parity matrix', () => {
   const rows = COVERAGE.flatMap((group) => group.rows)
 
-  it('leaves connecting and disconnecting to the person, as the sixth thing only they can do', () => {
+  it('leaves connecting and disconnecting to the person, as the seventh thing only they can do', () => {
     const connect = rows.filter((row) => /\b(Connect|Disconnect)\b/.test(row.where) && /SoundCloud/.test(row.action))
     expect(connect).toHaveLength(1)
     expect(connect[0].action).toMatch(/^Connect a SoundCloud account.*disconnect it$/)
     expect(connect[0].tools).toEqual([])
     expect(connect[0].note).toMatch(/person/)
-    expect(coverageCounts().personOnly).toBe(6)
+    expect(coverageCounts().personOnly).toBe(7)
   })
 
   it('has a row for what each control of the Upload panel does', () => {

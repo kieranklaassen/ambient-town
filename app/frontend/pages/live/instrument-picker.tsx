@@ -34,6 +34,7 @@ import {
   useRowInView,
 } from './picker'
 import { usePickPrefs } from './use-pick-prefs'
+import { warmTarget } from './warm-intent'
 
 // What the keys play, in one block at the head of the Keys chain: the
 // instrument's name and its preset's, the two cells that step through the
@@ -654,6 +655,7 @@ function LoadedBlock({
         }}
         className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? LOADED_ROW : ''}`}
         data-testid={`preset-row-${slug}`}
+        data-warm={preview ? warmTarget('device-preset', `${instrument.id}:${preset}`) : undefined}
         {...infoProps(
           'Preset',
           infoText(
@@ -828,6 +830,7 @@ function LoadedBlock({
             aria-label="Instrument"
             className="al-pick__list w-[220px] shrink-0 border-r border-al-border"
             data-testid="instrument-list"
+            data-warm-list=""
             {...infoProps(
               'Instruments',
               `The instruments ${channelLabel} can play. With a search typed the ones that match lead and the rest follow under No match. A press on a row shows its presets at the right; the number on a row counts them.`,
@@ -901,6 +904,7 @@ function LoadedBlock({
                         className={`al-pick__row ${isShown ? (onPresets ? 'al-pick__row--shown' : 'al-pick__row--cursor') : ''}`}
                         data-loaded={playing || undefined}
                         data-testid={`instrument-${instrument.id}`}
+                        data-warm={warmTarget('device', instrument.id)}
                         {...infoProps('Instrument', infoText(does, aboutInstrument(instrument, 299 - does.length)))}
                       >
                         <StarCell
@@ -956,6 +960,7 @@ function LoadedBlock({
             aria-label="Preset"
             className="al-pick__list min-w-0 flex-1"
             data-testid="preset-list"
+            data-warm-list=""
             {...infoProps(
               'Presets',
               'The presets of the instrument shown at the left. With a search typed the ones it found lead, the rest follow dimmed, and what it found in other instruments comes under them. A double-click on a row loads it.',

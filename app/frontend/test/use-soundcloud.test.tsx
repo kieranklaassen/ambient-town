@@ -91,7 +91,7 @@ const GRAPHITE: CoverPalette = {
 function rendered(size: number, peak = 0.5): RenderedFile {
   const bytes = new Uint8Array(size)
   for (let index = 0; index < size; index += 1) bytes[index] = index % 251
-  return { bytes: bytes.buffer, name: 'ambient-town-2026-10-02-0636.wav', type: 'audio/wav', durationSec: 124.5, peak }
+  return { blob: new Blob([bytes], { type: 'audio/wav' }), name: 'ambient-town-2026-10-02-0636.wav', durationSec: 124.5, peak }
 }
 
 /** An upload as Rails keeps it. */
@@ -657,7 +657,7 @@ describe('uploading', () => {
     expect(page.soundcloud.rendered).toEqual({ durationSec: 124.5, overDb: 0 })
 
     const audio = await received(fake, fake.created[0].uid)
-    expect(audio.equals(Buffer.from(rendered(20 * MB).bytes))).toBe(true)
+    expect(audio.equals(Buffer.from(await rendered(20 * MB).blob.arrayBuffer()))).toBe(true)
   })
 
   it('carries on from the count the server gives when a slice lands at the wrong offset', async () => {
@@ -683,7 +683,7 @@ describe('uploading', () => {
     ])
     expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
     const audio = await received(fake, uid)
-    expect(audio.equals(Buffer.from(rendered(20 * MB).bytes))).toBe(true)
+    expect(audio.equals(Buffer.from(await rendered(20 * MB).blob.arrayBuffer()))).toBe(true)
   })
 
   it('sends a slice that fails again from the same offset at half the size, and keeps the smaller size', async () => {
@@ -702,7 +702,7 @@ describe('uploading', () => {
     ])
     expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
     const audio = await received(fake, fake.created[0].uid)
-    expect(audio.equals(Buffer.from(rendered(7 * MB).bytes))).toBe(true)
+    expect(audio.equals(Buffer.from(await rendered(7 * MB).blob.arrayBuffer()))).toBe(true)
   })
 
   it('sends the text and the sharing it had when Upload was pressed, whatever changes while it renders', async () => {
@@ -762,7 +762,7 @@ describe('uploading', () => {
     expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
     expect(page.soundcloud.rendered).toEqual({ durationSec: 124.5, overDb: expect.closeTo(2.0, 1) as number })
     const audio = await received(fake, fake.created[0].uid)
-    expect(audio.equals(Buffer.from(rendered(3 * MB).bytes))).toBe(true)
+    expect(audio.equals(Buffer.from(await rendered(3 * MB).blob.arrayBuffer()))).toBe(true)
   })
 
   it('renders again when Upload is pressed on a render that clipped', async () => {
@@ -1044,7 +1044,7 @@ describe('a sign-in that lapses while the audio goes up', () => {
     ])
     expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
     const audio = await received(fake, fake.created[0].uid)
-    expect(audio.equals(Buffer.from(rendered(20 * MB).bytes))).toBe(true)
+    expect(audio.equals(Buffer.from(await rendered(20 * MB).blob.arrayBuffer()))).toBe(true)
   })
 
   it('keeps the render when the sign-in is found lapsed before the upload is made', async () => {
@@ -1087,7 +1087,7 @@ describe('a transfer the server cannot be reached for', () => {
     expect(fake.created).toHaveLength(1)
     expect(page.soundcloud.stage).toEqual({ kind: 'publishing' })
     const audio = await received(fake, fake.created[0].uid)
-    expect(audio.equals(Buffer.from(rendered(20 * MB).bytes))).toBe(true)
+    expect(audio.equals(Buffer.from(await rendered(20 * MB).blob.arrayBuffer()))).toBe(true)
   })
 
   it('does not finish a public upload under a press that says private', async () => {

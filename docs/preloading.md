@@ -1,0 +1,212 @@
+# Ready before it is asked for
+
+Nothing in the app should wait on a click. Where something takes time to
+prepare (a factory sound is rendered from its recipe, a file is fetched and
+decoded, a preview of a preset is rendered, a device's module is compiled),
+the app prepares it before it is asked for, and keeps what it prepared.
+
+Three things do it:
+
+1. **Rendering is off the page's thread, several at once, and kept.** A
+   factory sound, a made sound and a preview are rendered by workers, and the
+   audio is kept in the browser, so the next visit reads it back instead of
+   rendering it again.
+2. **Everything likely is made ready in the background.** Once audio runs,
+   every factory sound is rendered (or read back) and loaded while the
+   machine is calm. What a list shows is rendered and kept.
+3. **What is about to be asked for goes first.** The row under the pointer,
+   the rows the pointer is heading for, the rows beside it while a list is
+   gone through slowly, and the rows an arrow key is walking towards.
+
+## What was measured
+
+Headless Chromium 141 on a four-core cloud machine, the static build, timed
+inside the page from the click to the row's play cell saying it sounds.
+
+| | Before | Now |
+| --- | --- | --- |
+| Play on a factory sound, first time | 115 to 1838 ms | 8 to 18 ms once it is ready (median 12) |
+| The same, the page opened again | 115 to 1838 ms again | 8 to 17 ms |
+| Play on a preset | 184 to 665 ms | about 20 ms after the pointer rested on its row, or once it was kept |
+| Play on a chain | 141 to 299 ms | 9 to 28 ms likewise |
+| All 34 factory sounds ready, first visit | never (each on first use) | 13.5 s after audio starts |
+| All 34 ready, later visits | never | 0.7 to 1.0 s after audio starts |
+
+What still waits: a click on a sound in the first seconds of the very first
+visit, before the background reached it. It then takes what the render takes
+(0.8 to 1.3 s for the heaviest pads on that machine), less whatever head
+start the pointer gave it. That machine had three render lanes, one of them
+for background work; a machine with eight cores or more has six and four.
+
+Making the sounds ready costs the page's own thread next to nothing. From
+audio start until all 34 are in, three runs had 0, 0 and 1 task over 50 ms
+on a first visit (the one was 50 ms) and none on a later visit. Before the
+look of a sound was worked out in the worker (see below) the same three
+runs had 5, 3 and 2 such tasks on a first visit, 116 to 293 ms of them, and
+up to 3 on a later one. A later visit has every sound back 0.7 to 1.0 s
+after audio starts (it was 1.3 to 1.8 s).
+
+None of it was heard: no cloud machine has ears. Not run: Firefox, Safari,
+the desktop app, a real Mac.
+
+## The parts
+
+| File | What it is |
+| --- | --- |
+| `audio/render-jobs.ts` | A render written down as data, with the key that tells its audio from any other |
+| `audio/render-worker.ts`, `audio/render-pool.ts` | The workers that render jobs, and the fallback to the page's thread |
+| `audio/render-store.ts` | Rendered audio kept in IndexedDB, with what a list row shows of it |
+| `audio/sound-look.ts` | What is drawn of a sound (waveform, kind, length), worked out where it is rendered |
+| `audio/render-stamp.ts` | What a kept render was made by: thrown away when that changes |
+| `audio/warmer.ts` | Who goes first: `now`, `near` or `idle` |
+| `audio/renders.ts` | A job's audio, read back or rendered, through the three above |
+| `audio/sample-loader.ts` | A sound into the engine, asked for or predicted, within a memory budget |
+| `pages/live/warm-intent.ts`, `use-warm-intent.ts` | The prediction: pointer, arrow keys, what is on screen |
+| `pages/live/use-sample-loader.ts` | The page's loader, and the factory sounds made ready at start |
+| `pages/live/warm-devices.ts` | Device modules compiled ahead |
+
+(All under `app/frontend/`.)
+
+## The page's own thread
+
+A sound is rendered by a worker and read by that worker for what is drawn of
+it: its waveform, its kind, its length (`describeAudio`). The look crosses
+with the audio, is kept with it in the store, and goes into the engine with
+it (`SampleStore.load(id, source, known)` in live-mix), so the page's thread
+never reads a rendered sound end to end. A look belongs to the very audio it
+was worked out from: it is held beside that object (`withLook`,
+`knownLook`), and audio that was copied or changed has none and is read as
+before.
+
+Made and generated sounds go the same way: the tools that make them
+(`create_sound`, `update_sound`, `generate_sound`, the Generate row) and the
+key change that makes generated sounds again render through
+`host.renderMade`, which is the page's workers. A made sound's render is
+named by what the render reads of its recipe, so a sound renamed or filed
+under another kind is not rendered again, and a sound just made is already
+kept for the next visit.
+
+## Making a row predictable
+
+A row says what it would need with one attribute. The watcher is on the
+document, so a new list needs no wiring of its own:
+
+```tsx
+import { warmTarget } from './warm-intent'
+
+<ul data-warm-list="">
+  <li data-warm={warmTarget('sample', sample.id)}>…</li>
+</ul>
+```
+
+`data-warm-list` goes on the element that holds the rows: its rows are each
+other's neighbours, and a row scrolled out of it is not on screen. For the
+arrow keys the row the list is on must carry `data-picked`,
+`aria-current="true"` or `aria-selected="true"`; where a list marks both a
+cursor and what is loaded, `data-picked` (the cursor) is the one followed.
+
+The kinds there are, and who prepares them (`pages/live/index.tsx`, at
+`useWarmIntent`):
+
+| `data-warm` | Prepared by |
+| --- | --- |
+| `sample:<sample id>` | `preloadSample(id, url, urgency)`: the sound is loaded into the engine |
+| `preset:<preset id>` | `factory.warmPreset`: the preview is rendered |
+| `chain:<chain id>` | `factory.warmChain`: the preview is rendered |
+| `device-preset:<device id>:<preset name>` | the same, for an instrument on one of its own presets |
+| `device:<device id>` | `warmDevice`: the module is compiled |
+
+A new kind is a new entry in that object. A handler is told `near` (about to
+be asked for) or `idle` (on screen) and must return at once.
+
+Code that knows better than the pointer can ask directly: `preloadSample(id,
+url)` before a sound is needed (a drag that has begun, a session being
+opened). `sampleInfo` holds the look of every factory sound (waveform, kind,
+length) from the moment audio starts on any visit after the first, before
+its audio is in memory.
+
+## How urgent
+
+| | When | Rule |
+| --- | --- | --- |
+| `now` | somebody clicked and waits | takes any free lane; the newest ask first |
+| `near` | pointer on it or heading for it, a neighbour, an arrow key walking to it | never the last lane; the newest prediction first; at most eight wait |
+| `idle` | on screen, or a factory sound at start | never the last two lanes; only while the machine is calm; oldest first |
+
+A thing asked for twice is prepared once, at the higher urgency. Lanes are
+render workers: one fewer than the machine's cores, six at most. Calm means
+no dropout since the last look and the engine under 60 % of real time
+(`CALM_LOAD`), read from the same figures as the CPU cell
+(`docs/performance-meter.md`). Background work therefore never takes the
+audio thread's time, and stops while a heavy session plays.
+
+## Memory
+
+A sound loaded on a prediction alone is held on trial: predictions together
+may take 256 MB where the browser reports 8 GB or more, 128 MB at 4 GB, 64 MB
+below, 192 MB where it does not say (`predictedBudgetBytes`). Past that the
+prediction made longest ago is let go, never a sound that was asked for or
+that the piece or the brush uses. A sound that was let go is read back from
+the store when it is wanted. The 34 factory sounds are 138 MB decoded at
+44.1 kHz (150 MB at 48 kHz), and show in the RAM cell under Sounds.
+
+The store keeps up to 512 MB of rendered audio (`RENDER_STORE_BUDGET_BYTES`)
+and drops what was used longest ago.
+
+## The key of the piece
+
+Factory sounds are rendered in the key of the piece, so the key is part of a
+factory sound's render (`transpose` on the job, the last part of its key in
+the store). Every key is its own set of 34 renders, about 140 MB: the store
+holds the three or so keys used last, and going back to one of them reads
+its sounds back instead of rendering them.
+
+When the key changes, a factory sound the piece or the brush uses is
+rendered again at once, by the workers, all of them side by side
+(`use-generate.ts`), and swapped under its strokes. One that was only held
+ready is let go and made ready again in the new key in the background
+(`SampleLoader.keyMoved`). A sound whose render the key change overtook is
+rendered again before it is taken in. Generated sounds follow the key
+through their recipe, which is part of their render's key already.
+
+## When a kept render is thrown away
+
+Every key starts with `v<RENDER_VERSION>:<live-mix commit>:<sample rate>:`.
+The commit is the one `package.json` pins, written in by the build
+(`vite.live-mix-ref.ts`), so moving the pin renders everything again. A
+recipe is part of its own key, so a changed factory sound, preset, chain or
+made sound is a different render.
+
+**Raise `RENDER_VERSION` in `audio/render-stamp.ts` when this app's side of
+a render changes what comes out** and no recipe shows it: `audio/factory.ts`,
+`audio/made-render.ts`, `audio/key-gain.ts`. Otherwise a browser that has the
+old audio keeps playing it.
+
+Nothing is kept where live-mix is a checkout linked in with `npm link` (it
+changes under the same commit), or in tests.
+
+## Where it cannot
+
+- **No worker** (the script cannot be loaded, or the page may not make one):
+  the first failure switches the pool to the page's own thread for good. The
+  page then renders one thing at a time and nothing in the background: only
+  what is asked for and what the pointer is on, as before, and what earlier
+  visits kept is still read back.
+- **No storage** (a frame that is refused IndexedDB, some private windows):
+  nothing is kept, and each visit renders in the background again.
+- **A touch screen** has no pointer to follow: the press is the first the
+  page hears of it. The background work and the kept renders still apply.
+
+Both fallbacks were run in Chromium: with the worker's file removed from the
+build, and with `indexedDB` made to throw.
+
+## Not done
+
+- A Library or Local file, or a take, is still read once on the page's
+  thread for its waveform and its kind when it is taken in (10 to 60 ms a
+  sound). On a prediction that waits for a moment the page has to spare.
+- Generated sounds follow a key change one after the other, not side by
+  side.
+- Library and Local files are fetched and decoded on prediction, but their
+  bytes are not kept between visits.
+- A saved session's sounds are loaded when it opens, not before.

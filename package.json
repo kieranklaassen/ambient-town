@@ -8,6 +8,7 @@
     "@types/node": "^26.6.3",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "fake-indexeddb": "^6.2.5",
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
     "vite": "^8.1.5",
@@ -31,7 +32,7 @@
     "@fontsource-variable/jost": "^5.3.0",
     "@inertiajs/react": "^3.6.1",
     "@inertiajs/vite": "^3.6.1",
-    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#5c32454d6f0155503b518565c99be81474dcf0a6",
+    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#976992e44dfc7ba7d8c980f014703f87e3421f2e",
     "@kieranklaassen/swiss-grid": "github:kieranklaassen/swiss-grid",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",
@@ -39,6 +40,7 @@
     "@vitejs/plugin-react": "^6.0.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "tailwindcss": "^4.3.3"
+    "tailwindcss": "^4.3.3",
+    "wasm-media-encoders": "0.7.0"
   }
 }

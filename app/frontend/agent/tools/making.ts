@@ -21,6 +21,7 @@ import {
   madeSoundUrl,
   type MadeSound,
 } from '@/audio/made-sounds'
+import { knownLook } from '@/audio/sound-look'
 
 import type { AgentHost } from '../host'
 import {
@@ -186,13 +187,18 @@ async function sourceAudio(host: AgentHost, recipe: MadeSound): Promise<PlanarAu
   return planarFromSample(loaded.buffer)
 }
 
+/** A recipe's audio: rendered off the page's own thread where the page can, here where it cannot. */
+export function renderRecipe(host: AgentHost, recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> {
+  return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source })
+}
+
 /** Renders a recipe, measures it, and keeps it (and its audio, once there is an engine). */
 export async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacing: boolean) {
   checkRecipe(recipe)
   const source = await sourceAudio(host, recipe)
   let audio: PlanarAudio
   try {
-    audio = await renderMadeSound(recipe, { ...host.renderContext(), source })
+    audio = await renderRecipe(host, recipe, source)
   } catch (error) {
     fail(`The render failed: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -202,7 +208,8 @@ export async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacin
       'The render is silent, so nothing was kept. Usual causes: notes outside the range the instrument sounds in, a gain of 0, an effect with mix at 1 and nothing coming out of it, or skipSec past the end of the notes.',
     )
   }
-  const analysis = analyzeSound(audio.channels, audio.sampleRate)
+  // A worker that rendered it has already read it for its kind (sound-look.ts).
+  const analysis = knownLook(audio)?.analysis ?? analyzeSound(audio.channels, audio.sampleRate)
   const kept: MadeSound = { ...recipe, kind: analysis.kind }
   host.made.saveSound(kept)
   // Strokes painted with the sound it takes the place of go by its name from here on.

@@ -24,13 +24,15 @@ import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
 import type { LinkAudioState } from '@/audio/link-sync'
 import type { LiveEngine } from '@/audio/live-engine'
+import type { MadeSound } from '@/audio/made-sounds'
 import type { PerformanceReading } from '@/audio/performance'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { Arrangement } from '@/pages/live/arrangement'
 import type { SaveState } from '@/pages/live/arrangement-storage'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
-import type { ExportNote } from '@/pages/live/export-file'
+import type { ExportNote, ExportSummary } from '@/pages/live/export-file'
+import type { ExportSettings } from '@/pages/live/export-settings'
 import type { LayerFadeDb } from '@/pages/live/layer-fade'
 import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
@@ -118,6 +120,8 @@ export interface AgentPageState {
   browser: BrowserView
   transport: TransportState
   playheadSec: number
+  /** How long the timeline has run since Stop, every pass of the loop counted in: what places each sound's lane. */
+  elapsedSec: number
   /** Where the playhead was last put: where play-from-there starts and Stop returns to. */
   startSec: number
   /** The counted pass of the loop: 0 the first time through since Stop (the screen says "Pass 1"). */
@@ -214,8 +218,20 @@ export interface AgentPageState {
   previewingId: string | null
   exporting: boolean
   exportNote: ExportNote | null
-  /** How many passes of the loop the Export button renders, as its Passes field says. */
+  /** The last export's files and what was measured of them; null before the first and after a failed one. */
+  lastExport: ExportSummary | null
+  /** How many passes of the loop an export renders, as the export panel's Length says. */
   exportPasses: number
+  /**
+   * With Realign on and sounds on lanes of their own: the fewest passes after
+   * which they are all back at their starts, null when an export cannot hold
+   * that many. Absent when every lane is the field's length.
+   */
+  exportMeetsAfterPasses?: number | null
+  /** The files an export writes, as the panel's Format says. */
+  exportFormat: ExportSettings['format']
+  /** A file to play once, with its tail, or one to play round and round, as the panel's Shape says. */
+  exportShape: ExportSettings['shape']
   /** Every sound the browser lists, across its tabs. */
   sounds: readonly SoundEntry[]
   localFolderName: string | null
@@ -268,6 +284,13 @@ export interface AgentHost {
   settle(): Promise<void>
   /** How to render a preview or a made sound here: at the engine's rate once there is one. */
   renderContext(): FactoryRenderContext
+  /**
+   * A made sound rendered off the page's own thread and kept between visits
+   * (the page's render workers, docs/preloading.md). Null where that cannot
+   * be had (audio has not started), and absent on a host with no workers:
+   * the caller then renders it itself with `renderContext`.
+   */
+  renderMade?(recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> | null
   /** What the header's CPU and memory meter reads, as it is now. */
   performance(): PerformanceReading
 
@@ -414,8 +437,8 @@ export interface AgentHost {
   deleteTake(sampleId: number): void
   /** Hands a take to the person's browser as a WAV file; false when its audio is gone. */
   saveTake(sampleId: number): Promise<boolean>
-  /** Renders `passes` times round the loop, which the Passes field then shows; left out, as many as it says. */
-  exportWav(passes?: number): Promise<void>
+  /** Exports as `settings` say, which the export panel then shows; what is left out is as the panel has it. */
+  exportAudio(settings?: Partial<ExportSettings>): Promise<void>
   /** Hands the cover as it stands to the person's browser as a JPEG file, and says what it is called: Download cover. */
   saveCover(): Promise<string>
 }

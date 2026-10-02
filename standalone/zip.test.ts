@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { crc32, zipOne } from './zip'
+import { crc32, zipFiles, zipOne } from './zip'
 
 const ascii = (text: string) => new TextEncoder().encode(text)
 
@@ -31,6 +31,44 @@ describe('zipOne', () => {
 
     expect(view.getUint32(end, true)).toBe(0x06054b50)
     expect(view.getUint16(end + 10, true)).toBe(1)
+    expect(view.getUint32(end + 16, true)).toBe(central)
+  })
+})
+
+describe('zipFiles', () => {
+  it('stores several entries one after the other, each found from the directory', async () => {
+    const wav = ascii('RIFF....WAVE')
+    const mp3 = ascii('ID3.mp3')
+    const view = new DataView(
+      await zipFiles(
+        [
+          { name: 'piece.wav', bytes: wav },
+          { name: 'piece.mp3', bytes: mp3 },
+        ],
+        new Date(2026, 9, 2, 7, 12),
+      ).arrayBuffer(),
+    )
+    const second = 30 + 9 + wav.length
+    const central = second + 30 + 9 + mp3.length
+    const end = central + 2 * (46 + 9)
+
+    expect(view.byteLength).toBe(end + 22)
+    expect(view.getUint32(second, true)).toBe(0x04034b50)
+    expect(new TextDecoder().decode(new Uint8Array(view.buffer, second + 30, 9))).toBe('piece.mp3')
+    expect(new Uint8Array(view.buffer, second + 39, mp3.length)).toEqual(mp3)
+
+    // The directory: one record an entry, each pointing at its own local header.
+    expect(view.getUint32(central, true)).toBe(0x02014b50)
+    expect(view.getUint32(central + 42, true)).toBe(0)
+    const record = central + 46 + 9
+    expect(view.getUint32(record, true)).toBe(0x02014b50)
+    expect(view.getUint32(record + 16, true)).toBe(crc32(mp3))
+    expect(view.getUint32(record + 42, true)).toBe(second)
+
+    expect(view.getUint32(end, true)).toBe(0x06054b50)
+    expect(view.getUint16(end + 8, true)).toBe(2)
+    expect(view.getUint16(end + 10, true)).toBe(2)
+    expect(view.getUint32(end + 12, true)).toBe(end - central)
     expect(view.getUint32(end + 16, true)).toBe(central)
   })
 })

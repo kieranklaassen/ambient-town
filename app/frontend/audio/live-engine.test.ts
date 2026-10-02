@@ -71,6 +71,7 @@ import {
 } from './arrangement-score'
 import { timelineSeconds } from './chord-player'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
+import { describeAudio, withLook } from './sound-look'
 import { TAKE_RECORDER_PROCESSOR_NAME } from './take-recorder'
 import {
   MIDI_MAP_STORAGE_KEY,
@@ -2749,6 +2750,22 @@ describe('LiveEngine previews and rendered samples', () => {
     // It gets a track like any decoded sample.
     await addSound(live, 1_000_000_101)
     expect(live.brushTracks().map((channel) => channel.sampleId)).toEqual([1_000_000_101])
+    await live.close()
+  })
+
+  it('takes rendered audio in with the look that came with it, and works one out for audio that has none', async () => {
+    const { live } = await build()
+    const audio = rendered(48000)
+    const look = describeAudio(audio)
+    const known = await live.adoptSample(1_000_000_102, withLook(audio, look))
+    // The very arrays the worker made: the sound was not read again on this thread.
+    expect(known.peaks).toBe(look.peaks)
+    expect(known.analysis).toBe(look.analysis)
+
+    const worked = await live.adoptSample(1_000_000_103, rendered(48000))
+    expect(worked.peaks).not.toBe(look.peaks)
+    expect(worked.peaks).toEqual(look.peaks)
+    expect(worked.analysis).toEqual(look.analysis)
     await live.close()
   })
 })

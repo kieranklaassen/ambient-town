@@ -20,7 +20,7 @@ import {
   createLiveControlSurface,
   defaultLiveControls,
 } from '@/audio/live-controls'
-import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
@@ -155,6 +155,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
     playheadSec: 0,
+    elapsedSec: 0,
     startSec: 0,
     pass: 0,
     tapeSpeed: 1,
@@ -243,7 +244,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     previewingId: null,
     exporting: false,
     exportNote: null,
+    lastExport: null,
     exportPasses: 1,
+    exportFormat: 'wav',
+    exportShape: 'one-shot',
     sounds: [],
     localFolderName: null,
     sampleInfo: new Map(),
@@ -553,6 +557,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (next === 'stopped') {
         if (page.transport === 'stopped') page.startSec = 0
         page.playheadSec = page.startSec
+        // Stop starts the lanes together again.
+        page.elapsedSec = page.startSec
         // Stop goes back to the first pass, as the transport does.
         page.pass = 0
       }
@@ -560,17 +566,22 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.transport = next
     },
     seek: (sec) => {
+      // The run moves by as much as the playhead: the pass it is in stays.
+      page.elapsedSec = Math.max(0, page.elapsedSec + sec - page.playheadSec)
       page.playheadSec = sec
       page.startSec = sec
       if (page.follow === 'held') page.follow = 'on'
     },
     playFromStart: () => {
+      page.elapsedSec = Math.max(0, page.elapsedSec + page.startSec - page.playheadSec)
       page.playheadSec = page.startSec
       page.transport = 'playing'
       if (page.follow === 'held') page.follow = 'on'
     },
     setPass: (pass) => {
       page.pass = Math.max(0, Math.floor(pass))
+      // The run goes with the pass, as the transport's does: each lane is where it is on that pass.
+      if (arrangement.snapshot.loopEnabled) page.elapsedSec = page.pass * LOOP_LENGTH_SEC + page.playheadSec
     },
     holdTape: (speed) => {
       if (speed !== 1 && page.recording.state !== 'idle') return false
@@ -827,9 +838,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`save take ${sampleId}`)
       return takes.some((take) => take.id === sampleId)
     },
-    exportWav: async (passes) => {
-      if (passes !== undefined) page.exportPasses = passes
-      log.push(page.exportPasses === 1 ? 'export' : `export ${page.exportPasses} passes`)
+    exportAudio: async (settings = {}) => {
+      if (settings.passes !== undefined) page.exportPasses = settings.passes
+      if (settings.format !== undefined) page.exportFormat = settings.format
+      if (settings.shape !== undefined) page.exportShape = settings.shape
+      const kind = [
+        page.exportFormat === 'wav' ? '' : page.exportFormat,
+        page.exportShape === 'loop' ? 'loop' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+      log.push(
+        `export${kind ? ` ${kind}` : ''}${page.exportPasses === 1 ? '' : ` ${page.exportPasses} passes`}`,
+      )
     },
     saveCover: async () => {
       log.push('save cover')

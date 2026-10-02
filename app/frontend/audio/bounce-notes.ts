@@ -46,11 +46,22 @@ export interface NoteEvent {
 
 /**
  * The note-ons and note-offs of the first `lengthSec` of the piece, in order.
- * Everything still sounding is let go at `lengthSec`, so it releases into
- * the tail. `keyGain` is the level the instrument wants for a key without
+ * Everything still sounding is let go at the end, so it releases into the
+ * tail. `keyGain` is the level the instrument wants for a key without
  * velocity.
+ *
+ * With `leadSec`, the render is of a loop: the last `leadSec` of the piece
+ * come first, as they would be heard before the piece comes round again, and
+ * the piece starts `leadSec` in. The latched notes are held through the join;
+ * the chords do there what they do whenever the timeline jumps: what sounds
+ * is let go, and the first chord starts.
  */
-export function planNotes(notes: BounceNotes, lengthSec: number, keyGain: number): NoteEvent[] {
+export function planNotes(
+  notes: BounceNotes,
+  lengthSec: number,
+  keyGain: number,
+  leadSec = 0,
+): NoteEvent[] {
   const events: NoteEvent[] = []
   let clock = 0
   const router = new NoteRouter({
@@ -61,10 +72,14 @@ export function planNotes(notes: BounceNotes, lengthSec: number, keyGain: number
   router.latch = true
   for (const { note, gain } of notes.held) router.press('latch', note, gain)
 
+  const lead = Math.min(Math.max(0, leadSec), lengthSec)
+  const endSec = lead + lengthSec
   if (notes.chords) {
     const engine = createChordEngine()
+    // Where the piece's time zero is on the render's clock.
+    let pieceAt = 0
     const emit = (beat: number, note: number, velocity: number, on: boolean): void => {
-      clock = Math.max(0, beat * CHORD_BEAT_SEC)
+      clock = Math.max(0, pieceAt + beat * CHORD_BEAT_SEC)
       if (on) router.start(note, chordShare(velocity))
       else router.stop(note)
     }
@@ -73,16 +88,24 @@ export function planNotes(notes: BounceNotes, lengthSec: number, keyGain: number
     const beats = lengthSec / CHORD_BEAT_SEC
     const loop = engine.loopBeats(plan(0))
     // Round by round, as the player does: each has the chords the drift gives it.
-    for (let from = 0; from < beats; ) {
-      const round = roundOf(from, loop)
-      const to = Math.min(beats, (round + 1) * loop)
-      engine.process(plan(round), from, to, emit)
-      from = to
+    const play = (start: number): void => {
+      for (let from = start; from < beats; ) {
+        const round = roundOf(from, loop)
+        const to = Math.min(beats, (round + 1) * loop)
+        engine.process(plan(round), from, to, emit)
+        from = to
+      }
     }
+    if (lead > 0) {
+      pieceAt = lead - lengthSec
+      play((lengthSec - lead) / CHORD_BEAT_SEC)
+      pieceAt = lead
+    }
+    play(0)
     engine.stop(emit, beats)
   }
 
-  clock = lengthSec
+  clock = endSec
   router.releaseLatched()
   return events
 }

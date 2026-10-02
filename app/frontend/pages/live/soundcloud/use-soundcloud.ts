@@ -114,7 +114,7 @@ interface UseSoundcloudOptions {
   signedIn: boolean
   /** A request was refused for want of a sign-in: the page is to show itself signed out. */
   onSignedOut: () => void
-  /** Renders the piece as Export does. Throws what to tell the person when it cannot. */
+  /** The file to send: the piece rendered as Export does. Throws what to tell the person when it cannot. */
   render: () => Promise<RenderedFile>
   /** There is something to render: what turns Export on. */
   canRender: boolean
@@ -567,8 +567,8 @@ export function useSoundcloud({
           const file = await renderRef.current()
           const overDb = overFullScaleDb(file.peak)
           held = {
-            bytes: new Blob([file.bytes], { type: file.type }),
-            type: file.type,
+            bytes: file.blob,
+            type: file.blob.type,
             durationSec: file.durationSec,
             clipped: overDb > 0 && !options.allowClipping,
             transfer: null,

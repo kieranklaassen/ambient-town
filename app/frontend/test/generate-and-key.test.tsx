@@ -25,7 +25,7 @@ import SampleBrowser, {
   type FactorySampleItem,
   type GenerateControls,
 } from '@/pages/live/sample-browser'
-import { useGenerate } from '@/pages/live/use-generate'
+import { useGenerate, type FactoryRenderer } from '@/pages/live/use-generate'
 
 import { undescribedControls } from './info-coverage'
 
@@ -336,6 +336,79 @@ describe('useGenerate', () => {
         await new Promise((done) => setTimeout(done, 50))
       })
       expect(engine.sample(LOW_DRONE.id)).toBe(settled)
+    } finally {
+      await engine.close()
+    }
+  })
+
+  it('has a factory sound that follows the key rendered where the page says, and renders it itself where the page cannot', async () => {
+    const { host, engine } = await createAudioTestHost()
+    try {
+      const elsewhere = { sampleRate: 48_000, channels: [new Float32Array(2400).fill(0.2)] }
+      const renderer = vi.fn<FactoryRenderer>(async () => elsewhere)
+      const hook = renderHook(({ lock }) => useGenerate(lock, host.made.snapshot.sounds, () => host, renderer), {
+        initialProps: { lock: C_MAJOR },
+      })
+      await engine.adoptSample(LOW_DRONE.id, { sampleRate: 48_000, channels: [new Float32Array(4800).fill(0.1)] })
+      act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+      expect(hook.result.current.renderedShift(LOW_DRONE.id)).toBe(0)
+
+      act(() => host.arrangement.setKey(E_MINOR))
+      hook.rerender({ lock: E_MINOR })
+      const shift = hook.result.current.shift()
+      await waitFor(() => expect(engine.sample(LOW_DRONE.id)?.durationSec).toBe(0.05))
+      // Asked for once, in the key of now: the render started ahead is the one that is adopted.
+      expect(renderer.mock.calls.map(([sound, at]) => [sound.id, at])).toEqual([[LOW_DRONE.sound.id, shift]])
+      expect(hook.result.current.renderedShift(LOW_DRONE.id)).toBe(shift)
+
+      // Audio that cannot be rendered elsewhere (no workers yet) is rendered here as before.
+      renderer.mockImplementation(() => null)
+      act(() => host.arrangement.setKey(C_MAJOR))
+      hook.rerender({ lock: C_MAJOR })
+      await waitFor(() => expect(engine.sample(LOW_DRONE.id)?.durationSec).toBe(LOW_DRONE.sound.durationSec), {
+        timeout: 10_000,
+      })
+    } finally {
+      await engine.close()
+    }
+  })
+
+  it('stops waiting for the renders of a key the piece has already left', async () => {
+    const { host, engine } = await createAudioTestHost()
+    try {
+      const asks: Array<{ shift: number; signal: AbortSignal; land: () => void }> = []
+      const renderer: FactoryRenderer = (_sound, shift, signal) =>
+        new Promise((resolve, reject) => {
+          asks.push({
+            shift,
+            signal,
+            land: () => resolve({ sampleRate: 48_000, channels: [new Float32Array(2400).fill(0.2)] }),
+          })
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      const hook = renderHook(({ lock }) => useGenerate(lock, host.made.snapshot.sounds, () => host, renderer), {
+        initialProps: { lock: C_MAJOR },
+      })
+      await engine.adoptSample(LOW_DRONE.id, { sampleRate: 48_000, channels: [new Float32Array(4800).fill(0.1)] })
+      act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+
+      act(() => host.arrangement.setKey(E_MINOR))
+      hook.rerender({ lock: E_MINOR })
+      await waitFor(() => expect(asks).toHaveLength(1))
+      const inE = asks[0].shift
+      expect(asks[0].signal.aborted).toBe(false)
+
+      // The key moves again while that one renders: it is left at once, and the new key asked for.
+      const D_MAJOR: ScaleLock = { root: 2, scale: 'major' }
+      act(() => host.arrangement.setKey(D_MAJOR))
+      hook.rerender({ lock: D_MAJOR })
+      expect(asks[0].signal.aborted).toBe(true)
+      await waitFor(() => expect(asks).toHaveLength(2))
+      expect(asks[1].shift).not.toBe(inE)
+      expect(asks[1].shift).toBe(hook.result.current.shift())
+      asks[1].land()
+      await waitFor(() => expect(hook.result.current.renderedShift(LOW_DRONE.id)).toBe(asks[1].shift))
+      expect(engine.sample(LOW_DRONE.id)?.durationSec).toBe(0.05)
     } finally {
       await engine.close()
     }

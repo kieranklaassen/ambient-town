@@ -1,0 +1,546 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
+
+import { PRESETS } from './factory'
+import { FACTORY_SAMPLES } from './factory-sounds'
+import { madeSoundUrl, type MadeSound } from './made-sounds'
+import type { RenderJob } from './render-jobs'
+import type { RenderRunner } from './render-pool'
+import { MemoryRenderStore } from './render-store'
+import { Renders } from './renders'
+import { SampleLoader, predictedBudgetBytes, type SampleEngine, type SampleLoaderHost } from './sample-loader'
+import { takeUrl } from './takes'
+import { Warmer } from './warmer'
+
+vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
+
+const FRAMES = 25
+/** What one rendered sound takes in memory here: 25 frames, mono. */
+const BYTES = FRAMES * 4
+const [pad, bell, keys, bass] = FACTORY_SAMPLES
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+const settle = async () => {
+  for (let turn = 0; turn < 5; turn += 1) await tick()
+}
+
+function loadedFrom(sampleId: number, audio: PlanarAudio): LoadedSample {
+  const frames = audio.channels[0]?.length ?? 0
+  const buffer = {
+    length: frames,
+    sampleRate: audio.sampleRate,
+    numberOfChannels: audio.channels.length,
+    duration: frames / audio.sampleRate,
+    getChannelData: (index: number) => audio.channels[index],
+  } as unknown as AudioBuffer
+  return {
+    kind: 'buffer',
+    id: String(sampleId),
+    buffer,
+    durationSec: frames / audio.sampleRate,
+    bytes: frames * 4 * audio.channels.length,
+    peaks: null,
+    analysis: null,
+  }
+}
+
+function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
+  const samples = new Map<number, LoadedSample>()
+  const engine: SampleEngine & { adoptSample: ReturnType<typeof vi.fn>; loadSample: ReturnType<typeof vi.fn> } = {
+    context: { sampleRate: 48000 },
+    sample: (sampleId) => samples.get(sampleId),
+    adoptSample: vi.fn(async (sampleId: number, audio: PlanarAudio) => {
+      const loaded = loadedFrom(sampleId, audio)
+      samples.set(sampleId, loaded)
+      return loaded
+    }),
+    loadSample: vi.fn(async (sampleId: number, encoded: ArrayBuffer) => {
+      const loaded = loadedFrom(sampleId, { sampleRate: 48000, channels: [new Float32Array(encoded.byteLength / 4)] })
+      samples.set(sampleId, loaded)
+      return loaded
+    }),
+    forgetSample: (sampleId) => void samples.delete(sampleId),
+  }
+  const run = vi.fn(
+    async (_job: RenderJob, sampleRate: number): Promise<PlanarAudio> => ({
+      sampleRate,
+      channels: [new Float32Array(FRAMES).fill(0.5)],
+    }),
+  )
+  const runner: RenderRunner = { lanes, offThread, run, dispose: () => {} }
+  const renders = new Renders({
+    runner,
+    store: Promise.resolve(new MemoryRenderStore()),
+    warmer: new Warmer({ lanes }),
+    sampleRate: 48000,
+  })
+  const made = new Map<number, MadeSound>()
+  const urls = new Map<number, string>(FACTORY_SAMPLES.map((sample) => [sample.id, sample.url]))
+  const inUse = new Set<number>()
+  const state = { engine: engine as SampleEngine | null, spare: () => Promise.resolve(), shift: 0 }
+  /** The shift each factory sound in the engine was rendered at, as the page keeps it. */
+  const shifts = new Map<number, number>()
+  const host = {
+    engine: () => state.engine,
+    renders: () => (state.engine ? renders : null),
+    allowed: (url: string) => !url.startsWith('javascript:'),
+    made: (sampleId: number) => made.get(sampleId),
+    sampleUrl: (sampleId: number) => urls.get(sampleId) ?? null,
+    takeAudio: vi.fn(async (): Promise<PlanarAudio | null> => ({ sampleRate: 48000, channels: [new Float32Array(FRAMES)] })),
+    fetch: vi.fn(async (): Promise<ArrayBuffer> => new ArrayBuffer(BYTES)),
+    loaded: vi.fn(),
+    inUse: (sampleId: number) => inUse.has(sampleId),
+    spare: () => state.spare(),
+    factoryShift: () => state.shift,
+    factoryShiftOf: (sampleId: number) => shifts.get(sampleId),
+    factoryRendered: vi.fn((sampleId: number, shift: number) => void shifts.set(sampleId, shift)),
+  } satisfies SampleLoaderHost
+  const loader = new SampleLoader(host, { budgetBytes })
+  const recipe = (sampleId: number, source: number | null): MadeSound => {
+    const sound: MadeSound = {
+      sampleId,
+      name: 'Made',
+      kind: 'pad',
+      description: '',
+      patch: PRESETS[0],
+      notes: [],
+      source,
+      durationSec: 2,
+      skipSec: 0,
+      loopCrossfadeSec: 0,
+      fadeOutSec: 0,
+      peakDb: -6,
+    }
+    made.set(sampleId, sound)
+    urls.set(sampleId, madeSoundUrl(sampleId))
+    return sound
+  }
+  return { loader, engine, samples, run, renders, host, made, urls, inUse, state, recipe, shifts }
+}
+
+describe('predictedBudgetBytes', () => {
+  it('holds more on prediction where there is more memory', () => {
+    const megabyte = 1024 * 1024
+    expect(predictedBudgetBytes(undefined)).toBe(192 * megabyte)
+    expect(predictedBudgetBytes(8)).toBe(256 * megabyte)
+    expect(predictedBudgetBytes(4)).toBe(128 * megabyte)
+    expect(predictedBudgetBytes(2)).toBe(64 * megabyte)
+  })
+})
+
+describe('SampleLoader', () => {
+  it('renders a factory sound into the engine, and finds it there from then on', async () => {
+    const { loader, engine, run, host } = setup()
+    const loaded = await loader.load(pad.id, pad.url)
+    expect(loaded?.bytes).toBe(BYTES)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(run.mock.calls[0][0]).toEqual({ kind: 'sound', soundId: pad.sound.id, transpose: 0 })
+    expect(host.loaded).toHaveBeenCalledWith(pad.id, loaded, true)
+    expect(await loader.load(pad.id, pad.url)).toBe(loaded)
+    expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+    expect(loader.predictedIds).toEqual([])
+  })
+
+  it('loads a sound once when it is asked for while it loads: no second render, no second copy', async () => {
+    const { loader, engine, run } = setup()
+    const [first, second] = await Promise.all([loader.load(pad.id, pad.url), loader.load(pad.id, pad.url)])
+    expect(first).toBe(second)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads several sounds side by side', async () => {
+    const { loader, run } = setup()
+    const order: string[] = []
+    const finish: Array<() => void> = []
+    run.mockImplementation(
+      (job: RenderJob, sampleRate: number) =>
+        new Promise<PlanarAudio>((resolve) => {
+          order.push(job.kind === 'sound' ? job.soundId : '')
+          finish.push(() => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] }))
+        }),
+    )
+    const both = Promise.all([loader.load(pad.id, pad.url), loader.load(bell.id, bell.url)])
+    await settle()
+    // The second did not wait for the first to finish.
+    expect(order).toEqual([pad.sound.id, bell.sound.id])
+    expect(loader.isLoading(pad.id)).toBe(true)
+    finish.forEach((done) => done())
+    expect((await both).every(Boolean)).toBe(true)
+    expect(loader.isLoading(pad.id)).toBe(false)
+  })
+
+  it('has a predicted sound ready, so the ask that follows finds it loaded', async () => {
+    const { loader, engine, run, host } = setup()
+    loader.preload(pad.id, pad.url, 'near')
+    await settle()
+    expect(engine.sample(pad.id)).toBeDefined()
+    expect(host.loaded).toHaveBeenCalledWith(pad.id, engine.sample(pad.id), false)
+    expect(loader.predictedIds).toEqual([pad.id])
+    expect(loader.predictedBytes).toBe(BYTES)
+
+    await loader.load(pad.id, pad.url)
+    expect(run).toHaveBeenCalledTimes(1)
+    // Asked for: it is here to stay.
+    expect(loader.predictedIds).toEqual([])
+    expect(loader.predictedBytes).toBe(0)
+  })
+
+  it('takes a predicted sound in when the page has a moment, unless somebody asks meanwhile', async () => {
+    const { loader, engine, host, state } = setup()
+    let spare: () => void = () => {}
+    state.spare = () => new Promise<void>((resolve) => (spare = resolve))
+    loader.preload(pad.id, pad.url, 'near')
+    await settle()
+    // Rendered, and waiting for a moment to spare.
+    expect(engine.sample(pad.id)).toBeUndefined()
+    spare()
+    await settle()
+    expect(engine.sample(pad.id)).toBeDefined()
+
+    loader.preload(bell.id, bell.url, 'near')
+    await settle()
+    expect(engine.sample(bell.id)).toBeUndefined()
+    // A click on the row: no more waiting.
+    const loaded = await loader.load(bell.id, bell.url)
+    expect(loaded).toBe(engine.sample(bell.id))
+    expect(host.loaded).toHaveBeenLastCalledWith(bell.id, loaded, true)
+    expect(loader.predictedIds).toEqual([pad.id])
+  })
+
+  it('lets the oldest prediction go when predictions take more room than they may', async () => {
+    const { loader, engine } = setup({ budgetBytes: 2 * BYTES })
+    for (const sample of [pad, bell, keys]) {
+      loader.preload(sample.id, sample.url, 'near')
+      await settle()
+    }
+    expect(engine.sample(pad.id)).toBeUndefined()
+    expect(loader.predictedIds).toEqual([bell.id, keys.id])
+    // Predicted again, the older of the two is the newest: the other goes next.
+    loader.preload(bell.id, bell.url, 'near')
+    loader.preload(bass.id, bass.url, 'near')
+    await settle()
+    expect(loader.predictedIds).toEqual([bell.id, bass.id])
+    expect(engine.sample(keys.id)).toBeUndefined()
+  })
+
+  it('never lets go of a sound that was asked for, or that the piece uses', async () => {
+    const { loader, engine, inUse } = setup({ budgetBytes: BYTES })
+    await loader.load(pad.id, pad.url)
+    loader.preload(bell.id, bell.url, 'near')
+    await settle()
+    inUse.add(bell.id)
+    loader.preload(keys.id, keys.url, 'near')
+    loader.preload(bass.id, bass.url, 'near')
+    await settle()
+    expect(engine.sample(pad.id)).toBeDefined()
+    expect(engine.sample(bell.id)).toBeDefined()
+    // Of the two that were only predicted, one fits.
+    expect([engine.sample(keys.id), engine.sample(bass.id)].filter(Boolean)).toHaveLength(1)
+  })
+
+  it('only renders and keeps a sound in the background when there is no room to hold it', async () => {
+    const { loader, engine, run, renders } = setup({ budgetBytes: BYTES })
+    loader.preload(pad.id, pad.url, 'idle')
+    await settle()
+    expect(engine.sample(pad.id)).toBeDefined()
+    loader.preload(bell.id, bell.url, 'idle')
+    await settle()
+    expect(engine.sample(bell.id)).toBeUndefined()
+    expect(renders.kept({ kind: 'sound', soundId: bell.sound.id })).toBe(true)
+    expect(run).toHaveBeenCalledTimes(2)
+    // The ask reads it back: nothing is rendered again.
+    await loader.load(bell.id, bell.url)
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(renders.counts.read).toBe(1)
+  })
+
+  it('stops taking background sounds in once there is no room, though they were all asked for at once', async () => {
+    const { loader, engine, run, renders } = setup({ budgetBytes: 2 * BYTES })
+    // As at the start of a visit: every factory sound, before any of them is in.
+    for (const sample of [pad, bell, keys, bass]) loader.preload(sample.id, sample.url, 'idle')
+    await settle()
+    expect(run).toHaveBeenCalledTimes(4)
+    expect([pad, bell, keys, bass].filter((sample) => engine.sample(sample.id))).toHaveLength(2)
+    expect(engine.adoptSample).toHaveBeenCalledTimes(2)
+    // The ones left out are rendered and kept: an ask reads them back.
+    for (const sample of [pad, bell, keys, bass]) {
+      expect(renders.kept({ kind: 'sound', soundId: sample.sound.id })).toBe(true)
+      expect(await loader.load(sample.id, sample.url)).toBe(engine.sample(sample.id))
+    }
+    expect(run).toHaveBeenCalledTimes(4)
+  })
+
+  it('still loads a sound for an ask that joins just as the background leaves it out', async () => {
+    const { loader, engine, state } = setup({ budgetBytes: BYTES })
+    const spares: Array<() => void> = []
+    state.spare = () => new Promise<void>((resolve) => spares.push(resolve))
+    loader.preload(pad.id, pad.url, 'idle')
+    loader.preload(bell.id, bell.url, 'idle')
+    await settle()
+    expect(spares).toHaveLength(2)
+    // Both get their moment: the first fills the room, the second is left out.
+    spares.forEach((spare) => spare())
+    // An ask that arrives while the second is on its way out, before it is forgotten as loading.
+    let asked: Promise<unknown> | null = null
+    for (let turn = 0; turn < 20 && !asked; turn += 1) {
+      await Promise.resolve()
+      if (engine.sample(pad.id) && !engine.sample(bell.id) && loader.isLoading(bell.id)) {
+        asked = loader.load(bell.id, bell.url)
+      }
+    }
+    expect(await (asked ?? loader.load(bell.id, bell.url))).toBe(engine.sample(bell.id))
+    expect(engine.sample(bell.id)).toBeDefined()
+  })
+
+  it('keeps what is shown of a rendered sound beside its audio', async () => {
+    const { loader, renders } = setup()
+    await loader.load(pad.id, pad.url)
+    await settle()
+    expect(renders.look({ kind: 'sound', soundId: pad.sound.id })?.durationSec).toBeCloseTo(FRAMES / 48000)
+  })
+
+  it('fetches a file through the same lanes, and decodes it in the engine', async () => {
+    const { loader, engine, host } = setup()
+    const loaded = await loader.load(7, '/rails/active_storage/blobs/pad.wav')
+    expect(host.fetch).toHaveBeenCalledWith('/rails/active_storage/blobs/pad.wav')
+    expect(engine.loadSample).toHaveBeenCalledTimes(1)
+    expect(loaded?.bytes).toBe(BYTES)
+  })
+
+  it('reads a take from where this browser keeps it, and says so when it is gone', async () => {
+    const { loader, engine, host } = setup()
+    const takeId = 3_000_000_001
+    expect(await loader.load(takeId, takeUrl(takeId))).toBe(engine.sample(takeId))
+    host.takeAudio.mockResolvedValueOnce(null)
+    await expect(loader.load(takeId + 1, takeUrl(takeId + 1))).rejects.toThrow('no longer kept')
+  })
+
+  it('loads the sound a made sound is made from first, and renders the made sound from it', async () => {
+    const { loader, engine, run, recipe } = setup()
+    const madeId = 2_000_000_001
+    const sound = recipe(madeId, pad.id)
+    const loaded = await loader.load(madeId, madeSoundUrl(madeId))
+    expect(loaded).toBe(engine.sample(madeId))
+    expect(engine.sample(pad.id)).toBeDefined()
+    expect(run).toHaveBeenCalledTimes(2)
+    const job = run.mock.calls[1][0]
+    expect(job.kind).toBe('made')
+    if (job.kind !== 'made') return
+    expect(job.recipe).toBe(sound)
+    expect(job.source?.audio.channels[0]).toHaveLength(FRAMES)
+    // Made from a factory sound, it has a name: it is kept between visits.
+    expect(job.source?.key).toBe(loader.audioKey(pad.id))
+    expect(loader.audioKey(madeId)).toMatch(new RegExp(`^made:[^:]+:${loader.audioKey(pad.id)}$`))
+  })
+
+  it('names a made sound only when what it is made from has a name', () => {
+    const { loader, recipe, urls } = setup()
+    urls.set(9, 'blob:local-file')
+    recipe(2_000_000_001, null)
+    recipe(2_000_000_002, 9)
+    recipe(2_000_000_003, 2_000_000_003)
+    expect(loader.audioKey(pad.id)).toMatch(/^sound:/)
+    expect(loader.audioKey(2_000_000_001)).toMatch(/:none$/)
+    expect(loader.audioKey(2_000_000_002)).toBeNull()
+    // A sound made from itself is followed only so far.
+    expect(loader.audioKey(2_000_000_003)).toBeNull()
+    expect(loader.audioKey(12345)).toBeNull()
+  })
+
+  it('answers with nothing before audio has started, for a url it may not load, and for a recipe that is gone', async () => {
+    const { loader, run, state } = setup()
+    expect(await loader.load(pad.id, 'javascript:alert(1)')).toBeNull()
+    expect(await loader.load(2_000_000_009, madeSoundUrl(2_000_000_009))).toBeNull()
+    state.engine = null
+    expect(await loader.load(pad.id, pad.url)).toBeNull()
+    loader.preload(pad.id, pad.url, 'near')
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('does not try a prediction that failed again until told the file may be back', async () => {
+    const { loader, host } = setup()
+    host.fetch.mockRejectedValue(new Error('Sample fetch failed (404)'))
+    loader.preload(7, '/gone.wav', 'near')
+    await settle()
+    loader.preload(7, '/gone.wav', 'near')
+    await settle()
+    expect(host.fetch).toHaveBeenCalledTimes(1)
+    // An ask still tries, and says what went wrong.
+    await expect(loader.load(7, '/gone.wav')).rejects.toThrow('404')
+    loader.retryFailed()
+    loader.preload(7, '/gone.wav', 'near')
+    await settle()
+    expect(host.fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('leaves a sound unrendered in the background where that takes the page\u2019s thread, until the pointer nears it', async () => {
+    const { loader, engine, run } = setup({ offThread: false })
+    loader.preload(pad.id, pad.url, 'idle')
+    await settle()
+    expect(run).not.toHaveBeenCalled()
+    expect(engine.sample(pad.id)).toBeUndefined()
+    // Not a failure: the prediction that follows is acted on.
+    loader.preload(pad.id, pad.url, 'near')
+    await settle()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(engine.sample(pad.id)).toBeDefined()
+  })
+
+  it('leaves alone a load that finishes after the engine was replaced', async () => {
+    const { loader, engine, state, host } = setup()
+    const loading = loader.load(pad.id, pad.url)
+    state.engine = { ...engine, sample: () => undefined }
+    expect(await loading).toBeNull()
+    expect(engine.adoptSample).not.toHaveBeenCalled()
+    expect(host.loaded).not.toHaveBeenCalled()
+  })
+
+  it('takes in a sound the piece uses even with no room left for predictions: its strokes are silent without it', async () => {
+    const { loader, samples, inUse, run } = setup({ budgetBytes: BYTES })
+    loader.preload(pad.id, pad.url, 'idle')
+    await settle()
+    expect(samples.has(pad.id)).toBe(true)
+    // The budget is spent. One nobody uses is only rendered and kept; one with strokes is taken in.
+    inUse.add(keys.id)
+    loader.preload(bell.id, bell.url, 'idle')
+    loader.preload(keys.id, keys.url, 'idle')
+    await settle()
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(samples.has(bell.id)).toBe(false)
+    expect(samples.has(keys.id)).toBe(true)
+  })
+
+  it('takes in a sound that came into use while its background render ran with no room left', async () => {
+    const { loader, samples, inUse, run } = setup({ budgetBytes: 2 * BYTES })
+    let release = () => {}
+    run.mockImplementationOnce(
+      (_job, sampleRate) =>
+        new Promise<PlanarAudio>((resolve) => {
+          release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+        }),
+    )
+    loader.preload(bass.id, bass.url, 'idle')
+    await settle()
+    // While it renders, others fill the budget, and a stroke of it is painted.
+    loader.preload(pad.id, pad.url, 'near')
+    loader.preload(bell.id, bell.url, 'near')
+    await settle()
+    expect(loader.predictedIds.sort()).toEqual([pad.id, bell.id].sort())
+    inUse.add(bass.id)
+    release()
+    await settle()
+    expect(samples.has(bass.id)).toBe(true)
+  })
+
+  describe('the key of the piece', () => {
+    const GENERATED = 2_000_000_010
+    const BY_HAND = 2_000_000_011
+    it('renders a factory sound where the key puts it, and says which key the audio is in', async () => {
+      const { loader, run, host, state } = setup()
+      state.shift = 3
+      await loader.load(pad.id, pad.url)
+      expect(run.mock.calls[0][0]).toEqual({ kind: 'sound', soundId: pad.sound.id, transpose: 3 })
+      expect(host.factoryRendered).toHaveBeenCalledWith(pad.id, 3)
+    })
+
+    it('renders it again when the key moves while it renders: what is taken in is in the key of now', async () => {
+      const { loader, engine, run, host, state } = setup()
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES).fill(0.1)] })
+          }),
+      )
+      const loading = loader.load(pad.id, pad.url)
+      await settle()
+      state.shift = -2
+      release()
+      await loading
+      expect(run.mock.calls.map(([job]) => job)).toEqual([
+        { kind: 'sound', soundId: pad.sound.id, transpose: 0 },
+        { kind: 'sound', soundId: pad.sound.id, transpose: -2 },
+      ])
+      expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+      expect(engine.adoptSample.mock.calls[0][1].channels[0][0]).toBe(0.5)
+      expect(host.factoryRendered).toHaveBeenCalledWith(pad.id, -2)
+    })
+
+    it('renders a generated sound from its recipe as it is when the render ends', async () => {
+      const { loader, run, recipe, made } = setup()
+      const first: MadeSound = {
+        ...recipe(GENERATED, null),
+        generated: { seed: 1, kind: 'pad', degree: 0, key: { root: 0, mode: 'major' }, chord: 'C', pitched: true },
+      }
+      made.set(GENERATED, first)
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+          }),
+      )
+      const loading = loader.load(GENERATED, madeSoundUrl(GENERATED))
+      await settle()
+      // The key moved: the sound's recipe was made again there, with other notes.
+      const moved: MadeSound = { ...first, name: 'Made in D', notes: [{ atSec: 0, durSec: 1, note: 62 }] }
+      made.set(GENERATED, moved)
+      release()
+      await loading
+      expect(run).toHaveBeenCalledTimes(2)
+      expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(moved)
+    })
+
+    it('leaves a made sound nobody generated as it was asked for', async () => {
+      const { loader, run, recipe, made } = setup()
+      const first = recipe(BY_HAND, null)
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+          }),
+      )
+      const loading = loader.load(BY_HAND, madeSoundUrl(BY_HAND))
+      await settle()
+      made.set(BY_HAND, { ...first, name: 'Renamed' })
+      release()
+      await loading
+      expect(run).toHaveBeenCalledTimes(1)
+    })
+
+    it('makes predicted factory sounds ready again when the key moves, and leaves one in use alone', async () => {
+      const { loader, engine, run, samples, inUse, state, shifts } = setup()
+      loader.preload(pad.id, pad.url)
+      loader.preload(bell.id, bell.url)
+      await settle()
+      expect(loader.predictedIds.sort()).toEqual([pad.id, bell.id].sort())
+      const bellBefore = samples.get(bell.id)
+      inUse.add(bell.id)
+      state.shift = 5
+      loader.keyMoved()
+      // The one only predicted is gone at once: nothing plays the old key by mistake.
+      expect(samples.has(pad.id)).toBe(false)
+      await settle()
+      expect(run.mock.calls.map(([job]) => job)).toContainEqual({ kind: 'sound', soundId: pad.sound.id, transpose: 5 })
+      expect(samples.has(pad.id)).toBe(true)
+      expect(shifts.get(pad.id)).toBe(5)
+      // The one in use keeps its audio until whoever follows the key swaps it under its strokes.
+      expect(samples.get(bell.id)).toBe(bellBefore)
+      expect(shifts.get(bell.id)).toBe(0)
+      expect(engine.adoptSample).toHaveBeenCalledTimes(3)
+    })
+
+    it('names the audio in the engine by the key it was rendered in, not the key of now', async () => {
+      const { loader, state } = setup()
+      await loader.load(pad.id, pad.url)
+      const before = loader.audioKey(pad.id)
+      state.shift = 7
+      expect(loader.audioKey(pad.id)).toBe(before)
+      // One never loaded is named by what it would be rendered as.
+      expect(loader.audioKey(bell.id)).toMatch(/:7$/)
+    })
+  })
+})

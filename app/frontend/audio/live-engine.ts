@@ -155,7 +155,9 @@ import {
   type StandInPlace,
   type TakeBridge,
 } from './loop-recorder'
+import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 import type { InstrumentMessage, InstrumentReply } from './messages'
+import { knownLook, knownSample } from './sound-look'
 import { StrokeEdits } from './stroke-edits'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { VibeStage } from './vibe-stage'
@@ -181,13 +183,7 @@ export const SCHEDULE_TICK_MS = 40
 export const REJOIN_SETTLE_MS = 60
 export const DEFAULT_MASTER_GAIN = 0.8
 
-/**
- * What a key press plays at when it carries no velocity (computer keys, the
- * on-screen keyboard). The sine core takes the gain as amplitude; a library
- * instrument takes it as velocity and leaves headroom for chords.
- */
-export const SINE_KEY_GAIN = 0.4
-export const INSTRUMENT_KEY_GAIN = 0.8
+export { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN }
 
 /**
  * How long a swapped-out instrument stays in the graph, so the release of the
@@ -1648,9 +1644,18 @@ export class LiveEngine {
     return loaded
   }
 
-  /** Keep rendered audio (a factory sound) as a sample, as if it had been decoded from a file. */
+  /**
+   * Keep rendered audio (a factory sound) as a sample, as if it had been
+   * decoded from a file. Audio that comes with its look (sound-look.ts: a
+   * worker rendered it, or an earlier visit kept it) is not read again for
+   * its waveform and its kind.
+   */
   async adoptSample(sampleId: number, audio: PlanarAudio): Promise<LoadedSample> {
-    const loaded = await this.engine.samples.load(String(sampleId), this.audioBuffer(audio))
+    const loaded = await this.engine.samples.load(
+      String(sampleId),
+      this.audioBuffer(audio),
+      knownSample(knownLook(audio)),
+    )
     if (sampleId === this.instrumentSampleId) this.feedInstrument()
     return loaded
   }

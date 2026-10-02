@@ -25,7 +25,6 @@ import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaa
 import { clampBpm } from '@/audio/tempo'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
-import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
 import { chordNames } from '@/audio/chords'
 import {
@@ -33,11 +32,11 @@ import {
   clampChance,
   clampExportPasses,
   readStoredExportPasses,
+  soundPasses,
   storeExportPasses,
   strokeSounds,
 } from '@/audio/passes'
-import { describeFactoryDevice, planarFromSample, presetById, renderSound } from '@/audio/factory'
-import { factorySoundFromUrl } from '@/audio/factory-sounds'
+import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
@@ -57,8 +56,6 @@ import {
   type LiveEngineDeviceOptions,
   type LoadedSample,
 } from '@/audio/live-engine'
-import { renderMadeSound } from '@/audio/made-render'
-import { madeSampleIdFromUrl, type MadeSound } from '@/audio/made-sounds'
 import {
   PerformanceMonitor,
   browserHeapBytes,
@@ -66,13 +63,30 @@ import {
   watchBrowserPressure,
 } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import { nextMeetSec } from '@/audio/realign'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import type { TakeSummary } from '@/audio/take-store'
-import { isTakeSampleId, takeSampleIdFromUrl } from '@/audio/takes'
+import { isTakeSampleId } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
-import ExportButton from './export-button'
-import { bounceFileName, exportDoneNote, saveCover, saveFile, type ExportNote, type RenderedFile } from './export-file'
+import {
+  exportDoneNote,
+  renderedFile,
+  saveBlob,
+  saveCover,
+  summarizeExport,
+  type ExportNote,
+  type ExportResult,
+  type RenderedFile,
+} from './export-file'
+import { runExport, type ExportProgress } from './export-job'
+import ExportPanel from './export-panel'
+import {
+  passesToComeRound,
+  readStoredExportChoices,
+  storeExportChoices,
+  type ExportSettings,
+} from './export-settings'
 import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
 import {
   chordPickDegree,
@@ -82,6 +96,7 @@ import {
   shortcutLabel,
   type ShortcutAction,
 } from './keymap'
+import { lanePlayheads } from './lane-playheads'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
@@ -115,6 +130,7 @@ import { pickPrefs } from './pick-prefs'
 import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
+import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
@@ -126,7 +142,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
-import { droppedStroke, isAllowedSampleUrl, type DraggedSample, type SampleDragPayload } from './sample-drag'
+import { droppedStroke, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
@@ -172,13 +188,17 @@ import Transport, { type TransportState } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
-import { ExportPasses, SeedControl } from './seed-control'
+import { SeedControl } from './seed-control'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
 import { useFactory } from './use-factory'
+import { devicePresetPatch } from './instrument-presets'
+import { useSampleLoader, type SampleLoading } from './use-sample-loader'
+import { useWarmIntent } from './use-warm-intent'
+import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useLiveInput } from './use-live-input'
 import { useKeep } from './use-keep'
@@ -299,6 +319,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     key: scale,
     chords: chordSetup,
     depth,
+    realign,
+    meetsEverySec,
     seed,
     age,
     markers,
@@ -362,7 +384,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const agent = useAgent({ server: agentAccess, storage: browserStorage() })
   // New sounds from the browser's Generate row, and the key of the piece as
   // the key its generated and factory sounds are in.
-  const generate = useGenerate(scale, madeLibrary.sounds, agent.host)
+  // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
+  const sampleLoadingRef = useRef<SampleLoading | null>(null)
+  const generate = useGenerate(scale, madeLibrary.sounds, agent.host, (sound, shift, signal) =>
+    // A factory sound that follows the key is rendered where every other is: off the page's thread, and kept.
+    sampleLoadingRef.current
+      ?.renders()
+      ?.audio({ kind: 'sound', soundId: sound.id, transpose: shift }, 'now', signal),
+  )
   const factoryItems = generate.factoryItems
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
@@ -452,8 +481,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   instrumentPicksRef.current ??= createPickTurns()
   const instrumentPicks = instrumentPicksRef.current
   const [exporting, setExporting] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   // How many passes of the loop an export holds.
   const [exportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
+  // The kind of file an export writes and its shape; with the passes, what the panel is set to.
+  const [exportChoices, setExportChoices] = useState(() => readStoredExportChoices(browserStorage()))
+  // How far the export that is running is, and when it began on `Date.now`'s clock.
+  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null)
+  const [exportStartedAt, setExportStartedAt] = useState<number | null>(null)
+  // The last export's files, kept with their bytes until the next: to save again, play back or send on.
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null)
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
@@ -598,9 +635,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onInstrumentLoading: presetInstrumentLoading,
     onPresetLoaded: () => setInstrumentError(null),
     onPreviewStart: stopSample,
+    // Previews render where sounds do; the loader is set up further down, so it is reached through a ref.
+    renders: () => sampleLoadingRef.current?.renders() ?? null,
+    audioKey: (sampleId) => sampleLoadingRef.current?.audioKey(sampleId) ?? null,
   })
 
-  const sampleLoadMutexRef = useRef(Promise.resolve())
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
@@ -662,6 +701,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     transport,
     transportRef,
     playheadSec,
+    elapsedSec,
     pass,
     setPass,
     startSec,
@@ -685,6 +725,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
+  // Loops that never line up: where each sound that loops at a length of its
+  // own is, the lanes the Realign readout lists, and when they next all meet.
+  const laneHeads = useMemo(
+    () => lanePlayheads(sounds, brushColours, elapsedSec),
+    [sounds, brushColours, elapsedSec],
+  )
+  const ownLanes: readonly RealignLane[] = useMemo(
+    () =>
+      sounds
+        .filter((sound) => sound.strokes > 0 && sound.laneSec !== LOOP_LENGTH_SEC)
+        .map((sound) => ({ name: sound.name, lengthSec: sound.laneSec })),
+    [sounds],
+  )
+  const meetsInSec = nextMeetSec(meetsEverySec, elapsedSec)
   /**
    * The field's tempo. Every stroke stays on its beat, and so do the playhead
    * and what sounds; in a Link session a tempo set here is the session's.
@@ -823,15 +877,50 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     storeExportPasses(browserStorage(), kept)
   }, [])
 
+  const exportSettings: ExportSettings = { ...exportChoices, passes: exportPasses }
+  // With Realign on, how many passes it takes the sounds to be back together: a loop of that length closes as the piece does.
+  const exportComesRound = useMemo(
+    () => passesToComeRound(sounds.filter((sound) => sound.strokes > 0).map((sound) => sound.laneSec)),
+    // The tempo is named because the field's length, which the lanes are held against, follows it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sounds, bpm],
+  )
+  const exportSummary = useMemo(
+    () => (exportResult ? summarizeExport(exportResult) : null),
+    [exportResult],
+  )
+
+  /** Sets what the export panel is set to; what is left out stays. */
+  function changeExportSettings(next: Partial<ExportSettings>) {
+    if (next.passes !== undefined) changeExportPasses(next.passes)
+    if (next.format === undefined && next.shape === undefined) return
+    const choices = {
+      format: next.format ?? exportChoices.format,
+      shape: next.shape ?? exportChoices.shape,
+    }
+    setExportChoices(choices)
+    storeExportChoices(browserStorage(), choices)
+  }
+
   // The strokes left to chance that sit this pass out: drawn faint, as the
-  // scheduler leaves them silent. Both ask the same question of the seed.
+  // scheduler leaves them silent. Both ask the same question of the seed, and
+  // both ask it of the pass the stroke's own lane is on. The passes are kept
+  // as text, so the set is only made again when one of them moves on.
+  const lanePasses = [...soundPasses(sounds, pass, elapsedSec)].join(' ')
   const sittingOut = useMemo(() => {
+    const passes = new Map(
+      lanePasses.split(' ').map((entry): [number, number] => {
+        const [sampleId, on] = entry.split(',')
+        return [Number(sampleId), Number(on)]
+      }),
+    )
     const out = new Set<string>()
     for (const region of regions) {
-      if (region.chance < 1 && !strokeSounds(region, pass, seed)) out.add(region.id)
+      if (region.chance >= 1) continue
+      if (!strokeSounds(region, passes.get(region.sampleId) ?? pass, seed)) out.add(region.id)
     }
     return out
-  }, [regions, pass, seed])
+  }, [regions, lanePasses, pass, seed])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -1018,42 +1107,64 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   /**
-   * Renders the field to a WAV file: `passes` times round the loop, or as
-   * many as the Passes field says. Export saves the file and Upload sends it.
+   * Renders the piece as `settings` say and keeps the files in the export
+   * panel, with what was measured of them. Export hands them to the browser
+   * as downloads and Upload sends one on: there is one way of rendering.
+   * Null when the sound is off or an export is already running.
    */
-  async function renderPiece(passes?: number): Promise<RenderedFile> {
+  async function produceExport(settings: ExportSettings): Promise<ExportResult | null> {
     const engine = engineRef.current
-    if (!engine) throw new Error('The sound is off: start it to render the piece.')
-    const result = await bounce(engine, {
-      passes: passes ?? exportPasses,
-      notes: {
-        held: noteRouter.latchedNotes,
-        chords: chords.playingPlan,
-      },
-    })
-    return {
-      bytes: result.wav,
-      name: bounceFileName(new Date()),
-      type: 'audio/wav',
-      durationSec: result.durationSec,
-      peak: result.peak,
+    if (!engine || exporting) return null
+    setExporting(true)
+    setExportStartedAt(Date.now())
+    setExportProgress({ phase: 'rendering', fraction: 0, renderedSec: 0, totalSec: 0 })
+    try {
+      const result = await runExport(
+        engine,
+        settings,
+        { held: noteRouter.latchedNotes, chords: chords.playingPlan },
+        setExportProgress,
+      )
+      setExportResult(result)
+      return result
+    } catch (error) {
+      setExportResult(null)
+      throw error
+    } finally {
+      setExporting(false)
+      setExportProgress(null)
+      setExportStartedAt(null)
     }
   }
 
-  /** Renders the field and hands the file to the browser as a download. */
-  async function exportWav(passes?: number) {
+  /**
+   * Renders the piece as the export panel is set, or as `settings` say, and
+   * hands the files to the browser as downloads. They stay in the panel
+   * afterwards, with what was measured of them.
+   */
+  async function exportAudio(settings: ExportSettings = exportSettings) {
     if (!engineRef.current || exporting) return
-    setExporting(true)
     setExportNote(null)
     try {
-      const file = await renderPiece(passes)
-      saveFile(file.bytes, file.name, file.type)
-      setExportNote(exportDoneNote(file.name, file))
+      const result = await produceExport(settings)
+      if (!result) return
+      for (const file of result.files) saveBlob(file.blob, file.name)
+      setExportNote(exportDoneNote(result.files, result))
     } catch (error) {
       setExportNote({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
-    } finally {
-      setExporting(false)
     }
+  }
+
+  /**
+   * What Upload sends when no exported file was picked for it: an export as
+   * the panel is set, kept in the panel and not saved. Of a WAV and an MP3
+   * the WAV goes up, since SoundCloud makes its own smaller copies.
+   */
+  async function renderForUpload(): Promise<RenderedFile> {
+    if (!engineRef.current) throw new Error('The sound is off: start it to render the piece.')
+    const result = await produceExport(exportSettings)
+    if (!result) throw new Error('An export is running. Upload when it is done.')
+    return renderedFile(result, result.files.find((file) => file.format === 'wav') ?? result.files[0])
   }
 
   // Every sound with a stroke on the field gets decoded once there is an
@@ -1219,7 +1330,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   async function saveTake(take: SampleItem): Promise<boolean> {
     const audio = await takes.audio(take.id)
     if (!audio) return false
-    saveFile(encodeWav(audio), `${take.name}.wav`, 'audio/wav')
+    saveBlob(new Blob([encodeWav(audio)], { type: 'audio/wav' }), `${take.name}.wav`)
     return true
   }
 
@@ -1233,87 +1344,59 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [arrangement],
   )
 
-  async function ensureSampleLoaded(sampleId: number, url: string): Promise<LoadedSample | null> {
-    const engine = engineRef.current
-    if (!engine) return null
-    if (!isAllowedSampleUrl(url)) return null
+  // Sounds get into the engine through here, when asked for and ahead of it (see use-sample-loader.ts).
+  const sampleLoading = useSampleLoader({
+    engineRef,
+    started,
+    made: (sampleId) => made.sound(sampleId),
+    sampleUrl,
+    takeAudio: (sampleId) => takes.audio(sampleId),
+    inUse: (sampleId) =>
+      brushSample?.id === sampleId || sounds.some((sound) => sound.sampleId === sampleId),
+    setSampleInfo,
+    // Strokes of a sound were skipped while it had no audio; queue them now.
+    onAudio: resetSchedule,
+    // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
+    factoryShift: generate.shift(),
+    factoryShiftOf: generate.renderedShift,
+    factoryRendered: generate.noteFactoryRender,
+  })
+  sampleLoadingRef.current = sampleLoading
+  const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
 
-    const cached = engine.sample(sampleId)
-    if (cached) return cached
+  // What is likely to be asked for next is made ready before it is: the row
+  // the pointer is on or heading for, the rows an arrow key is walking
+  // towards, and at leisure whatever a list shows (see warm-intent.ts).
+  useWarmIntent(
+    {
+      sample: (key, urgency) => {
+        const sample = library.get(Number(key))
+        if (sample) preloadSample(sample.id, sample.url, urgency)
+      },
+      preset: (key, urgency) => {
+        const preset = presetById(key) ?? madeLibrary.presets.find((made) => made.id === key)
+        if (preset) factory.warmPreset(preset, urgency)
+      },
+      chain: (key, urgency) => {
+        const chain = chainById(key) ?? madeLibrary.chains.find((made) => made.id === key)
+        if (chain) factory.warmChain(chain, urgency)
+      },
+      // An instrument on one of its own presets, as the instrument picker lists it: "<device>:<preset>".
+      'device-preset': (key, urgency) => {
+        const at = key.indexOf(':')
+        const device = describeFactoryDevice(key.slice(0, at))
+        if (at > 0 && device) factory.warmPreset(devicePresetPatch(device, key.slice(at + 1)), urgency)
+      },
+      device: (key) => warmDevice(key),
+    },
+    // Said again when there is something new to prepare with or for.
+    `${started} ${brushSample?.id ?? ''} ${localFolderName ?? ''} ${samples.length} ${madeSamples.length} ${scale.root} ${scale.scale}`,
+  )
 
-    // A made sound may be made from another sound: that one is decoded first,
-    // before this load takes its turn below.
-    const madeId = madeSampleIdFromUrl(url)
-    const recipe = madeId === null ? undefined : made.sound(madeId)
-    if (madeId !== null && !recipe) return null
-    const sourceUrl = recipe && recipe.source !== null ? sampleUrl(recipe.source) : null
-    const source =
-      recipe && recipe.source !== null && sourceUrl
-        ? await ensureSampleLoaded(recipe.source, sourceUrl)
-        : null
-
-    // Serialize fetch+decode so two drops of the same sample decode once.
-    const previous = sampleLoadMutexRef.current
-    let releaseMutex = () => {}
-    sampleLoadMutexRef.current = new Promise<void>((resolve) => {
-      releaseMutex = resolve
-    })
-    await previous
-
-    try {
-      const already = engine.sample(sampleId)
-      if (already) return already
-      // A factory or made sound is rendered here, at the engine's rate, and a take is
-      // read from where this browser keeps it; anything else is fetched and decoded.
-      const sound = factorySoundFromUrl(url)
-      const takeId = takeSampleIdFromUrl(url)
-      let loaded: LoadedSample
-      if (recipe) {
-        const render = (from: MadeSound) =>
-          renderMadeSound(from, {
-            sampleRate: engine.context.sampleRate,
-            ...(source ? { source: planarFromSample(source.buffer) } : {}),
-          })
-        // A generated sound follows the key, and only its recipe does while it has no audio:
-        // render the recipe it has by now, and again when the key moved while it rendered.
-        let rendered = (recipe.generated && made.sound(recipe.sampleId)) || recipe
-        let audio = await render(rendered)
-        for (let now = made.sound(recipe.sampleId); now?.generated && now !== rendered; now = made.sound(recipe.sampleId)) {
-          rendered = now
-          audio = await render(rendered)
-        }
-        loaded = await engine.adoptSample(sampleId, audio)
-      } else if (takeId !== null) {
-        const audio = await takes.audio(takeId)
-        if (!audio) throw new Error('This take is no longer kept in this browser.')
-        loaded = await engine.adoptSample(sampleId, audio)
-      } else if (sound) {
-        // In the key of the piece: the bank's own key moved there.
-        const shift = generate.shift()
-        const audio = await renderSound(sound, { sampleRate: engine.context.sampleRate }, shift)
-        loaded = await engine.adoptSample(sampleId, audio)
-        generate.noteFactoryRender(sampleId, shift)
-      } else {
-        const response = await fetch(url)
-        if (!response.ok) {
-          throw new Error(`Sample fetch failed (${response.status})`)
-        }
-        loaded = await engine.loadSample(sampleId, await response.arrayBuffer())
-      }
-      // Strokes of this sound were skipped while it had no audio; queue them now.
-      resetSchedule()
-      setSampleInfo((previous) =>
-        new Map(previous).set(sampleId, {
-          peaks: loaded.peaks,
-          analysis: loaded.analysis,
-          durationSec: loaded.durationSec,
-        }),
-      )
-      return loaded
-    } finally {
-      releaseMutex()
-    }
-  }
+  // Every device's module is fetched and compiled once audio runs, while the page has nothing else to do: picking an instrument or adding an effect then only has to start it.
+  useEffect(() => {
+    if (started) return warmDevicesAtLeisure()
+  }, [started])
 
   // The audition asked for last: a row landed on while another is still being read takes its place.
   const auditionAskRef = useRef(0)
@@ -1469,6 +1552,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
     // A file picked again may have changed; let it be fetched afresh.
     failedLoadsRef.current.clear()
+    retryPreloads()
     setLocalSamples(next)
     setLocalFolderName(folderName)
   }
@@ -1659,6 +1743,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setRenamingMarkerId(null)
     setUnplayableNote(null)
     setExportNote(null)
+    setExportResult(null)
     setSessionError(null)
     // A sound that could not be fetched for the last session may be there for this one.
     failedLoadsRef.current.clear()
@@ -1718,7 +1803,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     signedIn,
     // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
     onSignedOut: () => void saved.refresh().catch(() => {}),
-    render: () => renderPiece(),
+    render: renderForUpload,
     canRender: canExport,
     piece: {
       sessionName: saved.current?.name ?? null,
@@ -1899,7 +1984,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         saveSession()
         return
       case 'session.export':
-        if (canExport) void exportWav()
+        // Live's key opens its export dialog; here a second press, with the panel open, exports.
+        if (!exportOpen) setExportOpen(true)
+        else if (canExport) void exportAudio()
         return
       case 'browser.focusFilter':
         document
@@ -1994,6 +2081,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }
         if (performanceOpen) {
           setPerformanceOpen(false)
+          return
+        }
+        if (exportOpen) {
+          setExportOpen(false)
           return
         }
         if (shortcutsOpen) {
@@ -2111,6 +2202,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     browser: browserView,
     transport,
     playheadSec,
+    elapsedSec,
     startSec,
     pass,
     tapeSpeed: tape.speed,
@@ -2172,7 +2264,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
     exporting,
     exportNote,
+    lastExport: exportSummary,
     exportPasses,
+    exportMeetsAfterPasses: exportComesRound,
+    exportFormat: exportChoices.format,
+    exportShape: exportChoices.shape,
     sounds: soundEntries,
     localFolderName,
     sampleInfo,
@@ -2202,6 +2298,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     state: () => pageState,
     settle: agent.settle,
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
+    renderMade: (recipe, source) => {
+      const renders = sampleLoading.renders()
+      if (!renders) return null
+      // What it is made from is named by the audio now loaded, so the render is kept under what it really played.
+      const from = source && recipe.source !== null ? { key: sampleLoading.audioKey(recipe.source), audio: source } : null
+      return renders.audio({ kind: 'made', recipe, ...(from ? { source: from } : {}) }, 'now')
+    },
     performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
@@ -2298,9 +2401,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const take = takes.takes.find((item) => item.id === sampleId)
       return take ? saveTake(take) : false
     },
-    exportWav: async (passes) => {
-      if (passes !== undefined) changeExportPasses(passes)
-      await exportWav(passes)
+    exportAudio: async (settings = {}) => {
+      changeExportSettings(settings)
+      await exportAudio({ ...exportSettings, ...settings })
     },
     saveCover: () => saveCover(soundcloud.coverJpeg),
   }
@@ -2523,7 +2626,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 {sessionError}
               </p>
             )}
-            {exportNote && (
+            {exportNote && !exportOpen && (
               <p
                 className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}
                 title={exportNote.text}
@@ -2563,11 +2666,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onSeedChange={(next) => arrangement.setSeed(next)}
             onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
           />
-          <ExportPasses passes={exportPasses} onPassesChange={changeExportPasses} disabled={exporting} />
-          <ExportButton
+          <ExportPanel
+            open={exportOpen}
+            onOpenChange={setExportOpen}
             enabled={canExport}
-            exporting={exporting}
-            onExport={() => void exportWav()}
+            settings={exportSettings}
+            onSettingsChange={changeExportSettings}
+            progress={exportProgress}
+            startedAt={exportStartedAt}
+            result={exportResult}
+            error={exportNote?.kind === 'error' ? exportNote.text : null}
+            onExport={() => void exportAudio()}
+            onSave={(file) => saveBlob(file.blob, file.name)}
+            sampleRate={started ? (engineRef.current?.context.sampleRate ?? null) : null}
+            comesRound={exportComesRound}
           />
           <SoundcloudPanel
             soundcloud={soundcloud}
@@ -2823,6 +2935,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           depth={depth}
           playheadSec={playheadSec}
           startSec={startSec}
+          lanePlayheads={laneHeads}
           onSeek={placePlayhead}
           zoom={zoom}
           onZoomChange={changeZoom}
@@ -2919,6 +3032,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
+              realign={{
+                value: realign,
+                onChange: (next) => arrangement.setRealign(next),
+                loopEnabled,
+                meetsInSec,
+                lanes: ownLanes,
+              }}
               vibe={vibe}
               onVibeChange={(change) => arrangement.setVibe(change)}
               mixShown={stripView === 'mix'}
