@@ -58,11 +58,21 @@ const MAKING = `Making a sound (create_sound) is the creative core. A recipe is 
 - Look at a factory preset or chain (get_patch) for settings that are known to sound good, and at get_device before setting parameters of a device you have not used.
 - After making: add_strokes to put it on the timeline, set_sound_mix and add_effect (channel "sound") to place it in the mix. save_preset and save_chain keep an instrument setup or an effect chain for the person to reuse.`
 
+/**
+ * What a device is, without how it does it: its description up to the first
+ * colon or full stop. The guide goes out with every turn and the library keeps
+ * growing, so the rest is left to list_devices and get_device.
+ */
+export function briefly(description: string): string {
+  const end = description.search(/[:.](\s|$)/)
+  return end < 0 ? description : description.slice(0, end)
+}
+
 function deviceLines(): string {
   return DEVICE_CATEGORIES.map(({ id, label }) => {
     const devices = DEVICES.filter((device) => device.category === id)
     if (devices.length === 0) return ''
-    const rows = devices.map((device) => `  - ${device.id}: ${device.description ?? device.name}`)
+    const rows = devices.map((device) => `  - ${device.id}: ${briefly(device.description ?? device.name)}`)
     return `${label}:\n${rows.join('\n')}`
   })
     .filter(Boolean)
@@ -81,7 +91,7 @@ export function agentGuide(): string {
   return [
     WORDS,
     MAKING,
-    `Devices (id: what it is). Instruments make sound from notes; everything else is an effect.\n${deviceLines()}`,
+    `Devices (id: what it is, in short; list_devices says the rest and finds one by a word). Instruments make sound from notes; everything else is an effect.\n${deviceLines()}`,
     `Preset categories: ${FACTORY_PRESET_CATEGORIES.map((category) => category.id).join(', ')}. Chain categories: ${FACTORY_CHAIN_CATEGORIES.map((category) => category.id).join(', ')}.`,
     `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
     `Your tools, by area. Each does one thing the person can do; combine them.\n${toolLines()}`,
