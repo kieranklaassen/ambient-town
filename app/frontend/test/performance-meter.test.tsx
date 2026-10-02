@@ -8,7 +8,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   EMPTY_PERFORMANCE,
@@ -143,6 +143,34 @@ describe('PerformanceMeter', () => {
     const { meter, show } = setup(MEASURED)
     show({ ...MEASURED, audio: { ...MEASURED.audio, dropouts: 1, dropoutSec: 0.02 } })
     expect(meter.dataset.tone).toBe('over')
+  })
+
+  it('takes the mark away after a moment, also when the count starts over meanwhile', () => {
+    vi.useFakeTimers()
+    try {
+      const { meter, show } = setup(MEASURED)
+      const dropouts = (count: number) =>
+        show({ ...MEASURED, audio: { ...MEASURED.audio, dropouts: count, dropoutSec: count * 0.02 } })
+
+      dropouts(1)
+      act(() => void vi.advanceTimersByTime(1000))
+      expect(meter.dataset.tone).toBe('over')
+      // The audio was restarted: the count is back at nothing, the mark still runs out.
+      dropouts(0)
+      act(() => void vi.advanceTimersByTime(2100))
+      expect(meter.dataset.tone).toBe('calm')
+
+      // A second dropout while the mark shows keeps it for its own three seconds.
+      dropouts(1)
+      act(() => void vi.advanceTimersByTime(2000))
+      dropouts(2)
+      act(() => void vi.advanceTimersByTime(2000))
+      expect(meter.dataset.tone).toBe('over')
+      act(() => void vi.advanceTimersByTime(1100))
+      expect(meter.dataset.tone).toBe('calm')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens a panel in the themed shell with the load, the devices and the memory', () => {

@@ -281,14 +281,22 @@ export default function PerformanceMeter({
   const { dropouts } = reading.audio
   const seenDropouts = useRef(dropouts)
   const [dropped, setDropped] = useState(false)
+  // The mark's own clock: a count that later stays or falls (audio restarted) must not stop it, or the cell stays red.
+  const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     const before = seenDropouts.current
     seenDropouts.current = dropouts
     if (dropouts === null || before === null || dropouts <= before) return
     setDropped(true)
-    const timer = setTimeout(() => setDropped(false), DROPOUT_MARK_MS)
-    return () => clearTimeout(timer)
+    if (dropTimer.current !== null) clearTimeout(dropTimer.current)
+    dropTimer.current = setTimeout(() => setDropped(false), DROPOUT_MARK_MS)
   }, [dropouts])
+  useEffect(
+    () => () => {
+      if (dropTimer.current !== null) clearTimeout(dropTimer.current)
+    },
+    [],
+  )
 
   const cpu = cpuCell(reading)
   const tone = dropped ? 'over' : cpu.tone
