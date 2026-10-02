@@ -24,6 +24,7 @@ import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaa
 import { clampBpm } from '@/audio/tempo'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { isArrangementScore } from '@/audio/arrangement-score'
+import { clampFadeSec } from '@/audio/bounce'
 import { PLUGIN_CHANCE, hostedStart, isUntouchedStart, newPieceScore } from '@/audio/piece-start'
 import { startChance } from '@/audio/start-chance'
 import { timelineSeconds } from '@/audio/chord-player'
@@ -80,6 +81,7 @@ import {
 import { runExport, type ExportProgress } from './export-job'
 import ExportPanel, { lengthLine } from './export-panel'
 import {
+  exportShapeWords,
   passesToComeRound,
   readStoredExportChoices,
   storeExportChoices,
@@ -211,7 +213,7 @@ import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
 import { useLiveInput } from './use-live-input'
-import { useKeep } from './use-keep'
+import { useKeep, type KeepChannel } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useStartPlugins } from './use-start-plugins'
@@ -527,7 +529,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [keptExportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
   // A long piece has room for fewer passes in one export: the panel shows what an export would hold.
   const exportPasses = clampExportPasses(keptExportPasses)
-  // The kind of file an export writes and its shape; with the passes, what the panel is set to.
+  // The kind of file an export writes, its shape and its fade; with the passes, what the panel is set to.
   const [exportChoices, setExportChoices] = useState(() => readStoredExportChoices(browserStorage()))
   // How far the export that is running is, and when it began on `Date.now`'s clock.
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null)
@@ -955,10 +957,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** Sets what the export panel is set to; what is left out stays. */
   function changeExportSettings(next: Partial<ExportSettings>) {
     if (next.passes !== undefined) changeExportPasses(next.passes)
-    if (next.format === undefined && next.shape === undefined) return
+    if (next.format === undefined && next.shape === undefined && next.fadeSec === undefined) return
     const choices = {
       format: next.format ?? exportChoices.format,
       shape: next.shape ?? exportChoices.shape,
+      fadeSec: next.fadeSec === undefined ? exportChoices.fadeSec : clampFadeSec(next.fadeSec),
     }
     setExportChoices(choices)
     storeExportChoices(browserStorage(), choices)
@@ -1327,6 +1330,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     arrangement,
     storage: browserStorage(),
     inputLatencySec: () => input.compensationRef.current.sec,
+    inputOn: input.capture.enabled,
+    recording: recording.state !== 'idle',
     takeIds: takes.ids,
     takesReady: takes.ready,
     nextColour: (brushColours.size % BRUSH_COLOURS) + 1,
@@ -1337,7 +1342,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
-  const keepGhost = useCallback((section: number) => void keepNow(section), [keepNow])
+  const keepGhost = useCallback((section: number, from: KeepChannel) => void keepNow(section, from), [keepNow])
 
   /** A take has just been recorded: list it, keep it, and show its waveform. */
   function keepTake(summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) {
@@ -1945,7 +1950,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // How a render for an upload will be, as the export panel is set: `WAV, one shot, 0:32 + tail`.
   const uploadRenders = [
     uploadFormat(exportSettings.format).toUpperCase(),
-    exportSettings.shape === 'loop' ? 'loop' : 'one shot',
+    exportShapeWords(exportSettings.shape),
     lengthLine(exportSettings),
   ].join(', ')
 
@@ -2495,6 +2500,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     exportMeetsAfterPasses: exportComesRound,
     exportFormat: exportChoices.format,
     exportShape: exportChoices.shape,
+    exportFadeSec: exportChoices.fadeSec,
     sounds: soundEntries,
     localFolderName,
     sampleInfo,
@@ -2646,7 +2652,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     exportAudio: async (settings = {}) => {
       changeExportSettings(settings)
-      await exportAudio({ ...exportSettings, ...settings })
+      await exportAudio({
+        ...exportSettings,
+        ...settings,
+        ...(settings.fadeSec === undefined ? {} : { fadeSec: clampFadeSec(settings.fadeSec) }),
+      })
     },
     saveCover: () => saveCover(soundcloud.coverJpeg),
     pickUploadFile: (format) => {

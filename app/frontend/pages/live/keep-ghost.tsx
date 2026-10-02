@@ -3,7 +3,7 @@ import { memo, type PointerEvent as ReactPointerEvent } from 'react'
 import { Stroke, infoProps, infoText, type InfoEntry } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
-import type { KeepGhostStroke } from './use-keep'
+import type { KeepChannel, KeepGhostStroke } from './use-keep'
 
 /** A section never shows its notes over fewer semitones than this: one held note is a line, not a slab. */
 export const GHOST_MIN_PITCH_SPAN = 12
@@ -57,15 +57,16 @@ export const KEEP_GHOST_TITLE = 'Played, not kept'
  * yet. `pressable` is the select tool, where a press anywhere on it keeps it.
  */
 export function keepGhostInfo(
-  ghost: Pick<KeepGhostStroke, 'durationSec' | 'notes' | 'landing'>,
+  ghost: Pick<KeepGhostStroke, 'durationSec' | 'notes' | 'landing'> & Partial<Pick<KeepGhostStroke, 'from'>>,
   pressable: boolean,
 ): InfoEntry {
   const notes = ghost.notes.length
   const what = `${ghost.durationSec.toFixed(1)} s${notes > 0 ? ` and ${notes} ${notes === 1 ? 'note' : 'notes'}` : ''}`
+  const played = ghost.from === 'input' ? 'you just played into the live input' : 'you just played'
   return {
     title: KEEP_GHOST_TITLE,
     text: infoText(
-      `${what} you just played, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it.`,
+      `${what} ${played}, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it.`,
       ghost.landing
         ? 'It is being kept: it lands as a stroke once its sound has died away.'
         : pressable
@@ -83,7 +84,7 @@ interface KeepGhostProps {
   rowPx: number
   /** The whole ghost takes a press: the select tool. Other tools reach the field through it. */
   pressable: boolean
-  onKeep: (section: number) => void
+  onKeep: (section: number, from: KeepChannel) => void
 }
 
 /**
@@ -101,7 +102,7 @@ export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, rowPx, press
   // The field under it would move the playhead or paint: the press is the ghost's.
   const hold = (event: ReactPointerEvent<HTMLElement>) => event.stopPropagation()
   const keep = () => {
-    if (!ghost.landing) onKeep(ghost.section)
+    if (!ghost.landing) onKeep(ghost.section, ghost.from)
   }
   const entry = keepGhostInfo(ghost, pressable)
   return (
@@ -113,6 +114,7 @@ export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, rowPx, press
       title={pressable ? label : undefined}
       data-testid="keep-ghost"
       data-section={ghost.section}
+      data-from={ghost.from}
       data-newest={ghost.newest}
       data-landing={ghost.landing}
       data-pressable={pressable}

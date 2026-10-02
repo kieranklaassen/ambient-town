@@ -31,42 +31,84 @@ function ghost(section: number, startSec: number, durationSec: number, notes = 0
   }
 }
 
-/** The hook on an engine whose buffer says what the test tells it to. */
-async function keeping({ source = 'keys', strokes = [] as readonly SampleRegion[] } = {}) {
+/** The hook on an engine whose buffers say what the test tells them to. */
+async function keeping({
+  source = 'keys',
+  strokes = [] as readonly SampleRegion[],
+  inputOn = false,
+  recording = false,
+} = {}) {
   let onGhost: OnGhost = () => {}
-  const buffer = { clear: vi.fn() } as unknown as KeepBuffer
+  let onInputGhost: OnGhost | null = null
+  const phrase = (durationSec: number) => ({
+    audio: { sampleRate: 48000, channels: [new Float32Array(4800).fill(0.5)] },
+    durationSec,
+    notes: [],
+    layers: [{ startSec: 4, durationSec, offsetSec: 0, fadeInSec: 0, fadeOutSec: 0 }],
+  })
+  const buffer = { clear: vi.fn(), windowSec: 32, keepAll: vi.fn(async () => [phrase(2)]), keep: vi.fn(async () => phrase(2)) }
+  const inputBuffer = { clear: vi.fn(), windowSec: 32, keepAll: vi.fn(async () => [phrase(3)]), keep: vi.fn(async () => phrase(3)) }
   const engine = {
     setKeepSource: vi.fn(),
+    holdKeepInput: vi.fn(),
+    liveInputEnabled: inputOn,
     keepBuffer: async (options: { onGhost: OnGhost }) => {
       onGhost = options.onGhost
-      return buffer
+      return buffer as unknown as KeepBuffer
     },
+    keepInputBuffer: vi.fn(async (options: { onGhost: OnGhost }) => {
+      onInputGhost = options.onGhost
+      return inputBuffer as unknown as KeepBuffer
+    }),
+    adoptSample: vi.fn(async (_id: number, audio: { channels: Float32Array[]; sampleRate: number }) => ({
+      durationSec: audio.channels[0]!.length / audio.sampleRate,
+      peaks: null,
+      analysis: null,
+    })),
   } as unknown as LiveEngine
   const engineRef = { current: engine as LiveEngine | null }
   const storage = { getItem: (key: string) => (key === KEEP_SOURCE_KEY ? source : null), setItem: vi.fn() }
   let renders = 0
+  const commit = vi.fn()
+  const onTake = vi.fn()
   const hook = renderHook(
-    ({ strokes }) => {
+    ({ strokes, inputOn, recording }) => {
       renders += 1
       return useKeep({
         engineRef,
         started: true,
-        arrangement: { strokes, commit: vi.fn() } as unknown as Arrangement,
+        arrangement: { strokes, commit } as unknown as Arrangement,
         storage,
         inputLatencySec: () => 0,
+        inputOn,
+        recording,
         takeIds: { current: new Set<number>() },
         takesReady: async () => {},
         nextColour: 3,
         ensureSound: vi.fn(),
-        onTake: vi.fn(),
+        onTake,
         pickBrush: vi.fn(),
       })
     },
-    { initialProps: { strokes } },
+    { initialProps: { strokes, inputOn, recording } },
   )
   // The buffer is made once audio has started.
   await act(async () => {})
-  return { hook, buffer, says: (ghosts: readonly KeepGhost[], keeping: number | null = null) => onGhost(ghosts, keeping), renders: () => renders }
+  return {
+    hook,
+    engine: engine as unknown as { holdKeepInput: ReturnType<typeof vi.fn>; keepInputBuffer: ReturnType<typeof vi.fn> },
+    buffer,
+    inputBuffer,
+    commit,
+    onTake,
+    says: (ghosts: readonly KeepGhost[], keeping: number | null = null) => onGhost(ghosts, keeping),
+    /** What the live input's own buffer says; throws while it has not been made. */
+    inputSays: (ghosts: readonly KeepGhost[], keeping: number | null = null) => {
+      if (!onInputGhost) throw new Error('The input has no buffer of its own yet.')
+      onInputGhost(ghosts, keeping)
+    },
+    renders: () => renders,
+  }
 }
 
 describe('what the keep buffer holds', () => {
@@ -89,9 +131,9 @@ describe('what the keep buffer holds', () => {
 
     // Read at the moment it is asked for, as an agent's tool and the Keep button do.
     expect(keep.heldSec.get()).toBe(1.24)
-    expect(keep.sections()).toEqual([{ startSec: 4, durationSec: 1.24, notes: 2, newest: true }])
+    expect(keep.sections()).toEqual([{ from: 'keys', startSec: 4, durationSec: 1.24, notes: 2, newest: true }])
     expect(keep.ghosts.get()).toMatchObject([
-      { key: '100-0', section: 100, colour: 3, row: 0, rows: TAKE_ROWS, startSec: 4, durationSec: 1.24, pitches: [60, 61], newest: true, landing: false },
+      { key: '100-0', section: 100, from: 'keys', colour: 3, row: 0, rows: TAKE_ROWS, startSec: 4, durationSec: 1.24, pitches: [60, 61], newest: true, landing: false },
     ])
   })
 
@@ -117,7 +159,7 @@ describe('what the keep buffer holds', () => {
 
     // A stroke painted where the section would land: the section is drawn a line down.
     const stroke = createSampleRegion({ id: 'a', sampleId: 1, name: 'pad', startSec: 3, durationSec: 6, row: 0, rows: TAKE_ROWS })
-    hook.rerender({ strokes: [stroke] })
+    hook.rerender({ strokes: [stroke], inputOn: false, recording: false })
     expect(hook.result.current.ghosts).not.toBe(before)
     expect(hook.result.current.ghosts.get()[0]!.row).toBe(TAKE_ROWS)
     // The same store under it: what listened before still hears the buffer.
@@ -158,5 +200,104 @@ describe('what the keep buffer holds', () => {
       outcome = await hook.result.current.keepAt(20)
     })
     expect(outcome).toEqual({ kept: false, reason: 'No section of what was played is drawn at 20.0 s.' })
+  })
+})
+
+describe('everything played', () => {
+  it('gives the live input a buffer of its own once the input is on, and not before', async () => {
+    const { hook, engine } = await keeping({ source: 'played' })
+    expect(engine.keepInputBuffer).not.toHaveBeenCalled()
+    hook.rerender({ strokes: [], inputOn: true, recording: false })
+    await act(async () => {})
+    expect(engine.keepInputBuffer).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the input to the one buffer while Keep listens to one channel', async () => {
+    const { engine } = await keeping({ source: 'keys', inputOn: true })
+    expect(engine.keepInputBuffer).not.toHaveBeenCalled()
+  })
+
+  it('draws the keys and the input side by side, each section named by its channel', async () => {
+    const { hook, says, inputSays } = await keeping({ source: 'played', inputOn: true })
+    // Both begin on the same frame of the audio clock.
+    act(() => says([ghost(100, 4, 2, 3)]))
+    act(() => inputSays([ghost(100, 4.5, 3, 0, true)], 100))
+    const keep = hook.result.current
+    expect(keep.heldSec.get()).toBe(5)
+    expect(keep.sections()).toEqual([
+      { from: 'keys', startSec: 4, durationSec: 2, notes: 3, newest: false },
+      { from: 'input', startSec: 4.5, durationSec: 3, notes: 0, newest: true },
+    ])
+    expect(keep.ghosts.get().map((piece) => [piece.from, piece.section, piece.row, piece.landing])).toEqual([
+      ['keys', 100, 0, false],
+      ['input', 100, TAKE_ROWS, true],
+    ])
+    // The keys go on saying what they hold: the input's sections stay.
+    act(() => says([ghost(100, 4, 2.12, 3)]))
+    expect(keep.ghosts.get()).toHaveLength(2)
+  })
+
+  it('keeps everything from both, the keys as Keys and the input as Input, in one step', async () => {
+    const { hook, buffer, inputBuffer, commit, onTake } = await keeping({ source: 'played', inputOn: true })
+    let outcome: Awaited<ReturnType<typeof hook.result.current.keep>> | undefined
+    await act(async () => {
+      outcome = await hook.result.current.keep()
+    })
+    expect(buffer.keepAll).toHaveBeenCalledTimes(1)
+    expect(inputBuffer.keepAll).toHaveBeenCalledTimes(1)
+    expect(outcome?.kept && outcome.takes.map((take) => take.name)).toEqual(['Keys 1', 'Input 2'])
+    expect(onTake).toHaveBeenCalledTimes(2)
+    expect(commit).toHaveBeenCalledTimes(1)
+    const [laid] = commit.mock.calls[0]! as [SampleRegion[]]
+    // The same stretch of the loop: the input's stroke lies a line under the keys'.
+    expect(laid.map((stroke) => [stroke.name, stroke.row])).toEqual([
+      ['Keys 1', 0],
+      ['Input 2', TAKE_ROWS],
+    ])
+  })
+
+  it('keeps the pressed section from the buffer of the channel it was played on', async () => {
+    const { hook, buffer, inputBuffer, says, inputSays } = await keeping({ source: 'played', inputOn: true })
+    act(() => says([ghost(100, 4, 2, 3)]))
+    act(() => inputSays([ghost(100, 4.5, 3)]))
+    await act(async () => {
+      await hook.result.current.keep(100, 'input')
+    })
+    expect(inputBuffer.keep).toHaveBeenCalledExactlyOnceWith(100)
+    expect(buffer.keep).not.toHaveBeenCalled()
+    // And by time, of the channel that is named.
+    await act(async () => {
+      await hook.result.current.keepAt(5, 'keys')
+    })
+    expect(buffer.keep).toHaveBeenCalledExactlyOnceWith(100)
+  })
+
+  it('keeps the keys alone while the input has never been on', async () => {
+    const { hook, inputBuffer } = await keeping({ source: 'played' })
+    let outcome: Awaited<ReturnType<typeof hook.result.current.keep>> | undefined
+    await act(async () => {
+      outcome = await hook.result.current.keep()
+    })
+    expect(inputBuffer.keepAll).not.toHaveBeenCalled()
+    expect(outcome?.kept && outcome.takes.map((take) => take.name)).toEqual(['Keys 1'])
+  })
+
+  it('holds the input out of Keep while a take is being recorded, and lets it back in after', async () => {
+    const { hook, engine } = await keeping({ source: 'played', inputOn: true })
+    expect(engine.holdKeepInput).toHaveBeenLastCalledWith(false)
+    hook.rerender({ strokes: [], inputOn: true, recording: true })
+    expect(engine.holdKeepInput).toHaveBeenLastCalledWith(true)
+    hook.rerender({ strokes: [], inputOn: true, recording: false })
+    expect(engine.holdKeepInput).toHaveBeenLastCalledWith(false)
+  })
+
+  it('lets go of both buffers when the session is replaced', async () => {
+    const { hook, buffer, inputBuffer, says, inputSays } = await keeping({ source: 'played', inputOn: true })
+    act(() => says([ghost(100, 4, 2)]))
+    act(() => inputSays([ghost(300, 9, 2)]))
+    act(() => hook.result.current.clear())
+    expect(buffer.clear).toHaveBeenCalledTimes(1)
+    expect(inputBuffer.clear).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.sections()).toEqual([])
   })
 })

@@ -251,7 +251,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       error: null,
     },
     recording: { state: 'idle', error: null },
-    keep: { state: 'idle', source: 'keys', heldSec: 0, sections: [] },
+    keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
       const isTake = (sampleId: number | null) => takes.some((take) => take.id === sampleId)
@@ -274,6 +274,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     exportPasses: 1,
     exportFormat: 'wav',
     exportShape: 'one-shot',
+    exportFadeSec: 20,
     sounds: [],
     localFolderName: null,
     sampleInfo: new Map(),
@@ -880,21 +881,24 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     // The keep button without a buffer behind it: it keeps as many seconds
     // as the page says it holds, as a take, and says so when it holds none.
-    keepPlayed: async (atSec) => {
-      log.push(atSec === undefined ? 'keep' : `keep at ${atSec}`)
+    keepPlayed: async (atSec, from) => {
+      log.push(atSec === undefined ? 'keep' : `keep at ${atSec}${from ? ` from ${from}` : ''}`)
       const { sections } = page.keep
       const at = sections.filter(
-        (held) => atSec === undefined || (atSec >= held.startSec && atSec <= held.startSec + held.durationSec),
+        (held) =>
+          atSec === undefined ||
+          ((from === undefined || held.from === from) && atSec >= held.startSec && atSec <= held.startSec + held.durationSec),
       )
       if (atSec !== undefined && at.length === 0) {
         return { kept: false, reason: `No section of what was played is drawn at ${atSec.toFixed(1)} s.` }
       }
       // With no sections told of, it keeps as many seconds as the page says it holds.
-      const cut = at.length > 0 ? at : page.keep.heldSec > 0 ? [{ durationSec: page.keep.heldSec, notes: 0 }] : []
-      if (cut.length === 0) return { kept: false, reason: 'Nothing sounded on Keys in the last 32 seconds.' }
+      const cut: { from?: string; durationSec: number; notes: number }[] =
+        at.length > 0 ? at : page.keep.heldSec > 0 ? [{ durationSec: page.keep.heldSec, notes: 0 }] : []
+      if (cut.length === 0) return { kept: false, reason: 'Nothing was played in the last 32 seconds.' }
       const kept = cut.map((section) => {
         const soundId = nextTakeSampleId(takes.map((take) => take.id))
-        const name = `Keys ${takeNumber(soundId)}`
+        const name = `${section.from === 'input' ? 'Input' : 'Keys'} ${takeNumber(soundId)}`
         takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: section.durationSec })
         return { soundId, name, durationSec: section.durationSec, strokes: [], notes: section.notes }
       })
@@ -921,9 +925,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (settings.passes !== undefined) page.exportPasses = settings.passes
       if (settings.format !== undefined) page.exportFormat = settings.format
       if (settings.shape !== undefined) page.exportShape = settings.shape
+      if (settings.fadeSec !== undefined) page.exportFadeSec = settings.fadeSec
       const kind = [
         page.exportFormat === 'wav' ? '' : page.exportFormat,
         page.exportShape === 'loop' ? 'loop' : '',
+        page.exportShape === 'fade-out' ? `fade ${page.exportFadeSec} s` : '',
       ]
         .filter(Boolean)
         .join(' ')

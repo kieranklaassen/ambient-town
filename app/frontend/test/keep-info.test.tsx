@@ -48,6 +48,7 @@ function entryOf(testId: string) {
 const piece: KeepGhostStroke = {
   key: '3-0',
   section: 3,
+  from: 'keys',
   colour: 2,
   row: 4,
   rows: 2,
