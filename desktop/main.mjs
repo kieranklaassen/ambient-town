@@ -18,7 +18,7 @@
 // this machine through which Claude Code or Codex in a terminal uses the
 // app's tools. The page is told where it is and connects to it by itself.
 
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -159,10 +159,14 @@ async function startHost() {
       : 'The plug-in host has not been built. Run "npm run desktop:host" once, then start the app again.'
     return
   }
+  // The host notes there which plug-in it is scanning, so one that crashes it is
+  // left out on the next launch; it does not make the folder before a scan ends.
+  const dataDir = join(app.getPath('userData'), 'plugin-host')
+  mkdirSync(dataDir, { recursive: true })
   try {
     pluginHost = await startPluginHost({
       binary,
-      dataDir: join(app.getPath('userData'), 'plugin-host'),
+      dataDir,
       onLog: (line) => console.error(`[plug-in host] ${line}`),
       onExit: ({ code, signal }) => {
         console.error(`[plug-in host] ended (${signal ?? `status ${code}`})`)
