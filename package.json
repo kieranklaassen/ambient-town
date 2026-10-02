@@ -32,7 +32,7 @@
     "@fontsource-variable/jost": "^5.3.0",
     "@inertiajs/react": "^3.6.1",
     "@inertiajs/vite": "^3.6.1",
-    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#bf1fb3d736dfa423bd2bddb8b3d24f1853b0b61c",
+    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#b2362ba39c426df07485d87682afbc5f3624e8cd",
     "@kieranklaassen/swiss-grid": "github:kieranklaassen/swiss-grid",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",
