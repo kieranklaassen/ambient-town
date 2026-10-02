@@ -37,6 +37,9 @@ env:
     - RAILS_MASTER_KEY
     # The owner's sign-in password. Read once, when the owner account is created.
     - OWNER_PASSWORD
+    # One password in front of the whole site while it is in early access. May be
+    # empty: the site is then open to anyone who has the address.
+    - EARLY_ACCESS_PASSWORD
     # The key the agent's chat asks a model with. May be empty: the chat then
     # says it has no key and the rest of the app is unchanged.
     - ANTHROPIC_API_KEY

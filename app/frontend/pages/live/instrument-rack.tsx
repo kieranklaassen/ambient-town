@@ -6,6 +6,7 @@ import { DevicePanel, infoProps } from '@kieranklaassen/live-mix/react'
 
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import EffectChain from './effect-picker'
+import type { EffectPreview } from './effect-presets'
 import InstrumentBlock, { type PresetPreview } from './instrument-picker'
 import { useRenderCount } from './use-render-count'
 
@@ -70,6 +71,8 @@ interface InstrumentRackProps {
   channelLabel?: string
   /** Hearing a preset before it is loaded; left out, the picker's preset rows have no play cell. */
   preview?: PresetPreview | null
+  /** The same for an effect's own presets. */
+  effectPreview?: EffectPreview | null
 }
 
 /**
@@ -86,6 +89,7 @@ export default function InstrumentRack({
   between = null,
   channelLabel = 'Keys',
   preview = null,
+  effectPreview = null,
 }: InstrumentRackProps) {
   // Once there is an engine its registry is the list: the library's
   // instruments and whatever plug-in instruments were registered with it.
@@ -134,6 +138,7 @@ export default function InstrumentRack({
           <EffectChain
             strip={live.synth}
             live={live}
+            preview={effectPreview}
             channel="instrument"
             channelLabel={channelLabel}
             after={current.name}

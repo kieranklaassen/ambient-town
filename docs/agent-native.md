@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-180 things a person can do: 171 an agent can do too, through 126 tools, and 9 only a person can.
+183 things a person can do: 174 an agent can do too, through 127 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -351,10 +351,12 @@ A new control needs its tool and its row:
 | Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | One edit for the person: the instrument starts on the preset. Two calls for the agent: the instrument, then the preset. |
 | Hear an instrument's preset before loading it | Instrument picker, a preset row's play cell | `audition_instrument_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
-| Add an effect to the instrument, a sound, the input or the master | Add effect cell at the end of a chain; a row of its picker, return or a double-click | `add_effect` |  |
+| Add an effect to the instrument, a sound, the input or the master, as it starts or on one of its presets | Add effect cell at the end of a chain; a row of its picker, return or a double-click; a preset name pressed beside the list | `add_effect` | add_effect takes the preset by name. |
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
-| Turn an effect's knobs, pick its preset, bypass it | Effect panel | `update_effect` |  |
+| Turn an effect's knobs, bypass it | Effect panel | `update_effect` |  |
+| Pick one of an effect's own presets; step to the next one and the one before | Effect panel, the preset's name and ‹ ›; a row of the list the name opens | `update_effect` | The agent names the preset; get_device lists them in the order the cells step through. |
+| Hear an effect's preset before loading it or adding the effect | An effect's preset list, a row's play cell; Add effect picker, the play cell beside Presets | `audition_effect_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Reorder effects | Effect panel ◂ ▸; drag its title bar | `move_effect` |  |
 | Remove an effect | Effect panel × | `remove_effect` |  |
 
@@ -397,6 +399,7 @@ A new control needs its tool and its row:
 | Pick the buffer the output device is asked for, from the smallest to 2048 frames | Settings menu, Audio, Buf | `set_audio_output`, `get_audio_output` | A buffer is fixed when audio starts. A person's click starts the app again at once; the agent's choice waits for the next start (Start again, in the same rows), since starting again would end its conversation. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
 | Record the live input onto the field, in time with the loop; on and off while the loop plays | Header transport, record; F9 | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. Neither press stops the loop, and a move of the playhead does not end the recording. |
+| Read why Record did not start, and go to the Input tab from there | The note under the record button, after a press with no input to record from | `set_recording`, `get_live_input`, `show_channel` | set_recording fails with the same words: what Record needs, what the browser said of the microphone, and what to do about it. |
 | Keep everything that was just played as strokes, with nothing armed | Header transport, Keep; Mod+Shift+C or `; the middle or left pedal | `keep_played` | The buffer hears the agent's own notes too, so play_notes then keep_played puts them on the field as audio. |
 | See what is being played on the field, notes and sound, and press a section to keep it | Paint field: the dashed ghost of each section; its corner, or anywhere on it with the select tool | `set_keep_source`, `keep_played` | set_keep_source without arguments lists the sections drawn; keep_played with at keeps the one at that time. |
 | Keep what was just played into the live input, with nothing recording | Header transport, Keep (set to Played or Input); the dashed ghost of a section on the field | `keep_played`, `set_keep_source` | Held beside the keys while the input is on: sections where there was sound above the input's own hiss, each a take ("Input 4"). keep_played with at and from "input" keeps one. |
@@ -562,6 +565,7 @@ A new control needs its tool and its row:
 | `set_instrument` | Choose the instrument | needs audio |
 | `set_instrument_params` | Turn the instrument's knobs | needs audio |
 | `audition_instrument_preset` | Preview an instrument's own preset | needs audio |
+| `audition_effect_preset` | Preview an effect's own preset | needs audio |
 | `add_effect` | Add an effect | needs audio |
 | `update_effect` | Turn an effect's knobs | needs audio |
 | `move_effect` | Reorder an effect | needs audio |

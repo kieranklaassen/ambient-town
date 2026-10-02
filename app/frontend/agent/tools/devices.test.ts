@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LOCAL_AUTHOR, findTrack, parseScore } from '@kieranklaassen/live-mix'
+import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { NativeHostClient, type NativeHostAddress } from '@kieranklaassen/live-mix/native'
 import {
@@ -81,7 +82,10 @@ const TAPE_ECHO_DEFAULTS = {
   mix: 0.35,
 }
 
-const TAPE_ECHO_PRESETS = '"Space echo", "Discreet", "Three heads", "Worn tape", "Dub wash", "Runaway"'
+// The tape echo's presets as a refusal lists them: all of them, in the library's order.
+const TAPE_ECHO_PRESETS = Object.keys(STOCK_WASM_DEVICES.find((device) => device.id === 'tape-echo')?.presets ?? {})
+  .map((name) => `"${name}"`)
+  .join(', ')
 const HELD = 'The person is holding that control right now, so the change was not made. Try again in a moment.'
 const NO_PLUGIN_HOST =
   "There is no plug-in host here: VST3 and Audio Unit plug-ins need the desktop app. In a browser tab the app's own instruments and effects are what there is (list_devices)."
@@ -373,9 +377,18 @@ describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at
 
     const preset = await ok(host, 'update_effect', { ...at, index: 0, preset: 'Three heads' })
     expect(preset.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, ...presets['Three heads'] })
-    const both = await ok(host, 'update_effect', { ...at, index: 0, preset: 'Discreet', params: { feedback: 0.6 } })
-    expect(both.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, ...presets.Discreet, feedback: 0.6 })
+    const both = await ok(host, 'update_effect', { ...at, index: 0, preset: 'Short and soft', params: { feedback: 0.6 } })
+    expect(both.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, ...presets['Short and soft'], feedback: 0.6 })
     expect(both.effects[0].bypass).toBe(false)
+  })
+
+  it('update_effect takes the name a preset had before it was renamed', async () => {
+    const { host } = await audioHost()
+    const presets = (await ok(host, 'get_device', { deviceId: 'tape-echo' })).presets
+    expect(Object.keys(presets)).not.toContain('Space echo')
+    await ok(host, 'add_effect', { ...at, deviceId: 'tape-echo', params: { wow: 0.9, mix: 0.9 } })
+    const old = await ok(host, 'update_effect', { ...at, index: 0, preset: 'Space echo' })
+    expect(old.effects[0].params).toEqual({ ...TAPE_ECHO_DEFAULTS, ...presets['Warm repeats'] })
   })
 
   it('update_effect switches an effect off and back on without touching its values', async () => {
@@ -934,6 +947,40 @@ describe('set_instrument_params', () => {
   })
 })
 
+describe('audition_effect_preset', () => {
+  it('previews an effect on one of its own presets and changes nothing', async () => {
+    const { host } = await audioHost()
+    expect(await ok(host, 'audition_effect_preset', { deviceId: 'tape-echo', preset: 'Short and soft' })).toEqual({
+      previewing: 'Tape Echo · Short and soft',
+    })
+    expect(host.state().previewingId).toBe('effect-preset:tape-echo:Short and soft')
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).effects).toEqual([])
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    await ok(host, 'stop_audition')
+    expect(host.state().previewingId).toBeNull()
+  })
+
+  it('refuses an instrument, an effect that is not there, and a preset the effect does not have', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'audition_effect_preset', { deviceId: 'string-machine', preset: 'x' })).toBe(
+      '"string-machine" is not an effect. See list_devices.',
+    )
+    expect(await refused(host, 'audition_effect_preset', { deviceId: 'nope', preset: 'x' })).toBe(
+      '"nope" is not an effect. See list_devices.',
+    )
+    expect(await refused(host, 'audition_effect_preset', { deviceId: 'tape-echo', preset: 'Nope' })).toMatch(
+      /^Tape Echo has no preset "Nope"\. It has: /,
+    )
+    expect(host.state().previewingId).toBeNull()
+  })
+
+  it('says the engine is not there yet before audio has started', async () => {
+    expect(await refused(createTestHost(), 'audition_effect_preset', { deviceId: 'tape-echo', preset: 'x' })).toBe(
+      AUDIO_OFF,
+    )
+  })
+})
+
 describe('audition_instrument_preset', () => {
   it('previews an instrument on one of its own presets and loads nothing', async () => {
     const { host } = await audioHost()
@@ -950,7 +997,7 @@ describe('audition_instrument_preset', () => {
 
   it('refuses an effect, an instrument that is not there, and a preset the instrument does not have', async () => {
     const { host } = await audioHost()
-    expect(await refused(host, 'audition_instrument_preset', { deviceId: 'tape-echo', preset: 'Discreet' })).toBe(
+    expect(await refused(host, 'audition_instrument_preset', { deviceId: 'tape-echo', preset: 'Short and soft' })).toBe(
       '"tape-echo" is not an instrument. See list_devices with category "instrument".',
     )
     expect(await refused(host, 'audition_instrument_preset', { deviceId: 'nope', preset: 'x' })).toBe(

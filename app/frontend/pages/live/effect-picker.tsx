@@ -2,10 +2,13 @@ import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react'
 
 import {
   MASTER_OWNER,
+  createPatchDevice,
   findStripHost,
+  scoreDeviceFromPatch,
   type DeviceCategory,
   type DeviceDescriptor,
   type DeviceRegistry,
+  type PatchDevice,
 } from '@kieranklaassen/live-mix'
 import { isNativeDeviceDescriptor } from '@kieranklaassen/live-mix/native'
 import {
@@ -28,8 +31,16 @@ import {
 import { MASTER_LIMITER, addedEffectIndex } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
+import { PlayCell } from './browser-list'
+import EffectPresets, {
+  effectCanPreview,
+  effectPresetPatch,
+  effectPresetPreviewId,
+  type EffectPreview,
+} from './effect-presets'
 import { keysLine } from './info-keys'
-import { deviceKey } from './pick-prefs'
+import { presetSlug } from './instrument-presets'
+import { deviceKey, presetKey } from './pick-prefs'
 import { queryWords, searchRows, searchScore } from './pick-search'
 import {
   ActionCell,
@@ -346,8 +357,9 @@ function contextOf(host: InsertHost): BaseAudioContext | null {
 }
 
 /**
- * Adds an effect to the end of a chain, as the kit's own picker did; on the
- * master that is in front of its limiter, which stays last. A chain that is
+ * Adds an effect to the end of a chain, as the kit's own picker did, on one of
+ * its own presets where one is named; on the master that is in front of its
+ * limiter, which stays last. A chain that is
  * in the arrangement gets an edit of its document, which the engine then
  * renders: it is saved, and one undo takes it off. The engine only logs a
  * device it could not make, so a chain that has not grown once it is
@@ -366,9 +378,11 @@ function useAddEffect(
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function add(id: string) {
+  async function add(id: string, preset?: string) {
     if (!registry) return
     setError(null)
+    // On one of its own presets where one was picked, else as the effect starts.
+    const effect: PatchDevice = { deviceId: id, ...(preset !== undefined ? { preset } : {}) }
     const owner = scoreOwner(arbiter, host, engine?.master ?? null)
     if (arbiter && owner !== null && !onAdd) {
       const index = addedEffectIndex(arbiter.score, owner)
@@ -376,7 +390,7 @@ function useAddEffect(
       arbiter.apply({
         type: 'device.add',
         owner,
-        device: { id: freshDeviceId(arbiter, id), deviceId: id, params: {}, bypass: false },
+        device: scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect),
         ...(index !== undefined ? { index } : {}),
       })
       if (!live) return
@@ -391,7 +405,7 @@ function useAddEffect(
     if (!context) return
     setAdding(true)
     try {
-      const device = await registry.create(id, context)
+      const device = await createPatchDevice(registry, context, effect)
       if (onAdd) onAdd(device)
       else host.addInsert(device)
     } catch (failure) {
@@ -419,6 +433,8 @@ interface AddEffectProps {
   filter: (descriptor: DeviceDescriptor) => boolean
   onAdd?: DeviceChainViewProps['onAdd']
   live: LiveEngine | null
+  /** Hearing an effect on the preset picked for it; left out, there is no play cell. */
+  preview: EffectPreview | null
   testId: string
 }
 
@@ -432,6 +448,7 @@ function AddEffect({
   filter,
   onAdd,
   live,
+  preview,
   testId,
 }: AddEffectProps) {
   const cellRef = useRef<HTMLButtonElement>(null)
@@ -443,6 +460,8 @@ function AddEffect({
   const [context, setContext] = useState<EffectContext>('all')
   const [kind, setKind] = useState<string | null>(null)
   const [cursorId, setCursorId] = useState<string | null>(null)
+  // The preset the effect is added on, picked in the pane beside the list; it holds for its own effect only.
+  const [picked, setPicked] = useState<{ id: string; preset: string } | null>(null)
   const { starred, recent, prefs } = usePickPrefs()
   const { add, adding, error } = useAddEffect(host, registry, onAdd, live)
   const inserts = useInserts(host)
@@ -469,6 +488,11 @@ function AddEffect({
   const flat = groups.flatMap((group) => group.rows)
   const cursorAt = Math.max(0, flat.findIndex((entry) => entry.row.id === cursorId))
   const cursor = flat[cursorAt]?.row ?? null
+  const preset = cursor && picked?.id === cursor.id && cursor.presets.includes(picked.preset) ? picked.preset : null
+  const canPreview = preview !== null && cursor !== null && effectCanPreview(cursor.id)
+  const previewId = cursor && preset !== null ? effectPresetPreviewId(cursor.id, preset) : null
+  const playing = previewId !== null && preview?.playingId === previewId
+  const rendering = previewId !== null && preview?.renderingId === previewId
   const rowId = (index: number) => `${panelId}-row-${index}`
   const activeId = cursor ? rowId(cursorAt) : undefined
   useRowInView(activeId, open)
@@ -491,7 +515,9 @@ function AddEffect({
     ? `the ${channelLabel} chain, in front of ${lastName}, which stays the last thing the sound passes`
     : `the end of the ${channelLabel} chain${lastName ? `, after ${lastName}` : ''}`
   const action = cursor
-    ? `Add to ${channelLabel}${lastName ? `, ${place} ${lastName}` : ''}`
+    ? preset !== null
+      ? `Add on ${preset} to ${channelLabel}`
+      : `Add to ${channelLabel}${lastName ? `, ${place} ${lastName}` : ''}`
     : 'Nothing to add'
 
   function close() {
@@ -509,6 +535,7 @@ function AddEffect({
     setContext('all')
     setKind(null)
     setCursorId(null)
+    setPicked(null)
     setOpen(true)
   }
 
@@ -518,9 +545,11 @@ function AddEffect({
     setCursorId(null)
   }
 
-  function pick(row: EffectRow, keepOpen: boolean) {
+  function pick(row: EffectRow, keepOpen: boolean, on: string | null = row === cursor ? preset : null) {
+    preview?.stop()
     prefs.noteRecent(deviceKey(row.id))
-    void add(row.id)
+    if (on !== null) prefs.noteRecent(presetKey(row.id, on))
+    void add(row.id, on ?? undefined)
     if (!keepOpen) close()
   }
 
@@ -869,7 +898,7 @@ function AddEffect({
             {...infoProps(
               'About the effect',
               cursor
-                ? 'What the row under the cursor is, to read before adding it: its kind, what it does, its controls and its presets. Nothing here changes the sound until the effect is added.'
+                ? 'What the row under the cursor is, to read before adding it: its kind, what it does, its controls and its presets, one of which can be picked to add it on. Nothing here changes the sound until the effect is added.'
                 : 'Describes the row under the cursor. It is empty now, as the search and the chips leave no effect to list.',
             )}
           >
@@ -942,29 +971,101 @@ function AddEffect({
                 )}
                 {cursor.presets.length > 0 && (
                   <>
-                    <p
-                      className="flex h-5 shrink-0 items-center gap-2 border-b border-al-line px-1.5 text-[10px]"
+                    <div
+                      className="flex h-5 shrink-0 items-stretch border-b border-al-line text-[10px]"
                       {...infoProps(
                         'Presets',
-                        `How many presets ${cursor.name} comes with. Their names are under this line; one is picked on the effect's panel once it is in the chain.`,
+                        `How many presets ${cursor.name} comes with, and the one it is added on. Their names are under this line: a press picks one, and the effect then goes into the chain on it.`,
                       )}
                     >
-                      <span className="w-11 shrink-0 text-al-muted">Presets</span>
-                      <span className="font-mono text-al-text">{cursor.presets.length}</span>
-                    </p>
+                      {canPreview && preview && (
+                        <PlayCell
+                          playing={playing || rendering}
+                          rendering={rendering}
+                          disabled={preset === null}
+                          onClick={() => {
+                            if (preset === null) return
+                            if (playing || rendering) preview.stop()
+                            else preview.play(effectPresetPatch(cursor, preset))
+                          }}
+                          label={
+                            preset === null
+                              ? 'Play the picked preset'
+                              : playing || rendering
+                                ? `Stop ${preset}`
+                                : `Play ${preset}`
+                          }
+                          title={
+                            preset === null
+                              ? 'Pick a preset under this line to hear it'
+                              : playing || rendering
+                                ? 'Stop'
+                                : `Hear ${cursor.name} on ${preset} for a few seconds, without adding it`
+                          }
+                          testId="pick-preset-play"
+                          info={
+                            preset === null
+                              ? `Plays the preset picked under this line, before the effect is added. None is picked, so there is nothing to play: press a name first.`
+                              : rendering
+                                ? 'Calls the preview off while it is still being rendered.'
+                                : playing
+                                  ? 'Stops the preview. Nothing else changes.'
+                                  : `Plays a few seconds through ${cursor.name} on ${preset} beside the session, without adding it: on the picked sound in the Strokes channel, else on a dry electric piano.`
+                          }
+                        />
+                      )}
+                      <p className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
+                        <span className="w-11 shrink-0 text-al-muted">Presets</span>
+                        <span className="shrink-0 font-mono text-al-text">{cursor.presets.length}</span>
+                        <span className="min-w-0 truncate text-al-dim" data-testid="pick-preset-picked">
+                          {preset !== null ? `added on ${preset}` : 'press one to add on it'}
+                        </span>
+                      </p>
+                    </div>
                     <ul
-                      className="flex min-h-0 flex-wrap content-start gap-[3px] overflow-hidden px-1.5 py-[3px]"
-                      title={cursor.presets.join(', ')}
+                      className="flex min-h-0 flex-wrap content-start gap-[3px] overflow-y-auto px-1.5 py-[3px]"
+                      aria-label={`Presets of ${cursor.name}`}
+                      data-testid="pick-presets"
                       {...infoProps(
                         'Preset names',
-                        `The presets ${cursor.name} comes with, to read here and not to press. Typing one of these names in the search finds the effect; the preset itself is picked on its panel in the chain.`,
+                        `The presets ${cursor.name} comes with. A press picks the one the effect is added on, and a second press lets it go again; a double-click adds the effect on it at once. Typing one of these names in the search finds the effect.`,
                       )}
                     >
-                      {cursor.presets.map((preset) => (
-                        <li key={preset} className="al-tag">
-                          {preset}
-                        </li>
-                      ))}
+                      {cursor.presets.map((name) => {
+                        const on = name === preset
+                        return (
+                          <li key={name} className="flex">
+                            <button
+                              type="button"
+                              aria-pressed={on}
+                              onClick={() => setPicked(on ? null : { id: cursor.id, preset: name })}
+                              onDoubleClick={() => pick(cursor, false, name)}
+                              onKeyDown={(event) => {
+                                // Return adds, as it does from the list: on this preset, whether or not it was picked.
+                                if (event.key !== 'Enter') return
+                                event.preventDefault()
+                                event.stopPropagation()
+                                pick(cursor, event.shiftKey, name)
+                              }}
+                              title={
+                                on
+                                  ? `${cursor.name} is added on ${name}. Click to add it as it starts instead.`
+                                  : `Add ${cursor.name} on ${name}: click to pick it, double-click to add it at once`
+                              }
+                              className="al-tag"
+                              data-testid={`pick-preset-${presetSlug(name)}`}
+                              {...infoProps(
+                                'Preset',
+                                on
+                                  ? `Picked: ${cursor.name} goes into the chain on ${name}, every knob where the preset puts it. Return adds it. A second press lets the preset go, and the effect is added as it starts.`
+                                  : `Picks ${name} as the preset ${cursor.name} is added on. A double-click, or Return with the focus here, adds the effect on it at once. Once it is in the chain, the preset cell on the effect steps through the others.`,
+                              )}
+                            >
+                              {name}
+                            </button>
+                          </li>
+                        )
+                      })}
                     </ul>
                   </>
                 )}
@@ -974,13 +1075,17 @@ function AddEffect({
               <ActionCell
                 onClick={() => cursor && pick(cursor, false)}
                 disabled={!cursor}
-                title={cursor ? `Add ${cursor.name} to ${landing} and close this` : 'Nothing is picked'}
+                title={
+                  cursor
+                    ? `Add ${cursor.name}${preset !== null ? ` on ${preset}` : ''} to ${landing} and close this`
+                    : 'Nothing is picked'
+                }
                 testId="pick-action"
                 info={infoProps(
                   `Add to ${channelLabel}`,
                   cursor
                     ? infoText(
-                        `Adds ${cursor.name} to ${landingAt}, and closes the list. There it is heard on ${HEARD_ON[channel]}.`,
+                        `Adds ${cursor.name}${preset !== null ? `, on its preset ${preset},` : ''} to ${landingAt}, and closes the list. There it is heard on ${HEARD_ON[channel]}.`,
                         keysLine('Enter'),
                       )
                     : 'Nothing to add: the search and the chips leave no effect in the list.',
@@ -1014,6 +1119,8 @@ interface EffectChainProps
   extends Pick<DeviceChainViewProps, 'strip' | 'pinned' | 'filter' | 'onRemove' | 'onAdd' | 'panelProps'> {
   /** Null only where the chain is drawn without the engine at hand. */
   live: LiveEngine | null
+  /** Hearing an effect on one of its presets before it is loaded; left out, the preset rows have no play cell. */
+  preview?: EffectPreview | null
   channel: DeviceChannel
   channelLabel: string
   /** What stands in front of the chain, by name, for the picker's action. */
@@ -1034,6 +1141,7 @@ export default function EffectChain({
   onAdd,
   panelProps,
   live,
+  preview = null,
   channel,
   channelLabel,
   after,
@@ -1042,6 +1150,7 @@ export default function EffectChain({
   const host = resolveInsertHost(strip)
   const engine = useMaybeEngine()
   const inserts = useInserts(host)
+  const registry = engine?.devices ?? null
   return (
     <>
       <DeviceChainView
@@ -1051,6 +1160,16 @@ export default function EffectChain({
         onRemove={onRemove}
         onAdd={onAdd}
         panelProps={panelProps}
+        // Each effect's presets in a cell of their own on it, in the place of the kit's list of names.
+        presetPicker={(device, index) => (
+          <EffectPresets
+            device={device}
+            registry={registry}
+            channelLabel={channelLabel}
+            preview={preview}
+            testId={`${testId}-device-${index}-presets`}
+          />
+        )}
         skin={deviceSkin}
         showAdd={false}
         className="shrink-0"
@@ -1060,7 +1179,7 @@ export default function EffectChain({
       {inserts.length > Math.max(0, Math.floor(pinned)) && <Flow kind="audio" />}
       <AddEffect
         host={host}
-        registry={engine?.devices ?? null}
+        registry={registry}
         channel={channel}
         channelLabel={channelLabel}
         pinned={Math.max(0, Math.floor(pinned))}
@@ -1068,6 +1187,7 @@ export default function EffectChain({
         filter={filter}
         onAdd={onAdd}
         live={live}
+        preview={preview}
         testId={`${testId}-add`}
       />
     </>

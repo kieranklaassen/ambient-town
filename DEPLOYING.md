@@ -12,7 +12,10 @@ uploaded library and the agent all need the owner's sign-in, from the Sign in
 cell at the top right or the login page. A visitor can neither see nor change
 any of it: what they paint stays in their own browser.
 Set `AMBIENT_OWNER_ONLY=true` in `.kamal/deploy.env` to put the login page in
-front of the instrument as well. The image refuses to start without
+front of the instrument as well. While the site is in early access,
+`EARLY_ACCESS_PASSWORD` puts one password in front of all of it, the login
+page included: a browser that has given it once is not asked again, and it is
+not an account. The image refuses to start without
 `OWNER_PASSWORD`: the fallback password in `app/models/user.rb` is for
 development and is never used in production.
 
@@ -24,6 +27,7 @@ development and is never used in production.
 - A registry token (for GHCR: `write:packages`).
 - New Rails credentials, made once on your machine (next section).
 - The email address and password you will sign in with.
+- For early access: the one password you hand to the people you let in.
 - Optional: an Anthropic API key for the agent, and a SoundCloud app for Upload.
 
 ## New credentials, once
@@ -71,6 +75,7 @@ answers to. `OWNER_EMAIL` is what you sign in with.
 | `KAMAL_REGISTRY_PASSWORD` | A token that can push to and pull from the registry. |
 | `RAILS_MASTER_KEY` | Read from `config/master.key`, the one made under New credentials. |
 | `OWNER_PASSWORD` | The password you sign in with. Read once, when the owner account is created. |
+| `EARLY_ACCESS_PASSWORD` | Optional. One password in front of the whole site; unset, the site opens for anyone who has the address. |
 | `ANTHROPIC_API_KEY` | Optional. The key for the agent's chat; unset, the chat says it has no key. |
 | `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that Upload goes through; unset, the Upload panel says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
 
@@ -91,6 +96,7 @@ source .kamal/deploy.env
 set +a
 
 export OWNER_PASSWORD='the password you will sign in with'
+export EARLY_ACCESS_PASSWORD='the password that lets a visitor in'
 
 bin/kamal config
 bin/kamal setup
@@ -125,9 +131,18 @@ curl --fail --silent "https://ambient.town/up"
 curl --silent --output /dev/null --write-out "%{http_code}\n" "https://ambient.town/arrangements"
 ```
 
-The second prints `401`. Then open the page and sign in. With
+The second prints `401`, or `302` to `/early-access/new` while
+`EARLY_ACCESS_PASSWORD` is set. Then open the page and sign in. With
 `AMBIENT_OWNER_ONLY=true` the page itself answers with a redirect to
 `/session/new` until you have.
+
+## Early access
+
+With `EARLY_ACCESS_PASSWORD` set, every page first asks for that one password
+at `/early-access/new`, and a browser that has given it keeps a cookie that
+lets it in from then on. `/up` answers without it, so deploys are unaffected.
+To change the password, export the new one and run `bin/kamal deploy`:
+everyone is asked again. To open the site, deploy with it unset.
 
 ## Change the owner's password
 

@@ -37,9 +37,21 @@ export interface LinkChannel extends LinkChannelName {
 /** What every Link channel's input id starts with; no device a browser lists is named so. */
 export const LINK_INPUT_PREFIX = 'link:'
 
-/** A name with nothing in it that `encodeURIComponent` refuses: half of a surrogate pair on its own. */
+/** Half of a surrogate pair on its own, which `encodeURIComponent` refuses. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+
+/**
+ * A name with nothing in it that `encodeURIComponent` refuses. The language's
+ * own `toWellFormed` (ES2024, which the ES2020 typings here do not list) puts
+ * U+FFFD where half a pair stands alone; where a browser lacks it, the half is
+ * left out. U+FFFD is not written here in any form: as a literal, an escape
+ * or anything else that is known at build time, the bundler prints the
+ * character itself into the built file, and publishing the built page (the
+ * try-it page) refuses a file with it as one that was decoded wrongly.
+ */
 function wellFormed(text: string): string {
-  return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '�')
+  const own = (text as string & { toWellFormed?: () => string }).toWellFormed
+  return own ? own.call(text) : text.replace(LONE_SURROGATE, '')
 }
 
 /**

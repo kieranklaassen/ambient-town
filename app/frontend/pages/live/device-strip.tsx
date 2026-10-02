@@ -7,6 +7,7 @@ import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
 import EffectChain from './effect-picker'
+import type { EffectPreview } from './effect-presets'
 import { keysLine } from './info-keys'
 import type { PresetPreview } from './instrument-picker'
 import InstrumentRack, { CHAIN_PANEL, LIST_FRAME, instrumentChoices } from './instrument-rack'
@@ -130,6 +131,8 @@ interface DeviceStripProps {
   onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** Hearing an instrument's preset before it is loaded, from the instrument picker. */
   presetPreview?: PresetPreview | null
+  /** Hearing an effect on one of its own presets before it is loaded, from the effect's preset list. */
+  effectPreview?: EffectPreview | null
   sound: ActiveSound | null
   /**
    * The Sound channel is showing a sound that has no track yet (a brush not
@@ -200,6 +203,7 @@ function SoundChain({
   sound,
   onSoundNeeded,
   channelLabel,
+  preview,
   out,
 }: {
   live: LiveEngine
@@ -207,6 +211,8 @@ function SoundChain({
   onSoundNeeded?: (sound: ActiveSound) => void
   /** The channel as the person knows it. */
   channelLabel: string
+  /** Hearing an effect on one of its presets before it is loaded. */
+  preview: EffectPreview | null
   /** The block the chain ends in. */
   out: ReactNode
 }) {
@@ -246,6 +252,7 @@ function SoundChain({
             key={sound.sampleId}
             strip={track}
             live={live}
+            preview={preview}
             channel="sound"
             channelLabel={channelLabel}
             pinned={BRUSH_PINNED_INSERTS}
@@ -283,6 +290,7 @@ export default function DeviceStrip({
   instrumentError,
   onInstrumentChange,
   presetPreview = null,
+  effectPreview = null,
   sound,
   onSoundNeeded,
   channel: shownChannel,
@@ -658,6 +666,7 @@ export default function DeviceStrip({
                 between={<Flow kind="audio" />}
                 channelLabel={CHANNEL_LABELS.instrument}
                 preview={presetPreview}
+                effectPreview={effectPreview}
               />
               <Flow kind="audio" />
               {out('instrument')}
@@ -670,6 +679,7 @@ export default function DeviceStrip({
                 sound={sound}
                 onSoundNeeded={onSoundNeeded}
                 channelLabel={CHANNEL_LABELS.sound}
+                preview={effectPreview}
                 out={out('sound')}
               />
             ) : (
@@ -697,6 +707,7 @@ export default function DeviceStrip({
                   <EffectChain
                     strip={live.input}
                     live={live}
+                    preview={effectPreview}
                     channel="input"
                     channelLabel={CHANNEL_LABELS.input}
                     panelProps={CHAIN_PANEL}
@@ -725,6 +736,7 @@ export default function DeviceStrip({
                   <EffectChain
                     strip={live.engine.master}
                     live={live}
+                    preview={effectPreview}
                     channel="master"
                     channelLabel={CHANNEL_LABELS.master}
                     // The plate has a panel of its own in front of the chain.

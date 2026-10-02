@@ -27,10 +27,25 @@ nothing armed at all. It uses the same recorder and the same clock; see
 The right column keeps level, pan and the latency readout, with one new line,
 **Takes**: how far a take is moved earlier to sit where it was played.
 
-**Transport.** The red dot, or **F9** (Ableton Live's Record key). Record opens the input if it is off (the
-strip switches to the Input tab so a refusal can be read there), starts the
+**Transport.** The red dot, or **F9** (Ableton Live's Record key). Record opens the input if it is off, starts the
 loop if it is not running, and records from where the playhead is. Press again
 to stop recording; the loop plays on with the take in it.
+
+**When there is no input to record from.** The press does not sit silent: the
+dot is ringed and a note hangs under it that says what Record needs, what the
+browser said of the microphone, and what to do about it. No device found:
+plug one in and pick it under Device on the Input tab. Not allowed: allow it
+beside the address in a browser, under System Settings, Privacy & Security,
+Microphone for the desktop app; and a page shown inside another page (a
+preview in a frame) is told to open the app in a tab of its own. **Show
+Input** on the note brings the Input tab forward, in front of the mix. A Link
+channel picked as the input says in the same note why it cannot be recorded
+(`docs/link.md`): a browser tab has no way in from Link, the host needs
+building again, or the channel is still waited for. The
+note takes no focus, shuts on a press anywhere else, and the next press on
+Record clears it, as does the input coming on. The loop is not started for a
+recording that did not start, and one that is playing plays on. The top bar's
+own one-line note is still there for a narrow window's toasts.
 
 ## On and off while the loop plays
 
@@ -56,7 +71,9 @@ stay.
   ended the recording without a word, which with Link on could happen by
   itself.
 - **A change of tempo.** The layer it cuts lands on the beat it was played
-  on, which at the new tempo is another second; it is as long as it sounded.
+  on, which at the new tempo is another second; it is as long as it sounded,
+  and its line is found again there, so it does not share one with a stroke
+  it now lies over.
   (Before, it landed at the old tempo's second, and one from late in the
   loop could land past the end of a loop the faster tempo had made shorter,
   with a length below nothing, which the arrangement then refused to play.)

@@ -26,12 +26,40 @@ A session file is a zip, written without compression, so any unzip program opens
 
 | Entry | What it holds |
 | --- | --- |
-| `session.json` | `format` (`ambient-town-session`), `version` (1), `name`, `savedAt`, and the session: `score`, `made` and `takes` |
+| `session.json` | `format` (`ambient-town-session`), `version` (1), `name`, `savedAt`, and the session: `score`, `made`, `takes` and, when it uses any, `files` |
 | `audio/<uid>.wav` | The audio of one recorded take, 32-bit float, at the rate it was recorded at |
+| `audio/files/<uid>.<extension>` | The audio file of one Local or Library sound, byte for byte as it was: an MP3 stays an MP3 |
 
 `score` is the whole score document: every stroke, each sound's strip and effects, the master and its effects, the instrument with its settings and effects, the key and the chord loop, the tempo, the length, markers, depth, age and seed. `made` has the recipe of each made sound a stroke uses. `takes` says what is known of each recorded take a stroke uses (its name, length, rate, loudness) and which entry has its audio.
 
-That is what a session saved to the account holds (`saved-sessions.ts`), with the audio in the file instead of uploaded, so the two are one format.
+`files` has one entry for each **sound from a folder on this computer** (Local) and each **sound uploaded to the Rails app** (Library) that a stroke uses, or that a made sound in use is made from:
+
+| Field | What it holds |
+| --- | --- |
+| `sampleId` | The sample id the saved `score` names the sound by |
+| `uid` | The first 32 hex digits of the SHA-256 of the file's bytes, so the same audio has the same uid wherever it is met. A page that is not a secure context is handed no hash by its browser, and writes `crc-<CRC-32>-<length>` |
+| `name` | The sound's name |
+| `file` | The entry that has its bytes, `audio/files/<uid>.<extension>` |
+| `type` | Its media type, `audio/mpeg` for an MP3; empty when nothing said what it is |
+
+The bytes are read from where the sound is when Save is pressed: a Local sound from its file in the open folder, a Library sound from the Rails app. Two sounds with the same audio are two entries of `files` and one entry of the zip. A session that uses no such sound is written without `files`.
+
+Without `files` and its audio, that is what a session saved to the account holds (`saved-sessions.ts`), with the takes' audio in the file instead of uploaded.
+
+## Opening a file with audio files in it
+
+Each audio file a session file carries is decoded and kept in the browser as a take, beside the takes recorded there, and the session's strokes of that sound are moved to the take. So the sound plays where neither the folder nor the account is at hand, it still plays after a reload, and it is listed under **Takes** by the name it had. The take has the file's `uid`: a file opened a second time, or another session file with the same audio in it, finds the take that is already there and keeps nothing twice. Two sounds of one session that have the same audio stay two sounds, so the second is kept as a take of its own, under the uid with `-2` after it.
+
+What follows from that:
+
+- **The sound is a take from then on.** That is so too when the file is opened in the browser that saved it, where the folder or the account still has the sound: in the session that was opened it is no longer a Local or a Library sound.
+- **Saved to a file again from there, it travels as a take**: `audio/<uid>.wav`, 32-bit float. That is larger than an MP3 or a FLAC was (about 23 MB a minute in stereo at 48 kHz). The file as it was is not kept with a take, so it cannot be written out again.
+- **A plain WAV keeps its samples and its rate.** Anything else is decoded by the browser, which gives the audio at the rate the audio engine runs at (48 kHz when audio has not started yet).
+- **Under a realign a take stays on the field's loop.** While a piece realigns, the lane of a Local or a Library sound has a length of its own; as a take it follows the field, as every take does. The lane lengths are given to the sounds that are not takes, in order, so the sounds after it can get other lengths the next time the lanes are worked out. With no realign set, which is how a piece starts, nothing changes.
+- **A file that cannot be decoded** in the browser opening it (a kind of audio it does not know, a damaged file) is left alone: its strokes stay as they were saved and are silent, and the rest of the session opens.
+- **A sound whose file cannot be read when Save is pressed is left out**, and the save goes on: a Local sound after a reload, until its folder is opened again, or a Library sound the server no longer hands over. Its strokes are silent wherever the file is opened, as they are in the browser that saved it.
+
+The app as it was before a file carried audio files opens such a file too: it passes over `files`, and those strokes are silent there as they were. A file it wrote, with no `files`, opens as before. So `version` is still 1.
 
 ## What is not in a file
 
@@ -40,15 +68,16 @@ What can be made again is named, not carried, which keeps a file small:
 - **Factory sounds** are rendered again by the app that opens the file.
 - **Generated and made sounds** are their recipes; the audio is rendered again from them.
 - **Plug-ins** are named with their parameters and their own state. The plug-in itself has to be installed where the file is opened; where it is missing its place and state are kept, an effect passes sound through and an instrument is silent.
-- **Sounds from a folder on this computer** (Local) and **sounds uploaded to the Rails app** (Library) are named but not carried yet: their strokes are silent where the folder or the account is not at hand.
+- **A Local or a Library sound no stroke uses** is named with its strip and effects, without its file.
 
-A session with nothing recorded in it is a few kilobytes to a few hundred. A recorded take adds about 23 MB a minute in stereo at 48 kHz.
+A session with no audio in it is a few kilobytes to a few hundred. A recorded take adds about 23 MB a minute in stereo at 48 kHz, and an audio file adds its own size.
 
 ## Where the code is
 
 | File | What it does |
 | --- | --- |
 | `app/frontend/pages/live/session-file.ts` | The format: `packSessionFile`, `readSessionFile` |
+| `app/frontend/pages/live/session-audio-files.ts` | The audio files: which sounds have one (`soundFilesIn`), reading them for a file (`readSoundFiles`), and keeping them as takes where it is opened (`adoptSoundFiles`) |
 | `app/frontend/pages/live/zip.ts` | Writes and reads the zip |
 | `app/frontend/pages/live/session-files.ts` | Where a file is written and read: the desktop shell, or the browser |
 | `app/frontend/pages/live/use-saved-sessions.ts` | `saveFile`, `openFile`, and which file the session is on |

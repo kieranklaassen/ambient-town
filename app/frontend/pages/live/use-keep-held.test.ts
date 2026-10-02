@@ -217,6 +217,19 @@ describe('everything played', () => {
     expect(engine.keepInputBuffer).not.toHaveBeenCalled()
   })
 
+  it('holds the input in that same buffer when it is the only thing listened to', async () => {
+    const { hook, engine, inputBuffer, inputSays } = await keeping({ source: 'input', inputOn: true })
+    expect(engine.keepInputBuffer).toHaveBeenCalledTimes(1)
+    act(() => inputSays([ghost(100, 4, 2, 0, true)]))
+    expect(hook.result.current.sections()).toEqual([
+      { from: 'input', startSec: 4, durationSec: 2, notes: 0, newest: true },
+    ])
+    await act(async () => {
+      await hook.result.current.keep(100, 'input')
+    })
+    expect(inputBuffer.keep).toHaveBeenCalledExactlyOnceWith(100)
+  })
+
   it('draws the keys and the input side by side, each section named by its channel', async () => {
     const { hook, says, inputSays } = await keeping({ source: 'played', inputOn: true })
     // Both begin on the same frame of the audio clock.

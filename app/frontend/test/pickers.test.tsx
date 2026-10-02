@@ -23,6 +23,7 @@ import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
 import EffectChain, { CHANNEL_FITS } from '@/pages/live/effect-picker'
+import type { EffectPreview } from '@/pages/live/effect-presets'
 import type { PresetPreview } from '@/pages/live/instrument-picker'
 import InstrumentRack from '@/pages/live/instrument-rack'
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, resetPickPrefs } from '@/pages/live/pick-prefs'
@@ -139,7 +140,15 @@ const CHAINS = {
 } as const
 
 /** A channel's chain with its Add effect cell, as the device strip draws it. */
-function Chain({ live, channel }: { live: LiveEngine; channel: keyof typeof CHAINS }) {
+function Chain({
+  live,
+  channel,
+  preview = null,
+}: {
+  live: LiveEngine
+  channel: keyof typeof CHAINS
+  preview?: EffectPreview | null
+}) {
   const strip =
     channel === 'master' ? live.engine.master : channel === 'input' ? live.input : live.synth
   return (
@@ -151,6 +160,7 @@ function Chain({ live, channel }: { live: LiveEngine; channel: keyof typeof CHAI
         channelLabel={CHAINS[channel].label}
         after={CHAINS[channel].after}
         pinned={channel === 'master' ? MASTER_PINNED_INSERTS : 0}
+        preview={preview}
         data-testid={`${channel}-chain`}
       />
     </LiveMixProvider>
@@ -603,6 +613,327 @@ const presetOptions = () =>
     .getAllByRole('option')
     .map((row) => row.getAttribute('data-testid')!.replace('preset-row-', ''))
 
+describe('Adding an effect on one of its presets', () => {
+  const mic = (live: LiveEngine) => live.input.strip.inserts
+
+  it('picks a preset beside the list, and the effect goes into the chain on it', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'repeat')
+    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('press one to add on it')
+    const dub = screen.getByTestId('pick-preset-dub')
+    expect(dub.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(dub)
+    expect(dub.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('added on Dub')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add on Dub to Mic')
+    // Picking added nothing.
+    expect(mic(live)).toHaveLength(0)
+    await press(search(), 'Enter')
+    await waitFor(() => expect(mic(live).map((d) => d.id)).toEqual(['repeat']))
+    expect(mic(live)[0].getParam('amount')).toBeCloseTo(0.8)
+    // The cell on the effect names the preset it came in on, and the preset is among the recent picks.
+    expect(screen.getByTestId('input-chain-device-0-presets-name').textContent).toBe('Dub')
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(
+      expect.arrayContaining(['device:repeat', 'preset:repeat:Dub']),
+    )
+    // One edit of the arrangement: one undo takes the effect off again, preset and all.
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(mic(live)).toHaveLength(0)
+  })
+
+  it('lets the preset go with a second press, and adds on one at once with a double-click', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'repeat')
+    fireEvent.click(screen.getByTestId('pick-preset-dub'))
+    fireEvent.click(screen.getByTestId('pick-preset-dub'))
+    expect(screen.getByTestId('pick-preset-dub').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Mic')
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId('pick-preset-slap'))
+    })
+    expect(screen.queryByTestId('input-chain-add-panel')).toBeNull()
+    await waitFor(() => expect(mic(live).map((d) => d.id)).toEqual(['repeat']))
+    expect(mic(live)[0].getParam('amount')).toBeCloseTo(0.2)
+  })
+
+  it('adds on return with the focus on a preset, where a click left it', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'repeat')
+    const dub = screen.getByTestId('pick-preset-dub')
+    fireEvent.click(dub)
+    dub.focus()
+    // Return adds on it and does not press the preset a second time, which would let it go.
+    await press(dub, 'Enter')
+    expect(screen.queryByTestId('input-chain-add-panel')).toBeNull()
+    await waitFor(() => expect(mic(live).map((d) => d.id)).toEqual(['repeat']))
+    expect(mic(live)[0].getParam('amount')).toBeCloseTo(0.8)
+  })
+
+  it('keeps a picked preset to its own effect', async () => {
+    const { live, ctx } = await withEffects()
+    registerFake(live, ctx, 'again', 'Again', 'delay', { presets: { Dub: { amount: 0.1 } } })
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-repeat'))
+    fireEvent.click(screen.getByTestId('pick-preset-dub'))
+    // Another effect with a preset of the same name starts with none picked.
+    fireEvent.click(screen.getByTestId('pick-row-again'))
+    expect(screen.getByTestId('pick-preset-dub').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Mic')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('pick-action'))
+    })
+    await waitFor(() => expect(mic(live).map((d) => d.id)).toEqual(['again']))
+    expect(mic(live)[0].getParam('amount')).toBeCloseTo(0.5)
+  })
+
+  it('plays the picked preset before the effect is added, where the page offers a preview', async () => {
+    const { live, ctx } = await withEffects()
+    // A preview renders the library's own effects: this one goes by the id of one of them.
+    registerFake(live, ctx, 'tape-echo', 'Tape Echo', 'delay', { presets: { Slap: { amount: 0.2 } } })
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    const { rerender } = render(<Chain live={live} channel="input" preview={preview} />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-tape-echo'))
+    const play = () => screen.getByTestId('pick-preset-play') as HTMLButtonElement
+    expect(play().disabled).toBe(true)
+    fireEvent.click(screen.getByTestId('pick-preset-slap'))
+    expect(play().disabled).toBe(false)
+    fireEvent.click(play())
+    expect(preview.play).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'effect-preset:tape-echo:Slap',
+        effects: [{ deviceId: 'tape-echo', preset: 'Slap' }],
+      }),
+    )
+    expect(mic(live)).toHaveLength(0)
+    rerender(
+      <Chain live={live} channel="input" preview={{ ...preview, playingId: 'effect-preset:tape-echo:Slap' }} />,
+    )
+    expect(play().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(play())
+    expect(preview.stop).toHaveBeenCalledTimes(1)
+    // Adding stops what sounds.
+    await press(search(), 'Enter')
+    expect(preview.stop).toHaveBeenCalledTimes(2)
+    // An effect a preview cannot render has no play cell.
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-repeat'))
+    expect(screen.queryByTestId('pick-preset-play')).toBeNull()
+  })
+})
+
+describe('The preset cell on an effect', () => {
+  const CELL = 'input-chain-device-0-presets'
+  const label = () => screen.getByTestId(`${CELL}-name`).textContent
+  const amountOf = (live: LiveEngine) => live.input.strip.inserts[0].getParam('amount')
+  const options = () =>
+    within(screen.getByTestId(`${CELL}-list`))
+      .getAllByRole('option')
+      .map((row) => row.getAttribute('data-testid')!.replace(`${CELL}-row-`, ''))
+
+  /** The mic's chain with one effect on it that has three presets, added the way the picker adds it. */
+  async function withEffectOnMic(preview: EffectPreview | null = null, id = 'repeat') {
+    const made = await buildEngine()
+    registerFake(made.live, made.ctx, id, 'Repeat', 'delay', {
+      presets: { Slap: { amount: 0.2 }, Dub: { amount: 0.8 }, 'Long trail': { amount: 0.6 } },
+    })
+    registerFake(made.live, made.ctx, 'qwert', 'Qwert', 'dynamics')
+    const view = render(<Chain live={made.live} channel="input" preview={preview} />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId(`pick-row-${id}`))
+    })
+    await waitFor(() => expect(made.live.input.strip.inserts).toHaveLength(1))
+    return { ...made, ...view }
+  }
+
+  it('names the preset the effect is on, and steps through them without opening anything', async () => {
+    const { live } = await withEffectOnMic()
+    // Fresh from the list the knobs are where the effect starts them.
+    expect(label()).toBe('Default')
+    // The kit's own list of names is not there beside it.
+    expect(within(screen.getByTestId('input-chain')).queryByRole('combobox')).toBeNull()
+    const next = screen.getByTestId(`${CELL}-next`)
+    const previous = screen.getByTestId(`${CELL}-previous`)
+    await act(async () => fireEvent.click(next))
+    await waitFor(() => expect(label()).toBe('Slap'))
+    expect(amountOf(live)).toBeCloseTo(0.2)
+    expect(screen.getByTestId(`${CELL}-name`).getAttribute('title')).toContain('1 of 3')
+    await act(async () => fireEvent.click(next))
+    await waitFor(() => expect(label()).toBe('Dub'))
+    // Round the ends.
+    await act(async () => fireEvent.click(next))
+    await act(async () => fireEvent.click(next))
+    await waitFor(() => expect(label()).toBe('Slap'))
+    await act(async () => fireEvent.click(previous))
+    await waitFor(() => expect(label()).toBe('Long trail'))
+    expect(amountOf(live)).toBeCloseTo(0.6)
+    expect(screen.queryByTestId(`${CELL}-picker`)).toBeNull()
+    // What was stepped to is among the recent picks.
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toContain('preset:repeat:Long trail')
+  })
+
+  it('says no preset once a knob has left the preset', async () => {
+    const { live } = await withEffectOnMic()
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await waitFor(() => expect(label()).toBe('Slap'))
+    act(() => live.input.strip.inserts[0].setParam('amount', 0.33))
+    await waitFor(() => expect(label()).toBe('No preset'))
+  })
+
+  it('has no cell on an effect with no presets of its own', async () => {
+    const { live } = await withEffectOnMic()
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId('pick-row-qwert'))
+    })
+    await waitFor(() => expect(live.input.strip.inserts).toHaveLength(2))
+    expect(screen.getByTestId(`${CELL}-name`)).toBeTruthy()
+    expect(screen.queryByTestId('input-chain-device-1-presets')).toBeNull()
+  })
+
+  it('opens a list of the presets on the one that is on, and return loads the one under the cursor', async () => {
+    const { live } = await withEffectOnMic()
+    await act(async () => fireEvent.click(screen.getByTestId(`${CELL}-next`)))
+    await waitFor(() => expect(label()).toBe('Slap'))
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    const panel = screen.getByTestId(`${CELL}-picker`)
+    expect(panel.getAttribute('role')).toBe('dialog')
+    const field = screen.getByTestId(`${CELL}-search`) as HTMLInputElement
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    expect(options()).toEqual(['slap', 'dub', 'long-trail'])
+    expect(screen.getByTestId(`${CELL}-row-slap`).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId(`${CELL}-row-slap`).textContent).toContain('on now')
+    expect(screen.getByTestId(`${CELL}-action`).textContent).toBe('On Slap')
+    expect((screen.getByTestId(`${CELL}-action`) as HTMLButtonElement).disabled).toBe(true)
+    // The arrows move the cursor and load nothing.
+    await press(field, 'ArrowDown')
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId(`${CELL}-action`).textContent).toBe('Load Dub')
+    expect(amountOf(live)).toBeCloseTo(0.2)
+    // Shift and return loads and keeps the list, to try one after another.
+    await press(field, 'Enter', true)
+    await waitFor(() => expect(amountOf(live)).toBeCloseTo(0.8))
+    expect(screen.getByTestId(`${CELL}-picker`)).toBeTruthy()
+    expect(label()).toBe('Dub')
+    await press(field, 'ArrowDown')
+    await press(field, 'Enter')
+    await waitFor(() => expect(amountOf(live)).toBeCloseTo(0.6))
+    expect(screen.queryByTestId(`${CELL}-picker`)).toBeNull()
+    expect(label()).toBe('Long trail')
+  })
+
+  it('finds a preset as it is typed, with the rest dimmed under it, and loads on a double-click', async () => {
+    const { live } = await withEffectOnMic()
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    const field = screen.getByTestId(`${CELL}-search`) as HTMLInputElement
+    type(field, 'trail')
+    expect(options()).toEqual(['long-trail', 'slap', 'dub'])
+    expect(screen.getByTestId(`${CELL}-row-long-trail`).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId(`${CELL}-row-long-trail`).querySelector('mark, .al-match')?.textContent).toBe('trail')
+    expect(screen.getByTestId(`${CELL}-search-count`).textContent).toBe('1 of 3')
+    // A click moves the cursor; a double-click loads and closes.
+    fireEvent.click(screen.getByTestId(`${CELL}-row-dub`))
+    expect(screen.getByTestId(`${CELL}-row-dub`).getAttribute('aria-selected')).toBe('true')
+    expect(amountOf(live)).toBeCloseTo(0.5)
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId(`${CELL}-row-dub`))
+    })
+    await waitFor(() => expect(amountOf(live)).toBeCloseTo(0.8))
+    expect(screen.queryByTestId(`${CELL}-picker`)).toBeNull()
+    // One undo takes the preset off again.
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    await waitFor(() => expect(label()).toBe('Default'))
+    expect(amountOf(live)).toBeCloseTo(0.5)
+  })
+
+  it('stars presets and lists the starred and the recent ones alone', async () => {
+    const { live } = await withEffectOnMic()
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    fireEvent.click(screen.getByTestId(`${CELL}-star-dub`))
+    expect(screen.getByTestId(`${CELL}-star-dub`).getAttribute('aria-pressed')).toBe('true')
+    expect(JSON.parse(window.localStorage.getItem(STARRED_STORAGE_KEY)!)).toEqual(['preset:repeat:Dub'])
+    // Starring loaded nothing.
+    expect(amountOf(live)).toBeCloseTo(0.5)
+    const starred = screen.getByTestId(`${CELL}-filter-starred`)
+    expect(starred.textContent).toBe('Starred1')
+    fireEvent.click(starred)
+    expect(options()).toEqual(['dub'])
+    // Nothing was loaded from here yet.
+    fireEvent.click(screen.getByTestId(`${CELL}-filter-recent`))
+    expect(screen.getByTestId(`${CELL}-empty`).textContent).toContain('Nothing loaded yet')
+    fireEvent.click(screen.getByTestId(`${CELL}-filter-recent`))
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId(`${CELL}-row-slap`))
+    })
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    fireEvent.click(screen.getByTestId(`${CELL}-filter-recent`))
+    expect(options()).toEqual(['slap'])
+  })
+
+  it('plays a preset from its row without loading it, and loading stops what plays', async () => {
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    // A preview renders the library's own effects: this one goes by the id of one of them.
+    const { live, rerender } = await withEffectOnMic(preview, 'tape-echo')
+    // Adding the effect stopped whatever played; what follows counts from here.
+    vi.mocked(preview.stop).mockClear()
+    const cell = 'input-chain-device-0-presets'
+    fireEvent.click(screen.getByTestId(`${cell}-name`))
+    const play = screen.getByTestId(`${cell}-play-dub`)
+    expect(play.getAttribute('title')).toContain('without loading it')
+    fireEvent.click(play)
+    expect(preview.play).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'effect-preset:tape-echo:Dub',
+        name: 'Repeat · Dub',
+        effects: [{ deviceId: 'tape-echo', preset: 'Dub' }],
+      }),
+    )
+    expect(amountOf(live)).toBeCloseTo(0.5)
+    expect(screen.getByTestId(`${cell}-picker`)).toBeTruthy()
+    rerender(
+      <Chain live={live} channel="input" preview={{ ...preview, playingId: 'effect-preset:tape-echo:Dub' }} />,
+    )
+    expect(screen.getByTestId(`${cell}-play-dub`).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByTestId(`${cell}-play-dub`))
+    expect(preview.stop).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId(`${cell}-row-slap`))
+    })
+    expect(preview.stop).toHaveBeenCalledTimes(2)
+  })
+
+  it('has no play cells where there is no preview, or for an effect a preview cannot render', async () => {
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    await withEffectOnMic(preview)
+    fireEvent.click(screen.getByTestId(`${CELL}-name`))
+    expect(screen.getByTestId(`${CELL}-row-dub`)).toBeTruthy()
+    expect(screen.queryByTestId(`${CELL}-play-dub`)).toBeNull()
+  })
+
+  it('closes on escape with the focus back on the name', async () => {
+    await withEffectOnMic()
+    const name = screen.getByTestId(`${CELL}-name`)
+    fireEvent.click(name)
+    await press(screen.getByTestId(`${CELL}-search`), 'Escape')
+    expect(screen.queryByTestId(`${CELL}-picker`)).toBeNull()
+    expect(document.activeElement).toBe(name)
+  })
+})
+
 describe('The Instrument block', () => {
   it('names the instrument and its preset, and steps through the presets without opening anything', async () => {
     const { live } = await withInstruments()
@@ -914,6 +1245,45 @@ describe('The pickers in the info view', () => {
     expect(said('pick-empty')).not.toBe('')
     fireEvent.click(screen.getByTestId('instrument-chain-add-context-all'))
     type(search(), 'repeat')
+    expect(missing()).toEqual([])
+  })
+
+  it('says what an effect\'s preset cell and every cell, chip and row of its list do', async () => {
+    const { live, ctx } = await withEffects()
+    registerFake(live, ctx, 'tape-echo', 'Tape Echo', 'delay', { presets: { Slap: { amount: 0.2 }, Dub: { amount: 0.8 } } })
+    const preview: EffectPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    render(<Chain live={live} channel="input" preview={preview} />)
+    // The presets in the Add effect picker, with none picked and with one.
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-tape-echo'))
+    expect(missing()).toEqual([])
+    expect(said('pick-preset-play')).toMatch(/None is picked/)
+    expect(said('pick-preset-dub')).toMatch(/Picks Dub/)
+    fireEvent.click(screen.getByTestId('pick-preset-dub'))
+    expect(missing()).toEqual([])
+    expect(said('pick-preset-dub')).toMatch(/^Picked/)
+    expect(said('pick-preset-play')).toMatch(/without adding it/)
+    expect(said('pick-action')).toContain('on its preset Dub')
+    await press(search(), 'Enter')
+    await waitFor(() => expect(live.input.strip.inserts).toHaveLength(1))
+
+    // The cell on the effect, and its list.
+    const cell = 'input-chain-device-0-presets'
+    expect(missing()).toEqual([])
+    for (const part of ['name', 'previous', 'next']) expect(said(`${cell}-${part}`), part).not.toBe('')
+    fireEvent.click(screen.getByTestId(`${cell}-name`))
+    expect(missing()).toEqual([])
+    expect(said(`${cell}-search`)).not.toBe('')
+    expect(said(`${cell}-row-dub`)).toMatch(/on Dub now/)
+    expect(said(`${cell}-row-slap`)).toMatch(/one undo takes back/)
+    expect(said(`${cell}-play-slap`)).toMatch(/without loading it/)
+    expect(said(`${cell}-action`)).not.toBe('')
+    for (const filter of ['starred', 'recent']) {
+      fireEvent.click(screen.getByTestId(`${cell}-filter-${filter}`))
+      expect(missing(), filter).toEqual([])
+      fireEvent.click(screen.getByTestId(`${cell}-filter-${filter}`))
+    }
+    type(screen.getByTestId(`${cell}-search`), 'no preset is called this')
     expect(missing()).toEqual([])
   })
 
