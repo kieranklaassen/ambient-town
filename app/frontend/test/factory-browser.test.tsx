@@ -610,10 +610,17 @@ describe('PatchBrowser', () => {
       // A key the list has no use for goes on to the page.
       fireEvent.keyDown(list, { key: 'b' })
       expect(page).toHaveBeenCalledTimes(1)
-      // Space on a cell reached with Tab is that cell's own.
+      // Space on a cell reached with Tab is that cell's own: not the list's, and not the transport's.
       fireEvent.keyDown(within(row('glass')).getByTestId('preset-star'), { key: ' ', code: 'Space' })
       expect(onPreview).toHaveBeenCalledTimes(1)
       expect(onStopPreview).not.toHaveBeenCalled()
+      expect(page).toHaveBeenCalledTimes(1)
+      // A click on the play cell or the star leaves the keys with the list, though neither click reaches the row.
+      for (const cell of ['preset-play', 'preset-star']) {
+        within(row('glass')).getByTestId(cell).focus()
+        fireEvent.click(within(row('glass')).getByTestId(cell))
+        expect(document.activeElement).toBe(list)
+      }
     } finally {
       window.removeEventListener('keydown', page)
     }
@@ -629,6 +636,15 @@ describe('PatchBrowser', () => {
     expect(onLoad).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'glass' }))
     expect(fireEvent.keyDown(name, { key: ' ', code: 'Space' })).toBe(false)
     expect(onPreview).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops with Space a row started from its own play cell, though another is the picked one', () => {
+    const { onPreview, onStopPreview, row } = setup({ previewingId: 'warm' })
+    fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
+    onPreview.mockClear()
+    fireEvent.keyDown(screen.getByTestId('preset-list'), { key: ' ', code: 'Space' })
+    expect(onStopPreview).toHaveBeenCalledTimes(1)
+    expect(onPreview).not.toHaveBeenCalled()
   })
 
   it('stops with Space the row that sounds', () => {

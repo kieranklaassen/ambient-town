@@ -234,7 +234,7 @@ A new control needs its tool and its row:
 | Read a channel's instrument and effects | Device strip | `get_channel` |  |
 | Choose the instrument | Instrument block, its name; an instrument row of the picker | `set_instrument` |  |
 | Pick one of the instrument's own presets; step to the next one and the one before | Instrument block, the preset's name and ‹ ›; a preset row of the picker | `set_instrument_params` | The agent names the preset; get_device lists them in the order the cells step through. |
-| Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | Two calls for the agent, as it is two edits of the arrangement for the person: the instrument, then the preset once it has loaded. |
+| Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | One edit for the person: the instrument starts on the preset. Two calls for the agent: the instrument, then the preset. |
 | Hear an instrument's preset before loading it | Instrument picker, a preset row's play cell | `audition_instrument_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
 | Add an effect to the instrument, a sound, the input or the master | Add effect cell at the end of a chain; a row of its picker, return or a double-click | `add_effect` |  |

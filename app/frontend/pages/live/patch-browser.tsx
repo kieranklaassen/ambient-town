@@ -303,10 +303,11 @@ export default function PatchBrowser<T extends Patch>({
     current: pickedId,
     onMove: (entry) => pick(entry.row.patch),
     onToggle: ({ row: { patch } }) => {
-      setPickedId(patch.id)
       if (!enabled) return
-      if (sounding(patch.id)) onStopPreview()
-      else onPreview(patch)
+      // Whatever sounds is stopped, the picked row or one started from its play cell; in silence the picked row plays.
+      if (previewingId !== null || renderingId !== null) return onStopPreview()
+      setPickedId(patch.id)
+      onPreview(patch)
     },
     onEnter: ({ row: { patch } }) => {
       if (loadable) load(patch)

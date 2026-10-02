@@ -200,10 +200,11 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     // Walking the list is not picking each one to paint with: Recent is left alone.
     onMove: (sample) => { onPickBrush(sample); if (previewMode && enabled) onPlay(sample) },
     onToggle: (sample) => {
-      if (brushSampleId !== sample.id) onPickBrush(sample)
       if (!enabled) return
-      if (playingSampleId === sample.id) onStop()
-      else onPlay(sample)
+      // Whatever sounds is stopped, the brush or one started from its play cell; in silence the brush plays.
+      if (playingSampleId !== null) return onStop()
+      if (brushSampleId !== sample.id) onPickBrush(sample)
+      onPlay(sample)
     },
   })
   // The row painting is done with, when this list has it: the footer says what it is.

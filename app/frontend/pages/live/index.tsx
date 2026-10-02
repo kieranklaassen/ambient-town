@@ -600,14 +600,14 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   }, [started, brushSample])
 
   /** `author` is who picks it when that is not the person at the screen (an agent). */
-  async function changeInstrument(id: string, author?: Author) {
+  async function changeInstrument(id: string, author?: Author, params?: Readonly<Record<string, number>>) {
     const engine = engineRef.current
     if (!engine || instrumentLoadingId !== null) return
     setInstrumentLoadingId(id)
     setInstrumentError(null)
     try {
       // Picking the instrument already playing changes nothing.
-      if (await engine.setInstrument(id, undefined, undefined, author)) factory.clearPreset()
+      if (await engine.setInstrument(id, params, undefined, author)) factory.clearPreset()
     } catch (error) {
       setInstrumentError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -1826,7 +1826,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           instrumentId={instrumentId}
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
-          onInstrumentChange={(id) => void changeInstrument(id)}
+          onInstrumentChange={(id, params) => void changeInstrument(id, undefined, params)}
           presetPreview={{
             playingId: factory.preview.previewingId,
             renderingId: factory.preview.renderingId,

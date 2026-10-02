@@ -95,7 +95,7 @@ interface DeviceStripProps {
   instrumentId: string
   instrumentLoadingId: string | null
   instrumentError: string | null
-  onInstrumentChange: (id: string) => void
+  onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** Hearing an instrument's preset before it is loaded, from the instrument picker. */
   presetPreview?: PresetPreview | null
   sound: ActiveSound | null

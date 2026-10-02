@@ -61,7 +61,7 @@ interface InstrumentRackProps {
   /** The instrument being loaded, while its module compiles. */
   loadingId: string | null
   error: string | null
-  onInstrumentChange: (id: string) => void
+  onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** How many plug-ins the host has found: when it changes, the list is read again. */
   pluginCount?: number
   /** Drawn between the instrument and its effects: the strip's audio connector. */

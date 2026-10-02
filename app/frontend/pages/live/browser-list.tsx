@@ -501,7 +501,10 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
       if (next < 0 || next >= rows.length) return
       moved.current = true
       onMove(rows[next])
-    } else if (event.key === ' ' && !onControl) {
+    } else if (event.key === ' ' && onControl) {
+      // The cell's own Space, and only that: it does not go on to start the transport.
+      event.stopPropagation()
+    } else if (event.key === ' ') {
       take()
       if (!event.repeat) onToggle(rows[Math.max(at, 0)])
     } else if (event.key === 'Enter' && !onControl && onEnter && at >= 0) {
@@ -513,7 +516,8 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
   return {
     tabIndex: 0,
     onKeyDown,
-    // After a click on a row or a cell in it the keys are the list's.
-    onClick: () => container.current?.focus({ preventScroll: true }),
+    // After a click on a row or a cell in it the keys are the list's. Taken on
+    // the way down: the play cell and the star keep their clicks from the row.
+    onClickCapture: () => container.current?.focus({ preventScroll: true }),
   }
 }

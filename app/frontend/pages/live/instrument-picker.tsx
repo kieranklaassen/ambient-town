@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 
-import type { Device, DeviceRegistry } from '@kieranklaassen/live-mix'
+import { presetParams, resolvePreset, type Device, type DeviceRegistry } from '@kieranklaassen/live-mix'
 import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { useDevice } from '@kieranklaassen/live-mix/react'
 
@@ -230,7 +230,8 @@ interface InstrumentBlockProps {
   name: string
   /** The instrument being loaded, while its module compiles. */
   loadingId: string | null
-  onInstrumentChange: (id: string) => void
+  /** `params` are what the instrument starts on: one of its presets, loaded in the same step. */
+  onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** The channel as the person knows it. */
   channelLabel?: string
   /** Left out, preset rows have no play cell. */
@@ -371,8 +372,8 @@ function LoadedBlock({
   const searchRef = useRef<HTMLInputElement>(null)
 
   // The preset picked last, for telling two presets apart that fit the knobs at once.
-  const [last, setLast] = useState<{ device: Device; preset: string } | null>(null)
-  const on = currentPreset(d.presets, d.values, device.params, last?.device === device ? last.preset : null)
+  const [last, setLast] = useState<{ deviceId: string; preset: string } | null>(null)
+  const on = currentPreset(d.presets, d.values, device.params, last?.deviceId === device.id ? last.preset : null)
   const onAt = on ? d.presets.findIndex((preset) => preset.name === on.name) : -1
   const presetLabel =
     on?.name ?? (d.presets.length === 0 ? 'No presets' : atDefaults(d.values, device.params) ? 'Default' : 'No preset')
@@ -380,31 +381,9 @@ function LoadedBlock({
   function applyPreset(preset: string) {
     // The call the panel's own preset list made: through the arrangement where the instrument is in it.
     d.applyPreset(preset)
-    setLast({ device, preset })
+    setLast({ deviceId: device.id, preset })
     prefs.noteRecent(presetKey(device.id, preset))
   }
-
-  // A preset of another instrument: the instrument is swapped first, and the
-  // preset goes on once the new one is the one playing.
-  const [pending, setPending] = useState<{ deviceId: string; preset: string; from: Device } | null>(null)
-  const sawLoading = useRef(false)
-  useEffect(() => {
-    if (!pending) return
-    if (device.id === pending.deviceId) {
-      if (loadingId !== null) return
-      setPending(null)
-      applyPreset(pending.preset)
-    } else if (device !== pending.from) {
-      // Something else was loaded meanwhile: that decides.
-      setPending(null)
-    } else if (loadingId === pending.deviceId) {
-      sawLoading.current = true
-    } else if (sawLoading.current && loadingId === null) {
-      // The instrument did not load; the strip says why.
-      setPending(null)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending, device, loadingId])
 
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -440,7 +419,7 @@ function LoadedBlock({
   useRowInView(activeId, open)
 
   const searching = query.trim() !== ''
-  const loading = loadingId !== null || pending !== null
+  const loading = loadingId !== null
   const plugins = instruments.filter((instrument) => instrument.plugin).length
   const keptCount = (keys: Iterable<string>) => {
     const kept = new Set(keys)
@@ -494,9 +473,15 @@ function LoadedBlock({
     if (row.instrument.id === device.id) {
       applyPreset(row.preset)
     } else {
-      sawLoading.current = false
-      setPending({ deviceId: row.instrument.id, preset: row.preset, from: device })
-      onInstrumentChange(row.instrument.id)
+      // A preset of another instrument: the instrument starts on the preset's
+      // values, in the one edit that swaps it. Nothing is left to do once it
+      // has loaded, so it lands whether or not this block is still on screen.
+      const descriptor = registry?.get(row.instrument.id)
+      if (!descriptor) return
+      const params = presetParams(descriptor, resolvePreset(descriptor, row.preset))
+      setLast({ deviceId: row.instrument.id, preset: row.preset })
+      prefs.noteRecent(presetKey(row.instrument.id, row.preset))
+      onInstrumentChange(row.instrument.id, params)
     }
     if (!keepOpen) close()
   }
@@ -522,7 +507,7 @@ function LoadedBlock({
   )
 
   const action = loading
-    ? `Loading ${choices.find((choice) => choice.id === (pending?.deviceId ?? loadingId))?.name ?? 'the instrument'}…`
+    ? `Loading ${choices.find((choice) => choice.id === loadingId)?.name ?? 'the instrument'}…`
     : target
       ? `Load ${target.instrument.name} · ${target.preset} onto ${channelLabel}`
       : shown

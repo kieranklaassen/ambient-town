@@ -516,10 +516,10 @@ function Keys({
         loadingId={loadingId}
         error={null}
         preview={preview}
-        onInstrumentChange={(id) => {
+        onInstrumentChange={(id, params) => {
           onPick?.(id)
           setLoadingId(id)
-          void live.setInstrument(id).then(() => {
+          void live.setInstrument(id, params).then(() => {
             setInstrumentId(live.instrumentId)
             setLoadingId(null)
           })
@@ -687,12 +687,24 @@ describe('The instrument and preset picker', () => {
     expect(onPick).toHaveBeenCalledWith('bell')
     expect(screen.queryByTestId('sound-picker')).toBeNull()
     await waitFor(() => expect(live.instrumentId).toBe('bell'))
-    // The preset goes on once the new instrument is the one playing.
+    // The instrument starts on the preset: one edit, so one undo step takes both back.
     await waitFor(() => expect(amount(live)).toBeCloseTo(0.75))
     expect(screen.getByTestId('instrument-name').textContent).toBe('Bell')
     expect(screen.getByTestId('instrument-preset').textContent).toBe('Glassy')
     expect(screen.getByTestId('preset-position').textContent).toBe('1 of 2')
     expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)[0]).toBe('preset:bell:Glassy')
+  })
+
+  it('puts the preset on even when the block is gone before the instrument has loaded', async () => {
+    const { live } = await withInstruments()
+    const view = render(<Keys live={live} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    type(soundSearch(), 'glassy')
+    await press(soundSearch(), 'Enter')
+    // Another channel's tab, or the Mix view, takes the Keys chain off the screen while the swap runs.
+    view.unmount()
+    await waitFor(() => expect(live.instrumentId).toBe('bell'))
+    expect(amount(live)).toBeCloseTo(0.75)
   })
 
   it('lists matches from other instruments under the shown one, and loads one with a double-click', async () => {
