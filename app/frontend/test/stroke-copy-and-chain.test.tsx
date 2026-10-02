@@ -140,7 +140,10 @@ function Field({
           )
         }
         onClipRemove={remove}
-        onClipCopy={(copy) => arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')}
+        onClipCopy={(copy, of) => {
+          arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')
+          arrangement.hold(of.id)
+        }}
         onOpenChain={spies.onOpenChain}
         onPaintTakeBack={(id) => {
           if (lastPaint.current?.clipId === id) arrangement.undoSince(lastPaint.current.before)
@@ -494,6 +497,10 @@ describe('A stroke double-clicked', () => {
     fireEvent.doubleClick(drawn('a'), BODY)
     expect(arrangement.strokes).toHaveLength(1)
     expect(spies.onOpenChain).toHaveBeenCalledTimes(1)
+    // Nor is there anything to redo: the stroke does not come back.
+    expect(arrangement.snapshot.canRedo).toBe(false)
+    expect(arrangement.redo()).toBe(false)
+    expect(arrangement.strokes).toHaveLength(1)
   })
 
   it('is two clicks of the brush when the second comes late, or somewhere else', () => {

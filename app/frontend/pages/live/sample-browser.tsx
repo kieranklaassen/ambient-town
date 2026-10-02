@@ -424,7 +424,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         data-testid="sample-row"
         data-row-key={sample.id}
         data-warm={warmTarget('sample', sample.id)}
-        {...infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it.${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`))}
+        {...infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`))}
       >
         <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : 'Plays this sound once without making it the brush. Anything else being auditioned stops.'} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">

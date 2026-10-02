@@ -465,7 +465,7 @@ interface TimelineProps {
    * inside the drag's own gesture, and the drag carries it from there. Left
    * out, the key does nothing and the drag moves the stroke.
    */
-  onClipCopy?: (copy: SampleRegion) => void
+  onClipCopy?: (copy: SampleRegion, of: SampleRegion) => void
   /**
    * A stroke was double-clicked: the effects of its sound are asked for. It
    * is selected by then. Left out, a double-click on a stroke's body does nothing.
@@ -668,8 +668,8 @@ export default function Timeline({
     onClipChange,
     // The copy a drag carries is the stroke in hand from there, so it is the one selected; let go of, the original is again.
     onClipCopy: onClipCopy
-      ? (copy) => {
-          onClipCopy(copy)
+      ? (copy, of) => {
+          onClipCopy(copy, of)
           onSelect(copy.id)
         }
       : undefined,
@@ -1282,6 +1282,11 @@ export default function Timeline({
     laneRef,
     viewRef,
     rowPx,
+    // Let go just beside the field, it lands at the nearest place on it: left of the start is the start.
+    onDropBeside: (event, place) => {
+      const payload = event.dataTransfer ? readSampleDragData(event.dataTransfer) : null
+      if (payload) onDropSample(payload, place.startSec, place.row)
+    },
   })
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {

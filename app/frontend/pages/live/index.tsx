@@ -1768,11 +1768,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /**
    * The copy a drag with the copy key carries, laid beside the stroke it was
    * taken from. It is part of the drag's gesture, so the copy and where it is
-   * carried to are one undo step. Its sound is on the field already.
+   * carried to are one undo step. Its sound is on the field already. The
+   * stroke it was taken from is in hand too, though it does not change: it
+   * sits out the age the drag holds up, as the copy does.
    */
   const copyClip = useCallback(
-    (copy: SampleRegion) => {
+    (copy: SampleRegion, of: SampleRegion) => {
       arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')
+      arrangement.hold(of.id)
     },
     [arrangement],
   )

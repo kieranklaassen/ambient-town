@@ -864,6 +864,8 @@ export class Arrangement {
    * pass it holds up: what is let go of stays where it was put.
    */
   private readonly held = new Set<string>()
+  /** The step `undoSince` took back for good, by its number: redo does not bring it back. */
+  private takenBack: number | null = null
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
   /**
@@ -909,7 +911,8 @@ export class Arrangement {
   /** Stable between changes, so it can back `useSyncExternalStore`. */
   get snapshot(): ArrangementSnapshot {
     const score = this.document.score
-    const { canUndo, canRedo } = this.document
+    const { canUndo } = this.document
+    const canRedo = this.canRedo
     const previous = this.snapshotValue
     if (
       previous &&
@@ -1376,7 +1379,14 @@ export class Arrangement {
     return undone
   }
 
+  /** Whether there is a step to redo: one taken back for good is not one. */
+  private get canRedo(): boolean {
+    if (!this.document.canRedo) return false
+    return this.takenBack === null || this.document.history.peekRedo()?.seq !== this.takenBack
+  }
+
   redo(): boolean {
+    if (!this.canRedo) return false
     this.endGesture()
     this.controlTurn = null
     const before = this.strokes
@@ -1389,14 +1399,31 @@ export class Arrangement {
   /**
    * Takes back the one step made since `before` (what `undoSteps` was then),
    * while it is still the last thing done: the edit goes as if it had not
-   * been made, and leaves no step of its own behind. False, with nothing
-   * changed, when there is no such step or more has been done since.
+   * been made. It leaves no step of its own behind and redo does not bring
+   * it back. False, with nothing changed, when there is no such step or more
+   * has been done since.
    */
   undoSince(before: readonly number[]): boolean {
     const steps = this.undoSteps
     const since = steps.filter((step) => !before.includes(step))
     if (since.length !== 1 || since[0] !== steps[steps.length - 1]) return false
-    return this.undo()
+    // Set before the undo, so the snapshot the undo makes already says there is nothing to redo.
+    const earlier = this.takenBack
+    this.takenBack = since[0]
+    if (this.undo()) return true
+    this.takenBack = earlier
+    return false
+  }
+
+  /**
+   * A stroke is in hand though nothing about it changes: the one a copy is
+   * dragged off. It sits the next pass of age out, and every pass the open
+   * gesture holds up, as a stroke that was changed does.
+   */
+  hold(id: string): void {
+    if (!this.strokes.some((stroke) => stroke.id === id)) return
+    this.touched.add(id)
+    if (this.gesture) this.held.add(id)
   }
 
   /** The saved form: the whole document as text. */
@@ -1416,6 +1443,7 @@ export class Arrangement {
     this.touched.clear()
     this.held.clear()
     this.owed = []
+    this.takenBack = null
     this.tempoEdits = 0
     this.lengthBase = null
     this.document.load(score)
