@@ -11,6 +11,7 @@ import { LIST_FRAME } from './instrument-rack'
 interface PluginsPanelProps {
   state: PluginHostState
   onScan: (fresh: boolean) => void
+  onRetry: (file: string) => void
   onBufferChange: (buffer: PluginBuffer) => void
 }
 
@@ -59,6 +60,46 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path
 }
 
+/** One plug-in a scan could not load or left out: its name, and a way to have it looked at again. */
+function LeftOutRow({
+  file,
+  name,
+  usable,
+  locked,
+  onRetry,
+}: {
+  file: string
+  name: string
+  usable: boolean
+  locked: string | undefined
+  onRetry: (file: string) => void
+}) {
+  return (
+    <li className="flex items-center gap-1" data-testid="plugin-host-left-out">
+      <span className="min-w-0 flex-1 truncate" title={file}>
+        {name}
+      </span>
+      <button
+        type="button"
+        disabled={!usable}
+        onClick={() => onRetry(file)}
+        className="lm-button lm-button--neutral h-4 shrink-0"
+        aria-label={`Try ${name} again`}
+        data-testid="plugin-host-retry"
+        {...infoProps(
+          'Try again',
+          infoText(
+            'Looks at this plug-in once more, and at nothing else that is already known: for after an update, or once its licence is in place. If it loads it joins the lists; if it crashes or never answers again it is left out again.',
+            locked,
+          ),
+        )}
+      >
+        Try again
+      </button>
+    </li>
+  )
+}
+
 function bufferLabel(buffer: PluginBuffer): string {
   return buffer === 'auto' ? 'Auto' : String(buffer)
 }
@@ -68,7 +109,7 @@ function bufferLabel(buffer: PluginBuffer): string {
  * effect picker and the instrument picker offer, with a rescan and the buffer
  * the trip to the host is given.
  */
-export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsPanelProps) {
+export default function PluginsPanel({ state, onScan, onRetry, onBufferChange }: PluginsPanelProps) {
   const { status, plugins, failed, crashed, names, scanning, error, info, buffer } = state
   const busy = status === 'scanning' || status === 'connecting'
   const usable = status === 'ready'
@@ -133,7 +174,7 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               {...infoProps(
                 'Scan',
                 infoText(
-                  'Looks through the standard VST3 and Audio Unit folders for plug-ins that are not known yet. What it finds joins the list here, every Add effect… list and the instrument list.',
+                  'Looks through the standard VST3 and Audio Unit folders for plug-ins that are not known yet. What it finds joins the list here, every Add effect… list and the instrument list. It does not open again the ones that could not be loaded or were left out.',
                   SCAN_LOCKED[status],
                 ),
               )}
@@ -185,23 +226,28 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               data-testid="plugin-host-failed"
               {...infoProps(
                 'Not loaded',
-                'The plug-in files the last scan could not load, by file name. They are left out of every list; Rescan all tries them again.',
+                'The plug-in files a scan could load no plug-in from. They are left out of every list and kept between launches, so a scan does not open them again; Try again looks at one once more, and Rescan all at all of them.',
               )}
             >
               <summary
                 className="cursor-pointer select-none text-al-dim hover:text-al-text"
                 {...infoProps(
                   'Not loaded',
-                  'How many plug-in files the last scan could not load. Opens and closes the list of their names.',
+                  'How many plug-in files a scan could load no plug-in from. Opens and closes the list of their names.',
                 )}
               >
                 {failed.length} could not be loaded
               </summary>
               <ul>
                 {failed.map((file) => (
-                  <li key={file} className="truncate" title={file}>
-                    {names[file] ?? fileName(file)}
-                  </li>
+                  <LeftOutRow
+                    key={file}
+                    file={file}
+                    name={names[file] ?? fileName(file)}
+                    usable={usable}
+                    locked={SCAN_LOCKED[status]}
+                    onRetry={onRetry}
+                  />
                 ))}
               </ul>
             </details>
@@ -211,7 +257,7 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               data-testid="plugin-host-crashed"
               {...infoProps(
                 'Left out',
-                'The plug-ins a scan left out because they crashed or never answered while it looked at them. A scan does not try them again, so they cannot stop the others from being found; Rescan all gives them another try.',
+                'The plug-ins a scan left out because they crashed or never answered while it looked at them. They are kept between launches and a scan does not try them again, so they cannot stop the others from being found; Try again looks at one once more, and Rescan all at all of them.',
               )}
             >
               <summary
@@ -225,9 +271,14 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               </summary>
               <ul>
                 {crashed.map((file) => (
-                  <li key={file} className="truncate" title={file}>
-                    {names[file] ?? fileName(file)}
-                  </li>
+                  <LeftOutRow
+                    key={file}
+                    file={file}
+                    name={names[file] ?? fileName(file)}
+                    usable={usable}
+                    locked={SCAN_LOCKED[status]}
+                    onRetry={onRetry}
+                  />
                 ))}
               </ul>
             </details>

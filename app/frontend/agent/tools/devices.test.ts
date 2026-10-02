@@ -8,7 +8,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LOCAL_AUTHOR, findTrack, parseScore } from '@kieranklaassen/live-mix'
 
+import { NativeHostClient, type NativeHostAddress } from '@kieranklaassen/live-mix/native'
+import { FAKE_HOST_ADDRESS, FakePluginHost } from '@kieranklaassen/live-mix/testing'
+
 import { INPUT_TRACK } from '@/audio/arrangement-score'
+import { PluginHost } from '@/audio/plugin-host'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 
 import type { AgentHost } from '../host'
@@ -1092,6 +1096,55 @@ describe('open_device_window', () => {
       window: 'closed',
     })
     expect(calls).toEqual(['open', 'open', 'close'])
+  })
+})
+
+describe('the plug-in tools with a plug-in host', () => {
+  const STUCK = '/plugins/Stuck.vst3'
+  const UNIT = 'AudioUnit:Effects/aufx,Pure,UADx'
+
+  /** A test host with the library's fake plug-in host behind it, already connected. */
+  async function pluginRig() {
+    const fake = new FakePluginHost({ crashed: [STUCK, UNIT] })
+    const plugins = new PluginHost({
+      address: FAKE_HOST_ADDRESS,
+      folders: null,
+      connect: (address: NativeHostAddress) =>
+        NativeHostClient.connect(address, { createSocket: fake.createSocket }),
+    })
+    await plugins.open()
+    return { fake, plugins, host: createTestHost({ plugins }) }
+  }
+
+  it('get_plugins names what was left out, with the file a retry takes', async () => {
+    const { host } = await pluginRig()
+    const seen = await ok(host, 'get_plugins')
+    expect(seen.available).toBe(true)
+    expect(seen.couldNotLoad).toEqual([])
+    expect(seen.leftOut).toEqual([
+      { name: 'Stuck', file: STUCK },
+      { name: 'aufx,Pure,UADx', file: UNIT },
+    ])
+  })
+
+  it('scan_plugins with retry gives the named ones another go, by name or by file', async () => {
+    const { host, fake } = await pluginRig()
+    const after = await ok(host, 'scan_plugins', { retry: ['stuck'] })
+    expect(fake.calls('scan').map((call) => call.params)).toEqual([{ rescan: false, retry: [STUCK] }])
+    expect(after.leftOut).toEqual([{ name: 'aufx,Pure,UADx', file: UNIT }])
+
+    await ok(host, 'scan_plugins', { retry: [UNIT] })
+    expect(fake.calls('scan').at(-1)?.params).toEqual({ rescan: false, retry: [UNIT] })
+
+    // One that is not left out is refused, and nothing is scanned for it.
+    expect(await refused(host, 'scan_plugins', { retry: ['Valhalla'] })).toBe(
+      '"Valhalla" is not among the plug-ins that could not be loaded or were left out.',
+    )
+    expect(fake.calls('scan')).toHaveLength(2)
+
+    // With fresh, everything is tried again anyway.
+    await ok(host, 'scan_plugins', { fresh: true, retry: ['Valhalla'] })
+    expect(fake.calls('scan').at(-1)?.params).toEqual({ rescan: true })
   })
 })
 
