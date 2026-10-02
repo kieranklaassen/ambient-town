@@ -4,7 +4,7 @@ class Soundcloud::DraftsControllerTest < ActionDispatch::IntegrationTest
   # A piece never saved, with the chords off: the page sends a null and an empty list.
   FACTS = { name: nil, key: "D dorian", scale: "dorian", chords: [], instrument: "Sine", preset: "Glass",
             sounds: [ { name: "Rain", strokes: 2 }, { name: "harbour bells.wav", strokes: 1 } ], strokes: 3,
-            loopSec: 32, passes: 2, seed: 7, date: "2026-10-02" }.freeze
+            bars: 16, bpm: 120, loopSec: 32, passes: 2, seed: 7, date: "2026-10-02" }.freeze
   TEXT = { title: "D dorian, 2 October 2026", description: "An ambient piece in D dorian, made in Ambient Town on 2 October 2026.",
            tags: [ "ambient", "d dorian" ] }.freeze
   BETTER = { title: "Rain and harbour bells", description: "Rain and harbour bells over a sine in D dorian.",

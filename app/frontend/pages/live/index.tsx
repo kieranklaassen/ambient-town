@@ -1839,7 +1839,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             madeLibrary.presets.find((preset) => preset.id === loadedPreset)?.name ??
             null),
       sounds,
-      loopLengthSec: LOOP_LENGTH_SEC,
+      bars,
+      bpm,
       passes: exportPasses,
       seed,
       date: new Date(),

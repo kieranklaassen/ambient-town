@@ -14,7 +14,7 @@ class Soundcloud::Draft
     - instrument and preset: the instrument under the keys, and the preset loaded on it or null.
     - sounds: the sounds on the field in the order they were first used, each with how many strokes it has. A sound from the person's own folder goes by its file name ("rain take 2.wav").
     - strokes: how many strokes are on the field in all.
-    - loopSec and passes: how long the loop is in seconds and how many times round the track plays, so the track runs for about loopSec times passes seconds.
+    - bars, bpm, loopSec and passes: the loop is that many bars of four beats at that tempo in beats a minute, which comes to loopSec seconds, and passes is how many times round the track plays, so the track runs for about loopSec times passes seconds. Say a length in bars at the tempo or in minutes and seconds ("0:53"), never in seconds with decimals.
     - seed: the number that settles everything the piece leaves to chance; the same seed plays the same passes again.
     - date: today, the day this text is written.
 
