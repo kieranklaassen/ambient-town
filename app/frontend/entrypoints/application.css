@@ -2506,3 +2506,43 @@
 .workstation-shell.sg-grid > .al-grit {
   z-index: 5;
 }
+
+/*
+  A tool at work. The bar on its cell is in the meter's warm colour, so it
+  shows on a lit cell in every theme, and the cell is ringed in it. On the
+  Master the limiter also has a meter beside the level, filling from the top
+  as it holds the mix down, and its number beside the fader's at the foot.
+*/
+.al-tool__bar {
+  block-size: 4px;
+  background: var(--lm-meter-warm);
+}
+
+.al-tool--working {
+  box-shadow: inset 0 0 0 1px var(--lm-meter-warm);
+}
+
+.al-strip__gr {
+  position: relative;
+  flex: 0 0 6px;
+  margin-inline-start: 3px;
+  background: var(--lm-slot);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+.al-strip__gr[data-state='none'],
+.al-strip__gr[data-state='off'] {
+  opacity: 0.5;
+}
+
+.al-strip__gr > i {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  background: repeating-linear-gradient(to bottom, var(--lm-meter-warm) 0 2px, transparent 2px 3px);
+}
+
+.al-strip__reduction[data-working] {
+  color: var(--lm-meter-warm);
+  font-weight: 700;
+}
