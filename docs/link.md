@@ -2,7 +2,8 @@
 
 The field has a tempo, and in the desktop app it can share that tempo, the
 bar and its master output with Ableton Live and every other Link program on
-the network.
+the network, and take the audio another Link program sends in as its live
+input.
 
 None of it has been tried with Ableton Live, on two machines, or by ear. It
 is checked against a second Link peer that is Ableton's own library and
@@ -99,23 +100,137 @@ bar as the hand left it. The Link cell says by how much. The next **Play**
 starts on the bar again. With Link off, the tape is untouched by any of this.
 
 For the agent: `set_link` with `enabled`, `startStopSync` and `audio`, and
-with nothing to read how Link stands.
+with nothing to read how Link stands. The channels other programs send are
+inputs: `get_live_input` lists them and `set_input_source` picks one (see
+"Link Audio in" below).
 
 ## Link Audio: the master into Live
 
-**Link Audio** in Settings sends the master to the session as an audio
-channel named **Main**, from a peer named **Ambient Town**. A program with
-Link Audio can pick that channel as an input, to monitor or record it. Each
-block of audio carries the beat it is heard on here, so the receiver can put
-it on its own timeline in time.
+**Send audio to Link** in Settings sends the master to the session as an
+audio channel named **Main**, from a peer named **Ambient Town**. A program
+with Link Audio can pick that channel as an input, to monitor or record it.
+Each block of audio carries the beat it is heard on here, so the receiver can
+put it on its own timeline in time.
 
 It is what comes out of the master, after its effects, in stereo, 16-bit on
 the wire (that is Link Audio's format) at the audio device's sample rate.
 Audio only leaves the machine while some peer is listening to the channel.
 It sends while Link is on; switched on first, it waits for Link.
 
-Link Audio is newer than Link, and not every version of Live has it. Which
-ones do has not been checked here.
+Link Audio is newer than Link, and not every version of Live has it. Per
+Ableton's FAQ (https://help.ableton.com/hc/en-us/articles/25425913328924) it
+needs Live 12.4 or later. That is their word: no version of Live has been
+tried here.
+
+Link Audio itself is on for as long as the app is in a Link session, so that
+it can hear the channels other programs send (the next section). The switch
+only opens and closes this app's own channel: off, nothing of the master goes
+to the session.
+
+## Link Audio in: another program's audio as the input
+
+A channel another Link program sends is an input device in the desktop app.
+Picked and switched on, it goes where the microphone goes: it is heard
+through the Mic strip and its effects, Record lays it onto the field as
+takes, Keep hears it, and a take of it is a brush like any other. No
+microphone is asked for.
+
+**What is needed.** The desktop app, Link on in both programs, and a program
+that sends Link Audio. Per Ableton's FAQ (the link above) that is Live 12.4
+or later. A browser tab has no way in from Link, as it has no way to Link at
+all.
+
+**Where it shows.**
+
+- **It says so by itself.** When a channel appears in the session, and for
+  each one already there when Link is switched on, the top bar says it among
+  its notes, named as the sender names it: `Live: 1-Audio is on Link`, with
+  **Use as input** and `×`. With more than one, the newest is named and the
+  rest are counted (`Live: Drums is on Link, and 2 more`). **Use as input**
+  picks that channel, switches the input on and turns the device strip to the
+  Mic tab. `×` (Not now) puts the note away; the channels stay in the lists.
+  A channel is said once: the session's list being sent again says nothing,
+  a channel that leaves takes its note with it, one that comes back is said
+  again, and the channel that is already the input is not offered. The note
+  stays until one of those happens, because the program that sends the
+  channel is likely the window in front when it appears. On a screen with the
+  one-row bar the note shows under the bar with the others.
+- **Mic tab, the device picker**, and **Settings → Audio → In**: after the
+  hardware inputs, one entry for each channel, `Link: Main (Live)`: the
+  channel's name and, in brackets, the program that sends it.
+- **Settings**, under the Link switches, one line: `Audio from Link: pick a
+  channel under In.`, or what stands in the way.
+
+**How it is remembered.** The choice is kept with the other input settings,
+under an id made of the two names (`link:Live/Main`), so the same channel is
+the same input in the next session and after a restart. Two channels with the
+same two names are one entry.
+
+**When the channel is not there.** An input that is switched on for a channel
+that is not in the session waits, and says what for in the panel: `Waiting
+for Main from Live on Link.`, `Link is off. Main from Live plays in once it
+is on.`, or that the plug-in host is not running. It attaches by itself when
+the channel appears; nothing needs pressing. The same if the sender goes away
+while it plays (`Main from Live stopped on Link. It plays in again when the
+channel comes back.`). Switching the input off, or to another device, stops
+the listening.
+
+**On the beat.** The channel plays here a little behind its sender: its
+receiver holds the audio back far enough to play it evenly, and says by how
+much (the **Link** line in the panel's latency readout; `settling` until the
+first audio has arrived to settle it, about a quarter of a second after the
+channel opens). A take is moved earlier by that delay plus what the master's
+chain holds back, which puts what was played at the sender on beat 1 on beat
+1 of the field. Nothing is measured or guessed, so **Measure** is switched
+off for a Link channel and says why, and the **Takes** line reads
+`−66.6 ms Link`.
+
+The delay is read when a recording starts. One that starts in the quarter of
+a second before the delay has settled is placed by the master's chain alone,
+and a delay that grows while a recording runs (the receiver makes more room
+when the network needs it) is not followed until the next recording.
+
+**Hearing it.** Monitor works as for a microphone. If the sender is also
+listening to this app's **Main**, monitoring in both feeds each into the
+other: monitor in one of them only.
+
+**A plug-in host that cannot receive.** Receiving is newer than the rest of
+Link in the host. A host binary built before it lists no channels, and
+Settings says in one line that it needs building again: `npm run
+desktop:host`.
+
+**Until the live-mix pin moves, no channel plays in.** Everything above is
+in the app and is checked against stand-ins, but the two pieces of live-mix
+it stands on are in a later version than the one this app is pinned to: the
+host that can receive, and `LinkAudioReceiver`, which turns a channel into
+sound in the page. The host is built from the pinned live-mix, so with the
+pin as it is the host does not say it can receive: no channel is listed, no
+note shows, and Settings says the host needs building again, which helps
+only once the pin has moved. One spot then fills the receiver in:
+`openLinkReceiver` in `app/frontend/audio/link-receive.ts`, marked `PIN:`.
+Left as it is against a host that can receive, a channel that is switched on
+says it `could not be opened on Link`. `hostReceivesLinkAudio` beside it
+reads a field of the host's greeting through a cast that goes at the same
+time.
+
+**For the agent.** `get_live_input` lists the channels after the hardware
+inputs (`kind: "link"`, with `channel` and `peerName`; `announced: true` on
+the ones the top bar's note is up for), and says how a Link input stands
+(`link.state`, `link.waitingFor`, `link.delayMs`). `get_state` names what has
+appeared (`liveInput.appearedOnLink`). `set_input_source` takes a channel's
+id, also one that is not in the session now, and `set_live_input` switches it
+on, which is what **Use as input** does in one press. `measure_latency`
+refuses a Link input and says why.
+
+### Other programs, without Link Audio
+
+A program that does not send Link Audio can still be played in through a
+loopback driver (BlackHole on a Mac, for one): the program plays to the
+driver, and the driver is an input device like any other, so it shows under
+**Settings → Audio → In** and in the Mic tab's picker. That way in carries no
+beat: takes are placed by the round trip, measured or estimated, as for a
+microphone (`docs/live-input-latency.md`). This is read from the code; no
+loopback driver has been tried.
 
 ## What has been checked
 
@@ -140,6 +255,24 @@ ones do has not been checked here.
   across a tempo change, a sounding stroke playing on through one, the slide
   and the jump back into step, the tape.
 
+Link Audio in has been checked less than the rest:
+
+- In this app: unit and component tests on stand-ins for the host, the
+  session and the receiver. They cover the list of channels, opening a
+  channel, waiting for one and attaching when it appears, letting go of it,
+  the engine taking a node as its input (through the channel modes, to the
+  meter, the mix and the recorder's taps), how far a take is moved, the
+  panel, the Settings rows, the top bar's note and the agent's tools. No
+  audio from a Link channel has passed through this app, in a test or
+  otherwise: the pinned live-mix has no receiver.
+- On live-mix's side, measured there while the receiver was built and not
+  run from this app: in headless Chromium against a second Link peer on the
+  same machine, a channel's delay settled about a quarter of a second after
+  it opened, at 65 ms, and every click was heard within 0.04 ms of its beat.
+  A sender's audio arrives in pieces of about 128 frames.
+- Not tried: Ableton Live, or any real Link Audio sender; a take recorded
+  from a Link channel in this app; anything by ear.
+
 Not checked: Ableton Live, any other Link app, two machines on a real
 network, Wi-Fi, a real audio interface, Windows, and anything by ear.
 
@@ -158,7 +291,17 @@ the page or in the web build.
   beat (the `beats` entry of the document's `meta`, by clip id). The markers
   entry says the tempo its seconds are at (`bpm`).
 - `app/frontend/audio/link-sync.ts`: everything between the Link session and
-  the transport. `app/frontend/pages/live/use-link.ts` keeps it for the
-  page's life.
+  the transport, the session's channels, and the receiver for the one that is
+  listened to (`listen`). `app/frontend/pages/live/use-link.ts` keeps it for
+  the page's life.
+- `app/frontend/audio/link-receive.ts`: a channel's names, labels and input
+  id, the slice of the receiver the app uses, and the one spot that opens
+  one.
+- `app/frontend/pages/live/use-live-input.ts`: a Link channel as the input
+  (what is wanted, how it stands, attaching its node, the take latency);
+  `live-input-settings.ts` has the words it waits in. `LiveEngine` takes the
+  node with `enableLiveInputNode`.
+- `app/frontend/pages/live/link-offers.ts` and `link-offer-note.tsx`: the top
+  bar's note for a channel that has appeared.
 - live-mix: `docs/link.md` there has the host's side, the clock arithmetic
   and the messages.
