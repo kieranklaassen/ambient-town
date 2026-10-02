@@ -171,6 +171,12 @@ function previewCategory(preset: PresetPatch): FactoryPreset {
   return { ...preset, category }
 }
 
+/** The phrase a preset is heard on: its category's, as softly as the keys play it where the instrument is the sine. */
+export function presetPhrase(patch: PresetPatch): Phrase {
+  const phrase = previewPhrase(previewCategory(patch))
+  return patch.instrument.deviceId === BUILT_IN_INSTRUMENT ? sinePhrase(phrase) : phrase
+}
+
 /**
  * Tells a patch from an edited one of the same id, for the preview cache: a
  * made preset saved again must not play what it sounded like before.

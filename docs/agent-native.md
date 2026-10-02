@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-164 things a person can do: 156 an agent can do too, through 116 tools, and 8 only a person can.
+165 things a person can do: 157 an agent can do too, through 117 tools, and 8 only a person can.
 
 <!-- summary:end -->
 
@@ -213,7 +213,8 @@ A new control needs its tool and its row:
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Make a sound from instruments, notes and effects, or from another sound | Agent window (shows under Browser, Samples, Made) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
+| Ask in words for a new sample, a new instrument preset or a new effect preset | Browser, Make: at the head of Samples Made, of Presets and of Chains. Pick Sample, Instrument or Effect, write what it should be, press Make or Enter; Stop halts it | `create_sound`, `save_preset`, `save_chain`, `measure_patch` | The row hands the words to the agent with a brief for the kind picked, and says what was made. An agent from outside is the one asked, so it calls the same tools itself. Needs the agent's model, so not in the static build. |
+| Make a sound from instruments, notes and effects, or from another sound | Agent window; Browser, Make with Sample picked (shows under Browser, Samples, Made) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
 | Change a made sound | Agent window | `update_sound` | A generated sound changed this way is a sound made by hand from then on: it stops following the key. |
 | Generate a new sound in the key of the piece: a drone, a pad, a texture, a hit or a phrase, on any chord of the key or one chosen | Browser, Samples, Factory and Made: the row of kinds under the tabs, with the chord beside “New in” | `generate_sound` | A click draws a new seed. The agent can name the seed: the same seed, kind and chord in the same key is the same sound. |
 | Put another generated sound in the place of one | Made row of a generated sound, ↻ | `generate_sound` | With soundId: the same kind on the same chord from another seed. The strokes painted with the old one play the new. |
@@ -223,10 +224,10 @@ A new control needs its tool and its row:
 | Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | Browser, Presets and Chains: chips under the search | `list_patches`, `get_state`, `get_picks` | Which chip is lit is the person's view. get_state names the instrument on Keys; the groups that lead for a channel are CHAIN_GROUPS_FOR. |
 | Star a preset or a chain, and take the star off | Preset or chain row, the star at its end | `set_starred` | Keys are sound:<id> and chain:<id>. |
 | Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
-| Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition` |  |
+| Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition`, `measure_patch` | The agent cannot hear; measure_patch reads level, attack, ring, brightness and width instead, of one in the lists or of one not saved yet. |
 | Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
 | Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
-| Save an instrument preset or an effect chain | Agent window (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. |
+| Save an instrument preset or an effect chain | Agent window; Browser, Make with Instrument or Effect picked (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. A save comes back measured, with where it is outside what the factory patches keep to; one nothing comes out of is refused. |
 | Delete a made preset or chain | Made row, × | `delete_patch` |  |
 
 ### Painting
@@ -434,6 +435,7 @@ A new control needs its tool and its row:
 | `load_preset` | Load a preset | needs audio |
 | `load_chain` | Load a chain | needs audio |
 | `audition_patch` | Preview a preset or chain | needs audio |
+| `measure_patch` | Measure a preset or chain | reads only |
 | `save_preset` | Save an instrument preset |  |
 | `save_chain` | Save an effect chain |  |
 | `delete_patch` | Delete a made preset or chain | cannot be undone |

@@ -56,7 +56,8 @@ const MAKING = `Making a sound (create_sound) is the creative core. A recipe is 
 - A sample instrument (${[...SAMPLE_DEVICE_IDS].join(', ')}) plays sourceSoundId instead of oscillators.
 - Up to ${MADE_SOUND_MAX_SEC} s long. For anything sustained set loop: true (seamless repeat) and a skipSec of a few seconds (starts with the attack over and the reverb full). For one-shots leave loop off and give a fadeOutSec.
 - Look at a factory preset or chain (get_patch) for settings that are known to sound good, and at get_device before setting parameters of a device you have not used.
-- After making: add_strokes to put it on the timeline, set_sound_mix and add_effect (channel "sound") to place it in the mix.`
+- After making: add_strokes to put it on the timeline, set_sound_mix and add_effect (channel "sound") to place it in the mix.
+- An instrument preset (save_preset) or an effect chain, which the person may call an effect preset (save_chain), is made from the same devices and kept under Made in its list. A save comes back measured on a known phrase (level, attack, ring, brightness, width) with where it is outside what the factory patches keep to; measure_patch measures one without saving, a factory one included.`
 
 /**
  * What a device is, without how it does it: its description up to the first

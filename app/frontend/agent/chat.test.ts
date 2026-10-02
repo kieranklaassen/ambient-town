@@ -127,6 +127,36 @@ describe('AgentChat', () => {
     })
   })
 
+  it('puts what the page adds to a message between the words and the session, and only on that message', async () => {
+    const host = createTestHost()
+    const { send, requests } = fakeSend(says('Made.'))
+    const chat = new AgentChat({ host: () => host, send })
+    const session = JSON.stringify(describeState(host))
+
+    await chat.ask('Make an effect preset: a dark echo', never(), noEvents, 'This came from the Make row.')
+    expect(requests[0].messages).toEqual([
+      {
+        role: 'user',
+        content: `Make an effect preset: a dark echo\n\n<from-the-page>\nThis came from the Make row.\n</from-the-page>\n\n<session>\n${session}\n</session>`,
+      },
+    ])
+    // The next message, with nothing added, is the words and the session as before.
+    await chat.ask('Darker', never(), noEvents)
+    expect(requests[1].messages[2]).toEqual({ role: 'user', content: `Darker\n\n<session>\n${JSON.stringify(describeState(host))}\n</session>` })
+    // An empty brief adds nothing.
+    await chat.ask('Darker still', never(), noEvents, '')
+    expect((requests[2].messages[4] as { content: string }).content).not.toContain('<from-the-page>')
+  })
+
+  it('carries what the page adds while the page is still opening, too', async () => {
+    const { send, requests } = fakeSend(says('Hello.'))
+    const chat = new AgentChat({ host: () => null, send })
+    await chat.ask('Make a sample: rain', never(), noEvents, 'From Make.')
+    expect(requests[0].messages).toEqual([
+      { role: 'user', content: 'Make a sample: rain\n\n<from-the-page>\nFrom Make.\n</from-the-page>' },
+    ])
+  })
+
   it('sends the words alone while the page is still opening', async () => {
     const { send, requests } = fakeSend(says('Hello.'))
     const chat = new AgentChat({ host: () => null, send })

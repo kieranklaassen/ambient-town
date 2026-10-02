@@ -811,6 +811,20 @@ describe('PatchBrowser', () => {
     expect(onStopPreview).toHaveBeenCalledTimes(1)
   })
 
+  it('picks what was just made in words, as a click on its row would, without loading or sounding it', () => {
+    const { onLoad, onPreview, row } = setup({ made: MADE, onDelete: vi.fn(), reveal: 'made-night-bell' })
+    expect(row('made-night-bell').dataset.picked).toBe('true')
+    expect(row('made-tape-pad').dataset.picked).toBeUndefined()
+    // The footer has it open, with its one action.
+    expect(screen.getByTestId('preset-load').textContent).toBe('Load onto Keys')
+    expect(onLoad).not.toHaveBeenCalled()
+    expect(onPreview).not.toHaveBeenCalled()
+    // Another row picked by hand after that is the one picked.
+    fireEvent.click(within(row('warm')).getByTestId('preset-pick'))
+    expect(row('warm').dataset.picked).toBe('true')
+    expect(row('made-night-bell').dataset.picked).toBeUndefined()
+  })
+
   it('filters made rows with the rest, and finds them all by the word Made', () => {
     setup({ made: MADE, onDelete: vi.fn() })
     const filter = (value: string) =>

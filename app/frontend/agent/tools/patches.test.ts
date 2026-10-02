@@ -4,6 +4,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import type { PlanarAudio } from '@kieranklaassen/live-mix'
+
 import { CHAINS, PRESETS } from '@/audio/factory'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
@@ -52,6 +54,14 @@ const DUB_WASH = {
 
 const engines: LiveEngine[] = []
 
+/** `seconds` of a quiet tone, for the engine to keep as a decoded sound. */
+function tone(seconds: number): PlanarAudio {
+  const channel = Float32Array.from({ length: Math.round(seconds * 48_000) }, (_, i) =>
+    0.25 * Math.sin((2 * Math.PI * 220 * i) / 48_000),
+  )
+  return { sampleRate: 48_000, channels: [channel] }
+}
+
 /**
  * A host whose audio runs, with stand-ins for the devices the test will put
  * on a channel. Its master starts bare, like the other chains.
@@ -77,6 +87,33 @@ afterEach(async () => {
 })
 
 const ids = (listed: Result): string[] => listed.patches.map((patch: Result) => patch.patchId)
+
+/**
+ * A patch as a result says it measured: the numbers are the trial's own
+ * (patch-meter.test.ts holds them to what they should be), so here they are
+ * checked for being there, and what a test knows of them is given in `known`.
+ */
+const measuredAs = (known: Record<string, unknown> = {}) => ({
+  on: expect.any(String),
+  peakDb: expect.any(Number),
+  loudestDb: expect.any(Number),
+  attackSec: expect.any(Number),
+  ringSec: expect.toSatisfy((value) => value === null || typeof value === 'number'),
+  brightnessHz: expect.any(Number),
+  widthDb: expect.toSatisfy((value) => value === null || typeof value === 'number'),
+  problems: [],
+  ...known,
+})
+
+/** What a preset filed under keys is tried on, as a result says it. */
+const KEYS_PHRASE = /^the keys phrase \(\d+ notes, let go by [\d.]+ s\), 12 s$/
+
+/** What a chain's measuring adds: the dry sound it was fed. */
+const DRY = {
+  levelChangeDb: expect.any(Number),
+  brightnessHz: expect.any(Number),
+  widthDb: expect.any(Number),
+}
 
 async function effectIds(host: AgentHost, channel: string, soundId?: number): Promise<string[]> {
   const read = await ok(host, 'get_channel', { channel, ...(soundId === undefined ? {} : { soundId }) })
@@ -278,6 +315,8 @@ describe('save_preset', () => {
       effects: ['tape-echo'],
       made: true,
       where: 'Browser, Presets, Made',
+      // It cannot be heard by who saved it, so it comes back measured: the sine in mono, an echo after it.
+      measured: measuredAs({ on: expect.stringMatching(KEYS_PHRASE) }),
     })
     expect(host.page.browser.mode).toBe('presets')
     expect(host.made.preset('made-warm-sine')).toEqual({
@@ -405,6 +444,13 @@ describe('save_chain', () => {
       effects: ['tape-echo', 'dattorro'],
       made: true,
       where: 'Browser, Chains, Made',
+      // Its repeats are still going where the trial ends, six seconds after the piano stopped.
+      measured: measuredAs({
+        on: 'a dry electric piano for 6 s, then left to ring to 12 s',
+        ringSec: null,
+        ringsLongerThanSec: 6,
+        dry: DRY,
+      }),
     })
     expect(host.page.browser.mode).toBe('chains')
     expect(host.made.chain('made-dub-wash')).toEqual({
@@ -759,6 +805,7 @@ describe('saving what is on a channel', () => {
       effects: ['tape-echo', 'stereo-widener'],
       made: true,
       where: 'Browser, Chains, Made',
+      measured: measuredAs({ dry: DRY }),
     })
     // Every parameter is in it, and the plate the app pins on the master is not.
     const saved = await ok(host, 'get_patch', { patchId: 'made-master-as-it-stands' })
@@ -866,5 +913,192 @@ describe('audition_patch', () => {
       'There is no preset or chain "made-nothing". Call list_patches for the ids there are.',
     )
     expect(host.page.previewingId).toBe('made-dub-wash')
+  })
+})
+
+describe('measure_patch', () => {
+  it('measures a factory preset on the phrase of its category, and changes nothing', async () => {
+    const host = createTestHost()
+    const before = await ok(host, 'get_state')
+    const read = await ok(host, 'measure_patch', { patchId: 'sine-halo' })
+    expect(read).toEqual({
+      patchId: 'sine-halo',
+      name: 'Sine halo',
+      type: 'preset',
+      category: PRESETS.find((patch) => patch.id === 'sine-halo')!.category,
+      measured: measuredAs({ on: expect.stringMatching(/^the \w+ phrase \(\d+ notes?, let go by [\d.]+ s\), 12 s$/) }),
+    })
+    // A factory preset is inside what the bank keeps to: quieter than -3 at its peak, and it is heard.
+    expect(read.measured.peakDb).toBeLessThanOrEqual(-3)
+    expect(read.measured.loudestDb).toBeGreaterThanOrEqual(-36)
+    expect(read.measured.widthDb).not.toBeNull()
+    expect(await ok(host, 'get_state')).toEqual(before)
+    expect(host.page.browser.mode).toBe('samples')
+  })
+
+  it('measures a factory chain against the dry piano it was fed', async () => {
+    const host = createTestHost()
+    const read = await ok(host, 'measure_patch', { patchId: 'long-plate' })
+    expect(read).toEqual({
+      patchId: 'long-plate',
+      name: CHAINS.find((patch) => patch.id === 'long-plate')!.name,
+      type: 'chain',
+      measured: measuredAs({ on: 'a dry electric piano for 6 s, then left to ring to 12 s', dry: DRY }),
+    })
+    // A long plate rings on after the piano has stopped, and is wider than the piano was.
+    expect(read.measured.ringSec === null || read.measured.ringSec > 1).toBe(true)
+    expect(read.measured.widthDb).toBeGreaterThan(read.measured.dry.widthDb)
+    expect(Math.abs(read.measured.dry.levelChangeDb)).toBeLessThan(9)
+  })
+
+  it('tries a preset that is not saved, by the phrase of the category given, and keeps nothing', async () => {
+    const host = createTestHost()
+    const described = { instrument: WARM_SINE.instrument, effects: WARM_SINE.effects }
+    const pad = await ok(host, 'measure_patch', described)
+    expect(pad).toEqual({ type: 'preset', category: 'pad', measured: measuredAs({ on: expect.stringMatching(/^the pad phrase/) }) })
+    const keys = await ok(host, 'measure_patch', { ...described, category: 'keys' })
+    expect(keys.measured.on).toMatch(KEYS_PHRASE)
+    expect(keys.measured.on).not.toBe(pad.measured.on)
+    expect(host.made.snapshot.presets).toEqual([])
+    expect((await ok(host, 'list_patches', { made: true })).patches).toEqual([])
+  })
+
+  it('says where a patch is outside what the factory ones keep to', async () => {
+    const host = createTestHost()
+    const loud = await ok(host, 'measure_patch', { instrument: { deviceId: 'sine', params: { gain: 2 } }, category: 'keys' })
+    expect(loud.measured.problems).toHaveLength(1)
+    expect(loud.measured.problems[0]).toMatch(/^Too loud: /)
+
+    const idle = await ok(host, 'measure_patch', { effects: [{ deviceId: 'dattorro', bypass: true }] })
+    expect(idle.type).toBe('chain')
+    expect(idle.measured.problems).toEqual([
+      'It changes nothing that can be heard: what comes out is what went in. Raise a mix, or check that its effects are not bypassed.',
+    ])
+    expect(idle.measured.dry.levelChangeDb).toBe(0)
+
+    // A silent one is measured like any other: it is keeping it that is refused.
+    const silent = await ok(host, 'measure_patch', { instrument: { deviceId: 'sine', params: { gain: 0 } } })
+    expect(silent.measured.problems).toHaveLength(1)
+    expect(silent.measured.problems[0]).toMatch(/^Silent on its phrase/)
+  })
+
+  it('feeds a chain a sound of the session, and plays one on a sample instrument', async () => {
+    const { host, engine } = await audioHost()
+    await engine.adoptSample(RAIN.id, tone(2))
+    const chain = await ok(host, 'measure_patch', { effects: DUB_WASH.effects, soundId: RAIN.id })
+    // Two seconds of it: a sound shorter than six feeds the chain for as long as it is.
+    expect(chain.measured.on).toBe('"Rain" for 2 s, then left to ring to 12 s')
+    expect(chain.measured.dry).toEqual({
+      levelChangeDb: expect.any(Number),
+      brightnessHz: expect.any(Number),
+      widthDb: expect.toSatisfy((value) => value === null || typeof value === 'number'),
+    })
+
+    const sampled = await ok(host, 'measure_patch', { instrument: { deviceId: 'sampler' }, soundId: RAIN.id, category: 'keys' })
+    expect(sampled.measured.on).toMatch(/^the keys phrase \(\d+ notes, let go by [\d.]+ s\) playing "Rain", 12 s$/)
+    expect(sampled.measured.peakDb).toBeGreaterThan(-70)
+  })
+
+  it('renders through the page\'s render workers where the page has them', async () => {
+    const host = createTestHost()
+    const trials: { patch: string; feed: unknown }[] = []
+    const silence = { sampleRate: 48_000, channels: [new Float32Array(48_000), new Float32Array(48_000)] }
+    host.renderTrial = (patch, feed) => {
+      trials.push({ patch: patch.id, feed })
+      return Promise.resolve(silence)
+    }
+    const read = await ok(host, 'measure_patch', { patchId: 'long-plate' })
+    // The chain, and the dry sound to set it against.
+    expect(trials).toEqual([
+      { patch: 'long-plate', feed: undefined },
+      { patch: 'trial-dry', feed: undefined },
+    ])
+    expect(read.measured.problems).toEqual([
+      'Nothing comes out of it: an effect at full mix lets nothing through, or a level is at 0.',
+    ])
+
+    // No workers on this page (they could not be started): the trial is rendered here.
+    host.renderTrial = () => null
+    expect((await ok(host, 'measure_patch', { patchId: 'long-plate' })).measured.problems).toEqual([])
+  })
+
+  it('refuses what there is nothing to measure of, and what cannot be rendered beside the session', async () => {
+    const host = createTestHost()
+    expect(await refused(host, 'measure_patch')).toBe('Nothing to measure: give patchId, or an instrument, or effects.')
+    expect(await refused(host, 'measure_patch', { effects: [] })).toBe(
+      'Nothing to measure: give patchId, or an instrument, or effects.',
+    )
+    expect(await refused(host, 'measure_patch', { patchId: 'sine-halo', effects: DUB_WASH.effects })).toBe(
+      'Give patchId, or instrument and effects, not both.',
+    )
+    expect(await refused(host, 'measure_patch', { patchId: 'made-nothing' })).toBe(
+      'There is no preset or chain "made-nothing". Call list_patches for the ids there are.',
+    )
+    expect(await refused(host, 'measure_patch', { instrument: WARM_SINE.instrument, category: 'space' })).toBe(
+      `There is no preset category "space". The categories are ${PRESET_CATEGORY_IDS.join(', ')}.`,
+    )
+    expect(await refused(host, 'measure_patch', { instrument: { deviceId: 'sine', params: { gain: 7 } } })).toBe(
+      "The patch will not load: instrument.params.gain 7 is outside 0..2. See get_device for a device's parameters and presets.",
+    )
+    // A sampler with nothing to play, and a sound that is not decoded while audio is off.
+    expect(await refused(host, 'measure_patch', { instrument: { deviceId: 'sampler' } })).toBe(
+      'It cannot be measured: sampler plays a sample and there is none to play: give soundId, with audio running.',
+    )
+    const withRain = createTestHost({ library: [RAIN] })
+    expect(await refused(withRain, 'measure_patch', { effects: DUB_WASH.effects, soundId: RAIN.id })).toBe(
+      `Measuring on "Rain" needs it decoded. ${AUDIO_OFF}`,
+    )
+    expect(await refused(withRain, 'measure_patch', { effects: DUB_WASH.effects, soundId: 404 })).toMatch(/404/)
+  })
+})
+
+describe('what a save says of the patch it kept', () => {
+  it('keeps a patch that is outside the limits, and says where', async () => {
+    const host = createTestHost()
+    const saved = await ok(host, 'save_preset', { name: 'Hot sine', category: 'keys', instrument: { deviceId: 'sine', params: { gain: 2 } } })
+    expect(saved.measured.problems).toHaveLength(1)
+    expect(saved.measured.problems[0]).toMatch(/^Too loud: /)
+    expect(host.made.preset('made-hot-sine')).toBeDefined()
+
+    // Saved again under its id with the level down, it is inside them.
+    const again = await ok(host, 'save_preset', { id: 'made-hot-sine', name: 'Hot sine', instrument: { deviceId: 'sine', params: { gain: 0.3 } } })
+    expect(again).toMatchObject({ patchId: 'made-hot-sine', category: 'keys', measured: { problems: [] } })
+    expect(again.measured.loudestDb).toBeLessThan(saved.measured.loudestDb)
+    expect(host.made.snapshot.presets).toHaveLength(1)
+  })
+
+  it('refuses a preset or a chain nothing comes out of, and keeps what was there', async () => {
+    const host = createTestHost()
+    expect(
+      await refused(host, 'save_preset', { name: 'Mute', category: 'keys', instrument: { deviceId: 'sine', params: { gain: 0 } } }),
+    ).toMatch(/^The preset is silent on the keys phrase \(\d+ notes, let go by [\d.]+ s\), 12 s, so it was not kept\. Silent on its phrase: /)
+    expect(host.made.snapshot.presets).toEqual([])
+    expect(host.page.browser.mode).toBe('samples')
+
+    // One that is there stays as it was when its replacement is silent.
+    await ok(host, 'save_preset', { ...WARM_SINE, category: 'keys' })
+    expect(
+      await refused(host, 'save_preset', { id: 'made-warm-sine', name: 'Warm sine', instrument: { deviceId: 'sine', params: { gain: 0 } } }),
+    ).toMatch(/^The preset is silent/)
+    expect(host.made.preset('made-warm-sine')?.instrument).toEqual(WARM_SINE.instrument)
+  })
+
+  it('keeps a preset it has no way to try, and says why it is not measured', async () => {
+    const host = createTestHost()
+    const saved = await ok(host, 'save_preset', { name: 'Loose grains', instrument: { deviceId: 'sampler' } })
+    expect(saved).toMatchObject({
+      patchId: 'made-loose-grains',
+      unmeasured: 'sampler plays a sample and there is none to play: give soundId, with audio running.',
+    })
+    expect(saved.measured).toBeUndefined()
+    expect(host.made.preset('made-loose-grains')).toBeDefined()
+  })
+
+  it('keeps a patch whose trial failed, with what went wrong in place of the numbers', async () => {
+    const host = createTestHost()
+    host.renderTrial = () => Promise.reject(new Error('The render worker stopped.'))
+    const saved = await ok(host, 'save_chain', DUB_WASH)
+    expect(saved).toMatchObject({ patchId: 'made-dub-wash', unmeasured: 'The trial failed: The render worker stopped.' })
+    expect(host.made.chain('made-dub-wash')).toBeDefined()
   })
 })
