@@ -94,9 +94,31 @@ class Agent::LocalKeyTest < ActiveSupport::TestCase
     assert_nil RubyLLM.config.anthropic_api_key
   end
 
+  test "reads the model picked in the desktop app's settings, beside the key" do
+    assert_nil model
+
+    write ".ambient-live/agent.json", version: 1, automatic: false, model: "claude-opus-5-5", key: GIVEN
+    assert_equal "claude-opus-5-5", model
+    assert_equal GIVEN, find.key
+
+    write "elsewhere/agent.json", model: "claude-haiku-4-5"
+    assert_equal "claude-haiku-4-5", model("AMBIENT_LIVE_HOME" => path("elsewhere"))
+  end
+
+  test "takes no model that is not named as Anthropic names them" do
+    [ "gpt-9", "claude", "claude-Opus", "claude-x y", "claude-#{"x" * 90}", 7, nil, [ "claude-opus-5-5" ] ].each do |written|
+      write ".ambient-live/agent.json", model: written
+      assert_nil model, written.inspect
+    end
+  end
+
   private
     def find(env = {})
       Agent::LocalKey.find(home: @home, env:)
+    end
+
+    def model(env = {})
+      Agent::LocalKey.model(home: @home, env:)
     end
 
     def path(name)

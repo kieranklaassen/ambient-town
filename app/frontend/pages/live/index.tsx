@@ -2531,6 +2531,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setOutsideAgent: outsideAgent.setOn,
     lookForAgentKey: async (automatic) =>
       automatic === undefined ? agentKey.key?.lookAgain() : agentKey.key?.setAutomatic(automatic),
+    setAgentModel: async (id) => agentKey.key?.setModel(id),
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
     newSession: saved.startNew,
@@ -3432,6 +3433,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               ? {
                   state: pluginState,
                   onScan: (fresh) => void pluginHost.scan(fresh),
+                  onRetry: (file) => void pluginHost.retry([file]),
                   onBufferChange: (buffer) => pluginHost.setBuffer(buffer),
                 }
               : null

@@ -54,6 +54,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds', where: 'Header, CPU and RAM cell; a click opens the detail', tools: ['get_performance'], note: 'The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason.' },
       { action: 'Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex', where: 'Settings menu, Outside agent', tools: ['set_outside_agent'], note: 'The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool\'s answer where the person copies them.' },
       { action: 'Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from', where: 'Settings menu, Agent key (desktop app)', tools: ['set_agent_key'], note: 'The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only.' },
+      { action: 'Pick the model the desktop app\'s agent window and Make ask', where: 'Settings menu, Agent key, Model (desktop app)', tools: ['set_agent_model'], note: 'The next message goes to the model picked; the choice is kept on the computer, beside the key.' },
       person('Give the desktop app an API key of your own from the clipboard, and have it forget that key', 'Settings menu, Agent key: Use key on clipboard, Forget given key', 'A key is a credential, the person\'s to give and to take away, as a login is. No tool is handed a key or reads one.'),
       person('Sign in and out', 'Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out', 'Signing in is the person proving who they are.'),
       person('Open and close the agent pane, the settings menu, and on a small screen the top bar\'s menu and the paint toolbar\'s Piece cells', 'Header, Agent; header, gear; Mod+, opens the settings; top bar, Menu; paint toolbar, Piece', 'They are the person\'s view; nothing in them is out of the agent\'s reach.'),
@@ -184,8 +185,9 @@ export const COVERAGE: readonly CoverageGroup[] = [
   {
     title: 'Plug-ins (desktop app)',
     rows: [
-      { action: 'See the plug-in host, the plug-ins it found and the files that failed', where: 'Device strip, Plug-ins', tools: ['get_plugins'] },
+      { action: 'See the plug-in host, the plug-ins it found, the files that failed and the plug-ins a scan left out', where: 'Device strip, Plug-ins', tools: ['get_plugins'] },
       { action: 'Scan for plug-ins, or scan again from nothing', where: 'Plug-ins, Scan and Rescan all', tools: ['scan_plugins'] },
+      { action: 'Try a plug-in again that could not be loaded or was left out', where: 'Plug-ins, Try again on its row', tools: ['scan_plugins'] },
       { action: 'Set the buffer plug-ins run at', where: 'Plug-ins, Buffer', tools: ['set_plugin_buffer'] },
       { action: 'Use a plug-in as the instrument or as an effect', where: 'Instrument picker; Add effect picker, under Plug-ins', tools: ['set_instrument', 'add_effect', 'list_devices'], note: 'A plug-in is a device like the app\'s own once the host has found it.' },
       { action: 'Open and close a plug-in\'s own window', where: 'Device panel, Edit', tools: ['open_device_window'], note: 'The window is the plug-in maker\'s and only the person can see into it; the agent turns the same parameters with update_effect and set_instrument_params.' },

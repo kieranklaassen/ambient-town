@@ -503,6 +503,8 @@ const HOST_READY: PluginHostState = {
   },
   plugins: [FAKE_SYNTH, FAKE_REVERB],
   failed: [],
+  crashed: [],
+  names: {},
   scanning: null,
   error: null,
   buffer: 'auto',
@@ -510,9 +512,15 @@ const HOST_READY: PluginHostState = {
 
 function hostProps(state: Partial<PluginHostState> = {}) {
   const onScan = vi.fn()
+  const onRetry = vi.fn()
   const onBufferChange = vi.fn()
-  const plugins: PluginsProps = { state: { ...HOST_READY, ...state }, onScan, onBufferChange }
-  return { plugins, onScan, onBufferChange }
+  const plugins: PluginsProps = {
+    state: { ...HOST_READY, ...state },
+    onScan,
+    onRetry,
+    onBufferChange,
+  }
+  return { plugins, onScan, onRetry, onBufferChange }
 }
 
 describe('Plug-ins in the desktop app', () => {
@@ -603,6 +611,41 @@ describe('Plug-ins in the desktop app', () => {
     rerender(<Strip plugins={hostProps({ failed: ['/plugins/Broken.vst3'] }).plugins} />)
     expect(screen.getByTestId('plugin-host-failed').textContent).toContain('1 could not be loaded')
     expect(screen.getByTestId('plugin-host-failed').textContent).toContain('Broken.vst3')
+    expect(screen.queryByTestId('plugin-host-crashed')).toBeNull()
+
+    // What a scan left out is listed by the name the host gave it: an Audio
+    // Unit is known by a code, not a file.
+    const unit = 'AudioUnit:Effects/aufx,UAD1,UADx'
+    const out = hostProps({
+      failed: ['/plugins/Broken.vst3'],
+      crashed: [unit, '/plugins/Stuck.vst3'],
+      names: { [unit]: 'UAD Pure Plate' },
+    })
+    rerender(<Strip plugins={out.plugins} />)
+    const leftOut = screen.getByTestId('plugin-host-crashed').textContent
+    expect(leftOut).toContain('2 left out: crashed or never answered')
+    expect(leftOut).toContain('UAD Pure Plate')
+    expect(leftOut).toContain('Stuck.vst3')
+    expect(leftOut).not.toContain('aufx')
+
+    // Each has a Try again of its own, which asks for that one by its file.
+    const again = screen.getAllByTestId('plugin-host-retry') as HTMLButtonElement[]
+    expect(again.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Try Broken.vst3 again',
+      'Try UAD Pure Plate again',
+      'Try Stuck.vst3 again',
+    ])
+    expect(infoOf(again[1])).toBe('Try again')
+    fireEvent.click(again[1])
+    expect(out.onRetry.mock.calls).toEqual([[unit]])
+
+    // Not while a scan runs.
+    rerender(
+      <Strip
+        plugins={hostProps({ status: 'scanning', crashed: [unit], names: { [unit]: 'UAD Pure Plate' } }).plugins}
+      />,
+    )
+    expect((screen.getByTestId('plugin-host-retry') as HTMLButtonElement).disabled).toBe(true)
 
     rerender(
       <Strip

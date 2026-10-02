@@ -77,6 +77,13 @@ function bundles(dir) {
   return found
 }
 
+/** Where a person's VST3 plug-ins are, in a home folder. */
+function pluginFolder(home) {
+  return process.platform === 'darwin'
+    ? join(home, 'Library', 'Audio', 'Plug-Ins', 'VST3')
+    : join(home, '.vst3')
+}
+
 /**
  * A home folder of its own for each launch: the app's storage starts empty,
  * and the test plug-ins sit where a person's VST3 plug-ins do, so the host
@@ -84,14 +91,13 @@ function bundles(dir) {
  */
 function makeHome() {
   const home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
-  const folder =
-    process.platform === 'darwin'
-      ? join(home, 'Library', 'Audio', 'Plug-Ins', 'VST3')
-      : join(home, '.vst3')
+  const folder = pluginFolder(home)
   mkdirSync(folder, { recursive: true })
   for (const bundle of bundles(testPlugins)) {
     cpSync(bundle, join(folder, bundle.split(/[\\/]/).pop()), { recursive: true })
   }
+  // A bundle by its name with nothing in it: the scan can load no plug-in from it.
+  mkdirSync(join(folder, 'Broken.vst3'))
   return home
 }
 
@@ -106,6 +112,9 @@ async function launch(home, env = {}) {
     CFFIXED_USER_HOME: home,
     XDG_CONFIG_HOME: join(home, '.config'),
     AMBIENT_LIVE_PLUGIN_HOST: hostBuild,
+    // Only the test's own plug-ins: a scan of everything the machine has
+    // (its Audio Units, the system's VST3 folder) takes minutes on a Mac in use.
+    AMBIENT_LIVE_PLUGIN_FOLDERS: pluginFolder(home),
     // Any free port: a bridge already running on this machine is left alone.
     AMBIENT_LIVE_BRIDGE_PORT: '0',
     ...env,
@@ -207,6 +216,23 @@ async function catchDownloads(app, dir) {
     }
     assert.fail('no file was saved')
   }
+}
+
+/**
+ * Opens the header's Export panel and exports with what it is set to from the
+ * start: a WAV, one pass and what rings after it. The file goes to downloads.
+ */
+async function runExport(page) {
+  const panel = page.getByTestId('export-panel')
+  if ((await panel.count()) === 0) await page.getByTestId('export').click()
+  await page.getByTestId('export-run').click()
+}
+
+/** Closes the Export panel, as a second press on its cell does. */
+async function closeExport(page) {
+  const panel = page.getByTestId('export-panel')
+  if ((await panel.count()) > 0) await page.getByTestId('export').click()
+  await panel.waitFor({ state: 'detached' })
 }
 
 /** Length in seconds and peak level of a 24-bit WAV, which is what the app exports. */
@@ -412,6 +438,11 @@ describe('Ambient Town desktop', { skip }, () => {
       rows.join(' | '),
     )
     assert.match(await page.getByTestId('plugin-host-formats').textContent(), /VST3/)
+    // The bundle with nothing in it is named, and nothing crashed or hung.
+    const failed = page.getByTestId('plugin-host-failed')
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    assert.match(await failed.textContent(), /Broken/)
+    assert.equal(await page.getByTestId('plugin-host-crashed').count(), 0)
   })
 
   it('loads a plug-in on the master and runs the sound through it', async () => {
@@ -501,24 +532,26 @@ describe('Ambient Town desktop', { skip }, () => {
 
   it('exports a WAV with the plug-in in the chain', async () => {
     // The held note from the keys is in an export; the plug-in is on the master.
-    await page.getByTestId('export-wav').click()
+    await runExport(page)
     const wav = readWav(await nextDownload())
     assert.equal(wav.channels, 2)
     // One pass of the loop and what rings after it.
     assert.ok(wav.seconds > 30, `${wav.seconds} s`)
     assert.ok(wav.peak > 0.05, `peak ${wav.peak}`)
-    assert.match(await page.getByTestId('export-note').textContent(), /\.wav/)
+    assert.match(await page.getByTestId('export-file').textContent(), /\.wav/)
+    await closeExport(page)
 
     // With the plug-in muting there is nothing to put in a file: the render
     // went through the host too, not around it.
     const mode = page.getByTestId(PLUGIN_PANEL).getByRole('slider', { name: 'Mode' })
     await mode.focus()
     await page.keyboard.press('End')
-    await page.getByTestId('export-wav').click()
+    await runExport(page)
     await page
-      .getByTestId('export-note')
+      .getByTestId('export-error')
       .filter({ hasText: 'every sound is silent or muted' })
       .waitFor({ timeout: 120000 })
+    await closeExport(page)
     await mode.focus()
     await page.keyboard.press('Home')
     assert.equal(await mode.getAttribute('aria-valuetext'), 'Normal')
@@ -541,10 +574,11 @@ describe('Ambient Town desktop', { skip }, () => {
     await waitForOutput(page, (db) => db > -40, 'a note on the plug-in instrument')
 
     // And in a file: the plug-in instrument plays the held notes there too.
-    await page.getByTestId('export-wav').click()
+    await runExport(page)
     const wav = readWav(await nextDownload())
     assert.ok(wav.seconds > 30, `${wav.seconds} s`)
     assert.ok(wav.peak > 0.05, `peak ${wav.peak}`)
+    await closeExport(page)
   })
 
   it('keeps the plug-in and its settings in the arrangement across a restart', async () => {
@@ -568,6 +602,19 @@ describe('Ambient Town desktop', { skip }, () => {
     await app.close()
     ;({ app, page, problems } = await launch(home))
     await waitForPlugins(page)
+    // The host kept what it could not load: it is named again with no scan run,
+    const failed = page.getByTestId('plugin-host-failed')
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    // and Try again looks at that one once more. It still holds no plug-in.
+    await failed.locator('summary').click()
+    await failed.getByRole('button', { name: 'Try Broken again' }).click()
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=plugin-host-status]')?.getAttribute('data-status') ===
+        'ready',
+    )
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    assert.equal(await page.getByTestId('plugin-row').count(), 2)
     // Audio starts with the app; the header's dot says when it is running.
     await page.getByTestId('audio-started').waitFor()
     await show(page, 'master')
@@ -874,7 +921,8 @@ async function standInModel() {
     let body = ''
     request.on('data', (chunk) => (body += chunk))
     request.on('end', () => {
-      requests.push({ key: request.headers['x-api-key'], body: JSON.parse(body) })
+      const asked = JSON.parse(body)
+      requests.push({ key: request.headers['x-api-key'], body: asked })
       const content = replies.shift() ?? [{ type: 'text', text: 'The stand-in has nothing left to say.' }]
       response.writeHead(200, { 'Content-Type': 'application/json' })
       response.end(
@@ -882,7 +930,8 @@ async function standInModel() {
           id: `msg_${requests.length}`,
           type: 'message',
           role: 'assistant',
-          model: 'claude-sonnet-5-5',
+          // As the model asked for would answer.
+          model: asked.model,
           content,
           stop_reason: content.some((block) => block.type === 'tool_use') ? 'tool_use' : 'end_turn',
           usage: { input_tokens: 120, output_tokens: 30 },
@@ -1066,6 +1115,69 @@ describe(
           model: 'claude-sonnet-5-5',
         },
       )
+    })
+
+    it('asks the model picked in Settings from the next message on, and keeps the pick beside the key', async () => {
+      await openSettings()
+      const models = page.getByTestId('agent-model-select')
+      assert.equal(await models.inputValue(), 'claude-sonnet-5-5')
+      assert.deepEqual(await models.locator('option').allTextContents(), ['Sonnet 5.5', 'Opus 5.5', 'Fable 5.1', 'Haiku 4.5'])
+      assert.match(await models.getAttribute('data-lm-info'), /Opus 5\.5: more able/)
+
+      await models.selectOption('claude-opus-5-5')
+      await page.waitForFunction(() => {
+        const select = document.querySelector('[data-testid="agent-model-select"]')
+        return select.value === 'claude-opus-5-5' && !select.disabled
+      })
+      assert.deepEqual(JSON.parse(readFileSync(join(home, '.ambient-live', 'agent.json'), 'utf8')), {
+        version: 1,
+        automatic: true,
+        model: 'claude-opus-5-5',
+        key: GIVEN,
+      })
+      // The key is the same one, and the line above still says so.
+      assert.equal(await keyLine().textContent(), 'Using the key you gave · …0001')
+      await closeSettings()
+
+      model.replies.push([{ type: 'text', text: 'Opus here, and I can see what was said before.' }])
+      await page.getByTestId('agent-input').fill('Who is answering now?')
+      await page.getByTestId('agent-send').click()
+      await page.getByTestId('agent-said-agent').filter({ hasText: 'Opus here' }).waitFor({ timeout: 20000 })
+      const asked = model.requests.at(-1)
+      assert.equal(asked.body.model, 'claude-opus-5-5')
+      assert.equal(asked.key, GIVEN)
+      // The conversation under way went with it: the earlier messages are all there.
+      assert.match(asked.body.messages[0].content, /^What is on the timeline\?/)
+      assert.ok(asked.body.messages.length > 3)
+    })
+
+    it('lets an agent pick the model too, and asks each model in the way it takes', async () => {
+      const picked = await page.evaluate(() => globalThis.ambientLive.call('set_agent_model', { model: 'claude-haiku-4-5' }))
+      assert.equal(picked.ok, true)
+      assert.deepEqual(
+        [picked.result.model, picked.result.modelFrom, picked.result.models.map((offered) => offered.id)],
+        ['claude-haiku-4-5', 'chosen', ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1', 'claude-haiku-4-5']],
+      )
+
+      // Opus was asked to think for itself; Haiku is asked plainly.
+      assert.equal(model.requests.at(-1).body.thinking?.type, 'adaptive')
+      model.replies.push([{ type: 'text', text: 'Haiku, briefly.' }])
+      await page.getByTestId('agent-input').fill('And now?')
+      await page.getByTestId('agent-send').click()
+      await page.getByTestId('agent-said-agent').filter({ hasText: 'Haiku, briefly.' }).waitFor({ timeout: 20000 })
+      assert.equal(model.requests.at(-1).body.model, 'claude-haiku-4-5')
+      assert.equal(model.requests.at(-1).body.thinking, undefined)
+
+      const refused = await page.evaluate(() => globalThis.ambientLive.call('set_agent_model', { model: 'gpt-9' }))
+      assert.equal(refused.ok, false)
+
+      // Back to the one the app asks by itself: nothing of a pick is kept.
+      const back = await page.evaluate(() => globalThis.ambientLive.call('set_agent_model', { model: 'claude-sonnet-5-5' }))
+      assert.deepEqual([back.result.model, back.result.modelFrom], ['claude-sonnet-5-5', 'default'])
+      assert.equal(JSON.parse(readFileSync(join(home, '.ambient-live', 'agent.json'), 'utf8')).model, undefined)
+      await openSettings()
+      assert.equal(await page.getByTestId('agent-model-select').inputValue(), 'claude-sonnet-5-5')
+      await closeSettings()
     })
 
     it('forgets the given key when asked, and the window says there is none again', async () => {

@@ -19,6 +19,7 @@ import {
   type NativeHostInfo,
   type NativePluginInfo,
   type NativeScanProgress,
+  type NativeScanResult,
 } from '@kieranklaassen/live-mix/native'
 
 /** Where the plug-in buffer choice is kept. */
@@ -71,9 +72,20 @@ export interface PluginHostState {
   /** What the host said about itself: name, version, formats. */
   info: NativeHostInfo | null
   plugins: readonly NativePluginInfo[]
-  /** Files the last scan could not load. */
+  /**
+   * Files a scan could load no plug-in from, in the last scan or one before
+   * it. A scan does not open them again; a fresh one does, and `retry`.
+   */
   failed: readonly string[]
-  /** The file being scanned, while a scan runs. */
+  /**
+   * Plug-ins left out because they crashed or never answered while they were
+   * scanned, in the last scan or one before it. A scan does not try them
+   * again; a fresh one does, and `retry`.
+   */
+  crashed: readonly string[]
+  /** What to call each entry of `failed` and `crashed`, where the host could tell. */
+  names: Readonly<Record<string, string>>
+  /** The plug-in being scanned, while a scan runs: its name, or its file. */
   scanning: string | null
   error: string | null
   buffer: PluginBuffer
@@ -85,6 +97,8 @@ export interface PluginHostOptions {
   storage?: StorageLike | null
   /** Why there is no host to connect to; shown in place of the plug-in list. */
   problem?: string | null
+  /** The only folders a scan looks in; default: what the desktop shell was given, else the standard ones. */
+  folders?: readonly string[] | null
   /** Replaces `NativeHostClient.connect` in tests. */
   connect?: (address: NativeHostAddress) => Promise<NativeHostClient>
 }
@@ -103,6 +117,39 @@ export function pluginHostProblem(): string | null {
     .ambientLiveDesktop
   return typeof desktop?.pluginHostError === 'string' ? desktop.pluginHostError : null
 }
+
+/**
+ * The only folders a scan is to look in, when the desktop shell was given
+ * some (`AMBIENT_LIVE_PLUGIN_FOLDERS`); null for the standard ones.
+ */
+export function pluginFolders(): readonly string[] | null {
+  const desktop = (globalThis as { ambientLiveDesktop?: { pluginFolders?: unknown } })
+    .ambientLiveDesktop
+  const folders = desktop?.pluginFolders
+  if (!Array.isArray(folders)) return null
+  const named = folders.filter((folder): folder is string => typeof folder === 'string')
+  return named.length > 0 ? named : null
+}
+
+/**
+ * What scans have left out, from a scan's answer or the host's own account.
+ * A host from before scans had a process of their own says neither `crashed`
+ * nor `names`, and the one after it counted a plug-in that ended a scan among
+ * its failures too: here it is listed once, with the ones left out.
+ */
+function leftOut(
+  known: Partial<NativeScanResult>,
+): Pick<PluginHostState, 'failed' | 'crashed' | 'names'> {
+  const crashed = known.crashed ?? []
+  return {
+    failed: (known.failed ?? []).filter((file) => !crashed.includes(file)),
+    crashed,
+    names: known.names ?? {},
+  }
+}
+
+/** How often the list is read again while a scan runs, so what it has found can be used. */
+const SCAN_LIST_EVERY_MS = 3000
 
 /**
  * Runs `listener` when the desktop app's window is about to close; the window
@@ -124,6 +171,8 @@ const ABSENT: PluginHostState = {
   info: null,
   plugins: [],
   failed: [],
+  crashed: [],
+  names: {},
   scanning: null,
   error: null,
   buffer: 'auto',
@@ -142,14 +191,19 @@ export class PluginHost {
   private readonly storage: StorageLike | null
   private readonly address: NativeHostAddress | null
   private readonly connectClient: (address: NativeHostAddress) => Promise<NativeHostClient>
+  private readonly folders: readonly string[] | null
   private opening: Promise<void> | null = null
   private scanJob: Promise<void> | null = null
+  /** When the list was last read during a scan, and whether a read is on its way. */
+  private listReadAt = 0
+  private listReading = false
   private closed = false
 
   constructor(options: PluginHostOptions = {}) {
     this.address = options.address === undefined ? findNativeHost() : options.address
     this.storage = options.storage ?? null
     this.connectClient = options.connect ?? ((address) => NativeHostClient.connect(address))
+    this.folders = options.folders === undefined ? pluginFolders() : options.folders
     this.current = { ...ABSENT, buffer: readPluginBuffer(this.storage) }
     if (!this.address && options.problem) {
       this.current = { ...this.current, status: 'failed', error: options.problem }
@@ -184,10 +238,11 @@ export class PluginHost {
 
   /**
    * Connect and read the list of plug-ins the host already knows. The first
-   * time there is none, so the standard folders are scanned; that can take
-   * minutes with many plug-ins, and nothing waits for it: this resolves once
-   * the known list is in, and the scan's finds arrive when it is done. Safe
-   * to call more than once.
+   * time there is none, so the standard folders are scanned, and a scan that
+   * was cut short (the app was quit in the middle) is carried on; that can
+   * take minutes with many plug-ins, and nothing waits for it: this resolves
+   * once the known list is in, and the scan's finds arrive while it runs.
+   * Safe to call more than once.
    */
   open(): Promise<void> {
     if (!this.address) return Promise.resolve()
@@ -219,12 +274,14 @@ export class PluginHost {
         })
       })
       client.on('scanProgress', (progress: NativeScanProgress) => {
-        this.set({ scanning: progress.file })
+        this.set({ scanning: progress.name || progress.file })
+        void this.readListWhileScanning(client)
       })
-      const plugins = await client.plugins()
-      this.adopt(plugins)
-      this.set({ status: 'ready', info: client.info })
-      if (plugins.length === 0) void this.scan()
+      // The list, and what earlier scans left out of it: the host keeps both.
+      const known = await client.known()
+      this.adopt(known.plugins)
+      this.set({ status: 'ready', info: client.info, ...leftOut(known) })
+      if (known.plugins.length === 0 || client.info.scanUnfinished) void this.scan()
     } catch (error) {
       this.set({
         status: 'failed',
@@ -235,24 +292,46 @@ export class PluginHost {
 
   /**
    * Look through the standard plug-in folders again. `fresh` forgets what was
-   * found before, including plug-ins that failed, and looks at every file.
+   * found before, including plug-ins that failed or were left out for ending
+   * a scan, and looks at every file.
    */
   scan(fresh = false): Promise<void> {
+    return this.startScan({ rescan: fresh })
+  }
+
+  /**
+   * Give plug-ins a scan could not load, or left out, another go: `files`
+   * are entries of `failed` or `crashed`. The scan looks at them and at what
+   * is new, not at what it knows. Nothing while a scan is running.
+   */
+  retry(files: readonly string[]): Promise<void> {
+    if (this.scanJob || files.length === 0) return Promise.resolve()
+    return this.startScan({ rescan: false, retry: files })
+  }
+
+  private startScan(options: { rescan: boolean; retry?: readonly string[] }): Promise<void> {
     const client = this.client
     if (!client || this.state.status === 'lost') return Promise.resolve()
     // One scan at a time: a second ask joins the one that is running.
-    this.scanJob ??= this.runScan(client, fresh).finally(() => {
+    this.scanJob ??= this.runScan(client, options).finally(() => {
       this.scanJob = null
     })
     return this.scanJob
   }
 
-  private async runScan(client: NativeHostClient, fresh: boolean): Promise<void> {
+  private async runScan(
+    client: NativeHostClient,
+    options: { rescan: boolean; retry?: readonly string[] },
+  ): Promise<void> {
     this.set({ status: 'scanning', error: null })
+    this.listReadAt = Date.now()
     try {
-      const result = await client.scan({ rescan: fresh })
+      const result = await client.scan({
+        ...options,
+        ...(this.folders ? { paths: this.folders, defaultPaths: false } : {}),
+      })
       this.adopt(result.plugins)
-      this.set({ status: 'ready', failed: result.failed, scanning: null })
+      this.set({ status: 'ready', ...leftOut(result), scanning: null })
     } catch (error) {
       // The host went away mid-scan: the close handler has said so already.
       if (this.state.status === 'lost') return
@@ -292,6 +371,29 @@ export class PluginHost {
     this.listeners.clear()
     this.client?.close()
     this.client = null
+  }
+
+  /**
+   * What a scan has found so far joins the list every few seconds, so a
+   * plug-in can be used while the rest are still being looked at. Only ever
+   * adds: a fresh scan starts the host's list from nothing, and what is in a
+   * chain or a picker stays until the scan has had its say.
+   */
+  private async readListWhileScanning(client: NativeHostClient): Promise<void> {
+    if (this.listReading || Date.now() - this.listReadAt < SCAN_LIST_EVERY_MS) return
+    this.listReading = true
+    try {
+      const found = await client.plugins()
+      if (this.closed || this.current.status !== 'scanning') return
+      const known = new Set(this.current.plugins.map((plugin) => plugin.id))
+      const fresh = found.filter((plugin) => !known.has(plugin.id))
+      if (fresh.length > 0) this.adopt([...this.current.plugins, ...fresh])
+    } catch {
+      // The host went away: the close handler says so.
+    } finally {
+      this.listReadAt = Date.now()
+      this.listReading = false
+    }
   }
 
   private adopt(plugins: readonly NativePluginInfo[]): void {

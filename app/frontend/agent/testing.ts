@@ -22,6 +22,7 @@ import {
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
@@ -77,6 +78,8 @@ export interface TestHostOptions {
   storage?: StorageLike | null
   /** What the header's meter reads; nothing measured unless a test says. */
   performance?: PerformanceReading
+  /** The desktop app's plug-in host; none, as in a browser tab, unless a test brings one. */
+  plugins?: PluginHost | null
 }
 
 export interface TestHost extends AgentHost {
@@ -490,7 +493,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     surface,
     keySurface,
     noteRouter,
-    plugins: null,
+    plugins: options.plugins ?? null,
     picks: createPickPrefs(null),
     // No MIDI under Node: a test that wants a Push puts a connection with a stand-in device here.
     push: new PushConnection({ host: { page: () => host, chords: () => null }, storage: null, usb: null }),
@@ -554,6 +557,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     lookForAgentKey: async (automatic) => {
       const key = page.agentKey
       if (key && key !== 'looking' && automatic !== undefined) page.agentKey = { ...key, automatic }
+    },
+    // As the desktop app keeps it: the pick is the model in use from then on.
+    setAgentModel: async (id) => {
+      const key = page.agentKey
+      if (key && key !== 'looking') page.agentKey = { ...key, model: id, modelFrom: 'chosen' }
     },
     showBrowser: (view) => {
       page.browser = { ...page.browser, ...view }

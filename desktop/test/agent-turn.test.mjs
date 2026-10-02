@@ -318,6 +318,28 @@ describe('when the model does not answer', () => {
     })
   })
 
+  it('says to pick another model when the key may not ask this one, or Anthropic has none by its name', async () => {
+    replies.push(failure(403, 'not for this key', 'permission_error'))
+    await assert.rejects(turn([{ role: 'user', content: 'Hello' }], { model: 'claude-fable-5-1' }), (error) => {
+      assert.ok(error instanceof TurnFailed)
+      assert.equal(error.status, 403)
+      assert.match(error.message, /^This API key is not allowed to ask claude-fable-5-1\. Pick another model under Agent key in Settings/)
+      return true
+    })
+
+    replies.push(failure(404, 'model: claude-made-up', 'not_found_error'))
+    await assert.rejects(turn([{ role: 'user', content: 'Hello' }], { model: 'claude-made-up' }), (error) => {
+      assert.ok(error instanceof TurnFailed)
+      assert.equal(error.status, 404)
+      assert.equal(
+        error.message,
+        'Anthropic has no model called claude-made-up for this key. Pick another under Agent key in Settings.',
+      )
+      return true
+    })
+    assert.equal(requests.length, 2)
+  })
+
   it('says to wait when the key is being held back', async () => {
     replies.push(failure(429, 'slow down', 'rate_limit_error'), failure(429, 'slow down', 'rate_limit_error'))
     await assert.rejects(ask(), (error) => error instanceof TurnFailed && error.status === 429)

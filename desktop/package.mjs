@@ -162,7 +162,9 @@ const made = await build({
     artifactName: `${PRODUCT.replaceAll(' ', '-')}-\${os}-\${arch}.\${ext}`,
     mac: {
       category: 'public.app-category.music',
-      icon: join(repo, 'public', 'icon.png'),
+      // Drawn on Apple's grid, a tile with room around it: the page's own icon
+      // fills its square and would stand larger than its neighbours in the Dock.
+      icon: join(desktop, 'icon.png'),
       minimumSystemVersion: '11.0',
       // Ad-hoc: no Apple Developer ID is involved. Without the hardened
       // runtime, because under it the host could only load plug-ins signed by

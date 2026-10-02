@@ -23,6 +23,20 @@ export type KeySource = 'given' | 'environment' | 'shell' | 'claude-code'
  */
 export type KeyPassed = 'login' | 'gateway' | 'admin'
 
+/** A model Settings offers: the name Anthropic knows it by, and the one a person does. */
+export interface AgentModel {
+  id: string
+  name: string
+  /** How it stands beside the others; none for a model the list does not know. */
+  note?: string
+}
+
+/**
+ * Where the model in use came from: `chosen` it was picked in Settings,
+ * `environment` AMBIENT_LIVE_AGENT_MODEL names it, `default` neither.
+ */
+export type ModelFrom = 'chosen' | 'environment' | 'default'
+
 export interface AgentKeyStatus {
   /** There is a key, so the window can talk. */
   available: boolean
@@ -34,6 +48,9 @@ export interface AgentKeyStatus {
   passed: readonly KeyPassed[]
   /** The model the shell asks. */
   model: string
+  modelFrom: ModelFrom
+  /** The models there are to pick from, the one in use among them. */
+  models: readonly AgentModel[]
 }
 
 /** What came of giving the app the key on the clipboard, or of a change it could not keep. */
@@ -51,6 +68,8 @@ type TurnAnswer = { reply: TurnReply } | { error: string; status: number } | { s
 /** `ambientLiveDesktop.agent`, as the preload script exposes it. */
 export interface DesktopAgent {
   key: (action: AgentKeyAction) => Promise<AgentKeyAnswer | null>
+  /** Picks the model asked from the next request on; one that is not on offer changes nothing. */
+  model: (id: string) => Promise<AgentKeyAnswer | null>
   turn: (id: string, request: TurnRequest) => Promise<TurnAnswer>
   stop: (id: string) => void
 }
@@ -60,6 +79,7 @@ export function findDesktopAgent(): DesktopAgent | null {
   const candidate = (globalThis as { ambientLiveDesktop?: { agent?: Partial<DesktopAgent> } }).ambientLiveDesktop?.agent
   return candidate &&
     typeof candidate.key === 'function' &&
+    typeof candidate.model === 'function' &&
     typeof candidate.turn === 'function' &&
     typeof candidate.stop === 'function'
     ? (candidate as DesktopAgent)

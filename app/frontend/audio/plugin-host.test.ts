@@ -1,9 +1,13 @@
 // @vitest-environment node
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DeviceRegistry } from '@kieranklaassen/live-mix'
-import { NativeHostClient, type NativeHostAddress } from '@kieranklaassen/live-mix/native'
+import {
+  NativeHostClient,
+  type NativeHostAddress,
+  type NativePluginInfo,
+} from '@kieranklaassen/live-mix/native'
 import {
   FAKE_HOST_ADDRESS,
   FAKE_REVERB,
@@ -15,6 +19,7 @@ import {
   PLUGIN_BUFFER_STORAGE_KEY,
   PluginHost,
   onDesktopClose,
+  pluginFolders,
   pluginHostAvailable,
   pluginHostProblem,
   readPluginBuffer,
@@ -50,6 +55,7 @@ function rig(fake = new FakePluginHost(), storage = memoryStorage()) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   delete (globalThis as { liveMixHost?: unknown }).liveMixHost
   delete (globalThis as { ambientLiveDesktop?: unknown }).ambientLiveDesktop
 })
@@ -104,6 +110,21 @@ describe('pluginHostProblem', () => {
     await host.open()
     await host.scan()
     expect(host.state.status).toBe('failed')
+  })
+})
+
+describe('pluginFolders', () => {
+  it('is the folders the desktop shell was given, and null for the standard ones', () => {
+    expect(pluginFolders()).toBeNull()
+    const desktop: { pluginFolders?: unknown } = {}
+    ;(globalThis as { ambientLiveDesktop?: unknown }).ambientLiveDesktop = desktop
+    expect(pluginFolders()).toBeNull()
+    desktop.pluginFolders = null
+    expect(pluginFolders()).toBeNull()
+    desktop.pluginFolders = []
+    expect(pluginFolders()).toBeNull()
+    desktop.pluginFolders = ['/Library/Audio/Plug-Ins/VST3', 7]
+    expect(pluginFolders()).toEqual(['/Library/Audio/Plug-Ins/VST3'])
   })
 })
 
@@ -175,7 +196,153 @@ describe('PluginHost', () => {
     expect(fake.calls('scan').map((call) => call.params)).toEqual([{ rescan: false }])
     expect(seen).toEqual(['connecting', 'ready', 'scanning', 'ready'])
     expect(host.state.failed).toEqual(['/plugins/Broken.vst3'])
+    expect(host.state.crashed).toEqual([])
+    expect(host.state.names).toEqual({ '/plugins/Broken.vst3': 'Broken' })
     expect(host.state.scanning).toBeNull()
+  })
+
+  it('says which plug-ins were left out from the start, by the names the host gave them', async () => {
+    // The host keeps them between launches: no scan is needed to know.
+    const fake = new FakePluginHost({
+      crashed: ['/plugins/Stuck.vst3'],
+      failed: ['/plugins/Empty.vst3'],
+    })
+    const { host } = rig(fake)
+    await host.open()
+    expect(fake.calls('scan')).toHaveLength(0)
+    expect(host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
+    expect(host.state.failed).toEqual(['/plugins/Empty.vst3'])
+    expect(host.state.names).toEqual({
+      '/plugins/Stuck.vst3': 'Stuck',
+      '/plugins/Empty.vst3': 'Empty',
+    })
+    await host.scan()
+    expect(host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
+    expect(host.state.failed).toEqual(['/plugins/Empty.vst3', '/plugins/Broken.vst3'])
+
+    // One a host names both ways is listed once, as left out.
+    const both = rig(
+      new FakePluginHost({ crashed: ['/plugins/Stuck.vst3'], failed: ['/plugins/Stuck.vst3'] }),
+    )
+    await both.host.open()
+    expect(both.host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
+    expect(both.host.state.failed).toEqual([])
+  })
+
+  it('gives a plug-in that was left out another go, and only that one', async () => {
+    const fake = new FakePluginHost({ crashed: ['/plugins/Stuck.vst3', '/plugins/Other.vst3'] })
+    const { host, seen } = rig(fake)
+    await host.open()
+    await host.retry([])
+    expect(fake.calls('scan')).toHaveLength(0)
+
+    await host.retry(['/plugins/Stuck.vst3'])
+    expect(fake.calls('scan').map((call) => call.params)).toEqual([
+      { rescan: false, retry: ['/plugins/Stuck.vst3'] },
+    ])
+    expect(seen).toEqual(['connecting', 'ready', 'scanning', 'ready'])
+    expect(host.state.crashed).toEqual(['/plugins/Other.vst3'])
+
+    // Not while a scan runs: the scan that is running is not asked twice.
+    const scan = host.scan()
+    await host.retry(['/plugins/Other.vst3'])
+    await scan
+    expect(fake.calls('scan')).toHaveLength(2)
+    expect(host.state.crashed).toEqual(['/plugins/Other.vst3'])
+  })
+
+  it('carries on a scan that was cut short, although the host has a list', async () => {
+    const fake = new FakePluginHost({ scanUnfinished: true })
+    const { host, seen } = rig(fake)
+    await host.open()
+    // What it found until then is there at once.
+    expect(host.state.plugins).toHaveLength(2)
+    expect(seen).toEqual(['connecting', 'ready', 'scanning'])
+    await host.whenIdle()
+    expect(fake.calls('scan').map((call) => call.params)).toEqual([{ rescan: false }])
+  })
+
+  it('looks only in the folders it was given', async () => {
+    const fake = new FakePluginHost()
+    const host = new PluginHost({
+      address: FAKE_HOST_ADDRESS,
+      folders: ['/Library/Audio/Plug-Ins/VST3'],
+      connect: (address: NativeHostAddress) =>
+        NativeHostClient.connect(address, { createSocket: fake.createSocket }),
+    })
+    await host.open()
+    await host.scan(true)
+    expect(fake.calls('scan').map((call) => call.params)).toEqual([
+      { rescan: true, paths: ['/Library/Audio/Plug-Ins/VST3'], defaultPaths: false },
+    ])
+
+    // Without the option it is what the desktop shell was given.
+    ;(globalThis as { ambientLiveDesktop?: unknown }).ambientLiveDesktop = {
+      pluginFolders: ['/tmp/plug-ins'],
+    }
+    const other = rig()
+    await other.host.open()
+    await other.host.scan()
+    expect(other.fake.calls('scan').map((call) => call.params)).toEqual([
+      { rescan: false, paths: ['/tmp/plug-ins'], defaultPaths: false },
+    ])
+  })
+
+  it('lists what a scan has found while the scan still runs', async () => {
+    let now = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const found: NativePluginInfo[] = []
+    const fake = new FakePluginHost({ plugins: found })
+    // The scan's answer is held back until the test lets it go.
+    let answer: (() => void) | null = null
+    const host = new PluginHost({
+      address: FAKE_HOST_ADDRESS,
+      connect: (address: NativeHostAddress) =>
+        NativeHostClient.connect(address, {
+          createSocket: (url: string) => {
+            const socket = fake.createSocket(url)
+            const deliver = socket.deliver.bind(socket)
+            socket.deliver = (message: unknown) => {
+              const scan = fake.calls('scan')[0]
+              const id = (message as { id?: number }).id
+              if (scan && id !== undefined && id === scan.id) answer = () => deliver(message)
+              else deliver(message)
+            }
+            return socket
+          },
+        }),
+    })
+    const registry = new DeviceRegistry()
+    host.register(registry)
+    await host.open()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(host.state.status).toBe('scanning')
+    expect(host.state.scanning).toBe('Fake Verb')
+    expect(answer).not.toBeNull()
+
+    // The host has found one; the next file it names is soon after, so the list is not read yet.
+    found.push(FAKE_REVERB)
+    now += 1000
+    fake.emit('scanProgress', { format: 'VST3', file: '/plugins/Other.vst3', progress: 0.5 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(host.state.scanning).toBe('/plugins/Other.vst3')
+    expect(fake.calls('plugins')).toHaveLength(1)
+    expect(host.state.plugins).toEqual([])
+
+    // A few seconds on it is, and the plug-in can be used though the scan goes on.
+    now += 2500
+    fake.emit('scanProgress', { format: 'VST3', file: '/plugins/Third.vst3', progress: 0.75 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fake.calls('plugins')).toHaveLength(2)
+    expect(host.state.status).toBe('scanning')
+    expect(host.state.plugins.map((plugin) => plugin.name)).toEqual(['Fake Verb'])
+    expect(registry.has(REVERB_ID)).toBe(true)
+
+    found.push(FAKE_SYNTH)
+    ;(answer as (() => void) | null)?.()
+    await host.whenIdle()
+    expect(host.state.status).toBe('ready')
+    expect(host.state.plugins.map((plugin) => plugin.name)).toEqual(['Fake Synth', 'Fake Verb'])
   })
 
   it('puts the plug-ins in a registry: effects under Plug-ins, instruments among the instruments', async () => {

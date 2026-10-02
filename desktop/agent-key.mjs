@@ -26,7 +26,8 @@
 // last four characters, never the key.
 //
 // AMBIENT_LIVE_HOME names another directory than ~/.ambient-live, as it does
-// for the bridge.
+// for the bridge. The same file keeps the model the person picked for the
+// agent (`agent-model.mjs`).
 
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -78,7 +79,14 @@ function agentFileOf(stateDir) {
   return join(stateDirOf(stateDir), 'agent.json')
 }
 
-/** What the person has told the app: the key they gave it, and whether it may look for one itself. */
+/** A model as Anthropic names one. The file is the person's to edit, so a name is checked before it is asked for. */
+const MODEL_NAME = /^claude-[a-z0-9.-]{1,80}$/
+
+/**
+ * What the person has told the app: the key they gave it, whether it may look
+ * for one itself, and the model they picked for it (`agent-model.mjs`); null
+ * where they picked none.
+ */
 export function readGiven(stateDir) {
   let kept = null
   try {
@@ -87,22 +95,25 @@ export function readGiven(stateDir) {
     // Missing or unreadable: nothing was given, and looking is on.
   }
   const key = typeof kept?.key === 'string' ? kept.key.trim() : null
-  return { key: kindOf(key) === 'key' ? key : null, automatic: kept?.automatic !== false }
+  return {
+    key: kindOf(key) === 'key' ? key : null,
+    automatic: kept?.automatic !== false,
+    model: typeof kept?.model === 'string' && MODEL_NAME.test(kept.model) ? kept.model : null,
+  }
 }
 
-/** Merges `patch` into agent.json; a null `key` forgets it. */
+/** Merges `patch` into agent.json; a null `key` forgets it, a null `model` unpicks it. */
 export function writeGiven(stateDir, patch) {
   const dir = stateDirOf(stateDir)
   const file = agentFileOf(stateDir)
-  const { key, automatic } = { ...readGiven(stateDir), ...patch }
+  const { key, automatic, model } = { ...readGiven(stateDir), ...patch }
   // The key is a password: the folder and the file are the owner's alone.
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   // Written beside the file and moved over it, so a reader never sees half of it.
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
-    writeFileSync(temp, `${JSON.stringify({ version: 1, automatic, ...(key ? { key } : {}) }, null, 1)}\n`, {
-      mode: 0o600,
-    })
+    const kept = { version: 1, automatic, ...(model ? { model } : {}), ...(key ? { key } : {}) }
+    writeFileSync(temp, `${JSON.stringify(kept, null, 1)}\n`, { mode: 0o600 })
     renameSync(temp, file)
   } catch (error) {
     rmSync(temp, { force: true })

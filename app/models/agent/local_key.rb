@@ -7,7 +7,8 @@
 #   claude_code   ANTHROPIC_API_KEY in the "env" of Claude Code's settings, ~/.claude/settings.json
 #
 # The second is something the app finds by itself, and Agent key in the desktop app's
-# settings switches that off here too.
+# settings switches that off here too. The model picked there is kept beside the key,
+# and is the one asked here as well.
 #
 # A Claude Code login is not a key. Anthropic keeps it for Claude Code and its own apps, so
 # Claude Code's credentials are never opened, and a login token where a key should be is
@@ -16,6 +17,9 @@ class Agent::LocalKey
   API_KEY = /\Ask-ant-[A-Za-z0-9_-]{8,}\z/
   # A login token, the token that renews one, and a Console admin key: none can be used here.
   NOT_A_MODELS_KEY = /\Ask-ant-(o[ar]t|admin)/
+
+  # A model as Anthropic names one. The file is the person's to edit, so a name is checked.
+  MODEL = /\Aclaude-[a-z0-9.-]{1,80}\z/
 
   PLACES = {
     given: "~/.ambient-live/agent.json, where the desktop app keeps the key it was given",
@@ -27,6 +31,7 @@ class Agent::LocalKey
   end
 
   def self.find(...) = new(...).find
+  def self.model(...) = new(...).model
 
   def initialize(home: Dir.home, env: ENV)
     @home, @env = home, env
@@ -39,6 +44,12 @@ class Agent::LocalKey
     elsif automatic? && key = from_claude_code
       Found.new(key:, source: :claude_code)
     end
+  end
+
+  # The model picked for the agent in the desktop app's settings; nil when none was.
+  def model
+    picked = given["model"]
+    picked if picked.is_a?(String) && picked.match?(MODEL)
   end
 
   private

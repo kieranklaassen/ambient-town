@@ -27,6 +27,8 @@ export interface AgentKey {
   useClipboard: () => Promise<void>
   /** Lets the given key go. */
   forget: () => Promise<void>
+  /** Picks the model the agent asks, by its name, from the next message on. */
+  setModel: (id: string) => Promise<void>
 }
 
 /** Why the clipboard was not kept, for the line under the switch. */
@@ -67,13 +69,12 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent):
   const asks = useRef(0)
 
   const ask = useCallback(
-    (action: AgentKeyAction): Promise<void> => {
+    (request: (agent: DesktopAgent) => Promise<AgentKeyAnswer | null>): Promise<void> => {
       if (!agent) return Promise.resolve()
       const mine = ++asks.current
       setBusy(true)
       setNote(null)
-      return agent
-        .key(action)
+      return request(agent)
         .then(
           (answer) => {
             if (mine !== asks.current || !answer) return
@@ -92,7 +93,9 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent):
     [agent],
   )
 
-  useEffect(() => void ask('status'), [ask])
+  const act = useCallback((action: AgentKeyAction) => ask((shell) => shell.key(action)), [ask])
+
+  useEffect(() => void act('status'), [act])
 
   const key = useMemo<AgentKey | null>(
     () =>
@@ -100,12 +103,13 @@ export function useAgentKey(find: () => DesktopAgent | null = findDesktopAgent):
         status,
         busy,
         note,
-        setAutomatic: (automatic) => ask(automatic ? 'automatic' : 'manual'),
-        lookAgain: () => ask('look'),
-        useClipboard: () => ask('clipboard'),
-        forget: () => ask('forget'),
+        setAutomatic: (automatic) => act(automatic ? 'automatic' : 'manual'),
+        lookAgain: () => act('look'),
+        useClipboard: () => act('clipboard'),
+        forget: () => act('forget'),
+        setModel: (id) => ask((shell) => shell.model(id)),
       },
-    [agent, ask, busy, note, status],
+    [act, agent, ask, busy, note, status],
   )
   const server = useMemo<AgentServer | null>(
     () =>
