@@ -183,6 +183,33 @@ describe('useClipTransport', () => {
     expect(hook.result.current.elapsedSec).toBeCloseTo(9 * LOOP_LENGTH_SEC + 5, 0)
   })
 
+  it('counts straight through the loop coming round: no render has the run a pass ahead of the playhead', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    // Every render, not only the last of a frame: a run torn for one render is still read by what draws from it.
+    const rendered: number[] = []
+    const hook = renderHook(() => {
+      const transport = useClipTransport({ engineRef, started: false, loopEnabled: true })
+      rendered.push(transport.elapsedSec)
+      return transport
+    })
+    act(() => hook.result.current.locate(LOOP_LENGTH_SEC - 0.5))
+    act(() => hook.result.current.changeTransport('playing'))
+    rendered.length = 0
+    // The transport says nothing when the loop comes round: the frame reads the pass and the place in it off one clock.
+    for (let frame = 0; frame < 90; frame += 1) act(() => vi.advanceTimersToNextFrame())
+    expect(hook.result.current.pass).toBe(1)
+    expect(hook.result.current.playheadSec).toBeLessThan(1.5)
+    expect(rendered.length).toBeGreaterThan(60)
+    let before = LOOP_LENGTH_SEC - 0.5
+    for (const elapsedSec of rendered) {
+      expect(elapsedSec).toBeGreaterThanOrEqual(before - 0.001)
+      expect(elapsedSec - before).toBeLessThan(0.1)
+      before = elapsedSec
+    }
+    expect(before).toBeGreaterThan(LOOP_LENGTH_SEC + 0.5)
+  })
+
   it('stretches the run of the timeline with the tempo, stopped, paused or playing', () => {
     vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     try {
