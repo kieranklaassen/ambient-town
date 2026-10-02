@@ -7,12 +7,16 @@ import { useLayoutEffect, useReducer, useRef } from 'react'
 // listens for it, and everything else reads it at the moment it needs it.
 // (The playhead has a store of its own, `playhead-store`, for its two numbers.)
 
-export interface ValueStore<T> {
+/** A value that can be read and listened for. Something worked out from a store is one too: it reads the store and listens to it. */
+export interface ReadableValue<T> {
   get(): T
-  /** Listeners only hear of a change. */
-  set(value: T): void
   /** Calls `listener` after every change, until what it returns is called. */
   subscribe(listener: () => void): () => void
+}
+
+export interface ValueStore<T> extends ReadableValue<T> {
+  /** Listeners only hear of a change. */
+  set(value: T): void
 }
 
 export function createValueStore<T>(initial: T): ValueStore<T> {
@@ -47,7 +51,7 @@ export function createValueStore<T>(initial: T): ValueStore<T> {
  * layout effect on, before the component above it runs its own: a value that
  * component sets as it lays itself out is on the page before the page is painted.
  */
-export function useValueSelector<T, S>(store: ValueStore<T>, select: (value: T) => S): S {
+export function useValueSelector<T, S>(store: ReadableValue<T>, select: (value: T) => S): S {
   const value = select(store.get())
   // What this render shows and how it was worked out: what a change is held against.
   const shown = useRef({ value, select })
@@ -68,6 +72,6 @@ export function useValueSelector<T, S>(store: ValueStore<T>, select: (value: T) 
 const whole = <T>(value: T) => value
 
 /** The value itself: renders again every time it changes. Only for what shows it. */
-export function useValue<T>(store: ValueStore<T>): T {
+export function useValue<T>(store: ReadableValue<T>): T {
   return useValueSelector(store, whole)
 }

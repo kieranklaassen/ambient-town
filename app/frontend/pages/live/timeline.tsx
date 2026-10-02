@@ -41,7 +41,7 @@ import {
   type PaintTool,
   type StrokeHover,
 } from './paint-tools'
-import { KeepGhost, keepGhostInfo } from './keep-ghost'
+import { KEEP_GHOST_TITLE, KeepGhost, keepGhostInfo } from './keep-ghost'
 import {
   createPressureTrace,
   followScratch,
@@ -106,9 +106,9 @@ import {
 } from './timeline-view'
 import { fingerHand, useClipDrag, type ClipDragTarget, type ClipHand } from './use-clip-drag'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from './use-length-drag'
-import { createValueStore, useValue, type ValueStore } from './value-store'
 import type { KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
+import { createValueStore, useValue, useValueSelector, type ReadableValue, type ValueStore } from './value-store'
 
 export type { TransportState } from './transport'
 
@@ -453,8 +453,12 @@ interface TimelineProps {
   onPaintEnd: () => void
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
-  /** What was just played and is still only in the keep buffer: drawn where it would land. */
-  played?: readonly KeepGhostStroke[]
+  /**
+   * What was just played and is still only in the keep buffer: drawn where it
+   * would land. The buffer draws it again many times a second, so it is read
+   * and listened for where it is drawn, and does not render the timeline again.
+   */
+  played?: ReadableValue<readonly KeepGhostStroke[]>
   /** A section of what was played was pressed: keep it. */
   onKeepPlayed?: (section: number) => void
   /** Strokes an agent has proposed: drawn as ghosts, silent until one is kept. */
@@ -487,7 +491,8 @@ interface TimelineProps {
 const NO_RECORDING: readonly RecordingStroke[] = []
 const NO_LANE_PLAYHEADS: readonly LanePlayhead[] = []
 const NO_PROPOSALS: readonly Proposal[] = []
-const NO_PLAYED: readonly KeepGhostStroke[] = []
+const NO_PLAYED: ReadableValue<readonly KeepGhostStroke[]> = createValueStore<readonly KeepGhostStroke[]>([])
+const noneOf = (pieces: readonly unknown[]) => pieces.length === 0
 const NO_KEEP = () => {}
 
 export default function Timeline({
@@ -584,8 +589,15 @@ export default function Timeline({
   }
 
   // What was played and lies under the pointer, by key: with most tools it takes no pointer, so the field speaks for it.
-  const playedRef = useRef(played)
-  playedRef.current = played
+  // Asked for at the moment a pointer needs it: `current` is what the buffer holds by then.
+  const playedRef = useMemo(
+    () => ({
+      get current() {
+        return played.get()
+      },
+    }),
+    [played],
+  )
   const [hotPlayed, setHotPlayed] = useState<string | null>(null)
   const hotPlayedRef = useRef<string | null>(null)
 
@@ -1717,8 +1729,12 @@ export default function Timeline({
   const ghost = hotProposal === null ? null : (proposals.find((proposal) => proposal.id === hotProposal) ?? null)
   const ghostEntry = ghost && proposalInfo(tool, ghost)
   // The same for what was played and not kept, which only the select tool can press.
-  const heard = hotPlayed === null ? null : (played.find((piece) => piece.key === hotPlayed) ?? null)
-  const heardEntry = heard && keepGhostInfo(heard, tool === 'select')
+  // (What it says is listened for, and not the section itself, which is drawn again as long as it grows.)
+  const heardText = useValueSelector(played, (pieces) => {
+    const heard = hotPlayed === null ? null : (pieces.find((piece) => piece.key === hotPlayed) ?? null)
+    return heard && keepGhostInfo(heard, tool === 'select').text
+  })
+  const heardEntry = heardText === null ? null : { title: KEEP_GHOST_TITLE, text: heardText }
   const overEntry = ghostEntry ?? heardEntry
   const fieldEntry = overEntry ?? fieldInfo(tool, { hasBrush: brush !== null, depth, pencil: handSelects })
 
@@ -1886,8 +1902,8 @@ export default function Timeline({
                   data-testid="timeline-surface"
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
-                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && !carried.place && (
-                    <EmptyFieldHint scroll={scroll} widthPx={Math.min(loopPx, size.width / zoom)}>
+                  {regions.length === 0 && recording.length === 0 && proposals.length === 0 && !carried.place && (
+                    <EmptyFieldHint scroll={scroll} played={played} widthPx={Math.min(loopPx, size.width / zoom)}>
                       <span className="bg-al-sunken px-2">
                         {brush
                           ? 'Drag across the field to paint the brush onto the loop'
@@ -1985,17 +2001,15 @@ export default function Timeline({
                         )}
                       />
                     ))}
-                  {pxPerSec > 0 &&
-                    played.map((ghost) => (
-                      <KeepGhost
-                        key={ghost.key}
-                        ghost={ghost}
-                        pxPerSec={pxPerSec}
-                        rowPx={rowPx}
-                        pressable={tool === 'select'}
-                        onKeep={onKeepPlayed}
-                      />
-                    ))}
+                  {pxPerSec > 0 && (
+                    <PlayedGhosts
+                      played={played}
+                      pxPerSec={pxPerSec}
+                      rowPx={rowPx}
+                      pressable={tool === 'select'}
+                      onKeep={onKeepPlayed}
+                    />
+                  )}
                   {pxPerSec > 0 &&
                     proposals.map((proposal) => (
                       <ProposedStroke
@@ -2110,19 +2124,24 @@ export default function Timeline({
 }
 
 /**
- * The line that says how to begin, on an empty field. It listens for the
- * pane's scroll itself, so that a scroll does not render the timeline again.
+ * The line that says how to begin, on a field with no stroke on it and
+ * nothing just played. It listens for the pane's scroll and for what was
+ * played itself, so that neither renders the timeline again.
  */
 function EmptyFieldHint({
   scroll,
+  played,
   widthPx,
   children,
 }: {
   scroll: ValueStore<number>
+  played: ReadableValue<readonly KeepGhostStroke[]>
   widthPx: number
   children: ReactNode
 }) {
   const scrollPx = useValue(scroll)
+  const nothingPlayed = useValueSelector(played, noneOf)
+  if (!nothingPlayed) return null
   return (
     <p
       // Over the part of the loop that is in the pane, however far in it is zoomed.
@@ -2144,6 +2163,28 @@ function ViewWindow({ scroll, contentPx, zoom }: { scroll: ValueStore<number>; c
       style={{ left: `${(scrollPx / contentPx) * 100}%`, width: `${100 / zoom}%` }}
     />
   )
+}
+
+/**
+ * What was just played, each section where it would land. It listens for the
+ * buffer itself, so that the buffer drawing it again does not render the timeline.
+ */
+function PlayedGhosts({
+  played,
+  pxPerSec,
+  rowPx,
+  pressable,
+  onKeep,
+}: {
+  played: ReadableValue<readonly KeepGhostStroke[]>
+  pxPerSec: number
+  rowPx: number
+  pressable: boolean
+  onKeep: (section: number) => void
+}) {
+  return useValue(played).map((ghost) => (
+    <KeepGhost key={ghost.key} ghost={ghost} pxPerSec={pxPerSec} rowPx={rowPx} pressable={pressable} onKeep={onKeep} />
+  ))
 }
 
 interface FollowPlayheadProps {

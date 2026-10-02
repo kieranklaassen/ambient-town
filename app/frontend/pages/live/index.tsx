@@ -2368,7 +2368,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       takeLatency: input.compensation,
     },
     recording: { state: recording.state, error: recording.error },
-    keep: { state: keep.state, source: keep.source, heldSec: keep.heldSec, sections: keep.sections },
+    keep: {
+      state: keep.state,
+      source: keep.source,
+      // Read as they are asked for, as the playhead is: the buffer counts on without the page being rendered again.
+      get heldSec() {
+        return keep.heldSec.get()
+      },
+      get sections() {
+        return keep.sections()
+      },
+    },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,

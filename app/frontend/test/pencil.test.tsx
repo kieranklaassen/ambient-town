@@ -24,6 +24,7 @@ import Timeline, { fieldInfo } from '@/pages/live/timeline'
 import { eraseSpan } from '@/pages/live/timeline-clips'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import type { KeepGhostStroke } from '@/pages/live/use-keep'
+import { createValueStore } from '@/pages/live/value-store'
 
 import { undescribedControls } from './info-coverage'
 
@@ -153,6 +154,8 @@ function Field({
   const [held, setHeld] = useState(false)
   // Where the page has the playhead: in its store, as the page hands it over.
   const [playhead] = useState(() => createPlayheadStore(playheadSec))
+  // And what was played: read and listened for where it is drawn.
+  const [playedNow] = useState(() => createValueStore(played))
   onField = regions
   zoomNow = zoom
   return (
@@ -200,7 +203,7 @@ function Field({
         onGestureEnd={spies.onGestureEnd}
         onPaintStart={spies.onPaintStart}
         onPaintEnd={spies.onPaintEnd}
-        played={played}
+        played={playedNow}
         onKeepPlayed={spies.onKeepPlayed}
       />
       <output data-testid="selected">{selectedId ?? ''}</output>
