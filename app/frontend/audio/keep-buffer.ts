@@ -165,6 +165,8 @@ interface Keeping {
   cutBy: 'note' | 'move' | null
   /** Called with each chunk that arrives. */
   heard: (() => void) | null
+  /** The buffer was cleared while it waited: nothing of it is kept. */
+  dropped: boolean
 }
 
 export class KeepBuffer {
@@ -182,6 +184,8 @@ export class KeepBuffer {
   private ghostShown = false
   // Chunks that begin before this were on their way when the buffer was pointed at another channel.
   private heardFrom = 0
+  // What was let go still rings: nothing is heard until it has died away, a note is struck, or this frame.
+  private ringsOutBy: number | null = null
   private readonly unsubscribe: (() => void)[]
 
   constructor(options: KeepBufferOptions) {
@@ -216,8 +220,24 @@ export class KeepBuffer {
     this.segments = [this.segmentNow()]
     this.ghostAt = -Infinity
     this.heardFrom = Math.round(this.options.context.currentTime * this.sampleRate)
+    this.ringsOutBy = null
     this.options.recorder.start()
     this.showGhost(true)
+  }
+
+  /**
+   * Lets go of everything, for good: what the buffer holds, a Keep that is
+   * waiting, and what still rings of what was played. The session it was
+   * played in has been replaced, and none of it belongs to the next one.
+   */
+  clear(): void {
+    const keeping = this.keeping
+    if (keeping) {
+      keeping.dropped = true
+      keeping.heard?.()
+    }
+    this.reset()
+    this.ringsOutBy = this.heardFrom + Math.round(KEEP_RING_MAX_SEC * this.sampleRate)
   }
 
   /**
@@ -230,6 +250,8 @@ export class KeepBuffer {
     // A key struck again before it was let go: the first press ends here.
     this.noteOff(id)
     this.notes.push({ id, pitch, gain, fromFrame: frame, toFrame: null })
+    // Playing again: from here it is heard, over whatever still rings.
+    this.ringsOutBy = null
     if (this.notes.length > KEEP_MAX_NOTES) this.notes.splice(0, this.notes.length - KEEP_MAX_NOTES)
     const keeping = this.keeping
     if (!keeping) return
@@ -283,11 +305,13 @@ export class KeepBuffer {
       cutFrame: Infinity,
       cutBy: null,
       heard: null,
+      dropped: false,
     }
     this.keeping = keeping
     const kept: KeptPhrase[] = []
     try {
       await this.arrived(pressFrame)
+      if (keeping.dropped) return []
       const reach = () => Math.min(recorder.endFrame, keeping.cutFrame)
       const pick = (to: number) => this.pick(this.plan(keeping.windowFrom, to, true), keeping.section)
       if (section === null) {
@@ -321,6 +345,7 @@ export class KeepBuffer {
           // A context that has stopped running sends nothing more.
           if (Date.now() >= deadline) break
           await this.nextChunk(keeping)
+          if (keeping.dropped) return []
         }
         // Ended by the next note: the playing goes on from there, so it fades across into it.
         if (cut && keeping.cutBy === 'note' && phrase.toFrame >= keeping.cutFrame) {
@@ -423,7 +448,15 @@ export class KeepBuffer {
         else if (value > max) max = value
       }
     }
-    this.blocks.push({ startFrame: chunk.startFrame, frames, peak: Math.max(max, -min), min, max })
+    const peak = Math.max(max, -min)
+    if (this.ringsOutBy !== null) {
+      if (peak >= KEEP_SILENCE_PEAK && chunk.startFrame < this.ringsOutBy) {
+        this.heardFrom = chunk.startFrame + frames
+        return
+      }
+      this.ringsOutBy = null
+    }
+    this.blocks.push({ startFrame: chunk.startFrame, frames, peak, min, max })
     this.trim()
     this.keeping?.heard?.()
     this.showGhost(false)

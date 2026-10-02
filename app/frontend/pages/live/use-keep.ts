@@ -233,6 +233,8 @@ export function useKeep(options: UseKeepOptions) {
   heldRef.current = held
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null)
   const bufferRef = useRef<KeepBuffer | null>(null)
+  // Counts the sessions this page has held: a Keep begun in one does not land in the next.
+  const sessionRef = useRef(0)
 
   /** The engine's buffer, made on first use; it starts listening as soon as it exists. */
   const buffer = useCallback(async (): Promise<KeepBuffer | null> => {
@@ -282,6 +284,18 @@ export function useKeep(options: UseKeepOptions) {
     [engineRef, storage],
   )
 
+  /**
+   * The session was replaced (New, or a saved one opened): what was played
+   * belonged to the one that left. The ghosts go, a Keep that is waiting
+   * keeps nothing, and what still rings is not heard as new playing.
+   */
+  const clear = useCallback(() => {
+    sessionRef.current += 1
+    bufferRef.current?.clear()
+    setHeld({ ghosts: [], keeping: null })
+    setNote(null)
+  }, [])
+
   /** Keeps one section, the one a ghost names, or with none named everything the buffer holds. */
   const keep = useCallback(async (section?: number): Promise<KeepOutcome> => {
     const refuse = (reason: string, error = false): KeepOutcome => {
@@ -298,12 +312,17 @@ export function useKeep(options: UseKeepOptions) {
     if (kept === 'input' && !engine.liveInputEnabled) {
       return refuse('The live input is off, so there is nothing of it to keep.')
     }
+    const session = sessionRef.current
+    const left = (): KeepOutcome | null =>
+      sessionRef.current === session ? null : { kept: false, reason: 'The session was replaced, so nothing was kept.' }
     stateRef.current = 'keeping'
     setState('keeping')
     try {
       const rolling = await buffer()
       if (!rolling) return refuse('Audio has not started yet.', true)
       const cut = named === undefined ? await rolling.keepAll() : [await rolling.keep(named)]
+      const gone = left()
+      if (gone) return gone
       const phrases = cut.filter(
         (phrase): phrase is KeptPhrase => phrase !== null && worthKeeping(phrase.durationSec, phrase.audio),
       )
@@ -316,6 +335,8 @@ export function useKeep(options: UseKeepOptions) {
       }
       const { takeIds, takesReady, ensureSound, onTake, pickBrush } = optionsRef.current
       await takesReady()
+      const late = left()
+      if (late) return late
       const takes: KeptTake[] = []
       const laid: SampleRegion[] = []
       for (const phrase of phrases) {
@@ -324,6 +345,8 @@ export function useKeep(options: UseKeepOptions) {
         const name = `${label} ${takeNumber(sampleId) ?? ''}`.trim()
         const url = takeUrl(sampleId)
         const loaded = await engine.adoptSample(sampleId, phrase.audio)
+        const swapped = left()
+        if (swapped) return swapped
         const stored = compactTake(phrase.audio)
         onTake(
           {
@@ -416,6 +439,7 @@ export function useKeep(options: UseKeepOptions) {
     setSource,
     keep,
     keepAt,
+    clear,
     ghosts,
     sections,
     heldSec,

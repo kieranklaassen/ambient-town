@@ -1238,6 +1238,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       'dropped',
       'person',
     )
+    // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
+    keep.clear()
     setSelectedId(null)
     setUnplayableNote(null)
     setExportNote(null)

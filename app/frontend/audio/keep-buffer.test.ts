@@ -515,6 +515,70 @@ describe('KeepBuffer', () => {
     expect((await only(buffer))!.layers[0]!.startSec).toBeCloseTo(4 - KEEP_LEAD_SEC, 9)
   })
 
+  it('lets go of everything when it is cleared: what is drawn, and a Keep that waits', async () => {
+    const { buffer, context, advance, sound, onWait, ghosts } = rig()
+    sound(1, 2)
+    sound(5, 9)
+    advance(6)
+    expect(ghosts()).toHaveLength(2)
+    let cleared = false
+    onWait(() => {
+      if (cleared || context.currentTime < 6.5) return
+      cleared = true
+      buffer.clear()
+    })
+    // The older section had been cut by then: it is let go with the one that was waited for.
+    expect(await buffer.keepAll()).toEqual([])
+    expect(cleared).toBe(true)
+    expect(buffer.busy).toBe(false)
+    expect(ghosts()).toEqual([])
+  })
+
+  it('hears nothing of what still rings once it is cleared, until that has died away', async () => {
+    const { buffer, advance, sound, ghosts } = rig()
+    sound(1, 4)
+    advance(2)
+    buffer.clear()
+    advance(1.5)
+    expect(ghosts()).toEqual([])
+    advance(1)
+    expect(ghosts()).toEqual([])
+    sound(6, 7)
+    advance(3)
+    expect(ghosts()).toHaveLength(1)
+    const kept = await only(buffer)
+    expect(soundsAt(kept!.audio.channels[0]!)).toEqual([LEAD, LEAD + f(1)])
+    expect(kept!.layers[0]!.startSec).toBeCloseTo(6 - KEEP_LEAD_SEC, 9)
+  })
+
+  it('hears a note that is struck over what still rings once it is cleared', () => {
+    const { buffer, advance, sound, play, ghosts } = rig()
+    sound(1, 8)
+    advance(2)
+    buffer.clear()
+    advance(1)
+    expect(ghosts()).toEqual([])
+    play(1, 60, 3, 3.5)
+    advance(0.5)
+    const [played] = ghosts()
+    expect(ghosts()).toHaveLength(1)
+    expect(played!.notes).toHaveLength(1)
+    // From the chunk the note was struck in, not from where the ring began.
+    expect(played!.startSec).toBeGreaterThan(3 - 2 * CHUNK_SEC)
+    expect(played!.startSec).toBeLessThanOrEqual(3)
+  })
+
+  it('does not stay deaf to a channel that never goes quiet once it is cleared', () => {
+    const { buffer, advance, sound, ghosts } = rig({ lengthSec: 32 })
+    sound(1, 60)
+    advance(2)
+    buffer.clear()
+    advance(KEEP_RING_MAX_SEC - 0.5)
+    expect(ghosts()).toEqual([])
+    advance(1.5)
+    expect(ghosts()).toHaveLength(1)
+  })
+
   it('refuses a second Keep while one waits', async () => {
     const { buffer, advance, sound } = rig()
     sound(3, 5)
