@@ -50,6 +50,13 @@ if (missing.length > 0) {
   process.exit(1)
 }
 
+/**
+ * What a person sees: the app, its disk image, its menu. The identifiers below
+ * (`ambient-live`, `com.kkfonie.ambientlive`) are from before the app had this
+ * name and stay as they are, so a Mac still takes it for the same app.
+ */
+const PRODUCT = 'Ambient Town'
+
 const read = (path) => JSON.parse(readFileSync(path, 'utf8'))
 const { version } = read(join(desktop, 'package.json'))
 const electronVersion = read(join(desktop, 'node_modules', 'electron', 'package.json')).version
@@ -92,7 +99,7 @@ writeFileSync(
   `${JSON.stringify(
     {
       name: 'ambient-live',
-      productName: 'Ambient Live',
+      productName: PRODUCT,
       version,
       description: 'An ambient instrument and workstation, with VST3 and Audio Unit plug-ins.',
       author: 'KKFonie',
@@ -135,7 +142,7 @@ const made = await build({
   publish: 'never',
   config: {
     appId: 'com.kkfonie.ambientlive',
-    productName: 'Ambient Live',
+    productName: PRODUCT,
     electronVersion,
     buildVersion: process.env.GITHUB_RUN_NUMBER,
     directories: { app: stage, output: out },
@@ -152,7 +159,7 @@ const made = await build({
         filter: hostFiles,
       },
     ],
-    artifactName: 'Ambient-Live-${os}-${arch}.${ext}',
+    artifactName: `${PRODUCT.replaceAll(' ', '-')}-\${os}-\${arch}.\${ext}`,
     mac: {
       category: 'public.app-category.music',
       icon: join(repo, 'public', 'icon.png'),
@@ -165,10 +172,10 @@ const made = await build({
       gatekeeperAssess: false,
       extendInfo: {
         NSMicrophoneUsageDescription:
-          'Ambient Live records what you play or sing into the live input.',
+          `${PRODUCT} records what you play or sing into the live input.`,
       },
     },
-    dmg: { title: 'Ambient Live', writeUpdateInfo: false },
+    dmg: { title: PRODUCT, writeUpdateInfo: false },
     linux: {
       executableName: 'ambient-live',
       category: 'AudioVideo',
@@ -183,8 +190,8 @@ const folder = {
   win32: `win${process.arch === 'x64' ? '' : `-${process.arch}`}-unpacked`,
 }[process.platform] ?? `linux${process.arch === 'x64' ? '' : `-${process.arch}`}-unpacked`
 const app = {
-  darwin: join(out, folder, 'Ambient Live.app'),
-  win32: join(out, folder, 'Ambient Live.exe'),
+  darwin: join(out, folder, `${PRODUCT}.app`),
+  win32: join(out, folder, `${PRODUCT}.exe`),
 }[process.platform] ?? join(out, folder, 'ambient-live')
 
 // A Mac app that came out unsigned is no app to hand on: say so here, not on the machine it is opened on.
