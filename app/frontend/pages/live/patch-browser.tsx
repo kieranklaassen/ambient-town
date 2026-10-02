@@ -200,7 +200,8 @@ export default function PatchBrowser<T extends Patch>({
   const plural = `${thing}s`
   const [filter, setFilter] = useState('')
   const [pickedId, setPickedId] = useState<string | null>(null)
-  // The chip clicked last; until one is, the context chip is on where it holds anything.
+  // The chip clicked last. Until one is, a context that only puts its own first
+  // is on, and one that would hide the rest waits to be asked for: All is on.
   const [chosen, setChosen] = useState<ListScope | null>(null)
   const [kind, setKind] = useState<string | null>(null)
   const { folded, toggle } = useFolds()
@@ -216,7 +217,7 @@ export default function PatchBrowser<T extends Patch>({
     () => context !== undefined && groups.some((group) => group.rows.some(context.has)),
     [groups, context],
   )
-  const scope = scopeInUse(chosen, 'context', contextApplies)
+  const scope = scopeInUse(chosen, context?.lead ? 'context' : 'all', contextApplies)
   const lead = scope === 'context' ? context?.lead : undefined
   // The groups in the order they show: the bank's, or with the context's own first.
   const ordered = useMemo(() => {

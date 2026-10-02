@@ -433,9 +433,13 @@ describe('PatchBrowser', () => {
     expect(screen.queryByTestId('preset-more')).toBeNull()
   })
 
-  it('starts on the context chip, and offers what it leaves out in the last row', () => {
+  it('starts on All beside a context chip that narrows; the chip on, the last row offers what it leaves out', () => {
     setup({ context: EMBER })
     expect(chip('context').textContent).toBe('Ember1')
+    expect(chip('context').getAttribute('aria-pressed')).toBe('false')
+    expect(chip('all').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByTestId('preset-more')).toBeNull()
+    fireEvent.click(chip('context'))
     expect(chip('context').getAttribute('aria-pressed')).toBe('true')
     expect(chip('all').getAttribute('aria-pressed')).toBe('false')
     expect(chipCount('all')).toBe('3')
@@ -463,6 +467,7 @@ describe('PatchBrowser', () => {
 
   it('still offers the rest when the context chip holds no match for what is typed', () => {
     setup({ context: EMBER })
+    fireEvent.click(chip('context'))
     fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'felt' } })
     expect(ids()).toEqual([])
     expect(chipCount('context')).toBe('0')
@@ -773,7 +778,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(within(screen.getByTestId('preset-scope-recent')).getByTestId('chip-count').textContent).toBe('1')
   })
 
-  it('leads the chips with the instrument on Keys: its sounds show, and the last row offers the rest', () => {
+  it('leads the chips with the instrument on Keys: a click shows its sounds, and the last row offers the rest', () => {
     const library = PRESETS[SINE_PRESETS.length]
     const deviceId = library.instrument.deviceId
     const own = PRESETS.filter((preset) => preset.instrument.deviceId === deviceId)
@@ -792,6 +797,10 @@ describe('PresetBrowser and ChainBrowser', () => {
     const view = render(browser(deviceId))
     const chip = screen.getByTestId('preset-scope-context')
     expect(chip.textContent).toBe(`${instrumentName(deviceId)}${own.length}`)
+    // All is on until the chip is asked for: the list opens on every sound.
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getAllByTestId('preset-row')).toHaveLength(PRESETS.length)
+    fireEvent.click(chip)
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     expect(chip.title).toContain(instrumentName(deviceId))
     expect(screen.getAllByTestId('preset-row').map((row) => row.dataset.patchId)).toEqual(own.map((preset) => preset.id))
