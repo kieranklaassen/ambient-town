@@ -7,6 +7,7 @@ import {
   LOOP_LENGTH_SEC,
   ROW_PX,
   SNAP_SEC,
+  clampRow,
   clampRows,
   type AutomationPoint,
   type SampleRegion,
@@ -138,10 +139,13 @@ export function levelFieldValue(gainDb: number): string {
   return String(Math.round(gainDb * 10) / 10 || 0)
 }
 
-/** The top row of a stroke `rows` tall painted with the pointer at `yPx`, kept inside the field. */
-export function paintRow(yPx: number, rows: number, fieldRows: number): number {
-  const centred = Math.floor(yPx / ROW_PX) - Math.floor((clampRows(rows) - 1) / 2)
-  return Math.min(Math.max(0, fieldRows - clampRows(rows)), Math.max(0, centred))
+/**
+ * The top row of a stroke `rows` tall painted with the pointer at `yPx`, kept
+ * inside the room. `rowPx` is how tall a row is drawn.
+ */
+export function paintRow(yPx: number, rows: number, rowPx: number = ROW_PX): number {
+  const centred = Math.floor(yPx / rowPx) - Math.floor((clampRows(rows) - 1) / 2)
+  return clampRow(centred, rows)
 }
 
 export interface PaintedSpan {

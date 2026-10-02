@@ -7,10 +7,14 @@
 // Every number is here, so the ruler beside the field draws what the engine
 // plays. `regions-to-clips.ts` writes them onto the stroke's clip.
 
-import { clampRows } from './timeline-model'
+import { ROOM_ROWS, clampRows } from './timeline-model'
 
-/** How far down the field the depth runs: a stroke centred this many rows under the top one is fully back. */
-export const DEPTH_ROWS = 24
+/**
+ * How far down the field the depth runs: a stroke centred this many rows
+ * under the top one is fully back. The room is that many rows, so its last
+ * rows are the back wall.
+ */
+export const DEPTH_ROWS = ROOM_ROWS
 /** How much quieter a stroke at the back plays than one in front. */
 export const DEPTH_LEVEL_DB = -12
 /** The room a stroke at the back sounds in, against a stroke in front. Louder than its own dry sound by then. */

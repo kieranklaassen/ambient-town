@@ -1,8 +1,16 @@
 export const LOOP_LENGTH_SEC = 32
 export const PLACEHOLDER_DURATION_SEC = 2
 
-/** Height of one row of the paint field; a stroke is a whole number of rows tall. */
+/**
+ * The field is a room of this many rows, front to back, whatever the height
+ * of the pane it is shown in: the rows are drawn as tall as fits them all.
+ * A stroke is a whole number of rows tall.
+ */
+export const ROOM_ROWS = 24
+/** Height of one row before the pane has been measured, and in a pane 480 px tall. */
 export const ROW_PX = 20
+/** A row is never drawn thinner than this: a stroke one row tall can still be taken hold of. */
+export const MIN_ROW_PX = 6
 /** The brush size a new stroke gets: two rows plays the sample at its own level. */
 export const DEFAULT_STROKE_ROWS = 2
 export const MAX_STROKE_ROWS = 4
@@ -105,7 +113,7 @@ export function createSampleRegion(input: {
     sourceDurationSec,
     fadeInSec: 0,
     fadeOutSec: 0,
-    row: Math.max(0, Math.round(input.row ?? 0)),
+    row: clampRow(input.row ?? 0, input.rows ?? DEFAULT_STROKE_ROWS),
     rows: clampRows(input.rows ?? DEFAULT_STROKE_ROWS),
     gainDb: 0,
     muted: false,
@@ -117,6 +125,22 @@ export function createSampleRegion(input: {
 
 export function clampRows(rows: number): number {
   return Math.min(MAX_STROKE_ROWS, Math.max(1, Math.round(rows)))
+}
+
+/** The top row of a stroke `rows` tall, kept whole inside the room. */
+export function clampRow(row: number, rows: number): number {
+  if (!Number.isFinite(row)) return 0
+  return Math.min(ROOM_ROWS - clampRows(rows), Math.max(0, Math.round(row)))
+}
+
+/**
+ * How tall a row is drawn when the room is fitted into a pane `heightPx`
+ * tall: whole pixels, so the grid's lines stay sharp. What is left over
+ * (under a row's worth for every row) stays empty under the field.
+ */
+export function rowPxFor(heightPx: number): number {
+  if (!(heightPx > 0)) return ROW_PX
+  return Math.max(MIN_ROW_PX, Math.floor(heightPx / ROOM_ROWS))
 }
 
 /** A stroke's own level kept inside its range, to a tenth of a dB; anything that is not a number is 0. */

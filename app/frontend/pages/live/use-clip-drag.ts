@@ -21,6 +21,7 @@ import {
 } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
+  ROOM_ROWS,
   ROW_PX,
   dragSnapSec,
   STROKE_GAIN_MIN_DB,
@@ -218,7 +219,7 @@ export interface ClipDragOptions {
   deltaRows?: number
   /** Px the pointer moved down; only the level grip follows it. */
   deltaYPx?: number
-  /** Rows the field shows, so a move stays inside it. */
+  /** Rows of the field, so a move stays inside it: the whole room unless told otherwise. */
   fieldRows?: number
   /** Grid the dragged edge lands on, in seconds; 0 leaves it free. */
   snapStepSec?: number
@@ -234,7 +235,7 @@ export function applyClipDrag(
   target: ClipDragTarget,
   deltaSec: number,
   loopLengthSec: number = LOOP_LENGTH_SEC,
-  { deltaRows = 0, deltaYPx = 0, fieldRows = Infinity, snapStepSec = 0 }: ClipDragOptions = {},
+  { deltaRows = 0, deltaYPx = 0, fieldRows = ROOM_ROWS, snapStepSec = 0 }: ClipDragOptions = {},
 ): SampleRegion {
   const snappedDelta = (edgeSec: number) => snapSec(edgeSec + deltaSec, snapStepSec) - edgeSec
   switch (target) {
@@ -268,7 +269,8 @@ interface ClipDragSession {
   originClientX: number
   originClientY: number
   secondsPerPixel: number
-  fieldRows: number
+  /** How tall a row of the field was drawn when the press landed. */
+  rowPx: number
 }
 
 interface UseClipDragOptions {
@@ -331,7 +333,8 @@ export function useClipDrag({
         originClientX: event.clientX,
         originClientY: event.clientY,
         secondsPerPixel: perPixel,
-        fieldRows: Math.max(1, Math.floor((lane?.height ?? 0) / ROW_PX)),
+        // The field is the whole room, so its height is every row's.
+        rowPx: (lane?.height ?? 0) > 0 ? (lane?.height ?? 0) / ROOM_ROWS : ROW_PX,
       }
       draggedRef.current = false
       setDragTarget(target)
@@ -346,7 +349,7 @@ export function useClipDrag({
       if (!session || session.pointerId !== event.pointerId) return
       const deltaSec = (event.clientX - session.originClientX) * session.secondsPerPixel
       const deltaYPx = event.clientY - session.originClientY
-      const deltaRows = Math.round(deltaYPx / ROW_PX)
+      const deltaRows = Math.round(deltaYPx / session.rowPx)
       if (deltaSec !== 0 || deltaRows !== 0 || (session.target === 'gain' && deltaYPx !== 0)) {
         draggedRef.current = true
       }
@@ -354,7 +357,6 @@ export function useClipDrag({
         applyClipDrag(session.origin, session.target, deltaSec, loopLengthSec, {
           deltaRows,
           deltaYPx,
-          fieldRows: session.fieldRows,
           // Alt (or Cmd) lets go of the grid for the length of the press.
           snapStepSec: dragSnapSec(event),
         }),
