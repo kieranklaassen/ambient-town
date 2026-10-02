@@ -12,6 +12,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | Shift+Space | Continue from the stop point | Continue, or pause where it is |
 | Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start |
 | F9 | Record | Record the live input onto the field, and stop |
+| Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
 | Mod+L | Loop selection | Loop on and off |
 | ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke half a second; with none selected, the playhead |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke |
@@ -54,6 +55,7 @@ Live has no key for these, and leaves the keys free:
 | Key | What it does |
 |---|---|
 | 1 2 3 4 | Select, paint, erase, automate |
+| ` (the key left of 1) | Keep what was just played, on one key |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
 | ? | The shortcut sheet. (In Live this key shows and hides the Info View.) |

@@ -13,15 +13,18 @@
 //
 // What counts as a section is decided in `keep-plan.ts`. This class owns the
 // capture and the timing: it trims the capture as it rolls, follows the
-// transport, remembers the notes that were struck, and when the newest
-// section is kept while its sound still rings it waits for the ring to die
-// away (or for the next note, or for a limit) before it cuts.
+// transport, remembers the notes that were struck and from them where the
+// playing paused, and when the newest section is kept while its sound still
+// rings it waits for the ring to die away (or for the next note, or for a
+// limit) before it cuts.
 //
 // Boundary rule (plan KTD-8 / R16): no Inertia, pages, or server state here.
 
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import {
+  KEEP_CROSS_SEC,
+  KEEP_SECTION_GAP_SEC,
   KEEP_SILENCE_PEAK,
   captureFrame,
   phraseLayers,
@@ -42,9 +45,13 @@ export const KEEP_MAX_WINDOW_SEC = 120
 export const KEEP_RING_MAX_SEC = 8
 /** A section cut in the middle of a sound is faded over this at the cut, so it does not click. */
 export const KEEP_DECLICK_SEC = 0.005
-/** The fade a stroke is given where its section begins in the middle of a sound. */
-export const KEEP_CUT_IN_FADE_SEC = 0.05
-/** The fade a stroke is given where its section ends in the middle of a sound. */
+/**
+ * The fade a stroke is given where its section begins in the middle of a
+ * sound, and where it ends because the next section begins: as long as two
+ * sections overlap, so that kept together they add up to what was played.
+ */
+export const KEEP_CUT_IN_FADE_SEC = KEEP_CROSS_SEC
+/** The fade a stroke is given where its section ends in the middle of a sound with nothing after it. */
 export const KEEP_CUT_OUT_FADE_SEC = 0.5
 /** A fade takes no more of a stroke than this share of its length. */
 export const KEEP_FADE_SHARE = 0.25
@@ -108,7 +115,7 @@ export interface KeepGhost {
   peaks: WaveformPeaks
   /** The notes sounding in it, from the ghost's start. */
   notes: KeptNote[]
-  /** The newest section: what Keep keeps when no section is named. */
+  /** The newest section: the one that may still be sounding. */
   newest: boolean
 }
 
@@ -118,6 +125,11 @@ export interface KeepBufferOptions {
   recorder: TakeRecorder
   /** The round trip the capture is moved earlier by: 0 for sound made in the graph. */
   latencySec?: () => number
+  /**
+   * How long a pause in the playing starts a new section; Infinity for a
+   * channel whose whole pass is one thing (a fold of the strokes, the mix).
+   */
+  sectionGapSec?: () => number
   /**
    * Called as what the buffer holds changes: one ghost per stroke a section
    * would lay, none when the buffer is silent. `keeping` names the section a
@@ -149,6 +161,8 @@ interface Keeping {
   section: number
   /** A note was struck, or the playhead moved: the section ends here. */
   cutFrame: number
+  /** What ended it: after a note the playing goes on, after a move of the playhead nothing follows. */
+  cutBy: 'note' | 'move' | null
   /** Called with each chunk that arrives. */
   heard: (() => void) | null
 }
@@ -159,11 +173,15 @@ export class KeepBuffer {
   private blocks: HeardBlock[] = []
   private segments: KeepSegment[] = []
   private notes: HeardNote[] = []
+  // Where the last note that has rolled out of the buffer ended: the pause before the first one in it is measured from there.
+  private heldUntil = -Infinity
   // What has been kept already: it is on the field now, not in the buffer.
   private taken: FrameRange[] = []
   private keeping: Keeping | null = null
   private ghostAt = -Infinity
   private ghostShown = false
+  // Chunks that begin before this were on their way when the buffer was pointed at another channel.
+  private heardFrom = 0
   private readonly unsubscribe: (() => void)[]
 
   constructor(options: KeepBufferOptions) {
@@ -193,9 +211,11 @@ export class KeepBuffer {
   reset(): void {
     this.blocks = []
     this.notes = []
+    this.heldUntil = -Infinity
     this.taken = []
     this.segments = [this.segmentNow()]
     this.ghostAt = -Infinity
+    this.heardFrom = Math.round(this.options.context.currentTime * this.sampleRate)
     this.options.recorder.start()
     this.showGhost(true)
   }
@@ -213,7 +233,11 @@ export class KeepBuffer {
     if (this.notes.length > KEEP_MAX_NOTES) this.notes.splice(0, this.notes.length - KEEP_MAX_NOTES)
     const keeping = this.keeping
     if (!keeping) return
-    keeping.cutFrame = Math.min(keeping.cutFrame, Math.max(keeping.pressFrame, frame))
+    const at = Math.max(keeping.pressFrame, frame)
+    if (at < keeping.cutFrame) {
+      keeping.cutFrame = at
+      keeping.cutBy = 'note'
+    }
     keeping.heard?.()
   }
 
@@ -229,14 +253,27 @@ export class KeepBuffer {
   }
 
   /**
-   * Cuts a section out of the buffer: the one `section` names (a ghost's),
-   * or the newest, up to now. The newest section's sound is waited for while
-   * it still rings, until it has died away, a note is struck, or the wait or
-   * the pass runs out. Resolves null when there is nothing to keep, or while
-   * another Keep is waiting.
+   * Cuts one section out of the buffer: the one `section` names (a ghost's).
+   * Resolves null when it is no longer there, or while another Keep waits.
    */
-  async keep(section?: number): Promise<KeptPhrase | null> {
-    if (this.keeping) return null
+  async keep(section: number): Promise<KeptPhrase | null> {
+    const [kept] = await this.cut(section)
+    return kept ?? null
+  }
+
+  /**
+   * Cuts everything the buffer holds out of it, a section at a time, oldest
+   * first: what is drawn is what is kept. The newest section's sound is
+   * waited for while it still rings, until it has died away, a note is
+   * struck, or the wait or the pass runs out. Resolves empty when there is
+   * nothing to keep, or while another Keep waits.
+   */
+  keepAll(): Promise<KeptPhrase[]> {
+    return this.cut(null)
+  }
+
+  private async cut(section: number | null): Promise<KeptPhrase[]> {
+    if (this.keeping) return []
     const { recorder } = this.options
     const pressFrame = this.frameNow()
     const keeping: Keeping = {
@@ -244,15 +281,25 @@ export class KeepBuffer {
       pressFrame,
       section: section ?? -1,
       cutFrame: Infinity,
+      cutBy: null,
       heard: null,
     }
     this.keeping = keeping
+    const kept: KeptPhrase[] = []
     try {
       await this.arrived(pressFrame)
       const reach = () => Math.min(recorder.endFrame, keeping.cutFrame)
       const pick = (to: number) => this.pick(this.plan(keeping.windowFrom, to, true), keeping.section)
+      if (section === null) {
+        // The older sections have ended: they are cut as they stand.
+        const held = this.plan(keeping.windowFrom, Math.min(pressFrame, reach()), true)
+        for (const older of held.slice(0, -1)) {
+          const cutOut = this.take(older, older.cutOut)
+          if (cutOut) kept.push(cutOut)
+        }
+      }
       let phrase = pick(Math.min(pressFrame, reach()))
-      if (!phrase) return null
+      if (!phrase) return kept
       // From here the section is named by a frame of its own, whichever it was.
       keeping.section = phrase.fromFrame
       let cut = phrase.cutOut
@@ -275,14 +322,14 @@ export class KeepBuffer {
           if (Date.now() >= deadline) break
           await this.nextChunk(keeping)
         }
+        // Ended by the next note: the playing goes on from there, so it fades across into it.
+        if (cut && keeping.cutBy === 'note' && phrase.toFrame >= keeping.cutFrame) {
+          phrase = { ...phrase, crossOut: true }
+          cut = false
+        }
       }
-      const kept = this.excise(phrase, cut)
-      if (kept) {
-        // Ahead of a section is silence, or sound that is not its own: taking
-        // that much more leaves no sliver of its first chunk behind.
-        const slack = Math.round(KEEP_SAME_START_SEC * this.sampleRate)
-        this.taken.push({ from: phrase.fromFrame - slack, to: phrase.toFrame })
-      }
+      const last = this.take(phrase, cut)
+      if (last) kept.push(last)
       return kept
     } finally {
       keeping.heard = null
@@ -290,6 +337,30 @@ export class KeepBuffer {
       this.trim()
       this.showGhost(true)
     }
+  }
+
+  /** Cuts a section out and marks it kept: it is on the field from here, not in the buffer. */
+  private take(phrase: KeepPhrase, cut: boolean): KeptPhrase | null {
+    const kept = this.excise(phrase, cut)
+    if (!kept) return null
+    // Ahead of a section that begins on its own first sound is silence:
+    // taking that much more leaves no sliver of its first chunk behind. The
+    // fade two sections share is neither's to take: whichever is kept, the
+    // other still runs through it.
+    const slack = Math.round(KEEP_SAME_START_SEC * this.sampleRate)
+    const cross = Math.round(KEEP_CROSS_SEC * this.sampleRate)
+    const from = phrase.crossIn ? phrase.fromFrame + cross : phrase.fromFrame - slack
+    const to = phrase.crossOut ? phrase.toFrame - cross : phrase.toFrame
+    this.taken.push({ from, to: Math.max(from + 1, to) })
+    // Once both sides of a fade are kept there is nothing between them to show.
+    const merged: FrameRange[] = []
+    for (const range of this.taken.sort((a, b) => a.from - b.from)) {
+      const before = merged[merged.length - 1]
+      if (before && range.from - before.to <= cross + 1) before.to = Math.max(before.to, range.to)
+      else merged.push({ ...range })
+    }
+    this.taken = merged
+    return kept
   }
 
   dispose(): void {
@@ -301,6 +372,23 @@ export class KeepBuffer {
     this.segments = []
     this.notes = []
     this.taken = []
+  }
+
+  /**
+   * Where the playing began anew: each note struck when no key had been down
+   * for as long as a pause is. Empty for a channel that is not played with
+   * notes, whose sections are told by silence alone.
+   */
+  private breaks(): number[] {
+    const gap = (this.options.sectionGapSec?.() ?? KEEP_SECTION_GAP_SEC) * this.sampleRate
+    if (!Number.isFinite(gap)) return []
+    const breaks: number[] = []
+    let heldUntil = this.heldUntil
+    for (const note of this.notes) {
+      if (note.fromFrame - heldUntil >= gap) breaks.push(note.fromFrame)
+      heldUntil = Math.max(heldUntil, note.toFrame ?? Infinity)
+    }
+    return breaks
   }
 
   // Following the channel and the transport ----------------------------------------
@@ -325,7 +413,7 @@ export class KeepBuffer {
 
   private heard(chunk: TakeChunk): void {
     const frames = chunk.channels[0]?.length ?? 0
-    if (frames === 0) return
+    if (frames === 0 || chunk.startFrame < this.heardFrom) return
     let min = 0
     let max = 0
     for (const channel of chunk.channels) {
@@ -353,6 +441,9 @@ export class KeepBuffer {
     // The stretch the window begins in stays; the ones before it have rolled out.
     while (this.segments.length > 1 && this.segments[1]!.fromFrame <= horizon) this.segments.shift()
     if (this.notes.some((note) => note.toFrame !== null && note.toFrame <= horizon)) {
+      for (const note of this.notes) {
+        if (note.toFrame !== null && note.toFrame <= horizon) this.heldUntil = Math.max(this.heldUntil, note.toFrame)
+      }
       this.notes = this.notes.filter((note) => note.toFrame === null || note.toFrame > horizon)
     }
     if (this.taken.some((range) => range.to <= horizon)) {
@@ -388,7 +479,11 @@ export class KeepBuffer {
       // A start or a jump while a Keep waits: the playhead has left its section.
       const keeping = this.keeping
       if (keeping && next.running) {
-        keeping.cutFrame = Math.min(keeping.cutFrame, Math.max(keeping.pressFrame, next.fromFrame))
+        const at = Math.max(keeping.pressFrame, next.fromFrame)
+        if (at <= keeping.cutFrame) {
+          keeping.cutFrame = at
+          keeping.cutBy = 'move'
+        }
         keeping.heard?.()
       }
     }
@@ -408,29 +503,32 @@ export class KeepBuffer {
       sampleRate: this.sampleRate,
       latencySec: this.latency(),
       taken: this.taken,
+      breaks: this.breaks(),
+      sectionGapSec: this.options.sectionGapSec?.() ?? KEEP_SECTION_GAP_SEC,
       ...(exact ? { onset: (from: number, to: number) => this.onset(from, to) } : {}),
     })
   }
 
-  /** The section that holds `frame`, or the nearest to it; the newest when `frame` is negative. */
+  /**
+   * The section `frame` names: the one that begins nearest to it, of those
+   * it lies in (sections that fade across overlap, and a start is found a
+   * little differently each time it is looked for). The newest when `frame`
+   * is negative; null when the section has rolled out of the buffer.
+   */
   private pick(sections: readonly KeepPhrase[], frame: number): KeepPhrase | null {
     if (frame < 0) return sections[sections.length - 1] ?? null
+    const slack = KEEP_SAME_START_SEC * this.sampleRate
     let best: KeepPhrase | null = null
     let nearest = Infinity
     for (const section of sections) {
-      const away =
-        frame < section.fromFrame
-          ? section.fromFrame - frame
-          : frame >= section.toFrame
-            ? frame - section.toFrame + 1
-            : 0
+      if (frame < section.fromFrame - slack || frame >= section.toFrame) continue
+      const away = Math.abs(section.fromFrame - frame)
       if (away < nearest) {
         nearest = away
         best = section
       }
     }
-    // A section that has rolled out of the buffer is not answered with another.
-    return nearest <= KEEP_SAME_START_SEC * this.sampleRate ? best : null
+    return best
   }
 
   /** The first frame in `from`…`to` that is not silence, or null. */
@@ -514,7 +612,7 @@ export class KeepBuffer {
       for (let index = 0; index < declick; index += 1) {
         const gain = index / declick
         if (phrase.cutIn) channel[index]! *= gain
-        if (cut) channel[frames - 1 - index]! *= gain
+        if (cut || phrase.crossOut) channel[frames - 1 - index]! *= gain
       }
     }
     return {
@@ -530,9 +628,13 @@ export class KeepBuffer {
             ? Math.min(KEEP_CUT_IN_FADE_SEC, layer.durationSec * KEEP_FADE_SHARE)
             : 0,
         fadeOutSec:
-          index === layers.length - 1 && cut
-            ? Math.min(KEEP_CUT_OUT_FADE_SEC, layer.durationSec * KEEP_FADE_SHARE)
-            : 0,
+          index !== layers.length - 1
+            ? 0
+            : phrase.crossOut
+              ? Math.min(KEEP_CUT_IN_FADE_SEC, layer.durationSec * KEEP_FADE_SHARE)
+              : cut
+                ? Math.min(KEEP_CUT_OUT_FADE_SEC, layer.durationSec * KEEP_FADE_SHARE)
+                : 0,
       })),
     }
   }

@@ -9,6 +9,7 @@ import {
   KEEP_SOURCES,
   KEEP_SOURCE_HINTS,
   KEEP_SOURCE_KEY,
+  KEEP_MEET_SEC,
   KEEP_SOURCE_LABELS,
   keepGhostStrokes,
   keepLands,
@@ -132,6 +133,15 @@ describe('keepGhostStrokes', () => {
     ])
     // The section a Keep has hold of is on its way onto the field.
     expect(drawn.every((stroke) => stroke.landing)).toBe(true)
+  })
+
+  it('draws sections of one playing on one line, where they fade across each other', () => {
+    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(700, 4.8, 4, { newest: true })], null, [], 12, 1)
+    expect(drawn.map((stroke) => stroke.row)).toEqual([0, 0])
+    // And the second stays on it once the first is a stroke.
+    const kept = [painted(0, 2, 3)]
+    expect(keepGhostStrokes([ghost(700, 4.8, 4, { newest: true })], null, kept, 12, 1)[0]!.row).toBe(0)
+    expect(KEEP_MEET_SEC).toBeGreaterThan(0.2)
   })
 
   it('has no scale for a section without notes', () => {

@@ -6,6 +6,10 @@ time the loop comes round, what was played is laid down as a stroke of its own
 and the next pass is played over it. The takes are sounds like any other, so
 they can be painted with, trimmed, reversed, faded and exported.
 
+Recording is armed before playing. **Keep** is the other way round: what is
+played always runs into a short buffer and is kept afterwards, a section at a
+time. It uses the same recorder and the same clock; see `docs/keep.md`.
+
 ## What is on the screen
 
 **Device strip → Input.** The panel's left column, top to bottom:

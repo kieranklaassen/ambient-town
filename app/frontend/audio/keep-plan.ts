@@ -15,7 +15,12 @@
 //   - The newest of these with anything in it is what the buffer holds.
 //
 // What it holds is cut into sections where the playing paused: each is a
-// phrase that can be kept by itself. Under a running loop every section of
+// phrase that can be kept by itself. A pause is silence, or, on a channel
+// that is played with notes, a while with no key down: an ambient sound
+// rings on long after the hands have left the keys, so its sections are told
+// by the notes (`breaks`). Where one section's sound still rings as the next
+// begins the two overlap a moment and fade across each other, so kept
+// together they play what was played. Under a running loop every section of
 // the pass has its place; with the loop stopped only the newest has one, at
 // the playhead. What has been kept already is on the field and no longer in
 // the buffer: it is left out, and what sounds on after it is a section of
@@ -29,8 +34,13 @@ import { takeLayers, type TakeClock, type TakeLayer } from './take-session'
 export const KEEP_SILENCE_PEAK = 0.001
 /** Silence this long ends what was ringing: what sounds after it was played anew. */
 export const KEEP_GAP_SEC = 0.3
-/** Silence this long is a pause in the playing: what follows is the next section. */
+/** Silence, or no key down, for this long is a pause in the playing: what follows is the next section. */
 export const KEEP_SECTION_GAP_SEC = 2
+/**
+ * How long a section that begins in the middle of a sound takes to fade in,
+ * and how long two sections that meet in one overlap and fade across.
+ */
+export const KEEP_CROSS_SEC = 0.2
 /** How much is kept ahead of a section's first sound, so its attack is whole. */
 export const KEEP_LEAD_SEC = 0.02
 /** How much is kept after a section's last sound, where it is already below hearing. */
@@ -62,10 +72,14 @@ export interface KeepPhrase {
   /** One past the section's last frame. */
   toFrame: number
   clock: TakeClock
-  /** It begins in the middle of a sound: the buffer, the transport, or a kept section starts there. */
+  /** It begins in the middle of a sound: the buffer, the transport, or another section's sound runs into it. */
   cutIn: boolean
+  /** It begins in the middle of the section before it, which fades across into it. */
+  crossIn: boolean
   /** It ends in the middle of a sound, because the playhead was moved there. */
   cutOut: boolean
+  /** It ends in the middle of a sound because the next section begins there: it fades across into that. */
+  crossOut: boolean
   /** It runs to the end of the window and had not died away there: more of it may come. */
   ringing: boolean
 }
@@ -85,6 +99,12 @@ export interface KeepPlanOptions {
   sectionGapSec?: number
   /** What has been kept already: no section holds any of it. */
   taken?: readonly FrameRange[]
+  /**
+   * Frames where the playing began anew after a pause, in order: a note
+   * struck when no key had been down for a while. A section ends on each
+   * and the next begins a crossfade ahead of it.
+   */
+  breaks?: readonly number[]
   /**
    * The first frame in `from`…`to` that sounds, read off the audio itself, or
    * null when none does. With it a section begins on its first sound to the
@@ -203,6 +223,35 @@ export function planSections(
   )
   const lead = Math.round(KEEP_LEAD_SEC * sampleRate)
   const tail = Math.round(KEEP_TAIL_SEC * sampleRate)
+  const cross = Math.round(KEEP_CROSS_SEC * sampleRate)
+  const breaks = options.breaks ?? []
+  /**
+   * The breaks that cut a section running from `from` to `to` in two: not
+   * the note it begins with, and with room for the crossfade either side.
+   */
+  const breaksIn = (from: number, to: number) => {
+    const inside: number[] = []
+    for (const frame of breaks) {
+      const after = inside[inside.length - 1] ?? from
+      if (frame - cross > after + cross && frame < to) inside.push(frame)
+    }
+    return inside
+  }
+
+  /**
+   * Whether sound still rang as the playing began anew at `frame`: null when
+   * it did, else the frame the sound before it died on.
+   */
+  const ringsInto = (from: number, frame: number): number | null => {
+    // The block the new note is struck in is loud with that note: only what came before it tells.
+    let edge = frame
+    for (const block of blocks) {
+      if (block.startFrame < frame && block.startFrame + block.frames > frame) edge = Math.min(edge, block.startFrame)
+    }
+    const before = soundingRuns(blocks, from, edge, Infinity, silencePeak)[0]
+    if (!before) return from
+    return frame - before.last < gapFrames ? null : before.last
+  }
 
   const spans: Span[] = []
   segments.forEach((segment, index) => {
@@ -235,22 +284,35 @@ export function planSections(
         soundingRuns(blocks, piece.from, piece.to, sectionGap, silencePeak).map((run) => ({ run, piece })),
       )
       // All of it has been kept: what came before it under another clock is not brought back.
-      return runs.map(({ run, piece }, at) => {
+      return runs.flatMap(({ run, piece }, at) => {
         const newest = at === runs.length - 1
         const first = onsetOf(run)
         const from = Math.max(piece.from, first - lead)
         const cutOut = newest && moved && span.to - run.last < gapFrames
         // A section does not run on into one that was kept.
         const limit = piece.to < end ? piece.to : toFrame
-        return {
-          fromFrame: from,
-          toFrame: cutOut ? span.to : Math.min(limit, Math.max(run.last + tail, from + 1)),
-          clock: span.segment.clock,
-          // The buffer, the transport or a kept section starts in the middle of its sound.
-          cutIn: first - piece.from < lead,
-          cutOut,
-          ringing: newest && !moved && end === toFrame && toFrame - run.last < gapFrames,
-        }
+        const to = cutOut ? span.to : Math.min(limit, Math.max(run.last + tail, from + 1))
+        // It sounds right up to a section that was kept: that one took it from there.
+        const meets = !cutOut && piece.to < end && run.last >= piece.to
+        const midSound = first - piece.from < lead
+        // Where the playing began anew inside it, and whether the sound before still rang there.
+        const joins = breaksIn(from, run.last).map((frame) => ({ frame, rings: ringsInto(from, frame) }))
+        return [null, ...joins].map((join, part) => {
+          const next = joins[part]
+          return {
+            // A crossfade ahead of the note it begins with, or a lead ahead when that came out of silence.
+            fromFrame: !join ? from : join.rings === null ? join.frame - cross : join.frame - lead,
+            // Up to the note the next one begins with, or to where its own sound died before that.
+            toFrame: !next ? to : next.rings === null ? next.frame : next.rings + tail,
+            clock: span.segment.clock,
+            // The buffer, the transport, a kept section or the one before starts in the middle of its sound.
+            cutIn: join ? join.rings === null : midSound,
+            crossIn: join ? join.rings === null : midSound && piece.from > span.from,
+            cutOut: !next && cutOut,
+            crossOut: next ? next.rings === null : meets,
+            ringing: !next && newest && !moved && end === toFrame && toFrame - run.last < gapFrames,
+          }
+        })
       })
     }
 
@@ -262,10 +324,11 @@ export function planSections(
       cut = false
     }
     // Nor is what has been kept, or anything before it: that was laid at the playhead.
+    let afterKept = false
     for (const range of taken) {
       if (range.from < span.to && range.to > ownFrom) {
         ownFrom = range.to
-        cut = true
+        afterKept = true
       }
     }
     // With no clock running only the newest section has a place: the playhead.
@@ -277,7 +340,11 @@ export function planSections(
       continue
     }
     const first = onsetOf(run)
-    const from = Math.max(ownFrom, first - lead)
+    // The playing that began last is the newest section, whatever still rang under it.
+    const own = Math.max(ownFrom, first - lead)
+    const anew = breaksIn(own, run.last).pop()
+    const rang = anew !== undefined && ringsInto(own, anew) === null
+    const from = anew === undefined ? own : rang ? anew - cross : anew - lead
     return [
       {
         fromFrame: from,
@@ -288,8 +355,10 @@ export function planSections(
           positionSec: span.segment.clock.positionSec,
           loop: span.segment.clock.loop,
         },
-        cutIn: cut && runs.length === 1 && first - ownFrom < lead,
+        cutIn: anew !== undefined ? rang : (cut || afterKept) && runs.length === 1 && first - ownFrom < lead,
+        crossIn: anew !== undefined ? rang : afterKept && runs.length === 1 && first - ownFrom < lead,
         cutOut: false,
+        crossOut: false,
         ringing: span.to === toFrame && toFrame - run.last < gapFrames,
       },
     ]

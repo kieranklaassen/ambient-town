@@ -122,6 +122,7 @@ import {
   type InstrumentParams,
 } from './instrument'
 import { InputFormat, type InputMode } from './input-format'
+import { KEEP_SECTION_GAP_SEC } from './keep-plan'
 import { KeepBuffer, type KeepBufferOptions } from './keep-buffer'
 import { describeContextLatency, type ContextLatency } from './latency'
 import {
@@ -1142,6 +1143,9 @@ export class LiveEngine {
       // Sound made in the graph is heard as it is captured; the input arrives a round trip late.
       latencySec: () =>
         this.keepSourceValue === 'input' ? (handlers.inputLatencySec?.() ?? 0) : 0,
+      // A fold of the strokes or of the mix is one thing, however it paused.
+      sectionGapSec: () =>
+        this.keepSourceValue === 'strokes' || this.keepSourceValue === 'mix' ? Infinity : KEEP_SECTION_GAP_SEC,
       ...(handlers.onGhost ? { onGhost: handlers.onGhost } : {}),
     })
     this.tapKeep()

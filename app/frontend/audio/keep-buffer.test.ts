@@ -5,7 +5,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  KEEP_CUT_IN_FADE_SEC,
   KEEP_CUT_OUT_FADE_SEC,
   KEEP_DECLICK_SEC,
   KEEP_RING_MAX_SEC,
@@ -13,7 +12,7 @@ import {
   type KeepGhost,
   type KeepTransport,
 } from './keep-buffer'
-import { KEEP_LEAD_SEC, KEEP_TAIL_SEC } from './keep-plan'
+import { KEEP_CROSS_SEC, KEEP_LEAD_SEC, KEEP_SECTION_GAP_SEC, KEEP_TAIL_SEC } from './keep-plan'
 import { TAKE_CHUNK_FRAMES, type TakeChunk, type TakeRecorder } from './take-recorder'
 
 const RATE = 48000
@@ -21,6 +20,7 @@ const LOOP = 8
 const f = (sec: number) => Math.round(sec * RATE)
 const LEAD = f(KEEP_LEAD_SEC)
 const TAIL = f(KEEP_TAIL_SEC)
+const CROSS = f(KEEP_CROSS_SEC)
 /** What is drawn is as fine as the capture's chunks. */
 const CHUNK_SEC = TAKE_CHUNK_FRAMES / RATE
 
@@ -156,10 +156,22 @@ function rig(options: RigOptions = {}) {
     onWait(hook: () => void) {
       onWait = hook
     },
+    /** A loud chunk from `startFrame` reaches the buffer now, out of turn. */
+    late(startFrame: number) {
+      const loud = new Float32Array(TAKE_CHUNK_FRAMES).fill(0.5)
+      for (const listener of [...listeners]) listener({ startFrame, channels: [loud, loud.slice()] })
+    },
     ghosts: () => shown[shown.length - 1]?.ghosts ?? [],
     shown,
     heldChunks: () => chunks.length,
   }
+}
+
+/** Keeps everything the buffer holds, which the test expects to be one section. */
+async function only(buffer: KeepBuffer) {
+  const kept = await buffer.keepAll()
+  expect(kept.length).toBeLessThanOrEqual(1)
+  return kept[0] ?? null
 }
 
 /** The first and one past the last frame of `audio` that is not silent. */
@@ -209,7 +221,7 @@ describe('KeepBuffer', () => {
     const { buffer, advance, play, ghosts } = rig()
     play(1, 60, 1, 2)
     advance(2)
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     expect(kept).not.toBeNull()
     const [left] = kept!.audio.channels
     // From a lead ahead of its first sound, to the frame, to a tail after
@@ -226,7 +238,7 @@ describe('KeepBuffer', () => {
     ])
     // It is on the field now, not in the buffer.
     expect(ghosts()).toEqual([])
-    expect(await buffer.keep()).toBeNull()
+    expect(await buffer.keepAll()).toEqual([])
     expect(buffer.busy).toBe(false)
   })
 
@@ -246,9 +258,91 @@ describe('KeepBuffer', () => {
     // The other is still there to be kept.
     expect(ghosts()).toHaveLength(1)
     expect(ghosts()[0]!.section).toBe(second!.section)
-    const newest = await buffer.keep()
+    const newest = await buffer.keep(second!.section)
     expect(newest!.layers[0]!.startSec).toBeCloseTo(5 - KEEP_LEAD_SEC, 9)
     expect(ghosts()).toEqual([])
+  })
+
+  it('keeps everything that is drawn at once, a section at a time, oldest first', async () => {
+    const { buffer, advance, play, ghosts } = rig()
+    play(1, 60, 1, 2)
+    play(2, 64, 5, 6)
+    advance(1)
+    const kept = await buffer.keepAll()
+    expect(kept.map((phrase) => phrase.layers[0]!.startSec)).toEqual([
+      expect.closeTo(1 - KEEP_LEAD_SEC, 9),
+      expect.closeTo(5 - KEEP_LEAD_SEC, 9),
+    ])
+    expect(kept.map((phrase) => phrase.notes.map((note) => note.pitch))).toEqual([[60], [64]])
+    expect(ghosts()).toEqual([])
+    expect(await buffer.keepAll()).toEqual([])
+  })
+
+  it('tells sections by the notes where the sound never goes silent, and fades them across', async () => {
+    const { buffer, advance, sound, ghosts } = rig({ lengthSec: 16 })
+    // A pad that rings from second 1 to second 9; struck at 1, and again at 5 after the hands had left the keys.
+    sound(1, 9)
+    advance(1)
+    buffer.noteOn(1, 60)
+    advance(1)
+    buffer.noteOff(1)
+    advance(5 - 2)
+    expect(ghosts()).toHaveLength(1)
+    buffer.noteOn(2, 67)
+    advance(1)
+    buffer.noteOff(2)
+    advance(5)
+    expect(ghosts()).toHaveLength(2)
+    expect(ghosts().map((ghost) => ghost.notes.map((note) => note.pitch))).toEqual([[60], [67]])
+
+    const [first, second] = await buffer.keepAll()
+    // The first runs up to the note the second begins with; the second starts a crossfade ahead of it.
+    expect(first!.audio.channels[0]!.length).toBe(f(5) - (f(1) - LEAD))
+    expect(first!.layers[0]).toMatchObject({ fadeInSec: 0, fadeOutSec: KEEP_CROSS_SEC })
+    expect(second!.layers[0]!.startSec).toBeCloseTo(5 - KEEP_CROSS_SEC, 9)
+    expect(second!.layers[0]).toMatchObject({ fadeInSec: KEEP_CROSS_SEC, fadeOutSec: 0 })
+    expect(second!.notes[0]!.startSec).toBeCloseTo(KEEP_CROSS_SEC, 9)
+    // Where they overlap both hold the same sound, so faded across they add up to it.
+    const overlap = first!.audio.channels[0]!.subarray(first!.audio.channels[0]!.length - CROSS, first!.audio.channels[0]!.length - f(0.01))
+    expect(overlap.every((value) => value === 0.5)).toBe(true)
+  })
+
+  it('does not start a new section for a note struck soon after the last, or under a held one', () => {
+    const { buffer, advance, sound, ghosts } = rig({ lengthSec: 16 })
+    sound(1, 9)
+    advance(1)
+    buffer.noteOn(1, 60)
+    advance(1)
+    buffer.noteOff(1)
+    advance(KEEP_SECTION_GAP_SEC - 0.5)
+    buffer.noteOn(2, 62)
+    advance(4)
+    // The second key is still down, three seconds on.
+    buffer.noteOn(3, 64)
+    advance(1)
+    expect(ghosts()).toHaveLength(1)
+    expect(ghosts()[0]!.notes).toHaveLength(3)
+  })
+
+  it('keeps one section pressed in the middle and leaves its neighbours whole', async () => {
+    const { buffer, advance, sound, ghosts } = rig({ lengthSec: 16 })
+    sound(1, 12)
+    // Struck at seconds 1, 5 and 9, each held a second: three seconds with no key down between them.
+    for (const id of [1, 2, 3]) {
+      advance(id === 1 ? 1 : 3)
+      buffer.noteOn(id, 60 + id)
+      advance(1)
+      buffer.noteOff(id)
+    }
+    advance(4)
+    expect(ghosts()).toHaveLength(3)
+    const middle = await buffer.keep(ghosts()[1]!.section)
+    expect(middle!.layers[0]!.startSec).toBeCloseTo(5 - KEEP_CROSS_SEC, 9)
+    expect(middle!.audio.channels[0]!.length).toBe(f(9) - (f(5) - CROSS))
+    const left = ghosts()
+    expect(left).toHaveLength(2)
+    expect(left[0]!.startSec + left[0]!.durationSec).toBeCloseTo(5, 6)
+    expect(left[1]!.startSec).toBeCloseTo(9 - KEEP_CROSS_SEC, 6)
   })
 
   it('answers null for a section that has rolled out of the buffer', async () => {
@@ -265,7 +359,7 @@ describe('KeepBuffer', () => {
     const { buffer, advance, sound, shown } = rig()
     sound(3, 5)
     advance(4)
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     const [left] = kept!.audio.channels
     expect(soundsAt(left!)).toEqual([LEAD, LEAD + f(2)])
     expect(kept!.layers[0]).toMatchObject({ fadeInSec: 0, fadeOutSec: 0 })
@@ -284,22 +378,23 @@ describe('KeepBuffer', () => {
       cutAt = f(context.currentTime)
       buffer.noteOn(9, 72)
     })
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     const frames = kept!.audio.channels[0]!.length
     expect(cutAt).toBeGreaterThan(0)
     expect(frames).toBe(cutAt - (f(3) - LEAD))
-    // Cut in the middle of a sound: faded so it does not click, and its stroke fades out.
+    // Cut in the middle of a sound: faded so it does not click, and its stroke
+    // fades across into what is played from there.
     expect(kept!.audio.channels[0]![frames - 1]).toBe(0)
     expect(kept!.audio.channels[0]![frames - 1 - f(KEEP_DECLICK_SEC)]).toBe(0.5)
-    expect(kept!.layers[0]!.fadeOutSec).toBeCloseTo(Math.min(KEEP_CUT_OUT_FADE_SEC, kept!.durationSec / 4), 9)
+    expect(kept!.layers[0]!.fadeOutSec).toBe(KEEP_CROSS_SEC)
 
     advance(7 - context.currentTime + 1)
-    // What rang on is a section of its own, from the cut.
+    // What rang on is a section of its own, from a crossfade ahead of the cut.
     const [after] = ghosts()
     expect(ghosts()).toHaveLength(1)
-    expect(after!.startSec).toBeCloseTo(cutAt / RATE, 6)
-    const rest = await buffer.keep()
-    expect(rest!.layers[0]).toMatchObject({ fadeInSec: KEEP_CUT_IN_FADE_SEC, fadeOutSec: 0 })
+    expect(after!.startSec).toBeCloseTo(cutAt / RATE - KEEP_CROSS_SEC, 6)
+    const rest = await only(buffer)
+    expect(rest!.layers[0]).toMatchObject({ fadeInSec: KEEP_CROSS_SEC, fadeOutSec: 0 })
     expect(rest!.audio.channels[0]![0]).toBe(0)
   })
 
@@ -307,7 +402,7 @@ describe('KeepBuffer', () => {
     const { buffer, context, advance, sound } = rig({ lengthSec: 32 })
     sound(3, 60)
     advance(4)
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     expect(context.currentTime).toBeGreaterThanOrEqual(4 + KEEP_RING_MAX_SEC)
     expect(context.currentTime).toBeLessThan(4 + KEEP_RING_MAX_SEC + 0.5)
     expect(kept!.durationSec).toBeCloseTo(1 + KEEP_LEAD_SEC + KEEP_RING_MAX_SEC, 6)
@@ -319,7 +414,7 @@ describe('KeepBuffer', () => {
     sound(7, 9)
     advance(10)
     expect(ghosts().map((ghost) => ghost.section)).toEqual([ghosts()[0]!.section, ghosts()[0]!.section])
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     expect(kept!.layers).toHaveLength(2)
     const [head, tail] = kept!.layers
     expect(head!.startSec).toBeCloseTo(7 - KEEP_LEAD_SEC, 9)
@@ -335,7 +430,7 @@ describe('KeepBuffer', () => {
     advance(4)
     expect(ghosts()).toHaveLength(1)
     seekStopped(5)
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     // Where the playhead stands now: it was moved after the playing.
     expect(kept!.layers[0]!.startSec).toBeCloseTo(5, 9)
     expect(soundsAt(kept!.audio.channels[0]!)).toEqual([LEAD, LEAD + f(1)])
@@ -354,7 +449,7 @@ describe('KeepBuffer', () => {
     stop(3.5)
     advance(4)
     // The note rang on past the stop: one section, placed by the running clock.
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     expect(kept!.layers).toHaveLength(1)
     expect(kept!.layers[0]!.startSec).toBeCloseTo(1 + 2 - KEEP_LEAD_SEC, 9)
     expect(soundsAt(kept!.audio.channels[0]!)).toEqual([LEAD, LEAD + f(2)])
@@ -370,7 +465,7 @@ describe('KeepBuffer', () => {
       movedAt = f(context.currentTime)
       start(0)
     })
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     expect(movedAt).toBeGreaterThan(0)
     expect(kept!.audio.channels[0]!.length).toBe(movedAt - (f(3) - LEAD))
     expect(kept!.layers[0]!.fadeOutSec).toBeGreaterThan(0)
@@ -381,7 +476,7 @@ describe('KeepBuffer', () => {
     const { buffer, advance, sound } = rig({ latencySec })
     sound(2, 3)
     advance(5)
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     expect(kept!.layers[0]!.startSec).toBeCloseTo(2 - KEEP_LEAD_SEC - latencySec, 9)
   })
 
@@ -403,17 +498,32 @@ describe('KeepBuffer', () => {
     buffer.reset()
     expect(ghosts()).toEqual([])
     advance(1)
-    expect(await buffer.keep()).toBeNull()
+    expect(await buffer.keepAll()).toEqual([])
+  })
+
+  it('hears nothing of the last channel that was still on its way in', async () => {
+    const { buffer, context, advance, sound, ghosts, late } = rig()
+    advance(2)
+    buffer.reset()
+    // A chunk of the old channel, captured before the buffer was pointed elsewhere, arrives after.
+    late(f(context.currentTime) - TAKE_CHUNK_FRAMES)
+    advance(1)
+    expect(ghosts()).toEqual([])
+    sound(4, 5)
+    advance(3)
+    expect(ghosts()).toHaveLength(1)
+    expect((await only(buffer))!.layers[0]!.startSec).toBeCloseTo(4 - KEEP_LEAD_SEC, 9)
   })
 
   it('refuses a second Keep while one waits', async () => {
     const { buffer, advance, sound } = rig()
     sound(3, 5)
     advance(4)
-    const first = buffer.keep()
+    const first = buffer.keepAll()
     expect(buffer.busy).toBe(true)
-    expect(await buffer.keep()).toBeNull()
-    expect(await first).not.toBeNull()
+    expect(await buffer.keepAll()).toEqual([])
+    expect(await buffer.keep(0)).toBeNull()
+    expect(await first).toHaveLength(1)
   })
 
   it('keeps what is in hand when the audio thread has stopped answering', async () => {
@@ -421,7 +531,7 @@ describe('KeepBuffer', () => {
     sound(1, 2)
     advance(3)
     goQuiet()
-    const kept = await buffer.keep()
+    const kept = await only(buffer)
     expect(kept).not.toBeNull()
     expect(kept!.layers[0]!.startSec).toBeCloseTo(1 - KEEP_LEAD_SEC, 9)
   })

@@ -66,6 +66,14 @@ describe('phraseRow', () => {
     expect(phraseRow(strokes, [span(30, 2)])).toBe(0)
   })
 
+  it('shares a line with a stroke it only meets for a moment, when told how long a meeting is', () => {
+    const strokes = [stroke(0, 0, 5)]
+    // Two sections of one playing overlap by their crossfade.
+    expect(phraseRow(strokes, [span(4.8, 4)])).toBe(2)
+    expect(phraseRow(strokes, [span(4.8, 4)], DEFAULT_FIELD_ROWS, TAKE_ROWS, 0.25)).toBe(0)
+    expect(phraseRow(strokes, [span(4.5, 4)], DEFAULT_FIELD_ROWS, TAKE_ROWS, 0.25)).toBe(2)
+  })
+
   it('takes the band with the least in the way of all its strokes when the field is full', () => {
     const strokes = [stroke(0, 0, 32), stroke(2, 0, 1), stroke(4, 28, 4)]
     expect(phraseRow(strokes, [span(30, 2), span(0, 2)], 6)).toBe(2)

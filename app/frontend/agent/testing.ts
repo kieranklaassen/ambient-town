@@ -416,23 +416,29 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // as the page says it holds, as a take, and says so when it holds none.
     keepPlayed: async (atSec) => {
       log.push(atSec === undefined ? 'keep' : `keep at ${atSec}`)
-      const section = page.keep.sections.find(
-        (held) => atSec !== undefined && atSec >= held.startSec && atSec <= held.startSec + held.durationSec,
+      const { sections } = page.keep
+      const at = sections.filter(
+        (held) => atSec === undefined || (atSec >= held.startSec && atSec <= held.startSec + held.durationSec),
       )
-      if (atSec !== undefined && !section) {
+      if (atSec !== undefined && at.length === 0) {
         return { kept: false, reason: `No section of what was played is drawn at ${atSec.toFixed(1)} s.` }
       }
-      const heldSec = section?.durationSec ?? page.keep.heldSec
-      if (heldSec <= 0) return { kept: false, reason: 'Nothing sounded on Keys in the last 32 seconds.' }
-      const soundId = nextTakeSampleId(takes.map((take) => take.id))
-      const name = `Keys ${takeNumber(soundId)}`
-      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: heldSec })
+      // With no sections told of, it keeps as many seconds as the page says it holds.
+      const cut = at.length > 0 ? at : page.keep.heldSec > 0 ? [{ durationSec: page.keep.heldSec, notes: 0 }] : []
+      if (cut.length === 0) return { kept: false, reason: 'Nothing sounded on Keys in the last 32 seconds.' }
+      const kept = cut.map((section) => {
+        const soundId = nextTakeSampleId(takes.map((take) => take.id))
+        const name = `Keys ${takeNumber(soundId)}`
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: section.durationSec })
+        return { soundId, name, durationSec: section.durationSec, strokes: [], notes: section.notes }
+      })
+      const left = sections.filter((held) => !at.includes(held))
       page.keep = {
         ...page.keep,
-        heldSec: section ? page.keep.heldSec : 0,
-        sections: page.keep.sections.filter((held) => (section ? held !== section : !held.newest)),
+        heldSec: left.reduce((total, held) => total + held.durationSec, 0),
+        sections: left,
       }
-      return { kept: true, soundId, name, durationSec: heldSec, strokes: [], notes: section?.notes ?? 0 }
+      return { kept: true, takes: kept }
     },
     setKeepSource: (source) => {
       page.keep = { state: 'idle', source, heldSec: 0, sections: [] }

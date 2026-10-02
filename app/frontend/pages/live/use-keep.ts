@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { KeepBuffer, KeepGhost, KeptNote, KeptPhrase } from '@/audio/keep-buffer'
+import { KEEP_CROSS_SEC } from '@/audio/keep-plan'
 import { KEEP_SOURCES, type KeepSource, type LiveEngine, type LoadedSample } from '@/audio/live-engine'
 import { compactTake, type TakeSummary } from '@/audio/take-store'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
@@ -57,19 +58,25 @@ export function readKeepSource(storage: Pick<Storage, 'getItem'> | null): KeepSo
   }
 }
 
-/** What a Keep did. */
-export type KeepOutcome =
-  | {
-      kept: true
-      soundId: number
-      name: string
-      durationSec: number
-      /** The strokes it laid on the field; none when the section became a brush. */
-      strokes: readonly SampleRegion[]
-      /** How many notes were struck in it; 0 for a channel that is not played with notes. */
-      notes: number
-    }
-  | { kept: false; reason: string }
+/** A section that was kept: the take it became, and where it was laid. */
+export interface KeptTake {
+  soundId: number
+  name: string
+  durationSec: number
+  /** The strokes it laid on the field; none when the section became a brush. */
+  strokes: readonly SampleRegion[]
+  /** How many notes were struck in it; 0 for a channel that is not played with notes. */
+  notes: number
+}
+
+/** What a Keep did: the sections it kept, oldest first. */
+export type KeepOutcome = { kept: true; takes: readonly KeptTake[] } | { kept: false; reason: string }
+
+/**
+ * Sections of one playing meet by a crossfade's length, and a stroke that
+ * only meets another by that much shares its line: the two fade across there.
+ */
+export const KEEP_MEET_SEC = KEEP_CROSS_SEC + 0.05
 
 /**
  * A section of what the buffer holds, as the field draws it: the sound and
@@ -89,7 +96,7 @@ export interface KeepGhostStroke {
   notes: readonly KeptNote[]
   /** The lowest and highest note of its section, so its pieces are drawn to one scale. */
   pitches: readonly [number, number] | null
-  /** The one the Keep button keeps. */
+  /** The one that is still being played. */
   newest: boolean
   /** It is being kept: its ring is waited for, or it is on its way onto the field. */
   landing: boolean
@@ -120,7 +127,7 @@ export function keepGhostStrokes(
   const drawn: KeepGhostStroke[] = []
   for (const [section, pieces] of sections) {
     // Where it is drawn is where it lands: the same line `keep` picks.
-    const row = phraseRow(strokes, pieces, fieldRows)
+    const row = phraseRow(strokes, pieces, fieldRows, TAKE_ROWS, KEEP_MEET_SEC)
     let low = Infinity
     let high = -Infinity
     for (const piece of pieces) {
@@ -209,8 +216,9 @@ interface UseKeepOptions {
  * buffer that holds the last pass of the loop, with nothing armed, and what
  * it holds is drawn on the field as it is played: each section of the
  * playing as a ghost, its sound and its notes, where it would land. Pressing
- * a ghost keeps that section; the Keep button keeps the newest. A kept
- * section is a take with a stroke for each pass of the loop it crossed.
+ * a ghost keeps that section; the Keep button keeps everything that is
+ * drawn. A kept section is a take with a stroke for each pass of the loop it
+ * crossed.
  */
 export function useKeep(options: UseKeepOptions) {
   const optionsRef = useRef(options)
@@ -277,7 +285,7 @@ export function useKeep(options: UseKeepOptions) {
     [engineRef, storage],
   )
 
-  /** Keeps a section: the one a ghost names, or the newest. */
+  /** Keeps one section, the one a ghost names, or with none named everything the buffer holds. */
   const keep = useCallback(async (section?: number): Promise<KeepOutcome> => {
     const refuse = (reason: string, error = false): KeepOutcome => {
       setNote({ text: reason, error })
@@ -298,8 +306,11 @@ export function useKeep(options: UseKeepOptions) {
     try {
       const rolling = await buffer()
       if (!rolling) return refuse('Audio has not started yet.', true)
-      const phrase = await rolling.keep(named)
-      if (!phrase || !worthKeeping(phrase.durationSec, phrase.audio)) {
+      const cut = named === undefined ? await rolling.keepAll() : [await rolling.keep(named)]
+      const phrases = cut.filter(
+        (phrase): phrase is KeptPhrase => phrase !== null && worthKeeping(phrase.durationSec, phrase.audio),
+      )
+      if (phrases.length === 0) {
         return refuse(
           named === undefined
             ? `Nothing sounded on ${label} in the last ${Math.round(rolling.windowSec)} seconds.`
@@ -308,51 +319,55 @@ export function useKeep(options: UseKeepOptions) {
       }
       const { takeIds, takesReady, ensureSound, onTake, fieldRows, pickBrush } = optionsRef.current
       await takesReady()
-      const sampleId = nextTakeSampleId(takeIds.current)
-      takeIds.current.add(sampleId)
-      const name = `${label} ${takeNumber(sampleId) ?? ''}`.trim()
-      const url = takeUrl(sampleId)
-      const loaded = await engine.adoptSample(sampleId, phrase.audio)
-      const stored = compactTake(phrase.audio)
-      onTake(
-        {
-          id: sampleId,
-          name,
-          durationSec: loaded.durationSec,
-          channelCount: stored.channels.length,
-          sampleRate: stored.sampleRate,
-          createdAt: Date.now(),
-        },
-        stored,
-        loaded,
-      )
-      let strokes: SampleRegion[] = []
-      if (keepLands(kept)) {
-        ensureSound(sampleId, name, url)
-        const row = phraseRow(arrangement.strokes, phrase.layers, fieldRows())
-        strokes = keptStrokes(
-          phrase,
-          { sampleId, name, url, sourceDurationSec: loaded.durationSec },
-          row,
+      const takes: KeptTake[] = []
+      const laid: SampleRegion[] = []
+      for (const phrase of phrases) {
+        const sampleId = nextTakeSampleId(takeIds.current)
+        takeIds.current.add(sampleId)
+        const name = `${label} ${takeNumber(sampleId) ?? ''}`.trim()
+        const url = takeUrl(sampleId)
+        const loaded = await engine.adoptSample(sampleId, phrase.audio)
+        const stored = compactTake(phrase.audio)
+        onTake(
+          {
+            id: sampleId,
+            name,
+            durationSec: loaded.durationSec,
+            channelCount: stored.channels.length,
+            sampleRate: stored.sampleRate,
+            createdAt: Date.now(),
+          },
+          stored,
+          loaded,
         )
-        // One step: a section that ran past the end of the loop is two strokes of one take.
-        arrangement.commit([...arrangement.strokes, ...strokes], 'Keep what was played')
-        setNote({ text: `Kept ${phrase.durationSec.toFixed(1)} s as ${name}.`, error: false })
+        let strokes: SampleRegion[] = []
+        if (keepLands(kept)) {
+          ensureSound(sampleId, name, url)
+          // The line its ghost was drawn on: sections of one playing share it.
+          const row = phraseRow(
+            [...arrangement.strokes, ...laid],
+            phrase.layers,
+            fieldRows(),
+            TAKE_ROWS,
+            KEEP_MEET_SEC,
+          )
+          strokes = keptStrokes(phrase, { sampleId, name, url, sourceDurationSec: loaded.durationSec }, row)
+          laid.push(...strokes)
+        } else {
+          pickBrush({ id: sampleId, name, url })
+        }
+        takes.push({ soundId: sampleId, name, durationSec: phrase.durationSec, strokes, notes: phrase.notes.length })
+      }
+      const seconds = takes.reduce((total, take) => total + take.durationSec, 0).toFixed(1)
+      const what = takes.length === 1 ? takes[0]!.name : `${takes.length} takes`
+      if (laid.length > 0) {
+        // One step, however many sections: a section that ran past the end of the loop is two strokes of one take.
+        arrangement.commit([...arrangement.strokes, ...laid], 'Keep what was played')
+        setNote({ text: `Kept ${seconds} s as ${what}.`, error: false })
       } else {
-        pickBrush({ id: sampleId, name, url })
-        setNote({
-          text: `Kept ${phrase.durationSec.toFixed(1)} s as ${name}, under Takes. It is the brush now.`,
-          error: false,
-        })
+        setNote({ text: `Kept ${seconds} s as ${what}, under Takes. It is the brush now.`, error: false })
       }
-      return {
-        kept: true,
-        soundId: sampleId,
-        name,
-        durationSec: phrase.durationSec,
-        strokes,
-        notes: phrase.notes.length,
-      }
+      return { kept: true, takes }
     } catch (failure) {
       return refuse(failure instanceof Error ? failure.message : String(failure), true)
     } finally {
@@ -361,7 +376,7 @@ export function useKeep(options: UseKeepOptions) {
     }
   }, [arrangement, buffer, engineRef])
 
-  /** Keeps the section drawn at a time on the loop; the newest when no time is given. */
+  /** Keeps the section drawn at a time on the loop; everything that is drawn when no time is given. */
   const keepAt = useCallback(
     async (atSec?: number): Promise<KeepOutcome> => {
       if (typeof atSec !== 'number') return keep()
@@ -385,11 +400,8 @@ export function useKeep(options: UseKeepOptions) {
     return keepGhostStrokes(held.ghosts, held.keeping, strokes, fieldRows, nextColour)
   }, [source, held, strokes, fieldRows, nextColour])
 
-  /** Seconds of the newest section: what the Keep button would keep right now. */
-  const heldSec = held.ghosts.reduce(
-    (total, ghost) => (ghost.newest ? total + ghost.durationSec : total),
-    0,
-  )
+  /** Seconds of everything the buffer holds: what the Keep button would keep right now. */
+  const heldSec = held.ghosts.reduce((total, ghost) => total + ghost.durationSec, 0)
 
   const sections: readonly KeepSection[] = useMemo(
     () =>

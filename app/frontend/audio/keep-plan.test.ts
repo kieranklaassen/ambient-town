@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  KEEP_CROSS_SEC,
   KEEP_GAP_SEC,
   KEEP_LEAD_SEC,
   KEEP_TAIL_SEC,
@@ -25,6 +26,7 @@ const LOOP = { enabled: true, lengthSec: 32 }
 const f = (sec: number) => Math.round(sec * RATE)
 const LEAD = f(KEEP_LEAD_SEC)
 const TAIL = f(KEEP_TAIL_SEC)
+const CROSS = f(KEEP_CROSS_SEC)
 
 /** Blocks covering `0…totalSec`, loud inside each `[fromSec, toSec)` given. */
 function blocks(totalSec: number, ...sounding: [number, number][]): LevelBlock[] {
@@ -104,8 +106,8 @@ describe('planSections under a running loop', () => {
     const segment = running(1, 4)
     const sections = planSections(level, [segment], 0, f(20), OPTIONS)
     expect(sections).toEqual([
-      { fromFrame: f(3) - LEAD, toFrame: f(5) + TAIL, clock: segment.clock, cutIn: false, cutOut: false, ringing: false },
-      { fromFrame: f(9) - LEAD, toFrame: f(12) + TAIL, clock: segment.clock, cutIn: false, cutOut: false, ringing: false },
+      { fromFrame: f(3) - LEAD, toFrame: f(5) + TAIL, clock: segment.clock, cutIn: false, crossIn: false, cutOut: false, crossOut: false, ringing: false },
+      { fromFrame: f(9) - LEAD, toFrame: f(12) + TAIL, clock: segment.clock, cutIn: false, crossIn: false, cutOut: false, crossOut: false, ringing: false },
     ])
     // Second 3 of the capture was second 6 of the loop: started from 4 at second 1.
     const [layer] = phraseLayers(sections[0]!, OPTIONS)
@@ -176,7 +178,7 @@ describe('planSections across the transport', () => {
     // Nothing of the new stretch is its own until the old sound has gone, so the old one is found by leaving it silent.
     const sections = planSections(blocks(10, [8, 10]), [first, running(10, 0)], 0, f(20), OPTIONS)
     expect(sections).toEqual([
-      { fromFrame: f(8) - LEAD, toFrame: f(10), clock: first.clock, cutIn: false, cutOut: true, ringing: false },
+      { fromFrame: f(8) - LEAD, toFrame: f(10), clock: first.clock, cutIn: false, crossIn: false, cutOut: true, crossOut: false, ringing: false },
     ])
     // With the sound running on, the new stretch has it, cut in at the jump.
     const after = planSections(level, [first, running(10, 0)], 0, f(20), OPTIONS)
@@ -189,7 +191,7 @@ describe('planSections across the transport', () => {
     const first = running(0, 2)
     const sections = planSections(level, [first, stopped(8, 10)], 0, f(20), OPTIONS)
     expect(sections).toEqual([
-      { fromFrame: f(6) - LEAD, toFrame: f(9) + TAIL, clock: first.clock, cutIn: false, cutOut: false, ringing: false },
+      { fromFrame: f(6) - LEAD, toFrame: f(9) + TAIL, clock: first.clock, cutIn: false, crossIn: false, cutOut: false, crossOut: false, ringing: false },
     ])
   })
 
@@ -270,6 +272,95 @@ describe('planSections with sections already kept', () => {
     })
     expect(section).toMatchObject({ fromFrame: f(20) - LEAD, toFrame: f(21) + TAIL, cutIn: false })
     expect(section!.clock.positionSec).toBe(4)
+  })
+})
+
+describe('planSections where the playing began anew while the sound rang on', () => {
+  // A pad that never goes silent from second 2 to second 14; notes struck at 2, 7 and 11 after a pause each time.
+  const level = blocks(20, [2, 14])
+
+  it('ends a section on the note the next begins with, the two overlapping by a crossfade', () => {
+    const sections = planSections(level, [running(0)], 0, f(20), { ...OPTIONS, breaks: [f(2), f(7), f(11)] })
+    expect(sections.map((section) => [section.fromFrame, section.toFrame])).toEqual([
+      [f(2) - LEAD, f(7)],
+      [f(7) - CROSS, f(11)],
+      [f(11) - CROSS, f(14) + TAIL],
+    ])
+    expect(sections.map((section) => section.cutIn)).toEqual([false, true, true])
+    expect(sections.map((section) => section.crossOut)).toEqual([true, true, false])
+    expect(sections.every((section) => !section.cutOut && !section.ringing)).toBe(true)
+  })
+
+  it('ends a section where its sound died when the next came out of silence, with no fade either side', () => {
+    // A second and a half of silence between them: not a pause by the sound, but the keys were let go.
+    const sections = planSections(blocks(20, [2, 5], [6.5, 9]), [running(0)], 0, f(20), {
+      ...OPTIONS,
+      breaks: [f(2), f(6.5)],
+    })
+    expect(sections).toMatchObject([
+      { fromFrame: f(2) - LEAD, toFrame: f(5) + TAIL, cutIn: false, crossIn: false, crossOut: false },
+      { fromFrame: f(6.5) - LEAD, toFrame: f(9) + TAIL, cutIn: false, crossIn: false, crossOut: false },
+    ])
+  })
+
+  it('says only the last of them still rings', () => {
+    const sections = planSections(blocks(12, [2, 12]), [running(0)], 0, f(12), { ...OPTIONS, breaks: [f(7)] })
+    expect(sections.map((section) => section.ringing)).toEqual([false, true])
+    expect(sections[1]!.toFrame).toBe(f(12))
+  })
+
+  it('does not cut on the note a section begins with, nor on one struck outside it', () => {
+    const sections = planSections(blocks(20, [2, 6], [12, 14]), [running(0)], 0, f(20), {
+      ...OPTIONS,
+      breaks: [f(2), f(9), f(12)],
+    })
+    expect(sections.map((section) => [section.fromFrame, section.crossOut])).toEqual([
+      [f(2) - LEAD, false],
+      [f(12) - LEAD, false],
+    ])
+  })
+
+  it('leaves the sections either side of a kept one running through the fades they shared with it', () => {
+    // The middle section was kept: it took from its first note to a crossfade before the next.
+    const sections = planSections(level, [running(0)], 0, f(20), {
+      ...OPTIONS,
+      breaks: [f(2), f(7), f(11)],
+      taken: [{ from: f(7), to: f(11) - CROSS }],
+    })
+    expect(sections.map((section) => [section.fromFrame, section.toFrame])).toEqual([
+      [f(2) - LEAD, f(7)],
+      [f(11) - CROSS, f(14) + TAIL],
+    ])
+    expect(sections[0]).toMatchObject({ cutIn: false, crossIn: false, crossOut: true })
+    expect(sections[1]).toMatchObject({ cutIn: true, crossIn: true, crossOut: false })
+  })
+
+  it('begins what is left after a kept section inside the fade it ended with', () => {
+    // The first section was kept: it took up to a crossfade before the note at 7.
+    const sections = planSections(level, [running(0)], 0, f(20), {
+      ...OPTIONS,
+      breaks: [f(2), f(7), f(11)],
+      taken: [{ from: f(1), to: f(7) - CROSS }],
+    })
+    expect(sections.map((section) => [section.fromFrame, section.toFrame, section.cutIn])).toEqual([
+      [f(7) - CROSS, f(11), true],
+      [f(11) - CROSS, f(14) + TAIL, true],
+    ])
+  })
+
+  it('holds only what was begun last while stopped', () => {
+    const [section] = planSections(level, [stopped(0, 6)], 0, f(20), { ...OPTIONS, breaks: [f(2), f(7), f(11)] })
+    expect(section).toMatchObject({ fromFrame: f(11) - CROSS, toFrame: f(14) + TAIL, cutIn: true, crossOut: false })
+    const [layer] = phraseLayers(section!, OPTIONS)
+    expect(layer!.startSec).toBeCloseTo(6, 9)
+  })
+
+  it('takes a whole pass as one thing when no pause is long enough', () => {
+    const sections = planSections(blocks(20, [1, 2], [8, 9], [15, 16]), [running(0)], 0, f(20), {
+      ...OPTIONS,
+      sectionGapSec: Infinity,
+    })
+    expect(sections.map((section) => [section.fromFrame, section.toFrame])).toEqual([[f(1) - LEAD, f(16) + TAIL]])
   })
 })
 

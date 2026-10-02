@@ -60,11 +60,16 @@ export function keepTitle(keep: KeepStatus, isMac: boolean = isMacPlatform()): s
   const keys = `${formatShortcutKeys(shortcutKeys('transport.keep'), isMac)}, or \``
   const channel = KEEP_SOURCE_LABELS[keep.source]
   if (keep.state === 'keeping') return 'Keeping: waiting for the sound to die away, or for the next note'
-  const where = keepLands(keep.source) ? 'as a stroke where it was played' : 'as a new brush under Takes'
+  const lands = keepLands(keep.source)
   if (keep.heldSec <= 0) {
-    return `Keep: nothing is armed. Play, then press this to keep what ${channel} just sounded ${where} (${keys})`
+    return lands
+      ? `Keep: nothing is armed. Play, and what ${channel} sounds shows on the field; press this to keep all of it as strokes, or press one section there (${keys})`
+      : `Keep: nothing is armed. Press this to keep what ${channel} sounded in the last pass as a new brush under Takes (${keys})`
   }
-  return `Keep the last ${Math.max(1, Math.round(keep.heldSec))} s of ${channel} ${where} (${keys})`
+  const seconds = Math.max(1, Math.round(keep.heldSec))
+  return lands
+    ? `Keep everything drawn on the field, ${seconds} s of ${channel}, as strokes where it was played (${keys})`
+    : `Keep the last ${seconds} s of ${channel} as a new brush under Takes (${keys})`
 }
 
 const FOLLOW_KEYS = shortcutKeys('view.follow')

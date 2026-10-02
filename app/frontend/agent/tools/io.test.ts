@@ -535,27 +535,46 @@ describe('keep_played', () => {
     expect(host.log).toEqual([])
   })
 
-  it('keeps the newest section as a take, and says what the buffer holds afterwards', async () => {
+  it('keeps what is held as a take, and says what the buffer holds afterwards', async () => {
     const host = holding(3.456)
     const result = await call(host, 'keep_played')
-    expect(result.kept).toMatchObject({ name: 'Keys 1', durationSec: 3.46, strokes: [] })
+    expect(result.kept).toEqual([{ soundId: TAKE, name: 'Keys 1', durationSec: 3.46, notes: 3, strokes: [] }])
     expect(result).toMatchObject({ from: 'keys', keeping: false, heldSec: 0, sections: [] })
     expect(host.log).toEqual(['keep'])
     expect((await call(host, 'list_sounds', { source: 'take' })).total).toBe(1)
+  })
+
+  it('keeps every section that is drawn, each as a take of its own', async () => {
+    const host = createTestHost({ engine })
+    host.page.keep = {
+      ...host.page.keep,
+      heldSec: 5,
+      sections: [
+        { startSec: 4, durationSec: 3, notes: 5, newest: false },
+        { startSec: 12, durationSec: 2, notes: 1, newest: true },
+      ],
+    }
+    const result = await call(host, 'keep_played')
+    expect(result.kept.map((take: Row) => [take.name, take.durationSec, take.notes])).toEqual([
+      ['Keys 1', 3, 5],
+      ['Keys 2', 2, 1],
+    ])
+    expect(result).toMatchObject({ heldSec: 0, sections: [] })
   })
 
   it('keeps the section drawn at a time on the loop, and leaves the others', async () => {
     const host = createTestHost({ engine })
     host.page.keep = {
       ...host.page.keep,
-      heldSec: 2,
+      heldSec: 5,
       sections: [
         { startSec: 4, durationSec: 3, notes: 5, newest: false },
         { startSec: 12, durationSec: 2, notes: 1, newest: true },
       ],
     }
     const result = await call(host, 'keep_played', { at: 5 })
-    expect(result.kept).toMatchObject({ durationSec: 3, notes: 5 })
+    expect(result.kept).toHaveLength(1)
+    expect(result.kept[0]).toMatchObject({ durationSec: 3, notes: 5 })
     expect(result.sections).toEqual([{ startSec: 12, durationSec: 2, notes: 1, newest: true }])
     expect(result.heldSec).toBe(2)
     expect(host.log).toEqual(['keep at 5'])
