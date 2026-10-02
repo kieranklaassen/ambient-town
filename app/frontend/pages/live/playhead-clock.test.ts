@@ -43,6 +43,24 @@ describe('the drawn playhead', () => {
     }
   })
 
+  it('runs on at the speed of the tape, so a timeline pushed or pulled is drawn as evenly', () => {
+    for (const rate of [1.06, 0.94]) {
+      let drawn: DrawnPlayhead | null = null
+      const steps: number[] = []
+      for (let frame = 0; frame < 240; frame += 1) {
+        const nowMs = (frame * 1000) / 60
+        const transportSec = 8 + (Math.floor(nowMs / 10) / 100) * rate
+        const next = drawPlayhead(transportSec, nowMs, drawn, rate)
+        if (drawn && frame > 60) steps.push(next.positionSec - drawn.positionSec)
+        drawn = next
+      }
+      for (const step of steps) expect(Math.abs(step - rate / 60)).toBeLessThan(0.001)
+      // And with it, not a step behind: within a block of where the transport is.
+      const end = 8 + (239 / 60) * rate
+      expect(Math.abs((drawn as DrawnPlayhead).positionSec - end)).toBeLessThan(0.011)
+    }
+  })
+
   it('goes at once to a transport that has jumped: a seek, the loop coming round', () => {
     const before = { positionSec: 31.99, atMs: 5000 }
     expect(drawPlayhead(0.006, 5016, before)).toEqual({ positionSec: 0.006, atMs: 5016 })

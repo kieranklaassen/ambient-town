@@ -16,6 +16,7 @@ import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
+import type { PerformanceReading } from '@/audio/performance'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { Arrangement } from '@/pages/live/arrangement'
@@ -82,6 +83,8 @@ export interface AgentPageState {
   playheadSec: number
   /** Where the playhead was last put: where play-from-there starts and Stop returns to. */
   startSec: number
+  /** How fast the tape runs against its own speed: 1 unless a hand is pushing or pulling it. */
+  tapeSpeed: number
   /** How far the timeline is zoomed in: 1 shows the whole loop. */
   zoom: number
   /** Whether the timeline keeps the playhead in view; `held` is on but waiting after a scroll or an edit. */
@@ -200,6 +203,8 @@ export interface AgentHost {
   settle(): Promise<void>
   /** How to render a preview or a made sound here: at the engine's rate once there is one. */
   renderContext(): FactoryRenderContext
+  /** What the header's CPU and memory meter reads, as it is now. */
+  performance(): PerformanceReading
 
   // Session ---------------------------------------------------------------------
   /** Audio starts with the page; this tries again after a start that failed. */
@@ -231,6 +236,12 @@ export interface AgentHost {
   seek(sec: number): void
   /** Plays from where the playhead was last put, wherever it has run to since: what Space does. */
   playFromStart(): void
+  /**
+   * Holds the tape at a speed, as a hand kept on Play and dragged does: it
+   * glides there and stays until told 1. False when the tape has to stay at
+   * its own speed for now (a take is being recorded).
+   */
+  holdTape(speed: number): boolean
   setZoom(zoom: number): void
   setFollow(follow: boolean): void
 

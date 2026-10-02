@@ -4,7 +4,7 @@
 // is instantiated synchronously here, before audio starts flowing.
 //
 // This is an app-local processor on the library's device ABI: it handles the
-// library's messages (set-param, bypass, note-on, note-off) exactly like the
+// library's messages (set-param, bypass, note-on, note-off, dispose) exactly like the
 // generic processor would, plus the sample-audition messages the generic one
 // does not know about. Runs in the AudioWorkletGlobalScope: keep it free of
 // runtime imports so it works both as a dev-served module and a bundled
@@ -30,6 +30,12 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
   private bypassMix = 0
   private bypassTarget = 0
   private readonly bypassStep: number
+  // False once the device is disposed: `process` then ends the node.
+  private running = true
+  // The shared cells the engine's load is read from, and this processor's mark in them
+  // (live-mix's `LoadSlot`): the mark is stored while `process` runs, 0 when it is done.
+  private readonly load: Int32Array | null
+  private readonly loadMark: number
 
   constructor(options?: AudioWorkletNodeOptions) {
     super()
@@ -46,6 +52,9 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       this.engine.device_set_param(paramId, value)
     }
     this.bypassStep = 1 / Math.max(1, 0.005 * sampleRate)
+    const load = processorOptions.load
+    this.load = load && load.slot > 0 ? new Int32Array(load.buffer) : null
+    this.loadMark = load?.slot ?? 0
 
     // Memory is fixed-size (no growth), so heap views stay valid for the
     // processor's lifetime; process() itself never allocates.
@@ -108,6 +117,9 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       case 'meters':
         // The library's meter-readback message; the sine core has no readings to report.
         break
+      case 'dispose':
+        this.running = false
+        break
       default: {
         const unhandled: never = message
         throw new Error(`Unhandled instrument message: ${JSON.stringify(unhandled)}`)
@@ -116,6 +128,17 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    // A disconnected node whose processor keeps answering true is rendered for as long as the context lives.
+    if (!this.running) return false
+    const load = this.load
+    if (!load) return this.render(inputs, outputs)
+    Atomics.store(load, 0, this.loadMark)
+    const alive = this.render(inputs, outputs)
+    Atomics.store(load, 0, 0)
+    return alive
+  }
+
+  private render(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     const output = outputs[0]
     if (!output || output.length === 0) return true
     const frames = Math.min(output[0].length, this.maxBlockFrames)

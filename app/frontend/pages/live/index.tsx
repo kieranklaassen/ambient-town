@@ -17,13 +17,14 @@ import {
   type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
+import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
 import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
-import { planarFromSample, renderSound } from '@/audio/factory'
+import { describeFactoryDevice, planarFromSample, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import {
   clampLiveControl,
@@ -45,6 +46,12 @@ import {
 } from '@/audio/live-engine'
 import { renderMadeSound } from '@/audio/made-render'
 import { madeSampleIdFromUrl } from '@/audio/made-sounds'
+import {
+  PerformanceMonitor,
+  browserHeapBytes,
+  desktopMetricsSource,
+  watchBrowserPressure,
+} from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
@@ -71,6 +78,7 @@ import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import PaneSplitter from './pane-splitter'
+import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
@@ -125,6 +133,7 @@ import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
+import { useTape } from './use-tape'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
 import { useLiveRecording } from './use-live-recording'
@@ -238,6 +247,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
+  // What has been recorded from the live input, kept in this browser.
+  const takes = useTakes()
   // Signing in, and the sessions saved to the account: the one on the field
   // is still kept in this browser, as it is with nobody signed in.
   const saved = useSavedSessions({
@@ -245,6 +256,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     account: servedAccount ?? null,
     arrangement,
     made,
+    takes,
     storage: browserStorage(),
     swap: swapArrangement,
     // What each plug-in holds besides its knobs is read into the arrangement first.
@@ -280,10 +292,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   // The live input's capture: its device, its channels and the latency around it.
   const input = useLiveInput({ engineRef, started, storage: browserStorage() })
-  // What has been recorded from it, kept in this browser.
-  const takes = useTakes()
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
+  const [performanceOpen, setPerformanceOpen] = useState(false)
+  const [performanceMonitor] = useState(
+    () =>
+      new PerformanceMonitor({
+        engine: () => {
+          const live = engineRef.current
+          return live && { stats: live.engine.stats, samples: live.engine.samples, context: live.context }
+        },
+        desktop: desktopMetricsSource(),
+        heapBytes: browserHeapBytes,
+        watchPressure: watchBrowserPressure,
+      }),
+  )
   const [localSamples, setLocalSamples] = useState<SampleItem[]>([])
   const [localFolderName, setLocalFolderName] = useState<string | null>(null)
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
@@ -326,6 +350,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
   // The desktop app's plug-in host; null in a browser tab.
   const { host: pluginHost, state: pluginState } = usePluginHost(browserStorage())
+  // What the CPU panel calls a kind of device: the engine lists them by id.
+  const pluginList = pluginState?.plugins
+  const deviceName = useCallback(
+    (deviceId: string) =>
+      describeFactoryDevice(deviceId)?.name ??
+      pluginList?.find((plugin) => nativeDeviceId(plugin.id) === deviceId)?.name ??
+      deviceId,
+    [pluginList],
+  )
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
@@ -365,8 +398,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     now: () => engineRef.current?.context.currentTime ?? 0,
     timeline: (clock) => {
       const engine = engineRef.current
-      return engine ? timelineSeconds(engine.engine.transport, clock) : null
+      return engine ? timelineSeconds(engine.engine.transport, clock, engine.runPass ?? undefined) : null
     },
+    speed: () => engineRef.current?.speed ?? 1,
     noteOn: (note, share) => noteRouter.start(note, share),
     noteOff: (note) => noteRouter.stop(note),
   })
@@ -486,9 +520,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     changeTransport,
     locate,
     playFromStart,
+    setTapeSpeed,
     resetSchedule,
     adoptEngine,
   } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+  // Play, held, is a hand on the tape: dragged, it pushes and pulls the timeline's speed.
+  const { tape, hold: holdTape } = useTape({
+    transportRef,
+    changeTransport,
+    setSpeed: setTapeSpeed,
+    locked: () => engineRef.current?.speedHeld ?? false,
+  })
 
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
@@ -1491,6 +1533,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setSettingsOpen(false)
           return
         }
+        if (performanceOpen) {
+          setPerformanceOpen(false)
+          return
+        }
         if (shortcutsOpen) {
           setShortcutsOpen(false)
           return
@@ -1565,6 +1611,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     transport,
     playheadSec,
     startSec,
+    tapeSpeed: tape.speed,
     zoom,
     follow: followState,
     saveState,
@@ -1645,6 +1692,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     state: () => pageState,
     settle: agent.settle,
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
+    performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
     setPreviewMode: changePreviewMode,
@@ -1664,6 +1712,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setTransport: changeTransport,
     seek: placePlayhead,
     playFromStart,
+    holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
     loadSample: ensureSampleLoaded,
@@ -1786,6 +1835,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onFollowToggle={toggleFollow}
             zoom={zoom}
             onZoomChange={changeZoom}
+            tape={tape}
           />
           <HistoryControls
             canUndo={canUndo}
@@ -1882,6 +1932,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />
           </div>
+          <PerformanceMeter
+            monitor={performanceMonitor}
+            open={performanceOpen}
+            onOpenChange={setPerformanceOpen}
+            deviceName={deviceName}
+          />
           <button
             type="button"
             onClick={() => agent.window.setOpen(!agent.window.open)}
