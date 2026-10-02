@@ -283,7 +283,7 @@ function SavedRow({
         disabled={disabled}
         aria-label={`Delete ${saved.name}`}
         title="Delete this saved session from your account"
-        className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 hover:text-al-danger focus-visible:opacity-100"
+        className="al-cell al-on-hover w-5 border-l border-r-0 hover:text-al-danger"
         data-testid="saved-session-delete"
         {...infoProps(
           'Delete saved session',

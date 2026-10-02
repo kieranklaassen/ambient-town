@@ -140,6 +140,7 @@ import {
   type InstrumentDevice,
   type InstrumentParams,
 } from './instrument'
+import { preferPlaybackSession } from './audio-session'
 import { InputFormat, type InputMode } from './input-format'
 import { KEEP_SECTION_GAP_SEC } from './keep-plan'
 import { KeepBuffer, type KeepBufferOptions } from './keep-buffer'
@@ -509,6 +510,8 @@ export class LiveEngine {
    * press lets it sound.
    */
   static openContext(): AudioContext {
+    // On an iPhone or an iPad: sound whatever the ring switch says, as a music app does.
+    preferPlaybackSession()
     const context = new AudioContext({ latencyHint: 'interactive' })
     void context.resume().catch(() => {
       // Refused or closed before it ran; a later gesture asks again.

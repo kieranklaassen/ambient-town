@@ -24,6 +24,8 @@ import {
   stepZoom,
   storeFollow,
   storeZoom,
+  PINCH_MIN_GAP_PX,
+  pinchZoom,
   wheelZoom,
   zoomAnchor,
   zoomLabel,
@@ -86,6 +88,19 @@ describe('zoom', () => {
     expect(wheelZoom(16, -100)).toBe(16)
     // A pinch comes as many small steps.
     expect(wheelZoom(2, -2)).toBeCloseTo(2.02, 2)
+  })
+
+  it('zooms as far in as two fingers are further apart than they landed', () => {
+    expect(pinchZoom(1, 200, 400)).toBe(2)
+    expect(pinchZoom(4, 300, 150)).toBe(2)
+    expect(pinchZoom(2, 200, 200)).toBe(2)
+    // Within what the piece allows, and no further out than the whole loop.
+    expect(pinchZoom(8, 100, 400)).toBe(16)
+    expect(pinchZoom(8, 100, 400, 32)).toBe(32)
+    expect(pinchZoom(1.5, 300, 100)).toBe(1)
+    // Fingers that close on each other are measured no nearer than a fingertip apart.
+    expect(pinchZoom(4, PINCH_MIN_GAP_PX * 2, 0)).toBe(2)
+    expect(pinchZoom(2, 0, PINCH_MIN_GAP_PX * 2)).toBe(4)
   })
 
   it('reads as a multiple', () => {

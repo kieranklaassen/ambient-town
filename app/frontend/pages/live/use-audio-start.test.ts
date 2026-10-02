@@ -47,7 +47,8 @@ describe('audioStatus', () => {
 
 describe('WAKE_EVENTS', () => {
   it('covers a mouse press, a finished touch and a key', () => {
-    // A touch counts as using the page when the finger lifts, not when it lands.
-    expect([...WAKE_EVENTS]).toEqual(['pointerdown', 'pointerup', 'keydown'])
+    // A touch counts as using the page when the finger lifts, not when it lands,
+    // and Safari on a phone is only sure to count it by touchend and click.
+    expect([...WAKE_EVENTS]).toEqual(['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'])
   })
 })

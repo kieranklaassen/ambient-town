@@ -154,6 +154,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     infoView: true,
     browserShown: true,
     barOpen: true,
+    displaySize: { size: 100, applies: false },
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
@@ -521,6 +522,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setBarOpen: (open) => {
       page.barOpen = open
+    },
+    setDisplaySize: (size) => {
+      page.displaySize = { ...page.displaySize, size }
     },
     setShortcutsOpen: (open) => {
       page.shortcutsOpen = open

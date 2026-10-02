@@ -11,6 +11,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import HistoryControls from '@/pages/live/history-controls'
 import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
 import SettingsMenu, { outsideAgentStatus } from '@/pages/live/settings-menu'
@@ -40,7 +41,10 @@ function setup({
   initiallyOpen = false,
   outsideAgent = {},
   account = 'kieran@example.com',
+  touch = false,
 }: {
+  /** A touch screen whose page is the whole tab: the panel has its Size row. */
+  touch?: boolean
   canClear?: boolean
   initiallyOpen?: boolean
   outsideAgent?: Partial<OutsideAgent>
@@ -51,8 +55,10 @@ function setup({
   const onClear = vi.fn()
   const onSignOut = vi.fn()
   const onSchemeChange = vi.fn()
+  const onSizeChange = vi.fn()
 
   function Shell() {
+    const [size, setSize] = useState<DisplaySize>(125)
     const [open, setOpen] = useState(initiallyOpen)
     const [scheme, setScheme] = useState<Scheme>('graphite')
     const [agentOn, setAgentOn] = useState(outsideAgent.on ?? false)
@@ -84,6 +90,17 @@ function setup({
             onClear={onClear}
             account={account}
             onSignOut={onSignOut}
+            displaySize={
+              touch
+                ? {
+                    size,
+                    onChange: (next) => {
+                      setSize(next)
+                      onSizeChange(next)
+                    },
+                  }
+                : undefined
+            }
           />
         </header>
         <button type="button" data-testid="close-from-page" onClick={() => setOpen(false)}>
@@ -95,7 +112,7 @@ function setup({
 
   render(<Shell />)
   const toggle = screen.getByTestId('settings-toggle')
-  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent }
+  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange }
 }
 
 describe('SettingsMenu', () => {
@@ -120,6 +137,29 @@ describe('SettingsMenu', () => {
     expect(screen.getByTestId('header').contains(panel)).toBe(false)
     expect(panel.parentElement).toBe(screen.getByTestId('shell'))
     expect(panel.closest('[data-lm-theme]')?.getAttribute('data-lm-theme')).toBe('graphite')
+  })
+
+  it('has no Size row where the page cannot be drawn larger', () => {
+    const { toggle } = setup()
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('radiogroup', { name: 'Size' })).toBeNull()
+  })
+
+  it('offers three sizes on a touch screen and stays open while they are tried', () => {
+    const { toggle, onSizeChange } = setup({ touch: true })
+    fireEvent.click(toggle)
+    const group = screen.getByRole('radiogroup', { name: 'Size' })
+    expect(within(group).getAllByRole('radio').map((cell) => cell.textContent)).toEqual(
+      DISPLAY_SIZES.map((size) => `${size}%`),
+    )
+    expect(screen.getByTestId('display-size-125').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('display-size-125').className).toContain('al-cell--on')
+
+    fireEvent.click(screen.getByTestId('display-size-150'))
+    expect(onSizeChange).toHaveBeenLastCalledWith(150)
+    expect(screen.getByTestId('display-size-150').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('display-size-125').getAttribute('aria-checked')).toBe('false')
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
   })
 
   it('offers the nine schemes as radios and stays open while they are tried', () => {

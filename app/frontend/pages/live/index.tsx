@@ -155,6 +155,7 @@ import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
+import { useDisplaySize } from './display-size'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -469,6 +470,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
   const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
+  // How large a touch screen draws the page: a phone starts a quarter larger, for a finger.
+  const displaySize = useDisplaySize(browserStorage())
   // How far the timeline is zoomed in, and whether it follows the playhead.
   const [zoom, setZoom] = useState(() => readStoredZoom(browserStorage()))
   const [follow, setFollow] = useState(() => readStoredFollow(browserStorage()))
@@ -2045,13 +2048,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         if (!exportOpen) setExportOpen(true)
         else if (canExport) void exportAudio()
         return
-      case 'browser.focusFilter':
-        document
-          .querySelector<HTMLInputElement>(
-            '[data-testid="sample-filter"], [data-testid="patch-filter"]',
-          )
-          ?.focus()
+      case 'browser.focusFilter': {
+        const focusFilter = () =>
+          document
+            .querySelector<HTMLInputElement>(
+              '[data-testid="sample-filter"], [data-testid="patch-filter"]',
+            )
+            ?.focus()
+        // A browser put away comes back first: its search is not on screen, so it cannot take the typing yet.
+        if (layout.browser === 'hidden') {
+          setBrowserShown(true)
+          requestAnimationFrame(focusFilter)
+        } else focusFilter()
         return
+      }
       case 'keyboard.toggle':
         changeComputerKeys(!computerKeys)
         return
@@ -2294,6 +2304,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     infoView,
     browserShown: layout.browser !== 'hidden',
     barOpen,
+    displaySize: { size: displaySize.size, applies: displaySize.applies },
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -2420,6 +2431,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setInfoView,
     setBrowserShown,
     setBarOpen,
+    setDisplaySize: displaySize.setSize,
     setShortcutsOpen,
     setOutsideAgent: outsideAgent.setOn,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
@@ -2927,6 +2939,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             canClear={regions.length > 0}
             onClear={clearField}
             account={saved.account?.email ?? null}
+            displaySize={displaySize.applies ? { size: displaySize.size, onChange: displaySize.setSize } : undefined}
             onSignOut={() => {
               saved.signOut().catch((error: unknown) => {
                 setSessionError(error instanceof Error ? error.message : String(error))
@@ -3053,20 +3066,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPointerUp={endDrag}
           />
         </SampleBrowser>
-        {mapping.mode !== null && layout.browser !== 'hidden' && (
+        {mapping.mode !== null && (
           <>
             {/* In the browser's place, over it: the browser keeps its list and its search underneath. */}
-            <MapPanel
-              model={mapping}
-              kind={mapping.mode}
-              className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : ''}`}
-              style={paneVars({
-                col: 1,
-                span: layout.browserCols,
-                row: layout.contentStart,
-                rows: layout.contentRows,
-              })}
-            />
+            {layout.browser !== 'hidden' && (
+              <MapPanel
+                model={mapping}
+                kind={mapping.mode}
+                className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : ''}`}
+                style={paneVars({
+                  col: 1,
+                  span: layout.browserCols,
+                  row: layout.contentStart,
+                  rows: layout.contentRows,
+                })}
+              />
+            )}
+            {/* The boxes over the controls are the page's own: they stay whether the browser is there or not. */}
             <MapOverlay
               kind={mapping.mode}
               table={mapping.table(mapping.mode)}

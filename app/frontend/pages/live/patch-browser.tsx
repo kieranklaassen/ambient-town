@@ -29,6 +29,7 @@ import {
 import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
+import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { warmTarget } from './warm-intent'
 
 /** What one row needs beyond the patch itself. */
@@ -227,6 +228,8 @@ export default function PatchBrowser<T extends Patch>({
   const [kind, setKind] = useState<string | null>(null)
   const { folded, toggle } = useFolds()
   const { starred, recent, prefs } = usePickPrefs()
+  // With a finger, the × of a made row asks twice.
+  const twoPresses = useTwoPresses()
   const list = useRef<HTMLDivElement>(null)
   const groups = useMemo((): PatchGroup<T>[] => {
     const factory = groupPatches(rows, categories)
@@ -454,14 +457,17 @@ export default function PatchBrowser<T extends Patch>({
           {group.made && onDelete && (
             <button
               type="button"
-              onClick={() => onDelete(patch)}
-              aria-label={`Delete ${patch.name}`}
+              onClick={() => twoPresses.press(key, () => onDelete(patch))}
+              aria-label={twoPresses.armed === key ? `Delete ${patch.name}: press again` : `Delete ${patch.name}`}
               title={`Delete this ${noun}`}
-              className="al-cell h-[19px] w-5 border-l border-r-0 opacity-0 hover:text-al-danger focus-visible:opacity-100 group-hover:opacity-100"
+              className={`al-cell al-on-hover h-[19px] w-5 border-l border-r-0 hover:text-al-danger ${twoPresses.armed === key ? 'al-cell--armed' : ''}`}
               data-testid={`${noun}-delete`}
               {...infoProps(
                 `Delete ${noun}`,
-                `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
+                infoText(
+                  `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
+                  TWO_PRESSES_INFO,
+                ),
               )}
             >
               ×

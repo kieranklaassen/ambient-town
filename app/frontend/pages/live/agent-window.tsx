@@ -482,6 +482,8 @@ export default function AgentWindow({
               left: place.left,
               top: place.top,
               width: WIDTH,
+              // No wider than the screen: on a phone the window is the screen's width, title bar and all.
+              maxWidth: '100vw',
               height: `min(${HEIGHT}px, calc(100dvh - ${place.top}px))`,
             }
       }
