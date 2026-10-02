@@ -7,9 +7,10 @@
 #   script/test-container ambient-live:test
 #
 # It checks that the image refuses to start without OWNER_PASSWORD, then that a
-# started one answers /up, sends everyone else to the login page, serves the Vite
-# bundle, turns away the password written in app/models/user.rb and lets the
-# owner in. Needs only Docker and Ruby's standard library.
+# started one answers /up, gives a visitor the instrument and nothing kept on the
+# server, serves the Vite bundle, turns away the password written in
+# app/models/user.rb and lets the owner in. Needs only Docker and Ruby's standard
+# library.
 
 require "net/http"
 require "open3"
@@ -88,8 +89,12 @@ class ContainerTest
     def serves_the_owner(app)
       check "/up answers 200", app.get("/up").code == "200"
 
-      response = app.get("/")
-      check "a visitor is sent to the login page", response.code == "302" && response["location"].to_s.end_with?("/session/new"), "#{response.code} #{response['location']}"
+      visitor = app.get("/")
+      check "a visitor gets the instrument", visitor.code == "200" && visitor.body.include?("live/index"), visitor.code
+      check "with nobody signed in", visitor.body.include?(%("account":null))
+
+      saved = app.get("/arrangements")
+      check "and nothing that is kept on the server", saved.code == "401", saved.code
 
       login = app.get("/session/new")
       check "the login page renders", login.code == "200", login.code
@@ -107,7 +112,8 @@ class ContainerTest
       check "the owner signs in with the password the container was given", app.signed_in?
 
       live = app.get("/")
-      check "and lands on the instrument", live.code == "200" && live.body.include?("live/index"), live.code
+      check "and lands on the instrument, signed in", live.code == "200" && live.body.include?(%("account":{"email":"#{OWNER_EMAIL}"})), live.code
+      check "with the sessions saved to the account", app.get("/arrangements").code == "200"
     end
 
     def with_container

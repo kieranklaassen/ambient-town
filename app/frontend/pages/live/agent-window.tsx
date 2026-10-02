@@ -250,7 +250,9 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
   return (
     <>
       <div className="border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[1.45] text-al-muted" data-testid="agent-unavailable">
-        {model.server ? (
+        {model.server?.signedOut ? (
+          <p data-testid="agent-signed-out">Sign in to talk to the agent: its model is reached through your account.</p>
+        ) : model.server ? (
           <p>
             The agent has no API key yet. Set <span className="font-mono text-al-text">ANTHROPIC_API_KEY</span> in the
             server’s environment and restart it (the model is {model.server.model}).

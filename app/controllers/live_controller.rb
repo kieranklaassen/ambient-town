@@ -1,16 +1,26 @@
 # frozen_string_literal: true
 
 class LiveController < InertiaController
+  # The instrument plays for anyone, unless the app is set to be the owner's
+  # alone. Signing in adds what is kept on the server: the uploaded library,
+  # saved sessions and the agent.
+  allow_unauthenticated_access unless: :owner_only?
+  before_action :resume_session
+
   def index
     render inertia: "live/index", props: {
-      samples: Current.user.samples.with_attached_audio_file.order(created_at: :desc).map do |sample|
-        {
-          id: sample.id,
-          name: sample.name,
-          url: url_for(sample.audio_file)
-        }
-      end,
-      agent: { available: Agent.available?, model: Agent.model }
+      samples: library,
+      agent: { available: Agent.available?, model: Agent.model },
+      account: Current.user&.account
     }
   end
+
+  private
+    def library
+      return [] unless Current.user
+
+      Current.user.samples.with_attached_audio_file.order(created_at: :desc).map do |sample|
+        { id: sample.id, name: sample.name, url: url_for(sample.audio_file) }
+      end
+    end
 end

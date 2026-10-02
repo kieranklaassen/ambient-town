@@ -178,8 +178,9 @@ jobs:
       - name: Build the production image
         run: docker build --tag ambient-live:test .
 
-      # Starts it with what config/deploy.yml hands it and uses it as the owner
-      # would: no start without OWNER_PASSWORD, login page, Vite bundle, sign-in.
+      # Starts it with what config/deploy.yml hands it and uses it as a visitor
+      # and then the owner would: no start without OWNER_PASSWORD, the instrument
+      # with nothing of the owner's, login page, Vite bundle, sign-in.
       - name: Boot it and sign in as the owner
         run: ruby script/test-container ambient-live:test
 
