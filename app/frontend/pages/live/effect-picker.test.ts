@@ -39,6 +39,14 @@ describe('CHANNEL_FITS', () => {
       }
     }
   })
+
+  it('finds a channel for every kind of effect the library has', () => {
+    const fitted = new Set(DEVICE_CHANNELS.flatMap(({ id }) => CHANNEL_FITS[id]))
+    const kinds = new Set(ROWS.map((row) => row.category))
+    // Hosted plug-ins and whatever the kit files under "other" say nothing about where they belong.
+    for (const kind of ['plugin', 'other'] as const) kinds.delete(kind)
+    expect([...kinds].filter((kind) => !fitted.has(kind))).toEqual([])
+  })
 })
 
 describe('effectRows', () => {
