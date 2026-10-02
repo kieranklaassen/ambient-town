@@ -116,9 +116,12 @@ export function levelText(level: number): string {
   return minus(db <= FADER_MIN_DB ? '-∞ dB' : formatControlValue(db, 'dB'))
 }
 
-/** A meter's reading in dB to one decimal; "−∞" when there is nothing. */
-function readingText(db: number): string {
-  return Number.isFinite(db) ? minus(db.toFixed(1)) : '−∞'
+/** Under this a reading is silence: a reverb's tail dies away through −100 and −200 dB long after it can be heard. */
+export const READING_FLOOR_DB = -90
+
+/** A meter's reading in dB to one decimal; "−∞" when there is nothing, or nothing that can be heard. */
+export function readingText(db: number): string {
+  return db > READING_FLOOR_DB ? minus(db.toFixed(1)) : '−∞'
 }
 
 /** A Chain row shows this many plate colours; the count beside them says the rest. */
