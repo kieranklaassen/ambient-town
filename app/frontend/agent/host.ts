@@ -116,6 +116,10 @@ export interface AgentPageState {
   agentOpen: boolean
   /** Whether the info view shows in the bottom left corner: what the control under the pointer does. */
   infoView: boolean
+  /** Whether the browser shows: a pane at the left of the field, or on a narrow screen a drawer over it. */
+  browserShown: boolean
+  /** Whether the bottom bar is open; folded, it is one row. */
+  barOpen: boolean
   shortcutsOpen: boolean
   browser: BrowserView
   transport: TransportState
@@ -313,6 +317,8 @@ export interface AgentHost {
   setStripView(view: StripView): void
   setAgentPane(pane: AgentPane): void
   setInfoView(shown: boolean): void
+  setBrowserShown(shown: boolean): void
+  setBarOpen(open: boolean): void
   setShortcutsOpen(open: boolean): void
   /** Looks for the local bridge an outside agent comes in over, or stops looking. */
   setOutsideAgent(on: boolean): void

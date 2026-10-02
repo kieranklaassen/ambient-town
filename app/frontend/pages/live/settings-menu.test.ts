@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { panelFocusStep, panelPlace } from './settings-menu'
+import { panelFit, panelFocusStep, panelPlace } from './settings-menu'
 
 describe('panelPlace', () => {
   it('hangs the panel under the cell with their right edges together', () => {
@@ -12,6 +12,21 @@ describe('panelPlace', () => {
   it('stays on screen when the cell is cut off by a narrow window', () => {
     expect(panelPlace({ bottom: 20, right: 1300 }, 1280)).toEqual({ top: 20, right: 0 })
     expect(panelPlace({ bottom: -5, right: 100 }, 1280).top).toBe(0)
+  })
+
+  it('does not start left of the screen under a cell at the left of a phone\'s menu', () => {
+    // A 180 px panel under a cell that ends 60 px in: its left edge is the screen's.
+    expect(panelPlace({ bottom: 40, right: 60 }, 393, 180)).toEqual({ top: 40, right: 213 })
+    // Under a cell far enough in, it still hangs from the cell's right edge.
+    expect(panelPlace({ bottom: 40, right: 300 }, 393, 180)).toEqual({ top: 40, right: 93 })
+    // A panel wider than the screen starts at its right edge and is cut to it by panelFit.
+    expect(panelPlace({ bottom: 40, right: 60 }, 160, 180)).toEqual({ top: 40, right: 0 })
+  })
+})
+
+describe('panelFit', () => {
+  it('keeps a panel inside the screen under the bar, and scrolls what does not fit', () => {
+    expect(panelFit(20)).toEqual({ maxHeight: 'calc(100dvh - 20px)', maxWidth: '100vw', overflowY: 'auto' })
   })
 })
 

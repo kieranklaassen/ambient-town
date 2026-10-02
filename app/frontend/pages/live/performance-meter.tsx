@@ -22,7 +22,7 @@ import {
   type PerformanceMonitor,
   type PerformanceReading,
 } from '@/audio/performance'
-import { panelPlace, type PanelAnchor } from './settings-menu'
+import { panelFit, panelPlace, type PanelAnchor } from './settings-menu'
 
 interface PerformanceMeterProps {
   monitor: PerformanceMonitor
@@ -31,6 +31,9 @@ interface PerformanceMeterProps {
   /** What a kind of device is called; the engine knows it by its id. */
   deviceName?: (deviceId: string) => string
 }
+
+/** The panel's width: thirteen cells. */
+const PANEL_WIDTH = 260
 
 /** How many kinds of device the panel lists before it sums the rest. */
 const DEVICE_ROWS = 6
@@ -261,7 +264,7 @@ export default function PerformanceMeter({
         bottom: bar.getBoundingClientRect().bottom,
         right: button.getBoundingClientRect().right,
       }
-      setAnchor({ host, ...panelPlace(cell, document.documentElement.clientWidth) })
+      setAnchor({ host, ...panelPlace(cell, document.documentElement.clientWidth, PANEL_WIDTH) })
     }
     place()
     window.addEventListener('resize', place)
@@ -364,8 +367,8 @@ export default function PerformanceMeter({
             id="performance-panel"
             role="dialog"
             aria-label="Processor and memory"
-            className="fixed z-40 w-[260px] bg-al-panel text-[11px] outline outline-al-rule"
-            style={{ top: anchor.top, right: anchor.right }}
+            className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
+            style={{ top: anchor.top, right: anchor.right, width: PANEL_WIDTH, ...panelFit(anchor.top) }}
             data-testid="performance-panel"
             {...infoProps(
               'Processor and memory',

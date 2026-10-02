@@ -828,7 +828,7 @@ function LoadedBlock({
             id={`${panelId}-instruments`}
             role="listbox"
             aria-label="Instrument"
-            className="al-pick__list w-[220px] shrink-0 border-r border-al-border"
+            className="al-pick__list w-[220px] shrink-0 border-r border-al-border @max-[479px]:w-[150px]"
             data-testid="instrument-list"
             data-warm-list=""
             {...infoProps(

@@ -334,7 +334,7 @@ export default function Transport({
   // How far in the zoom goes: a sixteenth of the piece, and in a long one on to a single bar.
   const mostZoom = zoomMax(bars)
   return (
-    <div className="flex items-stretch" role="group" aria-label="Transport">
+    <div className="al-topbar__cells" role="group" aria-label="Transport">
       {link !== undefined && (
         <button
           type="button"
@@ -368,6 +368,7 @@ export default function Transport({
         onLostPointerCapture={tape?.onPointerUp}
         className={`al-cell relative w-10 ${playing ? 'al-cell--on' : ''} ${tape ? 'touch-none' : ''} ${tape?.held ? 'cursor-ew-resize' : ''}`}
         data-testid="transport-play-pause"
+        data-lead=""
         data-tape={
           tape ? (tape.locked ? 'locked' : tape.held ? 'held' : drifting ? 'returning' : 'rest') : undefined
         }
@@ -412,6 +413,7 @@ export default function Transport({
         onClick={() => onTransportChange('stopped')}
         className="al-cell w-10"
         data-testid="transport-stop"
+        data-lead=""
         aria-label="Stop"
         title="Stop and go back to where the playhead was put (Space); again for the start"
         {...infoProps(
@@ -437,6 +439,7 @@ export default function Transport({
           aria-pressed={takingPlace}
           aria-label="Record"
           data-testid="transport-record"
+          data-lead=""
           data-recording={recording}
           title={RECORD_TITLES[recording]}
           {...infoProps(
@@ -465,6 +468,7 @@ export default function Transport({
             }`}
             aria-label="Keep what was just played"
             data-testid="transport-keep"
+            data-lead=""
             data-keep={keep.state}
             data-held={keep.heldSec > 0}
             title={keepTitle(keep)}

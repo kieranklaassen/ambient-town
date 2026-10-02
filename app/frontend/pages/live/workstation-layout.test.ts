@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   AGENT_PANE_STORAGE_KEY,
+  BROWSER_STORAGE_KEY,
   DEFAULT_AGENT_COLS,
   DEFAULT_AGENT_PANE,
   DEFAULT_BROWSER_COLS,
@@ -10,10 +11,15 @@ import {
   DEFAULT_STRIP_VIEW,
   DEFAULT_VIEW_ROWS,
   FALLBACK_LAYOUT,
+  FOLDED_DEVICE_ROWS,
   HEADER_ROWS,
+  INFO_STRIP_ROWS,
+  MAX_DRAWER_COLS,
   MAX_HEADER_ROWS,
   INFO_VIEW_STORAGE_KEY,
   MAX_INFO_COLS,
+  NARROW_COLS,
+  SHORT_ROWS,
   STRIP_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
   WORKSTATION_CELL,
@@ -24,10 +30,13 @@ import {
   readStoredAgentPane,
   readStoredInfoView,
   readStoredStripView,
+  readStoredSwitch,
   snapCount,
   storeAgentPane,
   storeInfoView,
   storeStripView,
+  storeSwitch,
+  workstationForm,
 } from './workstation-layout'
 
 /** A `localStorage` that holds what it is given, or refuses the way a blocked one does. */
@@ -138,6 +147,26 @@ describe('the info view', () => {
   })
 })
 
+describe('a switch that is kept', () => {
+  it('is nothing until it is thrown, so each kind of screen starts its own way', () => {
+    const store = storage()
+    expect(readStoredSwitch(store, BROWSER_STORAGE_KEY)).toBeNull()
+    storeSwitch(store, BROWSER_STORAGE_KEY, false)
+    expect(store.items.get(BROWSER_STORAGE_KEY)).toBe('off')
+    expect(readStoredSwitch(store, BROWSER_STORAGE_KEY)).toBe(false)
+    storeSwitch(store, BROWSER_STORAGE_KEY, true)
+    expect(readStoredSwitch(store, BROWSER_STORAGE_KEY)).toBe(true)
+  })
+
+  it('is nothing on a value it does not know, and without storage', () => {
+    expect(readStoredSwitch(storage({ [BROWSER_STORAGE_KEY]: 'ajar' }), BROWSER_STORAGE_KEY)).toBeNull()
+    expect(readStoredSwitch(storage({ [BROWSER_STORAGE_KEY]: 'on' }, true), BROWSER_STORAGE_KEY)).toBeNull()
+    expect(readStoredSwitch(null, BROWSER_STORAGE_KEY)).toBeNull()
+    expect(() => storeSwitch(storage({}, true), BROWSER_STORAGE_KEY, true)).not.toThrow()
+    expect(() => storeSwitch(null, BROWSER_STORAGE_KEY, true)).not.toThrow()
+  })
+})
+
 describe('snapCount', () => {
   it('rounds to the nearest cell', () => {
     expect(snapCount(36, 24)).toBe(2)
@@ -157,12 +186,17 @@ describe('layoutWorkstation', () => {
     expect(two.contentRows).toBe(one.contentRows - 1)
     expect(two.deviceRows).toBe(one.deviceRows)
     expect(two.headerRows + two.contentRows + two.deviceRows).toBe(45)
-    // Never fewer than one, never more than four, and never the field's least rows.
+    // Never fewer than one, never more than four.
     expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, headerRows: 0 }).headerRows).toBe(1)
     expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, headerRows: 9 }).headerRows).toBe(MAX_HEADER_ROWS)
-    const low = layoutWorkstation({ ...size, heightPx: 200 }, { browserCols: 12, deviceRows: 2, headerRows: 4 })
-    expect(low.headerRows).toBe(2)
-    expect(low.contentRows).toBe(6)
+    // The least shell that is not short still leaves the field its rows under four of them.
+    const least = layoutWorkstation(
+      { ...size, heightPx: SHORT_ROWS * 20 },
+      { browserCols: 12, deviceRows: 60, headerRows: 4 },
+    )
+    expect(least.headerRows).toBe(4)
+    expect(least.contentRows).toBe(6)
+    expect(least.deviceRows).toBe(SHORT_ROWS - 4 - 6)
   })
 
   it('consumes every complete viewport row', () => {
@@ -209,7 +243,8 @@ describe('layoutWorkstation', () => {
     )
     expect(layout.colCount).toBe(29)
     expect(layout.agentCols).toBe(0)
-    expect(layout.timelineCols).toBe(17)
+    // Nor is the browser beside the field there: the field has every column.
+    expect(layout.timelineCols).toBe(29)
   })
 
   it('gives the info view the corner under the browser, as wide as the browser up to its most', () => {
@@ -221,19 +256,25 @@ describe('layoutWorkstation', () => {
     // Nothing else moves: the corner is taken from the bottom bar alone.
     expect({ ...shown, infoCols: 0 }).toEqual(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }))
     expect(layoutWorkstation(size, { browserCols: 30, deviceRows: 6, infoView: true }).infoCols).toBe(MAX_INFO_COLS)
-    // A browser clamped by a narrow shell takes the info view with it.
-    const narrow = layoutWorkstation({ widthPx: 600, heightPx: 800, cellPx: 20 }, { browserCols: 8, deviceRows: 6, infoView: true })
-    expect(narrow.infoCols).toBe(narrow.browserCols)
+    // A narrower browser takes the info view with it.
+    const slim = layoutWorkstation({ widthPx: 720, heightPx: 800, cellPx: 20 }, { browserCols: 8, deviceRows: 6, infoView: true })
+    expect(slim.infoCols).toBe(8)
+    // With the browser put away the corner keeps the browser's usual width,
+    expect(layoutWorkstation(size, { browserCols: 30, deviceRows: 6, infoView: true, browser: false }).infoCols).toBe(
+      DEFAULT_BROWSER_COLS,
+    )
+    // and beside a folded bar there is no corner to speak of.
+    expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, infoView: true, barOpen: false }).infoCols).toBe(0)
   })
 
   it('clamps the browser so the timeline keeps a minimum span', () => {
     const layout = layoutWorkstation(
-      { widthPx: 600, heightPx: 800, cellPx: 20 },
+      { widthPx: 800, heightPx: 800, cellPx: 20 },
       { browserCols: 40, deviceRows: 6 },
     )
-    expect(layout.colCount).toBe(30)
-    expect(layout.browserCols).toBe(18)
-    expect(layout.timelineCol).toBe(19)
+    expect(layout.colCount).toBe(40)
+    expect(layout.browserCols).toBe(28)
+    expect(layout.timelineCol).toBe(29)
   })
 
   it('clamps the device strip so the timeline keeps a minimum height', () => {
@@ -265,5 +306,114 @@ describe('layoutWorkstation', () => {
     const layout = layoutWorkstation(unmeasured, { browserCols: 12, deviceRows: 6, agentCols: 19 })
     expect(layout).toEqual({ ...FALLBACK_LAYOUT, agentCols: 19, timelineCols: 17 })
     expect(layoutWorkstation(unmeasured, { browserCols: 12, deviceRows: 6, agentCols: 200 }).timelineCols).toBe(12)
+  })
+})
+
+
+describe('a small screen', () => {
+  const phone = { widthPx: 393, heightPx: 740, cellPx: 20 }
+  const phoneOnItsSide = { widthPx: 852, heightPx: 360, cellPx: 20 }
+  const ipad = { widthPx: 820, heightPx: 1106, cellPx: 20 }
+  const ipadOnItsSide = { widthPx: 1180, heightPx: 746, cellPx: 20 }
+  const ipadShared = { widthPx: 590, heightPx: 746, cellPx: 20 }
+
+  it('is narrow under 36 cells across and short under 28 rows down', () => {
+    expect(workstationForm(phone)).toEqual({ narrow: true, short: false })
+    expect(workstationForm(phoneOnItsSide)).toEqual({ narrow: false, short: true })
+    expect(workstationForm(ipad)).toEqual({ narrow: false, short: false })
+    expect(workstationForm(ipadOnItsSide)).toEqual({ narrow: false, short: false })
+    expect(workstationForm(ipadShared)).toEqual({ narrow: true, short: false })
+    expect(workstationForm({ widthPx: NARROW_COLS * 20, heightPx: SHORT_ROWS * 20, cellPx: 20 })).toEqual({
+      narrow: false,
+      short: false,
+    })
+    expect(workstationForm({ widthPx: NARROW_COLS * 20 - 1, heightPx: SHORT_ROWS * 20 - 1, cellPx: 20 })).toEqual({
+      narrow: true,
+      short: true,
+    })
+    // Before the shell is measured it is neither: the first render is the desktop's.
+    expect(workstationForm({ widthPx: 0, heightPx: 0, cellPx: 20 })).toEqual({ narrow: false, short: false })
+  })
+
+  it('leaves an iPad the desktop shell, upright and on its side', () => {
+    for (const size of [ipad, ipadOnItsSide]) {
+      const layout = layoutWorkstation(size, { browserCols: 12, deviceRows: 13, headerRows: 2, infoView: true })
+      expect(layout).toMatchObject({ menuBar: false, browser: 'pane', barOpen: true, headerRows: 2 })
+      expect(layout.timelineCol).toBe(13)
+      expect(layout.infoCols).toBe(12)
+      expect(layout.infoRows).toBe(0)
+    }
+  })
+
+  it('keeps the top bar to one row with a menu, however many its cells would wrap onto', () => {
+    for (const size of [phone, phoneOnItsSide, ipadShared]) {
+      const layout = layoutWorkstation(size, { browserCols: 12, deviceRows: 6, headerRows: 4 })
+      expect(layout.menuBar).toBe(true)
+      expect(layout.headerRows).toBe(1)
+      expect(layout.contentStart).toBe(2)
+    }
+  })
+
+  it('lays the browser over the field in a narrow shell, and takes no column from it', () => {
+    const open = layoutWorkstation(phone, { browserCols: 12, deviceRows: 6 })
+    expect(open.colCount).toBe(19)
+    expect(open.browser).toBe('drawer')
+    expect(open.browserCols).toBe(12)
+    expect(open.timelineCol).toBe(1)
+    expect(open.timelineCols).toBe(19)
+    // The drawer leaves some of the field showing beside it, to press and close it,
+    expect(layoutWorkstation(phone, { browserCols: 40, deviceRows: 6 }).browserCols).toBe(16)
+    expect(layoutWorkstation({ ...phone, widthPx: 320 }, { browserCols: 40, deviceRows: 6 }).browserCols).toBe(13)
+    // and on an iPad sharing its screen it is no wider than its most.
+    expect(layoutWorkstation(ipadShared, { browserCols: 40, deviceRows: 6 }).browserCols).toBe(MAX_DRAWER_COLS)
+  })
+
+  it('gives the field the browser\'s columns when it is put away, on any screen', () => {
+    const wide = layoutWorkstation(ipadOnItsSide, { browserCols: 12, deviceRows: 6, browser: false })
+    expect(wide.browser).toBe('hidden')
+    expect(wide.timelineCol).toBe(1)
+    expect(wide.timelineCols).toBe(wide.colCount)
+    // The width it had is kept for when it comes back.
+    expect(wide.browserCols).toBe(12)
+    const docked = layoutWorkstation(ipadOnItsSide, { browserCols: 12, deviceRows: 6, browser: false, agentCols: 19 })
+    expect(docked.timelineCols + docked.agentCols).toBe(docked.colCount)
+    expect(layoutWorkstation(phone, { browserCols: 12, deviceRows: 6, browser: false }).browser).toBe('hidden')
+  })
+
+  it('folds the bottom bar to one row and gives its rows to the field', () => {
+    const open = layoutWorkstation(phoneOnItsSide, { browserCols: 12, deviceRows: 13 })
+    const folded = layoutWorkstation(phoneOnItsSide, { browserCols: 12, deviceRows: 13, barOpen: false })
+    expect(open.rowCount).toBe(18)
+    // Open, the bar is as tall as the field's least rows let it be.
+    expect(open).toMatchObject({ barOpen: true, deviceRows: 11, contentRows: 6 })
+    expect(folded).toMatchObject({ barOpen: false, deviceRows: FOLDED_DEVICE_ROWS, contentRows: 16, deviceStart: 18 })
+    expect(folded.headerRows + folded.contentRows + folded.deviceRows).toBe(folded.rowCount)
+    // A shell with no rows for an open bar under the field's least keeps it folded whatever is asked.
+    const low = layoutWorkstation({ ...phoneOnItsSide, heightPx: 170 }, { browserCols: 12, deviceRows: 6, barOpen: true })
+    expect(low).toMatchObject({ rowCount: 8, barOpen: false, deviceRows: 1, contentRows: 6 })
+  })
+
+  it('shows the info view as a strip above the bottom bar in a narrow shell', () => {
+    const hidden = layoutWorkstation(phone, { browserCols: 12, deviceRows: 13 })
+    const shown = layoutWorkstation(phone, { browserCols: 12, deviceRows: 13, infoView: true })
+    expect(hidden.infoRows).toBe(0)
+    expect(shown.infoRows).toBe(INFO_STRIP_ROWS)
+    // No corner: the bar keeps the shell's whole width, and the strip's rows come from the field.
+    expect(shown.infoCols).toBe(0)
+    expect(shown.deviceRows).toBe(hidden.deviceRows)
+    expect(shown.contentRows).toBe(hidden.contentRows - INFO_STRIP_ROWS)
+    expect(shown.deviceStart).toBe(hidden.deviceStart)
+    expect(shown.headerRows + shown.contentRows + shown.infoRows + shown.deviceRows).toBe(shown.rowCount)
+    // A wide shell has its corner, never the strip, even when it is short.
+    expect(layoutWorkstation(phoneOnItsSide, { browserCols: 12, deviceRows: 6, infoView: true }).infoRows).toBe(0)
+    // No strip where it would leave the field less than its least.
+    const low = layoutWorkstation({ ...phone, heightPx: 220 }, { browserCols: 12, deviceRows: 2, infoView: true })
+    expect(low.infoRows).toBe(0)
+    expect(low.contentRows).toBeGreaterThanOrEqual(6)
+  })
+
+  it('falls back with the browser put away when the shell has not been measured', () => {
+    const layout = layoutWorkstation({ widthPx: 0, heightPx: 0, cellPx: 20 }, { browserCols: 12, deviceRows: 6, browser: false })
+    expect(layout).toEqual({ ...FALLBACK_LAYOUT, browser: 'hidden', timelineCol: 1, timelineCols: FALLBACK_LAYOUT.colCount })
   })
 })

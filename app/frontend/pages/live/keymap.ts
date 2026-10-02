@@ -37,6 +37,8 @@ export type ShortcutAction =
   | 'view.midiMap'
   | 'view.keyMap'
   | 'view.info'
+  | 'view.browser'
+  | 'view.detail'
   | 'browser.focusFilter'
   | 'keyboard.toggle'
   | 'keyboard.octaveDown'
@@ -201,6 +203,8 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'view.midiMap': 'Mod+M',
   'view.keyMap': 'Mod+K',
   'view.info': '?',
+  'view.browser': 'Mod+Alt+B',
+  'view.detail': 'Mod+Alt+L',
   'browser.focusFilter': 'Mod+F',
   'keyboard.toggle': 'M',
   'keyboard.octaveDown': 'Z',
@@ -341,6 +345,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: '+ / -', description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)' },
       { keys: 'W', description: 'Show the whole loop', keysOff: true },
       { keys: 'Mod+Alt+M', description: 'Show the mixer in the bottom bar, or the chain again' },
+      { keys: 'Mod+Alt+B', description: 'Show the browser, or put it away' },
+      { keys: 'Mod+Alt+L', description: 'Fold the bottom bar down to one row, or open it again' },
       { keys: 'Mod+F', description: 'Search in the browser' },
       {
         keys: '↑ / ↓',
@@ -581,8 +587,12 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
   // Mod and a letter, each where Live has it.
   if (mod && letter !== null) {
     if (event.altKey) {
-      // Live shows and hides its mixer on Mod+Alt+M.
-      return !event.shiftKey && letter === 'm' ? 'view.mixer' : null
+      if (event.shiftKey) return null
+      // Live shows and hides its mixer on Mod+Alt+M, its browser on B and its detail view on L.
+      if (letter === 'm') return 'view.mixer'
+      if (letter === 'b') return 'view.browser'
+      if (letter === 'l') return 'view.detail'
+      return null
     }
     if (event.shiftKey) {
       if (letter === 'z') return 'history.redo'
@@ -691,6 +701,8 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'loop.duplicate':
     case 'view.follow':
     case 'view.mixer':
+    case 'view.browser':
+    case 'view.detail':
     case 'view.settings':
     case 'view.midiMap':
     case 'view.keyMap':

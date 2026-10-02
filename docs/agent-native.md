@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-161 things a person can do: 153 an agent can do too, through 116 tools, and 8 only a person can.
+163 things a person can do: 155 an agent can do too, through 116 tools, and 8 only a person can.
 
 <!-- summary:end -->
 
@@ -155,6 +155,8 @@ A new control needs its tool and its row:
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
 | Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Header, Info; ? key; the box's own close cell | `set_layout` | What a control does is the agent's through get_guide and each tool's own description. |
+| Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B | `set_layout` |  |
+| Fold the bottom bar down to one row, and open it again | Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot | `set_layout` |  |
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, New, which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
@@ -164,7 +166,7 @@ A new control needs its tool and its row:
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
-| Open and close the agent pane and the settings menu | Header, Agent; header, gear; Mod+, opens the settings | Person only | They are the person's view; nothing in them is out of the agent's reach. |
+| Open and close the agent pane, the settings menu, and on a small screen the top bar's menu and the paint toolbar's Piece cells | Header, Agent; header, gear; Mod+, opens the settings; top bar, Menu; paint toolbar, Piece | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
 ### Transport and history
 

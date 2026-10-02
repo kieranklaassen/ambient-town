@@ -19,7 +19,7 @@ export default function HistoryControls({
 }: HistoryControlsProps) {
   const mac = isMacPlatform()
   return (
-    <div className="flex items-stretch" role="group" aria-label="Arrangement">
+    <div className="flex items-stretch" role="group" aria-label="Arrangement" data-lead="">
       <button
         type="button"
         onClick={onUndo}

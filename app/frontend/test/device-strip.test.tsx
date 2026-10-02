@@ -213,7 +213,15 @@ function Strip({
   onMasterGain = () => {},
   frames,
   midiMap,
+  open,
+  onOpenChange,
+  narrow,
 }: {
+  /** Whether the bar is open and what its fold cell calls, as the page hands them over; left out, a bar with no fold. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** A narrow shell: the bar's side lies across its first row. */
+  narrow?: boolean
   /** The way into MIDI Map mode, as the page hands it over. */
   midiMap?: MidiMapLink
   /** The frames meters are sampled on, when a test drives them; left out, the browser's. */
@@ -319,6 +327,9 @@ function Strip({
           if (ops.length > 0) live.document.apply({ type: 'batch', ops }, { history: false })
         }}
         rows={rows}
+        open={open}
+        onOpenChange={onOpenChange}
+        narrow={narrow}
         settings={{ ...DEFAULT_REVERB_SETTINGS, masterGain }}
         onChange={(field, value) => {
           if (field === 'masterGain') onMasterGain(value)
@@ -837,6 +848,73 @@ describe('DeviceStrip before audio starts', () => {
     expect(rack.style.getPropertyValue('--lm-rack-rows')).toBe('2')
     rerender(<Strip rows={4} />)
     expect(rack.style.getPropertyValue('--lm-rack-rows')).toBe('1')
+  })
+
+  it('has no fold cell until the page hands it a way to fold', () => {
+    render(<Strip />)
+    expect(screen.queryByTestId('bar-fold')).toBeNull()
+    expect(screen.queryByTestId('device-folded')).toBeNull()
+  })
+
+  it('folds to one row that names what it holds, and keeps everything in it mounted', () => {
+    const onOpenChange = vi.fn()
+    const { rerender, container } = render(<Strip open onOpenChange={onOpenChange} />)
+    const keyboard = screen.getByTestId('device-keyboard')
+    const fold = screen.getByTestId('bar-fold')
+    expect(fold.getAttribute('aria-expanded')).toBe('true')
+    expect(fold.getAttribute('aria-controls')).toBe('device-body')
+    fireEvent.click(fold)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+
+    rerender(<Strip open={false} onOpenChange={onOpenChange} />)
+    const row = screen.getByTestId('device-folded')
+    expect(within(row).getByTestId('bar-open').textContent).toBe('Keys chain')
+    expect(findInfo(within(row).getByTestId('bar-open'), container)?.entry.text).toContain('opens it on the chain of Keys')
+    // The body is out of sight and out of the tab order, and nothing in it was thrown away.
+    expect(container.querySelector<HTMLElement>('#device-body')?.hidden).toBe(true)
+    expect(screen.getByTestId('device-keyboard')).toBe(keyboard)
+    // The row itself opens the bar, and so does the cell at its end.
+    fireEvent.click(within(row).getByTestId('bar-open'))
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    onOpenChange.mockClear()
+    const unfold = within(row).getByTestId('bar-fold')
+    expect(unfold.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(unfold)
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('names the Mix in the folded row while the Mix is what it holds', () => {
+    const { container } = render(<Strip view="mix" open={false} onOpenChange={() => {}} />)
+    const open = screen.getByTestId('bar-open')
+    expect(open.textContent).toBe('Mix')
+    expect(findInfo(open, container)?.entry.text).toContain('opens it on the Mix')
+  })
+
+  it('lays its side across the first row in a narrow shell, and leaves the chain the width', () => {
+    const { container } = render(<Strip narrow open onOpenChange={() => {}} rows={8} />)
+    const side = screen.getByTestId('strip-side')
+    expect(side.className).toContain('al-bar')
+    expect(side.className).not.toContain('w-[120px]')
+    // Where you are, the way back and the fold are all in that row,
+    expect(within(side).getByTestId('strip-view-mix')).toBeTruthy()
+    expect(within(side).getByTestId('device-channel')).toBeTruthy()
+    expect(within(side).getByTestId('bar-fold')).toBeTruthy()
+    // the strip on its side is left to the Mix, and the label no longer speaks of it,
+    expect(screen.queryByTestId('chain-side')).toBeNull()
+    const here = screen.getByTestId('device-channel').closest('label')!
+    expect(findInfo(here, container)?.entry.text).not.toContain('on its side')
+    // and the row is taken from the knobs: eight rows hold what seven do beside a side column.
+    expect(screen.getByTestId('device-chain').style.getPropertyValue('--lm-rack-rows')).toBe('2')
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('lays the Mix\'s counts across that row too', () => {
+    const { container } = render(<Strip narrow view="mix" open onOpenChange={() => {}} />)
+    const side = screen.getByTestId('strip-side')
+    expect(within(side).getByTestId('strip-view-title').textContent).toBe('Mix')
+    expect(within(side).getByTestId('bar-fold')).toBeTruthy()
+    expect(undescribedControls(container)).toEqual([])
   })
 
   it.each(DEVICE_CHANNELS.map(({ id }) => id))(

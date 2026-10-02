@@ -42,6 +42,8 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Switch the bottom bar between the chain and the mix', where: 'Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M', tools: ['set_layout'] },
       { action: 'Dock the agent at the right of the field, or float it as a window', where: 'Agent pane, Float and Dock', tools: ['set_layout'], note: 'Where the floating window sits is the person\'s to drag.' },
       { action: 'Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does', where: 'Header, Info; ? key; the box\'s own close cell', tools: ['set_layout'], note: 'What a control does is the agent\'s through get_guide and each tool\'s own description.' },
+      { action: 'Show the browser and put it away; on a narrow screen it is a drawer over the field', where: 'Top bar, Browser; Mod+Alt+B', tools: ['set_layout'] },
+      { action: 'Fold the bottom bar down to one row, and open it again', where: 'Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot', tools: ['set_layout'] },
       { action: 'Open the keyboard-shortcut sheet', where: 'Mod+/ key; Settings menu', tools: ['set_layout'], note: 'The keys are Ableton Live\'s where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table.' },
       { action: 'Have this browser keep the session', where: 'By itself, a moment after every change', tools: ['save_now'] },
       { action: 'Start a new session: clear the field, the instrument and the effects', where: 'Header, New, which asks first; Mod+N in the desktop app', tools: ['new_session'], note: 'Cannot be undone; the agent is told to ask first. Works signed out and in the static build.' },
@@ -51,7 +53,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds', where: 'Header, CPU and RAM cell; a click opens the detail', tools: ['get_performance'], note: 'The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason.' },
       { action: 'Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex', where: 'Settings menu, Outside agent', tools: ['set_outside_agent'], note: 'The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool\'s answer where the person copies them.' },
       person('Sign in and out', 'Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out', 'Signing in is the person proving who they are.'),
-      person('Open and close the agent pane and the settings menu', 'Header, Agent; header, gear; Mod+, opens the settings', 'They are the person\'s view; nothing in them is out of the agent\'s reach.'),
+      person('Open and close the agent pane, the settings menu, and on a small screen the top bar\'s menu and the paint toolbar\'s Piece cells', 'Header, Agent; header, gear; Mod+, opens the settings; top bar, Menu; paint toolbar, Piece', 'They are the person\'s view; nothing in them is out of the agent\'s reach.'),
     ],
   },
   {

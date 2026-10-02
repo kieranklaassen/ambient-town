@@ -233,7 +233,8 @@ export function PickerPanel({
       id={id}
       role="dialog"
       aria-label={label}
-      className="al-pick"
+      // A container: on a phone the panel is as wide as the screen, and its columns give way by its own width.
+      className="al-pick @container"
       style={{ left: place.left, top: place.top, width: place.width, height: place.height }}
       onKeyDown={handleKeyDown}
       onKeyUp={(event) => event.stopPropagation()}

@@ -71,9 +71,22 @@ interface Box {
   right: number
 }
 
-/** The panel's place in the viewport under a cell, kept on screen. */
-export function panelPlace(cell: Box, viewportWidth: number): { top: number; right: number } {
-  return { top: Math.max(0, cell.bottom), right: Math.max(0, viewportWidth - cell.right) }
+/** The settings panel's width: nine cells. */
+const PANEL_WIDTH = 180
+
+/**
+ * The panel's place in the viewport under a cell, kept on screen: its right
+ * edge on the cell's, unless the panel (`width`) would then start left of the
+ * screen, as under a cell at the left of a phone's menu.
+ */
+export function panelPlace(cell: Box, viewportWidth: number, width = 0): { top: number; right: number } {
+  const right = Math.min(viewportWidth - cell.right, viewportWidth - width)
+  return { top: Math.max(0, cell.bottom), right: Math.max(0, right) }
+}
+
+/** A panel under the top bar is no taller than the screen under it: what does not fit scrolls inside it. */
+export function panelFit(top: number): { maxHeight: string; maxWidth: string; overflowY: 'auto' } {
+  return { maxHeight: `calc(100dvh - ${top}px)`, maxWidth: '100vw', overflowY: 'auto' }
 }
 
 /** Which row takes focus after `key`, among `count` rows with the `at`th focused; null when the key moves nothing. */
@@ -263,7 +276,7 @@ export default function SettingsMenu({
         bottom: bar.getBoundingClientRect().bottom,
         right: button.getBoundingClientRect().right,
       }
-      setAnchor({ host, ...panelPlace(cell, document.documentElement.clientWidth) })
+      setAnchor({ host, ...panelPlace(cell, document.documentElement.clientWidth, PANEL_WIDTH) })
     }
     place()
     window.addEventListener('resize', place)
@@ -343,8 +356,8 @@ export default function SettingsMenu({
             id="settings-panel"
             role="dialog"
             aria-label="Settings"
-            className="fixed z-40 w-[180px] bg-al-panel text-[11px] outline outline-al-rule"
-            style={{ top: anchor.top, right: anchor.right }}
+            className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
+            style={{ top: anchor.top, right: anchor.right, width: PANEL_WIDTH, ...panelFit(anchor.top) }}
             onKeyDown={handleKeyDown}
             data-testid="settings-panel"
             {...infoProps(

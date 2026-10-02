@@ -3,20 +3,28 @@ import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import {
+  BAR_STORAGE_KEY,
+  BROWSER_STORAGE_KEY,
   DEFAULT_AGENT_COLS,
   DEFAULT_BROWSER_COLS,
   DEFAULT_VIEW_ROWS,
   HEADER_ROWS,
+  MIN_DEVICE_ROWS,
+  NARROW_INFO_STORAGE_KEY,
+  SHORT_BAR_STORAGE_KEY,
   WORKSTATION_CELL,
   agentPaneFits,
   layoutWorkstation,
   readStoredAgentPane,
   readStoredInfoView,
   readStoredStripView,
+  readStoredSwitch,
   snapCount,
   storeAgentPane,
   storeInfoView,
   storeStripView,
+  storeSwitch,
+  workstationForm,
   type AgentPane,
   type StripView,
   type WorkstationLayout,
@@ -51,9 +59,25 @@ export interface WorkstationPanes {
   setAgentPane: (pane: AgentPane) => void
   /** The shell is wide enough for the agent pane beside the browser and the field. */
   agentFits: boolean
-  /** Whether the info view shows in the bottom left corner. */
+  /**
+   * Whether the info view shows: in the bottom left corner, or in a narrow
+   * shell as a strip above the bottom bar. Each kind of screen keeps its own choice.
+   */
   infoView: boolean
   setInfoView: (shown: boolean) => void
+  /**
+   * Whether the browser shows: a pane beside the field, or in a narrow shell
+   * a drawer over it. The choice is kept between visits; on a small screen
+   * (narrow or short) it is not, and the browser starts put away.
+   */
+  browserShown: boolean
+  setBrowserShown: (shown: boolean) => void
+  /** Whether the bottom bar is open; folded, it is one row. A short screen keeps its own choice and starts folded. */
+  barOpen: boolean
+  setBarOpen: (open: boolean) => void
+  /** Whether the rest of a one-row top bar is open under it as a menu. */
+  menuOpen: boolean
+  setMenuOpen: (open: boolean) => void
   dragging: boolean
   startBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
   moveBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
@@ -118,14 +142,50 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
     },
     [storage],
   )
-  const [infoView, setInfoViewState] = useState(() => readStoredInfoView(storage))
+  // What kind of screen this is decides how the panes start, and which of the person's choices applies.
+  const form = workstationForm({ ...shellSize, cellPx })
+  const [cornerInfo, setCornerInfo] = useState(() => readStoredInfoView(storage))
+  const [stripInfo, setStripInfo] = useState(() => readStoredSwitch(storage, NARROW_INFO_STORAGE_KEY) ?? false)
+  const infoView = form.narrow ? stripInfo : cornerInfo
   const setInfoView = useCallback(
     (shown: boolean) => {
-      setInfoViewState(shown)
-      storeInfoView(storage, shown)
+      if (form.narrow) {
+        setStripInfo(shown)
+        storeSwitch(storage, NARROW_INFO_STORAGE_KEY, shown)
+      } else {
+        setCornerInfo(shown)
+        storeInfoView(storage, shown)
+      }
     },
-    [storage],
+    [storage, form.narrow],
   )
+  // On a small screen the browser starts put away, each visit, and the field has the room.
+  const small = form.narrow || form.short
+  const [browserPane, setBrowserPane] = useState(() => readStoredSwitch(storage, BROWSER_STORAGE_KEY) ?? true)
+  const [smallBrowser, setSmallBrowser] = useState(false)
+  const browserShown = small ? smallBrowser : browserPane
+  const setBrowserShown = useCallback(
+    (shown: boolean) => {
+      if (small) setSmallBrowser(shown)
+      else {
+        setBrowserPane(shown)
+        storeSwitch(storage, BROWSER_STORAGE_KEY, shown)
+      }
+    },
+    [storage, small],
+  )
+  const [tallBar, setTallBar] = useState(() => readStoredSwitch(storage, BAR_STORAGE_KEY) ?? true)
+  const [shortBar, setShortBar] = useState(() => readStoredSwitch(storage, SHORT_BAR_STORAGE_KEY) ?? false)
+  const barWanted = form.short ? shortBar : tallBar
+  const setBarOpen = useCallback(
+    (open: boolean) => {
+      if (form.short) setShortBar(open)
+      else setTallBar(open)
+      storeSwitch(storage, form.short ? SHORT_BAR_STORAGE_KEY : BAR_STORAGE_KEY, open)
+    },
+    [storage, form.short],
+  )
+  const [menuOpen, setMenuOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
 
   const measure = useCallback(() => {
@@ -133,7 +193,13 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
     if (!el) return
     const nextCell = readCellPx(el)
     setCellPx(nextCell)
-    setShellSize({ widthPx: el.clientWidth, heightPx: el.clientHeight })
+    // The shell is padded by the screen's safe areas (a notch, the home bar): the cells are counted inside them.
+    const style = getComputedStyle(el)
+    const pad = (side: string) => Number.parseFloat(style.getPropertyValue(`padding-${side}`)) || 0
+    setShellSize({
+      widthPx: el.clientWidth - pad('left') - pad('right'),
+      heightPx: el.clientHeight - pad('top') - pad('bottom'),
+    })
   }, [])
 
   useLayoutEffect(() => {
@@ -159,6 +225,7 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
     return () => observer.disconnect()
   }, [cellPx])
 
+  // As a menu the top bar is one row whatever was counted: its height is then the open menu's.
   const layout = layoutWorkstation(
     { widthPx: shellSize.widthPx, heightPx: shellSize.heightPx, cellPx },
     {
@@ -167,6 +234,8 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
       agentCols: agentOpen && agentPane === 'docked' ? agentCols : 0,
       infoView,
       headerRows,
+      browser: browserShown,
+      barOpen: barWanted,
     },
   )
 
@@ -197,20 +266,30 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
       const drag = dragRef.current
       const shell = shellRef.current
       if (!drag || drag.pane !== 'browser' || drag.pointerId !== event.pointerId || !shell) return
-      const next = snapCount(event.clientX - shell.getBoundingClientRect().left, cellPx)
+      const edge = shell.getBoundingClientRect().left + (Number.parseFloat(getComputedStyle(shell).paddingLeft) || 0)
+      const next = snapCount(event.clientX - edge, cellPx)
       setBrowserCols((current) => (current === next ? current : next))
     },
     [cellPx],
   )
 
+  // Dragged down to its last row the bar folds; dragged up from there it opens at that height.
   const moveDeviceDrag = useCallback(
     (event: PointerEvent<HTMLButtonElement>) => {
       const drag = dragRef.current
       const shell = shellRef.current
       if (!drag || drag.pane !== 'devices' || drag.pointerId !== event.pointerId || !shell) return
-      setDeviceRows(snapCount(shell.getBoundingClientRect().bottom - event.clientY, cellPx))
+      const style = getComputedStyle(shell)
+      const foot = shell.getBoundingClientRect().bottom - (Number.parseFloat(style.paddingBottom) || 0)
+      const rows = snapCount(foot - event.clientY, cellPx)
+      if (rows < MIN_DEVICE_ROWS) {
+        if (barWanted) setBarOpen(false)
+        return
+      }
+      if (!barWanted) setBarOpen(true)
+      setDeviceRows(rows)
     },
-    [cellPx, setDeviceRows],
+    [cellPx, setDeviceRows, barWanted, setBarOpen],
   )
 
   // The agent pane's divider is its left edge: its width is measured from the shell's right.
@@ -219,7 +298,8 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
       const drag = dragRef.current
       const shell = shellRef.current
       if (!drag || drag.pane !== 'agent' || drag.pointerId !== event.pointerId || !shell) return
-      const next = snapCount(shell.getBoundingClientRect().right - event.clientX, cellPx)
+      const edge = shell.getBoundingClientRect().right - (Number.parseFloat(getComputedStyle(shell).paddingRight) || 0)
+      const next = snapCount(edge - event.clientX, cellPx)
       setAgentCols((current) => (current === next ? current : next))
     },
     [cellPx],
@@ -257,6 +337,12 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
     agentFits: agentPaneFits(layout.colCount),
     infoView,
     setInfoView,
+    browserShown,
+    setBrowserShown,
+    barOpen: layout.barOpen,
+    setBarOpen,
+    menuOpen: layout.menuBar && menuOpen,
+    setMenuOpen,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,

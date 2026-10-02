@@ -317,6 +317,15 @@
     overflow: hidden;
   }
 
+  /* An instrument, not a document: a phone does not grow its text, bounce
+     the page past its ends or zoom it on a double tap. */
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+
   .workstation-shell.sg-grid {
     font-family: var(--font-ui);
     font-weight: 400;
@@ -326,11 +335,19 @@
     --sg-rhythm-guide-color: color-mix(in srgb, var(--color-al-text) 4%, transparent);
     --sg-baseline-guide-color: color-mix(in srgb, var(--color-al-text) 2%, transparent);
     --al-row-count: 30;
+    box-sizing: border-box;
     min-block-size: 100dvh;
     block-size: 100dvh;
+    /* Under a notch, round corners or the home bar the shell's own ground
+       shows, and the cells are counted inside them (use-workstation-panes). */
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+      env(safe-area-inset-left, 0px);
     overflow: hidden;
     isolation: isolate;
     align-content: start;
+    /* A finger held on a cell is a press: no grey flash, no callout, no text picked up. */
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
     /* Complete cells, then a remainder track — same idea as sg-span-edge. */
     grid-template-rows: repeat(var(--al-row-count), var(--sg-cell)) minmax(0, 1fr);
   }
@@ -376,7 +393,8 @@
     keep at least six cells of their row. A hairline closes every row,
     drawn over the cells so a lit cell does not cover it.
   */
-  .al-topbar {
+  .al-topbar,
+  .al-wrapbar {
     position: relative;
     display: flex;
     flex-wrap: wrap;
@@ -385,21 +403,34 @@
   }
 
   .al-topbar > *,
-  .al-topbar__end > * {
+  .al-topbar__end > *,
+  .al-wrapbar > * {
     box-sizing: border-box;
     block-size: 20px;
   }
 
-  .al-topbar::after {
+  /* What follows starts a new row. */
+  .al-wrapbar > .al-wrapbar__break {
+    flex-basis: 100%;
+    block-size: 0;
+  }
+
+  .al-topbar::after,
+  .al-wrapbar::after {
     content: '';
     position: absolute;
     inset: 0;
     background: repeating-linear-gradient(
       to bottom,
       transparent 0 19px,
-      var(--color-al-rule) 19px 20px
+      var(--al-bar-rule, var(--color-al-rule)) 19px 20px
     );
     pointer-events: none;
+  }
+
+  /* A bar inside a pane is ruled like the pane's other rows. */
+  .al-wrapbar {
+    --al-bar-rule: var(--color-al-border);
   }
 
   .al-topbar__notes {
@@ -419,6 +450,118 @@
     max-inline-size: 100%;
     block-size: auto;
     margin-inline-start: auto;
+  }
+
+  /* The transport: a row of cells. In the top bar they are the bar's own, so
+     where the bar is too narrow they wrap one by one. */
+  .al-topbar__cells {
+    display: flex;
+    align-items: stretch;
+  }
+
+  .al-topbar > .al-topbar__cells {
+    display: contents;
+  }
+
+  .al-topbar > .al-topbar__cells > * {
+    box-sizing: border-box;
+    block-size: 20px;
+  }
+
+  /* A field that is a cell of the bar keeps its own width: it does not take the row. */
+  .al-topbar > .al-topbar__cells > .al-keep-source {
+    flex: 0 0 auto;
+    inline-size: 4.25rem;
+  }
+
+  /*
+    On a small screen (a phone, an iPad sharing its screen) the top bar keeps
+    one row and the field keeps the rest. The cells are the same and wrap the
+    same; all but the first row are folded away until Menu opens them, and
+    then they hang under the row, over the field. Playing, recording, undo
+    and redo lead, so they are in the row that always shows.
+  */
+  .workstation-region[data-menu] {
+    z-index: 30;
+    overflow: visible;
+  }
+
+  [data-menu] > .al-topbar {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    max-block-size: 20px;
+    overflow: hidden;
+    background: var(--color-al-panel);
+  }
+
+  [data-menu='open'] > .al-topbar {
+    max-block-size: calc((var(--al-row-count) - 1) * 20px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    outline: 1px solid var(--color-al-rule);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  }
+
+  [data-menu] .al-topbar [data-lead] {
+    order: -1;
+  }
+
+  [data-menu] .al-topbar [data-lead='first'] {
+    order: -2;
+  }
+
+  /* In the menu the right half is cells like the rest: they follow on, left to right. */
+  [data-menu] .al-topbar > .al-topbar__end {
+    display: contents;
+  }
+
+  /* What the bar has to say, under its one row: over the field's edge, and never in the way of a press. */
+  .al-toasts {
+    position: absolute;
+    inset-block-start: 20px;
+    inset-inline-end: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    max-inline-size: 100%;
+    pointer-events: none;
+  }
+
+  .al-toasts > * {
+    box-sizing: border-box;
+    max-inline-size: 100%;
+    block-size: 20px;
+    border-block-end: 1px solid var(--color-al-rule);
+    border-inline-start: 1px solid var(--color-al-rule);
+    background: var(--color-al-panel);
+    line-height: 19px;
+  }
+
+  /*
+    The browser as a drawer: over the field, from the left edge, with a
+    shadow on the field beside it. While a sample is carried out of it, it
+    steps aside (it stays in place for the pointer that holds the sample).
+  */
+  .workstation-shell.sg-grid > .al-drawer {
+    z-index: 25;
+    box-shadow: 8px 0 24px rgb(0 0 0 / 0.35);
+  }
+
+  .workstation-shell.sg-grid > .al-drawer--away {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* The field beside an open drawer: dimmed, and one press closes the drawer. */
+  .workstation-shell.sg-grid > .al-scrim {
+    z-index: 24;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: color-mix(in srgb, var(--color-al-rule) 45%, transparent);
+    cursor: default;
   }
 
   .al-cell {
@@ -568,6 +711,16 @@
   }
 
   .al-timeline-view::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* A bar one row high that scrolls sideways: a bar of its own under it would take the row. */
+  .al-scrollbar {
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .al-scrollbar::-webkit-scrollbar {
     display: none;
   }
 
