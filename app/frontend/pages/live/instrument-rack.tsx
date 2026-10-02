@@ -2,7 +2,13 @@ import { useMemo, type ReactNode } from 'react'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
-import { DeviceChainView, DeviceFrame, DevicePanel } from '@kieranklaassen/live-mix/react'
+import {
+  DeviceChainView,
+  DeviceFrame,
+  DevicePanel,
+  infoProps,
+  infoText,
+} from '@kieranklaassen/live-mix/react'
 
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 
@@ -90,12 +96,21 @@ export default function InstrumentRack({
 
   return (
     <>
-      <DeviceFrame title="Instrument" className={`w-[120px] shrink-0 ${LIST_FRAME}`} data-testid="device-instrument">
+      <DeviceFrame
+        title="Instrument"
+        info="Where notes become audio: the instrument that the keys, MIDI, a Push and the chords play. The one picked in this list has its panel to the right, and its effects after that."
+        className={`w-[120px] shrink-0 ${LIST_FRAME}`}
+        data-testid="device-instrument"
+      >
         <ul
           role="listbox"
           aria-label="Instrument"
           className="h-full overflow-y-auto bg-al-sunken"
           data-testid="instrument-list"
+          {...infoProps(
+            'Instrument list',
+            'Every instrument there is to play: the built-in sine first, then the others by name, and in the desktop app the plug-in instruments it found.',
+          )}
         >
           {choices.map((choice) => {
             const selected = choice.id === instrumentId
@@ -115,6 +130,24 @@ export default function InstrumentRack({
                       : 'text-al-text hover:bg-al-raised disabled:text-al-dim disabled:hover:bg-transparent'
                   }`}
                   data-testid={`instrument-${choice.id}`}
+                  {...infoProps(
+                    'Instrument',
+                    infoText(
+                      loading
+                        ? `${choice.name} is loading. The keys play it as soon as it is in.`
+                        : !live
+                          ? selected
+                            ? `${choice.name} is what the keys play once the audio engine runs.`
+                            : `${choice.name} can be picked once the audio engine runs.`
+                          : loadingId !== null
+                            ? `${choice.name} can be picked once the instrument that is loading is in.`
+                            : selected
+                              ? `${choice.name} is what the keys play now. Its panel is to the right.`
+                              : `Puts ${choice.name} under the keys in place of the instrument there is. Level, pan and effects stay, and the change is one undo step.`,
+                      // An instrument without a description of its own has its name there.
+                      choice.description !== choice.name && choice.description,
+                    ),
+                  )}
                 >
                   <span className="min-w-0 flex-1 truncate">{choice.name}</span>
                   {loading && <span className="shrink-0 text-[9px] text-al-dim">…</span>}
@@ -146,7 +179,14 @@ export default function InstrumentRack({
         </>
       ) : null}
       {error && (
-        <p className="w-40 shrink-0 p-1.5 text-[10px] leading-4 text-al-danger" data-testid="instrument-error">
+        <p
+          className="w-40 shrink-0 p-1.5 text-[10px] leading-4 text-al-danger"
+          data-testid="instrument-error"
+          {...infoProps(
+            'Instrument not loaded',
+            'Why the instrument that was picked could not be loaded. The keys go on playing what they played before. Picking an instrument again clears this note.',
+          )}
+        >
           {error}
         </p>
       )}

@@ -56,6 +56,8 @@ import {
   type StripView,
 } from '@/pages/live/workstation-layout'
 
+import { undescribedControls } from './info-coverage'
+
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 
@@ -549,6 +551,12 @@ describe('Plug-ins in the desktop app', () => {
     )
     expect(screen.getByRole('heading', { name: 'Fake Verb' })).toBeTruthy()
   })
+
+  it('says in the info view what the Plug-ins tab is', () => {
+    const { container } = render(<Strip plugins={hostProps().plugins} />)
+    fireEvent.click(tab('plugins'))
+    expect(undescribedControls(container)).toEqual([])
+  })
 })
 
 describe('DeviceStrip before audio starts', () => {
@@ -722,6 +730,15 @@ describe('DeviceStrip before audio starts', () => {
     rerender(<Strip rows={4} />)
     expect(rack.style.getPropertyValue('--lm-rack-rows')).toBe('1')
   })
+
+  it.each(DEVICE_CHANNELS.map(({ id }) => id))(
+    'says in the info view what every control of the %s chain does, before audio',
+    (id) => {
+      const { container } = render(<Strip />)
+      fireEvent.click(tab(id))
+      expect(undescribedControls(container)).toEqual([])
+    },
+  )
 })
 
 describe('Playing tools on the keyboard', () => {
@@ -887,6 +904,43 @@ describe('Playing tools on the keyboard', () => {
       fireEvent.click(tab('instrument'))
       expect((screen.getByTestId('midi-input-select') as HTMLSelectElement).value).toBe(port.id)
       expect(requestMIDIAccess).toHaveBeenCalledTimes(1)
+    } finally {
+      delete (navigator as { requestMIDIAccess?: unknown }).requestMIDIAccess
+    }
+  })
+
+  it('says in the info view what the playing tools and the keys do, latched and locked', () => {
+    const { container } = render(<Strip enabled />)
+    fireEvent.click(screen.getByTestId('scale-toggle'))
+    fireEvent.click(screen.getByTestId('latch-toggle'))
+    tap('a')
+    expect(key('a').hasAttribute('data-latched')).toBe(true)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('says in the info view what the MIDI block and its mapping table do', async () => {
+    const port = {
+      id: 'pads',
+      name: 'Pads',
+      manufacturer: 'Fakes',
+      state: 'connected',
+      type: 'input',
+      onmidimessage: null as ((event: { data: Uint8Array }) => void) | null,
+    }
+    const access = { inputs: new Map([[port.id, port]]), outputs: new Map(), onstatechange: null }
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access, configurable: true })
+    try {
+      render(<Strip enabled />)
+      const midi = screen.getByTestId('device-midi')
+      await act(async () => {
+        fireEvent.click(within(midi).getByRole('button', { name: 'Connect MIDI' }))
+      })
+      await waitFor(() => expect(screen.getByTestId('midi-map')).toBeTruthy())
+      expect(undescribedControls(midi)).toEqual([])
+      // A row that waits for a control turns its button into Cancel.
+      fireEvent.click(screen.getByTestId('midi-map-reverb.mix-learn'))
+      expect(screen.getByTestId('midi-map-reverb.mix-learn').textContent).toBe('Cancel')
+      expect(undescribedControls(midi)).toEqual([])
     } finally {
       delete (navigator as { requestMIDIAccess?: unknown }).requestMIDIAccess
     }
@@ -1098,6 +1152,33 @@ describe('DeviceStrip with audio', () => {
     // The row's meter is for the eye; the one in the Out block is announced.
     expect(screen.getByTestId('channel-level-instrument').closest('[aria-hidden="true"]')).toBeTruthy()
     expect(screen.getByRole('meter', { name: 'Keys output level' })).toBeTruthy()
+  })
+
+  it.each(DEVICE_CHANNELS.map(({ id }) => id))(
+    'says in the info view what every control of the %s chain does, with audio',
+    async (id) => {
+      const { ctx, live } = await buildEngine()
+      registerFake(live, ctx, 'echo', 'Echo', 'delay')
+      const { container } = render(
+        <Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />,
+      )
+      // An effect on the instrument, so its chain has a device as well as its picker.
+      await act(async () => {
+        fireEvent.change(screen.getByTestId('instrument-chain-add'), { target: { value: 'echo' } })
+      })
+      await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
+      fireEvent.click(tab(id))
+      if (id === 'sound') await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+      expect(undescribedControls(container)).toEqual([])
+    },
+  )
+
+  it('says in the info view what the instrument list does while one loads and after one failed', async () => {
+    const { live } = await buildEngine()
+    const { container } = render(
+      <Strip live={live} loadingId="string-machine" error="Could not load String Machine" />,
+    )
+    expect(undescribedControls(container)).toEqual([])
   })
 })
 
@@ -1437,6 +1518,22 @@ describe('Chords in front of the instrument', () => {
     fireEvent.change(select('chords-octave'), { target: { value: '4' } })
     expect(chord(0).title).toContain('C5')
   })
+
+  it('says in the info view what every control of the chords does', async () => {
+    const { live } = await buildEngine()
+    const { container } = render(<Strip live={live} />)
+    expect(undescribedControls(container)).toEqual([])
+    // Playing and held on a chord, with Drift on: the same controls, saying what they do now.
+    fireEvent.click(screen.getByTestId('chords-play'))
+    fireEvent.click(chord(2))
+    fireEvent.click(screen.getByTestId('chords-hold'))
+    fireEvent.click(screen.getByTestId('chords-drift'))
+    expect(undescribedControls(container)).toEqual([])
+    // The Pärt feel has a grid of its own, without pips.
+    fireEvent.change(select('chords-feel'), { target: { value: '2' } })
+    expect(screen.queryByTestId('chords-legend')).toBeNull()
+    expect(undescribedControls(container)).toEqual([])
+  })
 })
 
 describe('The view switch', () => {
@@ -1494,6 +1591,14 @@ describe('The view switch', () => {
     fireEvent.keyDown(window, { key: 'a' })
     fireEvent.keyUp(window, { key: 'a' })
     expect(notes).toEqual(['on 48', 'off 48'])
+  })
+
+  it('says in the info view what Chain and Mix show, in either view', () => {
+    render(<Strip />)
+    const views = screen.getByRole('tablist', { name: 'View' })
+    expect(undescribedControls(views)).toEqual([])
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    expect(undescribedControls(views)).toEqual([])
   })
 })
 

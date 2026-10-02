@@ -11,6 +11,7 @@ import {
   type MidiPortInfo,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { midiToFrequency, velocityToGain } from '@/audio/midi'
 
@@ -448,11 +449,27 @@ export default function MidiControls({
 
   if (status.kind === 'unsupported') {
     return (
-      <p className="p-1.5 text-[10px] text-al-dim" data-testid="midi-status">
+      <p
+        className="p-1.5 text-[10px] text-al-dim"
+        data-testid="midi-status"
+        {...infoProps(
+          'No MIDI',
+          'Web MIDI is missing from this browser, so a MIDI keyboard cannot play here. Chrome, Edge, Firefox and the desktop app have it. The on-screen keys and the computer keyboard play all the same.',
+        )}
+      >
         No MIDI in this browser.
       </p>
     )
   }
+
+  // The picker's entry in the info view, on the field and on its label alike.
+  const inputInfo = infoProps(
+    'MIDI input',
+    infoText(
+      'Which keyboard plays the instrument. All inputs listens to whatever is plugged in, now or later; one name listens to that keyboard alone; None to nothing. The choice is kept for the next visit.',
+      hidePort && 'A Push connected in its own block is left out of this list, so its pads are not played twice.',
+    ),
+  )
 
   return (
     <div className="space-y-1 p-1.5" data-testid="midi-controls">
@@ -462,19 +479,34 @@ export default function MidiControls({
           disabled={!enabled || status.kind === 'connecting'}
           onClick={() => void connectMidi()}
           className="lm-button lm-button--neutral"
+          {...infoProps(
+            'Connect MIDI',
+            status.kind === 'connecting'
+              ? 'Waiting for the browser to hand over its MIDI devices. If it asks for permission, allow it.'
+              : !enabled
+                ? 'Waits for the audio engine. Once it runs, this asks the browser for its MIDI devices, so a keyboard can play the instrument.'
+                : 'Asks the browser for its MIDI devices, once. From then on every keyboard that is plugged in plays the instrument, and MIDI comes back by itself on later visits where the browser allows it.',
+          )}
         >
           {status.kind === 'connecting' ? 'Connecting…' : 'Connect MIDI'}
         </button>
       )}
 
       {status.kind === 'denied' && (
-        <p className="text-[10px] text-al-danger" data-testid="midi-status">
+        <p
+          className="text-[10px] text-al-danger"
+          data-testid="midi-status"
+          {...infoProps(
+            'MIDI refused',
+            'The browser did not hand over MIDI; the message gives its reason. Allow MIDI for this page in the site settings of the browser, then press Connect MIDI again.',
+          )}
+        >
           MIDI permission denied — {status.message}. Pointer and computer keys still work.
         </p>
       )}
 
       {status.kind === 'ready' && (
-        <label className="flex flex-col gap-1 text-[10px] text-al-dim">
+        <label className="flex flex-col gap-1 text-[10px] text-al-dim" {...inputInfo}>
           MIDI input
           <select
             value={selectedId}
@@ -482,6 +514,7 @@ export default function MidiControls({
             onChange={(event) => selectInput(event.target.value)}
             className="al-field al-field--boxed disabled:opacity-40"
             data-testid="midi-input-select"
+            {...inputInfo}
           >
             <option value={ALL_INPUTS}>All inputs</option>
             {inputs.map((input) => (
