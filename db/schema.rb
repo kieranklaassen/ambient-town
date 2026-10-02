@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_02_044500) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_02_070000) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -68,6 +68,44 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_044500) do
     t.index ["user_id"], name: "index_sessions_on_user_id"
   end
 
+  create_table "soundcloud_connections", force: :cascade do |t|
+    t.text "access_token", null: false
+    t.datetime "created_at", null: false
+    t.datetime "expires_at", null: false
+    t.boolean "needs_reconnect", default: false, null: false
+    t.string "permalink_url"
+    t.string "redirect_uri", null: false
+    t.text "refresh_token", null: false
+    t.datetime "updated_at", null: false
+    t.string "urn"
+    t.integer "user_id", null: false
+    t.string "username"
+    t.index ["user_id"], name: "index_soundcloud_connections_on_user_id", unique: true
+  end
+
+  create_table "soundcloud_uploads", force: :cascade do |t|
+    t.bigint "byte_size", null: false
+    t.bigint "bytes_received", default: 0, null: false
+    t.string "content_type", null: false
+    t.string "cover_status", default: "none", null: false
+    t.datetime "created_at", null: false
+    t.text "description", default: "", null: false
+    t.float "duration", default: 0.0, null: false
+    t.string "error"
+    t.string "permalink_url"
+    t.string "sharing", default: "private", null: false
+    t.string "status", default: "receiving", null: false
+    t.json "tags", default: [], null: false
+    t.string "title", null: false
+    t.string "uid", null: false
+    t.datetime "updated_at", null: false
+    t.string "urn"
+    t.integer "user_id", null: false
+    t.string "username"
+    t.index ["user_id", "uid"], name: "index_soundcloud_uploads_on_user_id_and_uid", unique: true
+    t.index ["user_id"], name: "index_soundcloud_uploads_on_user_id"
+  end
+
   create_table "takes", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "uid", null: false
@@ -90,5 +128,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_044500) do
   add_foreign_key "arrangements", "users"
   add_foreign_key "samples", "users"
   add_foreign_key "sessions", "users"
+  add_foreign_key "soundcloud_connections", "users"
+  add_foreign_key "soundcloud_uploads", "users"
   add_foreign_key "takes", "users"
 end

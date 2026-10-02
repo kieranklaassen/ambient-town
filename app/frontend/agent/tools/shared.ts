@@ -99,11 +99,14 @@ export const DEVICES: readonly DeviceDescriptor[] = [SINE_DESCRIPTOR, ...STOCK_W
 /**
  * Every device a channel can take. Once audio runs that is the engine's own
  * list, which in the desktop app also holds the VST3 and Audio Unit plug-ins
- * its host found.
+ * its host found. The engine's list has the sine core in it too: it is listed
+ * once, first.
  */
 export function listDevices(host: AgentHost): readonly DeviceDescriptor[] {
   const engine = host.engine()
-  return engine ? [SINE_DESCRIPTOR, ...engine.engine.devices.list()] : DEVICES
+  if (!engine) return DEVICES
+  const listed = engine.engine.devices.list().filter((device) => device.id !== SINE_DESCRIPTOR.id)
+  return [SINE_DESCRIPTOR, ...listed]
 }
 
 /** True for a VST3 or Audio Unit plug-in the desktop app's host found. */

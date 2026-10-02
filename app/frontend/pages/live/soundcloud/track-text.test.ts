@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  COVER_BYTE_LIMIT,
+  COVER_SIZE,
+  DESCRIPTION_LIMIT,
+  MIN_SLICE_BYTES,
+  SLICE_BYTES,
+  TAG_COUNT_LIMIT,
+  TAG_LIMIT,
+  TITLE_LIMIT,
+  pieceFacts,
+  textFromFacts,
+  type TextPiece,
+} from './track-text'
+
+/** A piece in D dorian with two sounds on the field, saved as "Low tide". */
+function piece(patch: Partial<TextPiece> = {}): TextPiece {
+  return {
+    sessionName: 'Low tide',
+    key: { root: 2, scale: 'dorian' },
+    chords: ['Dm', 'G', 'Am', 'C'],
+    instrument: 'Glass Keys',
+    preset: 'Warm Pad',
+    sounds: [
+      { name: 'Rain on glass', strokes: 3 },
+      { name: 'Tape hiss', strokes: 1 },
+    ],
+    loopLengthSec: 32,
+    passes: 4,
+    seed: 1234,
+    date: new Date(2026, 9, 2, 14, 30),
+    ...patch,
+  }
+}
+
+describe('the limits the server shares', () => {
+  it('are the numbers of the contract', () => {
+    expect(TITLE_LIMIT).toBe(100)
+    expect(DESCRIPTION_LIMIT).toBe(4000)
+    expect(TAG_COUNT_LIMIT).toBe(12)
+    expect(TAG_LIMIT).toBe(30)
+    expect(COVER_BYTE_LIMIT).toBe(2 * 1024 * 1024)
+    expect(COVER_SIZE).toBe(1400)
+    expect(SLICE_BYTES).toBe(8 * 1024 * 1024)
+    expect(MIN_SLICE_BYTES).toBe(1024 * 1024)
+  })
+})
+
+describe('the facts of a piece', () => {
+  it('are its name, key, chords, instrument, sounds, length, seed and day', () => {
+    expect(pieceFacts(piece())).toEqual({
+      name: 'Low tide',
+      key: 'D dorian',
+      scale: 'dorian',
+      chords: ['Dm', 'G', 'Am', 'C'],
+      instrument: 'Glass Keys',
+      preset: 'Warm Pad',
+      sounds: [
+        { name: 'Rain on glass', strokes: 3 },
+        { name: 'Tape hiss', strokes: 1 },
+      ],
+      strokes: 4,
+      loopSec: 32,
+      passes: 4,
+      seed: 1234,
+      date: '2026-10-02',
+    })
+  })
+
+  it('have no name for a piece never saved, and only the sounds that are on the field', () => {
+    const facts = pieceFacts(
+      piece({
+        sessionName: null,
+        sounds: [
+          { name: 'Rain on glass', strokes: 2 },
+          { name: 'Erased since', strokes: 0 },
+        ],
+      }),
+    )
+    expect(facts.name).toBeNull()
+    expect(facts.sounds).toEqual([{ name: 'Rain on glass', strokes: 2 }])
+    expect(facts.strokes).toBe(2)
+    expect(pieceFacts(piece({ sessionName: '   ' })).name).toBeNull()
+  })
+})
+
+describe('the text written from the facts', () => {
+  it('names the key, the chords, the instrument, both sounds, the length and the seed', () => {
+    const text = textFromFacts(pieceFacts(piece()))
+    expect(text.title).toBe('Low tide')
+    for (const fact of [
+      'D dorian',
+      'Dm, G, Am, C',
+      'Glass Keys',
+      'Warm Pad',
+      'Rain on glass (3 strokes)',
+      'Tape hiss (1 stroke)',
+      '4 passes of a 32 second loop',
+      '1234',
+      '2 October 2026',
+      'Ambient Town',
+    ]) {
+      expect(text.description).toContain(fact)
+    }
+    expect(text.tags).toEqual(expect.arrayContaining(['ambient', 'd dorian', 'rain on glass', 'tape hiss']))
+  })
+
+  it('is the same for the same facts', () => {
+    expect(textFromFacts(pieceFacts(piece()))).toEqual(textFromFacts(pieceFacts(piece())))
+  })
+
+  it('leaves out what the piece does not have', () => {
+    const text = textFromFacts(pieceFacts(piece({ chords: [], sounds: [], preset: null, passes: 1 })))
+    expect(text.description).not.toContain('Chords')
+    expect(text.description).not.toContain('Sounds')
+    expect(text.description).not.toContain('preset')
+    expect(text.description).not.toContain('null')
+    expect(text.description).toContain('Instrument: Glass Keys')
+    expect(text.description).toContain('1 pass of a 32 second loop')
+  })
+
+  it('takes its title from the key and the date when the piece has no saved name', () => {
+    const text = textFromFacts(pieceFacts(piece({ sessionName: null })))
+    expect(text.title).toBe('D dorian, 2 October 2026')
+  })
+
+  it('keeps the title to 100 characters even with a long session name', () => {
+    const name = 'A very long evening by the water '.repeat(10).trim()
+    const text = textFromFacts(pieceFacts(piece({ sessionName: name })))
+    expect(text.title.length).toBeLessThanOrEqual(TITLE_LIMIT)
+    expect(text.title.startsWith('A very long evening by the water A very long')).toBe(true)
+  })
+
+  it('keeps the description to its limit however many sounds there are', () => {
+    const sounds = Array.from({ length: 300 }, (_, index) => ({ name: `Field recording number ${index}`, strokes: 2 }))
+    const text = textFromFacts(pieceFacts(piece({ sounds })))
+    expect(text.description.length).toBeLessThanOrEqual(DESCRIPTION_LIMIT)
+  })
+})
+
+describe('the tags', () => {
+  it('are lower case, without duplicates, at most twelve, each at most 30 characters', () => {
+    const sounds = [
+      // The same words as the instrument, in another case.
+      { name: 'GLASS KEYS', strokes: 1 },
+      { name: 'A field recording with a name much longer than a tag may be', strokes: 1 },
+      ...Array.from({ length: 20 }, (_, index) => ({ name: `Sound ${index}`, strokes: 1 })),
+    ]
+    const { tags } = textFromFacts(pieceFacts(piece({ sounds })))
+    expect(tags).toHaveLength(TAG_COUNT_LIMIT)
+    expect(new Set(tags).size).toBe(tags.length)
+    for (const tag of tags) {
+      expect(tag).toBe(tag.toLowerCase())
+      expect(tag.length).toBeGreaterThan(0)
+      expect(tag.length).toBeLessThanOrEqual(TAG_LIMIT)
+    }
+    expect(tags.filter((tag) => tag === 'glass keys')).toHaveLength(1)
+  })
+
+  it('are plain words: no quotes, no file ending, and a sharp or a flat spelled out', () => {
+    const { tags } = textFromFacts(
+      pieceFacts(
+        piece({
+          key: { root: 3, scale: 'major' },
+          sounds: [{ name: 'Rain "close" mic_02.wav', strokes: 1 }],
+        }),
+      ),
+    )
+    expect(tags).toContain('rain close mic 02')
+    expect(tags).toContain('e flat major')
+  })
+})

@@ -105,11 +105,12 @@ export interface SessionServer {
   takeAudio(uid: string): Promise<ArrayBuffer>
 }
 
-function csrfToken(): string {
+/** The token Rails wants on every request that changes something. */
+export function csrfToken(): string {
   return document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
