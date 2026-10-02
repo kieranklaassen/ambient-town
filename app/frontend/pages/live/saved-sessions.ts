@@ -332,6 +332,24 @@ function sameRecipe(a: MadeSound, b: MadeSound): boolean {
 }
 
 /**
+ * The same sound: the same recipe, or the same generated sound, whatever key
+ * each was last made in. A generated sound follows the key of the piece that
+ * is open, so the one kept here may have moved since the session was saved;
+ * it moves back when the session's own key is set.
+ */
+function sameSound(a: MadeSound, b: MadeSound): boolean {
+  if (sameRecipe(a, b)) return true
+  const [one, other] = [a.generated, b.generated]
+  return (
+    one !== undefined &&
+    other !== undefined &&
+    one.seed === other.seed &&
+    one.kind === other.kind &&
+    one.degree === other.degree
+  )
+}
+
+/**
  * Brings a saved session's made sounds into this browser's library and
  * returns the score to open. A recipe this browser already has is used where
  * it is; one it lacks is added under its id; and where that id is taken by a
@@ -348,6 +366,8 @@ export function adoptMadeSounds(
   const ids = new Map<number, number>(moved)
   let next = made.nextSampleId()
   const adopted: MadeSound[] = []
+  // A sound kept here stands in for one recipe of the session: two generated from the same seed stay two.
+  const claimed = new Set<number>()
   for (const recipe of recipes) {
     if (!isMadeSound(recipe) || ids.has(recipe.sampleId)) continue
     // What it is made from may itself have moved: sources come first in the list.
@@ -355,10 +375,15 @@ export function adoptMadeSounds(
     const wanted: MadeSound = { ...recipe, source }
     // Ids taken earlier in this opening are not in the library until the end.
     const here = made.sound(recipe.sampleId) ?? adopted.find((entry) => entry.sampleId === recipe.sampleId)
-    // Under its own id, or under the one an earlier opening gave it.
-    const kept =
-      here && sameRecipe(here, wanted) ? here : made.snapshot.sounds.find((entry) => sameRecipe(entry, wanted))
+    // Under its own id, or under the one an earlier opening gave it; the very recipe before a
+    // generated sound that has moved key since.
+    const free = (entry: MadeSound | undefined, same: typeof sameSound): entry is MadeSound =>
+      entry !== undefined && !claimed.has(entry.sampleId) && same(entry, wanted)
+    const kept = [sameRecipe, sameSound]
+      .map((same) => (free(here, same) ? here : made.snapshot.sounds.find((entry) => free(entry, same))))
+      .find((entry) => entry !== undefined)
     if (kept) {
+      claimed.add(kept.sampleId)
       ids.set(recipe.sampleId, kept.sampleId)
       continue
     }

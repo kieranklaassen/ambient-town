@@ -187,7 +187,7 @@ async function sourceAudio(host: AgentHost, recipe: MadeSound): Promise<PlanarAu
 }
 
 /** Renders a recipe, measures it, and keeps it (and its audio, once there is an engine). */
-async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacing: boolean) {
+export async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacing: boolean) {
   checkRecipe(recipe)
   const source = await sourceAudio(host, recipe)
   let audio: PlanarAudio
@@ -205,6 +205,8 @@ async function renderAndKeep(host: AgentHost, recipe: MadeSound, replacing: bool
   const analysis = analyzeSound(audio.channels, audio.sampleRate)
   const kept: MadeSound = { ...recipe, kind: analysis.kind }
   host.made.saveSound(kept)
+  // Strokes painted with the sound it takes the place of go by its name from here on.
+  host.arrangement.soundRenamed(kept.sampleId, kept.name)
   if (host.engine()) await host.adoptSample(kept.sampleId, audio, replacing)
   await host.settle()
   return {
@@ -340,7 +342,7 @@ export const makingTools: AgentTool[] = [
     name: 'update_sound',
     title: 'Change a made sound',
     description:
-      'Changes a made sound\'s recipe and renders it again: give only what should change (see its recipe with get_sound). Every stroke of the sound plays the new version. Giving instrument or effects replaces that part of the patch; presetId replaces both (the preset\'s effects, then any given); "notes" replaces all notes.',
+      'Changes a made sound\'s recipe and renders it again: give only what should change (see its recipe with get_sound). Every stroke of the sound plays the new version. Giving instrument or effects replaces that part of the patch; presetId replaces both (the preset\'s effects, then any given); "notes" replaces all notes. A generated sound changed this way stops following the key of the piece; generate_sound with its soundId gives another in its place instead.',
     area: 'making',
     input: object(
       {
@@ -376,6 +378,8 @@ export const makingTools: AgentTool[] = [
         loopCrossfadeSec: loopCrossfade(args, durationSec, current.loopCrossfadeSec),
         fadeOutSec: args.fadeOutSec ?? current.fadeOutSec,
         peakDb: args.peakDb ?? current.peakDb,
+        // Changed by hand it is no longer what its seed gives, so it stays as it is when the key changes.
+        generated: undefined,
       }
       return renderAndKeep(host, recipe, true)
     },
