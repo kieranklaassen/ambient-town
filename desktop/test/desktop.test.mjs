@@ -1342,6 +1342,8 @@ describe(
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
     const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+    /** A key as the File cell's lines write it. */
+    const KEY = process.platform === 'darwin' ? '⌘+' : 'Ctrl+'
     let home
     let music
     let first
@@ -1417,7 +1419,8 @@ describe(
       // The dialog closed: nothing is written, and the session is still in no file.
       await page.keyboard.press(`${MOD}+s`)
       await asked(1)
-      assert.equal(await page.getByTestId('save-state').textContent(), 'Untitled')
+      // "Saving…" stands there until the closed dialog has answered.
+      await named('Untitled')
       assert.equal((await call('get_state')).session.unsavedChanges, true)
       assert.deepEqual(readdirSync(music), [])
 
@@ -1443,8 +1446,18 @@ describe(
       const before = statSync(first).size
       await paint(8)
       await page.getByLabel('edited').waitFor()
+      // The top bar has one File cell; Save is a line of it.
+      await page.getByTestId('session-menu').click()
+      assert.deepEqual(await page.getByTestId('session-menu-lines').locator('button').allTextContents(), [
+        `New session${KEY}N`,
+        `Open…${KEY}O`,
+        'Rain study',
+        `Save${KEY}S`,
+        `Save As…${KEY}Shift+S`,
+      ])
       await page.getByTestId('session-save').click()
       await page.getByLabel('edited').waitFor({ state: 'detached' })
+      await page.getByTestId('session-menu-lines').waitFor({ state: 'detached' })
       assert.equal((await dialogs.shown()).length, 2)
       assert.ok(statSync(first).size > before, 'the file did not grow by the second stroke')
       // Nothing was left beside it.

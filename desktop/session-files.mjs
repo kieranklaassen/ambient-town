@@ -159,13 +159,16 @@ export class SessionFiles {
    * the session's name and its bytes, `{ error }`, or null when they cancel.
    */
   async open(path) {
+    // A place is kept resolved, and a path handed over is not always (a relative
+    // one from the command line, say): it is the same place either way.
+    const asked = typeof path === 'string' ? resolve(path) : null
     let place
     if (path === undefined || path === null) {
       const picked = await this.dialogs.open(this.#start())
       if (!picked) return null
       place = resolve(picked)
-    } else if (typeof path === 'string' && this.places.includes(path)) {
-      place = path
+    } else if (asked !== null && this.places.includes(asked)) {
+      place = asked
     } else {
       return { error: 'The app opens a file you pick, or one you had open before. Use Open to pick this one.' }
     }
