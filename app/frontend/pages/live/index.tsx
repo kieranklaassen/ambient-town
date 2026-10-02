@@ -1665,15 +1665,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSelectedId(copy.id)
   }
 
+  /** A stroke the field no longer holds is no longer selected. */
+  const dropLostSelection = useCallback(() => {
+    setSelectedId((previous) =>
+      previous !== null && !arrangement.strokes.some((stroke) => stroke.id === previous)
+        ? null
+        : previous,
+    )
+  }, [arrangement])
+
   /**
    * How long the piece is, in bars: the end of the brace on the ruler, and
-   * Bars above it. A stroke cut off by a nearer end is no longer selected.
+   * Bars above it. A stroke cut off by a nearer end is no longer selected,
+   * though a brace still being dragged can give it back, so a length drag
+   * lets go of the selection when it ends and not before.
    */
   function changeBars(next: number) {
     arrangement.setBars(next)
-    if (selectedId !== null && !arrangement.strokes.some((stroke) => stroke.id === selectedId)) {
-      setSelectedId(null)
-    }
+    if (!arrangement.gestureOpen) dropLostSelection()
   }
 
   /** Twice the piece, with everything painted again in the second half: Live's Duplicate Time. */
@@ -1768,7 +1777,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [])
 
   const beginGesture = useCallback(() => arrangement.beginGesture(), [arrangement])
-  const endGesture = useCallback(() => arrangement.endGesture(), [arrangement])
+  const endGesture = useCallback(() => {
+    arrangement.endGesture()
+    dropLostSelection()
+  }, [arrangement, dropLostSelection])
 
   /** The arrow keys, as in Live: the selected stroke moves a grid step, and with none selected the playhead does. */
   function nudge(direction: 1 | -1) {

@@ -992,6 +992,11 @@ export class Arrangement {
     this.lengthBase = null
   }
 
+  /** Whether a gesture is open, and so whether what it has changed can still come back. */
+  get gestureOpen(): boolean {
+    return this.gesture !== null
+  }
+
   endGesture(): void {
     this.gesture = null
     this.lengthBase = null
