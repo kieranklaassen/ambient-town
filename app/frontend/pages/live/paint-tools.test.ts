@@ -354,7 +354,7 @@ describe('toolHint', () => {
     expect(toolHint('select', 'gain')).toBe('Drag to set level. Double-click resets.')
     expect(toolHint('select', 'trim-start')).toBe('Drag to trim the start.')
     expect(toolHint('select', 'trim-end')).toBe('Drag to trim. Pull out to loop.')
-    expect(toolHint('select', 'move')).toBe('Drag to move. Alt leaves the grid.')
+    expect(toolHint('select', 'move')).toBe('Drag to move, or with Ctrl to copy.')
     const lines = (['move', 'trim-start', 'trim-end', 'fade-in', 'fade-out'] as const).map((part) =>
       toolHint('select', part),
     )

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, 
 
 import { automationPositions, infoProps, type InfoEntry } from '@kieranklaassen/live-mix/react'
 
+import { dragCopyLabel, dragFreeLabel } from './keymap'
 import { fadeReadout, levelReadout } from './paint-tools'
 import { strokeSize } from './timeline-clip'
 import { automationValueAt, type ClipFades } from './timeline-clips'
@@ -34,7 +35,7 @@ const NODE_PX = 5
 export const HANDLE_INFO: Record<ClipDragTarget, InfoEntry> = {
   move: {
     title: 'Stroke',
-    text: 'A click selects the stroke and a drag moves it: along the loop, and up or down through the depth. Alt leaves the beat grid.',
+    text: `A click selects the stroke and a drag moves it, along the loop and through the depth. ${dragFreeLabel()} leaves the beat grid; ${dragCopyLabel()} drags a copy and leaves the stroke where it is.`,
   },
   'trim-start': {
     title: 'Trim start',

@@ -554,6 +554,36 @@ describe('Arrangement', () => {
     ])
   })
 
+  it('takes back the one step made since a point, while it is still the last thing done', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    const before = arrangement.undoSteps
+    // Nothing has been done since.
+    expect(arrangement.undoSince(before)).toBe(false)
+
+    // A painted stroke: laid and then given its length, in one gesture.
+    arrangement.beginGesture()
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint stroke')
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'b' ? { ...item, durationSec: 6 } : item)),
+      'Edit stroke',
+    )
+    arrangement.endGesture()
+    expect(arrangement.undoSince(before)).toBe(true)
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+    // It left no step of its own: the next undo takes back what came before it.
+    expect(arrangement.undoSteps).toEqual(before)
+
+    // With something else done after it, it is left alone.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 12 })], 'Paint stroke')
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, muted: true } : item)),
+      'Edit stroke',
+    )
+    expect(arrangement.undoSince(before)).toBe(false)
+    expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'c'])
+  })
+
   it('undoes and redoes one edit at a time', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')

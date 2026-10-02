@@ -1087,7 +1087,10 @@ describe('The field in the info view', () => {
     expect(strokeInfo('select', null, whole)).toEqual(strokeInfo('select', 'move', whole))
     expect(strokeInfo('select', 'move', whole).infoTitle).toBeUndefined()
     expect(strokeInfo('select', 'move', whole).info.split('\n')[0]).toBe(HANDLE_INFO.move.text)
-    expect(strokeInfo('select', 'move', whole).info).toMatch(/double-click on a knob or the grip resets it/)
+    expect(strokeInfo('select', 'move', whole).info).toMatch(/Ctrl drags a copy and leaves the stroke where it is/)
+    expect(strokeInfo('select', 'move', whole).info).toMatch(
+      /double-click opens the effects of its sound; on a knob or the grip it resets that/,
+    )
     for (const part of ['trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain'] as const) {
       expect(strokeInfo('select', part, whole)).toEqual({
         info: HANDLE_INFO[part].text,
@@ -1098,7 +1101,9 @@ describe('The field in the info view', () => {
     expect(strokeInfo('select', 'move', { hasBrush: true, trimmable: false }).info).toMatch(
       /still loading.*can only be moved\.$/,
     )
-    expect(strokeInfo('paint', null, whole).info).toMatch(/^The brush paints over what is there.*\n.*double-click lays two/)
+    expect(strokeInfo('paint', null, whole).info).toMatch(
+      /^The brush paints over what is there.*\n.*double-click on a stroke lays nothing: it opens the effects/,
+    )
     expect(strokeInfo('paint', null, { hasBrush: false, trimmable: true }).info).toMatch(
       /^No brush is picked.*puts the playhead there/,
     )

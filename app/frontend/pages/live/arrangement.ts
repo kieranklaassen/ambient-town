@@ -1386,6 +1386,19 @@ export class Arrangement {
     return redone
   }
 
+  /**
+   * Takes back the one step made since `before` (what `undoSteps` was then),
+   * while it is still the last thing done: the edit goes as if it had not
+   * been made, and leaves no step of its own behind. False, with nothing
+   * changed, when there is no such step or more has been done since.
+   */
+  undoSince(before: readonly number[]): boolean {
+    const steps = this.undoSteps
+    const since = steps.filter((step) => !before.includes(step))
+    if (since.length !== 1 || since[0] !== steps[steps.length - 1]) return false
+    return this.undo()
+  }
+
   /** The saved form: the whole document as text. */
   serialize(): string {
     return this.document.serialize()

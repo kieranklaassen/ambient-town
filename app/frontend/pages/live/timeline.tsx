@@ -122,6 +122,20 @@ const WHEEL_LINE_PX = 16
 const RECORDING_TAGS = ['rec'] as const
 /** A press that moves less than this is a click, not a drag. */
 const CLICK_SLOP_PX = 3
+/** Two presses of the brush on a stroke are a double-click when the second lands this soon after the first, and this near it. */
+const DOUBLE_CLICK_MS = 500
+const DOUBLE_CLICK_SLOP_PX = 5
+
+/** A click of the brush on a stroke: what a second one, straight after, would make a double-click of. */
+interface BrushClick {
+  /** The stroke the click landed on. */
+  overId: string
+  /** The stroke the click laid over it; null without a brush, which lays nothing. */
+  laidId: string | null
+  at: number
+  x: number
+  y: number
+}
 /** A finger wanders further than a mouse before it means to: a tap may move this far, */
 const TAP_SLOP_PX = 10
 /** and is over within this long. A hand resting on the field is no tap. */
@@ -165,6 +179,11 @@ type Gesture =
       id: string
       anchorSec: number
       originX: number
+      originY: number
+      /** When the press landed, on `performance.now`'s clock. */
+      at: number
+      /** The stroke the press landed on, when it landed on one. */
+      overId: string | null
       moved: boolean
       /** Painted with a pen; null for a mouse or a finger. */
       pen: PenStroke | null
@@ -347,15 +366,15 @@ export function proposalInfo(tool: PaintTool, proposal: Proposal): InfoEntry {
   }
 }
 
-/** What a press does to a whole stroke with each tool: a click, a drag, a double-click and Alt. */
+/** What a press does to a whole stroke with each tool: a click, a drag, a double-click and the keys held with them. */
 const WHOLE_STROKE_INFO: Record<PaintTool, string> = {
   select: infoText(
     HANDLE_INFO.move.text,
-    'Its ends trim or loop it, the knobs on its top edge fade it and the grip on its line sets its level. A double-click on a knob or the grip resets it.',
+    'Its ends trim or loop it, the knobs on its top edge fade it and the grip on its line sets its level. A double-click opens the effects of its sound; on a knob or the grip it resets that.',
   ),
   paint: infoText(
     'The brush paints over what is there: a drag lays a new stroke across this one, and a click lays the whole sound from that point. A stroke that runs on past another on the same rows crossfades with it.',
-    'Alt leaves the beat grid. Every press is a new stroke, so a double-click lays two.',
+    'Alt leaves the beat grid. A double-click on a stroke lays nothing: it opens the effects of that stroke\'s sound.',
   ),
   erase: infoText(
     'A click removes the stroke. A drag cuts a gap instead, from where the press began to where it is let go, out of every stroke on that row; what is left on either side stays.',
@@ -441,6 +460,23 @@ interface TimelineProps {
   onClipAdd: (clip: SampleRegion) => void
   onClipChange: (clip: SampleRegion) => void
   onClipRemove: (clipId: string) => void
+  /**
+   * A stroke dragged with the copy key held: this copy is laid on the field,
+   * inside the drag's own gesture, and the drag carries it from there. Left
+   * out, the key does nothing and the drag moves the stroke.
+   */
+  onClipCopy?: (copy: SampleRegion) => void
+  /**
+   * A stroke was double-clicked: the effects of its sound are asked for. It
+   * is selected by then. Left out, a double-click on a stroke's body does nothing.
+   */
+  onOpenChain?: (clipId: string) => void
+  /**
+   * The click that laid this stroke was the first of a double-click on the
+   * stroke under it: it goes again, as if it had not been painted. Left out,
+   * it is removed like any other.
+   */
+  onPaintTakeBack?: (clipId: string) => void
   onErase: (clipId: string, fromSec: number, toSec: number) => void
   /** Everything changed between these two is one edit: a painted stroke, a drag, an erase. */
   onGestureStart: () => void
@@ -520,6 +556,9 @@ export default function Timeline({
   onClipAdd,
   onClipChange,
   onClipRemove,
+  onClipCopy,
+  onOpenChain,
+  onPaintTakeBack,
   onErase,
   onGestureStart,
   onGestureEnd,
@@ -624,7 +663,25 @@ export default function Timeline({
     /** How many rows it takes paint from: one for the eraser, as many as a scratch covered. */
     rows?: number
   } | null>(null)
-  const clipDrag = useClipDrag({ laneRef, onClipChange, onGestureStart, onGestureEnd })
+  const clipDrag = useClipDrag({
+    laneRef,
+    onClipChange,
+    // The copy a drag carries is the stroke in hand from there, so it is the one selected; let go of, the original is again.
+    onClipCopy: onClipCopy
+      ? (copy) => {
+          onClipCopy(copy)
+          onSelect(copy.id)
+        }
+      : undefined,
+    onClipCopyDrop: (copyId, of) => {
+      onClipRemove(copyId)
+      onSelect(of.id)
+    },
+    onGestureStart,
+    onGestureEnd,
+  })
+  // The last click of the brush on a stroke, until the next press: that one may make a double-click of it.
+  const brushClickRef = useRef<BrushClick | null>(null)
   // The pen and the hand. Once a pen has been seen with the pencil on, the
   // hand selects: the handles a finger takes hold of show under any tool.
   const penSeen = usePenSeen()
@@ -1255,6 +1312,25 @@ export default function Timeline({
     // A ghost takes no pointer of its own: what a press on one means is the tool's.
     const proposed = proposalAt(proposalsRef.current, at.sec, at.row)
 
+    // The brush clicked a stroke a moment ago, and here it is again: a
+    // double-click on that stroke. It lays nothing, what the first click laid
+    // goes again, and the stroke's effects are asked for, as with the select tool.
+    const clicked = brushClickRef.current
+    brushClickRef.current = null
+    if (
+      tool === 'paint' &&
+      clicked &&
+      performance.now() - clicked.at <= DOUBLE_CLICK_MS &&
+      Math.hypot(event.clientX - clicked.x, event.clientY - clicked.y) <= DOUBLE_CLICK_SLOP_PX &&
+      regionsRef.current.some((region) => region.id === clicked.overId)
+    ) {
+      event.preventDefault()
+      if (clicked.laidId !== null) (onPaintTakeBack ?? onClipRemove)(clicked.laidId)
+      onSelect(clicked.overId)
+      onOpenChain?.(clicked.overId)
+      return
+    }
+
     if (tool === 'erase') {
       onFollowHold('edit')
       capture(event)
@@ -1366,6 +1442,9 @@ export default function Timeline({
         id: region.id,
         anchorSec: at.sec,
         originX: event.clientX,
+        originY: event.clientY,
+        at: performance.now(),
+        overId: pressed?.id ?? null,
         moved: false,
         pen,
       }
@@ -1397,6 +1476,17 @@ export default function Timeline({
     if (tool === 'select' && proposed) {
       onProposalPress?.(proposed)
       return
+    }
+
+    // The paint tool with no brush lays nothing; pressed on a stroke twice, it is a double-click on it all the same.
+    if (tool === 'paint' && pressed) {
+      brushClickRef.current = {
+        overId: pressed.id,
+        laidId: null,
+        at: performance.now(),
+        x: event.clientX,
+        y: event.clientY,
+      }
     }
 
     // Open field with the select tool: let go of the selection and move the playhead.
@@ -1588,6 +1678,16 @@ export default function Timeline({
       }
       // A click lays the whole sound down from that point, as far as the loop has room.
       const clip = gesture.moved ? undefined : painted
+      // A click on a stroke may be the first of a double-click on it.
+      if (clip && gesture.overId !== null) {
+        brushClickRef.current = {
+          overId: gesture.overId,
+          laidId: clip.id,
+          at: gesture.at,
+          x: gesture.originX,
+          y: gesture.originY,
+        }
+      }
       if (clip) {
         const room = LOOP_LENGTH_SEC - clip.startSec
         if (clip.sourceDurationSec == null) {
@@ -1700,18 +1800,27 @@ export default function Timeline({
     showHover({ clipId: clip.id, part: 'level', node: -1, ghost })
   }
 
-  /** A double-click on a fade handle takes the fade away; one on the level grip puts the level back at 0 dB. */
+  /**
+   * A double-click on a fade handle takes the fade away, and one on the level
+   * grip puts the level back at 0 dB. Anywhere else on the stroke it opens
+   * the effects of the stroke's sound, as a double-click on a clip opens it in Live.
+   */
   function handleStrokeDoubleClick(
     event: ReactMouseEvent<HTMLElement>,
     clip: SampleRegion,
     fades: ClipFades,
   ) {
     // A double-click does not say what made it: the press before it did.
+    // (The brush's double-click is the field's own: it has paint to take back first.)
     if (pointerTool(tool, lastKindRef.current, { pencil: pencil && penWatch.seen }) !== 'select') return
     const part = clipDrag.targetAt(event, clip, fades, handOn(lastKindRef.current, clip.id))
     if (part === 'fade-in') onClipChange(setFadeIn(clip, 0))
-    if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
-    if (part === 'gain') onClipChange(setClipGain(clip, 0))
+    else if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
+    else if (part === 'gain') onClipChange(setClipGain(clip, 0))
+    else {
+      onSelect(clip.id)
+      onOpenChain?.(clip.id)
+    }
   }
 
   const hoverPart = (clipId: string) => (hover?.clipId === clipId ? hover.part : null)
@@ -1925,11 +2034,16 @@ export default function Timeline({
                         rowPx={rowPx}
                         selected={region.id === selectedId}
                         sitsOut={sittingOut?.has(region.id) ?? false}
-                        cursor={strokeCursor(
-                          tool,
-                          hoverPart(region.id),
-                          region.id === selectedId ? clipDrag.dragTarget : null,
-                        )}
+                        cursor={
+                          // The stroke a copy is carried from holds the pointer, and the copy is under it.
+                          clipDrag.copyOf !== null && (region.id === clipDrag.copyOf || region.id === selectedId)
+                            ? 'copy'
+                            : strokeCursor(
+                                tool,
+                                hoverPart(region.id),
+                                region.id === selectedId ? clipDrag.dragTarget : null,
+                              )
+                        }
                         onPointerDown={handleStrokePointerDown}
                         onPointerMove={handleStrokePointerMove}
                         onPointerUp={handleStrokePointerUp}
