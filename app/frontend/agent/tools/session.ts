@@ -3,6 +3,7 @@
 
 import { chordNames } from '@/audio/chords'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
 import { SCHEMES } from '@/pages/live/scheme-switch'
@@ -30,6 +31,61 @@ import {
   findSound,
   listDevices,
 } from './shared'
+
+const MEGABYTE = 1024 * 1024
+const megabytes = (bytes: number): number => round(bytes / MEGABYTE, 1)
+const percent = (share: number | null): number | null => (share === null ? null : round(share * 100, 1))
+
+/** The meter's reading in the units its panel shows: percent of real time (or of a core), megabytes. */
+export function describePerformance(reading: PerformanceReading) {
+  const { audio, memory, system } = reading
+  return {
+    audio: {
+      loadPercent: percent(audio.load),
+      peakPercent: percent(audio.peak),
+      measures:
+        audio.source === 'devices'
+          ? 'the engine\'s instruments and effects'
+          : audio.source === 'render-capacity'
+            ? 'the whole audio render'
+            : null,
+      dropouts: audio.dropouts,
+      dropoutSec: audio.dropoutSec === null ? null : round(audio.dropoutSec, 2),
+      sampleRate: audio.sampleRate,
+      outputLatencyMs:
+        audio.outputLatencySec === null ? null : round(audio.outputLatencySec * 1000, 1),
+    },
+    computerPressure: reading.pressure,
+    devices: audio.devices.map((device) => ({
+      device: device.label,
+      count: device.count,
+      loadPercent: audio.load === null ? null : percent(device.load),
+      memoryMb: megabytes(device.memoryBytes),
+    })),
+    memory: {
+      shownMb: megabytes(shownMemoryBytes(reading)),
+      sounds: memory.sampleCount,
+      soundsMb: megabytes(memory.samplesBytes),
+      devicesMb: megabytes(memory.devicesBytes),
+      pageScriptMb: memory.heapBytes === null ? null : megabytes(memory.heapBytes),
+    },
+    system: system && {
+      appMemoryMb: megabytes(system.app.memoryBytes),
+      appPercentOfOneCore: percent(system.app.cpu),
+      pluginHost: system.host && {
+        memoryMb: megabytes(system.host.memoryBytes),
+        percentOfOneCore: percent(system.host.cpu),
+      },
+      computer: {
+        cores: system.system.cores,
+        percent: percent(system.system.cpu),
+        memoryMb: megabytes(system.system.memoryBytes),
+        freeMemoryMb: megabytes(system.system.freeMemoryBytes),
+      },
+    },
+    notes: performanceNotes(reading),
+  }
+}
 
 /** How long `start_audio` waits for the engine to be built. */
 export const START_AUDIO_TIMEOUT_MS = 6_000
@@ -406,6 +462,16 @@ export const sessionTools: AgentTool[] = [
       if (save === 'failed') fail('The browser refused to store the arrangement (storage full or blocked).')
       return { save }
     },
+  },
+  {
+    name: 'get_performance',
+    title: 'Processor and memory',
+    description:
+      'What the header\'s CPU and RAM cell and its panel show: the share of real time the audio engine takes, in total and by kind of device; whether the output has dropped out; what the app holds in memory. A figure the page cannot measure is null and `notes` says why: the engine\'s load is measured in the desktop app and the signed-in app, while the static build can only say how busy the whole computer is, in four steps. Load near 100 % means dropouts; removing or bypassing the costliest devices is what brings it down.',
+    area: 'session',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: (_args, host) => describePerformance(host.performance()),
   },
   {
     name: 'new_session',

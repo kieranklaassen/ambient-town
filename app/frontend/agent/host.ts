@@ -16,6 +16,7 @@ import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
+import type { PerformanceReading } from '@/audio/performance'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { Arrangement } from '@/pages/live/arrangement'
@@ -200,6 +201,8 @@ export interface AgentHost {
   settle(): Promise<void>
   /** How to render a preview or a made sound here: at the engine's rate once there is one. */
   renderContext(): FactoryRenderContext
+  /** What the header's CPU and memory meter reads, as it is now. */
+  performance(): PerformanceReading
 
   // Session ---------------------------------------------------------------------
   /** Audio starts with the page; this tries again after a start that failed. */
