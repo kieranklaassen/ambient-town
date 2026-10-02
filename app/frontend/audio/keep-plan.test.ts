@@ -12,6 +12,7 @@ import {
   phraseLayers,
   planSections,
   ringsUntil,
+  sectionClock,
   soundingRuns,
   soundingSpan,
   untaken,
@@ -361,6 +362,52 @@ describe('planSections where the playing began anew while the sound rang on', ()
       sectionGapSec: Infinity,
     })
     expect(sections.map((section) => [section.fromFrame, section.toFrame])).toEqual([[f(1) - LEAD, f(16) + TAIL]])
+  })
+})
+
+describe('sectionClock, where the transport was pinned again as it ran', () => {
+  /** Started from 0 at second 0, run 6% fast from second 4 to second 10, the loop switched at second 12. */
+  const taped: KeepSegment = {
+    ...running(0),
+    pins: [
+      { fromFrame: 0, contextTime: 0, positionSec: 0, rate: 1, loop: LOOP },
+      { fromFrame: f(4), contextTime: 4, positionSec: 4, rate: 1.06, loop: LOOP },
+      { fromFrame: f(10), contextTime: 10, positionSec: 10.36, rate: 1, loop: LOOP },
+      { fromFrame: f(12), contextTime: 12, positionSec: 12.36, rate: 1, loop: LOOP },
+    ],
+  }
+
+  it('is the stretch\'s own clock when it was never pinned again', () => {
+    const segment = running(1, 4)
+    expect(sectionClock(segment, f(9), RATE)).toBe(segment.clock)
+  })
+
+  it('places a frame by the pin in force when it was played', () => {
+    expect(sectionClock(taped, f(2), RATE)).toEqual({ contextTime: 2, positionSec: 2, loop: LOOP })
+    expect(sectionClock(taped, f(6), RATE).positionSec).toBeCloseTo(4 + 2 * 1.06, 9)
+    expect(sectionClock(taped, f(11), RATE).positionSec).toBeCloseTo(11.36, 9)
+    expect(sectionClock(taped, f(20), RATE).positionSec).toBeCloseTo(20.36, 9)
+  })
+
+  it('wraps where the loop of that pin did', () => {
+    const late: KeepSegment = { ...running(0), pins: [{ fromFrame: 0, contextTime: 0, positionSec: 30, rate: 2, loop: LOOP }] }
+    expect(sectionClock(late, f(3), RATE).positionSec).toBeCloseTo(4, 9)
+  })
+
+  it('reads an input earlier by its round trip', () => {
+    const clock = sectionClock(taped, f(6), RATE, 0.25)
+    expect(clock.contextTime).toBeCloseTo(5.75, 9)
+    expect(clock.positionSec).toBeCloseTo(4 + 1.75 * 1.06, 9)
+  })
+
+  it('lays what was played after a push where the playhead had got to', () => {
+    const level = blocks(20, [1, 2], [14, 15])
+    const sections = planSections(level, [taped], 0, f(20), OPTIONS)
+    expect(sections).toHaveLength(2)
+    expect(phraseLayers(sections[0]!, OPTIONS)[0]!.startSec).toBeCloseTo(1 - KEEP_LEAD_SEC, 6)
+    const [layer] = phraseLayers(sections[1]!, OPTIONS)
+    expect(layer!.startSec).toBeCloseTo(14.36 - KEEP_LEAD_SEC, 6)
+    expect(layer!.durationSec).toBeCloseTo(1 + KEEP_LEAD_SEC + KEEP_TAIL_SEC, 6)
   })
 })
 
