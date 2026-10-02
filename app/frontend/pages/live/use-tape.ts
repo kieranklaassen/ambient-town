@@ -105,21 +105,29 @@ export function useTape({ transportRef, changeTransport, setSpeed, locked }: Use
     const elapsedSec = Math.max(0, now - lastFrameRef.current) / 1000
     lastFrameRef.current = now
     const on = pressRef.current?.on === true
+    // A recording puts the tape back to its own speed without asking. A speed
+    // that has settled tries no next one, so it is asked here, every frame.
+    let stuck = lockedRef.current()
     const target = on ? targetRef.current : restRef.current
-    const next = glideTape(speedRef.current, target, elapsedSec, on ? TAPE_PULL_SEC : TAPE_RELEASE_SEC)
+    const next = stuck
+      ? 1
+      : glideTape(speedRef.current, target, elapsedSec, on ? TAPE_PULL_SEC : TAPE_RELEASE_SEC)
     if (next !== speedRef.current) {
       // Refused: the tape is held at its own speed, and the hand has nothing to push.
       const moved = setSpeedRef.current(next)
       if (!moved) {
         setSpeedRef.current(1)
-        restRef.current = 1
+        stuck = true
       }
-      setStuck(on && !moved)
       speedRef.current = moved ? next : 1
       // Shown to a tenth of a percent: finer steps would only redraw the bar.
       setShownSpeed(Math.round(speedRef.current * 1000) / 1000)
     }
-    if (!on && speedRef.current === restRef.current) stopFrames()
+    // No speed is kept through it: what was held with no hand is let go of.
+    if (stuck) restRef.current = 1
+    setStuck(on && stuck)
+    // A speed held with no hand on it (the agent's) is watched for as long as it is held.
+    if (!on && speedRef.current === 1 && restRef.current === 1) stopFrames()
   }, [stopFrames])
 
   const startFrames = useCallback(() => {

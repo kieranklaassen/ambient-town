@@ -42,7 +42,9 @@ export plays at the tape's own speed.
 A recording counts the timeline off the audio clock, sample for sample, so
 the tape is put back to its own speed as a recording begins and stays there
 until the take has played through once (its stand-in plays on the clock too).
-A hand on Play in that time moves nothing, and the bar reads `rec`.
+A hand on Play in that time moves nothing, and the bar reads `rec`. A speed
+that was being held, by a hand that had stopped moving or by an agent, is put
+back with it; the agent's is let go of and does not return afterwards.
 
 ## For an agent
 

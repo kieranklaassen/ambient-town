@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TAPE_MAX_DRIFT, TAPE_THROW_PX, tapeSpeedFor } from '@/audio/tape'
 import type { TransportState } from './transport'
-import { TAPE_HOLD_MS, TAPE_SLOP_PX, useTape } from './use-tape'
+import { TAPE_FRAME_MS, TAPE_HOLD_MS, TAPE_SLOP_PX, useTape } from './use-tape'
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -230,6 +230,51 @@ describe('useTape', () => {
     expect(speeds.at(-1)).toBe(1)
     up(210)
     expect(tape().locked).toBe(false)
+  })
+
+  it('finds out under a hand that has stopped moving: a speed that had settled is put back too', () => {
+    const { tape, down, move, wait, speeds, state } = setup()
+    down(100)
+    move(100 + TAPE_THROW_PX)
+    wait(1500)
+    expect(tape().speed).toBe(1.06)
+    const settled = speeds.length
+    wait(500)
+    expect(speeds).toHaveLength(settled)
+    // A recording begins, and the hand stays where it is.
+    state.locked = true
+    wait(TAPE_FRAME_MS)
+    expect(tape().speed).toBe(1)
+    expect(tape().locked).toBe(true)
+    expect(speeds.at(-1)).toBe(1)
+    // For as long as it lasts nothing more is asked of the tape.
+    const asked = speeds.length
+    wait(2000)
+    expect(speeds).toHaveLength(asked)
+    expect(tape().speed).toBe(1)
+    // Over, with the hand still there: it pushes again.
+    state.locked = false
+    wait(1500)
+    expect(tape().locked).toBe(false)
+    expect(tape().speed).toBe(1.06)
+  })
+
+  it('lets go of a speed that was held with no pointer when the tape has to stay put', () => {
+    const { hook, tape, wait, speeds, state } = setup()
+    act(() => void hook.result.current.hold(0.97))
+    wait(2000)
+    expect(tape().speed).toBe(0.97)
+    state.locked = true
+    wait(TAPE_FRAME_MS)
+    expect(tape().speed).toBe(1)
+    // Nobody's hand is on it, so the bar has nothing to say about one.
+    expect(tape().locked).toBe(false)
+    expect(speeds.at(-1)).toBe(1)
+    // And it does not come back by itself afterwards.
+    state.locked = false
+    wait(3000)
+    expect(tape().speed).toBe(1)
+    expect(speeds.at(-1)).toBe(1)
   })
 
   it('holds a speed with no pointer until it is told 1', () => {
