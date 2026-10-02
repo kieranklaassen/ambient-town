@@ -505,6 +505,7 @@ const HOST_READY: PluginHostState = {
   failed: [],
   crashed: [],
   names: {},
+  reasons: {},
   scanning: null,
   stopped: false,
   error: null,
@@ -630,6 +631,24 @@ describe('Plug-ins in the desktop app', () => {
     expect(screen.getByTestId('plugin-host-failed').textContent).toContain('1 could not be loaded')
     expect(screen.getByTestId('plugin-host-failed').textContent).toContain('Broken.vst3')
     expect(screen.queryByTestId('plugin-host-crashed')).toBeNull()
+    // Nothing is said about why when the scan could not tell,
+    expect(screen.queryByTestId('plugin-host-reason')).toBeNull()
+    // and what it found wrong stands under the name when it could.
+    const intel = 'It is built for Intel only, and this app runs as Apple silicon.'
+    rerender(
+      <Strip
+        plugins={
+          hostProps({
+            failed: ['/plugins/Broken.vst3', '/plugins/Old.vst3'],
+            reasons: { '/plugins/Old.vst3': intel },
+          }).plugins
+        }
+      />,
+    )
+    const reason = screen.getByTestId('plugin-host-reason')
+    expect(reason.textContent).toBe(intel)
+    expect(infoOf(reason)).toBe('Why not')
+    expect(reason.closest('li')?.textContent).toContain('Old.vst3')
 
     // What a scan left out is listed by the name the host gave it: an Audio
     // Unit is known by a code, not a file.
