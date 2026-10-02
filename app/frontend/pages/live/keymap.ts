@@ -527,13 +527,22 @@ function historyAction(event: KeyEventDescriptor): ShortcutAction | null {
 }
 
 /**
+ * Held, these step on as Live's do: undo and redo through the history, and an
+ * arrow walks the nudge along the grid. Every other key acts once per press.
+ */
+function repeatsOnHold(action: ShortcutAction): boolean {
+  return (
+    action === 'history.undo' || action === 'history.redo' || action === 'nudge.left' || action === 'nudge.right'
+  )
+}
+
+/**
  * Resolve a key event descriptor to a shortcut action, or null if ignored.
  * Pure: no DOM, no side effects — unit-tested.
  */
 export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction | null {
   const action = resolveKey(event)
-  // A key held down acts once, except undo and redo, which step on through the history.
-  if (event.repeat && action !== 'history.undo' && action !== 'history.redo') return null
+  if (action === null || (event.repeat && !repeatsOnHold(action))) return null
   return action
 }
 

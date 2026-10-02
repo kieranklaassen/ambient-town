@@ -373,8 +373,10 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'Escape', overlayOpen: true }))).toBe('overlay.dismiss')
   })
 
-  it('ignores key repeat, except for undo and redo, which step on while their keys are held', () => {
+  it('ignores key repeat, except for undo and redo and the nudge, which step on while their keys are held', () => {
     expect(resolveShortcutAction(event({ key: ' ', code: 'Space', repeat: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'ArrowLeft', code: 'ArrowLeft', repeat: true }))).toBe('nudge.left')
+    expect(resolveShortcutAction(event({ key: 'ArrowRight', code: 'ArrowRight', repeat: true }))).toBe('nudge.right')
     expect(resolveShortcutAction(event({ key: 'Escape', repeat: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD', metaKey: true, repeat: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, repeat: true }))).toBe(
