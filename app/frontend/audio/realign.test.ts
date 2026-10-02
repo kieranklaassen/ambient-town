@@ -5,6 +5,8 @@ import {
   REALIGN_CHOICES,
   formatSpan,
   isRealign,
+  lanePass,
+  lanePassesIn,
   nextMeetSec,
   realignHorizonSec,
   realignPlan,
@@ -133,6 +135,48 @@ describe('the next meeting', () => {
   it('never comes when there is nothing to meet on', () => {
     expect(nextMeetSec(0, 10)).toBe(Infinity)
     expect(nextMeetSec(Infinity, 10)).toBe(Infinity)
+  })
+})
+
+describe('lanePass', () => {
+  it('is how many times the lane has come round, from 0', () => {
+    expect(lanePass(38, 0)).toBe(0)
+    expect(lanePass(38, 37.9)).toBe(0)
+    expect(lanePass(38, 38)).toBe(1)
+    expect(lanePass(38, 100)).toBe(2)
+    expect(lanePass(32, 608)).toBe(19)
+    expect(lanePass(38, 608)).toBe(16)
+  })
+
+  it('gives the start of a pass to that pass, with a length a float cannot hold', () => {
+    const lane = 608 / 17
+    // Seventeen of these lanes is a hair under 608 s as a float sum, and still pass 17.
+    let run = 0
+    for (let pass = 1; pass <= 17; pass += 1) {
+      run += lane
+      expect(lanePass(lane, run)).toBe(pass)
+      expect(lanePass(lane, pass * lane)).toBe(pass)
+      expect(lanePass(lane, pass * lane - 0.001)).toBe(pass - 1)
+    }
+    expect(lanePass(35.765, 6 * 35.765)).toBe(6)
+    expect(lanePass(35.765, 5 * 35.765 + 35.765)).toBe(6)
+  })
+
+  it('is the first pass before the run began and for a lane with no length', () => {
+    expect(lanePass(38, -4)).toBe(0)
+    expect(lanePass(0, 50)).toBe(0)
+  })
+})
+
+describe('lanePassesIn', () => {
+  it('counts the passes of a lane that begin in a stretch of time', () => {
+    expect(lanePassesIn(32, 96)).toBe(3)
+    expect(lanePassesIn(38, 96)).toBe(3)
+    expect(lanePassesIn(38, 32)).toBe(1)
+    expect(lanePassesIn(38, 76)).toBe(2)
+    expect(lanePassesIn(38, 76.5)).toBe(3)
+    expect(lanePassesIn(608 / 17, 608)).toBe(17)
+    expect(lanePassesIn(38, 0)).toBe(0)
   })
 })
 

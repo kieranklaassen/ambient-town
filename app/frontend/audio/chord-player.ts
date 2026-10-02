@@ -17,10 +17,19 @@ export interface ChordPlayerOptions {
   /** The audio clock, in seconds. */
   now: () => number
   /**
-   * Where the timeline is at `clock`, in seconds since it began, loop passes
-   * included; null while it is not playing.
+   * Where the timeline is at `clock`, in seconds since the piece began, the
+   * passes gone by included; null while it is not playing.
    */
   timeline: (clock: number) => number | null
+  /**
+   * What to play on a round of the four chords (0 is the first time
+   * through): chords that move on from round to round are a function of the
+   * round, so the same round always plays the same. Left out, every round
+   * plays `parameters`.
+   */
+  parametersAt?: (round: number) => ChordParameters
+  /** Which round of the four chords is playing; -1 when none is. */
+  onRound?: (round: number) => void
   /**
    * How fast the timeline runs against the clock while it plays (1 when left
    * out): so a timeline that is a little fast or slow, or on its way from one
@@ -31,13 +40,6 @@ export interface ChordPlayerOptions {
   noteOff: (note: number) => void
   /** Which of the four chords plays; -1 when none does. */
   onStep?: (step: number) => void
-  /**
-   * The four chords were played through and came round to the first. Not
-   * called when the first chord is reached any other way, nor on the first
-   * time round after a start, a move of the timeline, a change of the
-   * chords' length or a page that slept, where the four were not all heard.
-   */
-  onWrap?: () => void
   tickMs?: number
   timer?: ChordTimer
 }
@@ -54,38 +56,32 @@ const JUMP_BEATS = 1e-3
 /** A window this long means the page was asleep; catching up would fire a burst of stale notes. */
 const STALL_BEATS = 16
 
-/**
- * The four chords count as played through when no more than this of the
- * first was missed: a timer tick finds a timeline that just started a few
- * milliseconds in.
- */
-const THROUGH_SLACK_BEATS = 1
-
 /** The part of the library's transport the chords read. */
 export interface TimelineTransport {
   readonly state: string
   readonly loop: { readonly enabled: boolean; readonly lengthSec: number }
   readonly anchor: { readonly iteration: number } | null
   position(contextTime?: number): { positionSec: number; iteration: number; finished: boolean }
+  /** The counted pass at `contextTime`: 0 the first time through. */
+  pass(contextTime?: number): number
 }
 
 /**
- * Where a playing timeline is at `clock`, in seconds, counting the loop
- * passes since it last started or was moved. So the chords begin again with
- * the timeline, and four chords longer than its loop carry over the loop's end.
- *
- * `since` is the pass it started or was moved on. Left out, that is the
- * anchor's, which holds until the transport's speed changes: a change of
- * speed pins the anchor again on the pass the timeline is in, though nothing
- * has moved (`LiveEngine.runPass` keeps the pass through that).
+ * Where a playing timeline is at `clock`, in seconds since the piece began:
+ * the counted passes gone by, and where the playhead is in this one. So the
+ * chords are a function of where the piece is, not of when Play was pressed:
+ * a click on the timeline stays in the pass, Stop goes back to the first, and
+ * four chords longer than the loop carry over its end. The count holds
+ * through a change of the transport's speed, which pins its anchor again on
+ * the pass the timeline is in.
  */
-export function timelineSeconds(transport: TimelineTransport, clock: number, since?: number): number | null {
-  const anchor = transport.anchor
-  if (transport.state !== 'playing' || anchor === null) return null
+export function timelineSeconds(transport: TimelineTransport, clock: number): number | null {
+  if (transport.state !== 'playing' || transport.anchor === null) return null
   const position = transport.position(clock)
   if (position.finished) return null
-  const passes = transport.loop.enabled ? position.iteration - (since ?? anchor.iteration) : 0
-  return (passes > 0 ? passes * transport.loop.lengthSec : 0) + position.positionSec
+  const length = transport.loop.lengthSec
+  const passes = Number.isFinite(length) ? transport.pass(clock) : 0
+  return (passes > 0 ? passes * length : 0) + position.positionSec
 }
 
 const BROWSER_TIMER: ChordTimer = {
@@ -113,9 +109,9 @@ export class ChordPlayer {
   /** Off the timeline: the clock time of beat zero. */
   private origin: number | null = null
   private reported = -1
-  /** The beat since which the chords have played on without a jump, at the loop length they have. */
-  private since = 0
-  private loop = 0
+  private reportedRound = -1
+  /** The round of the four chords the last tick ended in. */
+  private round = 0
 
   constructor(
     parameters: ChordParameters,
@@ -134,6 +130,16 @@ export class ChordPlayer {
     if (!this.playing || this.last === null) return 0
     const length = this.engine.loopBeats(this.parameters) / 4
     return (((this.last.beat % length) + length) % length) / length
+  }
+
+  /**
+   * Which round of the four chords is playing if they were as long as
+   * `parameters` has them; 0 while stopped. A change of the chords' length
+   * moves the round, since it is counted from the piece's start.
+   */
+  roundWith(parameters: ChordParameters): number {
+    if (!this.playing || this.last === null) return 0
+    return roundOf(this.last.beat, this.engine.loopBeats(parameters))
   }
 
   /** Starts with the first chord, or where the timeline is if it is playing. */
@@ -173,16 +179,19 @@ export class ChordPlayer {
       this.last !== null && !stalled && beat > least - JUMP_BEATS && beat < most + JUMP_BEATS
     const from = this.last && follows ? this.last.beat : beat
     const to = beat + NOW_BEATS
-    this.engine.process(this.parameters, from, to, this.emit)
-    this.last = { beat: to, clock, speed }
-    this.report()
     const loop = this.engine.loopBeats(this.parameters)
-    if (!follows || loop !== this.loop) {
-      this.since = from
-      this.loop = loop
+    // Round by round: a window over the end of the four chords plays each
+    // side of it as that round has it.
+    for (let cursor = from; ; ) {
+      const round = roundOf(cursor, loop)
+      const end = Math.min(to, (round + 1) * loop)
+      this.engine.process(this.at(round), cursor, end, this.emit)
+      if (end >= to) break
+      cursor = end
     }
-    const ended = Math.floor(to / loop) > Math.floor(from / loop)
-    if (ended && to - this.since >= loop - THROUGH_SLACK_BEATS) this.options.onWrap?.()
+    this.last = { beat: to, clock, speed }
+    this.round = roundOf(beat, loop)
+    this.report()
   }
 
   /**
@@ -200,15 +209,29 @@ export class ChordPlayer {
     return (clock - this.origin) / CHORD_BEAT_SEC
   }
 
+  private at(round: number): ChordParameters {
+    return this.options.parametersAt?.(round) ?? this.parameters
+  }
+
   private readonly emit: ChordEmit = (_beat, note, velocity, on) => {
     if (on) this.options.noteOn(note, velocity)
     else this.options.noteOff(note)
   }
 
   private report(): void {
+    const round = this.playing ? this.round : -1
+    if (round !== this.reportedRound) {
+      this.reportedRound = round
+      this.options.onRound?.(round)
+    }
     const step = this.playing ? this.engine.step : -1
     if (step === this.reported) return
     this.reported = step
     this.options.onStep?.(step)
   }
+}
+
+/** Which round of the four chords a beat is in, when they take `loop` beats to come round. */
+export function roundOf(beat: number, loop: number): number {
+  return loop > 0 && Number.isFinite(beat) ? Math.max(0, Math.floor(beat / loop)) : 0
 }

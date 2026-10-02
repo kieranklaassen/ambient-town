@@ -56,9 +56,14 @@ describe('clipShape', () => {
       { reversed: true },
       { muted: true },
       { sourceId: '8' },
+      // Left to chance, it may sit this pass out: the scheduler is asked again.
+      { chance: 0.5 },
     ] satisfies Partial<Clip>[]) {
       expect(clipShape(clip('a', change))).not.toBe(before)
     }
+    // Every pass, said or unsaid, is the same shape.
+    expect(clipShape(clip('a', { chance: 1 }))).toBe(before)
+    expect(clipShape(clip('a', { chance: 0.25 }))).not.toBe(clipShape(clip('a', { chance: 0.5 })))
   })
 })
 

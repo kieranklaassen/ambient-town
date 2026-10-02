@@ -36,6 +36,11 @@ interface UseClipTransportOptions {
  * moving the playhead keep the count, so the lanes stay as far apart as they
  * had slid, and Stop puts it back to nothing, so they start together again.
  *
+ * The passes of the loop are counted (`audio/passes.ts`): `pass` is 0 the
+ * first time through and one more each time the loop comes round. A pause
+ * or a click on the timeline stays in the pass, Stop goes back to the first,
+ * and `setPass` goes to any of them.
+ *
  * The timeline can be pushed and pulled like tape (`setTapeSpeed`): it runs a
  * little faster or slower against the clock, and the playhead with it.
  */
@@ -49,6 +54,7 @@ export function useClipTransport({
   onPlayRef.current = onPlay
   const [transport, setTransport] = useState<TransportState>('stopped')
   const [playheadSec, setPlayheadSec] = useState(0)
+  const [pass, setPassState] = useState(0)
   // Where the playhead was last put: what Stop returns to and Space plays from.
   const [startSec, setStartSec] = useState(0)
   const startRef = useRef(0)
@@ -88,7 +94,9 @@ export function useClipTransport({
         setPlayheadSec(Math.round(change.position.positionSec * 100) / 100)
       }
       setPassStartSec(passStartOf(target))
+      setPassState(target.pass())
     }
+    setPassState(target.pass())
     return target.onChange(onChange)
   }, [activeTransport, started])
 
@@ -109,6 +117,8 @@ export function useClipTransport({
       const position = active.position(now)
       const passStart = passStartOf(active, now)
       setPassStartSec((previous) => (previous === passStart ? previous : passStart))
+      const counted = active.pass()
+      setPassState((previous) => (previous === counted ? previous : counted))
       const drawn = position.finished
         ? null
         : drawPlayhead(position.positionSec, performance.now(), drawnRef.current, active.rate)
@@ -142,6 +152,7 @@ export function useClipTransport({
       // The whole run, not only the place in the pass: lanes of their own
       // length are where they had slid to.
       const elapsedSec = wall.elapsed()
+      const counted = wall.pass()
       const wasPlaying = wall.state === 'playing'
       wall.stop()
       const target = engine.engine.transport
@@ -150,6 +161,7 @@ export function useClipTransport({
       engine.setSpeed('tape', wall.rate)
       wall.setRate(1)
       target.seekElapsed(elapsedSec)
+      target.setPass(counted)
       if (wasPlaying) target.start()
       else if (transportRef.current === 'paused') target.pause()
     },
@@ -217,6 +229,16 @@ export function useClipTransport({
     [activeTransport],
   )
 
+  /** Goes to a counted pass (0 is the first), where the playhead is: what that pass has is heard at once. */
+  const setPass = useCallback(
+    (next: number) => {
+      const target = activeTransport()
+      target.setPass(next)
+      setPassState(target.pass())
+    },
+    [activeTransport],
+  )
+
   /**
    * A hand on the tape: the timeline runs `speed` times as fast from here on,
    * without a jump, and what is painted on it sounds higher or lower with it.
@@ -247,6 +269,8 @@ export function useClipTransport({
     playheadSec,
     /** How long the timeline has run since Stop, every pass counted in. */
     elapsedSec: passStartSec + playheadSec,
+    pass,
+    setPass,
     startSec,
     changeTransport,
     locate,

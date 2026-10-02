@@ -249,7 +249,7 @@ async function pickInstrument(page, name) {
   await picker.waitFor({ state: 'detached' })
 }
 
-describe('Ambient Live desktop', { skip }, () => {
+describe('Ambient Town desktop', { skip }, () => {
   let home
   let app
   let page
@@ -288,10 +288,18 @@ describe('Ambient Live desktop', { skip }, () => {
     const seen = await app.evaluate(({ app: shell }) => ({
       packaged: shell.isPackaged,
       name: shell.getName(),
+      // The folder what it saves is in: the name the app had first, kept.
+      data: shell.getPath('userData').split(/[\\/]/).pop(),
       site: process.env.AMBIENT_LIVE_SITE ?? null,
       host: process.env.AMBIENT_LIVE_PLUGIN_HOST ?? null,
     }))
-    assert.deepEqual(seen, { packaged: true, name: 'Ambient Live', site: null, host: null })
+    assert.deepEqual(seen, {
+      packaged: true,
+      name: 'Ambient Town',
+      data: 'Ambient Live',
+      site: null,
+      host: null,
+    })
   })
 
   it('leaves the app’s keys to the app: the menu holds none of them', async () => {
@@ -569,7 +577,7 @@ describe('Ambient Live desktop', { skip }, () => {
 })
 
 // A packaged app always has its host: there is no build to be missing.
-describe('Ambient Live desktop without its plug-in host', { skip: skip || Boolean(packaged) }, () => {
+describe('Ambient Town desktop without its plug-in host', { skip: skip || Boolean(packaged) }, () => {
   it('still opens, and the Plug-ins tab says what to do', async () => {
     const home = makeHome()
     const { app, page } = await launch(home, {
@@ -654,7 +662,7 @@ function outsideAgent({ port, token }, name) {
 }
 
 describe(
-  'Ambient Live desktop and an outside agent',
+  'Ambient Town desktop and an outside agent',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
     let home

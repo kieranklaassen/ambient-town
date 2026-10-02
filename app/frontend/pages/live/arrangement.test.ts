@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 
 import { brushLaneId, createArrangementScore, soundOps } from '@/audio/arrangement-score'
-import { DEFAULT_CHORDS, driftChords, withChord } from '@/audio/chords'
+import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { realignHorizonSec, realignPlan } from '@/audio/realign'
 import { takeSampleId } from '@/audio/takes'
@@ -1093,25 +1093,86 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'dorian' })
   })
 
-  it('saves a chord that drifted without making it an undo step', () => {
+  it('keeps Drift with the chords: saved, and an undo step, while the chords it drifts from stay put', () => {
     const arrangement = new Arrangement()
     const swapped = withChord(DEFAULT_CHORDS, 1, 4)
     arrangement.setChords(swapped, 'Swap chord')
-    const drifted = driftChords(swapped, DEFAULT_SCALE_LOCK, 1, () => 0.5)
-    expect(drifted.degrees).not.toEqual(swapped.degrees)
-    arrangement.setChords(drifted, 'Drift', { history: false })
-    expect(arrangement.snapshot.chords).toEqual(drifted)
-    expect(arrangement.document.history.undoStack).toHaveLength(1)
-    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.chords).toEqual(drifted)
-    // A swap right after is its own step, and undo takes only that swap back.
-    const again = withChord(drifted, 3, 1)
-    arrangement.setChords(again, 'Swap chord')
+    arrangement.setChords({ ...swapped, drift: true }, 'Drift on')
+    expect(arrangement.snapshot.chords).toEqual({ ...swapped, drift: true })
     expect(arrangement.document.history.undoStack).toHaveLength(2)
+    const reloaded = new Arrangement(parseScore(arrangement.serialize())).snapshot.chords
+    expect(reloaded).toEqual({ ...swapped, drift: true })
     arrangement.undo()
-    expect(arrangement.snapshot.chords).toEqual(drifted)
-    // The step before the drift goes back to how the loop was before that step.
+    expect(arrangement.snapshot.chords).toEqual(swapped)
     arrangement.undo()
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
+  })
+
+  it('has a seed: 1 for a new piece and for one saved before there was a seed, and a change is one undo step', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.seed).toBe(1)
+    expect(arrangement.score.transport.seed).toBe(1)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+
+    arrangement.setSeed(4242)
+    arrangement.setSeed(7)
+    expect(arrangement.snapshot.seed).toBe(7)
+    expect(arrangement.score.transport.seed).toBe(7)
+    // Saved with the piece.
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.seed).toBe(7)
+    // Two seeds tried one after the other are two steps: the take before is one undo away.
+    arrangement.undo()
+    expect(arrangement.snapshot.seed).toBe(4242)
+    arrangement.undo()
+    expect(arrangement.snapshot.seed).toBe(1)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(arrangement.snapshot.seed).toBe(4242)
+
+    // The same seed again writes nothing; one out of range is brought into it.
+    const steps = arrangement.document.history.undoStack.length
+    arrangement.setSeed(4242)
+    expect(arrangement.document.history.undoStack).toHaveLength(steps)
+    arrangement.setSeed(123_456)
+    expect(arrangement.snapshot.seed).toBe(9999)
+    arrangement.setSeed(0)
+    expect(arrangement.snapshot.seed).toBe(1)
+
+    // A piece from before the seed: opened, it has the one a new piece starts on, and nothing to undo.
+    const old = parseScore(new Arrangement().serialize())
+    delete old.transport.seed
+    const opened = new Arrangement(old)
+    expect(opened.snapshot.seed).toBe(1)
+    expect(opened.score.transport.seed).toBe(1)
+    expect(opened.snapshot.canUndo).toBe(false)
+  })
+
+  it('keeps a stroke’s chance on its clip: saved, read back, and one undo step to change', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 10 })], 'Paint')
+    expect(arrangement.strokes.map((painted) => painted.chance)).toEqual([1, 1])
+    // Every pass is the absence of a chance: the clip says nothing.
+    expect(track(arrangement.score, 7).clips.every((clip) => !('chance' in clip))).toBe(true)
+
+    arrangement.commit(
+      arrangement.strokes.map((painted) => (painted.id === 'b' ? { ...painted, chance: 2 / 3 } : painted)),
+      'Edit stroke',
+    )
+    expect(track(arrangement.score, 7).clips.map((clip) => clip.chance)).toEqual([undefined, 2 / 3])
+    expect(arrangement.strokes.map((painted) => painted.chance)).toEqual([1, 2 / 3])
+    const reloaded = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reloaded.strokes.map((painted) => painted.chance)).toEqual([1, 2 / 3])
+
+    arrangement.undo()
+    expect(arrangement.strokes.map((painted) => painted.chance)).toEqual([1, 1])
+    arrangement.redo()
+    // Back to every pass takes the chance off the clip again.
+    arrangement.commit(
+      arrangement.strokes.map((painted) => ({ ...painted, chance: 1 })),
+      'Edit stroke',
+    )
+    expect(track(arrangement.score, 7).clips.every((clip) => (clip.chance ?? 1) === 1)).toBe(true)
+    expect(arrangement.strokes.map((painted) => painted.chance)).toEqual([1, 1])
   })
 
   it('writes nothing when the key or the chords are what they already were', () => {
@@ -1233,10 +1294,9 @@ describe('Arrangement', () => {
     arrangement.commit([stroke()], 'Paint')
     const painted = arrangement.editMark
 
+    // The chords drifting is not among them any more: it writes nothing.
     arrangement.sourceLoaded(7, 12)
     arrangement.setLoopEnabled(false)
-    arrangement.setChords(withChord(DEFAULT_CHORDS, 1, 4), 'Drift', { history: false })
-    expect(arrangement.snapshot.chords).toEqual(withChord(DEFAULT_CHORDS, 1, 4))
     expect(arrangement.editMark).toBe(painted)
 
     arrangement.replace()

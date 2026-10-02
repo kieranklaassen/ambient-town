@@ -195,6 +195,29 @@ export function nextMeetSec(everySec: number, elapsedSec: number): number {
   return everySec - (into < 0 ? into + everySec : into)
 }
 
+// A run this close under a pass's start is at that start, worked out with
+// another rounding: 17 lengths of 608 / 17 s is a hair under 608 s.
+const PASS_EPSILON_SEC = 1e-9
+
+/**
+ * The counted pass (0 is the first) a lane `laneSec` long is on, `elapsedSec`
+ * after the lanes started together. The scheduler counts a lane's passes the
+ * same way, and draws what a stroke leaves to chance on the pass of its own
+ * lane: a sound on a 38 second lane has come round 16 times when the field
+ * has come round 19.
+ */
+export function lanePass(laneSec: number, elapsedSec: number): number {
+  if (!(laneSec > 0) || !(elapsedSec > 0)) return 0
+  const pass = Math.floor(elapsedSec / laneSec)
+  return (pass + 1) * laneSec - elapsedSec <= PASS_EPSILON_SEC ? pass + 1 : pass
+}
+
+/** How many passes of a lane `laneSec` long begin in `totalSec`: the last may run past the end. */
+export function lanePassesIn(laneSec: number, totalSec: number): number {
+  if (!(laneSec > 0) || !(totalSec > 0)) return 0
+  return Math.ceil(totalSec / laneSec - PASS_EPSILON_SEC)
+}
+
 const MINUTE = 60
 const HOUR = 3600
 const DAY = 86400

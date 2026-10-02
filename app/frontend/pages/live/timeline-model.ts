@@ -59,6 +59,12 @@ export interface SampleRegion {
   muted: boolean
   /** Plays the sound backwards. */
   reversed: boolean
+  /**
+   * How likely the stroke is to sound on a pass of the loop, 0 to 1; 1 is
+   * every pass. Which passes they are is drawn from the piece's seed
+   * (`audio/passes.ts`), so they are the same every time.
+   */
+  chance: number
   /** Level automation across the stroke, ordered by position; empty plays it flat. */
   automation: readonly AutomationPoint[]
   /** Painted to a length: decoding the sample later keeps it instead of taking the whole source. */
@@ -118,6 +124,7 @@ export function createSampleRegion(input: {
     gainDb: 0,
     muted: false,
     reversed: false,
+    chance: 1,
     automation: [],
     fixedLength: input.fixedLength ?? false,
   }

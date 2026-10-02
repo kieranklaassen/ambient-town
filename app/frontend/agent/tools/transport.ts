@@ -1,7 +1,16 @@
 // The transport, the view of the timeline and the arrangement's history:
-// play, stop, seek, the tape's speed, loop, realign, follow and zoom, undo.
+// play, stop, seek, the tape's speed, loop, realign, the counted pass and the
+// piece's seed, follow and zoom, undo.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import {
+  SEED_MAX,
+  SEED_MIN,
+  anotherSeed,
+  chanceLabel,
+  soundPasses,
+  strokeSounds,
+} from '@/audio/passes'
 import {
   LANE_STRETCH_MAX,
   REALIGN_CHOICES,
@@ -35,6 +44,30 @@ function transportOf(host: AgentHost) {
     placedSec: round(state.startSec, 2),
     loop: host.arrangement.snapshot.loopEnabled,
     loopLengthSec: LOOP_LENGTH_SEC,
+    pass: state.pass + 1,
+  }
+}
+
+/** The most passes ahead a tool goes: far more than a sitting lasts (a pass is 32 s). */
+const PASS_MAX = 9999
+
+/**
+ * The seed, the pass that is playing, and what the strokes left to chance do
+ * on it. A stroke of a sound whose lane has a length of its own (realign) is
+ * drawn on the pass that lane is on, not the field's.
+ */
+export function chanceOf(host: AgentHost) {
+  const { seed, strokes, sounds } = host.arrangement.snapshot
+  const { pass, elapsedSec } = host.state()
+  const passes = soundPasses(sounds, pass, elapsedSec)
+  const chancy = strokes.filter((stroke) => stroke.chance < 1)
+  return {
+    seed,
+    pass: pass + 1,
+    strokesLeftToChance: chancy.length,
+    sittingOutThisPass: chancy
+      .filter((stroke) => !strokeSounds(stroke, passes.get(stroke.sampleId) ?? pass, seed))
+      .map((stroke) => ({ strokeId: stroke.id, name: stroke.name, chance: chanceLabel(stroke.chance) })),
   }
 }
 
@@ -45,7 +78,8 @@ function transportOf(host: AgentHost) {
  */
 export function realignOf(host: AgentHost) {
   const { realign, meetsEverySec, sounds, loopEnabled } = host.arrangement.snapshot
-  const { elapsedSec } = host.state()
+  const { elapsedSec, pass } = host.state()
+  const passes = soundPasses(sounds, pass, elapsedSec)
   const meetsInSec = nextMeetSec(meetsEverySec, elapsedSec)
   return {
     every: realign,
@@ -62,6 +96,7 @@ export function realignOf(host: AgentHost) {
         name: sound.name,
         lengthSec: round(sound.laneSec, 3),
         positionSec: round(lanePositionSec(sound.laneSec, elapsedSec), 2),
+        pass: (passes.get(sound.sampleId) ?? pass) + 1,
       })),
   }
 }
@@ -189,7 +224,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_realign',
     title: 'Choose when the piece comes round',
-    description: `How long before the piece comes round to the same place. "off" (the default): every sound repeats with the ${LOOP_LENGTH_SEC}-second field, so every pass is the same. With a time, each painted sound's lane loops at a length of its own, between ${LOOP_LENGTH_SEC} and ${LOOP_LENGTH_SEC * LANE_STRETCH_MAX} seconds, like tape loops of unequal length: the sounds start together, slide apart, and are all back at their start together only after that time, to the nearest whole pass of the field (${HORIZONS}). "never" picks lengths that do not all meet again in any time worth waiting for. You do not set the lengths; they follow from this one choice and the order the sounds were first used. Nothing painted changes: a lane is never shorter than the field, so every stroke still plays whole once per pass of its lane, with silence after the field's end until the lane comes round. The first sound used keeps the field's length, so the main playhead is its playhead, and recorded takes stay on the field's loop too. The lanes start together at stop, and pause and seek keep them as far apart as they had slid. Export is still one pass of the field as painted. Needs the loop on. Undoable. Returns each lane's length and where it is, and when they next all meet (get_state has the same under realign).`,
+    description: `How long before the piece comes round to the same place. "off" (the default): every sound repeats with the ${LOOP_LENGTH_SEC}-second field, so every pass is the same. With a time, each painted sound's lane loops at a length of its own, between ${LOOP_LENGTH_SEC} and ${LOOP_LENGTH_SEC * LANE_STRETCH_MAX} seconds, like tape loops of unequal length: the sounds start together, slide apart, and are all back at their start together only after that time, to the nearest whole pass of the field (${HORIZONS}). "never" picks lengths that do not all meet again in any time worth waiting for. You do not set the lengths; they follow from this one choice and the order the sounds were first used. Nothing painted changes: a lane is never shorter than the field, so every stroke still plays whole once per pass of its lane, with silence after the field's end until the lane comes round. The first sound used keeps the field's length, so the main playhead is its playhead, and recorded takes stay on the field's loop too. The lanes start together at stop, and pause and seek keep them as far apart as they had slid. A stroke left to chance (its chance) is drawn on the passes of its own lane, so each lane also says the pass it is on. An export of several passes lays each lane end to end at its own length, as it plays. Needs the loop on. Undoable. Returns each lane's length, where it is and its pass, and when they next all meet (get_state has the same under realign).`,
     area: 'transport',
     input: object({ every: choice('When the piece comes round.', REALIGN_CHOICES) }, ['every']),
     run: async (args: { every: Realign }, host) => {
@@ -202,10 +237,40 @@ export const transportTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_pass',
+    title: 'Go to a pass',
+    description: `The passes of the loop are counted from Stop: the first time round is pass 1, and the count goes up by one each time the loop comes round. A pause, a seek and a loop switch stay in the pass; Stop goes back to pass 1. This goes to any pass, where the playhead is: what the − and + beside the pass count do, and a click on the count (pass 1). It matters once something is left to chance: a stroke with a chance sounds on some passes and not others, and drifting chords move on round by round, both drawn from the piece's seed, so pass 14 is the same every time it is played or exported. The answer names the strokes that sit the pass out. Playing, the pass is heard at once.`,
+    area: 'transport',
+    input: object({ pass: integer('The pass to go to; 1 is the first.', { minimum: 1, maximum: PASS_MAX }) }, ['pass']),
+    run: async (args: { pass: number }, host) => {
+      host.setPass(args.pass - 1)
+      await host.settle()
+      return { ...transportOf(host), ...chanceOf(host) }
+    },
+  },
+  {
+    name: 'set_seed',
+    title: 'Set the seed',
+    description: `The seed is the one number everything left to chance in the piece is drawn from: which passes a stroke with a chance sounds on, and how the chords drift. It is saved with the piece, ${SEED_MIN} to ${SEED_MAX}; a new piece has ${SEED_MIN}. One seed always plays the same passes, live and in an export; another seed is another take of the same piece. Give seed to set it (the Seed field), or another: true to have one picked (Reseed). One undo step. Call it with neither to read the seed and what this pass does with it.`,
+    area: 'transport',
+    input: object({
+      seed: integer('The seed to set.', { minimum: SEED_MIN, maximum: SEED_MAX }),
+      another: boolean('Pick another seed than the one it has.'),
+    }),
+    run: async (args: { seed?: number; another?: boolean }, host) => {
+      if (args.seed !== undefined && args.another) fail('Give seed or another, not both.')
+      const before = host.arrangement.snapshot.seed
+      if (args.seed !== undefined) host.arrangement.setSeed(args.seed)
+      else if (args.another) host.arrangement.setSeed(anotherSeed(before))
+      await host.settle()
+      return { ...chanceOf(host), ...(host.arrangement.snapshot.seed !== before ? { was: before } : {}) }
+    },
+  },
+  {
     name: 'undo',
     title: 'Undo',
     description:
-      'Takes back the last edit to the arrangement: strokes, their fades and levels, when the piece comes round (realign), the mixer of painted sounds, the instrument with its settings, and effects on the instrument, a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the live input and its effects, the master reverb, what was made or deleted in the library.',
+      'Takes back the last edit to the arrangement: strokes, their fades, levels and chance, the seed, when the piece comes round (realign), the mixer of painted sounds, the instrument with its settings, and effects on the instrument, a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the live input and its effects, the master reverb, what was made or deleted in the library.',
     area: 'transport',
     input: object({ steps: integer('How many edits to take back (default 1).', { minimum: 1, maximum: 50 }) }),
     run: async (args: { steps?: number }, host) => {

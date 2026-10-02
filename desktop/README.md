@@ -1,4 +1,4 @@
-# Ambient Live, the desktop app
+# Ambient Town, the desktop app
 
 The instrument in its own window, with VST3 and Audio Unit plug-ins in the
 device chains. A browser tab cannot load a plug-in, so this is the only place
@@ -13,20 +13,20 @@ explains how.
 
 ## Download
 
-The Mac app is on the repository's Releases page, under **Ambient Live for
+The Mac app is on the repository's Releases page, under **Ambient Town for
 Mac, latest build**:
 <https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest>.
-Download `Ambient-Live-mac-universal.dmg`, open it and drag Ambient Live to
+Download `Ambient-Town-mac-universal.dmg`, open it and drag Ambient Town to
 Applications. It runs on Apple and Intel chips, macOS 11 or newer, and has
 the page and the plug-in host inside it: nothing else to install.
 
 The app is not signed with an Apple Developer ID, so the Mac stops the first
 launch. Open it once and close the warning, then go to **System Settings →
-Privacy & Security** and press **Open Anyway** next to Ambient Live. The
+Privacy & Security** and press **Open Anyway** next to Ambient Town. The
 same thing from Terminal:
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/Ambient Live.app"
+xattr -dr com.apple.quarantine "/Applications/Ambient Town.app"
 ```
 
 The Mac asks for the microphone the first time a live input is opened. A new

@@ -24,6 +24,15 @@ import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
 import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
+import {
+  anotherSeed,
+  clampChance,
+  clampExportPasses,
+  readStoredExportPasses,
+  soundPasses,
+  storeExportPasses,
+  strokeSounds,
+} from '@/audio/passes'
 import { describeFactoryDevice, planarFromSample, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import {
@@ -131,6 +140,7 @@ import Transport, { type TransportLane } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
+import { ExportPasses, SeedControl } from './seed-control'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
@@ -224,6 +234,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     depth,
     realign,
     meetsEverySec,
+    seed,
     age,
     canUndo,
     canRedo,
@@ -346,6 +357,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Bumped by every instrument pick, so an older one it took over from leaves the state alone.
   const instrumentPickRef = useRef(0)
   const [exporting, setExporting] = useState(false)
+  // How many passes of the loop an export holds.
+  const [exportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
@@ -394,12 +407,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const chords = useChords({
     setup: chordSetup,
     scale,
-    onSetupChange: (next, label, options) => arrangement.setChords(next, label, options),
+    seed,
+    onSetupChange: (next, label) => arrangement.setChords(next, label),
     canPlay: () => engineRef.current !== null,
     now: () => engineRef.current?.context.currentTime ?? 0,
     timeline: (clock) => {
       const engine = engineRef.current
-      return engine ? timelineSeconds(engine.engine.transport, clock, engine.runPass ?? undefined) : null
+      return engine ? timelineSeconds(engine.engine.transport, clock) : null
     },
     speed: () => engineRef.current?.speed ?? 1,
     noteOn: (note, share) => noteRouter.start(note, share),
@@ -507,6 +521,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     transportRef,
     playheadSec,
     elapsedSec,
+    pass,
+    setPass,
     startSec,
     changeTransport,
     locate,
@@ -554,6 +570,32 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     [locate],
   )
+
+  const changeExportPasses = useCallback((next: number) => {
+    const kept = clampExportPasses(next)
+    setExportPasses(kept)
+    storeExportPasses(browserStorage(), kept)
+  }, [])
+
+  // The strokes left to chance that sit this pass out: drawn faint, as the
+  // scheduler leaves them silent. Both ask the same question of the seed, and
+  // both ask it of the pass the stroke's own lane is on. The passes are kept
+  // as text, so the set is only made again when one of them moves on.
+  const lanePasses = [...soundPasses(sounds, pass, elapsedSec)].join(' ')
+  const sittingOut = useMemo(() => {
+    const passes = new Map(
+      lanePasses.split(' ').map((entry): [number, number] => {
+        const [sampleId, on] = entry.split(',')
+        return [Number(sampleId), Number(on)]
+      }),
+    )
+    const out = new Set<string>()
+    for (const region of regions) {
+      if (region.chance >= 1) continue
+      if (!strokeSounds(region, passes.get(region.sampleId) ?? pass, seed)) out.add(region.id)
+    }
+    return out
+  }, [regions, lanePasses, pass, seed])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -737,17 +779,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }
 
-  /** Renders the field to a WAV file and hands it to the browser as a download. */
-  async function exportWav() {
+  /**
+   * Renders the field to a WAV file and hands it to the browser as a
+   * download: `passes` times round the loop, or as many as the Passes field says.
+   */
+  async function exportWav(passes?: number) {
     const engine = engineRef.current
     if (!engine || exporting) return
     setExporting(true)
     setExportNote(null)
     try {
       const result = await bounce(engine, {
+        passes: passes ?? exportPasses,
         notes: {
           held: noteRouter.latchedNotes,
-          chords: chords.playingParameters,
+          chords: chords.playingPlan,
         },
       })
       const name = bounceFileName(new Date())
@@ -1618,6 +1664,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     playheadSec,
     elapsedSec,
     startSec,
+    pass,
     tapeSpeed: tape.speed,
     zoom,
     follow: followState,
@@ -1643,7 +1690,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     scaleOn,
     scale,
     latched,
-    chords: chordSetup,
+    // As they sound: with Drift on, where the seed has taken them from the ones the piece keeps.
+    chords: chords.tools.setup,
     chordsPlaying: chords.tools.playing,
     chordStep: chords.tools.step,
     chordHold: chords.tools.hold,
@@ -1672,6 +1720,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
     exporting,
     exportNote,
+    exportPasses,
     sounds: soundEntries,
     localFolderName,
     sampleInfo,
@@ -1719,6 +1768,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setTransport: changeTransport,
     seek: placePlayhead,
     playFromStart,
+    setPass,
     holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
@@ -1752,7 +1802,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setLatch,
     setScaleOn,
     setScale: (next) => arrangement.setKey(next),
-    setChords: (next, label) => arrangement.setChords(next, label),
+    setChords: chords.commit,
     setChordsPlaying: chords.tools.onPlayingChange,
     pickChord: chords.tools.onPick,
     setChordHold: chords.tools.onHoldChange,
@@ -1774,7 +1824,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const take = takes.takes.find((item) => item.id === sampleId)
       return take ? saveTake(take) : false
     },
-    exportWav,
+    exportWav: async (passes) => {
+      if (passes !== undefined) changeExportPasses(passes)
+      await exportWav(passes)
+    },
   }
   agent.pageRef.current = page
 
@@ -1846,6 +1899,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onFollowToggle={toggleFollow}
             zoom={zoom}
             onZoomChange={changeZoom}
+            pass={pass}
+            onPassChange={setPass}
             tape={tape}
           />
           <HistoryControls
@@ -1935,6 +1990,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               Retry
             </button>
           )}
+          <SeedControl
+            seed={seed}
+            onSeedChange={(next) => arrangement.setSeed(next)}
+            onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
+          />
+          <ExportPasses passes={exportPasses} onPassesChange={changeExportPasses} disabled={exporting} />
           <ExportButton
             enabled={canExport}
             exporting={exporting}
@@ -2069,6 +2130,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             rows: layout.contentRows,
           })}
           regions={regions}
+          sittingOut={sittingOut}
           clipFades={clipFades}
           sampleInfo={sampleInfo}
           brushColours={brushColours}
@@ -2137,6 +2199,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
               onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
               onLevelSelected={(db) => selected && changeClip(setClipGain(selected, db))}
+              onChanceSelected={(chance) =>
+                selected && changeClip({ ...selected, chance: clampChance(chance) })
+              }
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}

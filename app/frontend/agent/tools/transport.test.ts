@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { strokeSounds } from '@/audio/passes'
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
@@ -45,6 +46,7 @@ describe('set_transport', () => {
       placedSec: 0,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
+      pass: 1,
     })
     expect(host.page.transport).toBe('playing')
   })
@@ -134,6 +136,7 @@ describe('seek', () => {
       placedSec: 12.5,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
+      pass: 1,
     })
     host.page.transport = 'playing'
     expect(await call(host, 'seek', { positionSec: 3 })).toMatchObject({
@@ -192,6 +195,7 @@ describe('set_tape_speed', () => {
       placedSec: 0,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
+      pass: 1,
       tapeSpeed: 1.03,
       cents: 51.2,
     })
@@ -281,6 +285,112 @@ describe('set_timeline_view', () => {
   })
 })
 
+describe('set_pass', () => {
+  it('goes to a pass of the loop, numbered from 1 as the screen numbers them', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_pass', { pass: 14 })).toMatchObject({ state: 'stopped', pass: 14, seed: 1 })
+    expect(host.page.pass).toBe(13)
+    expect((await call(host, 'get_state')).transport).toMatchObject({ pass: 14, seed: 1 })
+    expect(await call(host, 'set_pass', { pass: 1 })).toMatchObject({ pass: 1 })
+    expect(host.page.pass).toBe(0)
+  })
+
+  it('stays in the pass through a seek and a pause, and goes back to the first on Stop', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_pass', { pass: 5 })
+    expect(await call(host, 'seek', { positionSec: 20 })).toMatchObject({ pass: 5 })
+    expect(await call(host, 'set_transport', { state: 'playing' })).toMatchObject({ pass: 5 })
+    expect(await call(host, 'set_transport', { state: 'paused' })).toMatchObject({ pass: 5 })
+    expect(await call(host, 'set_transport', { state: 'stopped' })).toMatchObject({ pass: 1 })
+  })
+
+  it('names the strokes left to chance that sit the pass out, the same every time it is asked', async () => {
+    const host = createTestHost()
+    await call(host, 'add_strokes', {
+      strokes: [0, 4, 8, 12].map((startSec) => ({ soundId: SOUND, startSec, durationSec: 2, chance: 0.5 })),
+    })
+    const ids = host.arrangement.snapshot.strokes.map((stroke) => stroke.id)
+    const out = async (pass: number): Promise<string[]> =>
+      (await call(host, 'set_pass', { pass })).sittingOutThisPass.map((stroke: { strokeId: string }) => stroke.strokeId)
+    const first = [1, 2, 3, 4, 5, 6, 7, 8]
+    const heard: string[][] = []
+    for (const pass of first) heard.push(await out(pass))
+    // On each pass, the ones the seed leaves out of it.
+    for (const pass of first) {
+      const expected = ids.filter((id) => !strokeSounds({ id, chance: 0.5 }, pass - 1, 1))
+      expect([...heard[pass - 1]].sort()).toEqual(expected.sort())
+    }
+    // Gone back to, a pass is what it was.
+    for (const pass of first) expect(await out(pass)).toEqual(heard[pass - 1])
+    expect((await call(host, 'set_pass', { pass: 3 })).strokesLeftToChance).toBe(4)
+  })
+
+  it('takes whole passes from 1', async () => {
+    const host = createTestHost()
+    for (const pass of [0, -1, 1.5, 10_000]) {
+      expect(await refusal(host, 'set_pass', { pass })).toContain('do not fit set_pass')
+    }
+    expect(await refusal(host, 'set_pass')).toContain('do not fit set_pass')
+  })
+})
+
+describe('set_seed', () => {
+  it('reads the seed a new piece has', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_seed')).toEqual({ seed: 1, pass: 1, strokesLeftToChance: 0, sittingOutThisPass: [] })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('sets the seed as one undo step', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_seed', { seed: 4242 })).toMatchObject({ seed: 4242, was: 1 })
+    expect(host.arrangement.snapshot.seed).toBe(4242)
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.seed).toBe(1)
+    await call(host, 'redo')
+    expect(host.arrangement.snapshot.seed).toBe(4242)
+  })
+
+  it('picks another seed, never the one it has', async () => {
+    const host = createTestHost()
+    const seen = new Set<number>([1])
+    for (let turn = 0; turn < 20; turn += 1) {
+      const before = host.arrangement.snapshot.seed
+      const { seed, was } = await call(host, 'set_seed', { another: true })
+      expect(was).toBe(before)
+      expect(seed).not.toBe(before)
+      expect(seed).toBeGreaterThanOrEqual(1)
+      expect(seed).toBeLessThanOrEqual(9999)
+      seen.add(seed)
+    }
+    expect(seen.size).toBeGreaterThan(15)
+  })
+
+  it('is another take: the same strokes sound on other passes', async () => {
+    const host = createTestHost()
+    await call(host, 'add_strokes', {
+      strokes: [0, 4, 8, 12].map((startSec) => ({ soundId: SOUND, startSec, durationSec: 2, chance: 0.5 })),
+    })
+    const passes = async () =>
+      (await call(host, 'list_strokes')).strokes.map((stroke: { soundsOnPasses: number[] }) => stroke.soundsOnPasses)
+    const one = await passes()
+    await call(host, 'set_seed', { seed: 2 })
+    const two = await passes()
+    expect(two).not.toEqual(one)
+    await call(host, 'set_seed', { seed: 1 })
+    expect(await passes()).toEqual(one)
+  })
+
+  it('takes a whole seed from 1 to 9999, or another, not both', async () => {
+    const host = createTestHost()
+    for (const seed of [0, 10_000, 2.5, '7']) {
+      expect(await refusal(host, 'set_seed', { seed })).toContain('do not fit set_seed')
+    }
+    expect(await refusal(host, 'set_seed', { seed: 5, another: true })).toBe('Give seed or another, not both.')
+    expect(host.arrangement.snapshot.seed).toBe(1)
+  })
+})
+
 describe('set_loop', () => {
   it('turns the loop off and on, before audio has started too', async () => {
     const host = createTestHost()
@@ -290,6 +400,7 @@ describe('set_loop', () => {
       placedSec: 0,
       loop: false,
       loopLengthSec: LOOP_LENGTH_SEC,
+      pass: 1,
     })
     expect(host.arrangement.snapshot.loopEnabled).toBe(false)
     expect((await call(host, 'set_loop', { enabled: true })).loop).toBe(true)
@@ -362,10 +473,50 @@ describe('set_realign', () => {
     // 40 s since stop: 8 s into the field's second pass.
     host.page.elapsedSec = 40
     host.page.playheadSec = 8
+    host.page.pass = 1
     const realign = (await call(host, 'get_state')).realign
     expect(realign).toMatchObject({ ranSec: 40, meetsInSec: 568, meetsIn: '9:28' })
     expect(realign.lanes[0].positionSec).toBe(8)
     expect(realign.lanes[1].positionSec).toBeCloseTo(40 - lanes[1].lengthSec, 2)
+    expect(realign.lanes.map((lane: { pass: number }) => lane.pass)).toEqual([2, 2])
+    // Just before they meet the field is on its 19th pass and the longer lane on its 16th.
+    host.page.elapsedSec = 607
+    host.page.playheadSec = 31
+    host.page.pass = 18
+    const late = (await call(host, 'get_state')).realign
+    expect(late.lanes.map((lane: { pass: number }) => lane.pass)).toEqual([19, 16])
+  })
+
+  it('draws a stroke left to chance on the pass of its own lane', async () => {
+    const host = createTestHost()
+    const [first, second] = FACTORY_SAMPLES
+    const { painted } = await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: first.id, startSec: 0, durationSec: 2, chance: 0.5 },
+        { soundId: second.id, startSec: 4, durationSec: 2, chance: 0.5 },
+      ],
+    })
+    const [onField, onLane] = painted.map((stroke: { strokeId: string }) => ({ id: stroke.strokeId, chance: 0.5 }))
+    const { lanes } = await call(host, 'set_realign', { every: '10m' })
+    const laneSec = lanes[1].lengthSec
+    const seed = host.arrangement.snapshot.seed
+    let told = 0
+    host.page.playheadSec = 1
+    for (let pass = 0; pass < 16; pass += 1) {
+      // Going to a pass takes the run of the timeline there, and with it every lane.
+      const { sittingOutThisPass } = await call(host, 'set_pass', { pass: pass + 1 })
+      expect(host.page.elapsedSec).toBe(pass * LOOP_LENGTH_SEC + 1)
+      const lanePass = Math.floor(host.page.elapsedSec / laneSec)
+      const listed = (await call(host, 'list_strokes')).strokes as { strokeId: string; soundsThisPass: boolean }[]
+      expect(listed.find((stroke) => stroke.strokeId === onField.id)?.soundsThisPass).toBe(strokeSounds(onField, pass, seed))
+      expect(listed.find((stroke) => stroke.strokeId === onLane.id)?.soundsThisPass).toBe(strokeSounds(onLane, lanePass, seed))
+      expect(sittingOutThisPass.some((stroke: { strokeId: string }) => stroke.strokeId === onLane.id)).toBe(
+        !strokeSounds(onLane, lanePass, seed),
+      )
+      if (strokeSounds(onLane, lanePass, seed) !== strokeSounds(onLane, pass, seed)) told += 1
+    }
+    // The lane's pass and the field's gave different answers at least once, so the check tells them apart.
+    expect(told).toBeGreaterThan(0)
   })
 
   it('is one step on the undo history', async () => {
