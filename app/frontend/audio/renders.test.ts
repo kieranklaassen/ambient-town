@@ -1,0 +1,292 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import type { PlanarAudio } from '@kieranklaassen/live-mix'
+import { FACTORY_SOUNDS } from '@kieranklaassen/live-mix/dsp'
+
+import { PRESETS } from './factory'
+import { renderJobKey, type RenderJob } from './render-jobs'
+import type { RenderRunner } from './render-pool'
+import { MemoryRenderStore, type RenderStore, type SoundLook } from './render-store'
+import { NotInBackground, Renders } from './renders'
+import { Warmer } from './warmer'
+
+vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
+
+const [pad, bell] = FACTORY_SOUNDS
+const job = (soundId: string): RenderJob => ({ kind: 'sound', soundId })
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+function setup(store: RenderStore = new MemoryRenderStore(), sampleRate = 48000, offThread = true) {
+  const run = vi.fn(
+    async (_job: RenderJob, rate: number): Promise<PlanarAudio> => ({
+      sampleRate: rate,
+      channels: [new Float32Array(8).fill(0.5)],
+    }),
+  )
+  const runner: RenderRunner = { lanes: 3, offThread, run, dispose: () => {} }
+  const renders = new Renders({ runner, store: Promise.resolve(store), warmer: new Warmer({ lanes: 3 }), sampleRate })
+  return { renders, run, store }
+}
+
+describe('Renders', () => {
+  it('renders a job once, keeps it, and reads it back from then on', async () => {
+    const { renders, run, store } = setup()
+    expect(renders.kept(job(pad.id))).toBe(false)
+    const audio = await renders.audio(job(pad.id), 'now')
+    expect(audio.sampleRate).toBe(48000)
+    await tick()
+    expect(renders.kept(job(pad.id))).toBe(true)
+    expect(renders.keptBytes).toBe(32)
+
+    // A later visit: the same store, a new page.
+    const later = setup(store)
+    await later.renders.ready()
+    expect(later.renders.kept(job(pad.id))).toBe(true)
+    await later.renders.audio(job(pad.id), 'now')
+    expect(later.run).not.toHaveBeenCalled()
+    expect(later.renders.counts).toEqual({ rendered: 0, read: 1 })
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(renders.counts).toEqual({ rendered: 1, read: 0 })
+  })
+
+  it('makes a job once when it is asked for twice while on its way', async () => {
+    const { renders, run } = setup()
+    const [guess, asked] = await Promise.all([
+      renders.audio(job(pad.id), 'idle'),
+      renders.audio(job(pad.id), 'now'),
+    ])
+    expect(guess).toBe(asked)
+    expect(run).toHaveBeenCalledTimes(1)
+    await renders.audio(job(bell.id), 'now')
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders again what was kept at another rate', async () => {
+    const store = new MemoryRenderStore()
+    await store.put(renderJobKey(job(pad.id))!, {
+      sampleRate: 44100,
+      channels: [new Float32Array(8)],
+    })
+    const { renders, run } = setup(store, 48000)
+    const audio = await renders.audio(job(pad.id), 'now')
+    expect(audio.sampleRate).toBe(48000)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders a job that has no name each time, and keeps none of it', async () => {
+    const { renders, run, store } = setup()
+    const unnamed: RenderJob = {
+      kind: 'preset',
+      patch: PRESETS[0],
+      sample: { key: null, audio: { sampleRate: 48000, channels: [new Float32Array(4)] } },
+    }
+    await renders.audio(unnamed, 'now')
+    await renders.audio(unnamed, 'now')
+    await tick()
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(renders.kept(unnamed)).toBe(false)
+    expect(await store.entries()).toEqual([])
+  })
+
+  it('keeps a job for later without rendering what is already kept', async () => {
+    const { renders, run } = setup()
+    await renders.keep(job(pad.id), 'idle')
+    await tick()
+    expect(run).toHaveBeenCalledTimes(1)
+    await renders.keep(job(pad.id), 'idle')
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps what is shown of a render beside it', async () => {
+    const { renders, store } = setup()
+    const look: SoundLook = { peaks: null, analysis: null, durationSec: 3 }
+    await renders.audio(job(pad.id), 'now')
+    await tick()
+    expect(renders.look(job(pad.id))).toBeUndefined()
+    renders.setLook(job(pad.id), look)
+    await tick()
+    expect(renders.look(job(pad.id))).toEqual(look)
+    expect(setup(store).renders.look(job(pad.id))).toBeUndefined()
+  })
+
+  it('still hands over the audio when the store cannot read or keep it', async () => {
+    const broken: RenderStore = {
+      persistent: true,
+      bytes: 0,
+      entries: async () => [],
+      has: () => true,
+      look: () => undefined,
+      audio: async () => {
+        throw new Error('The database is closing')
+      },
+      put: async () => {
+        throw new Error('QuotaExceededError')
+      },
+      setLook: async () => {},
+    }
+    const { renders, run } = setup(broken)
+    const audio = await renders.audio(job(pad.id), 'now')
+    expect(audio.channels[0]).toHaveLength(8)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders nothing in the background where a render takes the page\u2019s own thread', async () => {
+    const store = new MemoryRenderStore()
+    const { renders, run } = setup(store, 48000, false)
+    expect(renders.background).toBe(false)
+    await expect(renders.audio(job(pad.id), 'idle')).rejects.toBeInstanceOf(NotInBackground)
+    await renders.keep(job(pad.id), 'idle')
+    expect(run).not.toHaveBeenCalled()
+    // What the pointer is on, and what is asked for, is still rendered there.
+    await renders.audio(job(pad.id), 'near')
+    await renders.audio(job(bell.id), 'now')
+    expect(run).toHaveBeenCalledTimes(2)
+    await tick()
+    // And what an earlier visit kept is read in the background like anywhere else.
+    const later = setup(store, 48000, false)
+    await later.renders.audio(job(pad.id), 'idle')
+    expect(later.run).not.toHaveBeenCalled()
+  })
+
+  it('renders background work that came to be asked for before its turn', async () => {
+    const { renders, run } = setup(new MemoryRenderStore(), 48000, false)
+    const guess = renders.audio(job(pad.id), 'idle')
+    const asked = renders.audio(job(pad.id), 'now')
+    expect(await guess).toBe(await asked)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  /** Renders the test lands by hand, on workers or on the page's own thread. */
+  function held(offThread: boolean, lanes = 3) {
+    const lands: Array<() => void> = []
+    const run = vi.fn(
+      (_job: RenderJob, rate: number, signal?: AbortSignal) =>
+        new Promise<PlanarAudio>((resolve, reject) => {
+          lands.push(() => resolve({ sampleRate: rate, channels: [new Float32Array(8)] }))
+          // The page's own thread can stop a render; a worker cannot be told to.
+          if (!offThread) signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+        }),
+    )
+    const runner: RenderRunner = { lanes, offThread, run, dispose: () => {} }
+    const renders = new Renders({
+      runner,
+      store: Promise.resolve(new MemoryRenderStore()),
+      warmer: new Warmer({ lanes }),
+      sampleRate: 48000,
+    })
+    return { renders, run, lands }
+  }
+
+  it('stops the wait of whoever leaves at once, and refuses an ask that has already left', async () => {
+    const { renders, run } = held(true)
+    const leaver = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', leaver.signal)
+    await tick()
+    leaver.abort()
+    await expect(given).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(renders.audio(job(bell.id), 'now', leaver.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('joins a render a worker is still on after whoever asked for it left: it is made once', async () => {
+    const { renders, run, lands } = held(true)
+    const first = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', first.signal)
+    await tick()
+    // Stop, then Play again on the same row, before the worker has finished.
+    first.abort()
+    await expect(given).rejects.toThrow()
+    const asked = renders.audio(job(pad.id), 'now', new AbortController().signal)
+    await tick()
+    expect(run).toHaveBeenCalledTimes(1)
+    lands[0]()
+    expect((await asked).channels[0]).toHaveLength(8)
+    // Finished with nobody waiting, it would still have been kept.
+    await tick()
+    expect(renders.kept(job(pad.id))).toBe(true)
+  })
+
+  it('goes on for the others when one of several who asked leaves', async () => {
+    const { renders, run, lands } = held(false)
+    const first = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', first.signal)
+    const other = renders.audio(job(pad.id), 'now', new AbortController().signal)
+    const guess = renders.audio(job(pad.id), 'near')
+    await tick()
+    first.abort()
+    await expect(given).rejects.toThrow()
+    lands[0]()
+    expect((await other).channels[0]).toHaveLength(8)
+    expect(await guess).toBe(await other)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not make a render everybody left while it waited its turn', async () => {
+    const { renders, run, lands } = held(true, 1)
+    const busy = renders.audio(job(pad.id), 'now')
+    const leaver = new AbortController()
+    const given = renders.audio(job(bell.id), 'now', leaver.signal)
+    await tick()
+    leaver.abort()
+    await expect(given).rejects.toThrow()
+    lands[0]()
+    await busy
+    await renders.warmer.settled()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(renders.kept(job(bell.id))).toBe(false)
+    // Asked for again later, it is made as if for the first time.
+    const again = renders.audio(job(bell.id), 'now')
+    await tick()
+    lands[1]()
+    expect((await again).channels[0]).toHaveLength(8)
+  })
+
+  it('makes a render that was left and asked for again before its turn came', async () => {
+    const { renders, run, lands } = held(true, 1)
+    const busy = renders.audio(job(pad.id), 'now')
+    const leaver = new AbortController()
+    const given = renders.audio(job(bell.id), 'now', leaver.signal)
+    await tick()
+    leaver.abort()
+    await expect(given).rejects.toThrow()
+    const asked = renders.audio(job(bell.id), 'now', new AbortController().signal)
+    lands[0]()
+    await busy
+    await tick()
+    lands[1]()
+    expect((await asked).channels[0]).toHaveLength(8)
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops a render on the page\u2019s own thread once nobody waits, and makes its own for whoever asks next', async () => {
+    const { renders, run, lands } = held(false)
+    const first = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', first.signal)
+    await tick()
+    expect(run).toHaveBeenCalledTimes(1)
+    // Stopped, and asked for again before the render it was for has settled.
+    first.abort()
+    expect(run.mock.calls[0][2]?.aborted).toBe(true)
+    const asked = renders.audio(job(pad.id), 'now', new AbortController().signal)
+    await expect(given).rejects.toThrow()
+    await tick()
+    expect(run).toHaveBeenCalledTimes(2)
+    lands[1]()
+    expect((await asked).channels[0]).toHaveLength(8)
+  })
+
+  it('never stops a render somebody asked for who will not leave', async () => {
+    const { renders, run, lands } = held(false)
+    const first = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', first.signal)
+    const loaded = renders.audio(job(pad.id), 'now')
+    await tick()
+    first.abort()
+    await expect(given).rejects.toThrow()
+    expect(run.mock.calls[0][2]?.aborted).toBe(false)
+    lands[0]()
+    expect((await loaded).channels[0]).toHaveLength(8)
+    expect(renders.lanes).toBe(3)
+  })
+})

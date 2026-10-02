@@ -72,7 +72,7 @@ export interface PerformanceReading {
     /** What the devices hold. */
     devicesBytes: number
     deviceCount: number
-    /** The page's script heap; null where the browser does not tell. */
+    /** The page's script heap, without the decoded sounds in it; null where the browser does not tell. */
     heapBytes: number | null
     /** Those three together: what the page can count of itself. */
     countedBytes: number
@@ -280,7 +280,7 @@ export class PerformanceMonitor {
     const devices = this.evened(stats?.devices ?? [])
     const samples = engine?.samples.metrics ?? { bytes: 0, count: 0 }
     const devicesBytes = devices.reduce((sum, device) => sum + device.memoryBytes, 0)
-    const heapBytes = this.sources.heapBytes?.() ?? null
+    const heapBytes = scriptBytes(this.sources.heapBytes?.() ?? null, samples.bytes)
     const context = engine?.context ?? null
     this.reading = {
       audio: {
@@ -307,6 +307,16 @@ export class PerformanceMonitor {
       system: this.system,
     }
   }
+}
+
+/**
+ * The script heap without the decoded sounds. Chromium's figure takes in a
+ * sound's audio once the page has read it, and the page reads every sound
+ * for its waveform: left in, each sound would be counted twice.
+ */
+export function scriptBytes(heapBytes: number | null, samplesBytes: number): number | null {
+  if (heapBytes === null) return null
+  return heapBytes >= samplesBytes ? heapBytes - samplesBytes : heapBytes
 }
 
 /** The script heap as Chromium tells it; null elsewhere. */
