@@ -15,12 +15,11 @@ import {
   sameKey,
   type GeneratedKind,
 } from '@/audio/generated-sounds'
-import { renderMadeSound } from '@/audio/made-render'
 import { madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 
 import type { AgentHost } from '../host'
 import { boolean, choice, fail, integer, object, type AgentTool } from '../tool'
-import { renderAndKeep } from './making'
+import { renderAndKeep, renderRecipe } from './making'
 import { SOUND_ID, findSound } from './shared'
 import { describeSound } from './sounds'
 
@@ -117,7 +116,7 @@ export async function followKey(host: AgentHost): Promise<number> {
       name: freeName(next.name, sampleId, host.made.snapshot.sounds),
     }
     const engine = host.engine()
-    const audio = engine?.sample(sampleId) ? await renderMadeSound(recipe, host.renderContext()) : null
+    const audio = engine?.sample(sampleId) ? await renderRecipe(host, recipe) : null
     // The render took a while. The key moved on: whoever moved it follows it again.
     if (!current()) break
     // The sound was deleted, or another was put in its place, meanwhile: this render is of

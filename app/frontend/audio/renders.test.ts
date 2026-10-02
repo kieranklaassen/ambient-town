@@ -8,6 +8,7 @@ import { renderJobKey, type RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
 import { MemoryRenderStore, type RenderStore, type SoundLook } from './render-store'
 import { NotInBackground, Renders } from './renders'
+import { knownLook, withLook } from './sound-look'
 import { Warmer } from './warmer'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -108,6 +109,28 @@ describe('Renders', () => {
     await tick()
     expect(renders.look(job(pad.id))).toEqual(look)
     expect(setup(store).renders.look(job(pad.id))).toBeUndefined()
+  })
+
+  it('keeps the look a worker worked out with the audio, and hands it back with the audio on a later visit', async () => {
+    const { renders, run, store } = setup()
+    const look: SoundLook = { peaks: null, analysis: null, durationSec: 5 }
+    run.mockImplementationOnce(async (_job, rate) =>
+      withLook({ sampleRate: rate, channels: [new Float32Array(8).fill(0.5)] }, look),
+    )
+    expect(knownLook(await renders.audio(job(pad.id), 'now'))).toBe(look)
+    await tick()
+    expect(renders.look(job(pad.id))).toEqual(look)
+
+    const later = setup(store)
+    await later.renders.ready()
+    const read = await later.renders.audio(job(pad.id), 'now')
+    expect(later.run).not.toHaveBeenCalled()
+    expect(knownLook(read)).toEqual(look)
+
+    // One rendered with no look (on the page's own thread) has none to hand back.
+    expect(knownLook(await renders.audio(job(bell.id), 'now'))).toBeUndefined()
+    await tick()
+    expect(knownLook(await later.renders.audio(job(bell.id), 'now'))).toBeUndefined()
   })
 
   it('still hands over the audio when the store cannot read or keep it', async () => {

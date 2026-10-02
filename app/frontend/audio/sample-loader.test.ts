@@ -484,8 +484,8 @@ describe('SampleLoader', () => {
       )
       const loading = loader.load(GENERATED, madeSoundUrl(GENERATED))
       await settle()
-      // The key moved: the sound's recipe was made again there.
-      const moved: MadeSound = { ...first, name: 'Made in D' }
+      // The key moved: the sound's recipe was made again there, with other notes.
+      const moved: MadeSound = { ...first, name: 'Made in D', notes: [{ atSec: 0, durSec: 1, note: 62 }] }
       made.set(GENERATED, moved)
       release()
       await loading

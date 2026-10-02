@@ -2099,6 +2099,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     state: () => pageState,
     settle: agent.settle,
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
+    renderMade: (recipe, source) => {
+      const renders = sampleLoading.renders()
+      if (!renders) return null
+      // What it is made from is named by the audio now loaded, so the render is kept under what it really played.
+      const from = source && recipe.source !== null ? { key: sampleLoading.audioKey(recipe.source), audio: source } : null
+      return renders.audio({ kind: 'made', recipe, ...(from ? { source: from } : {}) }, 'now')
+    },
     performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,

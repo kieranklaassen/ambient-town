@@ -30,13 +30,21 @@ inside the page from the click to the row's play cell saying it sounds.
 | Play on a preset | 184 to 665 ms | about 20 ms after the pointer rested on its row, or once it was kept |
 | Play on a chain | 141 to 299 ms | 9 to 28 ms likewise |
 | All 34 factory sounds ready, first visit | never (each on first use) | 13.5 s after audio starts |
-| All 34 ready, later visits | never | 1.2 s after audio starts |
+| All 34 ready, later visits | never | 0.7 to 1.0 s after audio starts |
 
 What still waits: a click on a sound in the first seconds of the very first
 visit, before the background reached it. It then takes what the render takes
 (0.8 to 1.3 s for the heaviest pads on that machine), less whatever head
 start the pointer gave it. That machine had three render lanes, one of them
 for background work; a machine with eight cores or more has six and four.
+
+Making the sounds ready costs the page's own thread next to nothing. From
+audio start until all 34 are in, three runs had 0, 0 and 1 task over 50 ms
+on a first visit (the one was 50 ms) and none on a later visit. Before the
+look of a sound was worked out in the worker (see below) the same three
+runs had 5, 3 and 2 such tasks on a first visit, 116 to 293 ms of them, and
+up to 3 on a later one. A later visit has every sound back 0.7 to 1.0 s
+after audio starts (it was 1.3 to 1.8 s).
 
 None of it was heard: no cloud machine has ears. Not run: Firefox, Safari,
 the desktop app, a real Mac.
@@ -48,6 +56,7 @@ the desktop app, a real Mac.
 | `audio/render-jobs.ts` | A render written down as data, with the key that tells its audio from any other |
 | `audio/render-worker.ts`, `audio/render-pool.ts` | The workers that render jobs, and the fallback to the page's thread |
 | `audio/render-store.ts` | Rendered audio kept in IndexedDB, with what a list row shows of it |
+| `audio/sound-look.ts` | What is drawn of a sound (waveform, kind, length), worked out where it is rendered |
 | `audio/render-stamp.ts` | What a kept render was made by: thrown away when that changes |
 | `audio/warmer.ts` | Who goes first: `now`, `near` or `idle` |
 | `audio/renders.ts` | A job's audio, read back or rendered, through the three above |
@@ -57,6 +66,25 @@ the desktop app, a real Mac.
 | `pages/live/warm-devices.ts` | Device modules compiled ahead |
 
 (All under `app/frontend/`.)
+
+## The page's own thread
+
+A sound is rendered by a worker and read by that worker for what is drawn of
+it: its waveform, its kind, its length (`describeAudio`). The look crosses
+with the audio, is kept with it in the store, and goes into the engine with
+it (`SampleStore.load(id, source, known)` in live-mix), so the page's thread
+never reads a rendered sound end to end. A look belongs to the very audio it
+was worked out from: it is held beside that object (`withLook`,
+`knownLook`), and audio that was copied or changed has none and is read as
+before.
+
+Made and generated sounds go the same way: the tools that make them
+(`create_sound`, `update_sound`, `generate_sound`, the Generate row) and the
+key change that makes generated sounds again render through
+`host.renderMade`, which is the page's workers. A made sound's render is
+named by what the render reads of its recipe, so a sound renamed or filed
+under another kind is not rendered again, and a sound just made is already
+kept for the next visit.
 
 ## Making a row predictable
 
@@ -174,14 +202,11 @@ build, and with `indexedDB` made to throw.
 
 ## Not done
 
-- Taking a sound into the engine reads all of it once on the page's thread
-  for its waveform and its kind (10 to 40 ms a sound). For a predicted sound
-  that waits for a moment the page has to spare; it is still the page's
-  thread. The worker could do it, and the kept look could be reused, with a
-  change to live-mix's `SampleStore.load`.
-- A generated sound that is loaded when the key changes is made again on
-  the page's thread (`agent/tools/generating.ts`, `followKey`), not by the
-  workers. A piece with many of them takes a few seconds to follow.
+- A Library or Local file, or a take, is still read once on the page's
+  thread for its waveform and its kind when it is taken in (10 to 60 ms a
+  sound). On a prediction that waits for a moment the page has to spare.
+- Generated sounds follow a key change one after the other, not side by
+  side.
 - Library and Local files are fetched and decoded on prediction, but their
   bytes are not kept between visits.
 - A saved session's sounds are loaded when it opens, not before.

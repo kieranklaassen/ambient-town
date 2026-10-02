@@ -10,7 +10,8 @@ import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { renderJobKey, type RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
-import type { RenderStore, SoundLook } from './render-store'
+import type { RenderStore } from './render-store'
+import { knownLook, withLook, type SoundLook } from './sound-look'
 import { Warmer, type Urgency } from './warmer'
 
 export interface RendersOptions {
@@ -154,7 +155,8 @@ export class Renders {
         const kept = await store.audio(key).catch(() => null)
         if (kept && kept.sampleRate === this.sampleRate) {
           this.tally.read += 1
-          return kept
+          // Its look was kept beside it: whoever takes this audio in does not read it again for that.
+          return withLook(kept, store.look(key))
         }
       }
       // Still nobody waiting for it and nobody about to: not worth the page's own thread.
@@ -162,7 +164,7 @@ export class Renders {
       const audio = await this.runner.run(job, this.sampleRate, stop.signal)
       this.tally.rendered += 1
       // Kept in the background: whoever waits has the audio now. A store that is full or gone loses nothing but next visit's time.
-      if (key !== null) void store.put(key, audio).catch(() => {})
+      if (key !== null) void store.put(key, audio, knownLook(audio)).catch(() => {})
       return audio
     })
     const settled = () => {
