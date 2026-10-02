@@ -71,6 +71,8 @@ export interface KeepTransport {
   readonly state: 'stopped' | 'playing' | 'paused'
   readonly anchor: Readonly<{ contextTime: number; positionSec: number }> | null
   readonly loop: Readonly<{ enabled: boolean; lengthSec: number }>
+  /** Timeline seconds per second of the audio clock; 1 when left out. */
+  readonly rate?: number
   position(): { positionSec: number }
   onChange(listener: (change: { reason: string }) => void): () => void
 }
@@ -473,6 +475,14 @@ export class KeepBuffer {
     this.options.recorder.release(horizon)
     // The stretch the window begins in stays; the ones before it have rolled out.
     while (this.segments.length > 1 && this.segments[1]!.fromFrame <= horizon) this.segments.shift()
+    // So have the pins nothing in the window was played under.
+    for (const segment of this.segments) {
+      const pins = segment.pins
+      if (!pins || pins.length < 2 || pins[1]!.fromFrame > horizon) continue
+      let drop = 0
+      while (drop + 1 < pins.length && pins[drop + 1]!.fromFrame <= horizon) drop += 1
+      segment.pins = pins.slice(drop)
+    }
     if (this.notes.some((note) => note.toFrame !== null && note.toFrame <= horizon)) {
       for (const note of this.notes) {
         if (note.toFrame !== null && note.toFrame <= horizon) this.heldUntil = Math.max(this.heldUntil, note.toFrame)
@@ -491,13 +501,23 @@ export class KeepBuffer {
     if (transport.state === 'playing' && anchor) {
       const clock: TakeClock = { contextTime: anchor.contextTime, positionSec: anchor.positionSec, loop }
       const from = Math.max(context.currentTime, anchor.contextTime)
-      return { fromFrame: captureFrame(from, this.sampleRate, this.latency()), running: true, clock }
+      const fromFrame = captureFrame(from, this.sampleRate, this.latency())
+      const rate = this.rate()
+      // At the clock's own speed the pin is the clock: nothing more to remember.
+      if (rate === 1) return { fromFrame, running: true, clock }
+      return { fromFrame, running: true, clock, pins: [{ fromFrame, ...clock, rate }] }
     }
     return {
       fromFrame: this.frameNow(),
       running: false,
       clock: { contextTime: 0, positionSec: transport.position().positionSec, loop },
     }
+  }
+
+  /** How fast the timeline runs against the audio clock right now. */
+  private rate(): number {
+    const rate = this.options.transport.rate ?? 1
+    return Number.isFinite(rate) && rate > 0 ? rate : 1
   }
 
   private moved(reason: string): void {
@@ -507,7 +527,14 @@ export class KeepBuffer {
     if (last && last.running && next.running && pinnedAnew) {
       // A change of speed or of the loop pins the transport again where the
       // playhead already is: it starts nothing and moves nothing, so the
-      // stretch runs on from the pin it had, under the loop it has now.
+      // stretch runs on, under the loop it has now. The pin is remembered:
+      // from here the playhead is somewhere the first pin does not say.
+      const pins = last.pins ? [...last.pins] : [{ fromFrame: last.fromFrame, ...last.clock, rate: 1 }]
+      const pin = { fromFrame: next.fromFrame, ...next.clock, rate: this.rate() }
+      // Pinned twice on one frame: the later one is the one that held.
+      if (pins.length > 1 && pins[pins.length - 1]!.fromFrame >= pin.fromFrame) pins.pop()
+      pins.push(pin)
+      last.pins = pins
       last.clock = { ...last.clock, loop: next.clock.loop }
     } else if (last && !last.running && !next.running) {
       // The playhead was put somewhere else while stopped: that is where a section lands.

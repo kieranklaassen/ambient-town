@@ -53,6 +53,22 @@ export interface LevelBlock {
   peak: number
 }
 
+/**
+ * Where a running transport was pinned to the audio clock, and how fast the
+ * timeline ran from there.
+ */
+export interface KeepPin {
+  /** The first capture frame played under this pin. */
+  fromFrame: number
+  /** Audio-clock time of the pin. */
+  contextTime: number
+  /** Timeline position at that moment. */
+  positionSec: number
+  /** Timeline seconds per second of the audio clock. */
+  rate: number
+  loop: TakeClock['loop']
+}
+
 /** A stretch of the capture through which the transport did one thing. */
 export interface KeepSegment {
   /** The first capture frame of the stretch. */
@@ -64,6 +80,42 @@ export interface KeepSegment {
    * where the playhead stood and `contextTime` is not read.
    */
   clock: TakeClock
+  /**
+   * Running, every pin of the stretch, the one it started on first: a change
+   * of speed or of the loop pins the transport again where the playhead
+   * already is, without starting or moving it. Left out when the stretch ran
+   * at the clock's own speed from `clock` throughout.
+   */
+  pins?: readonly KeepPin[]
+}
+
+/**
+ * The clock that places a section of a running stretch which begins on
+ * capture frame `frame`: its first frame where the playhead was as it was
+ * played, by the pin in force then, and the rest of it on from there at the
+ * clock's own speed, which is how its stroke will play.
+ */
+export function sectionClock(
+  segment: KeepSegment,
+  frame: number,
+  sampleRate: number,
+  latencySec = 0,
+): TakeClock {
+  const pins = segment.pins
+  if (!pins || pins.length === 0) return segment.clock
+  let pin = pins[0]!
+  for (const later of pins) {
+    if (later.fromFrame > frame) break
+    pin = later
+  }
+  const contextTime = frame / sampleRate - latencySec
+  let positionSec = pin.positionSec + (contextTime - pin.contextTime) * pin.rate
+  const { enabled, lengthSec } = pin.loop
+  if (enabled && Number.isFinite(lengthSec) && lengthSec > 0) {
+    positionSec = ((positionSec % lengthSec) + lengthSec) % lengthSec
+  }
+  // It lands on the timeline as it is now.
+  return { contextTime, positionSec, loop: segment.clock.loop }
 }
 
 /** A section of what was played: a run of capture frames and the clock that places them. */
@@ -299,12 +351,13 @@ export function planSections(
         const joins = breaksIn(from, run.last).map((frame) => ({ frame, rings: ringsInto(from, frame) }))
         return [null, ...joins].map((join, part) => {
           const next = joins[part]
+          // A crossfade ahead of the note it begins with, or a lead ahead when that came out of silence.
+          const sectionFrom = !join ? from : join.rings === null ? join.frame - cross : join.frame - lead
           return {
-            // A crossfade ahead of the note it begins with, or a lead ahead when that came out of silence.
-            fromFrame: !join ? from : join.rings === null ? join.frame - cross : join.frame - lead,
+            fromFrame: sectionFrom,
             // Up to the note the next one begins with, or to where its own sound died before that.
             toFrame: !next ? to : next.rings === null ? next.frame : next.rings + tail,
-            clock: span.segment.clock,
+            clock: sectionClock(span.segment, sectionFrom, sampleRate, latencySec),
             // The buffer, the transport, a kept section or the one before starts in the middle of its sound.
             cutIn: join ? join.rings === null : midSound,
             crossIn: join ? join.rings === null : midSound && piece.from > span.from,

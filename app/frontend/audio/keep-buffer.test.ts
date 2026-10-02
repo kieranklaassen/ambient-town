@@ -84,6 +84,7 @@ function rig(options: RigOptions = {}) {
     state: options.state ?? 'playing',
     anchor: (options.state ?? 'playing') === 'playing' ? { contextTime: 0, positionSec: options.positionSec ?? 0 } : null,
     loop: { enabled: true, lengthSec: options.lengthSec ?? LOOP },
+    rate: 1,
     stoodAt: options.positionSec ?? 0,
     position() {
       return { positionSec: this.stoodAt }
@@ -154,6 +155,14 @@ function rig(options: RigOptions = {}) {
     repin(reason: 'rate' | 'loop', positionSec: number) {
       transport.anchor = { contextTime: context.currentTime, positionSec }
       for (const listener of [...moves]) listener({ reason })
+    },
+    /** The timeline runs `rate` times as fast from now, pinned where the playhead has got to. */
+    speed(rate: number) {
+      const anchor = transport.anchor!
+      const positionSec = anchor.positionSec + (context.currentTime - anchor.contextTime) * transport.rate
+      transport.rate = rate
+      transport.anchor = { contextTime: context.currentTime, positionSec }
+      for (const listener of [...moves]) listener({ reason: 'rate' })
     },
     goQuiet() {
       answers = false
@@ -476,6 +485,70 @@ describe('KeepBuffer', () => {
         expect.closeTo(5 - KEEP_LEAD_SEC, 9),
       ])
     }
+  })
+
+  it('lays what is played after the tape ran fast where the playhead has got to', async () => {
+    const { buffer, advance, sound, speed, ghosts } = rig({ lengthSec: 32 })
+    sound(1, 2)
+    sound(5, 6)
+    advance(3)
+    // Twice as fast for a second: the playhead is a second further on than the audio clock.
+    speed(2)
+    advance(1)
+    speed(1)
+    advance(3)
+    // What is drawn is as fine as the capture's chunks.
+    const drawn = ghosts().map((ghost) => ghost.startSec)
+    expect(drawn).toHaveLength(2)
+    expect(Math.abs(drawn[0]! - (1 - KEEP_LEAD_SEC))).toBeLessThan(CHUNK_SEC)
+    expect(Math.abs(drawn[1]! - (6 - KEEP_LEAD_SEC))).toBeLessThan(CHUNK_SEC)
+    const kept = await buffer.keepAll()
+    expect(kept.map((phrase) => phrase.layers[0]!.startSec)).toEqual([
+      expect.closeTo(1 - KEEP_LEAD_SEC, 9),
+      expect.closeTo(6 - KEEP_LEAD_SEC, 9),
+    ])
+  })
+
+  it('lays a section played while the tape ran fast where it began, as long as it sounded', async () => {
+    const { buffer, advance, sound, speed } = rig({ lengthSec: 32 })
+    sound(3.5, 4.5)
+    advance(3)
+    speed(2)
+    advance(1)
+    speed(1)
+    advance(3)
+    const kept = await only(buffer)
+    // Half a second into the fast stretch the playhead stood at 4, less the lead at that speed.
+    expect(kept!.layers).toHaveLength(1)
+    expect(kept!.layers[0]!.startSec).toBeCloseTo(4 - 2 * KEEP_LEAD_SEC, 9)
+    expect(soundsAt(kept!.audio.channels[0]!)).toEqual([LEAD, LEAD + f(1)])
+  })
+
+  it('places what is played from a start at another speed', async () => {
+    const { buffer, advance, sound, speed, stop, start } = rig({ lengthSec: 32 })
+    speed(0.5)
+    stop(0)
+    advance(1)
+    start(10)
+    sound(3, 4)
+    advance(5)
+    const kept = await only(buffer)
+    // Two seconds after the start, at half speed: one second on from 10.
+    expect(kept!.layers[0]!.startSec).toBeCloseTo(11 - 0.5 * KEEP_LEAD_SEC, 9)
+  })
+
+  it('forgets the pins that have rolled out of the pass', () => {
+    const { buffer, advance, sound, speed, ghosts } = rig()
+    for (let step = 0; step < 40; step += 1) {
+      advance(0.5)
+      speed(step % 2 === 0 ? 1.06 : 1)
+    }
+    sound(20.5, 21)
+    advance(2)
+    expect(ghosts()).toHaveLength(1)
+    const held = (buffer as unknown as { segments: { pins?: unknown[] }[] }).segments
+    // One pass is 8 s: 16 changes of speed, and the one in force where the pass begins.
+    expect(held[held.length - 1]!.pins!.length).toBeLessThanOrEqual(18)
   })
 
   it('does not cut a waiting Keep where the clock is only pinned again', async () => {
