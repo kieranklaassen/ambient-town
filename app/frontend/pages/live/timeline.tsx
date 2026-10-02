@@ -495,6 +495,9 @@ export default function Timeline({
     null,
   )
   const clipDrag = useClipDrag({ laneRef, onClipChange, onGestureStart, onGestureEnd })
+  const loopPxRef = useRef(0)
+  // Where in the pane the end of the brace was let go, until the loop is laid out again.
+  const heldEndRef = useRef<number | null>(null)
   // The end of the brace, dragged: for as long as it is, the scale stands still (see `use-length-drag`).
   const lengthDrag = useLengthDrag({
     viewRef,
@@ -503,7 +506,12 @@ export default function Timeline({
     pxPerBeat: size.width > 0 ? size.width / fieldBeats : 0,
     onBarsChange,
     onGestureStart,
-    onGestureEnd,
+    onGestureEnd: () => {
+      // Let go: where the end of the piece is in the pane now, before the loop is fitted again.
+      const view = viewRef.current
+      heldEndRef.current = view ? loopPxRef.current - view.scrollLeft : null
+      onGestureEnd()
+    },
     onHold: () => onFollowHold('edit'),
     onScroll: (scrollLeft) => {
       ownScrollRef.current = scrollLeft
@@ -515,6 +523,7 @@ export default function Timeline({
   lengthDraggingRef.current = lengthView !== null
   // How wide the loop is drawn: what the pane measured, or while the end is dragged, its bars at the scale the drag began at.
   const loopPx = lengthView ? fieldBeats * lengthView.pxPerBeat : size.width
+  loopPxRef.current = loopPx
   const [hover, setHover] = useState<Hover | null>(null)
   const hoverRef = useRef<Hover | null>(null)
 
@@ -645,25 +654,38 @@ export default function Timeline({
   const lengthDragging = lengthView !== null
 
   // A piece made shorter zooms in less far: the zoom comes back to what it
-  // allows. The scale stands still while the end of the brace is held, as it
-  // does under a wheel, so the zoom waits there for the end to be let go.
-  useEffect(() => {
+  // allows, before anything is painted at a zoom the piece has no room for.
+  // The scale stands still while the end of the brace is held, as it does
+  // under a wheel, so the zoom waits there for the end to be let go, and is
+  // then laid out around the end.
+  useLayoutEffect(() => {
     if (lengthDragging) return
     const most = zoomMax(bars)
-    if (zoom > most) onZoomChangeRef.current(most)
+    if (zoom <= most) return
+    const held = heldEndRef.current
+    if (held !== null) anchorRef.current = { sec: LOOP_LENGTH_SEC, viewPx: held }
+    onZoomChangeRef.current(most)
   }, [bars, lengthDragging, zoom])
 
   // The end of the brace was let go: the loop is fitted to the pane again, so
-  // measure it now, not a frame later with the strokes drawn at the drag's scale.
+  // measure it now, not a frame later with the strokes drawn at the drag's
+  // scale, and keep the end of the piece in the pane, where it was held or as
+  // near to it as the piece reaches.
   useLayoutEffect(() => {
     const room = roomRef.current
     const view = viewRef.current
     if (lengthDragging || !room || !view) return
+    const held = heldEndRef.current
+    heldEndRef.current = null
     setSize((previous) =>
       previous.width === room.clientWidth && previous.height === room.clientHeight
         ? previous
         : { width: room.clientWidth, height: room.clientHeight },
     )
+    // (A zoom on its way back, above, lays the pane out around the end itself.)
+    if (held !== null && zoomRef.current <= zoomMax(bars)) {
+      view.scrollLeft = Math.max(0, room.clientWidth - held)
+    }
     ownScrollRef.current = view.scrollLeft
     setScrollPx(view.scrollLeft)
   }, [lengthDragging])
