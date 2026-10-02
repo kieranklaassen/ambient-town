@@ -796,7 +796,11 @@ export default function Timeline({
   function undoPinch() {
     const pinch = pinchRef.current
     pinchRef.current = null
-    if (!pinch?.begun) return
+    if (!pinch) return
+    // Both were the hand resting: neither takes a later touch for the second of a new pinch.
+    palmsRef.current.add(pinch.a)
+    palmsRef.current.add(pinch.b)
+    if (!pinch.begun) return
     if (zoomRef.current === pinch.startZoom) {
       scrollViewTo(pinch.startScroll)
       return
@@ -871,7 +875,11 @@ export default function Timeline({
     fingersRef.current.delete(event.pointerId)
     const pinch = pinchRef.current
     if (pinch && (pinch.a === event.pointerId || pinch.b === event.pointerId)) pinchRef.current = null
-    if (finger.spent) event.stopPropagation()
+    // The field, where a palm is forgotten on lifting, does not hear a spent finger lift.
+    if (finger.spent) {
+      palmsRef.current.delete(event.pointerId)
+      event.stopPropagation()
+    }
   }
 
   // A finger that lifts where the room does not hear it (the stroke under it

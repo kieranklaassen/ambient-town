@@ -806,6 +806,26 @@ describe('Two fingers', () => {
     expect(zoomed()).toBe(1)
   })
 
+  it('leave nothing behind, once the pen has had the view, that takes a later tap for a pinch', () => {
+    const clip = stroke()
+    const { surface } = field({ initial: [clip] })
+    act(penSeen)
+    land(surface, 500, 700, 400)
+    spread(surface, 400, 800, 400)
+    expect(zoomed()).toBe(2)
+    draw(surface, [100, 150], 50)
+    expect(zoomed()).toBe(1)
+    // One of the two lifts with the pencil taken up; the other rests on.
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 800, clientY: 400 })
+    clock += PALM_AFTER_PEN_MS
+    // A tap beside what rests there is a tap, and selects the stroke under it.
+    const TAP = { pointerType: 'touch', pointerId: 23, button: 0, buttons: 1 }
+    fireEvent.pointerDown(drawn(clip.id), { ...TAP, clientX: 200, clientY: 90 })
+    fireEvent.pointerUp(drawn(clip.id), { ...TAP, clientX: 200, clientY: 90 })
+    expect(screen.getByTestId('selected').textContent).toBe(clip.id)
+    expect(zoomed()).toBe(1)
+  })
+
   it('are the palm, and no pinch, while the pen is on the screen', () => {
     const { surface } = field({ tool: 'select' })
     act(penSeen)
