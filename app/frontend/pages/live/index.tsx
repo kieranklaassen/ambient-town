@@ -155,6 +155,7 @@ import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
+import { useDisplaySize } from './display-size'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -469,6 +470,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
   const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
+  // How large a touch screen draws the page: a phone starts a quarter larger, for a finger.
+  const displaySize = useDisplaySize(browserStorage())
   // How far the timeline is zoomed in, and whether it follows the playhead.
   const [zoom, setZoom] = useState(() => readStoredZoom(browserStorage()))
   const [follow, setFollow] = useState(() => readStoredFollow(browserStorage()))
@@ -2294,6 +2297,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     infoView,
     browserShown: layout.browser !== 'hidden',
     barOpen,
+    displaySize: { size: displaySize.size, applies: displaySize.applies },
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -2415,6 +2419,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setInfoView,
     setBrowserShown,
     setBarOpen,
+    setDisplaySize: displaySize.setSize,
     setShortcutsOpen,
     setOutsideAgent: outsideAgent.setOn,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
@@ -2922,6 +2927,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             canClear={regions.length > 0}
             onClear={clearField}
             account={saved.account?.email ?? null}
+            displaySize={displaySize.applies ? { size: displaySize.size, onChange: displaySize.setSize } : undefined}
             onSignOut={() => {
               saved.signOut().catch((error: unknown) => {
                 setSessionError(error instanceof Error ? error.message : String(error))

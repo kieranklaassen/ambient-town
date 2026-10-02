@@ -43,6 +43,7 @@ import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
 import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
+import type { DisplaySize } from '@/pages/live/display-size'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
 import type { SampleInfo } from '@/pages/live/timeline'
@@ -120,6 +121,8 @@ export interface AgentPageState {
   browserShown: boolean
   /** Whether the bottom bar is open; folded, it is one row. */
   barOpen: boolean
+  /** How large the page is drawn, in percent, and whether that can be changed here: only on a touch screen, in a page that is the whole tab. */
+  displaySize: { size: DisplaySize; applies: boolean }
   shortcutsOpen: boolean
   browser: BrowserView
   transport: TransportState
@@ -319,6 +322,7 @@ export interface AgentHost {
   setInfoView(shown: boolean): void
   setBrowserShown(shown: boolean): void
   setBarOpen(open: boolean): void
+  setDisplaySize(size: DisplaySize): void
   setShortcutsOpen(open: boolean): void
   /** Looks for the local bridge an outside agent comes in over, or stops looking. */
   setOutsideAgent(on: boolean): void

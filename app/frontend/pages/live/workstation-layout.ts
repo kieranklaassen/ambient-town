@@ -17,7 +17,8 @@ export const MIN_TIMELINE_ROWS = 6
 /**
  * A shell fewer cells across than this is narrow (a phone held upright, an
  * iPad sharing its screen): the browser is a drawer over the field, the info
- * view a strip above the bottom bar, and the top bar one row with a menu.
+ * view a strip above the bottom bar, the top bar one row with a menu, and
+ * the bottom bar starts folded to one row.
  */
 export const NARROW_COLS = 36
 /**
@@ -223,7 +224,7 @@ export function storeSwitch(storage: StorageLike | null, key: string, on: boolea
 
 /** Whether the browser pane shows beside the field. On a small screen it is not kept: there the browser starts put away. */
 export const BROWSER_STORAGE_KEY = 'ambient-live.browser'
-/** Whether the bottom bar is open, on a screen with the rows for it, and on a short one. */
+/** Whether the bottom bar is open: on a screen with the room for it, and on a small one (narrow or short), where it starts folded and the field has the rows. */
 export const BAR_STORAGE_KEY = 'ambient-live.bottom-bar'
 export const SHORT_BAR_STORAGE_KEY = 'ambient-live.bottom-bar.short'
 /** Whether the info view shows as a strip in a narrow shell, where it starts hidden. */
