@@ -81,6 +81,8 @@ const HERE_INFO: Record<DeviceChannel | typeof PLUGINS_TAB.id, { title: string; 
 export interface PluginsProps {
   state: PluginHostState
   onScan: (fresh: boolean) => void
+  /** Give one plug-in a scan could not load, or left out, another go. */
+  onRetry: (file: string) => void
   onBufferChange: (buffer: PluginBuffer) => void
 }
 

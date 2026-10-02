@@ -201,22 +201,54 @@ describe('PluginHost', () => {
     expect(host.state.scanning).toBeNull()
   })
 
-  it('says which plug-ins a scan left out, by the names the host gave them', async () => {
-    const fake = new FakePluginHost({ crashed: ['/plugins/Stuck.vst3'] })
+  it('says which plug-ins were left out from the start, by the names the host gave them', async () => {
+    // The host keeps them between launches: no scan is needed to know.
+    const fake = new FakePluginHost({
+      crashed: ['/plugins/Stuck.vst3'],
+      failed: ['/plugins/Empty.vst3'],
+    })
     const { host } = rig(fake)
     await host.open()
-    expect(host.state.crashed).toEqual([])
+    expect(fake.calls('scan')).toHaveLength(0)
+    expect(host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
+    expect(host.state.failed).toEqual(['/plugins/Empty.vst3'])
+    expect(host.state.names).toEqual({
+      '/plugins/Stuck.vst3': 'Stuck',
+      '/plugins/Empty.vst3': 'Empty',
+    })
     await host.scan()
     expect(host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
-    expect(host.state.names['/plugins/Stuck.vst3']).toBe('Stuck')
-    expect(host.state.failed).toEqual(['/plugins/Broken.vst3'])
+    expect(host.state.failed).toEqual(['/plugins/Empty.vst3', '/plugins/Broken.vst3'])
 
-    // One the host names both ways is listed once, as left out.
-    const both = rig(new FakePluginHost({ crashed: ['/plugins/Broken.vst3'] }))
+    // One a host names both ways is listed once, as left out.
+    const both = rig(
+      new FakePluginHost({ crashed: ['/plugins/Stuck.vst3'], failed: ['/plugins/Stuck.vst3'] }),
+    )
     await both.host.open()
-    await both.host.scan()
-    expect(both.host.state.crashed).toEqual(['/plugins/Broken.vst3'])
+    expect(both.host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
     expect(both.host.state.failed).toEqual([])
+  })
+
+  it('gives a plug-in that was left out another go, and only that one', async () => {
+    const fake = new FakePluginHost({ crashed: ['/plugins/Stuck.vst3', '/plugins/Other.vst3'] })
+    const { host, seen } = rig(fake)
+    await host.open()
+    await host.retry([])
+    expect(fake.calls('scan')).toHaveLength(0)
+
+    await host.retry(['/plugins/Stuck.vst3'])
+    expect(fake.calls('scan').map((call) => call.params)).toEqual([
+      { rescan: false, retry: ['/plugins/Stuck.vst3'] },
+    ])
+    expect(seen).toEqual(['connecting', 'ready', 'scanning', 'ready'])
+    expect(host.state.crashed).toEqual(['/plugins/Other.vst3'])
+
+    // Not while a scan runs: the scan that is running is not asked twice.
+    const scan = host.scan()
+    await host.retry(['/plugins/Other.vst3'])
+    await scan
+    expect(fake.calls('scan')).toHaveLength(2)
+    expect(host.state.crashed).toEqual(['/plugins/Other.vst3'])
   })
 
   it('carries on a scan that was cut short, although the host has a list', async () => {

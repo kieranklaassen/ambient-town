@@ -96,6 +96,8 @@ function makeHome() {
   for (const bundle of bundles(testPlugins)) {
     cpSync(bundle, join(folder, bundle.split(/[\\/]/).pop()), { recursive: true })
   }
+  // A bundle by its name with nothing in it: the scan can load no plug-in from it.
+  mkdirSync(join(folder, 'Broken.vst3'))
   return home
 }
 
@@ -436,6 +438,11 @@ describe('Ambient Town desktop', { skip }, () => {
       rows.join(' | '),
     )
     assert.match(await page.getByTestId('plugin-host-formats').textContent(), /VST3/)
+    // The bundle with nothing in it is named, and nothing crashed or hung.
+    const failed = page.getByTestId('plugin-host-failed')
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    assert.match(await failed.textContent(), /Broken/)
+    assert.equal(await page.getByTestId('plugin-host-crashed').count(), 0)
   })
 
   it('loads a plug-in on the master and runs the sound through it', async () => {
@@ -595,6 +602,19 @@ describe('Ambient Town desktop', { skip }, () => {
     await app.close()
     ;({ app, page, problems } = await launch(home))
     await waitForPlugins(page)
+    // The host kept what it could not load: it is named again with no scan run,
+    const failed = page.getByTestId('plugin-host-failed')
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    // and Try again looks at that one once more. It still holds no plug-in.
+    await failed.locator('summary').click()
+    await failed.getByRole('button', { name: 'Try Broken again' }).click()
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=plugin-host-status]')?.getAttribute('data-status') ===
+        'ready',
+    )
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    assert.equal(await page.getByTestId('plugin-row').count(), 2)
     // Audio starts with the app; the header's dot says when it is running.
     await page.getByTestId('audio-started').waitFor()
     await show(page, 'master')

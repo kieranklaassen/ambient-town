@@ -80,7 +80,9 @@ app in a folder.
    host's state, what it found, and **Scan**. **Mix** at the top goes back. The first launch scans by itself; **Rescan
    all** looks again at plug-ins that failed before. A scan runs in a process of its own beside the host: a
    plug-in that crashes or never answers while it is looked at is left out, named under **left out**, and the scan
-   goes on with the rest. What it finds joins the lists every few seconds, and a scan the app was quit in the
+   goes on with the rest. It and a file no plug-in could be loaded from are kept between launches and not opened
+   again by a scan; **Try again** on its row looks at that one once more, for after an update or once its licence
+   is in place. What it finds joins the lists every few seconds, and a scan the app was quit in the
    middle of carries on at the next launch.
 2. Audio starts with the app. Press **Chain** at the foot of a strip in the
    Mix (the master, a sound, Keys or Mic) and open **Add effect** at the end
