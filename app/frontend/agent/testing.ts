@@ -19,6 +19,7 @@ import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
+import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
 import { PushConnection } from '@/push/connection'
 
@@ -111,6 +112,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
     playheadSec: 0,
+    startSec: 0,
+    zoom: 1,
+    follow: 'on',
     fieldRows: 20,
     saveState: 'saved',
     unplayable: null,
@@ -235,11 +239,29 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     saveNow: () => void log.push('save'),
     setTransport: (next) => {
+      // Stop comes back to where the playhead was put; stopped already, it goes to 0.
+      if (next === 'stopped') {
+        if (page.transport === 'stopped') page.startSec = 0
+        page.playheadSec = page.startSec
+      }
+      if (next === 'playing' && page.follow === 'held') page.follow = 'on'
       page.transport = next
-      if (next === 'stopped') page.playheadSec = 0
     },
     seek: (sec) => {
       page.playheadSec = sec
+      page.startSec = sec
+      if (page.follow === 'held') page.follow = 'on'
+    },
+    playFromStart: () => {
+      page.playheadSec = page.startSec
+      page.transport = 'playing'
+      if (page.follow === 'held') page.follow = 'on'
+    },
+    setZoom: (zoom) => {
+      page.zoom = clampZoom(zoom)
+    },
+    setFollow: (follow) => {
+      page.follow = follow ? 'on' : 'off'
     },
     loadSample: async (sampleId) => engine?.sample(sampleId) ?? null,
     adoptSample: async (sampleId, audio, replacing) => {

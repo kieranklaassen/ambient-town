@@ -69,6 +69,7 @@ import {
   INSTRUMENT_TAIL_MS,
   MASTER_PINNED_INSERTS,
   PREVIEW_STOP_FADE_SEC,
+  REJOIN_SETTLE_MS,
   SCHEDULE_LOOKAHEAD_SEC,
   brushTrackName,
   type LiveEngine,
@@ -817,6 +818,89 @@ describe('LiveEngine follows the arrangement', () => {
     await live.close()
   })
 
+  /** Long enough for edits to rest and the strokes they changed to be entered. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, REJOIN_SETTLE_MS + 30))
+
+  it('plays a stroke the playhead is inside from that point in it', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    await addSound(live, 7)
+    await edit(live, { type: 'clip.add', track: 'brush-7', clip: { ...clip('a', 7, 2), durationSec: 8 } })
+    live.engine.transport.seek(5)
+    live.engine.transport.start()
+    live.engine.scheduler.tick()
+    expect(ctx.sources).toHaveLength(1)
+    const [when, offset, duration] = ctx.sources[0].startCalls.calls[0]!
+    // Three seconds into the stroke, with five of its eight left.
+    expect(offset - (when - ctx.currentTime)).toBeCloseTo(3, 6)
+    expect(offset + duration).toBeCloseTo(8, 6)
+    await live.close()
+  })
+
+  it('enters a stroke painted under the playhead once the edit rests', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    await addSound(live, 7)
+    live.engine.transport.start()
+    ctx.currentTime = 1
+    live.engine.scheduler.tick()
+    await edit(live, { type: 'clip.add', track: 'brush-7', clip: { ...clip('a', 7, 0.5), durationSec: 4 } })
+    // Its start has passed: nothing plays it yet.
+    expect(ctx.sources).toHaveLength(0)
+    await settled()
+    expect(ctx.sources).toHaveLength(1)
+    const [when, offset] = ctx.sources[0].startCalls.calls[0]!
+    expect(offset - (when - ctx.currentTime)).toBeCloseTo(0.5, 6)
+    await live.close()
+  })
+
+  it('plays a sounding stroke as it now is when its shape changes, and leaves it be when only its place does', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    await addSound(live, 7)
+    await edit(live, { type: 'clip.add', track: 'brush-7', clip: { ...clip('a', 7, 0), durationSec: 4 } })
+    live.engine.transport.start()
+    live.engine.scheduler.tick()
+    ctx.currentTime = 1
+    live.engine.scheduler.tick()
+    expect(ctx.sources).toHaveLength(1)
+
+    // Quieter, off to a side: the voice that sounds follows, and is not started again.
+    await edit(live, { type: 'clip.update', track: 'brush-7', id: 'a', patch: { gainDb: -6, pan: 0.3 } })
+    await settled()
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].stopCalls.count).toBe(0)
+
+    // Backwards: the voice that sounds cannot become that, so the stroke is entered afresh.
+    await edit(live, { type: 'clip.update', track: 'brush-7', id: 'a', patch: { reversed: true } })
+    await settled()
+    expect(ctx.sources).toHaveLength(2)
+    expect(ctx.sources[0].stopCalls.count).toBe(1)
+    await live.close()
+  })
+
+  it('has nothing to enter for an edit made before Play, or before the playhead was put elsewhere', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    await addSound(live, 7)
+    await edit(live, { type: 'clip.add', track: 'brush-7', clip: { ...clip('a', 7, 0), durationSec: 4 } })
+    // Play right after the edit: it starts the stroke itself, and once is enough.
+    live.engine.transport.start()
+    live.engine.scheduler.tick()
+    ctx.currentTime = 0.1
+    await settled()
+    expect(ctx.sources).toHaveLength(1)
+    expect(ctx.sources[0].stopCalls.count).toBe(0)
+
+    await edit(live, { type: 'clip.update', track: 'brush-7', id: 'a', patch: { durationSec: 6 } })
+    live.engine.transport.seek(2)
+    live.engine.scheduler.tick()
+    const entered = ctx.sources.length
+    await settled()
+    expect(ctx.sources).toHaveLength(entered)
+    await live.close()
+  })
+
   it('tells its listeners each time the graph has caught up', async () => {
     const { live } = await build()
     const rendered = vi.fn()
@@ -1364,6 +1448,22 @@ describe('LiveEngine recording the live input', () => {
     expect(rest.stopCalls.count).toBe(0)
     expect(rest.reaches(brush.track.strip.input as unknown as MockAudioNode)).toBe(true)
     expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+    await live.close()
+  })
+
+  it('does not enter a take\'s stroke under the playhead while its stand-in plays it', async () => {
+    const { ctx, live } = await build()
+    await take(live, 86, 30)
+    live.engine.transport.start()
+    const { bridge, rest } = await standingIn(ctx, live, 86)
+    const sources = ctx.sources.length
+    // The stroke is laid with the playhead well inside it, as every take's is.
+    await edit(live, { type: 'clip.add', track: 'brush-86', clip: { ...clip('take-stroke', 86), durationSec: 30 } })
+    live.takeLaid(86, 'take-stroke')
+    await new Promise((resolve) => setTimeout(resolve, REJOIN_SETTLE_MS + 30))
+    expect(bridge.playingAt(ctx.currentTime)).toBe(true)
+    expect(ctx.sources).toHaveLength(sources)
+    expect(rest.stopCalls.count).toBe(0)
     await live.close()
   })
 

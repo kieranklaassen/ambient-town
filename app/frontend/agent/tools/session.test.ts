@@ -38,9 +38,12 @@ describe('get_state', () => {
     expect(state.transport).toEqual({
       state: 'stopped',
       positionSec: 0,
+      placedSec: 0,
       loop: true,
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
+      follow: 'on',
+      zoom: 1,
     })
     expect(state.timeline).toEqual({
       strokes: 0,

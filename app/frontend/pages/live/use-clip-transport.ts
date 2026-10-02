@@ -24,6 +24,10 @@ interface UseClipTransportOptions {
  * Before audio has started there is nothing to play, so a wall-clock
  * transport keeps the playhead moving; when the engine starts, the audio-clock
  * transport picks the timeline up from where that one is.
+ *
+ * The playhead has a place it was last put, as Ableton's has its insert
+ * marker: a click puts it there (`locate`), Play from there starts there
+ * (`playFromStart`), and Stop comes back to it. Stop again goes to 0.
  */
 export function useClipTransport({
   engineRef,
@@ -35,6 +39,9 @@ export function useClipTransport({
   onPlayRef.current = onPlay
   const [transport, setTransport] = useState<TransportState>('stopped')
   const [playheadSec, setPlayheadSec] = useState(0)
+  // Where the playhead was last put: what Stop returns to and Space plays from.
+  const [startSec, setStartSec] = useState(0)
+  const startRef = useRef(0)
 
   // Wall-clock transport for the pre-audio playhead; the engine's replaces it.
   const wallTransportRef = useRef<Transport | null>(null)
@@ -131,11 +138,20 @@ export function useClipTransport({
         case 'paused':
           target.pause()
           break
-        case 'stopped':
-          // Ableton Stop: the transport returns to 0 itself.
+        case 'stopped': {
+          // Ableton Stop: back to where the playhead was last put, and from
+          // there, on a second Stop, to 0. The transport's own stop returns
+          // to 0 (and tells the engine to fall silent); the seek puts it back.
+          const again = target.state === 'stopped'
+          if (again) {
+            startRef.current = 0
+            setStartSec(0)
+          }
           target.stop()
-          setPlayheadSec(0)
+          if (startRef.current > 0) target.seek(startRef.current)
+          setPlayheadSec(startRef.current)
           break
+        }
         default: {
           const _exhaustive: never = next
           return _exhaustive
@@ -146,13 +162,40 @@ export function useClipTransport({
     [activeTransport],
   )
 
-  const seek = useCallback(
+  /**
+   * Puts the playhead at a time and keeps it there: playing, the timeline
+   * carries on from that point at once; stopped, the next Play starts there
+   * and the Stop after it comes back to it.
+   */
+  const locate = useCallback(
     (timeSec: number) => {
-      activeTransport().seek(timeSec)
-      setPlayheadSec(timeSec)
+      const target = activeTransport()
+      target.seek(timeSec)
+      // Where the transport took it: wrapped into the loop, or held to the timeline's ends.
+      const sec = target.state === 'playing' ? (target.anchor?.positionSec ?? 0) : target.position().positionSec
+      startRef.current = sec
+      setStartSec(sec)
+      setPlayheadSec(Math.round(sec * 100) / 100)
     },
     [activeTransport],
   )
 
-  return { transport, transportRef, playheadSec, changeTransport, seek, resetSchedule, adoptEngine }
+  /** Plays from where the playhead was last put, wherever it has run to since: Ableton's Space. */
+  const playFromStart = useCallback(() => {
+    const target = activeTransport()
+    if (target.position().positionSec !== startRef.current) target.seek(startRef.current)
+    changeTransport('playing')
+  }, [activeTransport, changeTransport])
+
+  return {
+    transport,
+    transportRef,
+    playheadSec,
+    startSec,
+    changeTransport,
+    locate,
+    playFromStart,
+    resetSchedule,
+    adoptEngine,
+  }
 }

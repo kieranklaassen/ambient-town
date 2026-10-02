@@ -17,6 +17,9 @@ export type ShortcutAction =
   | 'transport.home'
   | 'transport.record'
   | 'loop.toggle'
+  | 'view.follow'
+  | 'view.zoomIn'
+  | 'view.zoomOut'
   | 'browser.focusFilter'
   | 'keyboard.octaveDown'
   | 'keyboard.octaveUp'
@@ -89,8 +92,12 @@ export interface ShortcutHelpEntry {
 /** Active bindings shown in the cheat sheet and handled by resolveShortcutAction. */
 export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
   {
+    keys: 'Click the ruler or the open field',
+    description: 'Put the playhead there; playing, it carries on from that point',
+  },
+  {
     keys: 'Space',
-    description: 'Play from start / stop and return to start',
+    description: 'Play from where the playhead was put / stop and return to it',
   },
   {
     keys: 'Shift+Space',
@@ -98,11 +105,19 @@ export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
   },
   {
     keys: 'Home or .',
-    description: 'Return playhead to start',
+    description: 'Put the playhead at the start',
   },
   {
     keys: 'L',
     description: 'Toggle arrangement loop',
+  },
+  {
+    keys: 'Mod+Shift+F',
+    description: 'Follow: the timeline moves with the playhead, or stays put',
+  },
+  {
+    keys: '+ / -',
+    description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)',
   },
   {
     keys: 'R',
@@ -274,6 +289,22 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     return 'loop.toggle'
   }
 
+  // Follow is Ableton's: Ctrl+Shift+F, or Alt+Shift+F as on a Mac. Bare F is
+  // a synth key and Mod+F the filter.
+  if (event.shiftKey && event.code === 'KeyF' && hasMod(event) !== event.altKey) {
+    return 'view.follow'
+  }
+
+  // Zoom on + and -, as in Ableton: the two keys left of Backspace (by place,
+  // so the brackets stay the chords' on every layout) and the numpad's. + is
+  // Shift+= on most layouts, so shift is not asked about.
+  if (bareKey(event) && (event.code === 'Equal' || event.code === 'NumpadAdd')) {
+    return 'view.zoomIn'
+  }
+  if (bareKey(event) && (event.code === 'Minus' || event.code === 'NumpadSubtract')) {
+    return 'view.zoomOut'
+  }
+
   // R is no synth key (the row above the notes stops at W, E, T, Y, U).
   if (
     bareKey(event) &&
@@ -388,6 +419,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'transport.home':
     case 'transport.record':
     case 'loop.toggle':
+    case 'view.follow':
     case 'browser.focusFilter':
     case 'keyboard.octaveDown':
     case 'keyboard.octaveUp':
@@ -400,6 +432,8 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'chord.nudgeDown':
     case 'chord.nudgeUp':
       return true
+    case 'view.zoomIn':
+    case 'view.zoomOut':
     case 'tool.select':
     case 'tool.paint':
     case 'tool.erase':
