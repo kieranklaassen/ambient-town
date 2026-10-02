@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import type { SoundKind } from "@kieranklaassen/live-mix";
 import {
@@ -29,6 +29,7 @@ import {
   toolHint,
   type PaintTool,
 } from "./paint-tools";
+import { penWatch } from "./pen-input";
 import { proposedLabel } from "./proposals";
 import RealignField, { type RealignLane } from "./realign-field";
 import { gainTag } from "./timeline-clip";
@@ -106,7 +107,26 @@ interface PaintToolbarProps {
   proposed: number;
   onKeepProposed: () => void;
   onDropProposed: () => void;
+  /**
+   * The pencil: whether a pen has been seen this visit, and whether it paints
+   * while a finger selects. Its cell shows once a pen has been seen; left
+   * out, the bar has none.
+   */
+  pencil?: {
+    seen: boolean;
+    on: boolean;
+    onChange: (on: boolean) => void;
+  };
 }
+
+/** After a held tool has been given back, the click that follows the lift is not a pick, for this long. */
+const GIVEN_BACK_MS = 500;
+const HELD_TOOL_INFO =
+  "Held down with a finger, the pencil has this tool until the finger lifts.";
+const PENCIL_ON_INFO =
+  "The pencil paints, whatever tool is picked, and pressing harder makes the stroke louder. Scratching back and forth rubs paint out. A finger moves, trims and fades strokes, and a resting palm is ignored. Turned off, the pencil and a finger both use the tool that is picked.";
+const PENCIL_OFF_INFO =
+  "The pencil and a finger both use the tool that is picked. Turned on, the pencil paints whatever tool is picked, a finger moves, trims and fades strokes, and a resting palm is ignored.";
 
 const SIZES = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1);
 /** What one press of a fade field's arrows adds, in seconds. */
@@ -494,9 +514,40 @@ export default function PaintToolbar({
   proposed,
   onKeepProposed,
   onDropProposed,
+  pencil,
   hint,
   hintIsHover,
 }: PaintToolbarProps) {
+  // The pen paints and the hand selects: a finger can lend the pen a tool by holding its cell.
+  const handSelects = pencil?.seen === true && pencil.on;
+  // The cell a finger holds down: the tool it took the place of, and how often the pen had come down by then.
+  const heldRef = useRef<{
+    pointerId: number;
+    before: PaintTool;
+    presses: number;
+  } | null>(null);
+  const givenBackAtRef = useRef(-Infinity);
+
+  function holdTool(event: ReactPointerEvent, held: PaintTool) {
+    if (!handSelects || event.pointerType !== "touch" || held === tool) return;
+    heldRef.current = {
+      pointerId: event.pointerId,
+      before: tool,
+      presses: penWatch.presses,
+    };
+    onToolChange(held);
+  }
+
+  function letGoOfTool(event: ReactPointerEvent) {
+    const held = heldRef.current;
+    if (!held || held.pointerId !== event.pointerId) return;
+    heldRef.current = null;
+    // The pen did nothing meanwhile: this was a tap, and the tool stays picked.
+    if (penWatch.presses === held.presses) return;
+    givenBackAtRef.current = performance.now();
+    onToolChange(held.before);
+  }
+
   return (
     <div
       className="shrink-0 text-[11px]"
@@ -516,7 +567,18 @@ export default function PaintToolbar({
               role="radio"
               aria-checked={tool === entry.tool}
               title={`${entry.hint} (${entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key})`}
-              onClick={() => onToolChange(entry.tool)}
+              onPointerDown={(event) => holdTool(event, entry.tool)}
+              onPointerUp={letGoOfTool}
+              onPointerCancel={letGoOfTool}
+              onClick={() => {
+                // The lift that gave a held tool back is followed by its click.
+                if (
+                  performance.now() - givenBackAtRef.current <
+                  GIVEN_BACK_MS
+                )
+                  return;
+                onToolChange(entry.tool);
+              }}
               className={`al-cell w-[60px] ${tool === entry.tool ? "al-cell--on" : ""}`}
               data-testid={`tool-${entry.tool}`}
               {...infoProps(
@@ -526,6 +588,7 @@ export default function PaintToolbar({
                   entry.tool === "paint" &&
                     !brushName &&
                     toolHint("paint", null, { hasBrush: false }),
+                  handSelects && HELD_TOOL_INFO,
                   keysLine(entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key),
                 ),
               )}
@@ -534,6 +597,24 @@ export default function PaintToolbar({
             </button>
           ))}
         </div>
+        {/* Only once a pen has touched the screen: nobody else has a use for it. */}
+        {pencil?.seen && (
+          <button
+            type="button"
+            aria-pressed={pencil.on}
+            title={
+              pencil.on
+                ? "The pencil paints and a finger selects. Turn off to have both use the tool that is picked"
+                : "Have the pencil paint whatever tool is picked, and a finger select"
+            }
+            onClick={() => pencil.onChange(!pencil.on)}
+            className={`al-cell w-[52px] ${pencil.on ? "al-cell--on" : ""}`}
+            data-testid="pencil-toggle"
+            {...infoProps("Pencil", pencil.on ? PENCIL_ON_INFO : PENCIL_OFF_INFO)}
+          >
+            Pencil
+          </button>
+        )}
         <div
           className="flex min-w-0 items-center gap-1.5 border-r border-al-border px-1.5"
           data-testid="brush-readout"

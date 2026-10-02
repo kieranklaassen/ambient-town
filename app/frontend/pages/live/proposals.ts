@@ -181,12 +181,13 @@ export function proposalsUnderErase(
   row: number,
   fromSec: number,
   toSec: number,
+  rows = 1,
 ): Proposal[] {
   const from = Math.min(fromSec, toSec)
   const to = Math.max(fromSec, toSec)
   return waiting.filter(
     ({ stroke }) =>
-      row >= stroke.row && row < stroke.row + stroke.rows && stroke.startSec < to && clipEndSec(stroke) > from,
+      row + rows > stroke.row && row < stroke.row + stroke.rows && stroke.startSec < to && clipEndSec(stroke) > from,
   )
 }
 

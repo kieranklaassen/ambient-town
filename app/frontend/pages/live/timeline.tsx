@@ -41,6 +41,23 @@ import {
   type StrokeHover,
 } from './paint-tools'
 import { KeepGhost, keepGhostInfo } from './keep-ghost'
+import {
+  createPressureTrace,
+  followScratch,
+  isEraserEnd,
+  penWatch,
+  pointerKind,
+  pointerTool,
+  pressureLevels,
+  scratchedSpan,
+  startScratch,
+  tracePressure,
+  usePenSeen,
+  watchPens,
+  type PointerKind,
+  type PressureTrace,
+  type Scratch,
+} from './pen-input'
 import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type DraggedSample, type SampleDragPayload } from './sample-drag'
@@ -101,6 +118,14 @@ const WHEEL_LINE_PX = 16
 const RECORDING_TAGS = ['rec'] as const
 /** A press that moves less than this is a click, not a drag. */
 const CLICK_SLOP_PX = 3
+/** A finger wanders further than a mouse before it means to: a tap may move this far, */
+const TAP_SLOP_PX = 10
+/** and is over within this long. A hand resting on the field is no tap. */
+const TAP_MS = 600
+/** How far apart the pen's pressure is kept along a stroke as it is painted, in px. */
+const PRESSURE_STEP_PX = 6
+/** How often at most a stroke being painted is given the level its pressure has drawn so far. */
+const PRESSURE_REDRAW_MS = 90
 
 /** What the field knows about a sample once it has been decoded. */
 export interface SampleInfo {
@@ -117,8 +142,37 @@ export interface Brush {
   rows: number
 }
 
+/** What a pen adds to a stroke it paints: how hard it pressed along the way, and whether it is rubbing instead. */
+interface PenStroke {
+  trace: PressureTrace
+  scratch: Scratch
+  /** When the stroke was last given the level drawn so far. */
+  drawnAt: number
+}
+
 type Gesture =
-  | { kind: 'paint'; pointerId: number; id: string; anchorSec: number; originX: number; moved: boolean }
+  | {
+      kind: 'paint'
+      pointerId: number
+      id: string
+      anchorSec: number
+      originX: number
+      moved: boolean
+      /** Painted with a pen; null for a mouse or a finger. */
+      pen: PenStroke | null
+    }
+  /** The pen went back and forth: it rubs out what it covers, and paints nothing. */
+  | { kind: 'scratch'; pointerId: number; scratch: Scratch }
+  /** A finger on the open field with the pencil on: heard when it lifts, if it was a tap. */
+  | {
+      kind: 'tap'
+      pointerId: number
+      originX: number
+      originY: number
+      at: number
+      sec: number
+      proposalId: string | null
+    }
   /** The brush over a proposed stroke: every ghost the pointer passes is kept. */
   | { kind: 'keep'; pointerId: number }
   | {
@@ -166,6 +220,11 @@ function sameHover(a: Hover | null, b: Hover | null): boolean {
   )
 }
 
+/** Two level lines that are point for point the same. */
+function sameLevels(a: readonly AutomationPoint[], b: readonly AutomationPoint[]): boolean {
+  return a.length === b.length && a.every(([t, value], index) => t === b[index][0] && value === b[index][1])
+}
+
 /** The part of a stroke the select tool drags, when that is what the pointer is over. */
 function dragPart(part: StrokeHover | null): ClipDragTarget | null {
   return part === 'point' || part === 'level' ? null : part
@@ -192,6 +251,8 @@ const START_MARKER_INFO = infoProps(
   'Start marker',
   'Where the playhead was last put: Space plays from here and Stop returns to it.',
 )
+const PENCIL_FIELD_INFO =
+  'The pencil is on: a pen paints here whatever tool is picked, and a finger does what Select does.'
 
 /**
  * The field's entry in the info view, over no stroke: the tool in hand, its
@@ -200,7 +261,7 @@ const START_MARKER_INFO = infoProps(
  */
 export function fieldInfo(
   tool: PaintTool,
-  { hasBrush, depth }: { hasBrush: boolean; depth: number },
+  { hasBrush, depth, pencil = false }: { hasBrush: boolean; depth: number; pencil?: boolean },
 ): InfoEntry {
   const painting = tool === 'paint' && hasBrush
   const placing = tool === 'select' || tool === 'paint'
@@ -212,6 +273,7 @@ export function fieldInfo(
       // Depth is where a stroke is put: the tools that place one say it, and
       // the paint tool's own hint already says that lower is further away.
       placing && (depth <= 0 ? FLAT_DEPTH_INFO : !painting && DEPTH_INFO),
+      pencil && PENCIL_FIELD_INFO,
     ),
   }
 }
@@ -300,6 +362,11 @@ interface TimelineProps {
   /** Brush colour per sample id. */
   brushColours: ReadonlyMap<number, number>
   tool: PaintTool
+  /**
+   * The pencil is on: once a pen has been seen, it paints whatever tool is
+   * picked (Erase and Automate still take it) and a finger selects.
+   */
+  pencil?: boolean
   brush: Brush | null
   selectedId: string | null
   /** The strokes left to chance that sit the playing pass out, by id. */
@@ -385,6 +452,7 @@ export default function Timeline({
   sampleInfo,
   brushColours,
   tool,
+  pencil = false,
   brush,
   selectedId,
   sittingOut,
@@ -493,10 +561,75 @@ export default function Timeline({
     // Only the proposals changing can orphan it.
   }, [proposals])
   const [size, setSize] = useState({ width: 0, height: 0 })
-  const [eraseSpan, setEraseSpan] = useState<{ fromSec: number; toSec: number; row: number } | null>(
-    null,
-  )
+  const [eraseSpan, setEraseSpan] = useState<{
+    fromSec: number
+    toSec: number
+    row: number
+    /** How many rows it takes paint from: one for the eraser, as many as a scratch covered. */
+    rows?: number
+  } | null>(null)
   const clipDrag = useClipDrag({ laneRef, onClipChange, onGestureStart, onGestureEnd })
+  // The pen and the hand. Once a pen has been seen with the pencil on, the
+  // hand selects: the handles a finger takes hold of show under any tool.
+  const penSeen = usePenSeen()
+  useEffect(() => watchPens(), [])
+  const handSelects = pencil && penSeen
+  // Touches the field does not hear until they lift: a palm, or a second finger.
+  const palmsRef = useRef(new Set<number>())
+  // The stroke a finger has hold of with the pencil on, and what was selected before it.
+  const handDragRef = useRef<{ pointerId: number; selectedBefore: string | null } | null>(null)
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  // What the last press came from: a double-click does not say.
+  const lastKindRef = useRef<PointerKind>('mouse')
+
+  /** The tool a pointer works with: the one that is picked, unless the pencil is on or an eraser end is down. */
+  function toolOf(event: { pointerType?: string; buttons?: number; button?: number }): PaintTool {
+    return pointerTool(tool, pointerKind(event), {
+      pencil: pencil && penWatch.seen,
+      eraser: isEraserEnd(event),
+    })
+  }
+
+  /**
+   * A press the field does not hear. With the pencil on, a touch that lands
+   * while the pen is at work is the palm of the hand holding it; and a second
+   * finger, while one has hold of something, would only take it over.
+   */
+  function unheard(event: ReactPointerEvent<HTMLElement>): boolean {
+    if (pointerKind(event) !== 'touch') return false
+    if (palmsRef.current.has(event.pointerId)) return true
+    const palm = pencil && penWatch.seen && penWatch.atWork()
+    const waiting = gestureRef.current
+    if (!palm && waiting?.kind === 'tap' && waiting.pointerId !== event.pointerId) {
+      // A finger waiting on the open field to see if it is a tap is not one
+      // once another comes down: it was a hand resting, and gives way.
+      palmsRef.current.add(waiting.pointerId)
+      gestureRef.current = null
+    }
+    const held = gestureRef.current?.pointerId ?? clipDrag.pointerId()
+    if (!palm && (held === null || held === event.pointerId)) return false
+    palmsRef.current.add(event.pointerId)
+    return true
+  }
+
+  /**
+   * The pen comes down and takes the field from the hand: what a finger had
+   * hold of was a palm resting there, so it goes back as it was.
+   */
+  function penTakesOver() {
+    const gesture = gestureRef.current
+    if (gesture?.kind === 'tap') {
+      palmsRef.current.add(gesture.pointerId)
+      gestureRef.current = null
+    }
+    const hand = handDragRef.current
+    handDragRef.current = null
+    if (!hand || clipDrag.pointerId() !== hand.pointerId) return
+    palmsRef.current.add(hand.pointerId)
+    clipDrag.cancel()
+    onSelect(hand.selectedBefore)
+  }
   const loopPxRef = useRef(0)
   // Where in the pane the end of the brace was let go, until the loop is laid out again.
   const heldEndRef = useRef<number | null>(null)
@@ -800,7 +933,17 @@ export default function Timeline({
   }
 
   function handleFieldPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return
+    const kind = pointerKind(event)
+    lastKindRef.current = kind
+    // The eraser end of a pen is a button of its own.
+    const eraser = isEraserEnd(event)
+    if (event.button !== 0 && !eraser) return
+    if (unheard(event)) return
+    // Read from the watch, not the last render: the pen that is seen first is this one.
+    const penAndHand = pencil && penWatch.seen
+    if (kind === 'pen' && penAndHand) penTakesOver()
+    // What this pointer does here: the pen and the hand each have a tool of their own.
+    const tool = toolOf(event)
     const at = locate(event)
     if (!at) return
     const pressed = strokeUnder(event.target)
@@ -901,6 +1044,16 @@ export default function Timeline({
         rows: brush.rows,
         fixedLength: true,
       })
+      // A pen says how hard it presses, and may turn out to be rubbing.
+      const pen: PenStroke | null =
+        kind === 'pen'
+          ? {
+              trace: createPressureTrace(pxPerSec > 0 ? PRESSURE_STEP_PX / pxPerSec : 0),
+              scratch: startScratch(event.clientX, at.sec, at.y),
+              drawnAt: 0,
+            }
+          : null
+      if (pen && event.pressure > 0) tracePressure(pen.trace, at.sec, event.pressure)
       gestureRef.current = {
         kind: 'paint',
         pointerId: event.pointerId,
@@ -908,11 +1061,28 @@ export default function Timeline({
         anchorSec: at.sec,
         originX: event.clientX,
         moved: false,
+        pen,
       }
       onGestureStart()
       onClipAdd(region)
       onSelect(region.id)
       onPaintStart(brush.sampleId)
+      return
+    }
+
+    // With the pencil on, a hand rests on the field as often as it means
+    // something by it: a finger on the open field is heard when it lifts, if
+    // it was a tap, and not at all once the pen has come down.
+    if (kind === 'touch' && penAndHand) {
+      gestureRef.current = {
+        kind: 'tap',
+        pointerId: event.pointerId,
+        originX: event.clientX,
+        originY: event.clientY,
+        at: performance.now(),
+        sec: at.sec,
+        proposalId: proposed?.id ?? null,
+      }
       return
     }
 
@@ -928,6 +1098,7 @@ export default function Timeline({
   }
 
   function handleFieldPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (palmsRef.current.has(event.pointerId)) return
     const gesture = gestureRef.current
     // Off every stroke with nothing held: there is no part of one to point at.
     if (!gesture && !clipDrag.isDragging() && !strokeUnder(event.target)) showHover(null)
@@ -949,14 +1120,44 @@ export default function Timeline({
       return
     }
 
+    if (gesture.kind === 'tap') return
+
+    if (gesture.kind === 'scratch') {
+      followScratch(gesture.scratch, event.clientX, at.sec, at.y, performance.now())
+      setEraseSpan(scratchedSpan(gesture.scratch, rowPx, ROOM_ROWS, dragSnapSec(event), LOOP_LENGTH_SEC))
+      return
+    }
+
     if (gesture.kind === 'paint') {
+      const pen = gesture.pen
+      const now = performance.now()
+      if (pen && followScratch(pen.scratch, event.clientX, at.sec, at.y, now)) {
+        // Back and forth is no stroke: the pen is rubbing. What it had begun
+        // to paint goes, and from here it marks what it will take.
+        onPaintEnd()
+        onClipRemove(gesture.id)
+        gestureRef.current = { kind: 'scratch', pointerId: gesture.pointerId, scratch: pen.scratch }
+        setEraseSpan(scratchedSpan(pen.scratch, rowPx, ROOM_ROWS, dragSnapSec(event), LOOP_LENGTH_SEC))
+        return
+      }
+      if (pen && event.pressure > 0) tracePressure(pen.trace, at.sec, event.pressure)
       if (Math.abs(event.clientX - gesture.originX) > CLICK_SLOP_PX) gesture.moved = true
       if (!gesture.moved) return
       const clip = regionsRef.current.find((region) => region.id === gesture.id)
       if (!clip) return
       const span = paintedSpan(gesture.anchorSec, at.sec, dragSnapSec(event))
-      if (span.startSec === clip.startSec && span.durationSec === clip.durationSec) return
-      onClipChange({ ...clip, ...span })
+      const grown = span.startSec !== clip.startSec || span.durationSec !== clip.durationSec
+      // The level the pen's pressure draws comes with every new length, and a few times a second between them.
+      const drawn = pen !== null && (grown || now - pen.drawnAt >= PRESSURE_REDRAW_MS)
+      if (!grown && !drawn) return
+      if (!pen || !drawn) {
+        onClipChange({ ...clip, ...span })
+        return
+      }
+      pen.drawnAt = now
+      const automation = pressureLevels(pen.trace, span.startSec, span.durationSec)
+      if (!grown && sameLevels(automation, clip.automation)) return
+      onClipChange({ ...clip, ...span, automation })
       return
     }
 
@@ -984,6 +1185,17 @@ export default function Timeline({
   }
 
   function handleFieldPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    endFieldPointer(event, false)
+  }
+
+  /** A pointer the system took back: what it was doing ends, and what only happens on letting go does not. */
+  function handleFieldPointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
+    endFieldPointer(event, true)
+  }
+
+  function endFieldPointer(event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) {
+    // A palm lifting: it was never heard.
+    if (palmsRef.current.delete(event.pointerId)) return
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
     gestureRef.current = null
@@ -991,12 +1203,67 @@ export default function Timeline({
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
 
+    if (gesture.kind === 'tap') {
+      const wandered =
+        Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) > TAP_SLOP_PX
+      if (cancelled || wandered || performance.now() - gesture.at > TAP_MS) return
+      // What a press with the select tool does: a ghost is listened to, and the
+      // open field lets go of the selection and takes the playhead.
+      const proposed = proposalsRef.current.find((proposal) => proposal.id === gesture.proposalId)
+      if (proposed) {
+        onProposalPress?.(proposed)
+        return
+      }
+      onSelect(null)
+      onSeek(gesture.sec)
+      return
+    }
+
+    if (gesture.kind === 'scratch') {
+      setEraseSpan(null)
+      if (!cancelled) {
+        const span = scratchedSpan(gesture.scratch, rowPx, ROOM_ROWS, dragSnapSec(event), LOOP_LENGTH_SEC)
+        // A ghost has no paint to rub a gap in: a scratch across it drops it whole.
+        for (const proposal of proposalsUnderErase(
+          proposalsRef.current,
+          span.row,
+          span.fromSec,
+          span.toSec,
+          span.rows,
+        )) {
+          onProposalDrop?.(proposal.id)
+        }
+        for (const region of strokesUnderErase(
+          regionsRef.current,
+          span.row,
+          span.fromSec,
+          span.toSec,
+          span.rows,
+        )) {
+          onErase(region.id, span.fromSec, span.toSec)
+        }
+      }
+      // The edit the stroke began: the paint laid and taken back, and what was rubbed out, are one step.
+      onGestureEnd()
+      return
+    }
+
     if (gesture.kind === 'paint') {
       onPaintEnd()
+      if (cancelled) {
+        // Taken back before it was let go: the stroke it had laid goes with it.
+        onClipRemove(gesture.id)
+        onGestureEnd()
+        return
+      }
+      const painted = regionsRef.current.find((region) => region.id === gesture.id)
+      // A stroke drawn with a pen keeps the level its pressure drew, to its last moment.
+      if (gesture.pen && gesture.moved && painted) {
+        const automation = pressureLevels(gesture.pen.trace, painted.startSec, painted.durationSec)
+        if (!sameLevels(automation, painted.automation)) onClipChange({ ...painted, automation })
+      }
       // A click lays the whole sound down from that point, as far as the loop has room.
-      const clip = gesture.moved
-        ? undefined
-        : regionsRef.current.find((region) => region.id === gesture.id)
+      const clip = gesture.moved ? undefined : painted
       if (clip) {
         const room = LOOP_LENGTH_SEC - clip.startSec
         if (clip.sourceDurationSec == null) {
@@ -1016,6 +1283,8 @@ export default function Timeline({
 
     if (gesture.kind === 'erase') {
       setEraseSpan(null)
+      // The eraser takes its paint on letting go, and this was not let go.
+      if (cancelled) return
       const at = locate(event)
       const dragged = Math.abs(event.clientX - gesture.originX) > CLICK_SLOP_PX
       if (!dragged || !at) {
@@ -1046,10 +1315,33 @@ export default function Timeline({
     fades: ClipFades,
   ) {
     // Paint, erase and automate work on the stroke through the field's handler.
-    if (event.button !== 0 || tool !== 'select') return
+    if (event.button !== 0 || toolOf(event) !== 'select') return
+    if (unheard(event)) return
+    // A finger with the pencil on: should the pen come down, this was a palm.
+    if (pointerKind(event) === 'touch' && pencil && penWatch.seen) {
+      handDragRef.current = { pointerId: event.pointerId, selectedBefore: selectedIdRef.current }
+    }
     onFollowHold('edit')
     onSelect(clip.id)
     clipDrag.onPointerDown(event, clip, fades)
+  }
+
+  function handleStrokePointerUp(event: ReactPointerEvent<HTMLElement>) {
+    clipDrag.onPointerUp(event)
+    if (handDragRef.current?.pointerId === event.pointerId) handDragRef.current = null
+  }
+
+  /**
+   * The system took back the pointer that held a stroke, as a tablet does
+   * with a palm once it sees the pen: the stroke goes back where it stood,
+   * and a hand's selection with it.
+   */
+  function handleStrokePointerCancel(event: ReactPointerEvent<HTMLElement>) {
+    if (clipDrag.pointerId() !== event.pointerId) return
+    const hand = handDragRef.current
+    handDragRef.current = null
+    clipDrag.cancel()
+    if (hand?.pointerId === event.pointerId) onSelect(hand.selectedBefore)
   }
 
   /** Follows the pointer over a stroke: which part of it a press would take hold of. */
@@ -1059,7 +1351,8 @@ export default function Timeline({
     fades: ClipFades,
   ) {
     clipDrag.onPointerMove(event)
-    if (clipDrag.isDragging() || gestureRef.current) return
+    if (clipDrag.isDragging() || gestureRef.current || palmsRef.current.has(event.pointerId)) return
+    const tool = toolOf(event)
     if (tool === 'select') {
       const part = clipDrag.targetAt(event, clip, fades)
       showHover(part ? { clipId: clip.id, part, node: -1, ghost: null } : null)
@@ -1089,7 +1382,8 @@ export default function Timeline({
     clip: SampleRegion,
     fades: ClipFades,
   ) {
-    if (tool !== 'select') return
+    // A double-click does not say what made it: the press before it did.
+    if (pointerTool(tool, lastKindRef.current, { pencil: pencil && penWatch.seen }) !== 'select') return
     const part = clipDrag.targetAt(event, clip, fades)
     if (part === 'fade-in') onClipChange(setFadeIn(clip, 0))
     if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
@@ -1114,7 +1408,7 @@ export default function Timeline({
   const heard = hotPlayed === null ? null : (played.find((piece) => piece.key === hotPlayed) ?? null)
   const heardEntry = heard && keepGhostInfo(heard, tool === 'select')
   const overEntry = ghostEntry ?? heardEntry
-  const fieldEntry = overEntry ?? fieldInfo(tool, { hasBrush: brush !== null, depth })
+  const fieldEntry = overEntry ?? fieldInfo(tool, { hasBrush: brush !== null, depth, pencil: handSelects })
 
   return (
     <section
@@ -1279,7 +1573,7 @@ export default function Timeline({
                   onPointerDown={handleFieldPointerDown}
                   onPointerMove={handleFieldPointerMove}
                   onPointerUp={handleFieldPointerUp}
-                  onPointerCancel={handleFieldPointerUp}
+                  onPointerCancel={handleFieldPointerCancel}
                   onPointerLeave={() => {
                     if (gestureRef.current || clipDrag.isDragging()) return
                     showHover(null)
@@ -1324,7 +1618,8 @@ export default function Timeline({
                         )}
                         onPointerDown={handleStrokePointerDown}
                         onPointerMove={handleStrokePointerMove}
-                        onPointerUp={clipDrag.onPointerUp}
+                        onPointerUp={handleStrokePointerUp}
+                        onPointerCancel={handleStrokePointerCancel}
                         onDoubleClick={handleStrokeDoubleClick}
                         {...(overEntry
                           ? { info: overEntry.text, infoTitle: overEntry.title }
@@ -1335,7 +1630,7 @@ export default function Timeline({
                       />
                     ))}
                   {pxPerSec > 0 &&
-                    tool === 'select' &&
+                    (tool === 'select' || handSelects) &&
                     regions
                       .filter((region) => region.id === selectedId || region.id === hover?.clipId)
                       .map((region) => {
@@ -1434,12 +1729,15 @@ export default function Timeline({
                         left: Math.min(eraseSpan.fromSec, eraseSpan.toSec) * pxPerSec,
                         width: Math.abs(eraseSpan.toSec - eraseSpan.fromSec) * pxPerSec,
                         top: eraseSpan.row * rowPx,
-                        height: rowPx,
+                        height: (eraseSpan.rows ?? 1) * rowPx,
                       }}
                       data-testid="erase-span"
+                      data-rows={eraseSpan.rows ?? 1}
                       {...infoProps(
                         'Erase span',
-                        'What the eraser takes when it is let go: the paint between the two lines, from every stroke on this row.',
+                        eraseSpan.rows === undefined
+                          ? 'What the eraser takes when it is let go: the paint between the two lines, from every stroke on this row.'
+                          : 'What the scratch takes when the pen lifts: the paint between the two lines, from every stroke on these rows.',
                       )}
                     />
                   )}

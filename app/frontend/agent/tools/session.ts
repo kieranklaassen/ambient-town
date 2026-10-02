@@ -208,6 +208,7 @@ export function describeState(host: AgentHost) {
     },
     painting: {
       tool: state.tool,
+      pencil: state.pencil,
       brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
       brushRows: state.brushRows,
       selectedStrokeId: state.selectedId,
