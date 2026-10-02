@@ -23,6 +23,7 @@ import {
   type InsertHost,
 } from '@kieranklaassen/live-mix/react'
 
+import { MASTER_LIMITER, addedEffectIndex } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
 import { keysLine } from './info-keys'
@@ -341,9 +342,10 @@ function contextOf(host: InsertHost): BaseAudioContext | null {
 }
 
 /**
- * Adds an effect to the end of a chain, as the kit's own picker did. A chain
- * that is in the arrangement gets an edit of its document, which the engine
- * then renders: it is saved, and one undo takes it off. Any other chain gets
+ * Adds an effect to the end of a chain, as the kit's own picker did; on the
+ * master that is in front of its limiter, which stays last. A chain that is
+ * in the arrangement gets an edit of its document, which the engine then
+ * renders: it is saved, and one undo takes it off. Any other chain gets
  * the device made and inserted here, which can take a moment (a module to
  * compile, a plug-in to load) and can fail.
  */
@@ -358,10 +360,12 @@ function useAddEffect(host: InsertHost, registry: DeviceRegistry | null, onAdd?:
     setError(null)
     const owner = scoreOwner(arbiter, host, engine?.master ?? null)
     if (arbiter && owner !== null && !onAdd) {
+      const index = addedEffectIndex(arbiter.score, owner)
       arbiter.apply({
         type: 'device.add',
         owner,
         device: { id: freshDeviceId(arbiter, id), deviceId: id, params: {}, bypass: false },
+        ...(index !== undefined ? { index } : {}),
       })
       return
     }
@@ -458,8 +462,18 @@ function AddEffect({
   const shownInserts = inserts.slice(pinned)
   const last = shownInserts[shownInserts.length - 1]
   const lastName = last ? (registry?.get(last.id)?.name ?? last.id) : after
+  // On the master an effect goes in front of the limiter while that is last (`addedEffectIndex`).
+  const beforeLimiter = channel === 'master' && last?.id === MASTER_LIMITER
+  const place = beforeLimiter ? 'before' : 'after'
+  // The same in the words of the info view: short for a row, whole for the cell that adds.
+  const landing = beforeLimiter
+    ? `the ${channelLabel} chain, in front of its limiter`
+    : `the end of the ${channelLabel} chain`
+  const landingAt = beforeLimiter
+    ? `the ${channelLabel} chain, in front of ${lastName}, which stays the last thing the sound passes`
+    : `the end of the ${channelLabel} chain${lastName ? `, after ${lastName}` : ''}`
   const action = cursor
-    ? `Add to ${channelLabel}${lastName ? `, after ${lastName}` : ''}`
+    ? `Add to ${channelLabel}${lastName ? `, ${place} ${lastName}` : ''}`
     : 'Nothing to add'
 
   function close() {
@@ -513,7 +527,9 @@ function AddEffect({
       data-testid={`${testId}-block`}
       {...infoProps(
         'End of the chain',
-        `Where the ${channelLabel} chain ends, in front of Out. An effect added here is the last one the sound passes, and is heard on ${HEARD_ON[channel]}.`,
+        beforeLimiter
+          ? `Where the ${channelLabel} chain ends, in front of Out. An effect added here goes in front of ${lastName}, which stays the last thing the sound passes, and is heard on ${HEARD_ON[channel]}.`
+          : `Where the ${channelLabel} chain ends, in front of Out. An effect added here is the last one the sound passes, and is heard on ${HEARD_ON[channel]}.`,
       )}
     >
       <button
@@ -524,7 +540,7 @@ function AddEffect({
         aria-controls={open ? panelId : undefined}
         disabled={!registry || adding}
         onClick={toggle}
-        title={`Add an effect to the end of the ${channelLabel} chain: opens a list of every effect, with a search`}
+        title={`Add an effect to ${landing}: opens a list of every effect, with a search`}
         className="al-add__cell"
         data-testid={testId}
         {...infoProps(
@@ -536,7 +552,7 @@ function AddEffect({
                 ? 'An effect is being made for this chain, which can take a moment: a module to compile, a plug-in to load. The cell works again once it is in.'
                 : open
                   ? `Closes the list of effects without adding one to the ${channelLabel} chain.`
-                  : `Opens a list of every effect, with a search, to add one to the end of the ${channelLabel} chain. There it is heard on ${HEARD_ON[channel]}.`,
+                  : `Opens a list of every effect, with a search, to add one to ${landing}. There it is heard on ${HEARD_ON[channel]}.`,
             open && keysLine('Escape'),
           ),
         )}
@@ -562,10 +578,12 @@ function AddEffect({
             className="p-1.5 text-[9px] leading-[14px] text-al-dim"
             {...infoProps(
               'Where it lands',
-              `Marks the place the effect picked in the list goes to: the end of the ${channelLabel} chain${lastName ? `, after ${lastName}` : ''}.`,
+              beforeLimiter
+                ? `The effect picked in the list goes to ${landingAt}.`
+                : `Marks the place the effect picked in the list goes to: ${landingAt}.`,
             )}
           >
-            The effect lands here.
+            {beforeLimiter ? `The effect lands before ${lastName}.` : 'The effect lands here.'}
           </p>
         )
       )}
@@ -738,10 +756,10 @@ function AddEffect({
                               ? `A plug-in found on this machine${row.format ? ` (${row.format})` : ''}${row.maker ? `, by ${row.maker}` : ''}.`
                               : `One of the app's own effects, of the kind ${row.kind}.`),
                           inChain
-                            ? `Already in the ${channelLabel} chain. A double-click adds a second one at the end.`
+                            ? `Already in the ${channelLabel} chain. A double-click adds a second one ${beforeLimiter ? 'in front of the limiter' : 'at the end'}.`
                             : selected
-                              ? `Shown on the right. A double-click adds it to the end of the ${channelLabel} chain.`
-                              : `A click shows it on the right, a double-click adds it to the end of the ${channelLabel} chain.`,
+                              ? `Shown on the right. A double-click adds it to ${landing}.`
+                              : `A click shows it on the right, a double-click adds it to ${landing}.`,
                           selected && keysLine('Enter'),
                         ),
                       )}
@@ -919,13 +937,13 @@ function AddEffect({
               <ActionCell
                 onClick={() => cursor && pick(cursor, false)}
                 disabled={!cursor}
-                title={cursor ? `Add ${cursor.name} to the end of the ${channelLabel} chain and close this` : 'Nothing is picked'}
+                title={cursor ? `Add ${cursor.name} to ${landing} and close this` : 'Nothing is picked'}
                 testId="pick-action"
                 info={infoProps(
                   `Add to ${channelLabel}`,
                   cursor
                     ? infoText(
-                        `Adds ${cursor.name} to the end of the ${channelLabel} chain${lastName ? `, after ${lastName}` : ''}, and closes the list. There it is heard on ${HEARD_ON[channel]}.`,
+                        `Adds ${cursor.name} to ${landingAt}, and closes the list. There it is heard on ${HEARD_ON[channel]}.`,
                         keysLine('Enter'),
                       )
                     : 'Nothing to add: the search and the chips leave no effect in the list.',
