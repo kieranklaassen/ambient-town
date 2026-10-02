@@ -51,6 +51,8 @@ interface TimelineClipProps {
     fades: ClipFades,
   ) => void
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void
+  /** The system took the pointer back; left out, that is the same as letting go. */
+  onPointerCancel?: (event: ReactPointerEvent<HTMLElement>) => void
   onDoubleClick: (event: ReactMouseEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades) => void
   /** For the info view: what a press does to the stroke with the tool in hand. */
   info?: string
@@ -141,6 +143,7 @@ export default function TimelineClip({
   onPointerDown,
   onPointerMove,
   onPointerUp,
+  onPointerCancel = onPointerUp,
   onDoubleClick,
   info = STROKE_INFO,
   infoTitle,
@@ -204,7 +207,7 @@ export default function TimelineClip({
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onDoubleClick={(event) => onDoubleClick(event, clip, fades)}
       className="touch-none"
       style={{

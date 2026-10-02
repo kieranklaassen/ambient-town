@@ -153,6 +153,11 @@ export interface AgentPageState {
   /** Set when the saved arrangement could not be played here and the engine started on an empty one. */
   unplayable: string | null
   tool: PaintTool
+  /**
+   * The pencil switch, and whether a pen has touched the screen this visit.
+   * With both, a pen paints whatever tool is picked and a finger selects.
+   */
+  pencil: { on: boolean; penSeen: boolean }
   brush: SampleItem | null
   brushRows: number
   selectedId: string | null
@@ -307,6 +312,7 @@ export interface AgentHost {
   setScheme(scheme: Scheme): void
   setPreviewMode(on: boolean): void
   setComputerKeys(on: boolean): void
+  setPencil(on: boolean): void
   setPanes(panes: { browserCols?: number; deviceRows?: number; agentCols?: number }): void
   setStripView(view: StripView): void
   setAgentPane(pane: AgentPane): void

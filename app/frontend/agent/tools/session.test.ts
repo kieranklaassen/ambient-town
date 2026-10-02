@@ -66,7 +66,13 @@ describe('get_state', () => {
       canRedo: false,
       save: 'saved',
     })
-    expect(state.painting).toEqual({ tool: 'select', brush: null, brushRows: 2, selectedStrokeId: null })
+    expect(state.painting).toEqual({
+      tool: 'select',
+      pencil: { on: false, penSeen: false },
+      brush: null,
+      brushRows: 2,
+      selectedStrokeId: null,
+    })
     expect(state.devices.effects).toBeNull()
     expect(state.devices.instrument).toMatchObject({ deviceId: 'sine', loading: null, error: null })
     expect(state.made).toEqual({ sounds: 0, presets: 0, chains: 0 })
@@ -141,6 +147,7 @@ describe('get_state', () => {
     const { painting } = await call(host, 'get_state')
     expect(painting).toEqual({
       tool: 'paint',
+      pencil: { on: false, penSeen: false },
       brush: { soundId: sound.id, name: sound.name },
       brushRows: 3,
       selectedStrokeId: 'region-1',

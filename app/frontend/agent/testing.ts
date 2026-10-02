@@ -183,6 +183,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     unplayable: null,
     tool: 'select',
+    pencil: { on: false, penSeen: false },
     brush: null,
     brushRows: DEFAULT_STROKE_ROWS,
     selectedId: null,
@@ -499,6 +500,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setComputerKeys: (on) => {
       page.computerKeys = on
+    },
+    setPencil: (on) => {
+      page.pencil = { ...page.pencil, on }
     },
     setPanes: ({ agentCols, ...panes }) => {
       page.panes = { ...page.panes, ...panes }

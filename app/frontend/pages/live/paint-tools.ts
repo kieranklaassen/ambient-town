@@ -58,6 +58,10 @@ export const TOOL_HINTS: Record<PaintTool, string> = {
 
 const NO_BRUSH_HINT = 'Pick a sound in the browser to paint with, or drag one onto the field.'
 
+/** With the pencil on, Select and Paint come to the same: what the pen does, and what the hand does. */
+export const PENCIL_HINT =
+  'The pencil paints: press harder for louder, scratch back and forth to rub out. A finger moves and trims strokes.'
+
 // Short, and the verb first: with a stroke selected the line has little room.
 const SELECT_HOVER_HINTS: Record<ClipDragTarget, string> = {
   move: 'Drag to move. Alt leaves the grid.',
@@ -75,11 +79,12 @@ const SELECT_HOVER_HINTS: Record<ClipDragTarget, string> = {
 export function toolHint(
   tool: PaintTool,
   hover: StrokeHover | null = null,
-  { hasBrush = true }: { hasBrush?: boolean } = {},
+  { hasBrush = true, pencil = false }: { hasBrush?: boolean; pencil?: boolean } = {},
 ): string {
   if (tool === 'select' && hover !== null && hover !== 'point' && hover !== 'level') {
     return SELECT_HOVER_HINTS[hover]
   }
+  if (pencil && (tool === 'select' || tool === 'paint')) return hasBrush ? PENCIL_HINT : NO_BRUSH_HINT
   if (tool === 'automate' && hover === 'point') {
     return 'Drag to set the level. Alt-click removes.'
   }
@@ -227,18 +232,22 @@ export function automationNodeAt(
   return best
 }
 
-/** Strokes an erase drag on `row` between two seconds takes paint from. */
+/**
+ * Strokes an erase drag on `row` between two seconds takes paint from; a
+ * scratch covers `rows` of them from there down.
+ */
 export function strokesUnderErase(
   regions: readonly SampleRegion[],
   row: number,
   fromSec: number,
   toSec: number,
+  rows = 1,
 ): SampleRegion[] {
   const from = Math.min(fromSec, toSec)
   const to = Math.max(fromSec, toSec)
   return regions.filter(
     (region) =>
-      row >= region.row &&
+      row + rows > region.row &&
       row < region.row + region.rows &&
       region.startSec < to &&
       region.startSec + region.durationSec > from,

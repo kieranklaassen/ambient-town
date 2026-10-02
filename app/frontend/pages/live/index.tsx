@@ -152,6 +152,7 @@ import { railsSoundcloudServer } from './soundcloud/server'
 import SoundcloudPanel, { ExportUpload, SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
+import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
@@ -477,6 +478,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [previewMode, setPreviewMode] = useState(() => readStoredPreviewMode(browserStorage()))
   // Whether the computer's letter keys play notes or are shortcuts, as in Live (M).
   const [computerKeys, setComputerKeys] = useState(() => readStoredComputerKeys(browserStorage()))
+  // The pencil: on, a pen paints whatever tool is picked and a finger selects, once a pen has been seen.
+  const [pencil, setPencil] = useState(() => readStoredPencil(browserStorage()))
+  const penSeen = usePenSeen()
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
@@ -1054,6 +1058,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function changeComputerKeys(on: boolean) {
     setComputerKeys(on)
     storeComputerKeys(browserStorage(), on)
+  }
+
+  function changePencil(on: boolean) {
+    setPencil(on)
+    storePencil(browserStorage(), on)
   }
 
   function changePreviewMode(on: boolean) {
@@ -2305,6 +2314,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     unplayable: unplayableNote,
     tool,
+    pencil: { on: pencil, penSeen },
     brush: brushSample,
     brushRows,
     // (The stroke that is selected and on the field: an id whose stroke is gone names nothing.)
@@ -2398,6 +2408,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setScheme: changeScheme,
     setPreviewMode: changePreviewMode,
     setComputerKeys: changeComputerKeys,
+    setPencil: changePencil,
     setPanes,
     setStripView,
     setAgentPane,
@@ -3076,6 +3087,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           sampleInfo={sampleInfo}
           brushColours={brushColours}
           tool={tool}
+          pencil={pencil}
           brush={brush}
           selectedId={selectedId}
           depth={depth}
@@ -3145,8 +3157,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               hint={
                 proposalHover
                   ? proposalHint(proposalHover, tool)
-                  : toolHint(tool, strokeHover, { hasBrush: brushSample !== null })
+                  : toolHint(tool, strokeHover, {
+                      hasBrush: brushSample !== null,
+                      pencil: pencil && penSeen,
+                    })
               }
+              pencil={{ seen: penSeen, on: pencil, onChange: changePencil }}
               hintIsHover={strokeHover !== null || proposalHover !== null}
               brushName={brushSample?.name ?? null}
               brushColour={brushSample ? (brushColours.get(brushSample.id) ?? null) : null}
