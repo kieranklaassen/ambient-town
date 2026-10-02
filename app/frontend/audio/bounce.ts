@@ -16,6 +16,13 @@
 // do live. So the file is the piece from its first pass on, the same every
 // time it is exported with that seed.
 //
+// A bounce has one of two shapes. A one shot starts on the first pass and
+// rings out after the last. A loop is a file to be played round and round:
+// the last pass is rendered once more in front of the first and not written,
+// so what it leaves ringing lies under the start of the file, and the file
+// ends on the loop's edge without a tail. Played on repeat, its end runs into
+// its start as the piece does when it comes round.
+//
 // The instrument is in the file for what plays it without a hand on it: the
 // notes the latch holds and the generated chords. An instrument takes notes
 // as messages with no timestamp, so the render is held at each note's time,
@@ -29,6 +36,7 @@
 // pages, or server-derived state.
 
 import {
+  ParamLane,
   ScoreDocument,
   canHoldRender,
   encodeWav,
@@ -85,6 +93,8 @@ export const BOUNCE_TAIL_MARGIN_SEC = 0.25
 /** The fade a tail gets when it is still sounding at the cap. */
 export const BOUNCE_CUT_FADE_SEC = 2
 export const BOUNCE_BIT_DEPTH: WavBitDepth = 24
+/** A stroke this close under the lead-in's start is on it, worked out with another rounding. */
+const LEAD_EDGE_SEC = 1e-6
 /** The block an audio context renders in: a note can only start on one. */
 export const RENDER_QUANTUM_FRAMES = 128
 
@@ -270,24 +280,47 @@ export function passClipId(clipId: string, pass: number): string {
   return pass === 0 ? clipId : `${clipId}@${pass + 1}`
 }
 
+/** The id a stroke's clip has in the pass a loop is led in with, which is rendered and not written. */
+export function leadClipId(clipId: string): string {
+  return `${clipId}@lead`
+}
+
+/** A file to play once, with its tail, or one to play round and round. */
+export type BounceShape = 'one-shot' | 'loop'
+
 /**
- * One sound's level lane over `passes` passes laid end to end. Live, the
+ * The passes a render lays end to end, in order (0 is the piece's first). A
+ * loop is led in with its own last pass: that is what is heard before the
+ * first when the file repeats.
+ */
+export function passOrder(passes: number, shape: BounceShape): number[] {
+  const order = Array.from({ length: passes }, (_, pass) => pass)
+  return shape === 'loop' ? [passes - 1, ...order] : order
+}
+
+/**
+ * One sound's level lane over `count` passes laid end to end. Live, the
  * lane is read at the playhead: before its first breakpoint it has that
  * one's value, after its last it holds, and at the loop's end it starts
  * again. So each pass here begins on the first value and holds its last up
- * to the next.
+ * to the next. `open` says the last pass runs on past the loop's end, as a
+ * one shot's does and a loop's does not.
  */
 function unrollLane(
   breakpoints: readonly Breakpoint[],
-  passes: number,
+  count: number,
   passSec: number,
+  open = true,
 ): Breakpoint[] {
-  if (breakpoints.length === 0 || passes <= 1) return breakpoints.map((point) => ({ ...point }))
+  if (breakpoints.length === 0 || (count <= 1 && open)) {
+    return breakpoints.map((point) => ({ ...point }))
+  }
   const out: Breakpoint[] = []
-  for (let pass = 0; pass < passes; pass += 1) {
-    const last = pass === passes - 1
-    // What lies past the loop's end is only reached on the last pass.
-    const inPass = last ? breakpoints : breakpoints.filter((point) => point.timeSec < passSec)
+  for (let pass = 0; pass < count; pass += 1) {
+    const last = pass === count - 1
+    // What lies past the loop's end is only reached on a last pass that runs on.
+    const inPass =
+      last && open ? breakpoints : breakpoints.filter((point) => point.timeSec < passSec)
     if (inPass.length === 0) continue
     const at = pass * passSec
     if (pass > 0 && inPass[0].timeSec > 0) {
@@ -301,6 +334,36 @@ function unrollLane(
   return out
 }
 
+/** How long before a loop's lead-in ends a lane lets go of its last value there, for the piece's first. */
+const LEAD_JOIN_SEC = 0.001
+
+/**
+ * A lane over the piece, with the last `leadSec` before `totalSec` put in
+ * front of it: what a loop is led in with when the lane does not come round
+ * with the field. The lead-in starts on the value the lane has there, goes
+ * the way it was going, and gives way to the piece's first value at the join.
+ */
+function leadLane(points: readonly Breakpoint[], totalSec: number, leadSec: number): Breakpoint[] {
+  if (points.length === 0) return []
+  const lane = new ParamLane({ breakpoints: points })
+  const from = totalSec - leadSec
+  const join = totalSec - LEAD_JOIN_SEC
+  // The segment the lead-in starts part-way through keeps its shape.
+  const under = [...points].reverse().find((point) => point.timeSec <= from)
+  const out: Breakpoint[] = [
+    { timeSec: 0, value: lane.valueAt(from), ...(under?.curve ? { curve: under.curve } : {}) },
+  ]
+  for (const point of points) {
+    if (point.timeSec > from && point.timeSec < join) {
+      out.push({ ...point, timeSec: point.timeSec - from })
+    }
+  }
+  out.push({ timeSec: leadSec - LEAD_JOIN_SEC, value: lane.valueAt(join), curve: 'step' })
+  if (points[0].timeSec > 0) out.push({ timeSec: leadSec, value: points[0].value, curve: 'step' })
+  for (const point of points) out.push({ ...point, timeSec: leadSec + point.timeSec })
+  return out
+}
+
 /**
  * The brushes with `passes` passes of the loop laid end to end: pass `n`
  * (from 0) has, `n` loops along, the strokes that sound on it with this
@@ -311,18 +374,30 @@ function unrollLane(
  * own passes, so the file has the lanes sliding apart as they do live. The
  * file ends with the field's last pass: a lane's pass that begins before
  * then is in it, with the strokes that start before then.
+ *
+ * As a loop, what is heard over the last pass of the field comes once more
+ * in front of the first: the last pass itself (`passOrder`), and of a lane
+ * with a length of its own whatever it plays in that stretch. The file
+ * closes on itself in sound either way; it closes on itself as a piece when
+ * the lanes are back at their starts at its end (`loopComesRound`).
  */
 export function unrollPasses(
   brushes: readonly BrushState[],
   passes: number,
   seed: number,
   passSec: number = LOOP_LENGTH_SEC,
+  shape: BounceShape = 'one-shot',
 ): BrushState[] {
+  const loop = shape === 'loop'
   const totalSec = passes * passSec
+  const leadSec = loop ? passSec : 0
+  // The passes of the field in the render, the lead-in counted.
+  const places = passOrder(passes, shape).length
   return brushes.map((brush) => {
     const laneSec = brush.laneSec ?? passSec
     const own = laneSec !== passSec
     const lanePasses = own ? lanePassesIn(laneSec, totalSec) : passes
+    const lead: Clip[] = []
     const clips: Clip[] = []
     for (let pass = 0; pass < lanePasses; pass += 1) {
       for (const clip of brush.clips) {
@@ -330,10 +405,48 @@ export function unrollPasses(
         if (own && startSec >= totalSec) continue
         if (!strokeSounds({ id: clip.id, chance: clip.chance ?? 1 }, pass, seed)) continue
         const { chance: _chance, ...played } = clip
-        clips.push({ ...played, id: passClipId(clip.id, pass), startSec })
+        clips.push({
+          ...played,
+          id: passClipId(clip.id, pass),
+          // A lane of the field's length is counted in whole passes, as the field is.
+          startSec: own ? leadSec + startSec : clip.startSec + (places - passes + pass) * passSec,
+        })
+        if (!loop) continue
+        // Where the stroke starts in the lead-in, when it starts there at all.
+        const leadAt = own
+          ? startSec - (totalSec - leadSec)
+          : pass === passes - 1
+            ? clip.startSec
+            : -1
+        if (leadAt > -LEAD_EDGE_SEC) {
+          lead.push({ ...played, id: leadClipId(clip.id), startSec: Math.max(0, leadAt) })
+        }
       }
     }
-    return { ...brush, clips, automation: unrollLane(brush.automation, lanePasses, laneSec) }
+    const automation = !own
+      ? unrollLane(brush.automation, places, passSec, !loop)
+      : loop
+        ? leadLane(unrollLane(brush.automation, lanePasses, laneSec, false), totalSec, leadSec)
+        : unrollLane(brush.automation, lanePasses, laneSec)
+    return { ...brush, clips: [...lead, ...clips], automation }
+  })
+}
+
+/**
+ * Whether a loop of `passes` passes ends with every lane back at its start,
+ * so that played round it is the piece coming round and not a cut back to
+ * the beginning. Always, when every lane is the field's length.
+ */
+export function loopComesRound(
+  laneSecs: readonly number[],
+  passes: number,
+  passSec: number = LOOP_LENGTH_SEC,
+): boolean {
+  const totalSec = passes * passSec
+  return laneSecs.every((laneSec) => {
+    if (laneSec === passSec) return true
+    const turns = totalSec / laneSec
+    return Math.abs(turns - Math.round(turns)) * laneSec <= LEAD_EDGE_SEC
   })
 }
 
@@ -639,13 +752,24 @@ export async function scheduleNotes(
   await atStart
 }
 
+/** How far a render is, in seconds of what it renders. A loop's lead-in counts: it is rendered too. */
+export interface RenderProgress {
+  renderedSec: number
+  totalSec: number
+}
+
+/** How often a render says how far it is. */
+export const BOUNCE_PROGRESS_MS = 100
+
 export interface BounceOptions {
   /**
    * How many passes of the loop the file holds, from the piece's first:
    * 1 to `MAX_EXPORT_PASSES`. Default 1.
    */
   passes?: number
-  /** How long the tail may ring after the end of the last pass. Default `BOUNCE_TAIL_MAX_SEC`. */
+  /** A file to play once, with its tail (the default), or one to play round and round. */
+  shape?: BounceShape
+  /** How long a one shot's tail may ring after the end of the last pass. Default `BOUNCE_TAIL_MAX_SEC`. */
   tailSec?: number
   bitDepth?: WavBitDepth
   /** What plays the instrument by itself: the latched notes and the chords. Default: nothing. */
@@ -655,26 +779,33 @@ export interface BounceOptions {
   createContext?: OfflineContextFactory
   /** How a note is sent at its time in the render. Default: `holdRender`. */
   hold?: RenderHold
+  /** Told how far the render is, every `BOUNCE_PROGRESS_MS` while it runs and once when it is done. */
+  onProgress?: (progress: RenderProgress) => void
 }
 
-export interface Bounce {
-  /** The WAV file. */
-  wav: ArrayBuffer
+/** A finished render, before it is written to a file of any kind. */
+export interface Rendered {
   audio: PlanarAudio
-  /** Length of the file: to where the sound ends, tail included. */
+  /** Length of the file: a one shot's to where the sound ends, tail included; a loop's is its passes. */
   durationSec: number
-  /** Where the last stroke ends on the timeline, muted ones included. */
+  /** Where the last stroke ends on the render's timeline, muted ones included. */
   arrangementSec: number
   /**
    * How much of the piece was played: to the end of the last stroke that
    * sounds, or to the end of the last pass when the instrument plays and
-   * that is longer.
+   * that is longer. A loop's is its passes, to the loop's edge.
    */
   passSec: number
   /** How many passes of the loop are in the file. */
   passes: number
+  shape: BounceShape
   /** Highest sample in the file, linear; above 1 the file clips. */
   peak: number
+}
+
+export interface Bounce extends Rendered {
+  /** The WAV file. */
+  wav: ArrayBuffer
 }
 
 /**
@@ -703,16 +834,29 @@ function onePassScore(vibe: VibeSetting, instrument?: InstrumentState): Score {
   return score
 }
 
+const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampleRate }) =>
+  new OfflineAudioContext(numberOfChannels, length, sampleRate)
+
 /**
- * Render what the engine is playing to a WAV file: the timeline from the
- * piece's first pass, through the same mixer and effects, with the tail rung
- * out. `passes` is how many times round the loop it goes. With `notes`, the
- * instrument plays them over those passes and lets go at the end of the last.
+ * Render what the engine is playing: the timeline from the piece's first
+ * pass, through the same mixer and effects. `passes` is how many times round
+ * the loop it goes. A one shot rings out after the last pass and ends where
+ * its sound does; a loop is led in with its last pass, which is not kept,
+ * and ends on the loop's edge. With `notes`, the instrument plays them over
+ * those passes and lets go at the end of the last.
  */
-export async function bounce(live: LiveEngine, options: BounceOptions = {}): Promise<Bounce> {
+export async function renderBounce(
+  live: LiveEngine,
+  options: BounceOptions = {},
+): Promise<Rendered> {
   const captured = captureMix(live, await capturePluginStates(live))
   const passes = clampExportPasses(options.passes ?? 1)
-  const mix = { ...captured, brushes: unrollPasses(captured.brushes, passes, captured.seed) }
+  const shape = options.shape ?? 'one-shot'
+  const loop = shape === 'loop'
+  const mix = {
+    ...captured,
+    brushes: unrollPasses(captured.brushes, passes, captured.seed, LOOP_LENGTH_SEC, shape),
+  }
   const notes = options.notes ?? NO_NOTES
   const playing = hasNotes(notes)
   const arrangementSec = arrangementEndSec(mix)
@@ -726,23 +870,44 @@ export async function bounce(live: LiveEngine, options: BounceOptions = {}): Pro
   if (undecodedSamples(mix).length > 0) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
-  // Held notes and chords have no end of their own: they get the loop for
-  // each pass, or as far as the strokes reach past the last.
-  const passSec = playing ? Math.max(arrangementSec, passes * LOOP_LENGTH_SEC) : arrangementSec
-  const durationSec = passSec + (options.tailSec ?? BOUNCE_TAIL_MAX_SEC)
-  const events = playing ? planNotes(notes, passSec, mix.instrument.keyGain) : []
+  // A loop is its passes and no more, behind one pass of lead-in. In a one
+  // shot, held notes and chords have no end of their own: they get the loop
+  // for each pass, or as far as the strokes reach past the last.
+  const leadSec = loop ? LOOP_LENGTH_SEC : 0
+  const passSec = loop
+    ? passes * LOOP_LENGTH_SEC
+    : playing
+      ? Math.max(arrangementSec, passes * LOOP_LENGTH_SEC)
+      : arrangementSec
+  const durationSec = loop ? leadSec + passSec : passSec + (options.tailSec ?? BOUNCE_TAIL_MAX_SEC)
+  const events = playing ? planNotes(notes, passSec, mix.instrument.keyGain, leadSec) : []
   const devices = options.devices ?? {}
+
+  // The render's context, to read how far it is while it runs.
+  let context: BaseAudioContext | null = null
+  const createContext: OfflineContextFactory = (size) => {
+    const made = (options.createContext ?? browserContext)(size)
+    context = made
+    return made
+  }
+  const report = options.onProgress
+  const tell = (renderedSec: number): void =>
+    report?.({ renderedSec: Math.min(durationSec, Math.max(0, renderedSec)), totalSec: durationSec })
+  const ticking = report
+    ? setInterval(() => tell(context?.currentTime ?? 0), BOUNCE_PROGRESS_MS)
+    : null
 
   const built: { offline?: LiveEngine } = {}
   let failure: unknown = null
   const hold = options.hold ?? holdRender((error) => (failure ??= error))
   try {
+    tell(0)
     const rendered = await renderOffline({
       durationSec,
       sampleRate: mix.sampleRate,
       // The live scheduler's step, so the two engines hand over the same windows.
       tickSec: SCHEDULE_TICK_MS / 1000,
-      createContext: options.createContext,
+      createContext,
       engine: {
         ...LIVE_ENGINE_OPTIONS,
         master: { ...LIVE_ENGINE_OPTIONS.master, gain: mix.masterLevel },
@@ -769,22 +934,48 @@ export async function bounce(live: LiveEngine, options: BounceOptions = {}): Pro
       },
     })
     if (failure) throw failure
-    // The render's own copy, read by nothing else: trimmed where it lies.
-    const audio = trimToSound(rendered.audio, { inPlace: true })
-    if (audio.channels[0].length === 0) {
+    // The render's own copy, read by nothing else: cut where it lies.
+    const audio = loop
+      ? keepLoop(rendered.audio, leadSec, passSec)
+      : trimToSound(rendered.audio, { inPlace: true })
+    const peak = peakOf(audio.channels)
+    if (audio.channels[0].length === 0 || (loop && peak <= BOUNCE_SILENCE_FLOOR)) {
       throw new Error('Nothing to export: every sound is silent or muted.')
     }
+    tell(durationSec)
     return {
-      wav: encodeWav(audio, { bitDepth: options.bitDepth ?? BOUNCE_BIT_DEPTH }),
       audio,
       durationSec: (audio.channels[0]?.length ?? 0) / audio.sampleRate,
       arrangementSec,
       passSec,
       passes,
-      peak: peakOf(audio.channels),
+      shape,
+      peak,
     }
   } finally {
+    if (ticking !== null) clearInterval(ticking)
     // Also on a failed build, so nothing it made is left behind.
     built.offline?.dispose()
+  }
+}
+
+/**
+ * A loop's part of its render: the passes after the lead-in, to the frame.
+ * Nothing is trimmed or faded, since the last frame is followed by the first
+ * when the file is played round.
+ */
+export function keepLoop(audio: PlanarAudio, leadSec: number, lengthSec: number): PlanarAudio {
+  const { sampleRate } = audio
+  const from = Math.round(leadSec * sampleRate)
+  const to = from + Math.round(lengthSec * sampleRate)
+  return { channels: audio.channels.map((channel) => channel.subarray(from, to)), sampleRate }
+}
+
+/** `renderBounce`, written as a WAV file. */
+export async function bounce(live: LiveEngine, options: BounceOptions = {}): Promise<Bounce> {
+  const rendered = await renderBounce(live, options)
+  return {
+    ...rendered,
+    wav: encodeWav(rendered.audio, { bitDepth: options.bitDepth ?? BOUNCE_BIT_DEPTH }),
   }
 }

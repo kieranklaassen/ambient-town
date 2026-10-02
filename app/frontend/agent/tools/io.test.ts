@@ -731,14 +731,22 @@ describe('measure_latency', () => {
   })
 })
 
-describe('export_wav', () => {
+describe('export_audio', () => {
   /** A page that writes the file when asked, as the Export button does. */
   function hostThatExports(): TestHost {
     const host = createTestHost({ engine })
-    const exportWav = host.exportWav
-    host.exportWav = async (passes) => {
-      await exportWav(passes)
+    const exportAudio = host.exportAudio
+    host.exportAudio = async (settings) => {
+      await exportAudio(settings)
       host.page.exportNote = { kind: 'done', text: 'Saved ambient-town-2026-10-01-1454.wav (0:38)' }
+      host.page.lastExport = {
+        files: [{ name: 'ambient-town-2026-10-01-1454.wav', bytes: 10_944_044 }],
+        lengthSec: 38,
+        loudnessLufs: -18.2,
+        truePeakDb: -3.1,
+        warning: null,
+        tookSec: 2.4,
+      }
     }
     return host
   }
@@ -751,83 +759,111 @@ describe('export_wav', () => {
   it('is refused until audio has started', async () => {
     const host = createTestHost()
     await paint(host)
-    expect(await refusal(host, 'export_wav')).toBe(AUDIO_OFF)
+    expect(await refusal(host, 'export_audio')).toBe(AUDIO_OFF)
     expect(host.log).toEqual([])
   })
 
   it('exports through the page and answers with the file that was written', async () => {
     const host = hostThatExports()
     await paint(host)
-    expect(await call(host, 'export_wav')).toEqual({
+    expect(await call(host, 'export_audio')).toEqual({
       exported: 'Saved ambient-town-2026-10-01-1454.wav (0:38)',
+      format: 'wav',
+      shape: 'one-shot',
       passes: 1,
       seed: 1,
+      files: [{ name: 'ambient-town-2026-10-01-1454.wav', bytes: 10_944_044 }],
+      lengthSec: 38,
+      loudnessLufs: -18.2,
+      truePeakDb: -3.1,
+      warning: null,
+      tookSec: 2.4,
       where: "The person's downloads",
     })
     expect(host.log).toEqual(['export'])
+  })
+
+  it('exports the format and the shape it is given, which the panel then shows', async () => {
+    const host = hostThatExports()
+    await paint(host)
+    expect(await call(host, 'export_audio', { format: 'both', shape: 'loop', passes: 2 })).toMatchObject({
+      format: 'both',
+      shape: 'loop',
+      passes: 2,
+    })
+    expect(host.page).toMatchObject({ exportFormat: 'both', exportShape: 'loop', exportPasses: 2 })
+    // Left out, the panel's choices stand.
+    expect(await call(host, 'export_audio', { format: 'mp3' })).toMatchObject({
+      format: 'mp3',
+      shape: 'loop',
+      passes: 2,
+    })
+    expect(host.log).toEqual(['export both loop 2 passes', 'export mp3 loop 2 passes'])
+    expect(await refusal(host, 'export_audio', { format: 'flac' })).toContain('do not fit export_audio')
+    expect(await refusal(host, 'export_audio', { shape: 'tail' })).toContain('do not fit export_audio')
   })
 
   it('exports as many passes as it is given, which the Passes field then shows', async () => {
     const host = hostThatExports()
     await paint(host)
     await call(host, 'set_seed', { seed: 7 })
-    expect(await call(host, 'export_wav', { passes: 10 })).toMatchObject({ passes: 10, seed: 7 })
+    expect(await call(host, 'export_audio', { passes: 10 })).toMatchObject({ passes: 10, seed: 7 })
     expect(host.page.exportPasses).toBe(10)
     // Left out, the field's number stands.
-    expect(await call(host, 'export_wav')).toMatchObject({ passes: 10 })
+    expect(await call(host, 'export_audio')).toMatchObject({ passes: 10 })
     expect(host.log).toEqual(['export 10 passes', 'export 10 passes'])
     for (const passes of [0, 41, 2.5]) {
-      expect(await refusal(host, 'export_wav', { passes })).toContain('do not fit export_wav')
+      expect(await refusal(host, 'export_audio', { passes })).toContain('do not fit export_audio')
     }
   })
 
   it('has nothing to export from an empty timeline with nothing held', async () => {
     const host = hostThatExports()
-    expect(await refusal(host, 'export_wav')).toContain('There is nothing to export')
+    expect(await refusal(host, 'export_audio')).toContain('There is nothing to export')
     expect(host.log).toEqual([])
   })
 
   it('does not count muted strokes as something to export', async () => {
     const host = hostThatExports()
     await paint(host, { muted: true })
-    expect(await refusal(host, 'export_wav')).toContain('There is nothing to export')
+    expect(await refusal(host, 'export_audio')).toContain('There is nothing to export')
     await paint(host, { startSec: 16 })
-    expect((await call(host, 'export_wav')).exported).toContain('Saved')
+    expect((await call(host, 'export_audio')).exported).toContain('Saved')
   })
 
   it('exports held notes and playing chords without a stroke', async () => {
     const held = hostThatExports()
     await call(held, 'set_play_tools', { latch: true })
     await call(held, 'note_on', { notes: [48] })
-    expect((await call(held, 'export_wav')).exported).toContain('Saved')
+    expect((await call(held, 'export_audio')).exported).toContain('Saved')
 
     const chords = hostThatExports()
     await call(chords, 'set_chords', { playing: true })
-    expect((await call(chords, 'export_wav')).exported).toContain('Saved')
+    expect((await call(chords, 'export_audio')).exported).toContain('Saved')
   })
 
   it('does not start a second export while one is rendering', async () => {
     const host = hostThatExports()
     await paint(host)
     host.page.exporting = true
-    expect(await refusal(host, 'export_wav')).toBe('An export is already rendering.')
+    expect(await refusal(host, 'export_audio')).toBe('An export is already rendering.')
     expect(host.log).toEqual([])
   })
 
   it('fails with the reason when the export failed', async () => {
     const host = createTestHost({ engine })
     await paint(host)
-    host.exportWav = async () => {
+    host.exportAudio = async () => {
       host.page.exportNote = { kind: 'error', text: 'The render ran out of memory.' }
     }
-    expect(await refusal(host, 'export_wav')).toBe('The export failed: The render ran out of memory.')
+    expect(await refusal(host, 'export_audio')).toBe('The export failed: The render ran out of memory.')
   })
 
   it('fails when the page wrote nothing', async () => {
     // The test host is asked and leaves no note of a file.
     const host = createTestHost({ engine })
     await paint(host)
-    expect(await refusal(host, 'export_wav')).toBe('The export did not finish.')
+    expect(await refusal(host, 'export_audio')).toBe('The export did not finish.')
     expect(host.log).toEqual(['export'])
   })
 
@@ -835,7 +871,7 @@ describe('export_wav', () => {
     const host = hostThatExports()
     await paint(host)
     const before = host.arrangement.snapshot
-    await call(host, 'export_wav')
+    await call(host, 'export_audio')
     expect(host.arrangement.snapshot).toBe(before)
   })
 })

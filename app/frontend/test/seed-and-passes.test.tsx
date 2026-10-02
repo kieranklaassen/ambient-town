@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 //
 // The controls of the seed and the counted passes: the Seed field and Reseed in
-// the header, the pass count in the transport, the Passes field beside
-// Export, Sounds in the paint toolbar, and a stroke drawn faint on a pass it
-// sits out.
+// the header, the pass count in the transport, Sounds in the paint toolbar,
+// and a stroke drawn faint on a pass it sits out. The passes of an export
+// are in the export panel (export.test.tsx).
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -12,11 +12,11 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { CHANCE_CHOICES, MAX_EXPORT_PASSES } from '@/audio/passes'
+import { CHANCE_CHOICES } from '@/audio/passes'
 import { NO_VIBE } from '@/audio/vibes'
 import PaintToolbar from '@/pages/live/paint-toolbar'
 import { TOOL_HINTS } from '@/pages/live/paint-tools'
-import { ExportPasses, SeedControl } from '@/pages/live/seed-control'
+import { SeedControl } from '@/pages/live/seed-control'
 import TimelineClip, { SITS_OUT_OPACITY } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import Transport, { passTitle } from '@/pages/live/transport'
@@ -64,31 +64,6 @@ describe('SeedControl', () => {
     expect(onSeedChange).not.toHaveBeenCalled()
     show(3105)
     expect(field('seed-field').value).toBe('3105')
-  })
-})
-
-describe('ExportPasses', () => {
-  it('takes a whole number of passes up to the most there may be, and says how long that is', () => {
-    const onPassesChange = vi.fn()
-    const view = render(<ExportPasses passes={1} onPassesChange={onPassesChange} />)
-    expect(field('export-passes').value).toBe('1')
-    expect(field('export-passes').max).toBe(String(MAX_EXPORT_PASSES))
-    fireEvent.change(field('export-passes'), { target: { value: '10' } })
-    expect(onPassesChange).toHaveBeenLastCalledWith(10)
-    for (const typed of ['', '0', String(MAX_EXPORT_PASSES + 1), '1.5']) {
-      fireEvent.change(field('export-passes'), { target: { value: typed } })
-    }
-    expect(onPassesChange).toHaveBeenCalledTimes(1)
-    view.rerender(<ExportPasses passes={10} onPassesChange={onPassesChange} />)
-    fireEvent.blur(field('export-passes'))
-    expect(field('export-passes').value).toBe('10')
-    // Ten passes of 32 s.
-    expect(field('export-passes').closest('label')?.title).toContain('10 passes are 320 s (5.3 min)')
-  })
-
-  it('is off while an export renders', () => {
-    render(<ExportPasses passes={4} onPassesChange={() => {}} disabled />)
-    expect(field('export-passes').disabled).toBe(true)
   })
 })
 

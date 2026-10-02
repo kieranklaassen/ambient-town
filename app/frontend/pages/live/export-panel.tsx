@@ -1,0 +1,528 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { BOUNCE_BIT_DEPTH, BOUNCE_TAIL_MAX_SEC } from '@/audio/bounce'
+import { levelDb } from '@/audio/loudness'
+import { MP3_BITRATE_KBPS, mp3SampleRate } from '@/audio/mp3'
+import { MAX_EXPORT_PASSES, clampExportPasses } from '@/audio/passes'
+import {
+  formatDb,
+  formatDuration,
+  formatFileSize,
+  formatLufs,
+  formatTook,
+  levelWarning,
+  type ExportFile,
+  type ExportResult,
+} from './export-file'
+import type { ExportPhase, ExportProgress } from './export-job'
+import {
+  EXPORT_FORMATS,
+  EXPORT_SHAPES,
+  comesRoundAt,
+  exportLengthSec,
+  formatFiles,
+  type ExportSettings,
+} from './export-settings'
+import HeaderPanel, { PanelNote } from './header-panel'
+import { keyLine } from './info-keys'
+import { shortcutLabel } from './keymap'
+
+/** Seventeen cells of the grid: a file's whole name fits beside its size and its cells. */
+const PANEL_WIDTH = 340
+
+const HEADING = 'flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-al-dim'
+
+const HEADING_LINE = 'min-w-0 truncate font-mono text-[10px]'
+
+// No spinner, as the header's number fields have none: it would take half the cell. The arrow keys still step.
+const NUMBER_FIELD =
+  'al-field text-center font-mono text-[10px] tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none'
+
+const PHASE_WORDS: Record<ExportPhase, string> = {
+  rendering: 'Rendering',
+  measuring: 'Measuring',
+  encoding: 'Writing the MP3',
+}
+
+/** `48 kHz`, `44.1 kHz`. */
+function formatRate(hz: number): string {
+  return `${Math.round(hz / 100) / 10} kHz`
+}
+
+/** What the files of a format are made of, in a line under the choice. */
+export function formatLine(format: ExportSettings['format'], sampleRate: number | null): string {
+  const wav = `${BOUNCE_BIT_DEPTH}-bit${sampleRate ? `, ${formatRate(sampleRate)}` : ''}`
+  const mp3 = `${MP3_BITRATE_KBPS} kbps${sampleRate ? `, ${formatRate(mp3SampleRate(sampleRate))}` : ''}`
+  if (format === 'wav') return wav
+  if (format === 'mp3') return mp3
+  // One rate for the two is said once.
+  if (sampleRate && mp3SampleRate(sampleRate) === sampleRate) return `${BOUNCE_BIT_DEPTH}-bit and ${mp3}`
+  return `${wav} and ${mp3}`
+}
+
+/**
+ * What a shape does with the start and the end of the file. With Realign on
+ * (`comesRound`, see `passesToComeRound`), a loop also says whether it ends
+ * where the sounds are back together.
+ */
+export function shapeLine(
+  shape: ExportSettings['shape'],
+  passes = 1,
+  comesRound?: number | null,
+): string {
+  if (shape !== 'loop') return 'Starts on the first pass and rings out after the last.'
+  if (comesRound === undefined) {
+    return 'Plays through once for the tails, then writes. The file ends on the loop’s edge and repeats without a gap.'
+  }
+  if (comesRoundAt(passes, comesRound)) {
+    return 'Plays through once for the tails, then writes. The sounds are back together at the end, so the file repeats as the piece does.'
+  }
+  const meet =
+    comesRound === null ? 'They do not meet within an export.' : `They meet after ${comesRound} passes.`
+  return `Repeats without a gap, but with Realign on the sounds are apart at the end, so the piece starts over there. ${meet}`
+}
+
+/** How long the file will be: its passes, and for a one shot the tail on top. */
+export function lengthLine(settings: Pick<ExportSettings, 'shape' | 'passes'>): string {
+  const length = formatDuration(exportLengthSec(settings.passes))
+  return settings.shape === 'loop' ? length : `${length} + tail`
+}
+
+/** What a running export says on its bar. */
+export function progressLine(progress: ExportProgress): string {
+  if (progress.phase !== 'rendering' || progress.totalSec <= 0) return PHASE_WORDS[progress.phase]
+  return `Rendering ${formatDuration(progress.renderedSec)} of ${formatDuration(progress.totalSec)}`
+}
+
+/** What was measured of a finished export, in a line under its files. */
+export function resultLine(result: ExportResult): string {
+  return [
+    formatDuration(result.durationSec),
+    formatLufs(result.integratedLufs),
+    `peak ${formatDb(levelDb(result.truePeak))}`,
+    `took ${formatTook(result.tookMs)}`,
+  ].join(' · ')
+}
+
+/** Milliseconds since `startedAt` (on `Date.now`'s clock), counted while it is set. */
+function useElapsed(startedAt: number | null): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (startedAt === null) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 200)
+    return () => clearInterval(timer)
+  }, [startedAt])
+  return startedAt === null ? 0 : Math.max(0, now - startedAt)
+}
+
+/**
+ * Plays a written file back from the panel, one at a time: a loop round and
+ * round, so the join can be heard, a one shot once. It stops as soon as the
+ * files are off the screen, so nothing is left sounding without its Stop.
+ */
+function useFilePlayer(shown: boolean): { playing: string | null; toggle: (file: ExportFile, loop: boolean) => void } {
+  const [playing, setPlaying] = useState<string | null>(null)
+  const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null)
+
+  function stop(): void {
+    const current = player.current
+    player.current = null
+    if (!current) return
+    current.audio.pause()
+    current.audio.removeAttribute('src')
+    URL.revokeObjectURL(current.url)
+  }
+
+  useEffect(() => {
+    if (shown) return
+    stop()
+    setPlaying(null)
+  }, [shown])
+
+  useEffect(() => stop, [])
+
+  function toggle(file: ExportFile, loop: boolean): void {
+    const was = playing
+    stop()
+    setPlaying(null)
+    if (was === file.name) return
+    const url = URL.createObjectURL(file.blob)
+    const audio = new Audio(url)
+    audio.loop = loop
+    audio.onended = () => {
+      if (player.current?.audio !== audio) return
+      stop()
+      setPlaying(null)
+    }
+    player.current = { audio, url }
+    setPlaying(file.name)
+    // A browser that will not play it (no decoder for the type) leaves the cell as it was.
+    void Promise.resolve(audio.play()).catch(() => {
+      if (player.current?.audio !== audio) return
+      stop()
+      setPlaying(null)
+    })
+  }
+
+  return { playing, toggle }
+}
+
+interface ExportPanelProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Audio is running and there is something to render: a stroke, a held note or the chords. */
+  enabled: boolean
+  settings: ExportSettings
+  onSettingsChange: (next: Partial<ExportSettings>) => void
+  /** How far the export that is running is; null when none is. */
+  progress: ExportProgress | null
+  /** When the running export began, on `Date.now`'s clock. */
+  startedAt: number | null
+  /** The last export's files, kept until the next one. */
+  result: ExportResult | null
+  /** Why the last export wrote nothing. */
+  error: string | null
+  onExport: () => void
+  /** Hands a written file to the browser again. */
+  onSave: (file: ExportFile) => void
+  /** The rate the engine runs at, which is the rate of the render. */
+  sampleRate: number | null
+  /**
+   * With Realign on and sounds on lanes of their own length: the fewest
+   * passes after which they are all back at their starts, null when that is
+   * more than an export holds. Absent when every lane is the field's.
+   */
+  comesRound?: number | null
+  /** More to do with a written file, beside Play and Save. */
+  fileActions?: (file: ExportFile, result: ExportResult) => ReactNode
+}
+
+/**
+ * The header's Export cell and the panel under it: what kind of file, its
+ * shape and length, the export itself with a bar that says how far it is and
+ * how long it has taken, and afterwards the files that were written, to
+ * play back or save again.
+ */
+export default function ExportPanel({
+  open,
+  onOpenChange,
+  enabled,
+  settings,
+  onSettingsChange,
+  progress,
+  startedAt,
+  result,
+  error,
+  onExport,
+  onSave,
+  sampleRate,
+  comesRound,
+  fileActions,
+}: ExportPanelProps) {
+  const exporting = progress !== null
+  const elapsed = useElapsed(exporting ? startedAt : null)
+  // The file list, with its Play and Stop, is only there for a finished export on an open panel.
+  const player = useFilePlayer(open && !exporting && result !== null)
+  // What is being typed, while it is not yet a number of passes (an empty field, say).
+  const [draft, setDraft] = useState<string | null>(null)
+  const percent = Math.round((progress?.fraction ?? 0) * 100)
+  const kinds = formatFiles(settings.format)
+  const warning = result ? levelWarning(result) : null
+
+  const cellInfo = exporting
+    ? 'An export is running. The bar shows how far it is; the files are saved when it is done. Press to see the panel.'
+    : enabled
+      ? 'Opens the export panel: a WAV, an MP3 or both, as a one shot with its tail or as a loop, over as many passes as you like. The last export’s files stay there to play or save again.'
+      : 'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.'
+
+  return (
+    <HeaderPanel
+      open={open}
+      onOpenChange={onOpenChange}
+      name="Export"
+      width={PANEL_WIDTH}
+      align="right"
+      testId="export"
+      title={`Export the piece to a file (${shortcutLabel('session.export')})`}
+      cellClassName="relative w-20 border-l border-r-0"
+      cellProps={{ 'aria-busy': exporting ? 'true' : undefined }}
+      info={infoProps('Export', infoText(cellInfo, keyLine('session.export')))}
+      label={
+        exporting ? (
+          <>
+            <span className="font-mono text-[10px] tabular-nums" data-testid="export-percent">
+              {percent}%
+            </span>
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0 left-0 h-0.5 bg-al-accent"
+              style={{ width: `${percent}%` }}
+            />
+          </>
+        ) : (
+          'Export'
+        )
+      }
+    >
+      <p className={HEADING}>
+        <span>Format</span>
+        <span className={HEADING_LINE} data-testid="export-format-line">
+          {formatLine(settings.format, sampleRate)}
+        </span>
+      </p>
+      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Format">
+        {EXPORT_FORMATS.map(({ value, label }) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={settings.format === value}
+            disabled={exporting}
+            onClick={() => onSettingsChange({ format: value })}
+            className={`al-cell flex-1 last:border-r-0 ${settings.format === value ? 'al-cell--on' : ''}`}
+            data-testid={`export-format-${value}`}
+            {...infoProps(
+              label,
+              value === 'wav'
+                ? 'The render as it is: every sample, at the rate the engine runs. The file to keep, to master from and to upload.'
+                : value === 'mp3'
+                  ? 'A small file to pass on, about a tenth of the WAV, at the highest quality an MP3 has. It cannot start and stop on the sample, so a loop that must close exactly is a WAV.'
+                  : 'The WAV and the MP3 from one render, so they are the same sound, saved side by side under one name.',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <p className={HEADING}>Shape</p>
+      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Shape">
+        {EXPORT_SHAPES.map(({ value, label }) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={settings.shape === value}
+            disabled={exporting}
+            onClick={() => onSettingsChange({ shape: value })}
+            className={`al-cell flex-1 last:border-r-0 ${settings.shape === value ? 'al-cell--on' : ''}`}
+            data-testid={`export-shape-${value}`}
+            {...infoProps(
+              label,
+              value === 'loop'
+                ? 'A file to play round and round. The piece is played through once first, so what rings on from the end lies under the start, and the file stops dead on the loop’s edge.'
+                : `A file to play once. It starts on the first pass and the reverb and delays ring out after the last, for up to ${BOUNCE_TAIL_MAX_SEC} seconds, so it ends where the sound does.`,
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <PanelNote testId="export-shape-line">
+        {shapeLine(settings.shape, settings.passes, comesRound)}
+      </PanelNote>
+
+      <p className={HEADING}>
+        <span>Length</span>
+        <span className={HEADING_LINE} data-testid="export-length-line">
+          {lengthLine(settings)}
+        </span>
+      </p>
+      <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Passes">
+        <button
+          type="button"
+          disabled={exporting || settings.passes <= 1}
+          onClick={() => onSettingsChange({ passes: clampExportPasses(settings.passes - 1) })}
+          className="al-cell w-10"
+          aria-label="One pass fewer"
+          data-testid="export-passes-fewer"
+          {...infoProps('Fewer passes', 'One pass of the loop fewer in the file.')}
+        >
+          −
+        </button>
+        <label
+          className="flex w-10 items-stretch border-r border-al-border"
+          {...infoProps(
+            'Passes',
+            `How many times round the loop the file goes, 1 to ${MAX_EXPORT_PASSES}, from the piece’s first pass. Strokes left to chance come and go and drifting chords move on as they do live, the same way in every export for one seed.`,
+          )}
+        >
+          <input
+            type="number"
+            min={1}
+            max={MAX_EXPORT_PASSES}
+            step={1}
+            disabled={exporting}
+            value={draft ?? String(settings.passes)}
+            onChange={(event) => {
+              const typed = event.target.valueAsNumber
+              const whole = Number.isFinite(typed) && clampExportPasses(typed) === typed
+              setDraft(whole ? null : event.target.value)
+              if (whole) onSettingsChange({ passes: typed })
+            }}
+            onBlur={() => setDraft(null)}
+            className={NUMBER_FIELD}
+            aria-label="Passes to export"
+            data-testid="export-passes"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={exporting || settings.passes >= MAX_EXPORT_PASSES}
+          onClick={() => onSettingsChange({ passes: clampExportPasses(settings.passes + 1) })}
+          className="al-cell w-10"
+          aria-label="One pass more"
+          data-testid="export-passes-more"
+          {...infoProps('More passes', 'One pass of the loop more in the file.')}
+        >
+          +
+        </button>
+        <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
+          {settings.passes === 1 ? 'pass of the loop' : 'passes of the loop'}
+        </span>
+        {typeof comesRound === 'number' && settings.passes !== comesRound && (
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => onSettingsChange({ passes: comesRound })}
+            className="al-cell shrink-0 border-l border-r-0 px-1.5"
+            data-testid="export-passes-round"
+            {...infoProps(
+              'Meets at',
+              `Sets the length to ${comesRound} passes, ${formatDuration(exportLengthSec(comesRound))}: with Realign on, that is how long the sounds take to be back at their starts together. A loop of that length repeats as the piece does.`,
+            )}
+          >
+            Meets at {comesRound}
+          </button>
+        )}
+      </div>
+
+      {progress ? (
+        <div
+          className="relative flex h-10 items-center justify-between border-b border-al-border px-1.5"
+          role="progressbar"
+          aria-label="Export"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          data-testid="export-progress"
+          {...infoProps(
+            'Export',
+            'How far the export is: the render first, which runs faster than the piece plays, then the measuring of its loudness and the writing of the files. The clock on the right is how long it has taken.',
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-0 left-0 bg-al-accent-soft"
+            style={{ width: `${percent}%` }}
+          />
+          <span
+            aria-hidden="true"
+            className="absolute bottom-0 left-0 h-0.5 bg-al-accent"
+            style={{ width: `${percent}%` }}
+          />
+          <span className="relative text-al-text" data-testid="export-progress-line">
+            {progressLine(progress)}
+          </span>
+          <span className="relative font-mono text-[10px] tabular-nums text-al-muted" data-testid="export-elapsed">
+            {formatDuration(elapsed / 1000)}
+          </span>
+        </div>
+      ) : (
+        <div className="al-bar flex h-10 border-b border-al-border">
+          <button
+            type="button"
+            disabled={!enabled}
+            onClick={onExport}
+            className="al-cell al-cell--on flex-1 border-r-0"
+            data-autofocus
+            data-testid="export-run"
+            {...infoProps(
+              'Export',
+              infoText(
+                enabled
+                  ? `Renders ${lengthLine(settings)} of the piece through the same mix and effects, with held notes and playing chords, and saves ${kinds.length === 2 ? 'the two files' : 'the file'} to your downloads.`
+                  : 'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.',
+                keyLine('session.export'),
+              ),
+            )}
+          >
+            {kinds.length === 2 ? 'Export WAV and MP3' : `Export ${kinds[0].toUpperCase()}`}
+          </button>
+        </div>
+      )}
+
+      {error && !exporting && (
+        <PanelNote tone="error" testId="export-error">
+          {error}
+        </PanelNote>
+      )}
+
+      {result && !exporting && (
+        <>
+          <ul data-testid="export-files">
+            {result.files.map((file) => (
+              <li
+                key={file.name}
+                className="al-bar flex h-5 border-b border-al-border"
+                data-testid="export-file"
+              >
+                <span
+                  className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-[10px] text-al-text"
+                  title={file.name}
+                >
+                  <span className="w-6 shrink-0 font-mono text-[9px] text-al-dim">{file.format.toUpperCase()}</span>
+                  <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                  <span className="shrink-0 font-mono text-[9px] text-al-dim">
+                    {formatFileSize(file.blob.size)}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => player.toggle(file, result.settings.shape === 'loop')}
+                  aria-pressed={player.playing === file.name}
+                  className={`al-cell w-10 border-l ${player.playing === file.name ? 'al-cell--on' : ''}`}
+                  data-testid={`export-play-${file.format}`}
+                  {...(player.playing === file.name
+                    ? infoProps(
+                        'Stop the file',
+                        'Stops the written file that is playing. It also stops when the panel closes or another export starts.',
+                      )
+                    : infoProps(
+                        'Play the file',
+                        result.settings.shape === 'loop'
+                          ? 'Plays the written file round and round, so you can hear how its end runs into its start. Press again to stop. It plays beside whatever the timeline is doing.'
+                          : 'Plays the written file once, as anyone you send it to will hear it. Press again to stop. It plays beside whatever the timeline is doing.',
+                      ))}
+                >
+                  {player.playing === file.name ? 'Stop' : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSave(file)}
+                  className="al-cell w-10 last:border-r-0"
+                  data-testid={`export-save-${file.format}`}
+                  {...infoProps(
+                    'Save again',
+                    'Hands this file to the browser once more, for when the download was missed or declined. The file is kept here until the next export or until the page is closed.',
+                  )}
+                >
+                  Save
+                </button>
+                {fileActions?.(file, result)}
+              </li>
+            ))}
+          </ul>
+          <PanelNote testId="export-result-line">{resultLine(result)}</PanelNote>
+          {warning && (
+            <PanelNote tone="error" testId="export-warning">
+              {warning}
+            </PanelNote>
+          )}
+        </>
+      )}
+    </HeaderPanel>
+  )
+}

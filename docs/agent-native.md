@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-140 things a person can do: 135 an agent can do too, through 112 tools, and 5 only a person can.
+145 things a person can do: 139 an agent can do too, through 112 tools, and 6 only a person can.
 
 <!-- summary:end -->
 
@@ -327,7 +327,12 @@ A new control needs its tool and its row:
 | Connect and disconnect an Ableton Push 2 or 3, and its screen | Chain, Keys, Push | `set_push`, `get_push` | The first time, the browser asks the person for MIDI, and for the screen they click Connect screen: a browser shows its USB chooser only on a click. |
 | Set what the Push pads and display are: notes or chords, the page, the layout, the octave, accent | Push block, Pads; the buttons on the Push | `set_push` |  |
 | See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
-| Export a WAV file of one pass of the loop or many | Header, Passes and Export; Mod+Shift+R | `export_wav` | The file lands in the person's downloads. Many passes are rendered from the piece's first, with chance and drift as the seed has them. |
+| Export the piece to a file, of one pass of the loop or many | Header, Export; Mod+Shift+R opens the panel, and again exports | `export_audio` | The files land in the person's downloads. Many passes are rendered from the piece's first, with chance and drift as the seed has them. |
+| Choose what an export writes: a WAV, an MP3 or both | Export panel, Format | `export_audio` | The choice is the export's own argument; it stays set in the panel. |
+| Choose an export's shape: a one shot with its tail, or a loop that ends on the loop's edge | Export panel, Shape | `export_audio` |  |
+| Set how many passes an export holds | Export panel, Length | `export_audio` |  |
+| See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
+| Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |
 
 <!-- matrix:end -->
 
@@ -489,7 +494,7 @@ A new control needs its tool and its row:
 | `get_midi_map` | Read the MIDI map | reads only |
 | `map_midi_control` | Map a MIDI control |  |
 | `unmap_midi_control` | Remove a MIDI mapping |  |
-| `export_wav` | Export a WAV file | needs audio |
+| `export_audio` | Export to a file | needs audio |
 | `get_map` | Read the key and MIDI maps | reads only |
 | `set_map_mode` | Key or MIDI Map mode |  |
 | `map_control` | Map a key or controller |  |

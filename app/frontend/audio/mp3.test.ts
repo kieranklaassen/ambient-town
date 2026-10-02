@@ -1,0 +1,140 @@
+// The MP3 of a render: what the encoder is asked for, that its output is
+// kept whole, and that the real encoder writes a file a player reads.
+
+import { describe, expect, it } from 'vitest'
+
+import { MP3_BITRATE_KBPS, encodeMp3, mp3SampleRate, type Mp3EncoderLike } from './mp3'
+
+const SAMPLE_RATE = 48000
+
+function sine(frames: number, hz: number, level = 0.5): Float32Array {
+  return Float32Array.from({ length: frames }, (_, frame) =>
+    level * Math.sin((2 * Math.PI * hz * frame) / SAMPLE_RATE),
+  )
+}
+
+/** An encoder that writes, per call, one byte for each second it was given, into memory it reuses. */
+function fakeEncoder() {
+  const memory = new Uint8Array(64)
+  const calls: { channels: number; frames: number }[] = []
+  let configured: Parameters<Mp3EncoderLike['configure']>[0] | null = null
+  let next = 1
+  const encoder: Mp3EncoderLike = {
+    configure: (params) => {
+      configured = params
+    },
+    encode: (samples) => {
+      calls.push({ channels: samples.length, frames: samples[0].length })
+      memory[0] = next
+      next += 1
+      return memory.subarray(0, 1)
+    },
+    finalize: () => {
+      memory[0] = 255
+      memory[1] = 254
+      return memory.subarray(0, 2)
+    },
+  }
+  return { encoder, calls, configured: () => configured }
+}
+
+describe('mp3SampleRate', () => {
+  it('keeps a rate an MP3 holds and brings a higher one down to the nearest it divides into', () => {
+    expect(mp3SampleRate(48000)).toBe(48000)
+    expect(mp3SampleRate(44100)).toBe(44100)
+    expect(mp3SampleRate(32000)).toBe(32000)
+    expect(mp3SampleRate(96000)).toBe(48000)
+    expect(mp3SampleRate(192000)).toBe(48000)
+    expect(mp3SampleRate(88200)).toBe(44100)
+    expect(mp3SampleRate(176400)).toBe(44100)
+  })
+})
+
+describe('encodeMp3', () => {
+  it('hands the render over a second at a time and keeps every byte the encoder gave, in order', async () => {
+    const fake = fakeEncoder()
+    const frames = 2.5 * SAMPLE_RATE
+    const file = await encodeMp3(
+      { channels: [sine(frames, 220), sine(frames, 330)], sampleRate: SAMPLE_RATE },
+      { createEncoder: async () => fake.encoder },
+    )
+    expect(fake.configured()).toEqual({ sampleRate: SAMPLE_RATE, channels: 2, bitrate: MP3_BITRATE_KBPS })
+    expect(fake.calls).toEqual([
+      { channels: 2, frames: SAMPLE_RATE },
+      { channels: 2, frames: SAMPLE_RATE },
+      { channels: 2, frames: SAMPLE_RATE / 2 },
+    ])
+    // The encoder wrote each answer over the last: a copy of each was taken in time.
+    expect([...new Uint8Array(file)]).toEqual([1, 2, 3, 255, 254])
+  })
+
+  it('writes one channel as mono and no more than two', async () => {
+    const mono = fakeEncoder()
+    await encodeMp3(
+      { channels: [sine(100, 220)], sampleRate: SAMPLE_RATE },
+      { createEncoder: async () => mono.encoder },
+    )
+    expect(mono.configured()?.channels).toBe(1)
+    const wide = fakeEncoder()
+    await encodeMp3(
+      { channels: [sine(100, 220), sine(100, 220), sine(100, 220)], sampleRate: SAMPLE_RATE },
+      { createEncoder: async () => wide.encoder },
+    )
+    expect(wide.configured()?.channels).toBe(2)
+    expect(wide.calls[0].channels).toBe(2)
+  })
+
+  it('asks for a rate an MP3 holds when the render is above it', async () => {
+    const fake = fakeEncoder()
+    await encodeMp3(
+      { channels: [new Float32Array(960).fill(0.1)], sampleRate: 96000 },
+      { createEncoder: async () => fake.encoder },
+    )
+    expect(fake.configured()).toMatchObject({ sampleRate: 96000, outputSampleRate: 48000 })
+  })
+
+  it('says how far it is and lets the page draw in between', async () => {
+    const fake = fakeEncoder()
+    const told: number[] = []
+    let pauses = 0
+    let clock = 0
+    await encodeMp3(
+      { channels: [sine(4 * SAMPLE_RATE, 220)], sampleRate: SAMPLE_RATE },
+      {
+        createEncoder: async () => fake.encoder,
+        onProgress: (fraction) => told.push(fraction),
+        // Every second of sound takes the encoder 30 ms: a pause after each.
+        now: () => (clock += 30),
+        pause: async () => {
+          pauses += 1
+        },
+      },
+    )
+    expect(told).toEqual([0, 0.25, 0.5, 0.75, 1, 1])
+    expect(pauses).toBe(4)
+  })
+
+  it('has no file for nothing', async () => {
+    const fake = fakeEncoder()
+    await expect(
+      encodeMp3({ channels: [new Float32Array(0)], sampleRate: SAMPLE_RATE }, { createEncoder: async () => fake.encoder }),
+    ).rejects.toThrow(/no sound/)
+  })
+
+  it('writes MPEG-1 layer III frames at 320 kbps with the real encoder', async () => {
+    const seconds = 2
+    const frames = seconds * SAMPLE_RATE
+    const file = new Uint8Array(
+      await encodeMp3({ channels: [sine(frames, 220), sine(frames, 277)], sampleRate: SAMPLE_RATE }),
+    )
+    // Frame sync, MPEG-1, layer III; then 320 kbps at 48 kHz.
+    expect(file[0]).toBe(0xff)
+    expect(file[1] & 0xfe).toBe(0xfa)
+    expect(file[2] >> 4).toBe(0b1110)
+    expect((file[2] >> 2) & 0b11).toBe(0b01)
+    // 320 kbps is 40,000 bytes a second, in frames of 960: the sound, the encoder's delay and its padding.
+    expect(file.length % 960).toBe(0)
+    expect(file.length).toBeGreaterThanOrEqual(seconds * 40_000)
+    expect(file.length).toBeLessThan(seconds * 40_000 + 4 * 960)
+  })
+})

@@ -228,7 +228,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     previewingId: null,
     exporting: false,
     exportNote: null,
+    lastExport: null,
     exportPasses: 1,
+    exportFormat: 'wav',
+    exportShape: 'one-shot',
     sounds: [],
     localFolderName: null,
     sampleInfo: new Map(),
@@ -666,9 +669,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`save take ${sampleId}`)
       return takes.some((take) => take.id === sampleId)
     },
-    exportWav: async (passes) => {
-      if (passes !== undefined) page.exportPasses = passes
-      log.push(page.exportPasses === 1 ? 'export' : `export ${page.exportPasses} passes`)
+    exportAudio: async (settings = {}) => {
+      if (settings.passes !== undefined) page.exportPasses = settings.passes
+      if (settings.format !== undefined) page.exportFormat = settings.format
+      if (settings.shape !== undefined) page.exportShape = settings.shape
+      const kind = [
+        page.exportFormat === 'wav' ? '' : page.exportFormat,
+        page.exportShape === 'loop' ? 'loop' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+      log.push(
+        `export${kind ? ` ${kind}` : ''}${page.exportPasses === 1 ? '' : ` ${page.exportPasses} passes`}`,
+      )
     },
     attach(next) {
       engine = next

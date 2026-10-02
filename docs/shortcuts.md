@@ -24,7 +24,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | Mod+N | New Live Set | A new session, after asking. A browser tab keeps this key for a new window: use New in the top bar there |
 | Mod+O | Open Live Set | The list of sessions saved to your account |
 | Mod+S | Save the Set | Save the session to your account when signed in; the browser keeps it by itself either way |
-| Mod+Shift+R | Export audio | Export the loop as a WAV file |
+| Mod+Shift+R | Export audio | Open the export panel; with it open, export |
 | B | Draw Mode on and off | The paint tool, or back to select |
 | A | Automation Mode on and off | The automate tool, or back to select |
 | Mod+Shift+F (Alt+Shift+F too) | Follow | Follow |
