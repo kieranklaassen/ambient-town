@@ -1,4 +1,4 @@
-import { DeviceFrame } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import {
   PLUGIN_BUFFER_CHOICES,
@@ -23,6 +23,37 @@ const STATUS: Record<PluginHostState['status'], string> = {
   failed: 'The plug-in host did not start.',
 }
 
+/** What each state of the host means, as the info view says it. */
+const STATUS_INFO: Record<PluginHostState['status'], string> = {
+  absent:
+    'There is no plug-in host here. VST3 and Audio Unit plug-ins are loaded by the desktop app; a browser tab cannot load them, and has the instruments and effects of the app itself.',
+  connecting: 'The page is connecting to the plug-in host that the desktop app started beside it.',
+  ready:
+    'The plug-in host is running. The counts are the plug-ins it found: effects for every Add effect… list, instruments for the instrument list.',
+  scanning:
+    'The host is looking through the plug-in folders one file at a time, and names the file it is on. With many plug-ins this takes minutes; what it finds is listed when it is done.',
+  lost: 'The plug-in host was running and has stopped. Restart the app to use plug-ins again.',
+  failed: 'The plug-in host did not start or did not answer, so there are no plug-ins. The line under this one says why.',
+}
+
+/** Why Scan and Rescan all are locked, while they are. */
+const SCAN_LOCKED: Partial<Record<PluginHostState['status'], string>> = {
+  absent: 'Locked: there is no plug-in host to scan with.',
+  connecting: 'Locked until the plug-in host has answered.',
+  scanning: 'Locked while a scan is running.',
+  lost: 'Locked: the plug-in host has stopped.',
+  failed: 'Locked: the plug-in host is not running.',
+}
+
+/** The buffer's label and its field say the same thing. */
+const BUFFER_INFO = infoProps(
+  'Buffer',
+  infoText(
+    'How much sound is held between the page and the plug-in host, in frames. Auto follows the audio device. A larger buffer is safer against crackles and adds that much delay to the channel a plug-in is on.',
+    'It applies to plug-ins added from now on; the ones already in a chain keep theirs.',
+  ),
+)
+
 /** The last part of a path, for a file the scan is on or could not load. */
 function fileName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path
@@ -46,10 +77,19 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
 
   return (
     <>
-      <DeviceFrame title="Plug-in host" className="w-64 shrink-0" data-testid="plugin-host">
+      <DeviceFrame
+        title="Plug-in host"
+        className="w-64 shrink-0"
+        info="The program the desktop app runs beside the page to load VST3 and Audio Unit plug-ins: whether it is running, a scan of the plug-in folders, and the buffer between it and the page."
+        data-testid="plugin-host"
+      >
         <div className="flex h-full flex-col gap-1 overflow-y-auto p-1.5 text-[10px] leading-4 text-al-muted">
           <p>
-            <span data-testid="plugin-host-status" data-status={status}>
+            <span
+              data-testid="plugin-host-status"
+              data-status={status}
+              {...infoProps('Host status', STATUS_INFO[status])}
+            >
               {status === 'scanning' && scanning ? `Scanning ${fileName(scanning)}` : STATUS[status]}
               {usable && (
                 <span className="text-al-dim">
@@ -60,14 +100,25 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               )}
             </span>
             {info && (
-              <span className="text-al-dim">
+              <span
+                className="text-al-dim"
+                {...infoProps('Formats', 'The kinds of plug-in this host can load on this machine.')}
+              >
                 {' '}
                 · <span data-testid="plugin-host-formats">{info.formats.join(' and ')}</span>
               </span>
             )}
           </p>
           {error && (
-            <p className="text-al-danger" role="alert" data-testid="plugin-host-error">
+            <p
+              className="text-al-danger"
+              role="alert"
+              data-testid="plugin-host-error"
+              {...infoProps(
+                'Host problem',
+                'What went wrong with the plug-in host or with the last scan. A scan that did not finish leaves the list as it was; a host that has stopped needs the app restarted.',
+              )}
+            >
               {error}
             </p>
           )}
@@ -79,6 +130,13 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               className="lm-button lm-button--neutral h-4"
               title="Look through the plug-in folders for new plug-ins"
               data-testid="plugin-host-scan"
+              {...infoProps(
+                'Scan',
+                infoText(
+                  'Looks through the standard VST3 and Audio Unit folders for plug-ins that are not known yet. What it finds joins the list here, every Add effect… list and the instrument list.',
+                  SCAN_LOCKED[status],
+                ),
+              )}
             >
               {busy ? 'Scanning…' : 'Scan'}
             </button>
@@ -89,10 +147,17 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               className="lm-button lm-button--neutral h-4"
               title="Forget what was found, plug-ins that failed included, and look at every file again"
               data-testid="plugin-host-rescan"
+              {...infoProps(
+                'Rescan all',
+                infoText(
+                  'Forgets what was found before and looks at every plug-in file again, which gives the ones that could not be loaded another try.',
+                  SCAN_LOCKED[status],
+                ),
+              )}
             >
               Rescan all
             </button>
-            <label className="ml-auto flex items-center gap-1">
+            <label className="ml-auto flex items-center gap-1" {...BUFFER_INFO}>
               <span className="shrink-0">Buffer</span>
               <select
                 value={String(buffer)}
@@ -105,6 +170,7 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
                 className="al-field al-field--boxed h-4 w-auto"
                 title="How many frames the trip to the plug-in host and back may take. Larger is safer against dropouts and adds delay. Applies to plug-ins added from now on."
                 data-testid="plugin-host-buffer"
+                {...BUFFER_INFO}
               >
                 {PLUGIN_BUFFER_CHOICES.map((choice) => (
                   <option key={choice} value={String(choice)}>
@@ -115,8 +181,20 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
             </label>
           </div>
           {failed.length > 0 && (
-            <details data-testid="plugin-host-failed">
-              <summary className="cursor-pointer select-none text-al-dim hover:text-al-text">
+            <details
+              data-testid="plugin-host-failed"
+              {...infoProps(
+                'Not loaded',
+                'The plug-in files the last scan could not load, by file name. They are left out of every list; Rescan all tries them again.',
+              )}
+            >
+              <summary
+                className="cursor-pointer select-none text-al-dim hover:text-al-text"
+                {...infoProps(
+                  'Not loaded',
+                  'How many plug-in files the last scan could not load. Opens and closes the list of their names.',
+                )}
+              >
                 {failed.length} could not be loaded
               </summary>
               <ul>
@@ -129,16 +207,37 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
             </details>
           )}
           {usable && (
-            <p className="text-al-dim">
+            <p
+              className="text-al-dim"
+              {...infoProps(
+                'Using plug-ins',
+                'Where the plug-ins that were found turn up. A plug-in is added like any other effect or instrument: it shows its first parameters as knobs, and Edit on its panel opens the window the plug-in draws for itself.',
+              )}
+            >
               Effects are under Plug-ins in every “Add effect…” list, instruments in the instrument
               list. Edit on a plug-in opens its own window.
             </p>
           )}
         </div>
       </DeviceFrame>
-      <DeviceFrame title="Plug-ins" className={`w-72 shrink-0 ${LIST_FRAME}`} data-testid="plugin-list">
+      <DeviceFrame
+        title="Plug-ins"
+        className={`w-72 shrink-0 ${LIST_FRAME}`}
+        info="Every plug-in the host found, by name, with its maker, whether it is an effect or an instrument, and its format. The list is for reading: plug-ins are added from the Add effect… lists and the instrument list."
+        data-testid="plugin-list"
+      >
         {plugins.length === 0 ? (
-          <p className="p-1.5 text-[10px] leading-4 text-al-dim">
+          <p
+            className="p-1.5 text-[10px] leading-4 text-al-dim"
+            {...infoProps(
+              'No plug-ins',
+              busy
+                ? 'Nothing is listed yet because the host is still starting or scanning. Plug-ins show here when the scan is done, which can take minutes.'
+                : usable
+                  ? 'The host found nothing in the standard VST3 and Audio Unit folders of this machine. Install a plug-in there and scan again.'
+                  : 'Nothing is listed because the plug-in host is not running.',
+            )}
+          >
             {busy
               ? 'Looking through the plug-in folders.'
               : 'No plug-ins found in the standard VST3 and Audio Unit folders.'}
@@ -151,6 +250,12 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
                 className="flex h-5 items-center gap-1.5 border-b border-al-line px-1.5 text-[11px] text-al-text"
                 title={plugin.file}
                 data-testid="plugin-row"
+                {...infoProps(
+                  'Plug-in',
+                  plugin.isInstrument
+                    ? 'An instrument the host found. It is picked in the instrument list on the Keys channel; this row only lists it, with its maker and its format.'
+                    : 'An effect the host found. It is added to a channel under Plug-ins in Add effect…; this row only lists it, with its maker and its format.',
+                )}
               >
                 <span className="min-w-0 flex-1 truncate">{plugin.name}</span>
                 <span className="shrink-0 truncate text-[9px] text-al-dim">{plugin.vendor}</span>
