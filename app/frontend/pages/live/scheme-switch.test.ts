@@ -35,9 +35,29 @@ const blockedStorage: StorageLike = {
 }
 
 describe('schemes', () => {
-  it('offers graphite, paper and water, graphite first and by default', () => {
-    expect(SCHEMES.map((entry) => entry.scheme)).toEqual(['graphite', 'paper', 'water'])
-    expect(SCHEMES.map((entry) => entry.label)).toEqual(['Graphite', 'Paper', 'Water'])
+  it('offers nine schemes, graphite, paper and water first and graphite by default', () => {
+    expect(SCHEMES.map((entry) => entry.scheme)).toEqual([
+      'graphite',
+      'paper',
+      'water',
+      'dusk',
+      'night',
+      'sand',
+      'groovebox',
+      'chalk',
+      'mist',
+    ])
+    expect(SCHEMES.map((entry) => entry.label)).toEqual([
+      'Graphite',
+      'Paper',
+      'Water',
+      'Dusk',
+      'Night',
+      'Sand',
+      'Groovebox',
+      'Chalk',
+      'Mist',
+    ])
     expect(DEFAULT_SCHEME).toBe('graphite')
   })
 

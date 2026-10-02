@@ -12,7 +12,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import HistoryControls from '@/pages/live/history-controls'
-import type { Scheme } from '@/pages/live/scheme-switch'
+import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
 import SettingsMenu, { outsideAgentStatus } from '@/pages/live/settings-menu'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 
@@ -122,14 +122,14 @@ describe('SettingsMenu', () => {
     expect(panel.closest('[data-lm-theme]')?.getAttribute('data-lm-theme')).toBe('graphite')
   })
 
-  it('offers the three schemes as radios and stays open while they are tried', () => {
+  it('offers the nine schemes as radios and stays open while they are tried', () => {
     const { toggle, onSchemeChange } = setup()
     fireEvent.click(toggle)
     const group = screen.getByRole('radiogroup', { name: 'Colour scheme' })
-    expect(within(group).getAllByRole('radio')).toHaveLength(3)
+    expect(within(group).getAllByRole('radio')).toHaveLength(SCHEMES.length)
     expect(screen.getByTestId('scheme-graphite').getAttribute('aria-checked')).toBe('true')
 
-    for (const scheme of ['paper', 'water', 'graphite'] as const) {
+    for (const scheme of [...SCHEMES.map((entry) => entry.scheme)].reverse()) {
       fireEvent.click(screen.getByTestId(`scheme-${scheme}`))
       expect(onSchemeChange).toHaveBeenLastCalledWith(scheme)
       expect(screen.getByTestId(`scheme-${scheme}`).getAttribute('aria-checked')).toBe('true')
@@ -161,6 +161,11 @@ describe('SettingsMenu', () => {
     expect(document.activeElement).toBe(screen.getByTestId('scheme-paper'))
     press('ArrowRight')
     expect(document.activeElement).toBe(screen.getByTestId('scheme-water'))
+    // The grid's cells are walked in reading order, row after row.
+    for (const scheme of ['dusk', 'night', 'sand', 'groovebox', 'chalk', 'mist']) {
+      press('ArrowRight')
+      expect(document.activeElement).toBe(screen.getByTestId(`scheme-${scheme}`))
+    }
     press('ArrowDown')
     expect(document.activeElement).toBe(screen.getByTestId('settings-shortcuts'))
     press('Tab')
