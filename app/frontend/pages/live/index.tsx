@@ -32,6 +32,7 @@ import {
   clampChance,
   clampExportPasses,
   readStoredExportPasses,
+  soundPasses,
   storeExportPasses,
   strokeSounds,
 } from '@/audio/passes'
@@ -62,6 +63,7 @@ import {
   watchBrowserPressure,
 } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import { nextMeetSec } from '@/audio/realign'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import type { TakeSummary } from '@/audio/take-store'
@@ -78,6 +80,7 @@ import {
   shortcutLabel,
   type ShortcutAction,
 } from './keymap'
+import { lanePlayheads } from './lane-playheads'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
@@ -111,6 +114,7 @@ import { pickPrefs } from './pick-prefs'
 import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
+import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
@@ -294,6 +298,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     key: scale,
     chords: chordSetup,
     depth,
+    realign,
+    meetsEverySec,
     seed,
     age,
     markers,
@@ -666,6 +672,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     transport,
     transportRef,
     playheadSec,
+    elapsedSec,
     pass,
     setPass,
     startSec,
@@ -689,6 +696,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
+  // Loops that never line up: where each sound that loops at a length of its
+  // own is, the lanes the Realign readout lists, and when they next all meet.
+  const laneHeads = useMemo(
+    () => lanePlayheads(sounds, brushColours, elapsedSec),
+    [sounds, brushColours, elapsedSec],
+  )
+  const ownLanes: readonly RealignLane[] = useMemo(
+    () =>
+      sounds
+        .filter((sound) => sound.strokes > 0 && sound.laneSec !== LOOP_LENGTH_SEC)
+        .map((sound) => ({ name: sound.name, lengthSec: sound.laneSec })),
+    [sounds],
+  )
+  const meetsInSec = nextMeetSec(meetsEverySec, elapsedSec)
   /**
    * The field's tempo. Every stroke stays on its beat, and so do the playhead
    * and what sounds; in a Link session a tempo set here is the session's.
@@ -828,14 +849,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }, [])
 
   // The strokes left to chance that sit this pass out: drawn faint, as the
-  // scheduler leaves them silent. Both ask the same question of the seed.
+  // scheduler leaves them silent. Both ask the same question of the seed, and
+  // both ask it of the pass the stroke's own lane is on. The passes are kept
+  // as text, so the set is only made again when one of them moves on.
+  const lanePasses = [...soundPasses(sounds, pass, elapsedSec)].join(' ')
   const sittingOut = useMemo(() => {
+    const passes = new Map(
+      lanePasses.split(' ').map((entry): [number, number] => {
+        const [sampleId, on] = entry.split(',')
+        return [Number(sampleId), Number(on)]
+      }),
+    )
     const out = new Set<string>()
     for (const region of regions) {
-      if (region.chance < 1 && !strokeSounds(region, pass, seed)) out.add(region.id)
+      if (region.chance >= 1) continue
+      if (!strokeSounds(region, passes.get(region.sampleId) ?? pass, seed)) out.add(region.id)
     }
     return out
-  }, [regions, pass, seed])
+  }, [regions, lanePasses, pass, seed])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -2009,6 +2040,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     browser: browserView,
     transport,
     playheadSec,
+    elapsedSec,
     startSec,
     pass,
     tapeSpeed: tape.speed,
@@ -2711,6 +2743,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           depth={depth}
           playheadSec={playheadSec}
           startSec={startSec}
+          lanePlayheads={laneHeads}
           onSeek={placePlayhead}
           zoom={zoom}
           onZoomChange={changeZoom}
@@ -2807,6 +2840,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
+              realign={{
+                value: realign,
+                onChange: (next) => arrangement.setRealign(next),
+                loopEnabled,
+                meetsInSec,
+                lanes: ownLanes,
+              }}
               vibe={vibe}
               onVibeChange={(change) => arrangement.setVibe(change)}
               mixShown={stripView === 'mix'}

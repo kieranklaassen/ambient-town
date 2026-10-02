@@ -117,6 +117,8 @@ export interface AgentPageState {
   browser: BrowserView
   transport: TransportState
   playheadSec: number
+  /** How long the timeline has run since Stop, every pass of the loop counted in: what places each sound's lane. */
+  elapsedSec: number
   /** Where the playhead was last put: where play-from-there starts and Stop returns to. */
   startSec: number
   /** The counted pass of the loop: 0 the first time through since Stop (the screen says "Pass 1"). */

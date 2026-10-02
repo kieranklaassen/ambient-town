@@ -9,6 +9,7 @@ import {
 } from "@kieranklaassen/live-mix/react";
 
 import { CHANCE_CHOICES, chanceChoice } from "@/audio/passes";
+import type { Realign } from "@/audio/realign";
 import {
   CLEAN_VIBE,
   VIBES,
@@ -28,6 +29,7 @@ import {
   type PaintTool,
 } from "./paint-tools";
 import { proposedLabel } from "./proposals";
+import RealignField, { type RealignLane } from "./realign-field";
 import { gainTag } from "./timeline-clip";
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, type AgeRows } from "./stroke-age";
 import {
@@ -71,6 +73,19 @@ interface PaintToolbarProps {
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
   age: AgeRows;
   onAgeChange: (rows: AgeRows) => void;
+  /**
+   * How long before the piece comes round to the same place, with what its
+   * readout shows; left out, the bar has no realign.
+   */
+  realign?: {
+    value: Realign;
+    onChange: (realign: Realign) => void;
+    loopEnabled: boolean;
+    /** How long until every sound is at its start together again, in seconds. */
+    meetsInSec: number;
+    /** The sounds whose lanes have a length of their own. */
+    lanes: readonly RealignLane[];
+  };
   /** The vibe of the piece: the room behind the strokes and the medium the mix is on. */
   vibe: VibeSetting;
   onVibeChange: (change: Partial<VibeSetting>) => void;
@@ -436,7 +451,7 @@ function AgeField({ age, onChange }: AgeFieldProps) {
   );
 }
 
-/** Above the ruler: the tools, the brush and its size, the piece's vibe, the field's depth and age, and what can be done to the selection. */
+/** Above the ruler: the tools, the brush and its size, the piece's vibe, the field's depth, age and realign, and what can be done to the selection. */
 export default function PaintToolbar({
   tool,
   onToolChange,
@@ -460,6 +475,7 @@ export default function PaintToolbar({
   onDepthChange,
   age,
   onAgeChange,
+  realign,
   vibe,
   onVibeChange,
   mixShown,
@@ -617,6 +633,15 @@ export default function PaintToolbar({
         <VibeField vibe={vibe} onChange={onVibeChange} />
         <DepthField depth={depth} onChange={onDepthChange} />
         <AgeField age={age} onChange={onAgeChange} />
+        {realign && (
+          <RealignField
+            realign={realign.value}
+            onChange={realign.onChange}
+            loopEnabled={realign.loopEnabled}
+            meetsInSec={realign.meetsInSec}
+            lanes={realign.lanes}
+          />
+        )}
         <button
           type="button"
           aria-pressed={mixShown}

@@ -3,7 +3,8 @@
 // A pass is one time round the timeline's loop. The transport counts them:
 // the first time through is pass 1 on the screen (0 in the library), a
 // pause or a click on the timeline stays in the pass, Stop goes back to the
-// first. Everything a piece leaves to chance is drawn from the seed saved in
+// first. A sound whose lane loops at a length of its own (`audio/realign.ts`)
+// counts the passes of that lane instead (`passOfLane`). Everything a piece leaves to chance is drawn from the seed saved in
 // it and the pass, never from the clock: a stroke with a chance sounds on
 // the passes the seed gives it, and the chords drift the same way each time.
 // So pass 14 with seed 7 is the same on every playing and in every export,
@@ -12,6 +13,7 @@
 import { seededRandom, soundsOnPass, type Score } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, NEW_PIECE_SEED } from './arrangement-score'
+import { lanePass } from './realign'
 
 /** The seed a new piece starts on. */
 export const DEFAULT_SEED = NEW_PIECE_SEED
@@ -77,6 +79,26 @@ export function strokeSounds(
   seed: number,
 ): boolean {
   return soundsOnPass(stroke, pass, seed)
+}
+
+/**
+ * The counted pass a stroke's chance is drawn on. A sound on the field's loop
+ * is on the transport's pass. A sound whose lane has a length of its own
+ * (`audio/realign.ts`) has come round another number of times since Stop, and
+ * its strokes are drawn on the passes of that lane, as the scheduler draws
+ * them: `elapsedSec` is how long the timeline has run in all.
+ */
+export function passOfLane(laneSec: number, pass: number, elapsedSec: number): number {
+  return laneSec === LOOP_LENGTH_SEC ? pass : lanePass(laneSec, elapsedSec)
+}
+
+/** The counted pass each sound is on: the transport's, or its own lane's where it has one. */
+export function soundPasses(
+  sounds: readonly { sampleId: number; laneSec: number }[],
+  pass: number,
+  elapsedSec: number,
+): Map<number, number> {
+  return new Map(sounds.map((sound) => [sound.sampleId, passOfLane(sound.laneSec, pass, elapsedSec)]))
 }
 
 /** The passes out of the first `count` that a stroke sounds on, as the screen numbers them (from 1). */
