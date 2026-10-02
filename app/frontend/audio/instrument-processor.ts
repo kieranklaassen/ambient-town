@@ -19,7 +19,8 @@ import type { InstrumentExports, ProcessorMessage } from './messages'
 const INSTRUMENT_PROCESSOR_NAME = 'ambient-instrument'
 
 class AmbientInstrumentProcessor extends AudioWorkletProcessor {
-  private readonly engine: InstrumentExports
+  // Null once the device is disposed: the core and its memory are let go of there and then.
+  private engine: InstrumentExports | null
   private readonly maxBlockFrames: number
   private outLeft: Float32Array
   private outRight: Float32Array
@@ -44,20 +45,21 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       throw new Error('ambient-instrument: processorOptions.module is required')
     }
     const instance = new WebAssembly.Instance(processorOptions.module, {})
-    this.engine = instance.exports as unknown as InstrumentExports
-    this.engine._initialize?.()
-    this.maxBlockFrames = this.engine.device_max_block_frames()
-    this.engine.device_init(sampleRate, this.maxBlockFrames)
+    const engine = instance.exports as unknown as InstrumentExports
+    this.engine = engine
+    engine._initialize?.()
+    this.maxBlockFrames = engine.device_max_block_frames()
+    engine.device_init(sampleRate, this.maxBlockFrames)
     for (const [paramId, value] of processorOptions.params ?? []) {
-      this.engine.device_set_param(paramId, value)
+      engine.device_set_param(paramId, value)
     }
     this.bypassStep = 1 / Math.max(1, 0.005 * sampleRate)
     const load = processorOptions.load
     this.load = load && load.slot > 0 ? new Int32Array(load.buffer) : null
     this.loadMark = load?.slot ?? 0
 
-    // Memory is fixed-size (no growth), so heap views stay valid for the
-    // processor's lifetime; process() itself never allocates.
+    // Memory is fixed-size (no growth), so heap views stay valid until the
+    // device is disposed; process() itself never allocates.
     this.outLeft = new Float32Array(0)
     this.outRight = new Float32Array(0)
     this.inLeft = new Float32Array(0)
@@ -74,39 +76,42 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
   }
 
   private handleMessage(message: ProcessorMessage): void {
+    const engine = this.engine
+    // Nothing is left to tell a disposed device.
+    if (!engine) return
     switch (message.type) {
       case 'set-param':
-        this.engine.device_set_param(message.paramId, message.value)
+        engine.device_set_param(message.paramId, message.value)
         break
       case 'bypass':
         this.bypassTarget = message.enabled ? 1 : 0
         break
       case 'note-on':
-        this.engine.device_note_on(message.noteId, message.frequency, message.gain)
+        engine.device_note_on(message.noteId, message.frequency, message.gain)
         break
       case 'note-off':
-        this.engine.device_note_off(message.noteId)
+        engine.device_note_off(message.noteId)
         break
       case 'load-sample': {
         // Copying into the WASM heap allocates a view; this runs in the
         // message handler between render quanta, never inside process().
-        const capacity = this.engine.instrument_sample_capacity_frames()
+        const capacity = engine.instrument_sample_capacity_frames()
         const frames = Math.min(message.frames, capacity)
         const floats = frames * message.channels
         const heap = new Float32Array(
-          this.engine.memory.buffer,
-          this.engine.instrument_sample_buffer(),
+          engine.memory.buffer,
+          engine.instrument_sample_buffer(),
           floats,
         )
         heap.set(message.pcm.subarray(0, floats))
-        this.engine.instrument_sample_loaded(frames, message.channels)
+        engine.instrument_sample_loaded(frames, message.channels)
         break
       }
       case 'play-sample':
-        this.engine.instrument_sample_play()
+        engine.instrument_sample_play()
         break
       case 'stop-sample':
-        this.engine.instrument_sample_stop()
+        engine.instrument_sample_stop()
         break
       case 'sync':
         this.port.postMessage({ type: 'synced', id: message.id })
@@ -119,6 +124,7 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
         break
       case 'dispose':
         this.running = false
+        this.release()
         break
       default: {
         const unhandled: never = message
@@ -127,28 +133,49 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
     }
   }
 
+  // Lets go of the core and of every view into its memory, so the memory can
+  // be reclaimed now. `process` answering false is not enough: an export's
+  // context never renders again once its file is made, its processors live as
+  // long as the page, and a browser has room for only so many WASM memories
+  // (about 120). Past that every export came out silent.
+  private release(): void {
+    this.engine = null
+    const none = new Float32Array(0)
+    this.outLeft = none
+    this.outRight = none
+    this.inLeft = none
+    this.inRight = none
+    this.dryLeft = none
+    this.dryRight = none
+  }
+
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     // A disconnected node whose processor keeps answering true is rendered for as long as the context lives.
-    if (!this.running) return false
+    const engine = this.engine
+    if (!this.running || !engine) return false
     const load = this.load
-    if (!load) return this.render(inputs, outputs)
+    if (!load) return this.render(engine, inputs, outputs)
     Atomics.store(load, 0, this.loadMark)
-    const alive = this.render(inputs, outputs)
+    const alive = this.render(engine, inputs, outputs)
     Atomics.store(load, 0, 0)
     return alive
   }
 
-  private render(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+  private render(
+    engine: InstrumentExports,
+    inputs: Float32Array[][],
+    outputs: Float32Array[][],
+  ): boolean {
     const output = outputs[0]
     if (!output || output.length === 0) return true
     const frames = Math.min(output[0].length, this.maxBlockFrames)
 
     if (this.outLeft.length !== frames) {
-      const memory = this.engine.memory.buffer
-      this.outLeft = new Float32Array(memory, this.engine.device_out_left(), frames)
-      this.outRight = new Float32Array(memory, this.engine.device_out_right(), frames)
-      this.inLeft = new Float32Array(memory, this.engine.device_in_left(), frames)
-      this.inRight = new Float32Array(memory, this.engine.device_in_right(), frames)
+      const memory = engine.memory.buffer
+      this.outLeft = new Float32Array(memory, engine.device_out_left(), frames)
+      this.outRight = new Float32Array(memory, engine.device_out_right(), frames)
+      this.inLeft = new Float32Array(memory, engine.device_in_left(), frames)
+      this.inRight = new Float32Array(memory, engine.device_in_right(), frames)
       this.dryLeft = new Float32Array(frames)
       this.dryRight = new Float32Array(frames)
     }
@@ -168,7 +195,7 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       this.dryRight.fill(0)
     }
 
-    this.engine.device_process(frames)
+    engine.device_process(frames)
 
     const outLeft = output[0]
     const outRight = output.length > 1 ? output[1] : null
