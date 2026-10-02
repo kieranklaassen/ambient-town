@@ -190,7 +190,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   // The timer that clears that mark when the sample has played out.
   const auditionEndRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => clearAuditionEnd, [])
-  const [loadingSampleId, setLoadingSampleId] = useState<number | null>(null)
   // Every stroke lives in the arrangement's score document: the engine plays
   // it, the browser saves it, and undo walks back through it.
   const {
@@ -874,24 +873,33 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     }
   }
 
+  // The audition asked for last: a row landed on while another is still being read takes its place.
+  const auditionAskRef = useRef(0)
+
   async function playSample(sample: SampleItem) {
     const engine = engineRef.current
-    if (!engine || loadingSampleId !== null) return
-    setLoadingSampleId(sample.id)
-    // One thing is auditioned at a time.
+    if (!engine) return
+    const ask = ++auditionAskRef.current
+    // One thing is auditioned at a time: what sounded stops now, and the row
+    // asked for is the one marked, so Space stops it even before it is heard.
     factory.preview.stop()
+    engine.stopSample()
+    clearAuditionEnd()
+    setPlayingSampleId(sample.id)
     try {
       await ensureSampleLoaded(sample.id, sample.url)
+      // Walking the list with the arrows asks for row after row: only the last one sounds.
+      if (ask !== auditionAskRef.current) return
       engine.playSample(sample.id)
       markSamplePlaying(sample.id)
     } catch {
-      setPlayingSampleId(null)
-    } finally {
-      setLoadingSampleId(null)
+      if (ask === auditionAskRef.current) setPlayingSampleId(null)
     }
   }
 
   function stopSample() {
+    // A sample still being read is not to start once it has been.
+    auditionAskRef.current += 1
     engineRef.current?.stopSample()
     clearAuditionEnd()
     setPlayingSampleId(null)
@@ -1796,7 +1804,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           }
           localSamples={localSamples}
           localFolderName={localFolderName}
-          enabled={started && loadingSampleId === null}
+          enabled={started}
           playingSampleId={playingSampleId}
           onPlay={(sample) => void playSample(sample)}
           onStop={stopSample}
