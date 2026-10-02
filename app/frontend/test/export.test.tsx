@@ -15,7 +15,7 @@ import { NO_NOTES } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MAX_EXPORT_PASSES } from '@/audio/passes'
 import { realignPlan } from '@/audio/realign'
-import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
+import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import {
   bounceFileName,
   exportDoneNote,
@@ -166,6 +166,24 @@ describe('ExportPanel', () => {
     expect(shapeLine('loop')).toContain('repeats without a gap')
     fireEvent.click(button('export-shape-loop'))
     expect(onSettingsChange).toHaveBeenLastCalledWith({ shape: 'loop' })
+  })
+
+  it('has room for fewer passes of a long piece, and says so', () => {
+    // 256 bars at 120 bpm are 512 s: seven of them fit the 64 minutes an export holds.
+    setFieldBars(256)
+    try {
+      const { onSettingsChange } = panel({ settings: { ...DEFAULT_EXPORT_SETTINGS, passes: 7 } })
+      const field = screen.getByTestId('export-passes') as HTMLInputElement
+      expect(field.max).toBe('7')
+      expect((button('export-passes-more') as HTMLButtonElement).disabled).toBe(true)
+      fireEvent.change(field, { target: { value: '8' } })
+      expect(onSettingsChange).not.toHaveBeenCalled()
+      fireEvent.change(field, { target: { value: '6' } })
+      expect(onSettingsChange).toHaveBeenLastCalledWith({ passes: 6 })
+      expect(exportLengthSec(40)).toBe(7 * 512)
+    } finally {
+      setFieldBars(DEFAULT_BARS)
+    }
   })
 
   it('takes a whole number of passes up to the most there may be, and says how long that is', () => {
@@ -554,6 +572,9 @@ describe('export settings', () => {
         Math.round(at.meetsEverySec([0, 1, 2]) / loopSec),
       )
     }
+    // A long piece has room for fewer passes: lanes of 960 and 1,200 s meet after five, and four fit.
+    expect(passesToComeRound([960, 1200], 960)).toBeNull()
+    expect(passesToComeRound([480, 600], 480)).toBe(5)
     // An hour is more passes than an export holds, and Never never meets.
     expect(passesToComeRound(realignPlan('1h', 2, 32).lengthsSec)).toBeNull()
     expect(passesToComeRound(realignPlan('never', 2, 32).lengthsSec)).toBeNull()

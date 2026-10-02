@@ -4,7 +4,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { BOUNCE_BIT_DEPTH, BOUNCE_TAIL_MAX_SEC } from '@/audio/bounce'
 import { levelDb } from '@/audio/loudness'
 import { MP3_BITRATE_KBPS, mp3SampleRate } from '@/audio/mp3'
-import { MAX_EXPORT_PASSES, clampExportPasses } from '@/audio/passes'
+import { MAX_EXPORT_PASSES, clampExportPasses, maxExportPasses } from '@/audio/passes'
 import {
   formatDb,
   formatDuration,
@@ -227,6 +227,8 @@ export default function ExportPanel({
   const player = useFilePlayer(open && !exporting && result !== null)
   // What is being typed, while it is not yet a number of passes (an empty field, say).
   const [draft, setDraft] = useState<string | null>(null)
+  // Forty, or fewer when the piece is long: an export is one buffer in memory.
+  const mostPasses = maxExportPasses()
   const percent = Math.round((progress?.fraction ?? 0) * 100)
   const kinds = formatFiles(settings.format)
   const warning = result ? levelWarning(result) : null
@@ -346,13 +348,13 @@ export default function ExportPanel({
           className="flex w-10 items-stretch border-r border-al-border"
           {...infoProps(
             'Passes',
-            `How many times round the loop the file goes, 1 to ${MAX_EXPORT_PASSES}, from the piece’s first pass. Strokes left to chance come and go and drifting chords move on as they do live, the same way in every export for one seed.`,
+            `How many times round the loop the file goes, 1 to ${mostPasses}, from the piece’s first pass. Strokes left to chance come and go and drifting chords move on as they do live, the same way in every export for one seed.${mostPasses < MAX_EXPORT_PASSES ? ` A piece this long has room for fewer than the usual ${MAX_EXPORT_PASSES}.` : ''}`,
           )}
         >
           <input
             type="number"
             min={1}
-            max={MAX_EXPORT_PASSES}
+            max={mostPasses}
             step={1}
             disabled={exporting}
             value={draft ?? String(settings.passes)}
@@ -370,7 +372,7 @@ export default function ExportPanel({
         </label>
         <button
           type="button"
-          disabled={exporting || settings.passes >= MAX_EXPORT_PASSES}
+          disabled={exporting || settings.passes >= mostPasses}
           onClick={() => onSettingsChange({ passes: clampExportPasses(settings.passes + 1) })}
           className="al-cell w-10"
           aria-label="One pass more"

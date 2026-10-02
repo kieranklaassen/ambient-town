@@ -18,6 +18,7 @@ import {
   type VibeSetting,
 } from "@/audio/vibes";
 import { keyLine, keysLine } from "./info-keys";
+import LengthField from "./length-field";
 import { shortcutLabel } from "./keymap";
 import { DEPTH_LEVEL_DB } from "./paint-depth";
 import {
@@ -85,6 +86,15 @@ interface PaintToolbarProps {
     meetsInSec: number;
     /** The sounds whose lanes have a length of their own. */
     lanes: readonly RealignLane[];
+  };
+  /**
+   * How long the piece is, in bars, and the button that doubles it; left out,
+   * the bar has neither.
+   */
+  length?: {
+    bars: number;
+    onChange: (bars: number) => void;
+    onDuplicate: () => void;
   };
   /** The vibe of the piece: the room behind the strokes and the medium the mix is on. */
   vibe: VibeSetting;
@@ -451,7 +461,7 @@ function AgeField({ age, onChange }: AgeFieldProps) {
   );
 }
 
-/** Above the ruler: the tools, the brush and its size, the piece's vibe, the field's depth, age and realign, and what can be done to the selection. */
+/** Above the ruler: the tools, the brush and its size, the piece's length and vibe, the field's depth, age and realign, and what can be done to the selection. */
 export default function PaintToolbar({
   tool,
   onToolChange,
@@ -476,6 +486,7 @@ export default function PaintToolbar({
   age,
   onAgeChange,
   realign,
+  length,
   vibe,
   onVibeChange,
   mixShown,
@@ -630,6 +641,13 @@ export default function PaintToolbar({
         >
           {hint}
         </p>
+        {length && (
+          <LengthField
+            bars={length.bars}
+            onChange={length.onChange}
+            onDuplicate={length.onDuplicate}
+          />
+        )}
         <VibeField vibe={vibe} onChange={onVibeChange} />
         <DepthField depth={depth} onChange={onDepthChange} />
         <AgeField age={age} onChange={onAgeChange} />

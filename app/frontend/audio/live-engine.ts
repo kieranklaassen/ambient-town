@@ -93,6 +93,7 @@ import {
   type ParamLane,
   type Patch,
   type PatchInsertHost,
+  type KnownSample,
   type PlanarAudio,
   type Score,
   type ScoreRenderer,
@@ -157,7 +158,7 @@ import {
 } from './loop-recorder'
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 import type { InstrumentMessage, InstrumentReply } from './messages'
-import { knownLook, knownSample } from './sound-look'
+import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { StrokeEdits } from './stroke-edits'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { VibeStage } from './vibe-stage'
@@ -297,6 +298,19 @@ export type KeepHandlers = Pick<KeepBufferOptions, 'onGhost'> & {
 }
 
 /** A stand-in's place is its stroke's clip's: only these four fields are read. */
+/** What `read` says of the audio; a read that fails says nothing, and the audio is read here. */
+function lookFrom(read: SoundReader, audio: PlanarAudio): Promise<SoundLook | undefined> {
+  return read(audio).catch(() => undefined)
+}
+
+/** A decoded buffer as planar audio, every channel of it; the buffer is not copied. */
+function wholeBuffer(buffer: AudioBuffer): PlanarAudio {
+  return {
+    sampleRate: buffer.sampleRate,
+    channels: Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index)),
+  }
+}
+
 function standInPlace(place: StandInPlace): StandInPlace {
   const { gainDb, pan, lowpassHz, spaceDb } = place
   return {
@@ -325,7 +339,7 @@ export interface BrushTrack {
 export const LIVE_ENGINE_OPTIONS = {
   master: { gain: DEFAULT_MASTER_GAIN, meter: true },
   samples: { peaks: true, analysis: true },
-  // Read when an engine is made: the field's sixteen bars at its tempo then.
+  // Read when an engine is made: the field's bars at its tempo then.
   // The arrangement the engine follows sets it from there on.
   get loop() {
     return { enabled: true, lengthSec: LOOP_LENGTH_SEC }
@@ -1638,8 +1652,20 @@ export class LiveEngine {
   // the peaks draw the clip, the buffer feeds clip playback, and the raw PCM
   // is what the codec-free core receives when auditioned. Decoding runs on
   // the engine's context so the PCM is already at the core's sample rate.
-  async loadSample(sampleId: number, encoded: ArrayBuffer): Promise<LoadedSample> {
-    const loaded = await this.engine.samples.load(String(sampleId), encoded)
+  //
+  // The store reads all of what it decodes for its waveform and its kind, on
+  // this thread. With `read`, the file is decoded here first and read for
+  // that look wherever `read` has it read (a worker), and the store takes
+  // the look with the audio.
+  async loadSample(sampleId: number, encoded: ArrayBuffer, read?: SoundReader): Promise<LoadedSample> {
+    let source: ArrayBuffer | AudioBuffer = encoded
+    let known: KnownSample | undefined
+    if (read) {
+      const buffer = await this.context.decodeAudioData(encoded)
+      source = buffer
+      known = knownSample(await lookFrom(read, wholeBuffer(buffer)))
+    }
+    const loaded = await this.engine.samples.load(String(sampleId), source, known)
     if (sampleId === this.instrumentSampleId) this.feedInstrument()
     return loaded
   }
@@ -1648,14 +1674,12 @@ export class LiveEngine {
    * Keep rendered audio (a factory sound) as a sample, as if it had been
    * decoded from a file. Audio that comes with its look (sound-look.ts: a
    * worker rendered it, or an earlier visit kept it) is not read again for
-   * its waveform and its kind.
+   * its waveform and its kind; audio that comes without (a take) is read
+   * wherever `read` has it read, and here when that gives nothing.
    */
-  async adoptSample(sampleId: number, audio: PlanarAudio): Promise<LoadedSample> {
-    const loaded = await this.engine.samples.load(
-      String(sampleId),
-      this.audioBuffer(audio),
-      knownSample(knownLook(audio)),
-    )
+  async adoptSample(sampleId: number, audio: PlanarAudio, read?: SoundReader): Promise<LoadedSample> {
+    const look = knownLook(audio) ?? (read ? await lookFrom(read, audio) : undefined)
+    const loaded = await this.engine.samples.load(String(sampleId), this.audioBuffer(audio), knownSample(look))
     if (sampleId === this.instrumentSampleId) this.feedInstrument()
     return loaded
   }

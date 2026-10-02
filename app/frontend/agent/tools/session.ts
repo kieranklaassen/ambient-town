@@ -3,6 +3,7 @@
 
 import { chordNames } from '@/audio/chords'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { SESSION_NAME_LENGTH, type SavedSummary } from '@/pages/live/saved-sessions'
@@ -169,6 +170,7 @@ export function describeState(host: AgentHost) {
       tapeSpeed: round(state.tapeSpeed, 3),
       loop: loopEnabled,
       bpm: host.arrangement.bpm,
+      bars: host.arrangement.bars,
       loopLengthSec: round(LOOP_LENGTH_SEC, 4),
       // Counted from Stop; with the seed it fixes everything the piece leaves to chance (set_pass, set_seed).
       pass: state.pass + 1,
@@ -257,6 +259,8 @@ export function describeState(host: AgentHost) {
       format: state.exportFormat,
       shape: state.exportShape,
       passes: state.exportPasses,
+      // Forty, or fewer in a long piece: what one export has room for.
+      maxPasses: maxExportPasses(),
       // Only with Realign on: a loop repeats as the piece does at a multiple of this many passes.
       ...(state.exportMeetsAfterPasses === undefined
         ? {}

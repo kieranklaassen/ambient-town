@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-158 things a person can do: 150 an agent can do too, through 115 tools, and 8 only a person can.
+160 things a person can do: 152 an agent can do too, through 116 tools, and 8 only a person can.
 
 <!-- summary:end -->
 
@@ -43,13 +43,6 @@ keeps them by painting over them, and the eraser drops them. The agent reads
 the answer with `list_proposals`. [`outside-agent.md`](outside-agent.md) has
 the whole of it.
 
-Most of what only a person can do is kept from an agent by the browser: a
-permission prompt, a file picker, the first click that lets sound through.
-SoundCloud adds two things that are the person's by decision. Connecting and
-disconnecting the account are theirs alone, and so is publishing a track
-publicly: `upload_to_soundcloud` always uploads a private track and refuses
-while the Upload panel is set to Public ([`soundcloud.md`](soundcloud.md)).
-
 ```js
 // In any page that has Ambient Town open:
 window.ambientLive.guide()                    // what the app is and how to work in it
@@ -76,11 +69,6 @@ sentence that says what to do instead.
 | The static build (`npm run standalone`, GitHub Pages) | No: there is no server to reach a model through. The window says so. | Yes, with `npm run bridge` (and `--origin` for a copy not served from this machine) | Yes |
 | The desktop app (`npm run desktop`) | No: it shows the static build | Yes: the app runs the bridge | Yes, plug-in tools included |
 
-The tools are the same everywhere, and one that needs the server says so
-where there is none. Uploading to SoundCloud and its Draft need the Rails app
-with the person signed in, as saved sessions do; the SoundCloud text and cover
-work in the static build and the desktop app too.
-
 ## Setting up the model
 
 The agent window talks to a model through the Rails app, with
@@ -98,11 +86,6 @@ and `POST /agent/turns` answers 503. The README has the same table and a
 stand-in provider (`test/support/fake_anthropic.rb`) for trying the window
 with no key.
 
-The Upload panel's Draft is a second use of the same model and key
-(`POST /soundcloud/draft`): it writes a title, a description and tags from
-facts about the piece. Without a key it answers 503 too, and the text written
-from the piece stays.
-
 ## How it is built
 
 **The tools are in the browser.** Audio, the arrangement and the devices all
@@ -115,23 +98,11 @@ it is saved with the arrangement, and what lands on the timeline, the mixer
 rows and the effects of sounds and the master is on the one undo history the
 person has. Mod+Z takes back what the agent did.
 
-**For the agent's loop, the server is one endpoint.** `POST /agent/turns`
-(`app/models/agent/turn.rb`) takes the conversation and the browser's tool
-definitions, asks the model for its next message, and returns it with the
-tool calls it wants. The browser runs them (`agent/chat.ts`) and asks again
-until the model answers in words. That endpoint runs no tool and stores
-nothing.
-
-**For SoundCloud, the server holds a sign-in.** The Rails app already keeps
-saved sessions and the library, which tools reach through the page's own
-requests. For SoundCloud it also keeps the tokens of an outside service
-(encrypted) and a record of each upload, with its staged file until SoundCloud
-has it or a day has passed; it sends the track from a job, and it asks the
-model outside the agent's loop, for the Draft. The tools still act through the
-page: `upload_to_soundcloud` is the panel's Upload, with the sharing fixed to
-private. No token, authorization code or verifier reaches the page, so none
-can be in a tool result; the cover is only ever its variation number there.
-[`soundcloud.md`](soundcloud.md) has the whole of it.
+**The server is one endpoint.** `POST /agent/turns` (`app/models/agent/turn.rb`)
+takes the conversation and the browser's tool definitions, asks the model for
+its next message, and returns it with the tool calls it wants. The browser
+runs them (`agent/chat.ts`) and asks again until the model answers in words.
+The server runs no tool and stores nothing.
 
 **The agent knows what the person sees.** The guide (`agent/guide.ts`: the
 app's words, the size of the field, every device, every tool) is the system
@@ -203,13 +174,15 @@ A new control needs its tool and its row:
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` |  |
+| Make the piece longer or shorter, in bars | The end of the brace along the top of the ruler, dragged; paint toolbar, Bars | `set_length` | A shorter piece loses what starts past its new end, and a stroke that runs over it is cut there: one undo step. The loop, the ruler and exports run to the new end. |
+| Duplicate the loop: the piece twice as long, with every stroke painted again in its second half | Paint toolbar, ×2; Mod+D with no stroke selected; Mod+Shift+D | `set_length` | duplicate: true. Markers stay where they are. |
 | Choose how long before the piece comes round to the same place: every pass, a time, or never | Paint toolbar, Realign | `set_realign` | Each sound then loops at a length of its own, picked from that one choice. get_state lists the lengths, where each lane is, and when they next all meet, as the bar's "meets in" does. |
 | Set a marker where the playhead is, or anywhere on the timeline | Timeline, the Set cell at the left of the marker lane; Shift+M; a double click in the lane | `set_marker` | Markers are saved with the piece and are an undo step. They are counted from the left: marker 3 is the third from the start. |
 | Send the playhead to a marker, to the next one or the one before; play from a marker | A click on a marker; the two cells beside the transport, or , and .; a double click plays from it; a key or pad mapped to it | `go_to_marker` |  |
 | Move, name and remove a marker | Marker lane: drag it (Alt lets go of the grid), or left and right arrows with it selected; Mod+R names it; Delete removes it, and so does the Set cell (Del) with the playhead on it | `set_marker`, `remove_marker` |  |
 | See which pass of the loop is playing; go on or back a pass, or to the first | Header transport, the pass count with − and +; a click on the count | `set_pass` | Passes are counted from Stop: a pause, a click on the timeline and the loop switch stay in the pass. With the seed, the pass fixes everything left to chance. |
 | Set the piece's seed, or have another picked | Header, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
-| Set the tempo | Header transport, the bpm field | `set_tempo` | The field is sixteen bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is not an undo step. |
+| Set the tempo | Header transport, the bpm field | `set_tempo` | The piece keeps its bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is not an undo step. |
 | Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
 | Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
 | Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
@@ -411,6 +384,7 @@ A new control needs its tool and its row:
 | `set_tape_speed` | Push or pull the tape | needs audio |
 | `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
+| `set_length` | Set the length |  |
 | `set_realign` | Choose when the piece comes round |  |
 | `set_pass` | Go to a pass |  |
 | `set_seed` | Set the seed |  |
@@ -559,12 +533,6 @@ A new control needs its tool and its row:
   WebMCP, nor from Codex itself. `window.ambientLive` was driven from a
   headless Chromium.
 - The plug-in tools have not been run against a real plug-in host.
-- Nothing was sent to the real SoundCloud. The tests run the three SoundCloud
-  tools against a stand-in host (`agent/testing.ts`) that plays the page's
-  SoundCloud state. Over the page's own hook they were run once, in a check
-  that was not kept, with a stand-in for the Rails app; they have never run
-  against the Rails app or SoundCloud itself. [`soundcloud.md`](soundcloud.md)
-  lists what to look at on the first real upload.
 - Nothing was listened to. Made sounds are checked by measurement.
 - The agent pane follows the design canvas (board Y). The sketch has Undo on
   every step and "Step 5 of about 7"; the pane has Undo only where the

@@ -11,7 +11,7 @@ import type { PlanarAudio } from '@kieranklaassen/live-mix'
 import { renderJobKey, type RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
 import type { RenderStore } from './render-store'
-import { knownLook, withLook, type SoundLook } from './sound-look'
+import { copyForReading, knownLook, withLook, worthReadingElsewhere, type SoundLook } from './sound-look'
 import { Warmer, type Urgency } from './warmer'
 
 export interface RendersOptions {
@@ -66,6 +66,8 @@ export class Renders {
   /** Who still wants each render that waits or is under way. */
   private readonly interest = new Map<string, Interest>()
   private unnamed = 0
+  /** The name each read under way goes by, by the audio being read: asked for again, it is raised, not made twice. */
+  private readonly reads = new WeakMap<PlanarAudio, string>()
 
   constructor({ runner, store, warmer, sampleRate }: RendersOptions) {
     this.runner = runner
@@ -188,6 +190,34 @@ export class Renders {
       const landed = () => signal.removeEventListener('abort', leave)
       shared.then(resolve, reject).then(landed, landed)
     })
+  }
+
+  /**
+   * What audio that was not rendered here looks like (a file that was
+   * decoded, a take), read by a worker so the page is not held while every
+   * frame of it is gone through; the look is then known of this very audio
+   * (`knownLook`). Asked for again while under way, the read is raised to the
+   * higher urgency.
+   *
+   * Resolves with nothing where a worker would spare the page nothing: there
+   * are none, the audio is short enough to read in a frame, it is too long
+   * to copy, or the read failed. Whoever takes the audio in reads it itself
+   * then, as it always did. Never rejects.
+   */
+  read(audio: PlanarAudio, urgency: Urgency): Promise<SoundLook | undefined> {
+    const known = knownLook(audio)
+    if (known) return Promise.resolve(known)
+    if (!this.runner.offThread || !worthReadingElsewhere(audio)) return Promise.resolve(undefined)
+    const name = this.reads.get(audio) ?? `read:${++this.unnamed}`
+    this.reads.set(audio, name)
+    return this.warmer
+      .ask(name, urgency, async () => {
+        // The worker is given a copy: the audio itself stays here, for the engine to take in.
+        const look = await this.runner.read(await copyForReading(audio))
+        withLook(audio, look)
+        return look
+      })
+      .catch(() => undefined)
   }
 
   /** Makes sure the job's audio is kept for later, without holding it in memory here. */

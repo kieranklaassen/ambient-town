@@ -2,7 +2,7 @@ import { LOOP_LENGTH_SEC, SNAP_SEC } from '@/audio/tempo'
 
 /**
  * The loop's length and the grid's step, in seconds at the field's tempo:
- * sixteen bars, and one beat. Live values (`audio/tempo.ts`): read them where
+ * the piece's bars, and one beat. Live values (`audio/tempo.ts`): read them where
  * they are used, never keep one.
  */
 export { LOOP_LENGTH_SEC, SNAP_SEC }

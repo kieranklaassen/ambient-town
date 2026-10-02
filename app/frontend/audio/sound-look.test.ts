@@ -1,8 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_PEAK_BUCKETS, analyzeSound, computePeaks, type PlanarAudio } from '@kieranklaassen/live-mix'
 
-import { describeAudio, knownLook, knownSample, lookTransfers, withLook, type SoundLook } from './sound-look'
+import {
+  READ_ELSEWHERE_FROM,
+  READ_ELSEWHERE_UP_TO,
+  breathe,
+  copyForReading,
+  describeAudio,
+  knownLook,
+  knownSample,
+  lookTransfers,
+  withLook,
+  worthReadingElsewhere,
+  type SoundLook,
+} from './sound-look'
 
 /** A second of a 220 Hz tone that fades out, in stereo. */
 function tone(): PlanarAudio {
@@ -64,5 +76,57 @@ describe('lookTransfers', () => {
     const look = describeAudio(tone())
     expect(lookTransfers(look)).toEqual([look.peaks!.min.buffer, look.peaks!.max.buffer])
     expect(lookTransfers({ peaks: null, analysis: null, durationSec: 1 })).toEqual([])
+  })
+})
+
+describe('reading audio somewhere else', () => {
+  const sized = (samples: number, channels = 1): PlanarAudio => ({
+    sampleRate: 48000,
+    channels: Array.from({ length: channels }, () => ({ length: samples / channels }) as Float32Array),
+  })
+
+  it('is worth it from about ten seconds in stereo, and not for audio too long to copy', () => {
+    expect(worthReadingElsewhere(sized(READ_ELSEWHERE_FROM - 2, 2))).toBe(false)
+    expect(worthReadingElsewhere(sized(READ_ELSEWHERE_FROM, 2))).toBe(true)
+    expect(worthReadingElsewhere(sized(READ_ELSEWHERE_UP_TO))).toBe(true)
+    expect(worthReadingElsewhere(sized(READ_ELSEWHERE_UP_TO + 1))).toBe(false)
+    expect(worthReadingElsewhere({ sampleRate: 48000, channels: [] })).toBe(false)
+  })
+
+  it('copies audio whole into buffers of its own, pausing between pieces of a long one', async () => {
+    const slice = 1 << 21
+    const left = new Float32Array(slice * 2 + 5)
+    left[0] = 0.5
+    left[slice] = -0.25
+    left[left.length - 1] = 1
+    // A view onto part of a larger buffer, as a decoded file cut short is.
+    const right = new Float32Array(slice + 16).subarray(8, slice + 8)
+    right[3] = 0.75
+    const pause = vi.fn(() => Promise.resolve())
+    const copy = await copyForReading({ sampleRate: 44100, channels: [left, right] }, pause)
+    expect(copy.sampleRate).toBe(44100)
+    expect(copy.channels.map((channel) => channel.length)).toEqual([left.length, right.length])
+    expect([copy.channels[0][0], copy.channels[0][slice], copy.channels[0].at(-1)]).toEqual([0.5, -0.25, 1])
+    expect(copy.channels[1][3]).toBe(0.75)
+    // Each channel has a buffer of its own that holds nothing else: it can be given away.
+    expect(copy.channels[0].buffer === left.buffer).toBe(false)
+    expect(copy.channels[1].byteLength).toBe(copy.channels[1].buffer.byteLength)
+    // A pause after each full piece that was copied, while there is more to copy: two in the left channel.
+    expect(pause).toHaveBeenCalledTimes(2)
+  })
+
+  it('copies a short sound in one go', async () => {
+    const pause = vi.fn(() => Promise.resolve())
+    const copy = await copyForReading({ sampleRate: 48000, channels: [Float32Array.of(1, 2, 3)] }, pause)
+    expect([...copy.channels[0]]).toEqual([1, 2, 3])
+    expect(pause).not.toHaveBeenCalled()
+  })
+
+  it('gives the thread away and comes back', async () => {
+    const order: string[] = []
+    setTimeout(() => order.push('timer'), 0)
+    await breathe()
+    order.push('back')
+    expect(order).toContain('back')
   })
 })

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   LANE_STRETCH_MAX,
+  LANE_STRETCH_WIDE,
   REALIGN_CHOICES,
   formatSpan,
   isRealign,
@@ -42,7 +43,7 @@ describe('lane lengths', () => {
     expect(plan.meetsEverySec(all(4))).toBe(LOOP)
   })
 
-  it.each(['10m', '1h', '8h', 'never'] as const)(
+  it.each(['1h', '8h', 'never'] as const)(
     'keep the first lane on the field and the rest between it and a quarter longer (%s)',
     (realign) => {
       const { lengthsSec } = realignPlan(realign, 12, LOOP)
@@ -54,6 +55,19 @@ describe('lane lengths', () => {
     },
   )
 
+  it('go past a quarter longer, up to twice the field, only when a short time has no nearer length left', () => {
+    // Ten minutes is 19 passes: 16, 17 and 18 passes are within a quarter, 10 to 15 within twice.
+    const { lengthsSec } = realignPlan('10m', 12, LOOP)
+    expect(lengthsSec[0]).toBe(LOOP)
+    for (const lengthSec of lengthsSec.slice(0, 4)) expect(lengthSec).toBeLessThanOrEqual(LOOP * LANE_STRETCH_MAX)
+    for (const lengthSec of lengthsSec.slice(4, 10)) {
+      expect(lengthSec).toBeGreaterThan(LOOP * LANE_STRETCH_MAX)
+      expect(lengthSec).toBeLessThanOrEqual(LOOP * LANE_STRETCH_WIDE)
+    }
+    // As near the field: 13 passes shares no factor with 16 to 19, which 15 and 14 do.
+    expect(lengthsSec[4]).toBe((19 * LOOP) / 13)
+  })
+
   it.each(['10m', '1h', '8h', 'never'] as const)(
     'keep the first lane on the field to the last bit, at a tempo that makes it a length no float holds (%s)',
     (realign) => {
@@ -61,10 +75,11 @@ describe('lane lengths', () => {
       for (const loopSec of [3840 / 98.5, 3840 / 131.07, 3840 / 77]) {
         const { lengthsSec } = realignPlan(realign, 6, loopSec)
         expect(lengthsSec[0]).toBe(loopSec)
-        // (A short horizon runs out of lengths, and a later lane then shares the field's.)
+        // (A short horizon runs out of lengths near the field, and a later lane then takes a longer one.)
+        const longest = realign === '10m' ? LANE_STRETCH_WIDE : LANE_STRETCH_MAX
         for (const lengthSec of lengthsSec.slice(1)) {
-          expect(lengthSec === loopSec || lengthSec > loopSec + 0.001).toBe(true)
-          expect(lengthSec).toBeLessThanOrEqual(loopSec * LANE_STRETCH_MAX + 1e-9)
+          expect(lengthSec).toBeGreaterThan(loopSec + 0.001)
+          expect(lengthSec).toBeLessThanOrEqual(loopSec * longest + 1e-9)
         }
       }
     },
@@ -98,12 +113,37 @@ describe('lane lengths', () => {
   })
 
   it('share lengths from the first again when a short horizon runs out of them', () => {
-    // Ten minutes is 19 passes: only 16, 17 and 18 passes are left for the other lanes.
-    const plan = realignPlan('10m', 6, LOOP)
-    expect(new Set(plan.lengthsSec.slice(0, 4)).size).toBe(4)
-    expect(plan.lengthsSec[4]).toBe(plan.lengthsSec[0])
-    expect(plan.lengthsSec[5]).toBe(plan.lengthsSec[1])
-    expect(plan.meetsEverySec(all(6))).toBe(19 * LOOP)
+    // Ten minutes is 19 passes: 10 to 18 passes are left for the other lanes, nine of them.
+    const plan = realignPlan('10m', 12, LOOP)
+    expect(new Set(plan.lengthsSec.slice(0, 10)).size).toBe(10)
+    expect(plan.lengthsSec[10]).toBe(plan.lengthsSec[0])
+    expect(plan.lengthsSec[11]).toBe(plan.lengthsSec[1])
+    expect(plan.meetsEverySec(all(12))).toBe(19 * LOOP)
+  })
+
+  it('give each of the first sounds a length of its own in a slow piece too', () => {
+    // Sixteen bars at 60 bpm are 64 s, and ten minutes of them 9 passes: only
+    // 8 passes is within a quarter, so the third sound once shared the field's.
+    const slow = realignPlan('10m', 5, 64)
+    expect(slow.lengthsSec).toEqual([64, 72, (9 * 64) / 7, (9 * 64) / 5, 96])
+    expect(slow.meetsEverySec(all(3))).toBe(9 * 64)
+    // At 40 bpm, 96 s and 6 passes.
+    expect(new Set(realignPlan('10m', 4, 96).lengthsSec).size).toBe(4)
+  })
+
+  it('give them one in a long piece, where the time holds only a few passes', () => {
+    // 64 bars at 120 bpm are 128 s: ten minutes is 5 passes.
+    const long = realignPlan('10m', 4, 128)
+    expect(long.lengthsSec).toEqual([128, 160, (5 * 128) / 3, 128])
+    expect(long.meetsEverySec(all(3))).toBe(5 * 128)
+    // 256 bars are 512 s: the time is two passes at the least, and the second sound makes one of them.
+    const longest = realignPlan('10m', 3, 512)
+    expect(longest.lengthsSec).toEqual([512, 1024, 512])
+    expect(longest.meetsEverySec(all(3))).toBe(1024)
+    // An hour still has room near the field for six sounds.
+    for (const lengthSec of realignPlan('1h', 6, 128).lengthsSec) {
+      expect(lengthSec).toBeLessThanOrEqual(128 * LANE_STRETCH_MAX)
+    }
   })
 
   it('do not move when another sound is used', () => {
