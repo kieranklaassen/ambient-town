@@ -2,15 +2,12 @@ import { useMemo, type ReactNode } from 'react'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
-import {
-  DeviceChainView,
-  DeviceFrame,
-  DevicePanel,
-  infoProps,
-  infoText,
-} from '@kieranklaassen/live-mix/react'
+import { DevicePanel, infoProps } from '@kieranklaassen/live-mix/react'
 
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import EffectChain from './effect-picker'
+import InstrumentBlock, { type PresetPreview } from './instrument-picker'
+import { useRenderCount } from './use-render-count'
 
 export interface InstrumentChoice {
   id: string
@@ -48,6 +45,9 @@ export function instrumentChoices(
 /** Knob size every generated panel in the strip uses: two rows of knobs in the default height. */
 export const STRIP_KNOB_SIZE = 28
 
+/** What every generated panel of a chain is given. */
+export const CHAIN_PANEL = { knobSize: STRIP_KNOB_SIZE } as const
+
 /**
  * A frame around a list longer than the strip is tall: the title keeps its
  * row and the list scrolls inside the frame, instead of the whole strip.
@@ -61,14 +61,21 @@ interface InstrumentRackProps {
   /** The instrument being loaded, while its module compiles. */
   loadingId: string | null
   error: string | null
-  onInstrumentChange: (id: string) => void
+  onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** How many plug-ins the host has found: when it changes, the list is read again. */
   pluginCount?: number
   /** Drawn between the instrument and its effects: the strip's audio connector. */
   between?: ReactNode
+  /** The channel as the person knows it, for the pickers' words. */
+  channelLabel?: string
+  /** Hearing a preset before it is loaded; left out, the picker's preset rows have no play cell. */
+  preview?: PresetPreview | null
 }
 
-/** What the keys play and what it runs through: the instrument list, its panel, then its effects. */
+/**
+ * What the keys play and what it runs through: the Instrument block with the
+ * instrument's name and its preset's, the instrument's panel, then its effects.
+ */
 export default function InstrumentRack({
   live,
   instrumentId,
@@ -77,6 +84,8 @@ export default function InstrumentRack({
   onInstrumentChange,
   pluginCount = 0,
   between = null,
+  channelLabel = 'Keys',
+  preview = null,
 }: InstrumentRackProps) {
   // Once there is an engine its registry is the list: the library's
   // instruments and whatever plug-in instruments were registered with it.
@@ -91,72 +100,23 @@ export default function InstrumentRack({
   const current =
     choices.find((choice) => choice.id === instrumentId) ??
     (named ? { id: named.id, name: named.name, description: named.description ?? named.name } : SINE)
-  // Read on every render: the page re-renders with the new id once a swap lands.
+  // Read on every render, and again whenever the engine's graph has caught up
+  // with the arrangement: a swap, a load or an undo can put another device there.
+  useRenderCount(live)
   const device = live?.synth.device ?? null
 
   return (
     <>
-      <DeviceFrame
-        title="Instrument"
-        info="Where notes become audio: the instrument that the keys, MIDI, a Push and the chords play. The one picked in this list has its panel to the right, and its effects after that."
-        className={`w-[120px] shrink-0 ${LIST_FRAME}`}
-        data-testid="device-instrument"
-      >
-        <ul
-          role="listbox"
-          aria-label="Instrument"
-          className="h-full overflow-y-auto bg-al-sunken"
-          data-testid="instrument-list"
-          {...infoProps(
-            'Instrument list',
-            'Every instrument there is to play: the built-in sine first, then the others by name, and in the desktop app the plug-in instruments it found.',
-          )}
-        >
-          {choices.map((choice) => {
-            const selected = choice.id === instrumentId
-            const loading = choice.id === loadingId
-            return (
-              <li key={choice.id} role="presentation">
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  disabled={!live || loadingId !== null}
-                  title={choice.description}
-                  onClick={() => onInstrumentChange(choice.id)}
-                  className={`flex h-5 w-full items-center border-b border-al-line px-1.5 text-left text-[11px] disabled:cursor-default ${
-                    selected
-                      ? 'bg-al-accent-soft text-al-text'
-                      : 'text-al-text hover:bg-al-raised disabled:text-al-dim disabled:hover:bg-transparent'
-                  }`}
-                  data-testid={`instrument-${choice.id}`}
-                  {...infoProps(
-                    'Instrument',
-                    infoText(
-                      loading
-                        ? `${choice.name} is loading. The keys play it as soon as it is in.`
-                        : !live
-                          ? selected
-                            ? `${choice.name} is what the keys play once the audio engine runs.`
-                            : `${choice.name} can be picked once the audio engine runs.`
-                          : loadingId !== null
-                            ? `${choice.name} can be picked once the instrument that is loading is in.`
-                            : selected
-                              ? `${choice.name} is what the keys play now. Its panel is to the right.`
-                              : `Puts ${choice.name} under the keys. Level, pan and effects stay, and the change is one undo step.`,
-                      // An instrument without a description of its own has its name there.
-                      choice.description !== choice.name && choice.description,
-                    ),
-                  )}
-                >
-                  <span className="min-w-0 flex-1 truncate">{choice.name}</span>
-                  {loading && <span className="shrink-0 text-[9px] text-al-dim">…</span>}
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      </DeviceFrame>
+      <InstrumentBlock
+        device={device}
+        registry={registry}
+        choices={choices}
+        name={current.name}
+        loadingId={loadingId}
+        onInstrumentChange={onInstrumentChange}
+        channelLabel={channelLabel}
+        preview={preview}
+      />
       {live && device ? (
         <>
           <DevicePanel
@@ -164,16 +124,20 @@ export default function InstrumentRack({
             device={device}
             title={current.name}
             showBypass={false}
+            // The instrument's presets are picked in the Instrument block, with the instrument.
+            showPresets={false}
             knobSize={STRIP_KNOB_SIZE}
             className="lm-device--rack shrink-0"
             data-testid="instrument-panel"
           />
           {between}
-          <DeviceChainView
+          <EffectChain
             strip={live.synth}
-            panelProps={{ knobSize: STRIP_KNOB_SIZE }}
-            addLabel="Add effect…"
-            className="shrink-0"
+            live={live}
+            channel="instrument"
+            channelLabel={channelLabel}
+            after={current.name}
+            panelProps={CHAIN_PANEL}
             data-testid="instrument-chain"
           />
         </>

@@ -17,7 +17,8 @@ import {
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'
-import PatchBrowser, { type PatchRow } from './patch-browser'
+import PatchBrowser, { type PatchContext, type PatchRow } from './patch-browser'
+import { chainKey, soundKey } from './pick-prefs'
 import type { FactorySampleItem } from './sample-browser'
 import type { FactoryPreview } from './use-factory-preview'
 
@@ -48,12 +49,11 @@ export function chainSteps(patch: ChainPatch): string[] {
   return patch.effects.map((effect) => describeFactoryDevice(effect.deviceId)?.name ?? effect.deviceId)
 }
 
-/** A chain spelled out as its devices in order, e.g. "Shimmer › Hall". */
+/** A chain with its devices by name in order: its row draws them as chips, and a search finds it by them. */
 function chainRow(patch: ChainPatch): PatchRow<ChainPatch> {
   const steps = chainSteps(patch)
   return {
     patch,
-    detail: steps.join(' › '),
     meta: `${steps.length} ${steps.length === 1 ? 'effect' : 'effects'}`,
     steps,
   }
@@ -77,12 +77,30 @@ const NOTHING_LOADED: ReadonlyMap<string, string> = new Map()
 
 const NONE_MADE: readonly never[] = []
 
+/**
+ * The chain groups that suit each channel, first one first: what "For Keys",
+ * "For Strokes", "For Mic" and "For Master" put at the head of the list. The
+ * rule is small on purpose. Notes played on Keys are dry and short, so they
+ * get a room, repeats and movement. Strokes are finished sounds laid on the
+ * field, so they get what changes their grain: tape, texture and pitch. A
+ * voice or an instrument at the Mic wants repeats to play against and a room.
+ * The Master group was made for the whole mix and nothing else is.
+ */
+export const CHAIN_GROUPS_FOR: Readonly<Record<DeviceChannel, readonly string[]>> = {
+  instrument: ['space', 'echo', 'motion'],
+  sound: ['tape', 'texture', 'pitch'],
+  input: ['echo', 'space'],
+  master: ['master'],
+}
+
 interface PresetBrowserProps extends PreviewModeProps {
   enabled: boolean
   /** False while an instrument is loading: a preset waits its turn. */
   canLoad?: boolean
   /** The preset on the instrument channel, until the instrument is changed by hand. */
   loadedId: string | null
+  /** The instrument on Keys now: its sounds are the first chip. Left out, the chips start at All. */
+  instrumentId?: string
   loadingId: string | null
   preview: FactoryPreview
   error: string | null
@@ -98,6 +116,7 @@ export function PresetBrowser({
   enabled,
   canLoad,
   loadedId,
+  instrumentId,
   loadingId,
   preview,
   error,
@@ -110,6 +129,17 @@ export function PresetBrowser({
 }: PresetBrowserProps) {
   const madeRows = useMemo(() => made.map(presetRow), [made])
   const keys = channelLabel('instrument')
+  // The sounds made for the instrument that is loaded: the chip is on until another is picked.
+  const context = useMemo((): PatchContext<PresetPatch> | undefined => {
+    if (instrumentId === undefined) return undefined
+    const name = instrumentName(instrumentId)
+    return {
+      label: name,
+      title: `The sounds made for ${name}, the instrument on ${keys} now`,
+      has: (row) => row.patch.instrument.deviceId === instrumentId,
+      rest: 'in other instruments',
+    }
+  }, [instrumentId, keys])
   const loadedOn = useMemo(
     () => (loadedId ? new Map([[loadedId, keys]]) : NOTHING_LOADED),
     [loadedId, keys],
@@ -117,6 +147,9 @@ export function PresetBrowser({
   return (
     <PatchBrowser
       noun="preset"
+      thing="sound"
+      pickKey={soundKey}
+      context={context}
       rows={PRESET_ROWS}
       made={madeRows}
       onDelete={onDelete}
@@ -138,7 +171,6 @@ export function PresetBrowser({
       holdInfo="Held while another instrument is loading. The preset can load once that one has landed."
       detailInfo="The dim text at the right names its instrument."
       error={error ?? preview.error}
-      jump
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}
     />
@@ -196,9 +228,21 @@ export function ChainBrowser({
   }, [loadedOn])
   const target = channelLabel(channel)
   const onto = channel === 'sound' && sound ? `${target} (${sound.name})` : target
+  // The groups that suit the channel lit in Onto lead the list; the others follow, none is hidden.
+  const context = useMemo((): PatchContext<ChainPatch> => {
+    const lead = CHAIN_GROUPS_FOR[channel]
+    return {
+      label: `For ${target}`,
+      title: `Puts the chains that suit ${target} first: ${lead.map((id) => CATEGORY_LABELS.get(id) ?? id).join(', ')}`,
+      has: (row) => lead.includes(row.patch.category),
+      lead,
+    }
+  }, [channel, target])
   return (
     <PatchBrowser
       noun="chain"
+      pickKey={chainKey}
+      context={context}
       rows={CHAIN_ROWS}
       made={madeRows}
       onDelete={onDelete}
@@ -228,7 +272,7 @@ export function ChainBrowser({
           : 'Undo takes it back.'
       }`}
       holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}
-      detailInfo="The dim text at the right spells out its effects, in the order the signal runs through them."
+      detailInfo="The chips on the row name its effects, in the order the signal runs through them."
       error={error ?? preview.error}
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}

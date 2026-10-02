@@ -289,6 +289,12 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'W', description: 'Show the whole loop', keysOff: true },
       { keys: 'Mod+Alt+M', description: 'Show the mixer in the bottom bar, or the chain again' },
       { keys: 'Mod+F', description: 'Search in the browser' },
+      {
+        keys: '↑ / ↓',
+        description:
+          'In a browser list: the row above or below, heard while Preview is on. There Space plays or stops it and Enter loads it',
+        own: true,
+      },
       { keys: 'Mod+,', description: 'Open the settings' },
       { keys: '?', description: 'Show or hide the info view: what the control under the pointer does' },
       { keys: 'Mod+/', description: 'Show keyboard shortcuts', own: true },

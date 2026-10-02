@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+
+import type { ParamSpec, Preset } from '@kieranklaassen/live-mix'
+
+import {
+  atDefaults,
+  currentPreset,
+  devicePresetPatch,
+  presetIsOn,
+  presetSlug,
+  stepPreset,
+} from './instrument-presets'
+
+const spec = (min: number, max: number, def: number): ParamSpec =>
+  ({ id: 0, name: '', min, max, default: def, taper: 'linear', unit: '' }) as ParamSpec
+
+const SPECS = { cutoff: spec(20, 20000, 1000), mix: spec(0, 1, 0.5), drive: spec(0, 1, 0) }
+const preset = (name: string, params: Record<string, number>): Preset => ({
+  name,
+  deviceId: 'ember',
+  deviceVersion: 1,
+  params,
+})
+const WARM = preset('Warm pad', { cutoff: 750, mix: 0.3 })
+const GLASS = preset('Glass pad', { cutoff: 6000, mix: 0.3 })
+const DRY = preset('Dry', { mix: 0.3 })
+
+describe('presetIsOn', () => {
+  it('is on while every knob it names has its value, whatever the others are', () => {
+    expect(presetIsOn(WARM, { cutoff: 750, mix: 0.3, drive: 0.9 }, SPECS)).toBe(true)
+    expect(presetIsOn(WARM, { cutoff: 751, mix: 0.3, drive: 0 }, SPECS)).toBe(true)
+    expect(presetIsOn(WARM, { cutoff: 900, mix: 0.3, drive: 0 }, SPECS)).toBe(false)
+  })
+
+  it('takes a value as the device keeps it: in single precision, and inside the knob’s range', () => {
+    expect(presetIsOn(DRY, { cutoff: 1000, mix: Math.fround(0.3), drive: 0 }, SPECS)).toBe(true)
+    expect(presetIsOn(preset('Open', { cutoff: 40000 }), { cutoff: 20000, mix: 0.5, drive: 0 }, SPECS)).toBe(true)
+  })
+
+  it('is never on for a preset that names no knob the device has', () => {
+    expect(presetIsOn(preset('Old', { gone: 1 }), { cutoff: 1000, mix: 0.5, drive: 0 }, SPECS)).toBe(false)
+  })
+})
+
+describe('currentPreset', () => {
+  const presets = [DRY, WARM, GLASS]
+
+  it('is the preset the knobs are on, and none once one has been turned', () => {
+    expect(currentPreset(presets, { cutoff: 6000, mix: 0.3, drive: 0 }, SPECS)?.name).toBe('Glass pad')
+    expect(currentPreset(presets, { cutoff: 6000, mix: 0.4, drive: 0 }, SPECS)).toBeNull()
+  })
+
+  it('of two that fit, takes the one picked last, else the one that names more knobs', () => {
+    const values = { cutoff: 750, mix: 0.3, drive: 0 }
+    expect(currentPreset(presets, values, SPECS)?.name).toBe('Warm pad')
+    expect(currentPreset(presets, values, SPECS, 'Dry')?.name).toBe('Dry')
+    // One that was picked and no longer fits does not count.
+    expect(currentPreset(presets, values, SPECS, 'Glass pad')?.name).toBe('Warm pad')
+  })
+})
+
+describe('atDefaults', () => {
+  it('tells a device no knob of which has been turned', () => {
+    expect(atDefaults({ cutoff: 1000, mix: 0.5, drive: 0 }, SPECS)).toBe(true)
+    expect(atDefaults({ cutoff: 1000, mix: 0.5, drive: 0.1 }, SPECS)).toBe(false)
+  })
+})
+
+describe('stepPreset', () => {
+  const presets = [DRY, WARM, GLASS]
+
+  it('steps to the next and the one before, round the ends', () => {
+    expect(stepPreset(presets, 'Dry', 1)?.name).toBe('Warm pad')
+    expect(stepPreset(presets, 'Glass pad', 1)?.name).toBe('Dry')
+    expect(stepPreset(presets, 'Dry', -1)?.name).toBe('Glass pad')
+  })
+
+  it('from no preset goes to the first, or back to the last', () => {
+    expect(stepPreset(presets, null, 1)?.name).toBe('Dry')
+    expect(stepPreset(presets, null, -1)?.name).toBe('Glass pad')
+    expect(stepPreset([], null, 1)).toBeNull()
+  })
+})
+
+describe('devicePresetPatch', () => {
+  it('is the instrument on its preset with no effects, under an id of its own', () => {
+    expect(devicePresetPatch({ id: 'ember', name: 'Ember' }, 'Warm pad')).toEqual({
+      id: 'device-preset:ember:Warm pad',
+      name: 'Ember · Warm pad',
+      category: 'pad',
+      description: '',
+      instrument: { deviceId: 'ember', preset: 'Warm pad' },
+      effects: [],
+    })
+  })
+})
+
+describe('presetSlug', () => {
+  it('makes a name fit for an id', () => {
+    expect(presetSlug('Warm pad')).toBe('warm-pad')
+    expect(presetSlug('  5ths & Octaves! ')).toBe('5ths-octaves')
+  })
+})

@@ -14,7 +14,7 @@ import type { AgentHost } from '../host'
 import { runTool } from '../run'
 import { createTestHost } from '../testing'
 import { createAudioTestHost, registerStandIn, standIn, type StandIn } from '../testing-engine'
-import { AUDIO_OFF } from './shared'
+import { AUDIO_OFF, findDeviceDescriptor } from './shared'
 
 // A tool's result is plain JSON; a test reads into it where it asserts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -855,6 +855,44 @@ describe('set_instrument_params', () => {
     expect(await refused(host, 'set_instrument_params', { params: { gain: 0.5 } })).toMatch(
       /^params\.gain "string-machine" has no parameter "gain"; it has attack, /,
     )
+  })
+})
+
+describe('audition_instrument_preset', () => {
+  it('previews an instrument on one of its own presets and loads nothing', async () => {
+    const { host } = await audioHost()
+    const preset = Object.keys(findDeviceDescriptor(host, 'string-machine').presets ?? {})[0]
+    expect(await ok(host, 'audition_instrument_preset', { deviceId: 'string-machine', preset })).toEqual({
+      previewing: `String Machine · ${preset}`,
+    })
+    expect(host.state().previewingId).toBe(`device-preset:string-machine:${preset}`)
+    expect((await ok(host, 'get_state')).devices.instrument.deviceId).toBe('sine')
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    await ok(host, 'stop_audition')
+    expect(host.state().previewingId).toBeNull()
+  })
+
+  it('refuses an effect, an instrument that is not there, and a preset the instrument does not have', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'audition_instrument_preset', { deviceId: 'tape-echo', preset: 'Discreet' })).toBe(
+      '"tape-echo" is not an instrument. See list_devices with category "instrument".',
+    )
+    expect(await refused(host, 'audition_instrument_preset', { deviceId: 'nope', preset: 'x' })).toBe(
+      '"nope" is not an instrument. See list_devices with category "instrument".',
+    )
+    expect(await refused(host, 'audition_instrument_preset', { deviceId: 'string-machine', preset: 'Nope' })).toMatch(
+      /^String Machine has no preset "Nope"\. It has: /,
+    )
+    expect(await refused(host, 'audition_instrument_preset', { deviceId: 'sine', preset: 'x' })).toBe(
+      'Sine has no presets of its own.',
+    )
+    expect(host.state().previewingId).toBeNull()
+  })
+
+  it('says the engine is not there yet before audio has started', async () => {
+    expect(
+      await refused(createTestHost(), 'audition_instrument_preset', { deviceId: 'string-machine', preset: 'x' }),
+    ).toBe(AUDIO_OFF)
   })
 })
 
