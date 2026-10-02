@@ -36,11 +36,21 @@ const ids = (score: Score, edits: StrokeEdits) => edits.changed(score).map((edit
 
 describe('clipShape', () => {
   it('is the same for a clip that only moved in level or place', () => {
-    const before = clip('a')
+    const before = clip('a', { pan: 0 })
     expect(clipShape({ ...before, gainDb: -6, pan: 0.3, lowpassHz: 4000, spaceDb: -12 })).toBe(
       clipShape(before),
     )
     expect(clipShape({ ...before, meta: { paint: { row: 4 } } })).toBe(clipShape(before))
+    // Without a place (Depth at 0) the level is all that moves, and it is followed.
+    expect(clipShape(clip('a', { gainDb: -9 }))).toBe(clipShape(clip('a')))
+  })
+
+  it('differs when a clip without a place comes to have one, or loses it', () => {
+    // Its voice was started with a level and nothing to pan, dull or send with.
+    const plain = clipShape(clip('a'))
+    expect(clipShape(clip('a', { pan: 0 }))).not.toBe(plain)
+    expect(clipShape(clip('a', { lowpassHz: 4000 }))).not.toBe(plain)
+    expect(clipShape(clip('a', { spaceDb: -12 }))).not.toBe(plain)
   })
 
   it('differs when where it sits, its slice, its fades or its direction change', () => {
@@ -94,7 +104,7 @@ describe('StrokeEdits', () => {
   })
 
   it('leaves alone a stroke that only changed level or place, and forgets one that left', () => {
-    const document = documentWith([clip('a'), clip('b', { startSec: 12 })])
+    const document = documentWith([clip('a', { pan: 0 }), clip('b', { startSec: 12 })])
     const edits = new StrokeEdits(document.score)
     document.apply({
       type: 'batch',
@@ -107,5 +117,18 @@ describe('StrokeEdits', () => {
     // Undone, it is back on the field and has to be entered again.
     document.undo()
     expect(ids(document.score, edits)).toEqual(['b'])
+  })
+
+  it('names a stroke that was given a place it had none of (Depth raised from 0)', () => {
+    const document = documentWith([clip('a'), clip('b', { startSec: 12, pan: 0 })])
+    const edits = new StrokeEdits(document.score)
+    document.apply({
+      type: 'batch',
+      ops: [
+        { type: 'clip.update', track: 'brush-7', id: 'a', patch: { pan: 0.2, spaceDb: -9 } },
+        { type: 'clip.update', track: 'brush-7', id: 'b', patch: { pan: 0.2, spaceDb: -9 } },
+      ],
+    })
+    expect(ids(document.score, edits)).toEqual(['a'])
   })
 })
