@@ -17,6 +17,7 @@ import {
   type ChainPatch,
   type PresetPatch,
 } from '@/audio/factory'
+import { packPresets } from '@/audio/factory-packs'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { isTakeSampleId } from '@/audio/takes'
@@ -197,7 +198,8 @@ export async function resolveChannel(
 export type PatchType = 'preset' | 'chain'
 
 export type PatchEntry =
-  | { patch: PresetPatch; type: 'preset'; made: boolean }
+  /** `pack` is the id of the pack a factory preset belongs to; the bank's own have none. */
+  | { patch: PresetPatch; type: 'preset'; made: boolean; pack?: string }
   | { patch: ChainPatch; type: 'chain'; made: boolean }
 
 export function allPatches(host: AgentHost): PatchEntry[] {
@@ -205,6 +207,8 @@ export function allPatches(host: AgentHost): PatchEntry[] {
   return [
     ...presets.map((patch): PatchEntry => ({ patch, type: 'preset', made: true })),
     ...PRESETS.map((patch): PatchEntry => ({ patch, type: 'preset', made: false })),
+    // The packs' presets, once fetched: the tool runner waits for them (run.ts).
+    ...packPresets().map((patch): PatchEntry => ({ patch, type: 'preset', made: false, pack: patch.pack })),
     ...chains.map((patch): PatchEntry => ({ patch, type: 'chain', made: true })),
     ...CHAINS.map((patch): PatchEntry => ({ patch, type: 'chain', made: false })),
   ]

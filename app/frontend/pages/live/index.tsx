@@ -36,6 +36,7 @@ import {
   strokeSounds,
 } from '@/audio/passes'
 import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
+import { loadPacks } from '@/audio/factory-packs'
 import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
@@ -1389,6 +1390,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
+
+  // The packs' presets are a script of their own (factory-packs.ts): fetched
+  // once the page is up, so the Presets list has them before it is opened.
+  useEffect(() => {
+    const fetch = () => void loadPacks().catch(() => undefined)
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(fetch, { timeout: 2000 })
+      return () => cancelIdleCallback(id)
+    }
+    const timer = setTimeout(fetch, 300)
+    return () => clearTimeout(timer)
+  }, [])
 
   // What is likely to be asked for next is made ready before it is: the row
   // the pointer is on or heading for, the rows an arrow key is walking
