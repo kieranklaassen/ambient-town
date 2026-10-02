@@ -1,0 +1,194 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
+
+interface HeaderPanelProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** What the cell says. */
+  label: ReactNode
+  title?: string
+  /** The cell's own classes, after `al-cell`: its width and borders. */
+  cellClassName?: string
+  disabled?: boolean
+  /** A press on the cell that does something other than open the panel. */
+  onCellPress?: () => void
+  /** The panel's name for a screen reader. */
+  name: string
+  /** Its width in px: a whole number of 20px cells. */
+  width: number
+  /** Which edge of the cell the panel lines up with. */
+  align?: 'left' | 'right'
+  testId: string
+  cellProps?: Record<string, string | undefined>
+  children: ReactNode
+}
+
+interface Anchor {
+  host: HTMLElement
+  top: number
+  left: number
+}
+
+/** The panel's left edge under a cell, kept on screen. */
+export function panelLeft(
+  cell: { left: number; right: number },
+  width: number,
+  viewportWidth: number,
+  align: 'left' | 'right',
+): number {
+  const wanted = align === 'left' ? cell.left : cell.right - width
+  return Math.max(0, Math.min(wanted, viewportWidth - width))
+}
+
+/**
+ * A cell of the header and the panel that hangs under it. The header clips
+ * what hangs out of it, so the panel is rendered into the themed shell beside
+ * it, where the scheme's colours still reach. A press anywhere else, or
+ * Escape, closes it, and the focus goes back to the cell.
+ */
+export default function HeaderPanel({
+  open,
+  onOpenChange,
+  label,
+  title,
+  cellClassName = '',
+  disabled = false,
+  onCellPress,
+  name,
+  width,
+  align = 'left',
+  testId,
+  cellProps,
+  children,
+}: HeaderPanelProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [anchor, setAnchor] = useState<Anchor | null>(null)
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setAnchor(null)
+      return
+    }
+    const place = () => {
+      const button = buttonRef.current
+      const host = button?.closest<HTMLElement>('[data-lm-theme]')
+      if (!button || !host) return
+      // The bar's rule is below its cells: the panel starts under it, on the next row.
+      const bar = button.closest<HTMLElement>('.al-bar') ?? button
+      setAnchor({
+        host,
+        top: Math.max(0, bar.getBoundingClientRect().bottom),
+        left: panelLeft(
+          button.getBoundingClientRect(),
+          width,
+          document.documentElement.clientWidth,
+          align,
+        ),
+      })
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [open, width, align])
+
+  const shown = anchor !== null
+
+  // Focus goes into the panel when it opens and back to the cell when it closes.
+  useEffect(() => {
+    if (!shown) return
+    const button = buttonRef.current
+    const panel = panelRef.current
+    const first =
+      panel?.querySelector<HTMLElement>('[data-autofocus]') ??
+      panel?.querySelector<HTMLElement>('input, button:not(:disabled)')
+    first?.focus()
+    return () => {
+      // A press elsewhere keeps the focus it took.
+      const active = document.activeElement
+      if (!active || active === document.body || panel?.contains(active)) button?.focus()
+    }
+  }, [shown])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      onOpenChange(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [open, onOpenChange])
+
+  function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    onOpenChange(false)
+  }
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => (onCellPress ? onCellPress() : onOpenChange(!open))}
+        disabled={disabled}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title={title}
+        className={`al-cell ${cellClassName} ${open ? 'al-cell--on' : ''}`}
+        data-testid={testId}
+        {...cellProps}
+      >
+        {label}
+      </button>
+      {anchor &&
+        createPortal(
+          <div
+            ref={panelRef}
+            role="dialog"
+            aria-label={name}
+            className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
+            style={{ top: anchor.top, left: anchor.left, width }}
+            onKeyDown={handleKeyDown}
+            data-testid={`${testId}-panel`}
+          >
+            {children}
+          </div>,
+          anchor.host,
+        )}
+    </>
+  )
+}
+
+/** A line of a panel that says something. It wraps a grid row at a time. */
+export function PanelNote({
+  children,
+  tone = 'plain',
+  testId,
+}: {
+  children: ReactNode
+  tone?: 'plain' | 'error'
+  testId?: string
+}) {
+  return (
+    <p
+      className={`border-b border-al-border px-1.5 text-[10px] leading-5 ${
+        tone === 'error' ? 'text-al-danger' : 'text-al-muted'
+      }`}
+      role={tone === 'error' ? 'alert' : undefined}
+      data-testid={testId}
+    >
+      {children}
+    </p>
+  )
+}

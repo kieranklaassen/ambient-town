@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
-import { SNAP_SEC } from '@/pages/live/timeline-model'
+import { SNAP_SEC, createSampleRegion } from '@/pages/live/timeline-model'
 
 import { agentGuide } from '../guide'
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
+import { agentTool } from './index'
 import { START_AUDIO_TIMEOUT_MS } from './session'
 import { AUDIO_HELD, AUDIO_OFF } from './shared'
 
@@ -449,5 +450,230 @@ describe('save_now', () => {
       'The browser refused to store the arrangement (storage full or blocked).',
     )
     expect(host.log).toEqual(['save'])
+  })
+})
+
+describe('the session in get_state', () => {
+  it('says who is signed in, which saved session is on the field and whether anything would be lost', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    expect((await call(host, 'get_state')).session).toEqual({
+      account: 'kieran@example.com',
+      saved: null,
+      unsavedChanges: false,
+    })
+
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    expect((await call(host, 'get_state')).session.unsavedChanges).toBe(true)
+
+    const saved = await call(host, 'save_session', { name: 'Rain study' })
+    expect((await call(host, 'get_state')).session).toEqual({
+      account: 'kieran@example.com',
+      saved: { sessionId: saved.sessionId, name: 'Rain study', changedSinceSaved: false },
+      unsavedChanges: false,
+    })
+
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+    expect((await call(host, 'get_state')).session).toMatchObject({
+      saved: { changedSinceSaved: true },
+      unsavedChanges: true,
+    })
+    // Undone, it is what was saved again.
+    await call(host, 'undo')
+    expect((await call(host, 'get_state')).session.unsavedChanges).toBe(false)
+  })
+
+  it('has no account in the static build or signed out', async () => {
+    expect((await call(createTestHost(), 'get_state')).session).toEqual({
+      account: null,
+      saved: null,
+      unsavedChanges: false,
+    })
+  })
+})
+
+describe('new_session', () => {
+  it('clears the field and what could be undone, signed in or not', async () => {
+    const host = createTestHost()
+    const [sound] = FACTORY_SAMPLES
+    const { painted } = await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    host.page.selectedId = painted[0].strokeId
+    host.arrangement.setDepth(0.25)
+
+    expect(await call(host, 'new_session')).toEqual({ account: null, saved: null, unsavedChanges: false })
+    const { timeline, painting } = await call(host, 'get_state')
+    expect(timeline).toMatchObject({ strokes: 0, sounds: [], depth: 1, canUndo: false, canRedo: false })
+    expect(painting.selectedStrokeId).toBeNull()
+    expect(await refusal(host, 'undo')).toMatch(/nothing to undo/i)
+  })
+
+  it('leaves a session saved to the account as it was last saved', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const saved = await call(host, 'save_session', { name: 'Rain study' })
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+
+    expect(await call(host, 'new_session')).toEqual({
+      account: 'kieran@example.com',
+      saved: null,
+      unsavedChanges: false,
+    })
+    expect((await call(host, 'list_saved_sessions')).sessions).toEqual([
+      { sessionId: saved.sessionId, name: 'Rain study', savedAt: saved.savedAt, onTheField: false },
+    ])
+    const opened = await call(host, 'open_session', { sessionId: saved.sessionId })
+    expect(opened.strokes).toBe(1)
+  })
+
+  it('drops what an agent had proposed for the session that is leaving', async () => {
+    const host = createTestHost()
+    const [sound] = FACTORY_SAMPLES
+    const ghost = createSampleRegion({ sampleId: sound.id, name: sound.name, url: sound.url, startSec: 4 })
+    host.proposals.propose([{ stroke: ghost, note: 'A low bed under it.' }], 'Codex')
+
+    await call(host, 'new_session')
+    expect(host.proposals.snapshot.waiting).toEqual([])
+    expect(host.proposals.snapshot.answered).toMatchObject([{ id: ghost.id, answer: 'dropped', by: 'person' }])
+  })
+
+  it('says why when the page cannot start one right now', async () => {
+    const host = createTestHost()
+    host.newSession = () => {
+      throw new Error('A take is being recorded. Stop it first.')
+    }
+    expect(await refusal(host, 'new_session')).toBe('A take is being recorded. Stop it first.')
+  })
+
+  it('is one of the tools an agent must be allowed to run', () => {
+    for (const name of ['new_session', 'open_session', 'delete_saved_session']) {
+      expect(agentTool(name)?.consequential, name).toBe(true)
+    }
+    expect(agentTool('list_saved_sessions')?.readOnly).toBe(true)
+    expect(agentTool('save_session')?.consequential).toBeFalsy()
+  })
+})
+
+describe('saving to the account', () => {
+  const SIGNED_OUT = /^Nobody is signed in/
+
+  it('needs the Rails app and someone signed in, and says which is missing', async () => {
+    const staticBuild = createTestHost()
+    const signedOut = createTestHost({ server: true })
+    for (const [name, args] of [
+      ['list_saved_sessions', {}],
+      ['save_session', { name: 'Rain study' }],
+      ['open_session', { sessionId: 1 }],
+      ['delete_saved_session', { sessionId: 1 }],
+    ] as const) {
+      expect(await refusal(staticBuild, name, args), name).toMatch(STATIC_BUILD)
+      expect(await refusal(signedOut, name, args), name).toMatch(SIGNED_OUT)
+    }
+  })
+
+  it('saves a session under a name, then over itself, and lists it latest first', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    expect(await refusal(host, 'save_session')).toBe(
+      'This session has never been saved: pass a name to save it under.',
+    )
+
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const first = await call(host, 'save_session', { name: '  Rain   study ' })
+    expect(first).toMatchObject({ name: 'Rain study' })
+    expect(typeof first.sessionId).toBe('number')
+
+    // No name: saved over the one on the field.
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 8 }] })
+    expect(await call(host, 'save_session')).toMatchObject({ sessionId: first.sessionId, name: 'Rain study' })
+    // A name renames it.
+    expect(await call(host, 'save_session', { name: 'Rain, longer' })).toMatchObject({
+      sessionId: first.sessionId,
+      name: 'Rain, longer',
+    })
+
+    expect(await refusal(host, 'save_session', { copy: true })).toBe('A copy needs a name of its own: pass name.')
+    const copy = await call(host, 'save_session', { name: 'Rain, a copy', copy: true })
+    expect(copy.sessionId).not.toBe(first.sessionId)
+
+    expect((await call(host, 'list_saved_sessions')).sessions).toEqual([
+      { sessionId: copy.sessionId, name: 'Rain, a copy', savedAt: copy.savedAt, onTheField: true },
+      { sessionId: first.sessionId, name: 'Rain, longer', savedAt: expect.any(String), onTheField: false },
+    ])
+  })
+
+  it('passes on what the server said when it will not save', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    await call(host, 'save_session', { name: 'Rain study' })
+    expect(await refusal(host, 'save_session', { name: 'Rain study', copy: true })).toBe(
+      'Name is already the name of a saved session',
+    )
+    expect(await refusal(host, 'save_session', { name: 'x'.repeat(81) })).toMatch(/name/i)
+  })
+
+  it('opens a saved session in place of what is on the field, made sounds and all', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [drone, other] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: drone.id, startSec: 0 },
+        { soundId: drone.id, startSec: 16 },
+      ],
+    })
+    const saved = await call(host, 'save_session', { name: 'Two drones' })
+    const strokes = host.arrangement.strokes
+
+    await call(host, 'new_session')
+    await call(host, 'add_strokes', { strokes: [{ soundId: other.id, startSec: 4 }] })
+    host.page.selectedId = host.arrangement.strokes[0].id
+
+    expect(await call(host, 'open_session', { sessionId: saved.sessionId })).toEqual({
+      sessionId: saved.sessionId,
+      name: 'Two drones',
+      savedAt: saved.savedAt,
+      strokes: 2,
+      sounds: 1,
+    })
+    expect(host.arrangement.strokes).toEqual(strokes)
+    expect(host.page.selectedId).toBeNull()
+    expect((await call(host, 'get_state')).session).toMatchObject({
+      saved: { sessionId: saved.sessionId, changedSinceSaved: false },
+      unsavedChanges: false,
+    })
+    // Undo does not reach back into the session it replaced.
+    expect(await refusal(host, 'undo')).toMatch(/nothing to undo/i)
+  })
+
+  it('refuses a session that is not there, and leaves the field alone', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    expect(await refusal(host, 'open_session', { sessionId: 99 })).toBe('That saved session is gone.')
+    expect(await refusal(host, 'open_session', { sessionId: 1.5 })).toMatch(/sessionId/)
+    expect(await refusal(host, 'open_session')).toMatch(/sessionId/)
+    expect(host.arrangement.strokes).toHaveLength(1)
+  })
+
+  it('deletes a saved session; the one on the field stays on the field, saved nowhere', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const first = await call(host, 'save_session', { name: 'One' })
+    const second = await call(host, 'save_session', { name: 'Two', copy: true })
+
+    expect(await call(host, 'delete_saved_session', { sessionId: first.sessionId })).toEqual({
+      deleted: first.sessionId,
+      sessions: [{ sessionId: second.sessionId, name: 'Two', savedAt: second.savedAt }],
+    })
+    expect((await call(host, 'get_state')).session.saved).toMatchObject({ sessionId: second.sessionId })
+
+    await call(host, 'delete_saved_session', { sessionId: second.sessionId })
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect((await call(host, 'get_state')).session).toEqual({
+      account: 'kieran@example.com',
+      saved: null,
+      unsavedChanges: true,
+    })
+    expect((await call(host, 'list_saved_sessions')).sessions).toEqual([])
   })
 })

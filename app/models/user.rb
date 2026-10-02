@@ -4,6 +4,7 @@ class User < ApplicationRecord
   has_secure_password
   has_many :sessions, dependent: :destroy
   has_many :samples, dependent: :destroy
+  has_many :arrangements, dependent: :destroy
 
   normalizes :email_address, with: ->(e) { e.strip.downcase }
 
@@ -28,4 +29,9 @@ class User < ApplicationRecord
   end
 
   private_class_method :owner_password, :default_owner_password
+
+  # What the page shows of who is signed in.
+  def account
+    { email: email_address }
+  end
 end

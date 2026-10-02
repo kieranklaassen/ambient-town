@@ -20,6 +20,7 @@ import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import { Proposals } from '@/pages/live/proposals'
 import type { SampleItem } from '@/pages/live/sample-library'
+import { ServerError, packSession, sessionName, unpackSession } from '@/pages/live/saved-sessions'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
@@ -56,6 +57,8 @@ export interface TestHostOptions {
   /** Takes already recorded and kept. */
   takes?: (SampleItem & { durationSec: number })[]
   server?: boolean
+  /** Signed in with this email: the host then has an account to save sessions to. */
+  account?: string
   engine?: LiveEngine | null
   storage?: StorageLike | null
 }
@@ -79,6 +82,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const takes = options.takes ?? []
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
   let picked: number | null = null
+  // Who is signed in, the saved session on the field and what the account holds,
+  // and the arrangement's edit mark when it last matched what was saved.
+  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'saved'> = {
+    account: options.account ?? null,
+    current: null,
+    saved: [],
+  }
+  let savedMark = 0
 
   const sounds = (): SoundEntry[] => [
     ...FACTORY_SAMPLES.map(({ id, name, url, sound }) => ({
@@ -121,6 +132,21 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     zoom: 1,
     follow: 'on',
     saveState: 'saved',
+    // Whether it has changed since it was saved follows the arrangement, as on the page.
+    get session() {
+      const edited = arrangement.editMark !== savedMark
+      const current = kept.current ? { ...kept.current, edited } : null
+      const { strokes, sounds, canUndo } = arrangement.snapshot
+      return {
+        account: kept.account,
+        current,
+        unsaved: current ? edited : strokes.length > 0 || sounds.length > 0 || canUndo,
+        saved: kept.saved,
+      }
+    },
+    set session(next) {
+      kept = { account: next.account, current: next.current, saved: next.saved }
+    },
     unplayable: null,
     tool: 'select',
     brush: null,
@@ -190,6 +216,22 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     outsideAgent: { on: false, status: 'off', agents: [], commands: null, desktop: false },
   }
 
+  // As on the page: what was proposed for a session goes when the session does.
+  const dropWaiting = () =>
+    void proposals.answer(
+      proposals.snapshot.waiting.map((proposal) => proposal.id),
+      'dropped',
+      'person',
+    )
+  // What an account would hold: each saved session as it was packed.
+  const sessionStore = new Map<number, ReturnType<typeof packSession>>()
+  let lastSessionId = 0
+  const account = (): string => {
+    if (!host.server) throw new ServerError('This build has no server to save on: the session is kept in this browser.', 0)
+    if (page.session.account === null) throw new ServerError('Sign in to save sessions and open them again.', 401)
+    return page.session.account
+  }
+
   const noteRouter = new NoteRouter({
     noteOn: (noteId) => log.push(`note on ${noteId}`),
     noteOff: (noteId) => log.push(`note off ${noteId}`),
@@ -201,7 +243,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const host: TestHost = {
     page,
     log,
-    server: options.server ?? library.length > 0,
+    server: options.server ?? (library.length > 0 || options.account !== undefined),
     arrangement,
     made,
     proposals,
@@ -252,6 +294,57 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.browser = { ...page.browser, ...view }
     },
     saveNow: () => void log.push('save'),
+    newSession: () => {
+      arrangement.replace()
+      dropWaiting()
+      page.selectedId = null
+      kept = { ...kept, current: null }
+      savedMark = arrangement.editMark
+    },
+    listSessions: async () => {
+      account()
+      return page.session.saved
+    },
+    saveSession: async (name, copy) => {
+      account()
+      const current = page.session.current
+      const wanted = sessionName(name ?? current?.name ?? '')
+      if (!wanted) throw new Error('Give the session a name to save it under.')
+      const id = copy || !current ? ++lastSessionId : current.id
+      if (page.session.saved.some((entry) => entry.name === wanted && entry.id !== id)) {
+        throw new ServerError('Name is already the name of a saved session', 422)
+      }
+      const saved = { id, name: wanted, updatedAt: new Date(2026, 9, 2, 12, 0, id).toISOString() }
+      sessionStore.set(id, packSession(arrangement.serialize(), made))
+      kept = {
+        ...kept,
+        current: { id, name: wanted, edited: false },
+        saved: [saved, ...kept.saved.filter((entry) => entry.id !== id)],
+      }
+      savedMark = arrangement.editMark
+      return saved
+    },
+    openSession: async (id) => {
+      account()
+      const saved = page.session.saved.find((entry) => entry.id === id)
+      const stored = sessionStore.get(id)
+      if (!saved || !stored) throw new ServerError('That saved session is gone.', 404)
+      arrangement.replace(unpackSession(JSON.parse(JSON.stringify(stored)), made))
+      dropWaiting()
+      page.selectedId = null
+      kept = { ...kept, current: { id, name: saved.name, edited: false } }
+      savedMark = arrangement.editMark
+      return saved
+    },
+    deleteSession: async (id) => {
+      account()
+      sessionStore.delete(id)
+      kept = {
+        ...kept,
+        current: kept.current?.id === id ? null : kept.current,
+        saved: kept.saved.filter((entry) => entry.id !== id),
+      }
+    },
     setTransport: (next) => {
       // Stop comes back to where the playhead was put; stopped already, it goes to 0.
       if (next === 'stopped') {

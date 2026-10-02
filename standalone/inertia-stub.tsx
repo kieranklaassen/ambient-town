@@ -22,6 +22,8 @@ export const router = {
   delete(_url: string, options?: VisitOptions) {
     options?.onError?.({ server: SERVER_ONLY })
   },
+  // Nothing to fetch again: there is no server behind the page.
+  reload() {},
 }
 
 export function useForm<T extends Record<string, unknown>>(initial: T) {

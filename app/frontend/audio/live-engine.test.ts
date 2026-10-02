@@ -18,6 +18,7 @@ import {
   parseMappingTable,
   ScoreDocument,
   findTrack,
+  createScore,
   parseScore,
   type Breakpoint,
   type Clip,
@@ -1117,6 +1118,70 @@ describe('LiveEngine follows the arrangement', () => {
     expect(live.brushTracks().map((brush) => brush.sampleId)).toEqual([7])
     // Bringing an old save up to date is not something to undo.
     expect(live.document.canUndo).toBe(false)
+    await live.close()
+  })
+
+  it('plays another arrangement when the document takes one in place of its own', async () => {
+    const { live } = await build()
+    await addSound(live, 7, 'Rain')
+    await edit(live, { type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 4) })
+    const clips = live.clips
+    const rendered = vi.fn()
+    live.onRendered(rendered)
+
+    // A saved session: one sound in common, one of its own, a quieter group.
+    const other = new ScoreDocument(createArrangementScore())
+    for (const sampleId of [7, 9]) {
+      for (const op of soundOps(other.score, { sampleId, name: `Sound ${sampleId}` })) other.apply(op)
+    }
+    other.apply({ type: 'clip.add', track: 'brush-7', clip: clip('b', 7, 12) })
+    other.apply({ type: 'clip.add', track: 'brush-9', clip: clip('c', 9, 2) })
+    other.apply({ type: 'strip.set', owner: 'clips', param: 'level', value: 0.5 })
+
+    const playable = live.playable(parseScore(other.serialize()))
+    expect(playable).not.toBeNull()
+    live.document.load(playable!)
+    await live.whenRendered()
+
+    expect(live.brushTracks().map((brush) => brush.sampleId)).toEqual([7, 9])
+    expect(live.brushTrack(7)?.track.clips.all().map((placed) => placed.id)).toEqual(['b'])
+    expect(live.brushTrack(9)?.track.clips.all().map((placed) => placed.id)).toEqual(['c'])
+    // The group every sound feeds is the one the engine has held from the start.
+    expect(live.renderer.group('clips')).toBe(clips)
+    expect(clips.strip.level).toBe(0.5)
+    expect(live.document.canUndo).toBe(false)
+    expect(rendered).toHaveBeenCalled()
+
+    // And an empty one, as a new session starts: every sound's track goes.
+    live.document.load(live.playable(createArrangementScore())!)
+    await live.whenRendered()
+    expect(live.brushTracks()).toEqual([])
+    expect(live.brushTrack(7)).toBeNull()
+    expect(live.renderer.group('clips')).toBe(clips)
+    expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
+    await live.close()
+  })
+
+  it('brings an arrangement about to be opened up to this build, and refuses one it cannot play', async () => {
+    const { live } = await build()
+    const written = new ScoreDocument(createArrangementScore())
+    written.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
+    })
+    const old = parseScore(written.serialize())
+    old.tracks = old.tracks.filter((track) => track.id !== SYNTH_TRACK)
+
+    const playable = live.playable(old)!
+    expect(playable.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK])
+    expect(playable.master.inserts).toEqual([])
+    // What was handed in is left as it was.
+    expect(old.tracks).toEqual([])
+
+    // Not this app's document: nothing to open.
+    expect(live.playable(createScore({ id: 'elsewhere', name: 'Elsewhere' }))).toBeNull()
+    expect(live.document.score.groups.map((group) => group.id)).toEqual(['clips'])
     await live.close()
   })
 

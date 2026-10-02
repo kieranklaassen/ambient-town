@@ -6,9 +6,13 @@ databases and the uploaded samples live on one Docker volume. Kamal 2.12 routes
 traffic only after Rails answers `/up`, and kamal-proxy gets the Let's Encrypt
 certificate, so the app can share a server with other Kamal apps.
 
-The page is the owner's alone. Everything but the login page redirects to it,
-and the image refuses to start without `OWNER_PASSWORD`: the fallback password
-in `app/models/user.rb` is for development and is never used in production.
+The instrument opens for anyone who has the address. What the server keeps is
+the owner's alone: saved sessions, the uploaded library and the agent all need
+the owner's sign-in, from the Sign in cell at the top right or the login page.
+Set `AMBIENT_OWNER_ONLY=true` in `.kamal/deploy.env` to put the login page in
+front of the instrument as well. The image refuses to start without
+`OWNER_PASSWORD`: the fallback password in `app/models/user.rb` is for
+development and is never used in production.
 
 ## Configure the deployment
 
@@ -68,14 +72,17 @@ set +a
 bin/kamal deploy
 ```
 
-After deployment, check that Rails booted and that a visitor is turned away:
+After deployment, check that Rails booted and that a visitor gets nothing the
+server keeps:
 
 ```bash
 curl --fail --silent "https://ambient.kieranklaassen.com/up"
-curl --silent --head "https://ambient.kieranklaassen.com/" | grep --ignore-case "^location"
+curl --silent --output /dev/null --write-out "%{http_code}\n" "https://ambient.kieranklaassen.com/arrangements"
 ```
 
-The second prints a `location` ending in `/session/new`. Then sign in.
+The second prints `401`. Then open the page and sign in. With
+`AMBIENT_OWNER_ONLY=true` the page itself answers with a redirect to
+`/session/new` until you have.
 
 ## Change the owner's password
 
