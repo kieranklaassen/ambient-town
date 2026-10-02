@@ -280,9 +280,13 @@ export function passClipId(clipId: string, pass: number): string {
   return pass === 0 ? clipId : `${clipId}@${pass + 1}`
 }
 
-/** The id a stroke's clip has in the pass a loop is led in with, which is rendered and not written. */
-export function leadClipId(clipId: string): string {
-  return `${clipId}@lead`
+/**
+ * The id a stroke's clip has in the pass a loop is led in with, which is
+ * rendered and not written. A lane shorter than the field's pass comes round
+ * inside the lead-in more than once: `instance` counts those copies from 0.
+ */
+export function leadClipId(clipId: string, instance = 0): string {
+  return instance === 0 ? `${clipId}@lead` : `${clipId}@lead${instance + 1}`
 }
 
 /** A file to play once, with its tail, or one to play round and round. */
@@ -398,6 +402,8 @@ export function unrollPasses(
     const own = laneSec !== passSec
     const lanePasses = own ? lanePassesIn(laneSec, totalSec) : passes
     const lead: Clip[] = []
+    // How many copies of each stroke the lead-in already holds, so each has its own id.
+    const leads = new Map<string, number>()
     const clips: Clip[] = []
     for (let pass = 0; pass < lanePasses; pass += 1) {
       for (const clip of brush.clips) {
@@ -419,7 +425,9 @@ export function unrollPasses(
             ? clip.startSec
             : -1
         if (leadAt > -LEAD_EDGE_SEC) {
-          lead.push({ ...played, id: leadClipId(clip.id), startSec: Math.max(0, leadAt) })
+          const instance = leads.get(clip.id) ?? 0
+          leads.set(clip.id, instance + 1)
+          lead.push({ ...played, id: leadClipId(clip.id, instance), startSec: Math.max(0, leadAt) })
         }
       }
     }

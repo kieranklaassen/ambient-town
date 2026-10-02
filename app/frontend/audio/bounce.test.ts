@@ -1057,6 +1057,18 @@ describe('a loop of sounds on lanes of their own (Realign)', () => {
     }
   })
 
+  it('gives every copy of a stroke in the lead-in an id of its own', () => {
+    // A lane shorter than the field's pass comes round twice in the lead-in: both strokes are in it.
+    const short = LOOP_LENGTH_SEC / 2
+    const [brush] = unrollPasses([brushOf([clip('a', 7, 1)], short)], 2, 7, LOOP_LENGTH_SEC, 'loop')
+    const led = brush.clips.filter((placed) => placed.id.includes('@lead'))
+    expect(led.map((placed) => [placed.id, placed.startSec])).toEqual([
+      [leadClipId('a'), 1],
+      [leadClipId('a', 1), short + 1],
+    ])
+    expect(new Set(brush.clips.map((placed) => placed.id)).size).toBe(brush.clips.length)
+  })
+
   it('draws the lead-in’s chances on the lane’s own passes', () => {
     const maybe = clip('maybe', 7, 30, { chance: 0.5 })
     // The lane's sixteenth pass (15) starts at 570 s: its stroke at 600 s is in the last 32 s of 19 passes.
