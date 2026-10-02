@@ -485,8 +485,10 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onTogg
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || rows.length === 0) return
-    // A cell reached with Tab keeps its own Space and Return.
-    const onControl = event.target !== event.currentTarget
+    // A cell reached with Tab keeps its own Space and Return; the row's own
+    // name is not such a cell: on it the two mean what they mean on the list.
+    const target = event.target as HTMLElement
+    const onControl = target !== event.currentTarget && !target.hasAttribute('data-row-name')
     const at = rows.findIndex((row) => keyOf(row) === current)
     const take = () => {
       event.preventDefault()

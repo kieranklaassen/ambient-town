@@ -360,6 +360,7 @@ export default function PatchBrowser<T extends Patch>({
           title={patch.description}
           className="flex min-w-0 flex-1 flex-col text-left text-al-text"
           data-testid={`${noun}-pick`}
+          data-row-name=""
         >
           <span className="flex min-h-0 w-full flex-1 items-center gap-1 px-1.5">
             <span className="max-w-[70%] shrink-0 truncate">

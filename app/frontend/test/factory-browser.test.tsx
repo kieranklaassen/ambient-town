@@ -619,6 +619,18 @@ describe('PatchBrowser', () => {
     }
   })
 
+  it('loads with Return from the row\u2019s own name too, where a click or Tab leaves the focus', () => {
+    const { onLoad, onPreview, row } = setup({ previewMode: false })
+    const name = within(row('glass')).getByTestId('preset-pick')
+    fireEvent.click(name)
+    // Not cancelled, Return on a button would click it: pick again, load nothing.
+    expect(fireEvent.keyDown(name, { key: 'Enter' })).toBe(false)
+    expect(onLoad).toHaveBeenCalledTimes(1)
+    expect(onLoad).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'glass' }))
+    expect(fireEvent.keyDown(name, { key: ' ', code: 'Space' })).toBe(false)
+    expect(onPreview).toHaveBeenCalledTimes(1)
+  })
+
   it('stops with Space the row that sounds', () => {
     const { onPreview, onStopPreview, row } = setup({ previewingId: 'glass' })
     fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
