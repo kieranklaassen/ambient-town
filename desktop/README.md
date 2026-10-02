@@ -279,6 +279,7 @@ opened from the Finder with a key in `~/.zshrc`.
 | `ANTHROPIC_API_BASE`       | Another host speaking Anthropic's API; it is sent the key       |
 | `AMBIENT_LIVE_HOME`        | Another folder than `~/.ambient-live` for the bridge's file, the given key and the picked model |
 | `AMBIENT_LIVE_PLUGIN_FOLDERS` | The only folders a scan looks in, set apart like `PATH`; no standard folders and no Audio Units then |
+| `AMBIENT_LIVE_START` | `plain`: a new piece is the plain one (the limiter alone on the master, C major, seed 1) and is not drawn a start of its own; the test sets it |
 | `LIVE_MIX_SCAN_WINDOWS`    | `1` lets the windows show that plug-ins open while they are scanned (Mac); they are kept off the screen otherwise |
 | `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
 

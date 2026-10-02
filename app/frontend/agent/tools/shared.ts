@@ -20,6 +20,7 @@ import {
 import { packPresets } from '@/audio/factory-packs'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
+import { describeStart, keyName, sizeWord, startSpace, type PieceStart } from '@/audio/piece-start'
 import { isTakeSampleId } from '@/audio/takes'
 import { LOOP_LENGTH_SEC, TEMPO_BPM, bpmLabel } from '@/audio/tempo'
 import { vibeOf, vibeStrength, type VibeSetting } from '@/audio/vibes'
@@ -62,6 +63,22 @@ export function describeVibe(setting: VibeSetting) {
     // Clean at any amount, and any vibe at 0, is the piece as it is.
     heard: vibeStrength(setting) > 0,
     medium: vibe.medium?.medium ?? null,
+  }
+}
+
+// The start ----------------------------------------------------------------------
+
+/** What the piece started on, as the empty field says it; null for a plain start. */
+export function describePieceStart(start: PieceStart | null) {
+  if (!start) return null
+  return {
+    space: start.space,
+    name: start.plugin?.name ?? startSpace(start.space)?.name ?? null,
+    size: start.size,
+    sizeWord: sizeWord(start.size),
+    key: keyName(start.key),
+    seed: start.seed,
+    text: describeStart(start),
   }
 }
 

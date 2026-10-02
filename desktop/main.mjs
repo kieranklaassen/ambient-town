@@ -164,8 +164,16 @@ function pluginFolders() {
   return named.length > 0 ? named.map((folder) => resolve(folder)) : null
 }
 
+/**
+ * "plain" when every new piece is to be the plain one (AMBIENT_LIVE_START):
+ * no start drawn for it, so a run can be repeated. For the test.
+ */
+function start() {
+  return process.env.AMBIENT_LIVE_START === 'plain' ? 'plain' : null
+}
+
 /** What the page is told about its surroundings, through the preload script. */
-const desktop = { host: null, pluginHostError: null, pluginFolders: pluginFolders(), bridge: null }
+const desktop = { host: null, pluginHostError: null, pluginFolders: pluginFolders(), start: start(), bridge: null }
 let pluginHost = null
 let bridge = null
 
