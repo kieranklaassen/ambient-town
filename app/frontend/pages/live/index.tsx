@@ -26,8 +26,7 @@ import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/ag
 import { isArrangementScore } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
-import { PLUGIN_CHANCE, hostedStart, isUntouchedStart, newPieceScore } from '@/audio/piece-start'
-import { startChance } from '@/audio/start-chance'
+import { newPieceScore } from '@/audio/piece-start'
 import { timelineSeconds } from '@/audio/chord-player'
 import { chordNames } from '@/audio/chords'
 import {
@@ -226,6 +225,7 @@ import { useKeep, type KeepChannel } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { decodeSoundFile } from './session-audio-files'
+import { useOpeningStart } from './use-opening-start'
 import { useStartPlugins } from './use-start-plugins'
 import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
@@ -569,19 +569,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The hosted reverbs a new piece can start in: none in a browser tab.
   const startPlugins = useStartPlugins(pluginList, started ? engineRef.current : null, browserStorage())
   // The piece the app opened on was drawn before the host had said which
-  // plug-ins are here. Once it has, and while nobody has touched the piece,
-  // the draw gets the chance it would have had: a hosted reverb now and then.
+  // plug-ins are here: once it has, it can still land on a hosted reverb.
   const hostListIn = pluginState ? pluginState.status === 'ready' || pluginState.status === 'scanning' : false
-  const openingDraw = useRef(drawnAtOpen)
-  useEffect(() => {
-    if (!openingDraw.current || !hostListIn) return
-    openingDraw.current = false
-    const random = startChance()
-    const drawn = arrangement.snapshot.start
-    if (!random || !drawn || random() >= PLUGIN_CHANCE || !isUntouchedStart(arrangement.score)) return
-    const hosted = hostedStart(drawn, startPlugins, random)
-    if (hosted) arrangement.redrawStart(hosted)
-  }, [hostListIn, startPlugins, arrangement])
+  useOpeningStart({ arrangement, drawnAtOpen, hostListIn, startPlugins })
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord

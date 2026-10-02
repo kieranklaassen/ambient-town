@@ -55,6 +55,14 @@ that in the browser's storage (`ambient-live:start-plugins`); one with no Mix
 is left out. Only Mix is set, from 20% (small) to 36% (large); the rest is the
 plug-in's own default.
 
+The piece the app opens on is drawn before the host has said which plug-ins
+are here. Once it has, that piece gets its one draw in four, and where the
+draw lands on a hosted reverb the piece moves there with no undo step
+(`pages/live/use-opening-start.ts`): at once where the Mix is known from an
+earlier visit, a moment later on the first visit, and not at all after 15
+seconds. Only the piece as it opened moves. After Another, Plain, an undo, a
+new piece or anything painted it is someone's, and stays as it is.
+
 Opened where the plug-in is missing, the piece plays with a stand-in that
 passes the sound through: dry on the Master, never silent. The plate is at 0
 and can be turned up.
