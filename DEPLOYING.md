@@ -1,0 +1,123 @@
+# Deploying Ambient Live
+
+The production image runs Rails behind Thruster in one container, with Solid
+Queue inside Puma. The Vite bundle is built into the image. The SQLite
+databases and the uploaded samples live on one Docker volume. Kamal 2.12 routes
+traffic only after Rails answers `/up`, and kamal-proxy gets the Let's Encrypt
+certificate, so the app can share a server with other Kamal apps.
+
+The page is the owner's alone. Everything but the login page redirects to it,
+and the image refuses to start without `OWNER_PASSWORD`: the fallback password
+in `app/models/user.rb` is for development and is never used in production.
+
+## Configure the deployment
+
+Copy the two templates:
+
+```bash
+cp .kamal/deploy.env.example .kamal/deploy.env
+cp .kamal/secrets.example .kamal/secrets
+```
+
+In `.kamal/deploy.env`, replace every placeholder. The server, registry and
+SSH values are the ones your other Kamal apps use. Keep `KAMAL_SERVICE` stable
+after the first deploy: changing it creates a separate Kamal application with
+an empty volume. `KAMAL_IMAGE` is relative to the registry server; for GHCR it
+has the shape `github-user/ambient-live`. `KAMAL_PROXY_HOSTS` is the address
+people type, `ambient.kieranklaassen.com`, and is also the only host Rails
+answers to. `OWNER_EMAIL` is what you sign in with.
+
+`.kamal/secrets` resolves these from the shell or a password manager:
+
+| Secret | What it is |
+|---|---|
+| `KAMAL_REGISTRY_PASSWORD` | A token that can push to and pull from the registry. |
+| `RAILS_MASTER_KEY` | Read from `config/master.key`. |
+| `OWNER_PASSWORD` | The password you sign in with. Read once, when the owner account is created. |
+| `ANTHROPIC_API_KEY` | Optional. The key for the agent's chat; unset, the chat says it has no key. |
+
+Both local files are ignored by Git. Never commit registry tokens, the Rails
+master key, SSH private keys, or production environment files.
+
+Point the DNS name in `KAMAL_PROXY_HOSTS` at the server before the first
+deploy: Let's Encrypt issues the certificate only once the name resolves there.
+
+## First deployment
+
+```bash
+set -a
+source .kamal/deploy.env
+set +a
+
+export OWNER_PASSWORD='the password you will sign in with'
+
+bin/kamal config
+bin/kamal setup
+```
+
+The first boot creates the databases on the volume and the owner account with
+`OWNER_EMAIL` and `OWNER_PASSWORD`.
+
+## Subsequent deployments
+
+```bash
+set -a
+source .kamal/deploy.env
+set +a
+
+bin/kamal deploy
+```
+
+After deployment, check that Rails booted and that a visitor is turned away:
+
+```bash
+curl --fail --silent "https://ambient.kieranklaassen.com/up"
+curl --silent --head "https://ambient.kieranklaassen.com/" | grep --ignore-case "^location"
+```
+
+The second prints a `location` ending in `/session/new`. Then sign in.
+
+## Change the owner's password
+
+`OWNER_PASSWORD` is read only when the owner account is created, so changing
+the secret later does nothing. Change the password on the server:
+
+```bash
+bin/kamal console
+```
+
+```ruby
+User.owner.update!(password: "the new password")
+```
+
+## What is on the server
+
+The volume `ambient_live_storage` (mounted at `/rails/storage`) holds the
+SQLite databases and every uploaded sample. It is the only copy of the
+library; back it up with the rest of the server.
+
+Arrangements are not on the server. Each browser keeps its own in
+`localStorage`, so the arrangement made on one computer is not there on the
+next. The uploaded library is shared.
+
+Hosting plug-ins is the desktop app's job (`desktop/README.md`); the hosted
+page has no Plug-ins tab.
+
+## Check the image without deploying
+
+CI builds the image on every pull request, boots it and signs in. The same by
+hand, with Docker running:
+
+```bash
+docker build --tag ambient-live:test .
+script/test-container ambient-live:test
+```
+
+## Roll back
+
+List available releases and redeploy the last known-good image:
+
+```bash
+bin/kamal app containers
+bin/kamal rollback <VERSION>
+```
