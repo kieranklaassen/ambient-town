@@ -144,10 +144,15 @@ export function readShellEnvironment(
   const shell = platform === 'win32' ? null : shellOf(env)
   if (!shell) return Promise.resolve({})
   const mark = `ambient-town-${randomBytes(8).toString('hex')}`
-  // printf and "$NAME" read the same in zsh, bash and fish.
-  const script = `printf '%s\\n' ${[mark, ...names.map((name) => `"$${name}"`), mark].join(' ')}`
+  const shellName = basename(shell)
+  // printf reads the same in zsh, bash and fish. "${NAME-}" is an empty line
+  // where there is no such name, so a shell the person's own files put under
+  // `set -u` answers instead of stopping; fish, where a name never is unset,
+  // has no such form and needs none.
+  const read = (name) => (shellName === 'fish' ? `"$${name}"` : `"\${${name}-}"`)
+  const script = `printf '%s\\n' ${[mark, ...names.map(read), mark].join(' ')}`
   // zsh, bash and fish read the person's own files only when interactive.
-  const flags = /^(zsh|bash|fish)$/.test(basename(shell)) ? '-ilc' : '-lc'
+  const flags = /^(zsh|bash|fish)$/.test(shellName) ? '-ilc' : '-lc'
   return new Promise((resolve) => {
     let out = ''
     let child

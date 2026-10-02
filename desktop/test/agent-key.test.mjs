@@ -182,6 +182,15 @@ describe('a login shell', () => {
     assert.deepEqual(found, { ANTHROPIC_API_KEY: KEY })
   })
 
+  it('still answers in a shell whose own files turn on nounset', async (t) => {
+    if (!existsSync('/bin/bash')) return t.skip('no bash here')
+    writeFileSync(join(home, '.bash_profile'), `set -u\nexport ANTHROPIC_API_KEY=${KEY}\n`)
+    const found = await readShellEnvironment(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL'], {
+      env: { SHELL: '/bin/bash', HOME: home, PATH: process.env.PATH },
+    })
+    assert.deepEqual(found, { ANTHROPIC_API_KEY: KEY })
+  })
+
   it('gives up on a shell that never answers', async () => {
     const slow = join(home, 'slow-shell')
     writeFileSync(slow, '#!/bin/sh\nsleep 30\n')
