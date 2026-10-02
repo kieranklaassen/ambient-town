@@ -44,6 +44,8 @@ export class Renders {
   private readonly opening: Promise<RenderStore>
   private store: RenderStore | null = null
   private readonly tally: RenderCounts = { rendered: 0, read: 0 }
+  /** The signal each render under way is for, where it has one: a render given up on is not joined. */
+  private readonly waiting = new Map<string, AbortSignal>()
   private unnamed = 0
 
   constructor({ runner, store, warmer, sampleRate }: RendersOptions) {
@@ -111,23 +113,30 @@ export class Renders {
   audio(job: RenderJob, urgency: Urgency, signal?: AbortSignal): Promise<PlanarAudio> {
     const key = renderJobKey(job)
     // A job with no name is nobody else's: it is rendered for this ask alone.
-    const ask = `render:${key ?? `unnamed:${++this.unnamed}`}`
+    const named = `render:${key ?? `unnamed:${++this.unnamed}`}`
+    // The render under way was given up on by whoever it was for: this ask makes its own rather than joining one that will not land.
+    const ask = this.waiting.get(named)?.aborted ? `${named}:again:${++this.unnamed}` : named
     return this.warmer.ask(ask, urgency, async () => {
-      const store = await this.opening
-      if (key !== null) {
-        const kept = await store.audio(key).catch(() => null)
-        if (kept && kept.sampleRate === this.sampleRate) {
-          this.tally.read += 1
-          return kept
+      if (signal) this.waiting.set(ask, signal)
+      try {
+        const store = await this.opening
+        if (key !== null) {
+          const kept = await store.audio(key).catch(() => null)
+          if (kept && kept.sampleRate === this.sampleRate) {
+            this.tally.read += 1
+            return kept
+          }
         }
+        // Still nobody waiting for it and nobody about to: not worth the page's own thread.
+        if (!this.runner.offThread && this.warmer.urgencyOf(ask) === 'idle') throw new NotInBackground()
+        const audio = await this.runner.run(job, this.sampleRate, signal)
+        this.tally.rendered += 1
+        // Kept in the background: whoever waits has the audio now. A store that is full or gone loses nothing but next visit's time.
+        if (key !== null) void store.put(key, audio).catch(() => {})
+        return audio
+      } finally {
+        if (signal) this.waiting.delete(ask)
       }
-      // Still nobody waiting for it and nobody about to: not worth the page's own thread.
-      if (!this.runner.offThread && this.warmer.urgencyOf(ask) === 'idle') throw new NotInBackground()
-      const audio = await this.runner.run(job, this.sampleRate, signal)
-      this.tally.rendered += 1
-      // Kept in the background: whoever waits has the audio now. A store that is full or gone loses nothing but next visit's time.
-      if (key !== null) void store.put(key, audio).catch(() => {})
-      return audio
     })
   }
 

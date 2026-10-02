@@ -164,4 +164,35 @@ describe('Renders', () => {
     expect(run.mock.calls[0][2]).toBe(controller.signal)
     expect(renders.lanes).toBe(3)
   })
+
+  it('renders its own rather than joining a render whoever asked for it gave up on', async () => {
+    const lands: Array<() => void> = []
+    const run = vi.fn(
+      (_job: RenderJob, rate: number, signal?: AbortSignal) =>
+        new Promise<PlanarAudio>((resolve, reject) => {
+          lands.push(() => resolve({ sampleRate: rate, channels: [new Float32Array(8)] }))
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+        }),
+    )
+    const runner: RenderRunner = { lanes: 3, offThread: true, run, dispose: () => {} }
+    const renders = new Renders({
+      runner,
+      store: Promise.resolve(new MemoryRenderStore()),
+      warmer: new Warmer({ lanes: 3 }),
+      sampleRate: 48000,
+    })
+
+    const first = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', first.signal)
+    await tick()
+    expect(run).toHaveBeenCalledTimes(1)
+    // Stopped, and asked for again before the render it was for has settled.
+    first.abort()
+    const asked = renders.audio(job(pad.id), 'now', new AbortController().signal)
+    await expect(given).rejects.toThrow()
+    await tick()
+    expect(run).toHaveBeenCalledTimes(2)
+    lands[1]()
+    expect((await asked).channels[0]).toHaveLength(8)
+  })
 })

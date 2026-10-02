@@ -290,9 +290,12 @@ export class WarmIntent {
     // After the list has moved to its next row: that row is where the walk is now.
     this.env.frame(() => {
       const list = origin.closest(`[${WARM_LIST_ATTRIBUTE}]`) ?? origin
-      const current = list.querySelector<HTMLElement>(
-        `[${WARM_ATTRIBUTE}][aria-current="true"], [${WARM_ATTRIBUTE}][aria-selected="true"], [${WARM_ATTRIBUTE}][data-picked]`,
-      )
+      // The row the keys are on, which a list that also marks what is loaded (`aria-current` there) marks as the picked one.
+      const current =
+        list.querySelector<HTMLElement>(`[${WARM_ATTRIBUTE}][data-picked]`) ??
+        list.querySelector<HTMLElement>(
+          `[${WARM_ATTRIBUTE}][aria-current="true"], [${WARM_ATTRIBUTE}][aria-selected="true"]`,
+        )
       if (!current) return
       this.sayNeighbours(current, down ? 1 : -1, KEY_NEIGHBOURS, 1)
       this.say(current, 'near')

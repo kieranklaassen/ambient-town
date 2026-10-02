@@ -232,6 +232,17 @@ describe('WarmIntent', () => {
     expect(keys('near')).toHaveLength(5)
   })
 
+  it('readies the rows beside the row the keys are on, not beside a loaded row above it', () => {
+    const { holder, rows } = list(10, { kind: 'preset' })
+    const { frame, keys } = watcher()
+    // A preset list marks what is loaded with `aria-current` and the row the keys are on with `data-picked`.
+    rows[1].setAttribute('aria-current', 'true')
+    rows[5].setAttribute('data-picked', '')
+    holder.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    frame()
+    expect(keys('near').map(Number)).toEqual([4, 8, 7, 6, 5])
+  })
+
   it('walks up as well, and readies a row that takes the focus', () => {
     const { holder, rows } = list(10, { kind: 'preset' })
     const { frame, said, keys } = watcher()
