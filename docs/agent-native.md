@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-182 things a person can do: 173 an agent can do too, through 126 tools, and 9 only a person can.
+183 things a person can do: 174 an agent can do too, through 127 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -222,6 +222,7 @@ A new control needs its tool and its row:
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, File, New session (the New cell with an account), which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
+| Draw another start for the piece (its reverb, key and seed), or go back to a plain one | The empty field, Another and Plain under its first line | `set_start` | A new session is drawn one by itself. One undo step. The agent can also name the space and its size, and read what the piece started on. |
 | Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S | `save_session` | Rails app, signed in. |
 | See the sessions saved to the account and open one | Header, Open; Mod+O | `list_saved_sessions`, `open_session` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. Rails app, signed in. |
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
@@ -457,6 +458,7 @@ A new control needs its tool and its row:
 | `save_now` | Save now |  |
 | `get_performance` | Processor and memory | reads only |
 | `new_session` | Start a new session | cannot be undone |
+| `set_start` | Draw another start |  |
 | `list_saved_sessions` | List saved sessions | reads only |
 | `save_session` | Save the session |  |
 | `open_session` | Open a saved session | cannot be undone |

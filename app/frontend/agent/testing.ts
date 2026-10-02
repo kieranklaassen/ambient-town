@@ -22,6 +22,7 @@ import {
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
@@ -84,6 +85,8 @@ export interface TestHostOptions {
   performance?: PerformanceReading
   /** The desktop app's plug-in host; none, as in a browser tab, unless a test brings one. */
   plugins?: PluginHost | null
+  /** The hosted reverbs a start can land on; none, as in a browser tab, unless a test brings some. */
+  startPlugins?: readonly StartPlugin[]
 }
 
 export interface TestHost extends AgentHost {
@@ -509,6 +512,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     keySurface,
     noteRouter,
     plugins: options.plugins ?? null,
+    startPlugins: () => options.startPlugins ?? [],
     picks: createPickPrefs(null),
     // No MIDI under Node: a test that wants a Push puts a connection with a stand-in device here.
     push: new PushConnection({ host: { page: () => host, chords: () => null }, storage: null, usb: null }),
@@ -583,7 +587,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     saveNow: () => void log.push('save'),
     newSession: () => {
-      arrangement.replace()
+      // As the page does: on a start of its own where there is chance, the plain piece under test.
+      arrangement.replace(newPieceScore({ plugins: options.startPlugins ?? [] }))
       dropWaiting()
       page.selectedId = null
       kept = { ...kept, current: null }

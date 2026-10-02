@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import type { StorageLike } from '@kieranklaassen/live-mix'
+import type { Score, StorageLike } from '@kieranklaassen/live-mix'
+
+import { isUntouchedStart, newPieceScore } from '@/audio/piece-start'
 
 import { Arrangement, type ArrangementSnapshot } from './arrangement'
 import {
@@ -9,12 +11,31 @@ import {
   storeArrangement,
   type SaveState,
 } from './arrangement-storage'
+import { readSessionLink } from './saved-sessions'
 
 interface UseArrangement extends ArrangementSnapshot {
   arrangement: Arrangement
   saveState: SaveState
   /** Writes the save now instead of a moment after the last change. */
   saveNow: () => void
+  /** The piece was made as the page opened, on a start drawn then, and not read back from the browser. */
+  drawnAtOpen: boolean
+}
+
+/**
+ * What the page opens on: the piece the browser kept, or a new one on a start
+ * of its own (`audio/piece-start.ts`) when it kept none. A kept piece that is
+ * still exactly the start it was given is nobody's work yet, so another is
+ * drawn in its place: every time the app opens on nothing, it opens on
+ * something else. One that belongs to a saved session is left as it is.
+ * `drawn` says the piece was made now and not read back.
+ */
+export function openingScore(storage: StorageLike | null): { score: Score; drawn: boolean } {
+  const stored = readStoredArrangement(storage)
+  if (stored && (readSessionLink(storage) || !isUntouchedStart(stored))) {
+    return { score: stored, drawn: false }
+  }
+  return { score: newPieceScore(), drawn: true }
 }
 
 /**
@@ -23,7 +44,10 @@ interface UseArrangement extends ArrangementSnapshot {
  * each one.
  */
 export function useArrangement(storage: StorageLike | null): UseArrangement {
-  const [arrangement] = useState(() => new Arrangement(readStoredArrangement(storage) ?? undefined))
+  const [{ arrangement, drawnAtOpen }] = useState(() => {
+    const { score, drawn } = openingScore(storage)
+    return { arrangement: new Arrangement(score), drawnAtOpen: drawn }
+  })
   const subscribe = useCallback(
     (listener: () => void) => arrangement.onChange(listener),
     [arrangement],
@@ -65,5 +89,5 @@ export function useArrangement(storage: StorageLike | null): UseArrangement {
     }
   }, [arrangement, saveNow])
 
-  return { arrangement, ...snapshot, saveState, saveNow }
+  return { arrangement, ...snapshot, saveState, saveNow, drawnAtOpen }
 }
