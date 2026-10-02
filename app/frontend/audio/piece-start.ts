@@ -111,10 +111,12 @@ export const START_SPACES: readonly StartSpace[] = [
     name: 'Wash',
     deviceId: 'ether-reverb',
     weight: 2,
-    // Mixed in less the larger it is: this reverb grows louder the longer it
-    // rings, and under a held pad at 0.38 it came out 4 dB over what went in.
+    // A Freeverb: with its room at the top (size and decay together) its combs
+    // ring up on single low notes, 9 dB over the plain start on a held pad in
+    // an unlucky key. The largest setting stays under that, and is mixed in
+    // less than the small one.
     small: { mix: 0.25, decay: 1.2, damping: 0.55, predelayMs: 10, size: 0.3 },
-    large: { mix: 0.16, decay: 16, damping: 0.25, predelayMs: 40, size: 0.9 },
+    large: { mix: 0.2, decay: 8, damping: 0.25, predelayMs: 40, size: 0.78 },
     ratio: ['decay'],
   },
   {

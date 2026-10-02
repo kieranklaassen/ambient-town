@@ -75,14 +75,19 @@ on the real modules:
   4 dB of the dry phrase, peaks under -6 dBFS.
 
 How far a space is mixed in does little to the level (as the reverb comes up
-the dry sound goes down); what a long decay adds does. That is why Wash, the
-one space whose reverb grows louder the longer it rings, is mixed in less the
-larger it is (25% small, 16% large).
+the dry sound goes down); a reverb that rings up does. Wash is a Freeverb, and
+with its room at the top its combs ring on single low notes: its first largest
+setting came out 9 LU over the plain start on one piece. Its largest setting
+now stays under the top of the room (size 0.78, decay 8 s) and is mixed in
+less than its small one (25% small, 20% large).
 
 In the built app (headless Chromium, three painted factory sounds, a one-pass
-export of each space small and large): every start between 2.3 LU under and
-0.1 LU over the same piece with no reverb at all, true peaks under -4.7 dBTP;
-the plain start 2.0 LU under.
+export of each space small and large, `/mnt/project-files/ambient-live/start/check.mjs`):
+every start between 2.6 LU under and 0.2 LU over the same piece with no reverb
+at all, true peaks under -4 dBTP; the plain start 2.0 to 2.5 LU under. The
+factory sounds are rendered in the piece's key, so the largest Hall, Wash,
+Expanse and Shimmer were also exported in seven keys (`keys.mjs` there): from
+0.9 LU under to 1.3 LU over dry.
 
 A hosted plug-in cannot be rendered in a test; its Mix range is what keeps it
 in bounds.
