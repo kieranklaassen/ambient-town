@@ -13,6 +13,7 @@ import {
 } from '@/audio/audio-output'
 import type { LiveEngine } from '@/audio/live-engine'
 import { readOutputSettings, storeOutputSettings, type OutputSettings } from './audio-output-settings'
+import { microphoneRefusal } from './live-input-settings'
 
 /** What the hook needs of the browser; a test hands in its own. */
 export interface OutputEnvironment {
@@ -131,7 +132,14 @@ export function useAudioOutput({
         try {
           await engine.setOutputDevice(deviceId)
         } catch (failure) {
-          if (mountedRef.current) setError(failure instanceof Error ? failure.message : String(failure))
+          if (mountedRef.current) {
+            // The app's own reason passes through; a browser's is put in plain words.
+            setError(
+              failure instanceof Error && failure.name === 'Error' && failure.message
+                ? failure.message
+                : 'That output could not be opened. The sound stays where it was.',
+            )
+          }
           return false
         }
         setActive(deviceId)
@@ -188,13 +196,15 @@ export function useAudioOutput({
     if (mountedRef.current) setListed(devices)
     const { buffer } = settingsRef.current
     const sinkId = environment.supported ? wanted(devices) : null
+    // A size in frames is asked for as a length of time, which takes the device's rate; the smallest needs none.
+    const rateHz = buffer === 'min' ? null : environment.sampleRateOf(sinkId)
     runningBufferRef.current = buffer
     if (mountedRef.current) {
       setRunningBuffer(buffer)
       setResampledFromHz(null)
     }
     setActive(sinkId)
-    return { buffer, sinkId }
+    return { buffer, sinkId, rateHz }
   }, [environment, setListed, wanted, setActive])
 
   /** Picks the device to play to (null: the system's own); what is playing moves to it at once. */
@@ -235,9 +245,7 @@ export function useAudioOutput({
       if (mountedRef.current) setError(null)
     } catch (failure) {
       if (mountedRef.current) {
-        setError(
-          `The browser did not allow the microphone, so it shows no device names: ${failure instanceof Error ? failure.message : String(failure)}`,
-        )
+        setError(`${microphoneRefusal(failure)} Without it the browser gives no device names; the system output still plays.`)
       }
     }
     await refresh()

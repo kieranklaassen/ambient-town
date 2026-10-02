@@ -12,8 +12,9 @@
 /**
  * The buffer the output device is asked for. `min` is the smallest the device
  * gives (one render quantum, 128 frames, where it can); the numbers are frames
- * at 48 kHz, as a DAW names them. The browser rounds to what the device takes,
- * and `bufferFrames` reads what it gave.
+ * at the device's own rate, as a DAW names them. The browser rounds to what
+ * the device takes (a Mac goes in steps of 128; Linux takes 10 ms for anything
+ * above the smallest), and `bufferFrames` reads what it gave.
  */
 export const BUFFER_CHOICES = ['min', 256, 512, 1024, 2048] as const
 
@@ -26,12 +27,27 @@ export function isBufferChoice(value: unknown): value is BufferChoice {
   return (BUFFER_CHOICES as readonly unknown[]).includes(value)
 }
 
-/** The rate the buffer sizes are named at. */
-const NAMED_AT_HZ = 48000
+/** The rate a buffer size is reckoned at while the device's own is not known. */
+export const USUAL_RATE_HZ = 48000
 
-/** `AudioContextOptions.latencyHint` for a buffer: seconds, and 0 for the smallest there is. */
-export function latencyHintSec(buffer: BufferChoice): number {
-  return buffer === 'min' ? 0 : buffer / NAMED_AT_HZ
+/** One render quantum: the smallest buffer Web Audio has. */
+export const SMALLEST_BUFFER_FRAMES = 128
+
+/**
+ * `AudioContextOptions.latencyHint` for a buffer: seconds, and 0 for the
+ * smallest there is. The hint is a length of time, so a size in frames needs
+ * the rate of the device it is asked of. Half a frame is taken off, so that a
+ * browser rounding up to the device's next size lands on the size named and
+ * not one above it.
+ */
+export function latencyHintSec(buffer: BufferChoice, rateHz: number | null = null): number {
+  if (buffer === 'min') return 0
+  return (buffer - 0.5) / (rateHz !== null && rateHz > 0 ? rateHz : USUAL_RATE_HZ)
+}
+
+/** The frames a buffer choice names. */
+export function namedFrames(buffer: BufferChoice): number {
+  return buffer === 'min' ? SMALLEST_BUFFER_FRAMES : buffer
 }
 
 /** What a context is opened with. */
@@ -39,6 +55,8 @@ export interface OutputOptions {
   buffer: BufferChoice
   /** The device to play to; null is the system's own output. */
   sinkId: string | null
+  /** The rate that device runs at, where it could be told: the buffer is that many frames at this rate. */
+  rateHz?: number | null
 }
 
 export const DEFAULT_OUTPUT: OutputOptions = { buffer: DEFAULT_BUFFER, sinkId: null }
@@ -68,7 +86,7 @@ export function canChooseOutput(
  * on the system's output instead: the sound comes first.
  */
 export function openOutputContext(output: OutputOptions, make: ContextMaker = makeContext): AudioContext {
-  const latencyHint = latencyHintSec(output.buffer)
+  const latencyHint = latencyHintSec(output.buffer, output.rateHz ?? null)
   if (output.sinkId) {
     try {
       return make({ latencyHint, sinkId: output.sinkId })
@@ -111,6 +129,20 @@ export function systemOutputLabel(listed: readonly MediaDeviceInfo[]): string | 
 /** The buffer the device gave, in frames: `baseLatency` is that buffer's length. */
 export function bufferFrames(latency: { sampleRate: number; baseLatencySec: number }): number {
   return Math.round(latency.baseLatencySec * latency.sampleRate)
+}
+
+/**
+ * The buffer the device gave, when it is not the one named: a device takes
+ * only its own sizes and the browser rounds to them. Null while they agree.
+ */
+export function otherBufferGiven(
+  buffer: BufferChoice,
+  latency: { sampleRate: number; baseLatencySec: number } | null,
+): number | null {
+  if (!latency) return null
+  const given = bufferFrames(latency)
+  // `baseLatency` is a time: a frame either way is its rounding, not another size.
+  return given > 0 && Math.abs(given - namedFrames(buffer)) > 1 ? given : null
 }
 
 /** A device the browser names as a Bluetooth one, as Chrome does on a Mac: "… (Bluetooth)". */

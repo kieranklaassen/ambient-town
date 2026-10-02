@@ -113,3 +113,22 @@ export function takeLatency(input: {
   const into = input.trackLatencySec ?? ASSUMED_INPUT_LATENCY_SEC
   return { sec: Math.max(0, out + into), source: 'estimated' }
 }
+
+/** The browser's names for the ways a microphone is refused. */
+const NOT_ALLOWED = new Set(['NotAllowedError', 'SecurityError', 'PermissionDeniedError'])
+const NOT_FOUND = new Set(['NotFoundError', 'OverconstrainedError', 'DevicesNotFoundError'])
+const NOT_STARTED = new Set(['NotReadableError', 'AbortError', 'TrackStartError'])
+
+/**
+ * Why a microphone could not be opened, in the app's own words: a browser's
+ * own text ("Requested device not found") is not written for the person
+ * playing. A message the app wrote itself passes through.
+ */
+export function microphoneRefusal(failure: unknown): string {
+  const name = failure instanceof Error || failure instanceof DOMException ? failure.name : ''
+  if (NOT_ALLOWED.has(name)) return 'The microphone is not allowed on this page.'
+  if (NOT_FOUND.has(name)) return 'No microphone was found.'
+  if (NOT_STARTED.has(name)) return 'The microphone is in use elsewhere or could not be started.'
+  if (name === 'Error' && failure instanceof Error && failure.message) return failure.message
+  return 'The microphone could not be opened.'
+}

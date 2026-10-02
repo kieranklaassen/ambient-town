@@ -178,7 +178,7 @@ const NO_PLUGIN_HOST =
 
 function describePlugins(host: AgentHost) {
   if (!host.plugins) return { available: false, note: NO_PLUGIN_HOST }
-  const { status, plugins, failed, scanning, error, info, buffer } = host.plugins.state
+  const { status, plugins, failed, crashed, names, scanning, error, info, buffer } = host.plugins.state
   return {
     available: true,
     status,
@@ -194,6 +194,8 @@ function describePlugins(host: AgentHost) {
       kind: plugin.isInstrument ? 'instrument' : 'effect',
     })),
     couldNotLoad: failed,
+    // Left out of scans for crashing or never answering; a fresh scan tries them again.
+    leftOut: crashed.map((file) => names[file] ?? file),
   }
 }
 
@@ -552,7 +554,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_plugins',
     title: 'Read the plug-in host',
     description:
-      'The desktop app\'s plug-in host as its Plug-ins list shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could not load, and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
+      'The desktop app\'s plug-in host as its Plug-ins list shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could not load, plug-ins a scan left out for crashing or never answering (leftOut), and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
     area: 'devices',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -562,7 +564,7 @@ export const deviceTools: AgentTool[] = [
     name: 'scan_plugins',
     title: 'Scan for plug-ins',
     description:
-      'Looks through the standard plug-in folders for new plug-ins: the Plug-ins list\'s Scan. With fresh, forgets what was found before (failures included) and looks at every file again: Rescan all. A scan of many plug-ins takes minutes; this returns when it is done.',
+      'Looks through the standard plug-in folders for new plug-ins: the Plug-ins list\'s Scan. With fresh, forgets what was found before (failures and plug-ins left out included) and looks at every file again: Rescan all. A plug-in that crashes or never answers while it is scanned is left out and the scan goes on. A scan of many plug-ins takes minutes; this returns when it is done.',
     area: 'devices',
     input: object({ fresh: boolean('Forget what was found and look at every file again.') }),
     run: async (args: { fresh?: boolean }, host) => {

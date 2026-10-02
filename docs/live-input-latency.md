@@ -41,10 +41,18 @@ Settings, Audio (`pages/live/audio-settings.tsx`, `use-audio-output.ts`,
   Safari and Firefox cannot choose an output and play to the system's.
 - **In** is the same input picker as the Mic tab.
 - **Buf** is the buffer the output device is asked for: `Min` (one render
-  quantum, 128 frames, where the device gives it), 256, 512, 1k, 2k frames
-  as named at 48 kHz. It is fixed when audio starts, so a change starts the
-  app again (the piece is kept). The line under it reads what the device
-  gave: rate, frames, milliseconds out.
+  quantum, 128 frames, where the device gives it), 256, 512, 1k, 2k frames.
+  It is fixed when audio starts, so a change starts the app again (the
+  piece is kept). The line under it reads what the device gave: rate,
+  frames, milliseconds out.
+- A browser takes the buffer as a length of time (`latencyHint`, seconds),
+  so a size in frames is asked for at the rate of the device it is asked of
+  (read from a throwaway context before the real one opens; 48 kHz where
+  that fails), less half a frame so that rounding up lands on the size
+  named. Chrome on a Mac rounds up to steps of 128 frames, so 256 gives 256
+  there at any rate. Chromium on Linux gives 10 ms (441 frames at 44.1 kHz)
+  for anything above the smallest. When what the device gave is not the size
+  named, a note says so: "Asked for 256 frames; this output gave 441."
 - Notes appear for what no setting removes: a Bluetooth headset in call mode
   (its microphone is in use, so it plays mono at 16 kHz), Bluetooth of any
   kind (its own delay, which the browser cannot see), and an output running
@@ -140,6 +148,11 @@ processing; an audio interface reports far less, and none was connected, so
 that figure is not measured. A context built with `sinkId` took the device's
 own rate (48 kHz on the speakers while the system default sat at 16 kHz);
 `setSinkId` on a running context keeps the context's rate.
+
+How the Mac rounds a hint, read on the headset at 16 kHz: 2.67 and 5.33 ms
+gave 128 frames, 10.67 ms gave 256, 21.33 ms gave 384, 42.67 ms gave 768,
+`'playback'` gave 512. That is the hint times the rate, rounded up to the
+next multiple of 128.
 
 A `sinkId` the browser cannot open does not throw from the constructor: the
 context fires `error`, sits suspended and reads `sinkId` as `''`; `resume()`

@@ -24,7 +24,7 @@
 
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, extname, join, resolve, sep } from 'node:path'
+import { delimiter, dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
@@ -153,8 +153,19 @@ function hostBinary() {
   return existsSync(named) && statSync(named).isDirectory() ? pluginHostBinaryPath(named) : named
 }
 
+/**
+ * `AMBIENT_LIVE_PLUGIN_FOLDERS` names the only folders a scan looks in, set
+ * apart like PATH: no standard folders then, and no Audio Units, which the
+ * system lists and no folder holds. For a machine where a scan of everything
+ * installed is not wanted, and for the test, which has plug-ins of its own.
+ */
+function pluginFolders() {
+  const named = (process.env.AMBIENT_LIVE_PLUGIN_FOLDERS ?? '').split(delimiter).filter(Boolean)
+  return named.length > 0 ? named.map((folder) => resolve(folder)) : null
+}
+
 /** What the page is told about its surroundings, through the preload script. */
-const desktop = { host: null, pluginHostError: null, bridge: null }
+const desktop = { host: null, pluginHostError: null, pluginFolders: pluginFolders(), bridge: null }
 let pluginHost = null
 let bridge = null
 
