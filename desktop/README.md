@@ -80,8 +80,14 @@ app in a folder.
    host's state, what it found, and **Scan**. **Mix** at the top goes back. The first launch scans by itself; **Rescan
    all** looks again at plug-ins that failed before. A scan runs in a process of its own beside the host: a
    plug-in that crashes or never answers while it is looked at is left out, named under **left out**, and the scan
-   goes on with the rest. What it finds joins the lists every few seconds, and a scan the app was quit in the
-   middle of carries on at the next launch.
+   goes on with the rest. It and a file no plug-in could be loaded from are kept between launches and not opened
+   again by a scan; **Try again** on its row looks at that one once more, for after an update or once its licence
+   is in place. What it finds joins the lists every few seconds, and a scan the app was quit in the
+   middle of carries on at the next launch. **Stop** ends a scan that is running and keeps what it found; after
+   that nothing scans by itself, at a later launch either, until **Scan** is pressed, which carries on from
+   there. On a Mac a scan keeps the windows its plug-ins open off the screen: one that asks for its licence in
+   a dialog waits unseen and is left out. Start the app with `LIVE_MIX_SCAN_WINDOWS=1` to see those dialogs,
+   for a plug-in that can only be authorised from one.
 2. Audio starts with the app. Press **Chain** at the foot of a strip in the
    Mix (the master, a sound, Keys or Mic) and open **Add effect** at the end
    of the chain: plug-ins are in its list, and a chip
@@ -210,7 +216,7 @@ engine's load. `docs/performance-meter.md` has the rest.
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, a
-launch without the host, and the agent window's key: none in an empty home, a
+launch without the host, a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
 key from the clipboard, a conversation with a tool call through it, a key a
 login bash exports, the switch, and another model picked in Settings and by
 an agent. The keys there are made up and the model
@@ -242,6 +248,7 @@ opened from the Finder with a key in `~/.zshrc`.
 | `ANTHROPIC_API_BASE`       | Another host speaking Anthropic's API; it is sent the key       |
 | `AMBIENT_LIVE_HOME`        | Another folder than `~/.ambient-live` for the bridge's file, the given key and the picked model |
 | `AMBIENT_LIVE_PLUGIN_FOLDERS` | The only folders a scan looks in, set apart like `PATH`; no standard folders and no Audio Units then |
+| `LIVE_MIX_SCAN_WINDOWS`    | `1` lets the windows show that plug-ins open while they are scanned (Mac); they are kept off the screen otherwise |
 | `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
 
 In the packaged app the page and the host come from inside it and the first

@@ -34,6 +34,7 @@ import {
   boolean,
   fail,
   integer,
+  list,
   object,
   round,
   string,
@@ -178,13 +179,16 @@ const NO_PLUGIN_HOST =
 
 function describePlugins(host: AgentHost) {
   if (!host.plugins) return { available: false, note: NO_PLUGIN_HOST }
-  const { status, plugins, failed, crashed, names, scanning, error, info, buffer } = host.plugins.state
+  const { status, plugins, failed, crashed, names, scanning, stopped, error, info, buffer } =
+    host.plugins.state
   return {
     available: true,
     status,
     ...(info ? { formats: info.formats } : {}),
     ...(error ? { error } : {}),
     ...(scanning ? { scanning } : {}),
+    // A scan was stopped: the list may not be all there is until scan_plugins carries on.
+    ...(stopped ? { scanStopped: true } : {}),
     buffer,
     plugins: plugins.map((plugin) => ({
       deviceId: plugin.id,
@@ -193,9 +197,10 @@ function describePlugins(host: AgentHost) {
       format: plugin.format,
       kind: plugin.isInstrument ? 'instrument' : 'effect',
     })),
-    couldNotLoad: failed,
-    // Left out of scans for crashing or never answering; a fresh scan tries them again.
-    leftOut: crashed.map((file) => names[file] ?? file),
+    // Neither is opened by a scan again: scan_plugins with retry gives named ones another go.
+    couldNotLoad: failed.map((file) => ({ name: names[file] ?? file, file })),
+    // Left out of scans for crashing or never answering.
+    leftOut: crashed.map((file) => ({ name: names[file] ?? file, file })),
   }
 }
 
@@ -554,7 +559,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_plugins',
     title: 'Read the plug-in host',
     description:
-      'The desktop app\'s plug-in host as its Plug-ins list shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could not load, plug-ins a scan left out for crashing or never answering (leftOut), and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
+      'The desktop app\'s plug-in host as its Plug-ins list shows it: whether it runs, the VST3 and Audio Unit plug-ins it found (each is a device id for add_effect or set_instrument once audio runs), files it could load no plug-in from (couldNotLoad), plug-ins a scan left out for crashing or never answering (leftOut), and the buffer. In a browser tab there is no host: plug-ins need the desktop app.',
     area: 'devices',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -564,18 +569,54 @@ export const deviceTools: AgentTool[] = [
     name: 'scan_plugins',
     title: 'Scan for plug-ins',
     description:
-      'Looks through the standard plug-in folders for new plug-ins: the Plug-ins list\'s Scan. With fresh, forgets what was found before (failures and plug-ins left out included) and looks at every file again: Rescan all. A plug-in that crashes or never answers while it is scanned is left out and the scan goes on. A scan of many plug-ins takes minutes; this returns when it is done.',
+      'Looks through the standard plug-in folders for new plug-ins: the Plug-ins list\'s Scan. With fresh, forgets what was found before (failures and plug-ins left out included) and looks at every file again: Rescan all. With retry, gives the named entries of couldNotLoad or leftOut another go and otherwise only looks at what is new: Try again. A plug-in that crashes or never answers while it is scanned is left out and the scan goes on; it and a file no plug-in loads from are kept between launches and not opened again. A scan of many plug-ins takes minutes; this returns when it is done.',
     area: 'devices',
-    input: object({ fresh: boolean('Forget what was found and look at every file again.') }),
-    run: async (args: { fresh?: boolean }, host) => {
+    input: object({
+      fresh: boolean('Forget what was found and look at every file again.'),
+      retry: list(
+        'Names or files from couldNotLoad or leftOut (get_plugins) to give another go. Not with fresh, which tries everything.',
+        { type: 'string' },
+      ),
+    }),
+    run: async (args: { fresh?: boolean; retry?: string[] }, host) => {
       const plugins = host.plugins ?? fail(NO_PLUGIN_HOST)
-      const { status, error } = plugins.state
+      const { status, error, failed, crashed, names } = plugins.state
       if (status !== 'ready' && status !== 'scanning') {
         fail(`The plug-in host is not running${error ? `: ${error}` : '.'}`)
+      }
+      if (args.retry && args.retry.length > 0 && args.fresh !== true) {
+        if (status === 'scanning') fail('A scan is running; try the plug-ins again when it is done.')
+        const out = [...failed, ...crashed]
+        const files = args.retry.map((asked) => {
+          const wanted = asked.trim().toLowerCase()
+          return (
+            out.find((file) => file.toLowerCase() === wanted) ??
+            out.find((file) => (names[file] ?? '').toLowerCase() === wanted) ??
+            fail(`"${asked}" is not among the plug-ins that could not be loaded or were left out.`)
+          )
+        })
+        await plugins.retry(files)
+        await host.settle()
+        return describePlugins(host)
       }
       await plugins.scan(args.fresh === true)
       await host.settle()
       return describePlugins(host)
+    },
+  },
+  {
+    name: 'stop_plugin_scan',
+    title: 'Stop the plug-in scan',
+    description:
+      'Ends the plug-in scan that is running: the Plug-ins list\'s Stop. What the scan found stays, and the plug-in it was on is not counted as left out. No scan starts by itself after that, at a later launch either, until scan_plugins is called or the person presses Scan, which carries on from where this one stopped. Says stopped: false when no scan was running.',
+    area: 'devices',
+    input: object({}),
+    run: async (_args, host) => {
+      const plugins = host.plugins ?? fail(NO_PLUGIN_HOST)
+      const stopped = plugins.state.status === 'scanning'
+      await plugins.stop()
+      await host.settle()
+      return { stopped, ...describePlugins(host) }
     },
   },
   {

@@ -506,15 +506,24 @@ const HOST_READY: PluginHostState = {
   crashed: [],
   names: {},
   scanning: null,
+  stopped: false,
   error: null,
   buffer: 'auto',
 }
 
 function hostProps(state: Partial<PluginHostState> = {}) {
   const onScan = vi.fn()
+  const onRetry = vi.fn()
+  const onStop = vi.fn()
   const onBufferChange = vi.fn()
-  const plugins: PluginsProps = { state: { ...HOST_READY, ...state }, onScan, onBufferChange }
-  return { plugins, onScan, onBufferChange }
+  const plugins: PluginsProps = {
+    state: { ...HOST_READY, ...state },
+    onScan,
+    onRetry,
+    onStop,
+    onBufferChange,
+  }
+  return { plugins, onScan, onRetry, onStop, onBufferChange }
 }
 
 describe('Plug-ins in the desktop app', () => {
@@ -601,6 +610,21 @@ describe('Plug-ins in the desktop app', () => {
     expect(screen.getByTestId('plugin-list').textContent).toContain(
       'Looking through the plug-in folders.',
     )
+    // While it runs, Stop stands where Rescan all does, and ends it.
+    expect(screen.queryByTestId('plugin-host-rescan')).toBeNull()
+    expect(screen.queryByTestId('plugin-host-stopped')).toBeNull()
+    const stop = screen.getByTestId('plugin-host-stop')
+    expect(infoOf(stop)).toBe('Stop scan')
+    fireEvent.click(stop)
+    expect(scanning.onStop).toHaveBeenCalledTimes(1)
+
+    // A scan that was stopped says so, and how to carry on.
+    rerender(<Strip plugins={hostProps({ stopped: true }).plugins} />)
+    expect(screen.queryByTestId('plugin-host-stop')).toBeNull()
+    expect(screen.getByTestId('plugin-host-rescan')).toBeTruthy()
+    expect(screen.getByTestId('plugin-host-stopped').textContent).toBe(
+      'The scan was stopped. Scan carries on from there.',
+    )
 
     rerender(<Strip plugins={hostProps({ failed: ['/plugins/Broken.vst3'] }).plugins} />)
     expect(screen.getByTestId('plugin-host-failed').textContent).toContain('1 could not be loaded')
@@ -610,21 +634,36 @@ describe('Plug-ins in the desktop app', () => {
     // What a scan left out is listed by the name the host gave it: an Audio
     // Unit is known by a code, not a file.
     const unit = 'AudioUnit:Effects/aufx,UAD1,UADx'
-    rerender(
-      <Strip
-        plugins={
-          hostProps({
-            crashed: [unit, '/plugins/Stuck.vst3'],
-            names: { [unit]: 'UAD Pure Plate' },
-          }).plugins
-        }
-      />,
-    )
+    const out = hostProps({
+      failed: ['/plugins/Broken.vst3'],
+      crashed: [unit, '/plugins/Stuck.vst3'],
+      names: { [unit]: 'UAD Pure Plate' },
+    })
+    rerender(<Strip plugins={out.plugins} />)
     const leftOut = screen.getByTestId('plugin-host-crashed').textContent
     expect(leftOut).toContain('2 left out: crashed or never answered')
     expect(leftOut).toContain('UAD Pure Plate')
     expect(leftOut).toContain('Stuck.vst3')
     expect(leftOut).not.toContain('aufx')
+
+    // Each has a Try again of its own, which asks for that one by its file.
+    const again = screen.getAllByTestId('plugin-host-retry') as HTMLButtonElement[]
+    expect(again.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Try Broken.vst3 again',
+      'Try UAD Pure Plate again',
+      'Try Stuck.vst3 again',
+    ])
+    expect(infoOf(again[1])).toBe('Try again')
+    fireEvent.click(again[1])
+    expect(out.onRetry.mock.calls).toEqual([[unit]])
+
+    // Not while a scan runs.
+    rerender(
+      <Strip
+        plugins={hostProps({ status: 'scanning', crashed: [unit], names: { [unit]: 'UAD Pure Plate' } }).plugins}
+      />,
+    )
+    expect((screen.getByTestId('plugin-host-retry') as HTMLButtonElement).disabled).toBe(true)
 
     rerender(
       <Strip
@@ -2637,6 +2676,38 @@ describe('The mix', () => {
     rerender(<Strip live={live} view="mix" rows={DEFAULT_DEVICE_ROWS} mix={{ channels }} />)
     expect(screen.queryByTestId('mix-hints')).toBeNull()
     expect(screen.getByTestId('mix-sounds').textContent).toBe('2')
+  })
+})
+
+describe('A strip of the Mix as a channel of a console', () => {
+  const strip = (id: string) => screen.getByTestId(`mixer-strip-${id}`)
+
+  it('has a fader with a cap and a meter lit in segments', () => {
+    render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+    for (const id of ['keys', 'master']) {
+      expect(strip(id).querySelector('.al-strip__level.lm-well')).not.toBeNull()
+      expect(strip(id).querySelector('.al-strip__fader .lm-fader--cap')).not.toBeNull()
+      expect(strip(id).querySelector('.lm-meter--segments')).not.toBeNull()
+    }
+  })
+
+  it('reads its scale as a ruler: numbers, the floor, 0 marked, and marks between', () => {
+    render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+    const scale = strip('keys').querySelector('.al-strip__scale')!
+    const numbers = [...scale.querySelectorAll('span')]
+    expect(numbers.at(-1)!.textContent).toBe('∞')
+    expect(numbers.filter((mark) => mark.hasAttribute('data-unity')).map((mark) => mark.textContent)).toEqual(['0'])
+    expect(scale.querySelectorAll('i')).toHaveLength(6)
+  })
+
+  it('shows the held peak beside the level, and nothing held before any sound', () => {
+    render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+    const peak = screen.getByTestId('mixer-strip-keys-peak')
+    expect(peak.tagName).toBe('OUTPUT')
+    expect(peak.textContent).toBe('−∞')
+    expect(peak.hasAttribute('data-hot')).toBe(false)
+    // The Master has its Peak and RMS rows already.
+    expect(screen.queryByTestId('mixer-strip-master-peak')).toBeNull()
   })
 })
 

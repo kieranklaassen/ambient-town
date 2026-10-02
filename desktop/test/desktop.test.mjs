@@ -40,11 +40,14 @@ import { _electron as electron } from 'playwright-core'
 import {
   pluginHostBinaryPath,
   pluginHostTestPluginsDir,
+  pluginHostTroublePluginDir,
 } from '@kieranklaassen/live-mix/native/shell'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const hostBuild = resolve(process.env.AMBIENT_LIVE_PLUGIN_HOST ?? join(desktop, 'build', 'host'))
 const testPlugins = pluginHostTestPluginsDir(hostBuild)
+// The test plug-in that goes wrong when the host's surroundings tell it to.
+const troublePlugin = pluginHostTroublePluginDir(hostBuild)
 const site = join(desktop, '..', 'standalone', 'dist', 'index.html')
 
 /** The packaged app's executable, when the test is pointed at one. */
@@ -96,6 +99,8 @@ function makeHome() {
   for (const bundle of bundles(testPlugins)) {
     cpSync(bundle, join(folder, bundle.split(/[\\/]/).pop()), { recursive: true })
   }
+  // A bundle by its name with nothing in it: the scan can load no plug-in from it.
+  mkdirSync(join(folder, 'Broken.vst3'))
   return home
 }
 
@@ -436,6 +441,11 @@ describe('Ambient Town desktop', { skip }, () => {
       rows.join(' | '),
     )
     assert.match(await page.getByTestId('plugin-host-formats').textContent(), /VST3/)
+    // The bundle with nothing in it is named, and nothing crashed or hung.
+    const failed = page.getByTestId('plugin-host-failed')
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    assert.match(await failed.textContent(), /Broken/)
+    assert.equal(await page.getByTestId('plugin-host-crashed').count(), 0)
   })
 
   it('loads a plug-in on the master and runs the sound through it', async () => {
@@ -595,6 +605,19 @@ describe('Ambient Town desktop', { skip }, () => {
     await app.close()
     ;({ app, page, problems } = await launch(home))
     await waitForPlugins(page)
+    // The host kept what it could not load: it is named again with no scan run,
+    const failed = page.getByTestId('plugin-host-failed')
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    // and Try again looks at that one once more. It still holds no plug-in.
+    await failed.locator('summary').click()
+    await failed.getByRole('button', { name: 'Try Broken again' }).click()
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=plugin-host-status]')?.getAttribute('data-status') ===
+        'ready',
+    )
+    assert.match(await failed.textContent(), /1 could not be loaded/)
+    assert.equal(await page.getByTestId('plugin-row').count(), 2)
     // Audio starts with the app; the header's dot says when it is running.
     await page.getByTestId('audio-started').waitFor()
     await show(page, 'master')
@@ -675,6 +698,53 @@ describe('Ambient Town desktop without its plug-in host', { skip: skip || Boolea
     }
   })
 })
+
+// The trouble plug-in comes with the host's test plug-ins; a packaged app is not built with them.
+describe(
+  'Ambient Town desktop with a plug-in that never finishes',
+  { skip: skip || Boolean(packaged) || !existsSync(troublePlugin) },
+  () => {
+    const stoppedLine = 'The scan was stopped. Scan carries on from there.'
+
+    it('stops the scan when asked, keeps what it found, and scans no more by itself', async () => {
+      const home = makeHome()
+      for (const bundle of bundles(troublePlugin)) {
+        cpSync(bundle, join(pluginFolder(home), basename(bundle)), { recursive: true })
+      }
+      // The plug-in keeps a processor busy for as long as it is looked at,
+      // which only the scan's two minutes for a plug-in would end.
+      const surroundings = { LIVE_MIX_TEST_TROUBLE: 'spin' }
+      let { app, page } = await launch(home, surroundings)
+      try {
+        await show(page, 'plugins')
+        const status = page.getByTestId('plugin-host-status')
+        await status.filter({ hasText: 'Scanning LiveMix Test Trouble' }).waitFor({ timeout: 60000 })
+        await page.getByTestId('plugin-host-stop').click()
+        await page.locator('[data-testid=plugin-host-status][data-status=ready]').waitFor()
+        assert.equal(await page.getByTestId('plugin-host-stopped').textContent(), stoppedLine)
+        // The two it had found are there, and the one it was on is not held against it.
+        assert.equal(await page.getByTestId('plugin-row').count(), 2)
+        assert.equal(await page.getByTestId('plugin-host-crashed').count(), 0)
+        assert.equal(await page.getByTestId('plugin-host-stop').count(), 0)
+
+        // The next launch reads the list and leaves it at that.
+        await app.close()
+        ;({ app, page } = await launch(home, surroundings))
+        await waitForPlugins(page)
+        assert.equal(await page.getByTestId('plugin-host-stopped').textContent(), stoppedLine)
+        await page.waitForTimeout(1500)
+        assert.equal(
+          await page.getByTestId('plugin-host-status').getAttribute('data-status'),
+          'ready',
+        )
+        assert.equal(await page.getByTestId('plugin-row').count(), 2)
+      } finally {
+        await app.close()
+        rmSync(home, { recursive: true, force: true })
+      }
+    })
+  },
+)
 
 /** What the app's bridge wrote for agents to find it by: its port and token. */
 async function bridgeState(home) {

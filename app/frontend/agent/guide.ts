@@ -34,6 +34,7 @@ Words the app uses, and you should use with the person:
 - Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument, or in the desktop app a channel another program sends over Ableton Link (get_live_input lists them). "master" is everything, and ends in a plate reverb.
 - Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.
 - Preset: an instrument with its settings and effects, loaded onto the instrument channel. Chain: effects only, loaded onto any channel.
+- Pack: a hundred presets across every instrument that share one idea of sound (list_packs). There are thousands of presets: read them a pack, an instrument or a category at a time (list_patches).
 - Mix: each painted sound has a strip with level, pan, mute and solo. Every strip has an EQ and a compressor one switch away, and the master a limiter, on from the start (set_strip_tools): made for long, sustained sound, so reach for them before a plain EQ or compressor.
 - Take: a recording, of the live input or of what was just played (keep_played). Recording (set_recording) runs with the loop: each pass lands as a take with its own stroke. A layer fade (set_input_source) turns earlier layers down.
 - Chords: a loop of four chords of the key that plays the instrument (get_chords). Each place holds one of the key's seven chords; swap_chord changes one while the rest play on.

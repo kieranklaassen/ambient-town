@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-172 things a person can do: 163 an agent can do too, through 121 tools, and 9 only a person can.
+175 things a person can do: 166 an agent can do too, through 123 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -283,7 +283,8 @@ A new control needs its tool and its row:
 | Generate a new sound in the key of the piece: a drone, a pad, a texture, a hit or a phrase, on any chord of the key or one chosen | Browser, Samples, Factory and Made: the row of kinds under the tabs, with the chord beside “New in” | `generate_sound` | A click draws a new seed. The agent can name the seed: the same seed, kind and chord in the same key is the same sound. |
 | Put another generated sound in the place of one | Made row of a generated sound, ↻ | `generate_sound` | With soundId: the same kind on the same chord from another seed. The strokes painted with the old one play the new. |
 | Delete a made sound | Made row, × | `delete_sound` |  |
-| Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` |  |
+| Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` | A long list draws 150 rows at a time, and more as its end is scrolled to or pressed. The agent reads on with limit and offset. |
+| Narrow the presets to one pack, to the factory presets or to every pack, and read what a pack is | Browser, Presets: the Pack bar under the search | `list_packs`, `list_patches` | Which pack the bar is on is the person's view, kept in the browser. The agent reads the packs with list_packs and one pack's presets with list_patches and pack. The packs' presets are fetched after the page is up; any tool call waits for them, as the bar's "fetch them again" does after a failed fetch. |
 | Search the presets and the chains, and narrow them to one kind | Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it | `list_patches` | The agent searches with query, type and category. What the field holds and which kind cell is lit are the person's view. |
 | Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | Browser, Presets and Chains: chips under the search | `list_patches`, `get_state`, `get_picks` | Which chip is lit is the person's view. get_state names the instrument on Keys; the groups that lead for a channel are CHAIN_GROUPS_FOR. |
 | Star a preset or a chain, and take the star off | Preset or chain row, the star at its end | `set_starred` | Keys are sound:<id> and chain:<id>. |
@@ -360,6 +361,8 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | See the plug-in host, the plug-ins it found, the files that failed and the plug-ins a scan left out | Device strip, Plug-ins | `get_plugins` |  |
 | Scan for plug-ins, or scan again from nothing | Plug-ins, Scan and Rescan all | `scan_plugins` |  |
+| Try a plug-in again that could not be loaded or was left out | Plug-ins, Try again on its row | `scan_plugins` |  |
+| Stop a plug-in scan that is running | Plug-ins, Stop while a scan runs | `stop_plugin_scan` |  |
 | Set the buffer plug-ins run at | Plug-ins, Buffer | `set_plugin_buffer` |  |
 | Use a plug-in as the instrument or as an effect | Instrument picker; Add effect picker, under Plug-ins | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
 | Open and close a plug-in's own window | Device panel, Edit | `open_device_window` | The window is the plug-in maker's and only the person can see into it; the agent turns the same parameters with update_effect and set_instrument_params. |
@@ -501,6 +504,7 @@ A new control needs its tool and its row:
 | Tool | What it does | |
 | --- | --- | --- |
 | `list_patches` | List presets and chains | reads only |
+| `list_packs` | List the preset packs | reads only |
 | `get_patch` | Read a preset or chain | reads only |
 | `load_preset` | Load a preset | needs audio |
 | `load_chain` | Load a chain | needs audio |
@@ -557,6 +561,7 @@ A new control needs its tool and its row:
 | `open_device_window` | Open a plug-in's own window | needs audio |
 | `get_plugins` | Read the plug-in host | reads only |
 | `scan_plugins` | Scan for plug-ins |  |
+| `stop_plugin_scan` | Stop the plug-in scan |  |
 | `set_plugin_buffer` | Set the plug-in buffer |  |
 
 ### Playing

@@ -17,6 +17,7 @@ import {
 
 import {
   PLUGIN_BUFFER_STORAGE_KEY,
+  PLUGIN_SCAN_STOPPED_STORAGE_KEY,
   PluginHost,
   onDesktopClose,
   pluginFolders,
@@ -201,22 +202,54 @@ describe('PluginHost', () => {
     expect(host.state.scanning).toBeNull()
   })
 
-  it('says which plug-ins a scan left out, by the names the host gave them', async () => {
-    const fake = new FakePluginHost({ crashed: ['/plugins/Stuck.vst3'] })
+  it('says which plug-ins were left out from the start, by the names the host gave them', async () => {
+    // The host keeps them between launches: no scan is needed to know.
+    const fake = new FakePluginHost({
+      crashed: ['/plugins/Stuck.vst3'],
+      failed: ['/plugins/Empty.vst3'],
+    })
     const { host } = rig(fake)
     await host.open()
-    expect(host.state.crashed).toEqual([])
+    expect(fake.calls('scan')).toHaveLength(0)
+    expect(host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
+    expect(host.state.failed).toEqual(['/plugins/Empty.vst3'])
+    expect(host.state.names).toEqual({
+      '/plugins/Stuck.vst3': 'Stuck',
+      '/plugins/Empty.vst3': 'Empty',
+    })
     await host.scan()
     expect(host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
-    expect(host.state.names['/plugins/Stuck.vst3']).toBe('Stuck')
-    expect(host.state.failed).toEqual(['/plugins/Broken.vst3'])
+    expect(host.state.failed).toEqual(['/plugins/Empty.vst3', '/plugins/Broken.vst3'])
 
-    // One the host names both ways is listed once, as left out.
-    const both = rig(new FakePluginHost({ crashed: ['/plugins/Broken.vst3'] }))
+    // One a host names both ways is listed once, as left out.
+    const both = rig(
+      new FakePluginHost({ crashed: ['/plugins/Stuck.vst3'], failed: ['/plugins/Stuck.vst3'] }),
+    )
     await both.host.open()
-    await both.host.scan()
-    expect(both.host.state.crashed).toEqual(['/plugins/Broken.vst3'])
+    expect(both.host.state.crashed).toEqual(['/plugins/Stuck.vst3'])
     expect(both.host.state.failed).toEqual([])
+  })
+
+  it('gives a plug-in that was left out another go, and only that one', async () => {
+    const fake = new FakePluginHost({ crashed: ['/plugins/Stuck.vst3', '/plugins/Other.vst3'] })
+    const { host, seen } = rig(fake)
+    await host.open()
+    await host.retry([])
+    expect(fake.calls('scan')).toHaveLength(0)
+
+    await host.retry(['/plugins/Stuck.vst3'])
+    expect(fake.calls('scan').map((call) => call.params)).toEqual([
+      { rescan: false, retry: ['/plugins/Stuck.vst3'] },
+    ])
+    expect(seen).toEqual(['connecting', 'ready', 'scanning', 'ready'])
+    expect(host.state.crashed).toEqual(['/plugins/Other.vst3'])
+
+    // Not while a scan runs: the scan that is running is not asked twice.
+    const scan = host.scan()
+    await host.retry(['/plugins/Other.vst3'])
+    await scan
+    expect(fake.calls('scan')).toHaveLength(2)
+    expect(host.state.crashed).toEqual(['/plugins/Other.vst3'])
   })
 
   it('carries on a scan that was cut short, although the host has a list', async () => {
@@ -228,6 +261,48 @@ describe('PluginHost', () => {
     expect(seen).toEqual(['connecting', 'ready', 'scanning'])
     await host.whenIdle()
     expect(fake.calls('scan').map((call) => call.params)).toEqual([{ rescan: false }])
+  })
+
+  it('stops a scan that is running, keeps what it found, and does not start one by itself again', async () => {
+    const fake = new FakePluginHost({ scanUnfinished: true, holdScans: true })
+    const { host, storage, seen } = rig(fake)
+    await host.open()
+    expect(host.state.status).toBe('scanning')
+    expect(host.state.stopped).toBe(false)
+
+    await host.stop()
+    expect(fake.calls('stopScan')).toHaveLength(1)
+    expect(seen).toEqual(['connecting', 'ready', 'scanning', 'ready'])
+    expect(host.state.plugins).toHaveLength(2)
+    expect(host.state.stopped).toBe(true)
+    expect(storage.values.get(PLUGIN_SCAN_STOPPED_STORAGE_KEY)).toBe('1')
+    // Nothing to stop now.
+    await host.stop()
+    expect(fake.calls('stopScan')).toHaveLength(1)
+
+    // At the next launch the host still says its list is not all there is,
+    // and nothing scans until it is asked for.
+    const later = rig(new FakePluginHost({ scanUnfinished: true, holdScans: true }), storage)
+    await later.host.open()
+    expect(later.host.state.status).toBe('ready')
+    expect(later.host.state.stopped).toBe(true)
+    expect(later.fake.calls('scan')).toHaveLength(0)
+
+    // Scan carries on, and takes the mark away as it starts: quit in the
+    // middle of this one, the app carries it on at the launch after.
+    const scan = later.host.scan()
+    await vi.waitFor(() => expect(later.fake.calls('scan')).toHaveLength(1))
+    expect(later.host.state.stopped).toBe(false)
+    expect(storage.values.get(PLUGIN_SCAN_STOPPED_STORAGE_KEY)).toBe('0')
+    const quit = rig(new FakePluginHost({ scanUnfinished: true, holdScans: true }), storage)
+    await quit.host.open()
+    expect(quit.host.state.status).toBe('scanning')
+    expect(quit.fake.calls('scan')).toHaveLength(1)
+
+    expect(later.fake.finishScan()).toBe(true)
+    await scan
+    expect(later.host.state.stopped).toBe(false)
+    expect(storage.values.get(PLUGIN_SCAN_STOPPED_STORAGE_KEY)).toBe('0')
   })
 
   it('looks only in the folders it was given', async () => {

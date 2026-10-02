@@ -81,6 +81,10 @@ const HERE_INFO: Record<DeviceChannel | typeof PLUGINS_TAB.id, { title: string; 
 export interface PluginsProps {
   state: PluginHostState
   onScan: (fresh: boolean) => void
+  /** Give one plug-in a scan could not load, or left out, another go. */
+  onRetry: (file: string) => void
+  /** End the scan that is running, keeping what it found. */
+  onStop: () => void
   onBufferChange: (buffer: PluginBuffer) => void
 }
 
@@ -397,7 +401,7 @@ export default function DeviceStrip({
 
   return (
     <section
-      className={`workstation-region border-t border-al-rule bg-al-panel ${className}`}
+      className={`workstation-region lm-pane al-bottom border-t border-al-rule bg-al-panel ${className}`}
       style={style}
       data-testid="device-strip"
       data-fill-block-end=""
@@ -440,7 +444,7 @@ export default function DeviceStrip({
           className={
             narrow
               ? 'al-bar flex h-5 shrink-0 items-stretch'
-              : 'flex w-[120px] shrink-0 flex-col border-r border-al-border'
+              : 'al-mix-side flex w-[120px] shrink-0 flex-col border-r border-al-border'
           }
           data-testid="strip-side"
         >
@@ -449,7 +453,7 @@ export default function DeviceStrip({
               <div className={narrow ? 'contents' : 'flex h-5 shrink-0 items-stretch'}>
                 <h2
                   id="strip-view-mix"
-                  className={narrow ? 'al-here flex-[0_0_60px]' : 'al-here min-w-0 flex-1'}
+                  className={narrow ? 'al-here al-here--head flex-[0_0_60px]' : 'al-here al-here--head min-w-0 flex-1'}
                   data-testid="strip-view-title"
                   {...infoProps(
                     'Mix',

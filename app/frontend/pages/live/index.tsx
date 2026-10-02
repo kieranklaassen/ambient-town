@@ -36,6 +36,7 @@ import {
   strokeSounds,
 } from '@/audio/passes'
 import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
+import { loadPacks } from '@/audio/factory-packs'
 import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
@@ -154,6 +155,7 @@ import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { useDisplaySize } from './display-size'
+import Grit from './grit'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -1402,6 +1404,18 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
+
+  // The packs' presets are a script of their own (factory-packs.ts): fetched
+  // once the page is up, so the Presets list has them before it is opened.
+  useEffect(() => {
+    const fetch = () => void loadPacks().catch(() => undefined)
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(fetch, { timeout: 2000 })
+      return () => cancelIdleCallback(id)
+    }
+    const timer = setTimeout(fetch, 300)
+    return () => clearTimeout(timer)
+  }, [])
 
   // What is likely to be asked for next is made ready before it is: the row
   // the pointer is on or heading for, the rows an arrow key is walking
@@ -2819,7 +2833,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           />
         </AgentWindow>
         <header
-          className="workstation-region sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]"
+          className="workstation-region lm-pane al-top sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
           data-rows={layout.headerRows}
           data-menu={layout.menuBar ? (menuOpen ? 'open' : 'closed') : undefined}
@@ -3017,7 +3031,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             type="button"
             onClick={() => setInfoView(!infoView)}
             aria-pressed={infoView}
-            className={`al-cell w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
+            className={`al-cell al-gap w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
             data-testid="info-toggle"
             {...infoProps(
               'Info',
@@ -3452,6 +3466,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               ? {
                   state: pluginState,
                   onScan: (fresh) => void pluginHost.scan(fresh),
+                  onRetry: (file) => void pluginHost.retry([file]),
+                  onStop: () => void pluginHost.stop(),
                   onBufferChange: (buffer) => pluginHost.setBuffer(buffer),
                 }
               : null
@@ -3540,6 +3556,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPointerUp={endDrag}
           />
         </DeviceStrip>
+        <Grit scheme={scheme} />
       </main>
     </LiveMixProvider>
   )

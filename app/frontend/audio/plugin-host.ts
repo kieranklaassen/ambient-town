@@ -19,6 +19,7 @@ import {
   type NativeHostInfo,
   type NativePluginInfo,
   type NativeScanProgress,
+  type NativeScanResult,
 } from '@kieranklaassen/live-mix/native'
 
 /** Where the plug-in buffer choice is kept. */
@@ -35,6 +36,29 @@ export type PluginBuffer = (typeof PLUGIN_BUFFER_CHOICES)[number]
 interface StorageLike {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
+}
+
+/**
+ * Where it is kept that the person stopped a scan. While it says so, no scan
+ * starts by itself, at this launch or a later one: only Scan, Rescan all and
+ * Try again start one, and take the mark away.
+ */
+export const PLUGIN_SCAN_STOPPED_STORAGE_KEY = 'ambient-live:plugin-scan-stopped'
+
+export function readScanStopped(storage: StorageLike | null): boolean {
+  try {
+    return storage?.getItem(PLUGIN_SCAN_STOPPED_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function storeScanStopped(storage: StorageLike | null, stopped: boolean): void {
+  try {
+    storage?.setItem(PLUGIN_SCAN_STOPPED_STORAGE_KEY, stopped ? '1' : '0')
+  } catch {
+    // Storage is full or blocked: the mark lasts for the session.
+  }
 }
 
 export function readPluginBuffer(storage: StorageLike | null): PluginBuffer {
@@ -71,18 +95,26 @@ export interface PluginHostState {
   /** What the host said about itself: name, version, formats. */
   info: NativeHostInfo | null
   plugins: readonly NativePluginInfo[]
-  /** Files the last scan could not load. */
+  /**
+   * Files a scan could load no plug-in from, in the last scan or one before
+   * it. A scan does not open them again; a fresh one does, and `retry`.
+   */
   failed: readonly string[]
   /**
    * Plug-ins left out because they crashed or never answered while they were
    * scanned, in the last scan or one before it. A scan does not try them
-   * again; a fresh one does.
+   * again; a fresh one does, and `retry`.
    */
   crashed: readonly string[]
   /** What to call each entry of `failed` and `crashed`, where the host could tell. */
   names: Readonly<Record<string, string>>
   /** The plug-in being scanned, while a scan runs: its name, or its file. */
   scanning: string | null
+  /**
+   * The person stopped a scan and has not asked for one since: the list may
+   * not be all there is, and no scan starts by itself. Kept between launches.
+   */
+  stopped: boolean
   error: string | null
   buffer: PluginBuffer
 }
@@ -127,6 +159,23 @@ export function pluginFolders(): readonly string[] | null {
   return named.length > 0 ? named : null
 }
 
+/**
+ * What scans have left out, from a scan's answer or the host's own account.
+ * A host from before scans had a process of their own says neither `crashed`
+ * nor `names`, and the one after it counted a plug-in that ended a scan among
+ * its failures too: here it is listed once, with the ones left out.
+ */
+function leftOut(
+  known: Partial<NativeScanResult>,
+): Pick<PluginHostState, 'failed' | 'crashed' | 'names'> {
+  const crashed = known.crashed ?? []
+  return {
+    failed: (known.failed ?? []).filter((file) => !crashed.includes(file)),
+    crashed,
+    names: known.names ?? {},
+  }
+}
+
 /** How often the list is read again while a scan runs, so what it has found can be used. */
 const SCAN_LIST_EVERY_MS = 3000
 
@@ -153,6 +202,7 @@ const ABSENT: PluginHostState = {
   crashed: [],
   names: {},
   scanning: null,
+  stopped: false,
   error: null,
   buffer: 'auto',
 }
@@ -183,7 +233,11 @@ export class PluginHost {
     this.storage = options.storage ?? null
     this.connectClient = options.connect ?? ((address) => NativeHostClient.connect(address))
     this.folders = options.folders === undefined ? pluginFolders() : options.folders
-    this.current = { ...ABSENT, buffer: readPluginBuffer(this.storage) }
+    this.current = {
+      ...ABSENT,
+      buffer: readPluginBuffer(this.storage),
+      stopped: readScanStopped(this.storage),
+    }
     if (!this.address && options.problem) {
       this.current = { ...this.current, status: 'failed', error: options.problem }
     }
@@ -220,8 +274,9 @@ export class PluginHost {
    * time there is none, so the standard folders are scanned, and a scan that
    * was cut short (the app was quit in the middle) is carried on; that can
    * take minutes with many plug-ins, and nothing waits for it: this resolves
-   * once the known list is in, and the scan's finds arrive while it runs.
-   * Safe to call more than once.
+   * once the known list is in, and the scan's finds arrive while it runs. A
+   * scan the person stopped is not taken up again by itself: it waits for
+   * them to ask. Safe to call more than once.
    */
   open(): Promise<void> {
     if (!this.address) return Promise.resolve()
@@ -256,10 +311,12 @@ export class PluginHost {
         this.set({ scanning: progress.name || progress.file })
         void this.readListWhileScanning(client)
       })
-      const plugins = await client.plugins()
-      this.adopt(plugins)
-      this.set({ status: 'ready', info: client.info })
-      if (plugins.length === 0 || client.info.scanUnfinished) void this.scan()
+      // The list, and what earlier scans left out of it: the host keeps both.
+      const known = await client.known()
+      this.adopt(known.plugins)
+      this.set({ status: 'ready', info: client.info, ...leftOut(known) })
+      const unfinished = known.plugins.length === 0 || client.info.scanUnfinished === true
+      if (unfinished && !this.current.stopped) void this.startScan({ rescan: false })
     } catch (error) {
       this.set({
         status: 'failed',
@@ -274,35 +331,66 @@ export class PluginHost {
    * a scan, and looks at every file.
    */
   scan(fresh = false): Promise<void> {
+    return this.startScan({ rescan: fresh })
+  }
+
+  /**
+   * End the scan that is running. What it found stays, the plug-in it was
+   * on is not held against it, and no scan starts by itself after that, at
+   * a later launch either: Scan carries on from where this one stopped.
+   * Resolves once the scan has ended; nothing when none is running.
+   */
+  async stop(): Promise<void> {
+    const client = this.client
+    const job = this.scanJob
+    if (!client || !job) return
+    try {
+      await client.stopScan()
+    } catch {
+      // The host went away, which ends the scan too.
+    }
+    await job
+  }
+
+  /**
+   * Give plug-ins a scan could not load, or left out, another go: `files`
+   * are entries of `failed` or `crashed`. The scan looks at them and at what
+   * is new, not at what it knows. Nothing while a scan is running.
+   */
+  retry(files: readonly string[]): Promise<void> {
+    if (this.scanJob || files.length === 0) return Promise.resolve()
+    return this.startScan({ rescan: false, retry: files })
+  }
+
+  private startScan(options: { rescan: boolean; retry?: readonly string[] }): Promise<void> {
     const client = this.client
     if (!client || this.state.status === 'lost') return Promise.resolve()
     // One scan at a time: a second ask joins the one that is running.
-    this.scanJob ??= this.runScan(client, fresh).finally(() => {
+    this.scanJob ??= this.runScan(client, options).finally(() => {
       this.scanJob = null
     })
     return this.scanJob
   }
 
-  private async runScan(client: NativeHostClient, fresh: boolean): Promise<void> {
-    this.set({ status: 'scanning', error: null })
+  private async runScan(
+    client: NativeHostClient,
+    options: { rescan: boolean; retry?: readonly string[] },
+  ): Promise<void> {
+    // Any scan takes the mark of a stop away as it starts, not when it is
+    // done: one the app is quit in the middle of carries on at the next
+    // launch like any other. Only a scan that is stopped puts the mark back.
+    storeScanStopped(this.storage, false)
+    this.set({ status: 'scanning', error: null, stopped: false })
     this.listReadAt = Date.now()
     try {
       const result = await client.scan({
-        rescan: fresh,
+        ...options,
         ...(this.folders ? { paths: this.folders, defaultPaths: false } : {}),
       })
       this.adopt(result.plugins)
-      // A host from before scans had a process of their own says neither.
-      const crashed = result.crashed ?? []
-      this.set({
-        status: 'ready',
-        // The host counts a plug-in that ended this scan among its failures
-        // too; here it is listed once, with the ones left out.
-        failed: result.failed.filter((file) => !crashed.includes(file)),
-        crashed,
-        names: result.names ?? {},
-        scanning: null,
-      })
+      const stopped = result.stopped === true
+      if (stopped) storeScanStopped(this.storage, true)
+      this.set({ status: 'ready', ...leftOut(result), scanning: null, stopped })
     } catch (error) {
       // The host went away mid-scan: the close handler has said so already.
       if (this.state.status === 'lost') return

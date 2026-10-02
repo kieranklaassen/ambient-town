@@ -248,9 +248,9 @@
 
 /*
   The kit's fader and meter inside a mixer strip (`al-strip`, below). The
-  fader is as tall as the strip leaves it, wider than the kit's, and its fill
-  is soft: the meter beside it is the level, the fill only says where the
-  fader sits. Pan is a mark on a line, so its fader has no fill at all.
+  fader is as tall as the strip leaves it and wears the kit's cap: a slot and
+  a cap that rides it, with no fill, since the meter beside it is the level
+  and the cap only says where the fader sits. Pan is a mark on a line.
   Unlayered, like the rules above: the kit's own are.
 */
 .al-strip .lm-fader--vertical,
@@ -259,23 +259,8 @@
 }
 
 .al-strip .lm-fader--vertical .lm-fader__track {
-  width: 14px;
+  width: 24px;
   min-height: 0;
-}
-
-.al-strip .lm-fader--vertical .lm-fader__fill {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  max-height: 100%;
-  background: var(--lm-accent-soft);
-}
-
-.al-strip .lm-fader--vertical .lm-fader__thumb {
-  left: -1px;
-  right: -1px;
-  height: 5px;
-  transform: translateY(2.5px);
 }
 
 /* Too short a bar to hold a fader: the rows around it stay, the fader steps out. */
@@ -1428,19 +1413,30 @@
   /* The plates of a strip's effects, as squares in their colours: what the chain holds, read from the Mix. */
   .al-strip__plates {
     display: flex;
-    flex: 0 1 auto;
+    flex: 1 1 0;
     align-items: center;
-    gap: 1px;
+    gap: 2px;
     min-inline-size: 0;
     overflow: hidden;
   }
 
+  /* One with no look of its own wears the plain plate's ground. */
   .al-strip__plates > i {
     box-sizing: border-box;
     flex: 0 0 auto;
-    inline-size: 4px;
-    block-size: 8px;
+    inline-size: 8px;
+    block-size: 10px;
     border: 1px solid var(--lm-hairline);
+    background: var(--lm-raised);
+  }
+
+  .al-strip__chain-word {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .al-strip__count {
@@ -1638,13 +1634,13 @@
 
   .al-strip__fader {
     position: relative;
-    flex: 0 0 14px;
+    flex: 0 0 24px;
   }
 
   .al-strip__stop {
     position: absolute;
     inset-block-start: 1px;
-    inset-inline: 1px;
+    inset-inline: 9px;
     background: repeating-linear-gradient(
       -45deg,
       var(--lm-hairline) 0 1px,
@@ -2043,15 +2039,16 @@
   }
 
   /* The star that leads a row: an outline until the row is starred. */
-  /* An effect's plate colour on its row, so the list shows what the chain will. One without a look of its own keeps an empty square; the line round each keeps a dark plate in sight on a dark pane. */
+  /* An effect's plate colour on its row, so the list shows what the chain will. One without a look of its own wears the plain plate's ground; the line round each keeps a dark plate in sight on a dark pane. */
   .al-pick__plate {
     box-sizing: border-box;
     flex: 0 0 auto;
     align-self: center;
-    inline-size: 8px;
-    block-size: 8px;
-    margin-inline-start: 6px;
+    inline-size: 10px;
+    block-size: 10px;
+    margin-inline-start: 5px;
     border: 1px solid var(--lm-hairline);
+    background: var(--lm-raised);
   }
 
   .al-pick-star {
@@ -2199,3 +2196,322 @@
 }
 
 /* ---- end of the pickers ---- */
+
+/*
+  Hierarchy (design round 13). Three grounds: the bar is the lowest, panes
+  stand on it, and the field is the only sunken one. Unlike things stand a gap
+  apart on the bar's ground; a line is only for like things inside one group,
+  and it is a hairline. One fill, the accent, is kept for the thing in hand.
+  The grounds, lines and shades are the kit's (`--lm-bar`, `--lm-pane`,
+  `--lm-edge`, `lm-pane` and the rest), so every theme carries them.
+  Unlayered: these decide over the utilities a pane or a cell is written with.
+*/
+.workstation-shell {
+  background: var(--lm-bar);
+}
+
+/* A pane reads its own lines: `lm-pane` softens the kit's, and the shell's names follow. */
+.workstation-region.lm-pane {
+  --color-al-panel: var(--lm-panel);
+  --color-al-border: var(--lm-border);
+  --color-al-hairline: var(--lm-hairline);
+  --color-al-line: var(--lm-grid-line-strong);
+
+  border-color: var(--lm-bar);
+}
+
+/* The gaps between the panes: each pane's own edge, in the bar's ground. */
+.al-browser.workstation-region {
+  border-inline-end-width: 4px;
+  background: var(--lm-bar);
+}
+
+.al-field-pane.workstation-region {
+  border-inline-start-width: 0;
+  background: var(--color-al-chrome);
+}
+
+.al-info-pane.workstation-region {
+  border-block-start-width: 4px;
+  border-inline-end-width: 4px;
+}
+
+.al-bottom.workstation-region {
+  border-block-start-width: 4px;
+  background: var(--lm-bar);
+}
+
+/*
+  The top bar and the tools over the field: cells in blocks on the bar's
+  ground. The rule that closed every row is now a gap: two pixels of the bar's
+  ground over the top and the foot of each row, so two rows, and the bar and
+  the pane under it, stand four apart. A group starts a cell after the one
+  before it (`al-gap`), except where the bar folds into a menu.
+*/
+.al-top.workstation-region,
+.al-toolbar {
+  background: var(--lm-bar);
+}
+
+.al-top .al-topbar::after,
+.al-toolbar.al-wrapbar::after {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--lm-bar) 0 2px,
+    transparent 2px 18px,
+    var(--lm-bar) 18px 20px
+  );
+}
+
+.al-top .al-topbar > :not(.al-topbar__cells, .al-topbar__end, .al-topbar__notes),
+.al-top .al-topbar__cells > *,
+.al-top .al-topbar__end > *,
+.al-toolbar > :not(p) {
+  background-color: var(--lm-panel);
+  box-shadow:
+    inset 0 3px 0 var(--lm-light),
+    inset 0 -3px 0 var(--lm-shade-in);
+}
+
+.al-top:not([data-menu]) .al-gap,
+.al-toolbar .al-gap {
+  margin-inline-start: 20px;
+}
+
+/* The stroke in hand has a bar of its own under the tools. */
+.al-strokebar {
+  border-block-start: 4px solid var(--lm-bar);
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
+
+/*
+  Three ways to be on. Here: the tool in hand and the channel you are in keep
+  the accent (`al-cell--here`, `al-here`). Chosen: a tab, a value picked from
+  a row of values, the name of the view: the text ink and a line under it.
+  Switched on: a toggle, a tint of the accent and the text ink.
+*/
+.workstation-shell [role='tab'].al-cell--on,
+.workstation-shell [role='tab'].al-cell--on:hover:not(:disabled),
+.workstation-shell .al-tab--on,
+.workstation-shell .al-tab--on:hover,
+.workstation-shell [role='radio'].al-cell--on:not(.al-cell--here),
+.workstation-shell [role='radio'].al-cell--on:not(.al-cell--here):hover:not(:disabled),
+.workstation-shell .al-here--head {
+  background: transparent;
+  color: var(--lm-text);
+  box-shadow: inset 0 -2px 0 var(--lm-accent);
+}
+
+.workstation-shell [aria-pressed='true'].al-cell--on,
+.workstation-shell [aria-pressed='true'].al-cell--on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lm-accent) 26%, transparent);
+  color: var(--lm-text);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+/* In a bar the blocks have a ground of their own, and its row gaps cover two pixels at the foot. */
+.al-top [role='radio'].al-cell--on:not(.al-cell--here),
+.al-toolbar [role='radio'].al-cell--on:not(.al-cell--here) {
+  background: var(--lm-panel);
+  box-shadow: inset 0 -4px 0 var(--lm-accent);
+}
+
+.al-top [aria-pressed='true'].al-cell--on,
+.al-toolbar [aria-pressed='true'].al-cell--on {
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--lm-accent) 26%, transparent),
+      color-mix(in srgb, var(--lm-accent) 26%, transparent)
+    ),
+    var(--lm-panel);
+}
+
+/* The head of a pane: its first row, a ground of its own and small capitals. */
+.al-browser > .al-bar:first-child,
+.al-mix-side > :first-child,
+.al-info-pane .lm-info__header {
+  background: var(--lm-head);
+}
+
+.al-browser > .al-bar:first-child > [role='tab'],
+.workstation-shell .al-here--head,
+.al-info-pane .lm-info__title {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/*
+  The browser in four groups: where to look, what to make, what to show, and
+  the list. A list stands on its pane; only the search box is sunken.
+*/
+.al-browser > div {
+  background-color: var(--lm-panel);
+  box-shadow:
+    inset 0 1px 0 var(--lm-light),
+    0 1px 2px var(--lm-shade);
+}
+
+.al-browser > .al-search {
+  background-color: var(--lm-sunken);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+.al-browser > .al-list {
+  margin-block-start: 4px;
+  background-color: var(--lm-panel);
+}
+
+.al-browser > .al-browser__group-end {
+  margin-block-end: 4px;
+  border-block-end-width: 0;
+}
+
+/*
+  The Mix: its side column and every channel are blocks on the bar's ground,
+  a gap between them and an edge all round, so no two faders share a line.
+  The head of a strip wears the colour of its sound; the channel in hand has
+  the lit head and a lit edge.
+*/
+.al-bottom .al-mix,
+.al-bottom .al-mix__strips,
+.al-bottom .al-mix__gap {
+  background: var(--lm-bar);
+}
+
+.al-mix-side {
+  margin-inline-end: 4px;
+  border-inline-end: 1px solid var(--lm-edge);
+  background: var(--lm-panel);
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
+
+.al-mix .al-strip {
+  margin-inline-end: 4px;
+  border: 1px solid var(--lm-edge);
+  border-block-start: 0;
+  background: var(--lm-panel);
+  box-shadow:
+    0 1px 3px var(--lm-shade),
+    0 0 0 1px var(--lm-shade-in);
+}
+
+.al-mix > .al-strip:last-child {
+  margin-inline-end: 0;
+}
+
+.al-mix .al-strip > .al-strip__name {
+  padding-block-start: 2px;
+  background: linear-gradient(var(--lm-head), var(--lm-panel));
+  box-shadow: inset 0 3px 0 var(--al-strip-hue, var(--lm-edge));
+}
+
+.al-mix .al-strip--selected {
+  border-color: var(--lm-accent);
+}
+
+.al-mix .al-strip--selected > .al-strip__name,
+.al-mix .al-strip--selected > button.al-strip__name:hover {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+  box-shadow: none;
+}
+
+/* The band is the colour of the sound, so the dot that said it steps out. */
+.al-mix .al-strip__dot {
+  display: none;
+}
+
+/* The level: a well that holds the scale, the fader and the meter. */
+.al-mix .al-strip__level {
+  gap: 0;
+  margin: 4px;
+  padding: 10px 5px 8px 3px;
+}
+
+.al-mix .al-strip__scale {
+  flex: 0 0 30px;
+  margin: 0;
+  color: var(--lm-muted);
+}
+
+.al-mix .al-strip__scale > span {
+  inset-inline-end: 9px;
+}
+
+.al-mix .al-strip__scale > span[data-unity] {
+  color: var(--lm-text);
+}
+
+.al-mix .al-strip__scale > span::after {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: -9px;
+  inline-size: 6px;
+  block-size: 1px;
+  background: currentcolor;
+  content: '';
+}
+
+.al-mix .al-strip__scale > i {
+  position: absolute;
+  inset-inline-end: 0;
+  inline-size: 3px;
+  block-size: 1px;
+  background: var(--lm-dim);
+  transform: translateY(50%);
+}
+
+.al-mix .al-strip__level > .lm-meter {
+  margin-inline-start: 5px;
+}
+
+/* The foot: where the fader stands, and the highest peak. */
+.al-strip__foot {
+  gap: 0;
+  padding: 0;
+  border-block-start: 1px solid var(--lm-grid-line-strong);
+}
+
+.al-strip__foot > output {
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  block-size: 100%;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.al-strip__foot > .al-strip__db {
+  border-block-start: 0;
+}
+
+.al-strip__peak {
+  border-inline-start: 1px solid var(--lm-hairline);
+  color: var(--lm-muted);
+}
+
+.al-strip__peak[data-hot] {
+  color: var(--lm-meter-hot);
+}
+
+/* What is sunken goes in a little: the field. */
+.al-surface {
+  box-shadow: inset 0 2px 4px var(--lm-shade-in);
+}
+
+/*
+  The grit of a theme (`grit.tsx`): still pictures over the whole shell. They
+  take no pointer, and the shell's own stacking keeps them over the panes.
+*/
+.workstation-shell.sg-grid > .al-grit,
+.al-grit > i {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid > .al-grit {
+  z-index: 5;
+}
