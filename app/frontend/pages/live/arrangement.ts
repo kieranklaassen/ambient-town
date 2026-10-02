@@ -111,6 +111,7 @@ import {
   START_META,
   clampSize,
   drawStart,
+  isUntouchedStart,
   plainOps,
   readStart,
   startOps,
@@ -1363,10 +1364,15 @@ export class Arrangement {
   /**
    * Moves a piece nobody has touched yet onto another start, as if it had
    * been drawn that way: no undo step, because there is nothing of anyone's
-   * to go back to.
+   * to go back to. Refused, and false, once there is: a piece that is not
+   * exactly its start, or one with a step to undo or redo (Another on an
+   * empty piece leaves it exactly a start, and is still someone's choice).
    */
-  redrawStart(start: PieceStart): void {
-    this.amend(startOps(this.document.score, start), 'Start')
+  redrawStart(start: PieceStart): boolean {
+    const { score, canUndo, canRedo } = this.document
+    if (canUndo || canRedo || !isUntouchedStart(score)) return false
+    this.amend(startOps(score, start), 'Start')
+    return true
   }
 
   /**
