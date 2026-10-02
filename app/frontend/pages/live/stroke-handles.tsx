@@ -72,19 +72,21 @@ function handleInfo(part: ClipDragTarget) {
 interface OverlayProps {
   clip: SampleRegion
   pxPerSec: number
+  /** How tall a row of the field is drawn. */
+  rowPx: number
   children: ReactNode
   testId: string
   ref?: Ref<HTMLDivElement>
 }
 
-function StrokeOverlay({ clip, pxPerSec, children, testId, ref }: OverlayProps) {
-  const { width, height } = strokeSize(clip, pxPerSec)
+function StrokeOverlay({ clip, pxPerSec, rowPx, children, testId, ref }: OverlayProps) {
+  const { width, height } = strokeSize(clip, pxPerSec, rowPx)
   return (
     <div
       ref={ref}
       aria-hidden="true"
       className="pointer-events-none absolute z-[3]"
-      style={{ left: clip.startSec * pxPerSec, top: clip.row * ROW_PX, width, height }}
+      style={{ left: clip.startSec * pxPerSec, top: clip.row * rowPx, width, height }}
       data-testid={testId}
       data-for={clip.id}
     >
@@ -146,6 +148,8 @@ interface StrokeHandlesProps {
   /** The fades the stroke draws, crossfades included: where its handles are grabbed. */
   fades: ClipFades
   pxPerSec: number
+  /** How tall a row of the field is drawn. */
+  rowPx?: number
   /** The part under the pointer, or the one being dragged. */
   hot: ClipDragTarget | null
   /** The part a drag in flight has hold of. */
@@ -158,11 +162,18 @@ interface StrokeHandlesProps {
  * its level with a grip on it. While a fade is dragged it says how long it
  * is, and the level says what it is under the pointer and in a drag.
  */
-export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: StrokeHandlesProps) {
+export default function StrokeHandles({
+  clip,
+  fades,
+  pxPerSec,
+  rowPx = ROW_PX,
+  hot,
+  dragging,
+}: StrokeHandlesProps) {
   const { overlayRef, nameBox } = useNameBox(clip.id)
   // Where the level grip stood when a drag took it.
   const heldX = useRef<number | null>(null)
-  const { width, height } = strokeSize(clip, pxPerSec)
+  const { width, height } = strokeSize(clip, pxPerSec, rowPx)
   const shape = clipShape(clip, fades, width, height, 1 / pxPerSec, nameBox?.right)
   // Until its sound has decoded a stroke can only be moved.
   if (!shape.trimmable) return null
@@ -222,7 +233,13 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
   )
 
   return (
-    <StrokeOverlay clip={clip} pxPerSec={pxPerSec} testId="stroke-handles" ref={overlayRef}>
+    <StrokeOverlay
+      clip={clip}
+      pxPerSec={pxPerSec}
+      rowPx={rowPx}
+      testId="stroke-handles"
+      ref={overlayRef}
+    >
       {level && (
         // Clipped to the stroke's own shape, so the line ends where the rounded ends do.
         <div className="absolute inset-0 overflow-hidden" style={{ borderRadius: height / 2 }}>
@@ -283,6 +300,8 @@ export default function StrokeHandles({ clip, fades, pxPerSec, hot, dragging }: 
 interface AutomationGuideProps {
   clip: SampleRegion
   pxPerSec: number
+  /** How tall a row of the field is drawn. */
+  rowPx?: number
   /** Where a click would put a new point, in px inside the stroke. */
   ghost: readonly [number, number] | null
   /** Index of the point under the pointer or being dragged, or −1. */
@@ -294,8 +313,14 @@ interface AutomationGuideProps {
  * plays at while it has no points, a ghost of the point a click would add,
  * and a ring on the point the pointer has hold of.
  */
-export function AutomationGuide({ clip, pxPerSec, ghost, hotNode }: AutomationGuideProps) {
-  const { width, height } = strokeSize(clip, pxPerSec)
+export function AutomationGuide({
+  clip,
+  pxPerSec,
+  rowPx = ROW_PX,
+  ghost,
+  hotNode,
+}: AutomationGuideProps) {
+  const { width, height } = strokeSize(clip, pxPerSec, rowPx)
   const colour: CSSProperties = { stroke: 'var(--lm-automation)' }
   const flat = clip.automation.length === 0
   // The level line as the kit would draw it through a point: 5 px in from the top at full level.
@@ -303,7 +328,7 @@ export function AutomationGuide({ clip, pxPerSec, ghost, hotNode }: AutomationGu
   const hot = hotNode >= 0 ? automationPositions(clip.automation, width, height)[hotNode] : undefined
 
   return (
-    <StrokeOverlay clip={clip} pxPerSec={pxPerSec} testId="automation-guide">
+    <StrokeOverlay clip={clip} pxPerSec={pxPerSec} rowPx={rowPx} testId="automation-guide">
       {flat && (
         // Clipped to the stroke's own shape, so the line ends where the rounded ends do.
         <div className="absolute inset-0 overflow-hidden" style={{ borderRadius: height / 2 }}>

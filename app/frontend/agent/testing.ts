@@ -117,7 +117,6 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     startSec: 0,
     zoom: 1,
     follow: 'on',
-    fieldRows: 20,
     saveState: 'saved',
     unplayable: null,
     tool: 'select',

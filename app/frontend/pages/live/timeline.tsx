@@ -52,9 +52,10 @@ import {
 } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
-  ROW_PX,
+  ROOM_ROWS,
   dragSnapSec,
   createSampleRegion,
+  rowPxFor,
   snapSec,
   type AutomationPoint,
   type SampleRegion,
@@ -282,8 +283,6 @@ interface TimelineProps {
   recording?: readonly RecordingStroke[]
   /** The tool row above the ruler. */
   toolbar?: ReactNode
-  /** Told how many rows the field shows once it is laid out, and when that changes. */
-  onFieldRows?: (rows: number) => void
   className?: string
   style?: CSSProperties
 }
@@ -320,11 +319,13 @@ export default function Timeline({
   onPaintEnd,
   recording = NO_RECORDING,
   toolbar,
-  onFieldRows,
   className = '',
   style,
 }: TimelineProps) {
   const laneRef = useRef<HTMLDivElement>(null)
+  // The room the pane has for the field: as wide as the loop is drawn, and as
+  // tall as there is. The field is fitted into it, every row of the room.
+  const roomRef = useRef<HTMLDivElement>(null)
   // The pane the loop is seen through; zoomed in, the loop scrolls inside it.
   const viewRef = useRef<HTMLDivElement>(null)
   const [scrollPx, setScrollPx] = useState(0)
@@ -393,13 +394,13 @@ export default function Timeline({
   }
 
   useLayoutEffect(() => {
-    const lane = laneRef.current
-    if (!lane) return
+    const room = roomRef.current
+    if (!room) return
     const measure = () => {
       setSize((previous) =>
-        previous.width === lane.clientWidth && previous.height === lane.clientHeight
+        previous.width === room.clientWidth && previous.height === room.clientHeight
           ? previous
-          : { width: lane.clientWidth, height: lane.clientHeight },
+          : { width: room.clientWidth, height: room.clientHeight },
       )
       // A pane made narrower can push the scroll back by itself; that is no hand on it.
       const view = viewRef.current
@@ -411,7 +412,7 @@ export default function Timeline({
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
-    observer.observe(lane)
+    observer.observe(room)
     return () => observer.disconnect()
   }, [])
 
@@ -420,7 +421,7 @@ export default function Timeline({
   // what was looked at where it was.
   useLayoutEffect(() => {
     const view = viewRef.current
-    const lane = laneRef.current
+    const lane = roomRef.current
     const previousZoom = viewZoomRef.current
     viewZoomRef.current = zoom
     if (!view || !lane || previousZoom === zoom) return
@@ -458,7 +459,7 @@ export default function Timeline({
         const next = wheelZoom(zoomRef.current, event.deltaY * lines)
         if (next === zoomRef.current) return
         const bounds = view.getBoundingClientRect()
-        const lane = laneRef.current
+        const lane = roomRef.current
         const viewPx = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left))
         const pxPerSec = (lane?.clientWidth ?? 0) / LOOP_LENGTH_SEC
         // While the view scrolls along with the playhead there is no place to
@@ -487,7 +488,7 @@ export default function Timeline({
     if (!follow || !playing || !view || pxPerSec <= 0) followingRef.current = null
     if (!follow || !view || pxPerSec <= 0) return
     // Just laid out at another zoom: this runs again once the new width is known.
-    if (laneRef.current?.clientWidth !== size.width) return
+    if (roomRef.current?.clientWidth !== size.width) return
     const extent = {
       playheadPx: Math.round(playheadSec * pxPerSec),
       scrollLeft: view.scrollLeft,
@@ -520,11 +521,9 @@ export default function Timeline({
     const step = pxPerSec > 0 ? rulerStepSec(pxPerSec) : MAJOR_SEC
     return Array.from({ length: LOOP_LENGTH_SEC / step }, (_, i) => i * step)
   }, [pxPerSec])
-  const fieldRows = Math.max(1, Math.floor(size.height / ROW_PX))
-  const laidOut = size.height > 0
-  useEffect(() => {
-    if (laidOut) onFieldRows?.(fieldRows)
-  }, [laidOut, fieldRows, onFieldRows])
+  // The whole room in the pane, however tall the pane is: nothing painted is ever under its edge.
+  const rowPx = rowPxFor(size.height)
+  const fieldPx = ROOM_ROWS * rowPx
   // On a whole pixel, as the scroll is: followed, the playhead stands still to the pixel.
   const playheadPx = Math.round(playheadSec * pxPerSec)
   // The place the playhead was put shows once it has run on from there.
@@ -542,7 +541,7 @@ export default function Timeline({
     return {
       sec: (x / bounds.width) * LOOP_LENGTH_SEC,
       y,
-      row: Math.min(fieldRows - 1, Math.floor(y / ROW_PX)),
+      row: Math.min(ROOM_ROWS - 1, Math.floor(y / rowPx)),
     }
   }
 
@@ -565,7 +564,7 @@ export default function Timeline({
     const payload = readSampleDragData(event.dataTransfer)
     const at = locate(event)
     if (!payload || !at) return
-    onDropSample(payload, snapSec(at.sec), paintRow(at.y, brush?.rows ?? 2, fieldRows))
+    onDropSample(payload, snapSec(at.sec), paintRow(at.y, brush?.rows ?? 2, rowPx))
   }
 
   function handleFieldPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -651,7 +650,7 @@ export default function Timeline({
         startSec: span.startSec,
         durationSec: span.durationSec,
         sourceDurationSec: info?.durationSec,
-        row: paintRow(at.y, brush.rows, fieldRows),
+        row: paintRow(at.y, brush.rows, rowPx),
         rows: brush.rows,
         fixedLength: true,
       })
@@ -844,7 +843,8 @@ export default function Timeline({
       <div className="flex min-h-0 flex-1">
         <DepthRuler
           amount={depth}
-          heightPx={size.height}
+          heightPx={size.height > 0 ? fieldPx : 0}
+          rowPx={rowPx}
           marked={regions.find((region) => region.id === selectedId) ?? null}
         />
         <div className="relative flex min-w-0 flex-1 flex-col">
@@ -899,14 +899,22 @@ export default function Timeline({
                   {...PLAYHEAD_INFO}
                 />
               </div>
+              <div
+                ref={roomRef}
+                // What the rows do not fill (under a row's worth each) stays empty under the back of the room.
+                className="min-h-0 flex-1 overflow-hidden bg-al-panel"
+                data-testid="timeline-room"
+              >
               <PaintField
                 ref={laneRef}
                 columnPx={pxPerSec > 0 ? pxPerSec : undefined}
-                rowPx={ROW_PX}
+                  rowPx={rowPx}
                 majorColumns={MAJOR_SEC}
                 majorRows={2}
-                className="min-h-0 flex-1 touch-none select-none"
-                style={{ cursor: fieldCursor }}
+                  className="touch-none border-b border-al-border select-none"
+                  style={{ cursor: fieldCursor, height: fieldPx }}
+                  data-rows={ROOM_ROWS}
+                  data-row-px={rowPx}
                 onDragOver={(event) => {
                   event.preventDefault()
                   event.dataTransfer.dropEffect = 'copy'
@@ -947,6 +955,7 @@ export default function Timeline({
                       analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
                       brush={brushColours.get(region.sampleId) ?? 1}
                       pxPerSec={pxPerSec}
+                        rowPx={rowPx}
                       selected={region.id === selectedId}
                       cursor={strokeCursor(
                         tool,
@@ -976,6 +985,7 @@ export default function Timeline({
                           clip={region}
                           fades={clipFades.get(region.id) ?? region}
                           pxPerSec={pxPerSec}
+                            rowPx={rowPx}
                           hot={dragging ?? dragPart(hoverPart(region.id))}
                           dragging={dragging}
                         />
@@ -990,6 +1000,7 @@ export default function Timeline({
                         key={region.id}
                         clip={region}
                         pxPerSec={pxPerSec}
+                          rowPx={rowPx}
                         ghost={hover?.clipId === region.id ? hover.ghost : null}
                         hotNode={hover?.clipId === region.id ? hover.node : -1}
                       />
@@ -1000,10 +1011,10 @@ export default function Timeline({
                       key={`${take.pass}-${take.sampleId}`}
                       aria-hidden="true"
                       className="al-recording-stroke"
-                      style={{ left: take.startSec * pxPerSec, top: take.row * ROW_PX }}
+                        style={{ left: take.startSec * pxPerSec, top: take.row * rowPx }}
                       // Never thinner than a hairline, so the first moment of a take shows.
                       width={Math.max(take.durationSec * pxPerSec, 2)}
-                      height={take.rows * ROW_PX}
+                        height={take.rows * rowPx}
                       brush={take.colour}
                       name={take.durationSec * pxPerSec >= 72 ? take.name : undefined}
                       peaks={take.peaks}
@@ -1026,8 +1037,8 @@ export default function Timeline({
                     style={{
                       left: Math.min(eraseSpan.fromSec, eraseSpan.toSec) * pxPerSec,
                       width: Math.abs(eraseSpan.toSec - eraseSpan.fromSec) * pxPerSec,
-                      top: eraseSpan.row * ROW_PX,
-                      height: ROW_PX,
+                        top: eraseSpan.row * rowPx,
+                        height: rowPx,
                     }}
                     data-testid="erase-span"
                     {...infoProps(
@@ -1053,6 +1064,7 @@ export default function Timeline({
                 />
               </PaintField>
             </div>
+          </div>
           </div>
           {zoom > 1 && size.width > 0 && (
             // Which part of the loop is in the pane: the whole width is the whole loop.
