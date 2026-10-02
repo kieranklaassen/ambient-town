@@ -299,6 +299,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     age,
     markers,
     bpm,
+    vibe,
     canUndo,
     canRedo,
     saveState,
@@ -2775,6 +2776,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
+              vibe={vibe}
+              onVibeChange={(change) => arrangement.setVibe(change)}
               mixShown={stripView === 'mix'}
               onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
               proposed={proposed.length}
