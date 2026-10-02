@@ -19,9 +19,13 @@ bin/dev     # run Rails + Vite dev servers
 
 ### The arrangement: saved, undone, reversed
 
-What is painted lives in one live-mix score document (`app/frontend/pages/live/arrangement.ts`, shape in `app/frontend/audio/arrangement-score.ts`): a stroke is a clip on its sound's track, and the engine renders from the document. The browser saves it to `localStorage` a moment after each change and loads it on the next visit, with each sound's mixer row and effects and the master's effects. Every edit on the field is one undo step (**Mod+Z**, **Mod+Shift+Z**, and the buttons in the header). The key and the chord loop are in the document too (its `meta`), so a chord swap is saved and undone like a stroke. Not in the document yet: the instrument and its effects, the input's effects, the master reverb and level.
+What is painted lives in one live-mix score document (`app/frontend/pages/live/arrangement.ts`, shape in `app/frontend/audio/arrangement-score.ts`): a stroke is a clip on its sound's track, and the engine renders from the document. The browser saves it to `localStorage` a moment after each change and loads it on the next visit, with each sound's mixer strip and effects and the master's effects. Every edit on the field is one undo step (**Mod+Z**, **Mod+Shift+Z**, and the buttons in the header). The key and the chord loop are in the document too (its `meta`), so a chord swap is saved and undone like a stroke. Not in the document yet: the instrument and its effects, the input's effects, the master reverb and level.
 
 **Reverse** (or **9**) plays the selected stroke backwards. A stroke that plays its sound once keeps the same part of it; one that repeats keeps its trim.
+
+### The bottom bar: Chain and Mix
+
+The bar under the field has two views, switched by the two cells at its top left (`app/frontend/pages/live/device-strip.tsx`); **Mix** in the paint toolbar switches them too. **Chain** shows one channel (Keys, Strokes, Mic or Master) left to right as a signal chain: its source, each effect, then where it goes. **Mix** shows every channel at once as an upright mixer strip (`app/frontend/pages/live/mixer.tsx`): one for each painted sound, then the keys and the mic, and the Master at the right edge, where it stays while the others scroll. A strip has pan, mute and solo, a long fader in dB beside its meter (a double-click sets 0 dB), and a last row that counts its effects and opens them as a chain. A sound's name on its strip picks that sound. A painted sound's strip is saved and undone with the arrangement; the keys', the mic's and the master's levels are the same controls a MIDI controller maps to. The bar is resized by dragging its top edge, and each view keeps its own height (Mix starts at 12 rows of 20 px, Chain at 7); the picked view is kept in `localStorage`.
 
 ### Depth: where a stroke sits is how near it sounds
 

@@ -58,7 +58,7 @@ describe('get_state', () => {
     expect(state.view).toEqual({
       theme: 'graphite',
       browser: { mode: 'samples', tab: 'factory' },
-      mixerOpen: true,
+      stripView: 'chain',
       shortcutsOpen: false,
       browserCols: 12,
       deviceRows: 7,
@@ -316,11 +316,28 @@ describe('set_layout', () => {
     expect(host.page.browser).toEqual({ mode: 'samples', tab: 'factory' })
   })
 
-  it('closes and opens the mixer', async () => {
+  it('switches the bottom bar between the chain and the mix', async () => {
     const host = createTestHost()
-    expect((await call(host, 'set_layout', { mixerOpen: false })).mixerOpen).toBe(false)
-    expect(host.page.mixerOpen).toBe(false)
-    expect((await call(host, 'set_layout', { mixerOpen: true })).mixerOpen).toBe(true)
+    expect((await call(host, 'set_layout', { stripView: 'mix' })).stripView).toBe('mix')
+    expect(host.page.stripView).toBe('mix')
+    expect((await call(host, 'set_layout', { stripView: 'chain' })).stripView).toBe('chain')
+    expect(host.page.stripView).toBe('chain')
+    expect(await refusal(host, 'set_layout', { stripView: 'grid' })).toContain('stripView')
+    expect(await refusal(host, 'set_layout', { mixerOpen: true })).toContain('do not fit set_layout')
+    expect(host.page.stripView).toBe('chain')
+  })
+
+  it('keeps a height for each view of the bottom bar', async () => {
+    const host = createTestHost()
+    // The mix opens taller than the chain: its faders want the room.
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 12 })
+    expect(await call(host, 'set_layout', { deviceRows: 16 })).toMatchObject({ stripView: 'mix', deviceRows: 16 })
+    expect(await call(host, 'set_layout', { stripView: 'chain' })).toMatchObject({ stripView: 'chain', deviceRows: 7 })
+    // A height given with a view is that view's.
+    expect(await call(host, 'set_layout', { stripView: 'chain', deviceRows: 9 })).toMatchObject({ deviceRows: 9 })
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 16 })
+    expect(await call(host, 'set_layout', { stripView: 'chain', deviceRows: 5 })).toMatchObject({ stripView: 'chain', deviceRows: 5 })
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ deviceRows: 16 })
   })
 
   it('opens and closes the shortcut sheet', async () => {
@@ -336,16 +353,16 @@ describe('set_layout', () => {
     const view = await call(host, 'set_layout', {
       browserTab: 'local',
       browserCols: 18,
-      mixerOpen: false,
+      stripView: 'mix',
       shortcutsOpen: true,
     })
     expect(view).toEqual({
       theme: 'water',
       browser: { mode: 'samples', tab: 'local' },
-      mixerOpen: false,
+      stripView: 'mix',
       shortcutsOpen: true,
       browserCols: 18,
-      deviceRows: 7,
+      deviceRows: 12,
     })
   })
 
@@ -358,7 +375,7 @@ describe('set_layout', () => {
 
   it('never touches the music', async () => {
     const host = createTestHost()
-    await call(host, 'set_layout', { browserTab: 'made', browserCols: 30, deviceRows: 12, mixerOpen: false })
+    await call(host, 'set_layout', { browserTab: 'made', browserCols: 30, deviceRows: 12, stripView: 'mix' })
     expect(host.arrangement.snapshot.strokes).toEqual([])
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })

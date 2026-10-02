@@ -39,13 +39,17 @@ export function Flow({ kind }: { kind: FlowKind }) {
   )
 }
 
-/** The two arrows by name, under the channel list. */
-export function FlowLegend() {
+/**
+ * The two arrows by name, under the channel list: one under the other in two
+ * rows of the module, or side by side (`inline`) where only one row is free.
+ */
+export function FlowLegend({ inline = false }: { inline?: boolean }) {
   return (
     <div
       aria-hidden="true"
-      className="shrink-0 px-1.5 py-0.5 text-[10px] leading-4 text-al-muted"
+      className={`shrink-0 px-1.5 text-[10px] leading-4 text-al-muted ${inline ? 'flex h-5 items-center gap-1.5' : 'py-0.5'}`}
       data-testid="flow-legend"
+      data-inline={inline || undefined}
     >
       <div className="flex h-4 items-center gap-1 overflow-hidden">
         <span className="al-arrow al-arrow--notes" />

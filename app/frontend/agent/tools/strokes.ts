@@ -261,7 +261,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'add_strokes',
     title: 'Paint strokes',
-    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a ${LOOP_LENGTH_SEC}-second loop; starts and lengths snap to ${SNAP_SEC} s unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer row with its first stroke.`,
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a ${LOOP_LENGTH_SEC}-second loop; starts and lengths snap to ${SNAP_SEC} s unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
     area: 'strokes',
     input: object(
       {
@@ -306,7 +306,7 @@ export const strokeTools: AgentTool[] = [
         sounds.set(sound.id, sound)
         painted.push(stroke)
       }
-      // Only once every stroke is good: a call that is refused leaves no mixer row behind.
+      // Only once every stroke is good: a call that is refused leaves no mixer strip behind.
       for (const sound of sounds.values()) host.ensureSound(sound.id, sound.name, sound.url)
       host.arrangement.commit([...host.arrangement.strokes, ...painted], painted.length === 1 ? 'Paint stroke' : 'Paint strokes')
       if (args.select) host.select(painted[painted.length - 1].id)
@@ -463,7 +463,7 @@ export const strokeTools: AgentTool[] = [
     name: 'clear_strokes',
     title: 'Clear the field',
     description:
-      'Takes every stroke off the timeline: the Clear button. The sounds keep their mixer rows and effects. One undo step, so undo brings everything back; still, ask the person before clearing work they made.',
+      'Takes every stroke off the timeline: the Clear button. The sounds keep their mixer strips and effects. One undo step, so undo brings everything back; still, ask the person before clearing work they made.',
     area: 'strokes',
     input: NO_ARGUMENTS,
     run: async (_args, host) => {

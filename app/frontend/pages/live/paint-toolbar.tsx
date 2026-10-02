@@ -33,8 +33,9 @@ interface PaintToolbarProps {
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
   onDepthChange: (depth: number) => void
-  mixerOpen: boolean
-  onMixerOpenChange: (open: boolean) => void
+  /** Whether the bottom bar shows the mix; the Mix cell switches it with the chain. */
+  mixShown: boolean
+  onMixShownChange: (shown: boolean) => void
 }
 
 const SIZES = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1)
@@ -139,8 +140,8 @@ export default function PaintToolbar({
   onAutomateSelected,
   depth,
   onDepthChange,
-  mixerOpen,
-  onMixerOpenChange,
+  mixShown,
+  onMixShownChange,
   hint,
   hintIsHover,
 }: PaintToolbarProps) {
@@ -286,9 +287,14 @@ export default function PaintToolbar({
       <DepthField depth={depth} onChange={onDepthChange} />
       <button
         type="button"
-        aria-pressed={mixerOpen}
-        onClick={() => onMixerOpenChange(!mixerOpen)}
-        className={`al-cell w-10 border-l border-r-0 ${mixerOpen ? 'al-cell--on' : ''}`}
+        aria-pressed={mixShown}
+        title={
+          mixShown
+            ? 'Show the bottom bar as a chain again'
+            : 'Show the mix in the bottom bar: a strip for every sound, the keys, the mic and the master'
+        }
+        onClick={() => onMixShownChange(!mixShown)}
+        className={`al-cell w-10 border-l border-r-0 ${mixShown ? 'al-cell--on' : ''}`}
         data-testid="mixer-toggle"
       >
         Mix

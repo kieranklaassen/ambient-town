@@ -767,6 +767,17 @@ describe('show_channel', () => {
     expect(await refused(host, 'show_channel')).toBe('Those arguments do not fit show_channel: channel is required.')
   })
 
+  it('shows the channel as a chain when the mix was up', async () => {
+    const host = createTestHost()
+    await ok(host, 'set_layout', { stripView: 'mix', deviceRows: 14 })
+    await ok(host, 'show_channel', { channel: 'master' })
+    expect(host.page.stripView).toBe('chain')
+    expect(host.page.deviceChannel).toBe('master')
+    // Each view keeps its height: the chain comes back as it was, and so will the mix.
+    expect(host.page.panes.deviceRows).toBe(7)
+    expect((await ok(host, 'set_layout', { stripView: 'mix' })).deviceRows).toBe(14)
+  })
+
   it('shows a sound that has strokes by selecting the first of them', async () => {
     const host = createTestHost({ library: [RAIN, SEA] })
     const { painted } = await ok(host, 'add_strokes', {

@@ -7,7 +7,7 @@ outside, such as Codex.
 
 <!-- summary:start -->
 
-81 things a person can do: 76 an agent can do too, through 76 tools, and 5 only a person can.
+83 things a person can do: 78 an agent can do too, through 77 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -132,8 +132,8 @@ A new control needs its tool and its row:
 | Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
 | Change the colour scheme | Settings menu | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
-| Resize the browser and the device strip | Pane dividers | `set_layout` |  |
-| Show or hide the mixer | Paint toolbar, Mix | `set_layout` |  |
+| Resize the browser and the bottom bar | Pane dividers | `set_layout` |  |
+| Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix | `set_layout` |  |
 | Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | Every shortcut is one of the tools in this table. |
 | Save now | Mod+S (it also saves by itself) | `save_now` |  |
 | Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
@@ -180,7 +180,7 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Read the field, and where each row sits in its depth | Timeline; depth ruler | `list_strokes` |  |
 | Pick the tool: select, paint, erase, automate | Paint toolbar; 1 2 3 4 | `set_paint_tool` |  |
-| Pick the brush and its size | Sample row; mixer row; toolbar size | `set_brush` |  |
+| Pick the brush and its size | Sample row; mixer strip name; toolbar size | `set_brush` |  |
 | Paint a stroke; drop a sound on the field | Timeline drag; drag from browser | `add_strokes` |  |
 | Select a stroke | Timeline click | `select_stroke` |  |
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
@@ -197,16 +197,18 @@ A new control needs its tool and its row:
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Read the mixer and the output meter | Mixer; header meter | `get_mix` |  |
-| Level, pan, mute and solo a sound | Mixer row | `set_sound_mix` |  |
-| Master gain; reverb mix, decay, damping, predelay | Device strip, Master | `set_control` |  |
-| Synth, clips and input level and pan | MIDI-mapped controls | `set_control` |  |
+| Read the mixer and the output meter | Bottom bar, Mix; header meter | `get_mix` |  |
+| Level, pan, mute and solo a sound | Mixer strip | `set_sound_mix` |  |
+| Mute and solo the keys and the mic | Mixer strip | `set_channel_mix` |  |
+| Take solo off every strip | Bottom bar, Mix, Clear | `set_sound_mix`, `set_channel_mix` |  |
+| Master gain; reverb mix, decay, damping, predelay | Chain, Master; Master strip of the mix | `set_control` |  |
+| Synth, clips and input level and pan | Keys and Mic strips of the mix; MIDI-mapped controls | `set_control` |  |
 
 ### Instrument and effects
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Switch the device strip between channels | Device strip tabs | `show_channel` |  |
+| Switch the device strip between channels | Device strip tabs; the effects row of a mixer strip | `show_channel` |  |
 | Read a channel's instrument and effects | Device strip | `get_channel` |  |
 | Choose the instrument | Instrument list | `set_instrument` |  |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
@@ -338,6 +340,7 @@ A new control needs its tool and its row:
 | --- | --- | --- |
 | `get_mix` | Read the mix | reads only, needs audio |
 | `set_sound_mix` | Mix a sound | needs audio |
+| `set_channel_mix` | Mute or solo the keys or the mic | needs audio |
 | `set_control` | Turn a fixed control | needs audio |
 
 ### Instrument and effects

@@ -19,6 +19,7 @@ import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
+import { DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
 
 import type { AgentHost, AgentPageState, SoundEntry } from './host'
 
@@ -89,11 +90,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     ...takes.map((take) => ({ ...take, source: 'take' as const })),
   ]
 
+  // As on the page: the bottom bar's two views each keep their own height.
+  const viewRows = { ...DEFAULT_VIEW_ROWS }
+  const showView = (view: StripView) => {
+    page.stripView = view
+    page.panes = { ...page.panes, deviceRows: viewRows[view] }
+  }
+
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
-    panes: { browserCols: 12, deviceRows: 7 },
-    mixerOpen: true,
+    panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
+    stripView: 'chain',
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
@@ -202,10 +210,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setPanes: (panes) => {
       page.panes = { ...page.panes, ...panes }
+      viewRows[page.stripView] = page.panes.deviceRows
     },
-    setMixerOpen: (open) => {
-      page.mixerOpen = open
-    },
+    setStripView: showView,
     setShortcutsOpen: (open) => {
       page.shortcutsOpen = open
     },
@@ -264,6 +271,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),
     showChannel: (channel) => {
       page.deviceChannel = channel
+      showView('chain')
     },
     changeInstrument: async (deviceId) => {
       if (await engine?.setInstrument(deviceId)) page.instrumentId = deviceId

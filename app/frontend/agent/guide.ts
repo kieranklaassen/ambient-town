@@ -39,7 +39,7 @@ Words the app uses, and you should use with the person:
 
 How it behaves:
 - Audio starts by itself when the page opens; start_audio waits for it. Reading, making sounds and painting work before it is there; hearing, loading devices and exporting need it. A browser keeps the page silent until the person has clicked or pressed a key on it once (audio is "held" in get_state): only they can do that, so ask them.
-- What you do is what the person would do by hand, and they see it happen. The timeline, the mixer rows, the effects on sounds and the master, the key and the chord loop are saved by themselves and are on one undo history shared with the person. The instrument channel, the live input and the lists of made things are not on that history.
+- What you do is what the person would do by hand, and they see it happen. The timeline, the mixer strips of painted sounds, the effects on sounds and the master, the key and the chord loop are saved by themselves and are on one undo history shared with the person. The instrument channel, the live input and the lists of made things are not on that history.
 - You cannot hear. Check your work by measurement: create_sound and get_sound report kind, hits, tempo, level and length; get_mix reports the output peak.
 - In the desktop app, VST3 and Audio Unit plug-ins the machine has are devices too (get_plugins): they go on channels like the app's own, but a made sound is rendered from the app's own devices.
 - Things only the person can do: sign in or out, answer the browser's microphone and MIDI permission prompts, pick files or a folder from their disk, and (once, in a fresh browser) click the page so its sound is let through.`

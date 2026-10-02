@@ -37,8 +37,8 @@ export const COVERAGE: readonly CoverageGroup[] = [
       person('Click or press a key once so the browser lets sound through', 'Anywhere on the page', 'A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held.'),
       { action: 'Change the colour scheme', where: 'Settings menu', tools: ['set_theme'] },
       { action: 'Switch the browser between samples, presets and chains, and between its tabs', where: 'Browser tabs', tools: ['set_layout'] },
-      { action: 'Resize the browser and the device strip', where: 'Pane dividers', tools: ['set_layout'] },
-      { action: 'Show or hide the mixer', where: 'Paint toolbar, Mix', tools: ['set_layout'] },
+      { action: 'Resize the browser and the bottom bar', where: 'Pane dividers', tools: ['set_layout'] },
+      { action: 'Switch the bottom bar between the chain and the mix', where: 'Bottom bar, Chain and Mix; paint toolbar, Mix', tools: ['set_layout'] },
       { action: 'Open the keyboard-shortcut sheet', where: '? key; Settings menu', tools: ['set_layout'], note: 'Every shortcut is one of the tools in this table.' },
       { action: 'Save now', where: 'Mod+S (it also saves by itself)', tools: ['save_now'] },
       person('Sign in and out', 'Login page; Settings menu, Sign out', 'Signing in is the person proving who they are.'),
@@ -85,7 +85,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
     rows: [
       { action: 'Read the field, and where each row sits in its depth', where: 'Timeline; depth ruler', tools: ['list_strokes'] },
       { action: 'Pick the tool: select, paint, erase, automate', where: 'Paint toolbar; 1 2 3 4', tools: ['set_paint_tool'] },
-      { action: 'Pick the brush and its size', where: 'Sample row; mixer row; toolbar size', tools: ['set_brush'] },
+      { action: 'Pick the brush and its size', where: 'Sample row; mixer strip name; toolbar size', tools: ['set_brush'] },
       { action: 'Paint a stroke; drop a sound on the field', where: 'Timeline drag; drag from browser', tools: ['add_strokes'] },
       { action: 'Select a stroke', where: 'Timeline click', tools: ['select_stroke'] },
       { action: 'Move, resize, repeat, trim a stroke; on or off the grid', where: 'Stroke body and edges; Alt+drag', tools: ['update_strokes'], note: 'Up and down is also nearer and further away: the row sets a stroke\'s place in the depth.' },
@@ -102,16 +102,18 @@ export const COVERAGE: readonly CoverageGroup[] = [
   {
     title: 'Mixing',
     rows: [
-      { action: 'Read the mixer and the output meter', where: 'Mixer; header meter', tools: ['get_mix'] },
-      { action: 'Level, pan, mute and solo a sound', where: 'Mixer row', tools: ['set_sound_mix'] },
-      { action: 'Master gain; reverb mix, decay, damping, predelay', where: 'Device strip, Master', tools: ['set_control'] },
-      { action: 'Synth, clips and input level and pan', where: 'MIDI-mapped controls', tools: ['set_control'] },
+      { action: 'Read the mixer and the output meter', where: 'Bottom bar, Mix; header meter', tools: ['get_mix'] },
+      { action: 'Level, pan, mute and solo a sound', where: 'Mixer strip', tools: ['set_sound_mix'] },
+      { action: 'Mute and solo the keys and the mic', where: 'Mixer strip', tools: ['set_channel_mix'] },
+      { action: 'Take solo off every strip', where: 'Bottom bar, Mix, Clear', tools: ['set_sound_mix', 'set_channel_mix'] },
+      { action: 'Master gain; reverb mix, decay, damping, predelay', where: 'Chain, Master; Master strip of the mix', tools: ['set_control'] },
+      { action: 'Synth, clips and input level and pan', where: 'Keys and Mic strips of the mix; MIDI-mapped controls', tools: ['set_control'] },
     ],
   },
   {
     title: 'Instrument and effects',
     rows: [
-      { action: 'Switch the device strip between channels', where: 'Device strip tabs', tools: ['show_channel'] },
+      { action: 'Switch the device strip between channels', where: 'Device strip tabs; the effects row of a mixer strip', tools: ['show_channel'] },
       { action: 'Read a channel\'s instrument and effects', where: 'Device strip', tools: ['get_channel'] },
       { action: 'Choose the instrument', where: 'Instrument list', tools: ['set_instrument'] },
       { action: 'Turn the instrument\'s knobs', where: 'Instrument panel', tools: ['set_instrument_params'] },

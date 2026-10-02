@@ -1,11 +1,16 @@
 import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 
+import type { StorageLike } from '@kieranklaassen/live-mix'
+
 import {
   DEFAULT_BROWSER_COLS,
-  DEFAULT_DEVICE_ROWS,
+  DEFAULT_VIEW_ROWS,
   WORKSTATION_CELL,
   layoutWorkstation,
+  readStoredStripView,
   snapCount,
+  storeStripView,
+  type StripView,
   type WorkstationLayout,
 } from './workstation-layout'
 
@@ -17,7 +22,14 @@ interface DragState {
 export interface WorkstationPanes {
   shellRef: RefObject<HTMLElement | null>
   layout: WorkstationLayout
-  /** Sets a pane's size in cells, as a drag of its divider does; the layout keeps it within what fits. */
+  /** What the bottom bar shows. Each view keeps its own height. */
+  stripView: StripView
+  /** Shows the other view, at the height that view was last given. */
+  setStripView: (view: StripView) => void
+  /**
+   * Sets a pane's size in cells, as a drag of its divider does; the layout
+   * keeps it within what fits. `deviceRows` is the height of the view that shows.
+   */
   setPanes: (panes: { browserCols?: number; deviceRows?: number }) => void
   dragging: boolean
   startBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
@@ -33,13 +45,39 @@ function readCellPx(el: HTMLElement): number {
   return Number.isFinite(cellPx) && cellPx > 0 ? cellPx : WORKSTATION_CELL
 }
 
-export function useWorkstationPanes(): WorkstationPanes {
+/** The bottom bar: which view shows, and the height each view was last given. */
+interface StripPane {
+  view: StripView
+  rows: Readonly<Record<StripView, number>>
+}
+
+/** `storage` is where the picked view is kept between visits; null keeps it for this one. */
+export function useWorkstationPanes(storage: StorageLike | null = null): WorkstationPanes {
   const shellRef = useRef<HTMLElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const [cellPx, setCellPx] = useState(WORKSTATION_CELL)
   const [shellSize, setShellSize] = useState({ widthPx: 0, heightPx: 0 })
   const [browserCols, setBrowserCols] = useState(DEFAULT_BROWSER_COLS)
-  const [deviceRows, setDeviceRows] = useState(DEFAULT_DEVICE_ROWS)
+  const [strip, setStrip] = useState<StripPane>(() => ({
+    view: readStoredStripView(storage),
+    rows: DEFAULT_VIEW_ROWS,
+  }))
+  const deviceRows = strip.rows[strip.view]
+  /** The height of the view that shows; the other view keeps its own. */
+  const setDeviceRows = useCallback((rows: number) => {
+    setStrip((current) =>
+      current.rows[current.view] === rows
+        ? current
+        : { ...current, rows: { ...current.rows, [current.view]: rows } },
+    )
+  }, [])
+  const setStripView = useCallback(
+    (view: StripView) => {
+      setStrip((current) => (current.view === view ? current : { ...current, view }))
+      storeStripView(storage, view)
+    },
+    [storage],
+  )
   const [dragging, setDragging] = useState(false)
 
   const measure = useCallback(() => {
@@ -97,10 +135,9 @@ export function useWorkstationPanes(): WorkstationPanes {
       const drag = dragRef.current
       const shell = shellRef.current
       if (!drag || drag.axis !== 'y' || drag.pointerId !== event.pointerId || !shell) return
-      const next = snapCount(shell.getBoundingClientRect().bottom - event.clientY, cellPx)
-      setDeviceRows((current) => (current === next ? current : next))
+      setDeviceRows(snapCount(shell.getBoundingClientRect().bottom - event.clientY, cellPx))
     },
-    [cellPx],
+    [cellPx, setDeviceRows],
   )
 
   const endDrag = useCallback((event: PointerEvent<HTMLButtonElement>) => {
@@ -113,14 +150,19 @@ export function useWorkstationPanes(): WorkstationPanes {
     setDragging(false)
   }, [])
 
-  const setPanes = useCallback((panes: { browserCols?: number; deviceRows?: number }) => {
-    if (panes.browserCols !== undefined) setBrowserCols(Math.round(panes.browserCols))
-    if (panes.deviceRows !== undefined) setDeviceRows(Math.round(panes.deviceRows))
-  }, [])
+  const setPanes = useCallback(
+    (panes: { browserCols?: number; deviceRows?: number }) => {
+      if (panes.browserCols !== undefined) setBrowserCols(Math.round(panes.browserCols))
+      if (panes.deviceRows !== undefined) setDeviceRows(Math.round(panes.deviceRows))
+    },
+    [setDeviceRows],
+  )
 
   return {
     shellRef,
     layout,
+    stripView: strip.view,
+    setStripView,
     setPanes,
     dragging,
     startBrowserDrag,

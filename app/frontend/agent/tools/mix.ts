@@ -1,6 +1,7 @@
-// The mix: one row per painted sound (level, pan, mute, solo), and the fixed
-// controls the device strip shows as knobs and faders (the plate reverb, the
-// master, the synth, the clips bus, the live input).
+// The mix: one strip per painted sound (level, pan, mute, solo), mute and
+// solo of the keys and the mic, and the fixed controls the bottom bar shows as
+// knobs and faders (the plate reverb, the master, the synth, the clips bus,
+// the live input).
 
 import { AGENT_AUTHOR, STRIP_PARAM_RANGES, findStripHost, type Operation } from '@kieranklaassen/live-mix'
 
@@ -50,12 +51,28 @@ function describeMixRow(host: AgentHost, sampleId: number) {
   }
 }
 
+/** The keys' and the mic's strips: their mute and solo are the engine's own, not the arrangement's. */
+const FIXED_STRIPS = [
+  { channel: 'instrument', name: 'Keys' },
+  { channel: 'input', name: 'Mic' },
+] as const
+
+function describeFixedStrips(host: AgentHost) {
+  const engine = needEngine(host)
+  return FIXED_STRIPS.map(({ channel, name }) => {
+    const strip = channel === 'instrument' ? engine.synth.strip : engine.input.strip
+    // The mic's mute is the monitor switch the page keeps, turned round.
+    const mute = channel === 'input' ? host.state().controls['input.monitor'] < 0.5 : strip.mute
+    return { channel, name, mute, solo: strip.solo }
+  })
+}
+
 export const mixTools: AgentTool[] = [
   {
     name: 'get_mix',
     title: 'Read the mix',
     description:
-      'The mixer as the person sees it: a row for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects; the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
+      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects; mute and solo of the Keys ("instrument") and Mic ("input") strips; the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
     area: 'mix',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -64,6 +81,7 @@ export const mixTools: AgentTool[] = [
       const engine = needEngine(host)
       return {
         sounds: host.arrangement.snapshot.sounds.map((sound) => describeMixRow(host, sound.sampleId)),
+        channels: describeFixedStrips(host),
         controls: describeControls(host),
         outputPeak: round(engine.outputLevel(), 3),
       }
@@ -73,7 +91,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_sound_mix',
     title: 'Mix a sound',
     description:
-      'Sets the mixer row of one painted sound: level, pan, mute, solo. It acts on every stroke of that sound. Saved with the arrangement and undoable. A sound has a row once it has a stroke or an effect.',
+      'Sets the mixer strip of one painted sound: level, pan, mute, solo. It acts on every stroke of that sound. Saved with the arrangement and undoable. A sound has a strip once it has a stroke or an effect.',
     area: 'mix',
     input: object(
       {
@@ -117,6 +135,35 @@ export const mixTools: AgentTool[] = [
       await engine.whenRendered()
       await host.settle()
       return describeMixRow(host, sound.id)
+    },
+  },
+  {
+    name: 'set_channel_mix',
+    title: 'Mute or solo the keys or the mic',
+    description:
+      'Mute and solo on the Keys ("instrument") and Mic ("input") strips of the mixer: the M and S cells. Solo is in place: while any strip is soloed, only soloed strips are heard. Muting the mic is the same switch as input.monitor turned round. Not saved with the arrangement and not undoable. Their level and pan are set_control (synth.level, synth.pan, input.level, input.pan); a painted sound\'s strip is set_sound_mix.',
+    area: 'mix',
+    input: object(
+      {
+        channel: choice('The strip.', FIXED_STRIPS.map((strip) => strip.channel)),
+        mute: boolean('Mute the strip.'),
+        solo: boolean('Solo the strip: only soloed strips are heard.'),
+      },
+      ['channel'],
+    ),
+    needsAudio: true,
+    run: async (args: { channel: 'instrument' | 'input'; mute?: boolean; solo?: boolean }, host) => {
+      const engine = needEngine(host)
+      if (args.mute === undefined && args.solo === undefined) fail('Give mute or solo.')
+      const strip = args.channel === 'instrument' ? engine.synth.strip : engine.input.strip
+      if (args.mute !== undefined) {
+        // The page keeps the mic's monitor switch; the keys' mute is the strip's own.
+        if (args.channel === 'input') host.setControl('input.monitor', args.mute ? 0 : 1)
+        else strip.setMute(args.mute)
+      }
+      if (args.solo !== undefined) strip.setSolo(args.solo)
+      await host.settle()
+      return describeFixedStrips(host).find((entry) => entry.channel === args.channel)
     },
   },
   {
