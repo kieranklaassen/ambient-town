@@ -189,6 +189,7 @@ import {
 import Transport, { type TransportState } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
+import { useAudioOutput } from './use-audio-output'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
 import { useChords } from './use-chords'
@@ -405,6 +406,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const factoryItems = generate.factoryItems
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
+  // Where the sound goes out and the buffer its device is asked for: this machine's, not the piece's.
+  const audioOutput = useAudioOutput({ engineRef, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
   const {
     started,
@@ -415,10 +418,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     engineRef,
     document: arrangement.document,
     devices: pluginDevices,
+    output: audioOutput.open,
     onEngine: adoptAudio,
   })
   // The live input's capture: its device, its channels and the latency around it.
-  const input = useLiveInput({ engineRef, started, storage: browserStorage() })
+  const input = useLiveInput({
+    engineRef,
+    started,
+    storage: browserStorage(),
+    outputId: audioOutput.activeId,
+  })
+  // The context says where it plays once it runs, and a browser names its devices once the microphone is allowed.
+  const refreshOutputs = audioOutput.refresh
+  const inputOpen = input.capture.enabled
+  useEffect(() => {
+    if (started) void refreshOutputs()
+  }, [started, inputOpen, refreshOutputs])
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
@@ -2401,6 +2416,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       layerFadeDb: input.layerFadeDb,
       takeLatency: input.compensation,
     },
+    output: {
+      supported: audioOutput.supported,
+      devices: audioOutput.devices,
+      systemLabel: audioOutput.systemLabel,
+      deviceId: audioOutput.deviceId,
+      activeId: audioOutput.activeId,
+      activeLabel: audioOutput.activeLabel,
+      missing: audioOutput.missing,
+      buffer: audioOutput.buffer,
+      runningBuffer: audioOutput.runningBuffer,
+      resampledFromHz: audioOutput.resampledFromHz,
+      error: audioOutput.error,
+    },
     recording: { state: recording.state, error: recording.error },
     keep: {
       state: keep.state,
@@ -2554,6 +2582,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     disableLiveInput: input.disable,
     measureLatency: input.measure,
     setInputDevice: input.setDevice,
+    setOutputDevice: audioOutput.setDevice,
+    setOutputBuffer: audioOutput.storeBuffer,
     setInputMode: input.setMode,
     setRecordWet: input.setRecordWet,
     setLayerFade: input.setLayerFadeDb,
@@ -2871,6 +2901,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onExport={() => void exportAudio()}
             onSave={(file) => saveBlob(file.blob, file.name)}
             sampleRate={started ? (engineRef.current?.context.sampleRate ?? null) : null}
+            outputDeviceId={audioOutput.activeId}
             comesRound={exportComesRound}
             // Where there is no server to upload through, a file has nowhere to go from here.
             fileActions={
@@ -2989,6 +3020,28 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             canClear={regions.length > 0}
             onClear={clearField}
             account={saved.account?.email ?? null}
+            audio={{
+              output: {
+                supported: audioOutput.supported,
+                devices: audioOutput.devices,
+                systemLabel: audioOutput.systemLabel,
+                deviceId: audioOutput.deviceId,
+                deviceLabel: audioOutput.deviceLabel,
+                missing: audioOutput.missing,
+                activeLabel: audioOutput.activeLabel,
+                namesHidden: audioOutput.namesHidden,
+                resampledFromHz: audioOutput.resampledFromHz,
+                error: audioOutput.error,
+                onDeviceChange: (deviceId) => void audioOutput.setDevice(deviceId),
+                onShowNames: () => void audioOutput.showNames().then(input.refreshDevices),
+              },
+              input: { devices: input.devices, deviceId: input.deviceId, onDeviceChange: input.setDevice },
+              buffer: audioOutput.buffer,
+              runningBuffer: audioOutput.runningBuffer,
+              onBufferChange: audioOutput.setBuffer,
+              latency: input.latency,
+              onRestart: audioOutput.restart,
+            }}
             displaySize={
               displaySize.applies
                 ? { size: displaySize.size, onChange: displaySize.setSize, restarts: displaySize.restarts }

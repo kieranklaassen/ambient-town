@@ -139,6 +139,13 @@ import {
   type InstrumentDevice,
   type InstrumentParams,
 } from './instrument'
+import {
+  DEFAULT_OUTPUT,
+  openOutputContext,
+  sinkOf,
+  type OutputOptions,
+  type SinkContext,
+} from './audio-output'
 import { preferPlaybackSession } from './audio-session'
 import { InputFormat, type InputMode } from './input-format'
 import { KEEP_SECTION_GAP_SEC } from './keep-plan'
@@ -231,12 +238,27 @@ export interface EffectHost {
 export type PresetLoad = 'swapped' | 'updated' | 'superseded'
 
 /**
- * Microphone/instrument capture for monitoring: the browser's voice processing
- * would colour and delay an instrument, so it is off; the context's
- * `interactive` hint asks for the smallest output buffer the device allows.
+ * `latency` on an audio capture: the buffer the device is read in, in seconds.
+ * Chrome takes it (and reports what it gave as the track's `latency` setting);
+ * the DOM typings do not know it yet.
  */
+type CaptureConstraints = MediaTrackConstraints & { latency?: ConstrainDouble }
+
+/**
+ * Microphone/instrument capture for monitoring: the browser's voice processing
+ * would colour and delay an instrument, so it is off, and the device is asked
+ * for the shortest capture buffer it has (a browser reads it in 10 ms blocks
+ * otherwise). `ideal`, so a device or a browser that cannot simply does not.
+ */
+const RAW_CAPTURE: CaptureConstraints = {
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+  latency: { ideal: 0 },
+}
+
 export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
-  audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  audio: RAW_CAPTURE,
   video: false,
 }
 
@@ -246,16 +268,12 @@ export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
  * with one channel still opens; `InputFormat` plays it from both sides.
  */
 export function liveInputConstraints(deviceId: string | null = null): MediaStreamConstraints {
-  return {
-    audio: {
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-      channelCount: { ideal: 2 },
-      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-    },
-    video: false,
+  const audio: CaptureConstraints = {
+    ...RAW_CAPTURE,
+    channelCount: { ideal: 2 },
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
   }
+  return { audio, video: false }
 }
 
 /** A stroke whose start is at least this far ahead is played by the scheduler without help. */
@@ -512,11 +530,15 @@ export class LiveEngine {
    * never settle that first `resume`: nothing waits on it. The graph is built
    * on a suspended context all the same, and a `resume` from a click or a key
    * press lets it sound.
+   *
+   * `output` names the device to play to and the buffer to ask it for; left
+   * out, it is the system's output with the smallest buffer it gives.
    */
-  static openContext(): AudioContext {
+  static openContext(output: OutputOptions = DEFAULT_OUTPUT): AudioContext {
     // On an iPhone or an iPad: sound whatever the ring switch says, as a music app does.
     preferPlaybackSession()
-    const context = new AudioContext({ latencyHint: 'interactive' })
+    // The smallest buffer the device gives unless a larger one was asked for, on the device chosen.
+    const context = openOutputContext(output)
     void context.resume().catch(() => {
       // Refused or closed before it ran; a later gesture asks again.
     })
@@ -1647,6 +1669,25 @@ export class LiveEngine {
   /** What the context reports about its own buffering. */
   latency(): ContextLatency {
     return describeContextLatency(this.context)
+  }
+
+  /** The device the engine plays to; null while it is the system's own output. */
+  get outputDeviceId(): string | null {
+    return sinkOf(this.context as SinkContext)
+  }
+
+  /**
+   * Moves the sound to another output device as it plays (null: back to the
+   * system's own). The context keeps the rate it was opened at, so a device
+   * running at another rate is resampled until audio starts again on it.
+   * Rejects where the browser cannot choose an output or does not know the device.
+   */
+  async setOutputDevice(deviceId: string | null): Promise<void> {
+    const context = this.context as SinkContext
+    if (typeof context.setSinkId !== 'function') {
+      throw new Error('This browser plays to the system output only.')
+    }
+    await context.setSinkId(deviceId ?? '')
   }
 
   /**

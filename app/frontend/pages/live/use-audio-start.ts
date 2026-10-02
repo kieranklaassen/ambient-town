@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
 import type { ScoreDocument } from '@kieranklaassen/live-mix'
 
+import type { OutputOptions } from '@/audio/audio-output'
 import { LiveEngine, type LiveEngineDeviceOptions } from '@/audio/live-engine'
 
 /**
@@ -48,6 +49,8 @@ interface UseAudioStartOptions {
   document: ScoreDocument
   /** More devices for the engine, waited for before its context opens (the desktop app's plug-ins). */
   devices?: () => Promise<LiveEngineDeviceOptions>
+  /** The device to play to and the buffer to ask it for, read as the context is about to open. */
+  output?: () => Promise<OutputOptions>
   /** Called once with the engine, before `started` turns true. */
   onEngine: (engine: LiveEngine) => void
 }
@@ -57,7 +60,7 @@ interface UseAudioStartOptions {
  * browser holds audio back the engine is built anyway, and the first press or
  * key anywhere on the page lets it sound.
  */
-export function useAudioStart({ engineRef, document, devices, onEngine }: UseAudioStartOptions) {
+export function useAudioStart({ engineRef, document, devices, output, onEngine }: UseAudioStartOptions) {
   const [started, setStarted] = useState(false)
   const [contextState, setContextState] = useState<AudioContextState | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -70,6 +73,8 @@ export function useAudioStart({ engineRef, document, devices, onEngine }: UseAud
   onEngineRef.current = onEngine
   const devicesRef = useRef(devices)
   devicesRef.current = devices
+  const outputRef = useRef(output)
+  outputRef.current = output
 
   const start = useCallback(async () => {
     if (engineRef.current || startingRef.current) return
@@ -78,8 +83,8 @@ export function useAudioStart({ engineRef, document, devices, onEngine }: UseAud
     setWaited(false)
     let context: AudioContext | null = null
     try {
-      const extra = (await devicesRef.current?.()) ?? {}
-      const opened = LiveEngine.openContext()
+      const [extra, where] = await Promise.all([devicesRef.current?.() ?? {}, outputRef.current?.()])
+      const opened = LiveEngine.openContext(where)
       context = opened
       contextRef.current = opened
       setContextState(opened.state)

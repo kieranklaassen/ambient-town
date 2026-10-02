@@ -20,6 +20,7 @@ import type {
 import type { ChordSetup } from '@/audio/chords'
 import type { ChainPatch, FactoryRenderContext, PresetPatch } from '@/audio/factory'
 import type { InputMode } from '@/audio/input-format'
+import type { BufferChoice, OutputDevice } from '@/audio/audio-output'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
@@ -212,6 +213,31 @@ export interface AgentPageState {
     layerFadeDb: LayerFadeDb
     /** How far a take is moved earlier to sit where it was played. */
     takeLatency: TakeLatency
+  }
+  /**
+   * Where the sound goes out and the buffer its device is asked for. They are
+   * this machine's, kept in the browser: not part of the piece, and no undo step.
+   */
+  output: {
+    /** False where the browser plays to the system's output and nothing else. */
+    supported: boolean
+    /** The outputs the browser lists; their names are blank until the microphone has been allowed. */
+    devices: readonly OutputDevice[]
+    /** What the system's own output is called now, where the browser says. */
+    systemLabel: string | null
+    /** The device chosen; null for the system's own. */
+    deviceId: string | null
+    /** The device the sound goes to now; null for the system's own. */
+    activeId: string | null
+    activeLabel: string | null
+    /** The chosen device is not there: the sound goes to the system's output until it is back. */
+    missing: boolean
+    buffer: BufferChoice
+    /** The buffer audio was started with; another one waits for the app to start again. */
+    runningBuffer: BufferChoice
+    /** The rate of the device played to, while the app runs at another and is resampled. */
+    resampledFromHz: number | null
+    error: string | null
   }
   /** Recording the live input onto the field: where it stands, and what last went wrong. */
   recording: { state: RecordingState; error: string | null }
@@ -450,6 +476,10 @@ export interface AgentHost {
   /** Opens this device instead (null: the browser's first); the choice is kept for the next visit. */
   setInputDevice(deviceId: string | null): void
   setInputMode(mode: InputMode): void
+  /** Moves the sound to this output (null: the system's own); false when the browser would not. Kept for the next visit. */
+  setOutputDevice(deviceId: string | null): Promise<boolean>
+  /** Keeps a buffer for the next time the app starts. It does not start the app again: that ends the agent's turn. */
+  setOutputBuffer(buffer: BufferChoice): void
   setRecordWet(wet: boolean): void
   setLayerFade(db: LayerFadeDb): void
   /** The record button: opens the input if it is off, runs the loop, records from the playhead. */
