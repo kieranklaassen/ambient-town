@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-175 things a person can do: 166 an agent can do too, through 123 tools, and 9 only a person can.
+177 things a person can do: 168 an agent can do too, through 123 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -393,10 +393,11 @@ A new control needs its tool and its row:
 | Pick the output device the sound goes to | Settings menu, Audio, Out | `set_audio_output`, `get_audio_output` | Where the browser can choose an output (Chrome and the desktop app). Device names show once the person has allowed the microphone, which Show device names asks for. Kept in the browser, not in the piece. |
 | Pick the buffer the output device is asked for, from the smallest to 2048 frames | Settings menu, Audio, Buf | `set_audio_output`, `get_audio_output` | A buffer is fixed when audio starts. A person's click starts the app again at once; the agent's choice waits for the next start (Start again, in the same rows), since starting again would end its conversation. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
-| Record the live input onto the field, in time with the loop | Header transport, record; F9 | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. |
+| Record the live input onto the field, in time with the loop; on and off while the loop plays | Header transport, record; F9 | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. Neither press stops the loop, and a move of the playhead does not end the recording. |
 | Keep everything that was just played as strokes, with nothing armed | Header transport, Keep; Mod+Shift+C or `; the middle or left pedal | `keep_played` | The buffer hears the agent's own notes too, so play_notes then keep_played puts them on the field as audio. |
 | See what is being played on the field, notes and sound, and press a section to keep it | Paint field: the dashed ghost of each section; its corner, or anywhere on it with the select tool | `set_keep_source`, `keep_played` | set_keep_source without arguments lists the sections drawn; keep_played with at keeps the one at that time. |
-| Choose what Keep listens to: the keys, the input, all strokes, or the mix | Header transport, beside Keep | `set_keep_source` |  |
+| Keep what was just played into the live input, with nothing recording | Header transport, Keep (set to Played or Input); the dashed ghost of a section on the field | `keep_played`, `set_keep_source` | Held beside the keys while the input is on: sections where there was sound above the input's own hiss, each a take ("Input 4"). keep_played with at and from "input" keeps one. |
+| Choose what Keep listens to: everything played, the keys, the input, all strokes, or the mix | Header transport, beside Keep | `set_keep_source` |  |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
@@ -409,7 +410,8 @@ A new control needs its tool and its row:
 | See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
 | Export the piece to a file, of one pass of the loop or many | Header, Export; Mod+Shift+R opens the panel, and again exports | `export_audio` | The files land in the person's downloads. Many passes are rendered from the piece's first, with chance and drift as the seed has them. |
 | Choose what an export writes: a WAV, an MP3 or both | Export panel, Format | `export_audio` | The choice is the export's own argument; it stays set in the panel. |
-| Choose an export's shape: a one shot with its tail, or a loop that ends on the loop's edge | Export panel, Shape | `export_audio` |  |
+| Choose an export's shape: a one shot with its tail, a loop that ends on the loop's edge, or a fade-out that plays on past the last pass and fades to silence | Export panel, Shape | `export_audio` |  |
+| Set how many seconds an export's fade-out takes | Export panel, Fade, with Fade out chosen | `export_audio` | fadeSec. The fade starts where the last pass ends, so the file is its passes and the fade long. |
 | Set how many passes an export holds | Export panel, Length | `export_audio` |  |
 | See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
 | Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |

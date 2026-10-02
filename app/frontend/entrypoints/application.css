@@ -266,7 +266,8 @@
 /* Too short a bar to hold a fader: the rows around it stay, the fader steps out. */
 @container (max-height: 39px) {
   .al-strip__level > .al-strip__fader,
-  .al-strip__level > .lm-meter {
+  .al-strip__level > .lm-meter,
+  .al-strip__level > .al-strip__gr {
     display: none;
   }
 }
@@ -2555,8 +2556,13 @@
   background: var(--lm-meter-warm);
 }
 
-.al-tool--working {
-  box-shadow: inset 0 0 0 1px var(--lm-meter-warm);
+/* A working cell is always a cell that is on, so the ring is drawn with the on state's own shadows. */
+.workstation-shell [aria-pressed='true'].al-tool--working,
+.workstation-shell [aria-pressed='true'].al-tool--working:hover:not(:disabled) {
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 0 0 1px var(--lm-meter-warm),
+    inset 0 1px 2px var(--lm-shade-in);
 }
 
 .al-strip__gr {

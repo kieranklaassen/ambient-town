@@ -6,9 +6,11 @@ time the loop comes round, what was played is laid down as a stroke of its own
 and the next pass is played over it. The takes are sounds like any other, so
 they can be painted with, trimmed, reversed, faded and exported.
 
-Recording is armed before playing. **Keep** is the other way round: what is
-played always runs into a short buffer and is kept afterwards, a section at a
-time. It uses the same recorder and the same clock; see `docs/keep.md`.
+Recording is armed before playing, and it goes on and off while the loop
+plays. **Keep** is the other way round: what is played into the input always
+runs into a short buffer and is kept afterwards, a section at a time, with
+nothing armed at all. It uses the same recorder and the same clock; see
+`docs/keep.md`.
 
 ## What is on the screen
 
@@ -29,6 +31,40 @@ The right column keeps level, pan and the latency readout, with one new line,
 strip switches to the Input tab so a refusal can be read there), starts the
 loop if it is not running, and records from where the playhead is. Press again
 to stop recording; the loop plays on with the take in it.
+
+## On and off while the loop plays
+
+Record is a switch, and the loop does not know about it. Neither press stops,
+starts or moves the transport, and nothing that is playing is touched: a
+press only begins or ends what is written down. So a set can be played with
+the loop running throughout and Record pressed for the passages that should
+stay.
+
+- **On.** Recording starts where the playhead is. If the input was off it is
+  opened first, which is the one wait (the button says `Opening the input…`);
+  with the input already on it is immediate.
+- **Off.** The layer in hand ends where the playhead is and lands a moment
+  later. The button is ready again as soon as it has.
+- **What ends a recording.** A second press, F9, or stopping the transport.
+  Nothing else.
+- **What does not.** Moving the playhead (the ruler, Home, a marker), a change
+  of tempo or of the piece's length, a pass picked in the lane, and Ableton
+  Link pulling the field into step. Each of these cuts the layer in hand
+  where the playhead was, lays it down, and begins the next where the
+  playhead now is. The capture runs on underneath, so the two are cut on one
+  frame and nothing that came in is lost between them. Before, any of them
+  ended the recording without a word, which with Link on could happen by
+  itself.
+- **A change of tempo.** The layer it cuts lands on the beat it was played
+  on, which at the new tempo is another second; it is as long as it sounded.
+  (Before, it landed at the old tempo's second, and one from late in the
+  loop could land past the end of a loop the faster tempo had made shorter,
+  with a length below nothing, which the arrangement then refused to play.)
+  A layer the piece was made shorter under, so that it starts past the new
+  end, is dropped, as a stroke there would be.
+- **Not pressed in time.** What was played into the input with Record off is
+  held for one pass of the loop: Keep has it (`docs/keep.md`, The live
+  input). While Record is on, Keep leaves the input to the take.
 
 **The field.** What is being recorded is drawn as a growing stroke at the
 playhead. When the loop comes round it lands: `Take 1` on the first free pair
@@ -74,6 +110,12 @@ each layer lands, so it can be changed while recording.
   timeline position the transport had at `c − latency`. A recording is cut
   where a pass of the loop ends, to the frame.
 - `loop-recorder.ts`: follows the transport and hands over one layer per pass.
+  Record is a switch it remembers (`wanted`): a change of the transport that
+  leaves it playing ends the layer in hand (`finish`), and `end` begins the
+  next from the frame that one was cut on, with the capture left running.
+  A layer is handed over where its beat is at that moment (`placed`), and
+  every pass is told of by a number no earlier one had (`told`), so two
+  layers either side of a jump never share a place in the page's list.
 - `takes.ts` and `take-store.ts`: a take's sample id (three billion and up), its
   `take:<n>` url, and its audio in IndexedDB (`ambient-live-takes`). Takes are
   kept in this browser. If the browser refuses the store, the Takes tab says
@@ -146,7 +188,8 @@ does stopping or moving the transport.
 Everything above is a tool as well (`docs/agent-native.md`): `get_live_input`
 and `set_input_source` for the device (a Link channel is one), channels,
 `with FX` and Layers;
-`set_recording` for the record button; `list_sounds` with `source: "take"`,
+`set_recording` for the record button, while the loop plays as well, and
+`keep_played` for what came in with it off; `list_sounds` with `source: "take"`,
 `save_take` and `delete_take` for the Takes tab. A take is a sound like any
 other to `add_strokes`, `set_brush`, `add_effect` and `create_sound`. An agent
 can start and stop a recording; what is recorded is what the person plays.
@@ -207,6 +250,30 @@ held up for longer than its 0.2 s lookahead (it joins the clip late rather
 than skip it), so a stall of the page is the likely cause; it is not
 confirmed.
 
+Record on and off while the loop plays, 2026-10-02, on the same rig
+(`/mnt/project-files/ambient-live/live-capture/check.mjs`), the field flat
+and the input not monitored, so only strokes were at the output:
+
+| Check | Result |
+|---|---|
+| Record pressed on and, 0.9 s later, off, under a stroke that was playing | State `recording` then `idle`, the transport `playing` throughout. The 2.6 s of output round the presses against the same stretch one pass earlier: lag 0 frames, correlation 1.00000. |
+| The playhead across each press | Where the audio clock says it should be, within the 5 to 22 ms two separate reads of it are apart. |
+| F9, a recording that runs over the end of the loop, F9 | Recording throughout; the takes landed with the loop still playing. |
+| The playhead moved under a recording (5.1 s to 12 s) | Still recording. One stroke ends where the playhead left (5.16 s), the next starts where it was put (12.00 s). |
+| Tempo 120 to 100 and back under it | Still recording. The layer played at 120 lies from 12.00 to 28.44 s; the one played at 100 begins at 28.44 s, on the frame; the last begins where that one's beats end. No stroke has a length below nothing and none lies past the end. |
+| Stop | Ends the recording. |
+
+Before the fix for the tempo, the same run laid the 120 bpm layer at 10.02 s
+instead of 12.00 s and gave the 100 bpm layer a length of −2.15 s, and the
+arrangement refused to render from then on. That was there before this
+change for any recording a tempo change ended.
+
+Not run: Ableton Link, which lives in the desktop app. What it does to a
+recording is a `seek` when the field is more than 20 ms out (which is the
+move that was run) and a nudge that tells nobody when it is less. And the
+one wait in turning Record on, opening an input that was off, was only run
+against Chromium's stand-in device.
+
 A Link channel as the input was not part of these runs: see "What has been
 checked" in `docs/link.md` for how little of it has been.
 
@@ -220,8 +287,8 @@ matters more.
 
 - Takes live in this browser's storage, not on the server and not in the
   saved arrangement file. Save the ones that matter as WAV.
-- The loop is 32 s; a recording follows it. There is no count-in and no
-  punch-in at a set bar.
+- A recording follows the loop. There is no count-in and no punch-in at a
+  set bar: Record goes on and off by hand.
 - The stand-in's first half second bypasses the take's own track. A new take
   has no effects there yet, so nothing is lost.
 - Recording `with FX` records the input's effects; the master reverb is after

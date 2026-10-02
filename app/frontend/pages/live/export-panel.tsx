@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { BOUNCE_BIT_DEPTH, BOUNCE_TAIL_MAX_SEC } from '@/audio/bounce'
+import {
+  BOUNCE_BIT_DEPTH,
+  BOUNCE_FADE_MAX_SEC,
+  BOUNCE_FADE_MIN_SEC,
+  BOUNCE_FADE_SEC,
+  BOUNCE_TAIL_MAX_SEC,
+  clampFadeSec,
+} from '@/audio/bounce'
 import { levelDb } from '@/audio/loudness'
 import { MP3_BITRATE_KBPS, mp3SampleRate } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, clampExportPasses, maxExportPasses } from '@/audio/passes'
@@ -19,9 +26,11 @@ import type { ExportPhase, ExportProgress } from './export-job'
 import {
   EXPORT_FORMATS,
   EXPORT_SHAPES,
+  FADE_STEP_SEC,
   comesRoundAt,
   exportLengthSec,
   formatFiles,
+  steppedFadeSec,
   type ExportSettings,
 } from './export-settings'
 import HeaderPanel, { PanelNote } from './header-panel'
@@ -61,16 +70,25 @@ export function formatLine(format: ExportSettings['format'], sampleRate: number 
   return `${wav} and ${mp3}`
 }
 
+/** `1 second`, `20 seconds`. */
+function secondsWords(sec: number): string {
+  return `${sec} ${sec === 1 ? 'second' : 'seconds'}`
+}
+
 /**
  * What a shape does with the start and the end of the file. With Realign on
  * (`comesRound`, see `passesToComeRound`), a loop also says whether it ends
- * where the sounds are back together.
+ * where the sounds are back together. A fade-out says how long its fade is.
  */
 export function shapeLine(
   shape: ExportSettings['shape'],
   passes = 1,
   comesRound?: number | null,
+  fadeSec: number = BOUNCE_FADE_SEC,
 ): string {
+  if (shape === 'fade-out') {
+    return `Starts on the first pass. After the last the piece plays on and fades to silence over ${secondsWords(fadeSec)}, and the file ends there.`
+  }
   if (shape !== 'loop') return 'Starts on the first pass and rings out after the last.'
   if (comesRound === undefined) {
     return 'Plays through once for the tails, then writes. The file ends on the loop’s edge and repeats without a gap.'
@@ -83,10 +101,27 @@ export function shapeLine(
   return `Repeats without a gap, but with Realign on the sounds are apart at the end, so the piece starts over there. ${meet}`
 }
 
-/** How long the file will be: its passes, and for a one shot the tail on top. */
-export function lengthLine(settings: Pick<ExportSettings, 'shape' | 'passes'>): string {
+/** How long the file will be: its passes, and on top of them a one shot's tail or a fade-out's fade. */
+export function lengthLine(
+  settings: Pick<ExportSettings, 'shape' | 'passes'> & Partial<Pick<ExportSettings, 'fadeSec'>>,
+): string {
   const length = formatDuration(exportLengthSec(settings.passes))
-  return settings.shape === 'loop' ? length : `${length} + tail`
+  if (settings.shape === 'loop') return length
+  if (settings.shape === 'fade-out') {
+    return `${length} + ${formatDuration(settings.fadeSec ?? BOUNCE_FADE_SEC)} fade`
+  }
+  return `${length} + tail`
+}
+
+/** What a shape's cell says in the info view. */
+function shapeInfo(shape: ExportSettings['shape']): string {
+  if (shape === 'loop') {
+    return 'A file to play round and round. The piece is played through once first, so what rings on from the end lies under the start, and the file stops dead on the loop’s edge.'
+  }
+  if (shape === 'fade-out') {
+    return 'A file to play once, with an ending. Every pass is heard whole, then the piece plays on while the file is turned down slowly to silence, and ends there. Fade, below, sets how many seconds that takes.'
+  }
+  return `A file to play once. It starts on the first pass and the reverb and delays ring out after the last, for up to ${BOUNCE_TAIL_MAX_SEC} seconds, so it ends where the sound does.`
 }
 
 /** What a running export says on its bar. */
@@ -241,6 +276,8 @@ export default function ExportPanel({
   const player = useFilePlayer(open && !exporting && result !== null, outputDeviceId)
   // What is being typed, while it is not yet a number of passes (an empty field, say).
   const [draft, setDraft] = useState<string | null>(null)
+  // The same for the fade's seconds.
+  const [fadeDraft, setFadeDraft] = useState<string | null>(null)
   // Forty, or fewer when the piece is long: an export is one buffer in memory.
   const mostPasses = maxExportPasses()
   const percent = Math.round((progress?.fraction ?? 0) * 100)
@@ -250,7 +287,7 @@ export default function ExportPanel({
   const cellInfo = exporting
     ? 'An export is running. The bar shows how far it is; the files are saved when it is done. Press to see the panel.'
     : enabled
-      ? 'Opens the export panel: a WAV, an MP3 or both, as a one shot with its tail or as a loop, over as many passes as you like. The last export’s files stay there to play or save again.'
+      ? 'Opens the export panel: a WAV, an MP3 or both, as a one shot with its tail, a loop or a fade-out, over as many passes as you like. The last export’s files stay there to play or save again.'
       : 'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.'
 
   return (
@@ -325,20 +362,74 @@ export default function ExportPanel({
             onClick={() => onSettingsChange({ shape: value })}
             className={`al-cell flex-1 last:border-r-0 ${settings.shape === value ? 'al-cell--on' : ''}`}
             data-testid={`export-shape-${value}`}
-            {...infoProps(
-              label,
-              value === 'loop'
-                ? 'A file to play round and round. The piece is played through once first, so what rings on from the end lies under the start, and the file stops dead on the loop’s edge.'
-                : `A file to play once. It starts on the first pass and the reverb and delays ring out after the last, for up to ${BOUNCE_TAIL_MAX_SEC} seconds, so it ends where the sound does.`,
-            )}
+            {...infoProps(label, shapeInfo(value))}
           >
             {label}
           </button>
         ))}
       </div>
       <PanelNote testId="export-shape-line">
-        {shapeLine(settings.shape, settings.passes, comesRound)}
+        {shapeLine(settings.shape, settings.passes, comesRound, settings.fadeSec)}
       </PanelNote>
+
+      {settings.shape === 'fade-out' && (
+        <>
+          <p className={HEADING}>Fade</p>
+          <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Fade">
+            <button
+              type="button"
+              disabled={exporting || settings.fadeSec <= BOUNCE_FADE_MIN_SEC}
+              onClick={() => onSettingsChange({ fadeSec: steppedFadeSec(settings.fadeSec, -1) })}
+              className="al-cell w-10"
+              aria-label="A shorter fade"
+              data-testid="export-fade-shorter"
+              {...infoProps('Shorter fade', `The fade ${FADE_STEP_SEC} seconds shorter: a quicker ending.`)}
+            >
+              −
+            </button>
+            <label
+              className="flex w-10 items-stretch border-r border-al-border"
+              {...infoProps(
+                'Fade',
+                `How many seconds the fade takes, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}. It starts where the last pass ends: the piece plays on under it, and the file ends in silence when it is done. It leaves and arrives gently, so a long one is heard as the piece going away.`,
+              )}
+            >
+              <input
+                type="number"
+                min={BOUNCE_FADE_MIN_SEC}
+                max={BOUNCE_FADE_MAX_SEC}
+                step={1}
+                disabled={exporting}
+                value={fadeDraft ?? String(settings.fadeSec)}
+                onChange={(event) => {
+                  const typed = event.target.valueAsNumber
+                  const whole = Number.isFinite(typed) && clampFadeSec(typed) === typed
+                  setFadeDraft(whole ? null : event.target.value)
+                  if (whole) onSettingsChange({ fadeSec: typed })
+                }}
+                onBlur={() => setFadeDraft(null)}
+                className={NUMBER_FIELD}
+                aria-label="Seconds of fade"
+                data-testid="export-fade"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={exporting || settings.fadeSec >= BOUNCE_FADE_MAX_SEC}
+              onClick={() => onSettingsChange({ fadeSec: steppedFadeSec(settings.fadeSec, 1) })}
+              className="al-cell w-10"
+              aria-label="A longer fade"
+              data-testid="export-fade-longer"
+              {...infoProps('Longer fade', `The fade ${FADE_STEP_SEC} seconds longer: a slower ending.`)}
+            >
+              +
+            </button>
+            <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
+              {settings.fadeSec === 1 ? 'second of fade' : 'seconds of fade'}
+            </span>
+          </div>
+        </>
+      )}
 
       <p className={HEADING}>
         <span>Length</span>

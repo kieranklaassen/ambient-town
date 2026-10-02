@@ -863,7 +863,7 @@ describe('keep_played', () => {
     host.page.keep = {
       ...host.page.keep,
       heldSec,
-      sections: heldSec > 0 ? [{ startSec: 4, durationSec: heldSec, notes: 3, newest: true }] : [],
+      sections: heldSec > 0 ? [{ from: 'keys', startSec: 4, durationSec: heldSec, notes: 3, newest: true }] : [],
     }
     return host
   }
@@ -878,7 +878,7 @@ describe('keep_played', () => {
     const host = holding(3.456)
     const result = await call(host, 'keep_played')
     expect(result.kept).toEqual([{ soundId: TAKE, name: 'Keys 1', durationSec: 3.46, notes: 3, strokes: [] }])
-    expect(result).toMatchObject({ from: 'keys', keeping: false, heldSec: 0, sections: [] })
+    expect(result).toMatchObject({ from: 'played', keeping: false, heldSec: 0, sections: [] })
     expect(host.log).toEqual(['keep'])
     expect((await call(host, 'list_sounds', { source: 'take' })).total).toBe(1)
   })
@@ -889,8 +889,8 @@ describe('keep_played', () => {
       ...host.page.keep,
       heldSec: 5,
       sections: [
-        { startSec: 4, durationSec: 3, notes: 5, newest: false },
-        { startSec: 12, durationSec: 2, notes: 1, newest: true },
+        { from: 'keys', startSec: 4, durationSec: 3, notes: 5, newest: false },
+        { from: 'keys', startSec: 12, durationSec: 2, notes: 1, newest: true },
       ],
     }
     const result = await call(host, 'keep_played')
@@ -907,16 +907,47 @@ describe('keep_played', () => {
       ...host.page.keep,
       heldSec: 5,
       sections: [
-        { startSec: 4, durationSec: 3, notes: 5, newest: false },
-        { startSec: 12, durationSec: 2, notes: 1, newest: true },
+        { from: 'keys', startSec: 4, durationSec: 3, notes: 5, newest: false },
+        { from: 'keys', startSec: 12, durationSec: 2, notes: 1, newest: true },
       ],
     }
     const result = await call(host, 'keep_played', { at: 5 })
     expect(result.kept).toHaveLength(1)
     expect(result.kept[0]).toMatchObject({ durationSec: 3, notes: 5 })
-    expect(result.sections).toEqual([{ startSec: 12, durationSec: 2, notes: 1, newest: true }])
+    expect(result.sections).toEqual([{ from: 'keys', startSec: 12, durationSec: 2, notes: 1, newest: true }])
     expect(result.heldSec).toBe(2)
     expect(host.log).toEqual(['keep at 5'])
+  })
+
+  it('keeps the input\'s section where the keys have one at the same time, when asked for it', async () => {
+    const host = createTestHost({ engine })
+    host.page.keep = {
+      ...host.page.keep,
+      heldSec: 5,
+      sections: [
+        { from: 'keys', startSec: 4, durationSec: 3, notes: 5, newest: false },
+        { from: 'input', startSec: 4.5, durationSec: 2, notes: 0, newest: true },
+      ],
+    }
+    const result = await call(host, 'keep_played', { at: 5, from: 'input' })
+    expect(result.kept.map((take: Row) => [take.name, take.durationSec])).toEqual([['Input 1', 2]])
+    expect(result.sections).toEqual([{ from: 'keys', startSec: 4, durationSec: 3, notes: 5 }])
+    expect(host.log).toEqual(['keep at 5 from input'])
+    expect(await refusal(host, 'keep_played', { at: 5, from: 'mix' })).toContain('from')
+  })
+
+  it('names what was played into the input after it', async () => {
+    const host = createTestHost({ engine })
+    host.page.keep = {
+      ...host.page.keep,
+      heldSec: 5,
+      sections: [
+        { from: 'keys', startSec: 4, durationSec: 3, notes: 5, newest: false },
+        { from: 'input', startSec: 12, durationSec: 2, notes: 0, newest: true },
+      ],
+    }
+    const result = await call(host, 'keep_played')
+    expect(result.kept.map((take: Row) => take.name)).toEqual(['Keys 1', 'Input 2'])
   })
 
   it('fails when no section is drawn at that time', async () => {
@@ -926,7 +957,7 @@ describe('keep_played', () => {
   })
 
   it('fails with the reason when nothing sounded', async () => {
-    expect(await refusal(holding(0), 'keep_played')).toBe('Nothing sounded on Keys in the last 32 seconds.')
+    expect(await refusal(holding(0), 'keep_played')).toBe('Nothing was played in the last 32 seconds.')
   })
 
   it('says when this browser keeps takes only until the page closes', async () => {
@@ -942,13 +973,13 @@ describe('set_keep_source', () => {
     host.page.keep = {
       ...host.page.keep,
       heldSec: 1.234,
-      sections: [{ startSec: 4.004, durationSec: 1.234, notes: 2, newest: true }],
+      sections: [{ from: 'input', startSec: 4.004, durationSec: 1.234, notes: 0, newest: true }],
     }
     expect(await call(host, 'set_keep_source')).toEqual({
-      from: 'keys',
+      from: 'played',
       keeping: false,
       heldSec: 1.23,
-      sections: [{ startSec: 4, durationSec: 1.23, notes: 2, newest: true }],
+      sections: [{ from: 'input', startSec: 4, durationSec: 1.23, notes: 0, newest: true }],
       becomes: 'a take with its strokes on the timeline, where it was played',
     })
   })
@@ -1164,6 +1195,26 @@ describe('export_audio', () => {
     expect(host.log).toEqual(['export both loop 2 passes', 'export mp3 loop 2 passes'])
     expect(await refusal(host, 'export_audio', { format: 'flac' })).toContain('do not fit export_audio')
     expect(await refusal(host, 'export_audio', { shape: 'tail' })).toContain('do not fit export_audio')
+  })
+
+  it('exports a fade-out with the fade it is given, which the Fade field then shows', async () => {
+    const host = hostThatExports()
+    await paint(host)
+    expect(await call(host, 'export_audio', { shape: 'fade-out', passes: 5, fadeSec: 45 })).toMatchObject({
+      shape: 'fade-out',
+      passes: 5,
+      fadeSec: 45,
+    })
+    expect(host.page).toMatchObject({ exportShape: 'fade-out', exportPasses: 5, exportFadeSec: 45 })
+    // Left out, the field's seconds stand.
+    expect(await call(host, 'export_audio')).toMatchObject({ shape: 'fade-out', fadeSec: 45 })
+    // A shape without a fade answers without one, and the field keeps its seconds for the next fade-out.
+    expect(await call(host, 'export_audio', { shape: 'one-shot' })).not.toHaveProperty('fadeSec')
+    expect(host.page.exportFadeSec).toBe(45)
+    expect(host.log).toEqual(['export fade 45 s 5 passes', 'export fade 45 s 5 passes', 'export 5 passes'])
+    for (const fadeSec of [0, 121, 2.5]) {
+      expect(await refusal(host, 'export_audio', { fadeSec })).toContain('do not fit export_audio')
+    }
   })
 
   it('exports as many passes as it is given, which the Passes field then shows', async () => {

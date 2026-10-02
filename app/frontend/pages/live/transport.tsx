@@ -21,6 +21,7 @@ import {
   KEEP_SOURCES,
   KEEP_SOURCE_HINTS,
   KEEP_SOURCE_LABELS,
+  KEEP_SOURCE_SAID,
   keepLands,
   type KeepSource,
   type KeepState,
@@ -218,16 +219,16 @@ export const RECORD_TITLES: Record<RecordingState, string> = {
 
 /** What the info view says the record button does, by where the recording stands. */
 const RECORD_INFO: Record<RecordingState, string> = {
-  idle: 'Records the live input onto the field: it opens the input if needed and starts the loop if it is not playing. Each time the loop comes round, what was played lands as a stroke and the next layer starts on the rows below.',
+  idle: 'Records the live input onto the field: it opens the input if needed and starts the loop if it is not playing. Press it on and off as often as you like while the loop plays: the music never stops for it. Each time the loop comes round, what was played lands as a stroke and the next layer starts on the rows below. Played something with it off? Keep has it.',
   arming: 'Opening the live input. Recording starts as soon as it is open.',
-  recording: 'Stops recording here and lays the take in progress on the field as a stroke. The loop plays on with it.',
+  recording: 'Stops recording here and lays the take in progress on the field as a stroke. The loop plays on with it, and the button is ready to record again. Moving the playhead or changing the tempo does not end the recording: the next layer starts where the playhead is.',
   finishing: 'The last of the take is arriving. It lands on the field as a stroke in a moment.',
 }
 
 /** Where Keep stands, as the bar shows it. */
 export interface KeepStatus {
   state: KeepState
-  /** The channel the buffer listens to. */
+  /** What Keep listens to. */
   source: KeepSource
   /** Seconds of what Keep would keep right now; 0 when nothing has sounded in the last pass. */
   heldSec: number
@@ -236,15 +237,22 @@ export interface KeepStatus {
 /** Keep as the bar is handed it: the seconds are read and listened for by the button, which alone shows them. */
 export type KeepShown = Omit<KeepStatus, 'heldSec'> & { heldSec: ReadableValue<number> }
 
+/** "What Keys sounds", or for everything played "what you play, on the keys or into the live input,". */
+function whatSounds(source: KeepSource): string {
+  return source === 'played'
+    ? 'what you play, on the keys or into the live input,'
+    : `what ${KEEP_SOURCE_LABELS[source]} sounds`
+}
+
 /** What the keep button says it will do. */
 export function keepTitle(keep: KeepStatus, isMac: boolean = isMacPlatform()): string {
   const keys = `${formatShortcutKeys(shortcutKeys('transport.keep'), isMac)}, or \``
-  const channel = KEEP_SOURCE_LABELS[keep.source]
+  const channel = KEEP_SOURCE_SAID[keep.source]
   if (keep.state === 'keeping') return 'Keeping: waiting for the sound to die away, or for the next note'
   const lands = keepLands(keep.source)
   if (keep.heldSec <= 0) {
     return lands
-      ? `Keep: nothing is armed. Play, and what ${channel} sounds shows on the field; press this to keep all of it as strokes, or press one section there (${keys})`
+      ? `Keep: nothing is armed. Play, and ${whatSounds(keep.source)} shows on the field; press this to keep all of it as strokes, or press one section there (${keys})`
       : `Keep: nothing is armed. Press this to keep what ${channel} sounded in the last pass as a new brush under Takes (${keys})`
   }
   const seconds = Math.max(1, Math.round(keep.heldSec))
@@ -255,7 +263,7 @@ export function keepTitle(keep: KeepStatus, isMac: boolean = isMacPlatform()): s
 
 /** What the info view says the keep button does, by what there is to keep. */
 export function keepInfo(keep: KeepStatus, enabled: boolean): string {
-  const channel = KEEP_SOURCE_LABELS[keep.source]
+  const channel = KEEP_SOURCE_SAID[keep.source]
   const keys = infoText(keyLine('transport.keep'), 'The key left of 1 and the middle or left pedal of a MIDI keyboard keep too.')
   if (!enabled) {
     return infoText(
@@ -272,7 +280,7 @@ export function keepInfo(keep: KeepStatus, enabled: boolean): string {
     lands
       ? keep.heldSec > 0
         ? `Keeps everything drawn on the field as played, ${seconds} s of ${channel}, as strokes where it shows. Press one section on the field to keep only that one.`
-        : `Nothing to keep yet. Play, and what ${channel} sounds shows on the field as you go; this keeps all of it as strokes, with nothing armed beforehand.`
+        : `Nothing to keep yet. Play, and ${whatSounds(keep.source)} shows on the field as you go; this keeps all of it as strokes, with nothing armed beforehand.`
       : keep.heldSec > 0
         ? `Keeps the last ${seconds} s of ${channel} as a new brush under Takes.`
         : `Nothing to keep yet. It keeps what ${channel} sounded in the last pass of the loop as a new brush under Takes.`,

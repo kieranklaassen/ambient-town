@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
@@ -158,11 +158,20 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
 const NOTHING_MADE: readonly PatchRow<never>[] = []
 
 /**
- * How many rows a list draws at first, and how many more each time its end
- * comes into view. A list of thousands is searched and counted whole, but
- * only what is being looked at is in the page.
+ * How many rows a list draws at first, and how many more a press on its last
+ * row draws. A list of thousands is searched and counted whole, but only
+ * what is being looked at is in the page.
  */
 export const ROWS_AT_A_TIME = 200
+
+/**
+ * How many more rows are drawn each time the end of what is drawn nears the
+ * view: few enough to draw inside one frame, so scrolling never waits on it.
+ */
+export const ROWS_A_STEP = 10
+
+/** How far below the view the end of what is drawn is when more rows are drawn: sixty rows ahead. */
+const DRAW_AHEAD_PX = 1200
 
 /** One row with the group it is in, as the search reads it. */
 interface Entry<T extends Patch> extends Searchable {
@@ -186,6 +195,189 @@ function StepChips({ steps }: { steps: readonly string[] }) {
     </>
   )
 }
+
+/** What a row calls when it is pressed. The list keeps one for its whole life, so a row is drawn again only when what it shows changes. */
+interface RowActs<T extends Patch> {
+  preview: (patch: T) => void
+  stopPreview: () => void
+  pick: (patch: T) => void
+  load: (patch: T) => void
+  toggleStar: (patch: T) => void
+  pressDelete: (patch: T) => void
+}
+
+interface ListRowProps<T extends Patch> {
+  row: PatchRow<T>
+  noun: string
+  rowTitle: string
+  /** Where the row is loaded now, when it is. */
+  where: string | undefined
+  loading: boolean
+  playing: boolean
+  rendering: boolean
+  picked: boolean
+  starred: boolean
+  /** Its × has been pressed once and asks again. */
+  armed: boolean
+  deletable: boolean
+  enabled: boolean
+  loadable: boolean
+  loadLabel: string
+  previewMode: boolean
+  filter: string
+  previewSec: number | null | undefined
+  auditionInfo: string | undefined
+  detailInfo: string | undefined
+  acts: RefObject<RowActs<T>>
+}
+
+function ListRow<T extends Patch>({
+  row: { patch, detail, steps },
+  noun,
+  rowTitle,
+  where,
+  loading,
+  playing,
+  rendering,
+  picked: isPicked,
+  starred,
+  armed,
+  deletable,
+  enabled,
+  loadable,
+  loadLabel,
+  previewMode,
+  filter,
+  previewSec,
+  auditionInfo,
+  detailInfo,
+  acts,
+}: ListRowProps<T>) {
+  // A chain of two effects or more names them on a line of its own, under its name.
+  const tall = steps !== undefined && steps.length > 1
+  return (
+    <li
+      aria-current={where ? 'true' : undefined}
+      className={`group relative flex items-stretch border-b border-al-line text-[11px] ${tall ? 'al-row--tall' : 'h-5'} ${
+        where ? LOADED_ROW : isPicked ? 'bg-al-raised' : 'hover:bg-al-raised'
+      }`}
+      data-testid={`${noun}-row`}
+      data-patch-id={patch.id}
+      data-row-key={patch.id}
+      data-picked={isPicked || undefined}
+      data-warm={warmTarget(noun, patch.id)}
+    >
+      <PlayCell
+        playing={playing}
+        rendering={rendering}
+        disabled={!enabled}
+        onClick={() => (playing || rendering ? acts.current.stopPreview() : acts.current.preview(patch))}
+        label={playing || rendering ? `Stop ${patch.name}` : `Play ${patch.name}`}
+        title="Hear it first: plays beside what you have, changes nothing"
+        testId={`${noun}-play`}
+        info={
+          !enabled
+            ? SOUND_OFF_INFO
+            : rendering
+              ? 'Calls the preview off while it is still being rendered.'
+              : playing
+                ? 'Stops the preview. Nothing else changes.'
+                : infoText(
+                    `Plays this ${noun} beside what you have, without loading it: nothing in the session changes.`,
+                    auditionInfo,
+                  )
+        }
+      />
+      <button
+        type="button"
+        onClick={() => acts.current.pick(patch)}
+        onDoubleClick={() => loadable && acts.current.load(patch)}
+        aria-pressed={isPicked}
+        title={patch.description}
+        className="flex min-w-0 flex-1 flex-col text-left text-al-text"
+        data-testid={`${noun}-pick`}
+        data-row-name=""
+        {...infoProps(
+          rowTitle,
+          infoText(
+            `${
+              isPicked
+                ? `Picked: the foot of the list says what this ${noun} is and holds its actions.`
+                : `Picks this ${noun}: the foot of the list then says what it is and holds its actions.`
+            }${previewMode && enabled ? ' With Preview on, a click plays it too.' : ''}${
+              loadable ? ` A double-click loads it outright, as ${loadLabel} at the foot does.` : ''
+            }`,
+            [
+              where &&
+                `Loaded on ${where} now: the bar at its left and "on ${where}" stay until what it put there is changed.`,
+              loading ? 'It is loading now.' : (detail || steps) && detailInfo,
+            ]
+              .filter(Boolean)
+              .join(' '),
+          ),
+        )}
+      >
+        <span className="flex min-h-0 w-full flex-1 items-center gap-1 px-1.5">
+          <span className="max-w-[70%] shrink-0 truncate">
+            <Matched text={patch.name} query={filter} />
+          </span>
+          <span className="min-w-0 flex-1" />
+          {where && (
+            <span className="shrink-0 text-[9px] text-al-accent" data-testid={`${noun}-where`}>
+              on {where}
+            </span>
+          )}
+          {loading ? (
+            <span className="shrink-0 text-[9px] text-al-dim">…</span>
+          ) : steps && !tall ? (
+            <span className="al-list__aside flex min-w-0 items-center" data-testid={`${noun}-row-steps`}>
+              <StepChips steps={steps} />
+            </span>
+          ) : (
+            detail && !steps && <span className="al-list__aside min-w-0 truncate text-[9px] text-al-dim">{detail}</span>
+          )}
+        </span>
+        {/* The line of effects runs on under the star, which sits in the name's line. */}
+        {tall && (
+          <span className="al-list__aside flex min-h-0 w-[calc(100%+20px)] flex-1 items-center overflow-hidden px-1.5" data-testid={`${noun}-row-steps`}>
+            <StepChips steps={steps} />
+          </span>
+        )}
+      </button>
+      <span className="al-bar flex shrink-0 self-start">
+        <StarCell
+          on={starred}
+          onToggle={() => acts.current.toggleStar(patch)}
+          name={patch.name}
+          testId={`${noun}-star`}
+        />
+        {deletable && (
+          <button
+            type="button"
+            onClick={() => acts.current.pressDelete(patch)}
+            aria-label={armed ? `Delete ${patch.name}: press again` : `Delete ${patch.name}`}
+            title={`Delete this ${noun}`}
+            className={`al-cell al-on-hover h-[19px] w-5 border-l border-r-0 hover:text-al-danger ${armed ? 'al-cell--armed' : ''}`}
+            data-testid={`${noun}-delete`}
+            {...infoProps(
+              `Delete ${noun}`,
+              infoText(
+                `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
+                TWO_PRESSES_INFO,
+              ),
+            )}
+          >
+            ×
+          </button>
+        )}
+      </span>
+      {playing && <ProgressLine durationSec={previewSec} />}
+    </li>
+  )
+}
+
+/** A row of the list. Thousands may be drawn, so one is drawn again only when what it shows has changed. */
+const Row = memo(ListRow) as typeof ListRow
 
 /**
  * A list of patches under a search. The chips say which of them show: the
@@ -350,33 +542,38 @@ export default function PatchBrowser<T extends Patch>({
       : ROWS_AT_A_TIME
   // The groups as they are drawn: each with all it holds, for its count, and the rows of it that are in the page.
   let room = drawn
+  // What the groups above hold back. A group's header shows as soon as nothing before it waits, folded or open, so unfolding one never takes its header away; one still out of reach keeps all it holds waiting.
+  let held = 0
   const sections = flat
     ? []
     : ordered.map((group) => {
         const inside = shown.filter((entry) => entry.group === group)
         const open = !folded.has(groupKey(group))
-        const reached = room > 0
+        const reached = held === 0
         const entries = open ? inside.slice(0, room) : []
         room -= entries.length
+        if (open || !reached) held += inside.length - entries.length
         return { group, inside, open, reached, entries }
       })
   // The rows as they stand on screen, for the arrow keys: a folded group's are passed over, and so is what is not drawn yet.
   const walkable = flat ? shown.slice(0, drawn) : sections.flatMap((section) => section.entries)
-  const waiting =
-    (flat ? shown.length : sections.reduce((sum, section) => sum + (section.open ? section.inside.length : 0), 0)) -
-    walkable.length
-  const drawMore = () => setMore({ rows, filter, scope, kind: narrowed, count: drawn + ROWS_AT_A_TIME })
+  const waiting = flat ? shown.length - walkable.length : held
+  const drawMore = (by: number) => setMore({ rows, filter, scope, kind: narrowed, count: drawn + by })
   const drawMoreRef = useRef(drawMore)
   drawMoreRef.current = drawMore
-  // The end of what is drawn coming into view draws the next lot, so scrolling never meets it.
+  // The end of what is drawn nearing the view draws a few more rows, a frame's worth at a time and well ahead, so scrolling never meets it or waits on it.
   useEffect(() => {
     const row = rest.current
     if (!row || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
       (seen) => {
-        if (seen.some((entry) => entry.isIntersecting)) drawMoreRef.current()
+        const near = seen.find((entry) => entry.isIntersecting)
+        if (!near) return
+        // The end is in the view itself: a fling or the scrollbar outran the steps, so a whole lot is drawn at once.
+        const reached = near.rootBounds !== null && near.boundingClientRect.top < near.rootBounds.bottom - DRAW_AHEAD_PX
+        drawMoreRef.current(reached ? ROWS_AT_A_TIME : ROWS_A_STEP)
       },
-      { root: list.current, rootMargin: '200px 0px' },
+      { root: list.current, rootMargin: `${DRAW_AHEAD_PX}px 0px` },
     )
     observer.observe(row)
     return () => observer.disconnect()
@@ -409,126 +606,47 @@ export default function PatchBrowser<T extends Patch>({
     { id: 'starred', label: 'Starred', count: counts.starred, title: `The ${plural} you gave a star` },
   ]
 
-  const renderRow = ({ row: { patch, detail, steps }, group }: Entry<T>) => {
-    const where = loadedOn.get(patch.id)
-    const loading = loadingId === patch.id
-    const playing = previewingId === patch.id
-    const rendering = renderingId === patch.id
-    const isPicked = pickedId === patch.id
-    const key = pickKey(patch.id)
-    // A chain of two effects or more names them on a line of its own, under its name.
-    const tall = steps !== undefined && steps.length > 1
+  // What the rows call, kept in one place that outlives every draw of the list.
+  const acts = useRef<RowActs<T>>(null as never)
+  acts.current = {
+    preview: onPreview,
+    stopPreview: onStopPreview,
+    pick,
+    load,
+    toggleStar: (patch) => prefs.toggleStar(pickKey(patch.id)),
+    pressDelete: (patch) => {
+      if (onDelete) twoPresses.press(pickKey(patch.id), () => onDelete(patch))
+    },
+  }
+
+  const renderRow = ({ row, group }: Entry<T>) => {
+    const id = row.patch.id
+    const key = pickKey(id)
+    const playing = previewingId === id
     return (
-      <li
-        key={patch.id}
-        aria-current={where ? 'true' : undefined}
-        className={`group relative flex items-stretch border-b border-al-line text-[11px] ${tall ? 'al-row--tall' : 'h-5'} ${
-          where ? LOADED_ROW : isPicked ? 'bg-al-raised' : 'hover:bg-al-raised'
-        }`}
-        data-testid={`${noun}-row`}
-        data-patch-id={patch.id}
-        data-row-key={patch.id}
-        data-picked={isPicked || undefined}
-        data-warm={warmTarget(noun, patch.id)}
-      >
-        <PlayCell
-          playing={playing}
-          rendering={rendering}
-          disabled={!enabled}
-          onClick={() => (playing || rendering ? onStopPreview() : onPreview(patch))}
-          label={playing || rendering ? `Stop ${patch.name}` : `Play ${patch.name}`}
-          title="Hear it first: plays beside what you have, changes nothing"
-          testId={`${noun}-play`}
-          info={auditionText(
-            patch.id,
-            `Plays this ${noun} beside what you have, without loading it: nothing in the session changes.`,
-          )}
-        />
-        <button
-          type="button"
-          onClick={() => pick(patch)}
-          onDoubleClick={() => loadable && load(patch)}
-          aria-pressed={isPicked}
-          title={patch.description}
-          className="flex min-w-0 flex-1 flex-col text-left text-al-text"
-          data-testid={`${noun}-pick`}
-          data-row-name=""
-          {...infoProps(
-            rowTitle,
-            infoText(
-              `${
-                isPicked
-                  ? `Picked: the foot of the list says what this ${noun} is and holds its actions.`
-                  : `Picks this ${noun}: the foot of the list then says what it is and holds its actions.`
-              }${previewMode && enabled ? ' With Preview on, a click plays it too.' : ''}${
-                loadable ? ` A double-click loads it outright, as ${loadLabel} at the foot does.` : ''
-              }`,
-              [
-                where &&
-                  `Loaded on ${where} now: the bar at its left and "on ${where}" stay until what it put there is changed.`,
-                loading ? 'It is loading now.' : (detail || steps) && detailInfo,
-              ]
-                .filter(Boolean)
-                .join(' '),
-            ),
-          )}
-        >
-          <span className="flex min-h-0 w-full flex-1 items-center gap-1 px-1.5">
-            <span className="max-w-[70%] shrink-0 truncate">
-              <Matched text={patch.name} query={filter} />
-            </span>
-            <span className="min-w-0 flex-1" />
-            {where && (
-              <span className="shrink-0 text-[9px] text-al-accent" data-testid={`${noun}-where`}>
-                on {where}
-              </span>
-            )}
-            {loading ? (
-              <span className="shrink-0 text-[9px] text-al-dim">…</span>
-            ) : steps && !tall ? (
-              <span className="al-list__aside flex min-w-0 items-center" data-testid={`${noun}-row-steps`}>
-                <StepChips steps={steps} />
-              </span>
-            ) : (
-              detail && !steps && <span className="al-list__aside min-w-0 truncate text-[9px] text-al-dim">{detail}</span>
-            )}
-          </span>
-          {/* The line of effects runs on under the star, which sits in the name's line. */}
-          {tall && (
-            <span className="al-list__aside flex min-h-0 w-[calc(100%+20px)] flex-1 items-center overflow-hidden px-1.5" data-testid={`${noun}-row-steps`}>
-              <StepChips steps={steps} />
-            </span>
-          )}
-        </button>
-        <span className="al-bar flex shrink-0 self-start">
-          <StarCell
-            on={starred.has(key)}
-            onToggle={() => prefs.toggleStar(key)}
-            name={patch.name}
-            testId={`${noun}-star`}
-          />
-          {group.made && onDelete && (
-            <button
-              type="button"
-              onClick={() => twoPresses.press(key, () => onDelete(patch))}
-              aria-label={twoPresses.armed === key ? `Delete ${patch.name}: press again` : `Delete ${patch.name}`}
-              title={`Delete this ${noun}`}
-              className={`al-cell al-on-hover h-[19px] w-5 border-l border-r-0 hover:text-al-danger ${twoPresses.armed === key ? 'al-cell--armed' : ''}`}
-              data-testid={`${noun}-delete`}
-              {...infoProps(
-                `Delete ${noun}`,
-                infoText(
-                  `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
-                  TWO_PRESSES_INFO,
-                ),
-              )}
-            >
-              ×
-            </button>
-          )}
-        </span>
-        {playing && <ProgressLine durationSec={previewSec} />}
-      </li>
+      <Row
+        key={id}
+        row={row}
+        noun={noun}
+        rowTitle={rowTitle}
+        where={loadedOn.get(id)}
+        loading={loadingId === id}
+        playing={playing}
+        rendering={renderingId === id}
+        picked={pickedId === id}
+        starred={starred.has(key)}
+        armed={twoPresses.armed === key}
+        deletable={Boolean(group.made && onDelete)}
+        enabled={enabled}
+        loadable={loadable}
+        loadLabel={loadLabel}
+        previewMode={previewMode}
+        filter={filter}
+        previewSec={playing ? previewSec : undefined}
+        auditionInfo={auditionInfo}
+        detailInfo={detailInfo}
+        acts={acts}
+      />
     )
   }
 
@@ -652,13 +770,13 @@ export default function PatchBrowser<T extends Patch>({
           <button
             ref={rest}
             type="button"
-            onClick={drawMore}
-            title="Draws the next rows; scrolling to here does the same"
+            onClick={() => drawMore(ROWS_AT_A_TIME)}
+            title="Draws the next rows; scrolling toward here does the same"
             className="flex h-5 w-full items-center justify-between gap-1.5 border-b border-al-line pl-[26px] pr-1.5 text-left text-[10px] text-al-dim hover:bg-al-raised hover:text-al-text"
             data-testid={`${noun}-rest`}
             {...infoProps(
               'More rows',
-              `The list draws ${ROWS_AT_A_TIME} rows at a time, and ${waiting} more are waiting below. Scrolling to here draws the next ones, and so does a press. The search and the counts always go by every one of the ${plural}.`,
+              `The list draws its first ${ROWS_AT_A_TIME} rows and the rest as you scroll toward them; ${waiting} are still waiting below. A press draws the next ${ROWS_AT_A_TIME} at once. The search and the counts always go by every one of the ${plural}.`,
             )}
           >
             <span className="min-w-0 truncate">{waiting} more below</span>

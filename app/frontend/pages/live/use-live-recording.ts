@@ -197,7 +197,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         optionsRef.current.takeIds.current.delete(stroke.sampleId)
         show()
       }
-      if (!engine || !worthKeeping(layer.durationSec, audio)) {
+      // A layer that starts past the end has nowhere to go: the piece was made shorter under it.
+      const room = LOOP_LENGTH_SEC - layer.startSec
+      if (!engine || room < MIN_TAKE_SEC || !worthKeeping(layer.durationSec, audio)) {
         drop()
         return
       }
@@ -230,7 +232,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           name,
           url: takeUrl(sampleId),
           startSec: layer.startSec,
-          durationSec: Math.min(layer.durationSec, LOOP_LENGTH_SEC - layer.startSec),
+          durationSec: Math.min(layer.durationSec, room),
           sourceDurationSec: loaded.durationSec,
           row: stroke.row,
           rows: stroke.rows,

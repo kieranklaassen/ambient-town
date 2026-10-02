@@ -56,7 +56,7 @@ import type { AgentPane, StripView } from '@/pages/live/workstation-layout'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
-import type { KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
+import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 
 import type { BridgeState } from './bridge'
@@ -293,8 +293,10 @@ export interface AgentPageState {
   exportMeetsAfterPasses?: number | null
   /** The files an export writes, as the panel's Format says. */
   exportFormat: ExportSettings['format']
-  /** A file to play once, with its tail, or one to play round and round, as the panel's Shape says. */
+  /** A file to play once, with its tail, one to play round and round, or one that fades out, as the panel's Shape says. */
   exportShape: ExportSettings['shape']
+  /** How many seconds a fade-out's fade takes, as the panel's Fade says; kept while another shape is chosen. */
+  exportFadeSec: number
   /** Every sound the browser lists, across its tabs. */
   sounds: readonly SoundEntry[]
   localFolderName: string | null
@@ -526,7 +528,7 @@ export interface AgentHost {
    * it on the field, or makes it a brush. The newest section, or the one
    * drawn at `atSec` on the loop: what pressing its ghost does.
    */
-  keepPlayed(atSec?: number): Promise<KeepOutcome>
+  keepPlayed(atSec?: number, from?: KeepChannel): Promise<KeepOutcome>
   /** Points the keep buffer at another channel; what it held of the last one is let go. */
   setKeepSource(source: KeepSource): void
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */

@@ -322,6 +322,8 @@ export function describeState(host: AgentHost) {
       format: state.exportFormat,
       shape: state.exportShape,
       passes: state.exportPasses,
+      // What a fade-out's fade takes, in seconds; the other shapes have no fade.
+      fadeSec: state.exportFadeSec,
       // Forty, or fewer in a long piece: what one export has room for.
       maxPasses: maxExportPasses(),
       // Only with Realign on: a loop repeats as the piece does at a multiple of this many passes.
