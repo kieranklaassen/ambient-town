@@ -2,7 +2,7 @@
   "name": "ambient-live-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Ambient Live in an Electron window, with the plug-in host for VST3 and Audio Units.",
+  "description": "Ambient Town in an Electron window, with the plug-in host for VST3 and Audio Units.",
   "type": "module",
   "main": "main.mjs",
   "scripts": {

@@ -82,6 +82,7 @@ import { MadeLibrary, madeSampleItem } from './made-library'
 import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import { pickPrefs } from './pick-prefs'
+import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import PaneSplitter from './pane-splitter'
@@ -364,8 +365,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
-  // Bumped by every instrument pick, so an older one it took over from leaves the state alone.
-  const instrumentPickRef = useRef(0)
+  // Every instrument pick takes a turn, so an older one it took over from leaves the state alone.
+  const instrumentPicksRef = useRef<PickTurns | null>(null)
+  instrumentPicksRef.current ??= createPickTurns()
+  const instrumentPicks = instrumentPicksRef.current
   const [exporting, setExporting] = useState(false)
   // How many passes of the loop an export holds.
   const [exportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
@@ -479,6 +482,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }, [selected, brushSample, brushColours])
 
+  // A preset's load is a pick like any other: it takes its own turn, and
+  // once a later pick has taken over, its end leaves what that pick says is
+  // loading alone.
+  function presetInstrumentLoading(deviceId: string) {
+    const latest = instrumentPicks.take()
+    setInstrumentLoadingId(deviceId)
+    return () => {
+      if (latest()) setInstrumentLoadingId(null)
+    }
+  }
+
   // Presets and chains from the browser: loaded onto the engine, or heard first beside it.
   const factory = useFactory({
     engineRef,
@@ -489,7 +503,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onSoundNeeded: needSound,
     brushSampleId: brushSample?.id ?? null,
     instrumentBusy: instrumentLoadingId !== null,
-    onInstrumentLoading: setInstrumentLoadingId,
+    onInstrumentLoading: presetInstrumentLoading,
     onPresetLoaded: () => setInstrumentError(null),
     onPreviewStart: stopSample,
   })
@@ -749,7 +763,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!engine) return
     // A pick made while one is loading takes over, as the engine's last pick
     // is the one that lands: only that pick says what is loading or went wrong.
-    const pick = ++instrumentPickRef.current
+    const latest = instrumentPicks.take()
     factory.preview.stop()
     setInstrumentLoadingId(id)
     setInstrumentError(null)
@@ -757,11 +771,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       // Picking the instrument already playing changes nothing.
       if (await engine.setInstrument(id, params, undefined, author)) factory.clearPreset()
     } catch (error) {
-      if (pick === instrumentPickRef.current) {
+      if (latest()) {
         setInstrumentError(error instanceof Error ? error.message : String(error))
       }
     } finally {
-      if (pick === instrumentPickRef.current) setInstrumentLoadingId(null)
+      if (latest()) setInstrumentLoadingId(null)
     }
   }
 
@@ -1831,7 +1845,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         style={{ '--al-row-count': layout.rowCount } as CSSProperties}
         data-lm-theme={scheme}
       >
-        <Head title="Ambient Live" />
+        <Head title="Ambient Town" />
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -1881,11 +1895,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             <h1
               className="truncate text-[11px] font-normal text-al-text"
               {...infoProps(
-                'Ambient Live',
+                'Ambient Town',
                 'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
               )}
             >
-              Ambient Live
+              Ambient Town
             </h1>
           </div>
           <Transport

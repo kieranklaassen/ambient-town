@@ -1,4 +1,4 @@
-// Ambient Live as a desktop app: the standalone build in an Electron window,
+// Ambient Town as a desktop app: the standalone build in an Electron window,
 // with live-mix's plug-in host running beside it, so VST3 and Audio Unit
 // plug-ins can sit in the device chains. A browser tab cannot load a plug-in;
 // this is the only place where they work.
@@ -49,6 +49,10 @@ const ORIGIN = `${SCHEME}://ambient-live`
  * host in its resources; from a checkout they are where their builds put them.
  */
 const PACKAGED = app.isPackaged
+// The app was first called Ambient Live, and a packaged app keeps what it
+// saves in a folder under its name. That folder keeps its first name, so a new
+// name for the app never leaves an arrangement behind.
+if (PACKAGED) app.setPath('userData', join(app.getPath('appData'), 'Ambient Live'))
 /** The built page; `AMBIENT_LIVE_SITE` points somewhere else. */
 const SITE = resolve(
   process.env.AMBIENT_LIVE_SITE ??
@@ -151,7 +155,7 @@ async function startHost() {
   const binary = hostBinary()
   if (!existsSync(binary)) {
     desktop.pluginHostError = PACKAGED
-      ? 'This copy of Ambient Live came without its plug-in host. Download the app again.'
+      ? 'This copy of Ambient Town came without its plug-in host. Download the app again.'
       : 'The plug-in host has not been built. Run "npm run desktop:host" once, then start the app again.'
     return
   }
@@ -292,7 +296,7 @@ function createWindow() {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    title: 'Ambient Live',
+    title: 'Ambient Town',
     backgroundColor: '#1d1d1f',
     autoHideMenuBar: true,
     webPreferences: {
@@ -395,9 +399,9 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     if (!existsSync(join(SITE, 'index.html'))) {
       dialog.showErrorBox(
-        'Ambient Live',
+        'Ambient Town',
         PACKAGED
-          ? 'This copy of Ambient Live is incomplete: the app itself is missing from it. Download it again.'
+          ? 'This copy of Ambient Town is incomplete: the app itself is missing from it. Download it again.'
           : `The app has not been built: ${join(SITE, 'index.html')} is missing. Run "npm run standalone" and start again.`,
       )
       app.exit(1)

@@ -112,7 +112,7 @@ export function serveStdio({ input, output, stateDir, fetch: request = globalThi
       log(`the bridge answered ${response.status}`)
       const failed = messages
         .filter((message) => isObject(message) && message.id !== undefined && typeof message.method === 'string')
-        .map((message) => rpcError(message.id, -32603, `The Ambient Live bridge answered ${response.status}.`))
+        .map((message) => rpcError(message.id, -32603, `The Ambient Town bridge answered ${response.status}.`))
       if (failed.length > 0) write(batch ? failed : failed[0])
     }
   }

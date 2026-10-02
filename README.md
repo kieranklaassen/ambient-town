@@ -1,4 +1,6 @@
-# Ambient Live
+# Ambient Town
+
+The app is Ambient Town, at `ambient.town`. It was Ambient Live until October 2026, and the repository, the package and what the app stores (the `ambient-live.*` keys in the browser, `~/.ambient-live`) keep that name so nothing saved is lost.
 
 A browser-based ambient music instrument-DAW. The core interaction is **painting sound onto a slow-moving visual timeline** — painting is playing: parts sound in real time under the brush, persist on the timeline, and replay on every playhead pass. Built-in ambient-native devices (granular synth, sine synth, grain/echo delays, hall reverb), day-one live audio input, and a preset-and-sample library.
 
@@ -110,7 +112,7 @@ The standalone build swaps Inertia for a stub and starts with an empty server li
 
 ### Desktop app: VST3 and Audio Unit plug-ins
 
-The Mac app to download is on the [Releases page](https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest) (`Ambient-Live-mac-universal.dmg`; unsigned, so the Mac asks once: [desktop/README.md](desktop/README.md#download)). From a checkout:
+The Mac app to download is on the [Releases page](https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest) (`Ambient-Town-mac-universal.dmg`; unsigned, so the Mac asks once: [desktop/README.md](desktop/README.md#download)). From a checkout:
 
 ```bash
 npm run desktop:install   # Electron, once
@@ -125,7 +127,7 @@ A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Ele
 
 Nothing is deployed yet; both ways are ready and each waits on its owner's switch.
 
-The Rails app, which adds the login, the uploaded library and the agent's chat, deploys with Kamal to a server of your own, at `ambient.kieranklaassen.com`. [DEPLOYING.md](DEPLOYING.md) has the steps. No server, registry or password is in the repository: `config/deploy.yml` reads them from `.kamal/deploy.env` and `.kamal/secrets`, both ignored by Git. The instrument opens for anyone; saved sessions, the library and the agent are the owner's alone (`AMBIENT_OWNER_ONLY=true` puts the login page in front of everything), and the image refuses to start without `OWNER_PASSWORD`. CI builds that image on every pull request, boots it and signs in (`script/test-container`).
+The Rails app, which adds the login, the uploaded library and the agent's chat, deploys with Kamal to a server of your own, at `ambient.town`. [DEPLOYING.md](DEPLOYING.md) has the steps. No server, registry or password is in the repository: `config/deploy.yml` reads them from `.kamal/deploy.env` and `.kamal/secrets`, both ignored by Git. The instrument opens for anyone; saved sessions, the library and the agent are the owner's alone (`AMBIENT_OWNER_ONLY=true` puts the login page in front of everything), and the image refuses to start without `OWNER_PASSWORD`. CI builds that image on every pull request, boots it and signs in (`script/test-container`).
 
 The standalone site, with no login and no server behind it, goes to GitHub Pages. `.github/workflows/pages.yml` builds it on every pull request and, on main, publishes it once Pages is switched on for the repository (Settings → Pages → Source: GitHub Actions); until then it publishes nothing. The repository is private, which Pages serves only on a paid GitHub plan, and what it publishes is public. Pages serves the site from a subpath with no COOP/COEP headers, which the build is made for: its asset paths are relative and the engine never needs `SharedArrayBuffer`.
 

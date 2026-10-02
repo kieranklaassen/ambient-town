@@ -91,7 +91,7 @@ export function storeArrangement(
   if (JSON.stringify(lighter).length === JSON.stringify(score).length) return false
   if (!write(lighter)) return false
   console.warn(
-    'Ambient Live: the arrangement did not fit in the browser\u2019s storage with what its plug-ins hold, so it was saved with their knobs only.',
+    'Ambient Town: the arrangement did not fit in the browser\u2019s storage with what its plug-ins hold, so it was saved with their knobs only.',
   )
   return true
 }

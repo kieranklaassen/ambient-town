@@ -1,6 +1,6 @@
 name: Desktop app
 
-# The Mac app to download: Ambient Live with its page and its plug-in host
+# The Mac app to download: Ambient Town with its page and its plug-in host
 # inside, as a disk image on the repository's Releases page under the tag
 # `desktop-latest`.
 #
@@ -84,13 +84,13 @@ jobs:
       # the app is taken out of it the way dragging it to Applications does.
       - name: Take the app out of the disk image
         run: |
-          image="desktop/build/dist/Ambient-Live-mac-universal.dmg"
+          image="desktop/build/dist/Ambient-Town-mac-universal.dmg"
           test -f "$image"
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" "$image"
           mkdir -p "$RUNNER_TEMP/app"
-          ditto "$RUNNER_TEMP/image/Ambient Live.app" "$RUNNER_TEMP/app/Ambient Live.app"
+          ditto "$RUNNER_TEMP/image/Ambient Town.app" "$RUNNER_TEMP/app/Ambient Town.app"
           hdiutil detach "$RUNNER_TEMP/image"
-          echo "AMBIENT_LIVE_APP=$RUNNER_TEMP/app/Ambient Live.app" >> "$GITHUB_ENV"
+          echo "AMBIENT_LIVE_APP=$RUNNER_TEMP/app/Ambient Town.app" >> "$GITHUB_ENV"
 
       - name: Check what is inside
         run: |
@@ -99,7 +99,7 @@ jobs:
           test -f "$app/Contents/Resources/site/index.html"
           test -f "$app/Contents/Resources/bridge/stdio.mjs"
           # Both chips, in the app and in the host.
-          for binary in "$app/Contents/MacOS/Ambient Live" "$host/Contents/MacOS/live-mix-plugin-host"; do
+          for binary in "$app/Contents/MacOS/Ambient Town" "$host/Contents/MacOS/live-mix-plugin-host"; do
             archs="$(lipo -archs "$binary")"
             echo "$binary: $archs"
             case "$archs" in *arm64*) ;; *) exit 1 ;; esac
@@ -123,13 +123,13 @@ jobs:
         run: |
           tag=desktop-latest
           {
-            echo "Ambient Live for the Mac (Apple and Intel chips, macOS 11 or newer), built from ${GITHUB_SHA}."
+            echo "Ambient Town for the Mac (Apple and Intel chips, macOS 11 or newer), built from ${GITHUB_SHA}."
             echo
-            echo "Open the disk image and drag Ambient Live to Applications."
+            echo "Open the disk image and drag Ambient Town to Applications."
             echo
-            echo "The app is not signed with an Apple Developer ID, so the Mac asks before the first launch. Open it once, close the warning, then go to System Settings → Privacy & Security and press **Open Anyway** next to Ambient Live. Or, in Terminal:"
+            echo "The app is not signed with an Apple Developer ID, so the Mac asks before the first launch. Open it once, close the warning, then go to System Settings → Privacy & Security and press **Open Anyway** next to Ambient Town. Or, in Terminal:"
             echo
-            echo '    xattr -dr com.apple.quarantine "/Applications/Ambient Live.app"'
+            echo '    xattr -dr com.apple.quarantine "/Applications/Ambient Town.app"'
             echo
             echo "desktop/README.md in the repository has the rest: plug-ins, a Push, MIDI, and what has not been checked."
           } > "$RUNNER_TEMP/notes.md"
@@ -139,6 +139,6 @@ jobs:
           gh release create "$tag" \
             --target "$GITHUB_SHA" \
             --prerelease \
-            --title "Ambient Live for Mac, latest build" \
+            --title "Ambient Town for Mac, latest build" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            desktop/build/dist/Ambient-Live-mac-universal.dmg
+            desktop/build/dist/Ambient-Town-mac-universal.dmg

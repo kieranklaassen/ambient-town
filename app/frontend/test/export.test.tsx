@@ -67,8 +67,8 @@ describe('ExportButton', () => {
 
 describe('export file', () => {
   it('names the file after the local date and time', () => {
-    expect(bounceFileName(new Date(2026, 9, 1, 14, 54))).toBe('ambient-live-2026-10-01-1454.wav')
-    expect(bounceFileName(new Date(2027, 0, 9, 7, 5))).toBe('ambient-live-2027-01-09-0705.wav')
+    expect(bounceFileName(new Date(2026, 9, 1, 14, 54))).toBe('ambient-town-2026-10-01-1454.wav')
+    expect(bounceFileName(new Date(2027, 0, 9, 7, 5))).toBe('ambient-town-2027-01-09-0705.wav')
   })
 
   it('prints a length as minutes and seconds', () => {

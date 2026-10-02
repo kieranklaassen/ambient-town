@@ -1961,10 +1961,12 @@ describe('useFactory', () => {
   function setup(initial: { channel?: DeviceChannel; sound?: ActiveSound | null } = {}) {
     const engine = fakeEngine()
     const engineRef = { current: engine as unknown as LiveEngine }
+    const instrumentLoaded = vi.fn()
     const calls = {
       onChannelChange: vi.fn(),
       onSoundNeeded: vi.fn(),
-      onInstrumentLoading: vi.fn(),
+      onInstrumentLoading: vi.fn((_deviceId: string) => instrumentLoaded),
+      instrumentLoaded,
       onPresetLoaded: vi.fn(),
       onPreviewStart: vi.fn(),
     }
@@ -2074,10 +2076,12 @@ describe('useFactory', () => {
   })
 
   it('loads a preset, shows the Instrument channel, and unmarks it when the instrument changes', async () => {
-    const { engine, hook, onChannelChange, onInstrumentLoading, onPresetLoaded } = setup()
+    const { engine, hook, onChannelChange, onInstrumentLoading, instrumentLoaded, onPresetLoaded } = setup()
     await act(() => hook.result.current.loadPreset(preset))
     expect(engine.loadPreset).toHaveBeenCalledWith(preset, undefined)
-    expect(onInstrumentLoading.mock.calls).toEqual([[preset.instrument.deviceId], [null]])
+    // The load says which instrument it is loading, and ends the turn it was given.
+    expect(onInstrumentLoading.mock.calls).toEqual([[preset.instrument.deviceId]])
+    expect(instrumentLoaded).toHaveBeenCalledTimes(1)
     expect(onPresetLoaded).toHaveBeenCalledWith()
     expect(onChannelChange).toHaveBeenCalledWith('instrument')
     expect(hook.result.current.presetId).toBe(preset.id)

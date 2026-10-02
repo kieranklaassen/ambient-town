@@ -1,6 +1,6 @@
 # Agent native
 
-Everything a person can do in Ambient Live, an agent can do too, through the
+Everything a person can do in Ambient Town, an agent can do too, through the
 same code paths. There is an agent pane in the app to ask for things in
 words, and the same tools are open to an agent that drives the page from
 outside, such as Codex.
@@ -44,7 +44,7 @@ the answer with `list_proposals`. [`outside-agent.md`](outside-agent.md) has
 the whole of it.
 
 ```js
-// In any page that has Ambient Live open:
+// In any page that has Ambient Town open:
 window.ambientLive.guide()                    // what the app is and how to work in it
 window.ambientLive.tools()                    // every tool, with the schema of its arguments
 window.ambientLive.state()                    // the session now
