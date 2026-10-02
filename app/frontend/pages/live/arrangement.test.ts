@@ -1149,6 +1149,23 @@ describe('strokes that age', () => {
     ])
   })
 
+  it('keeps a stroke worked on through several passes in front for all of them', () => {
+    const arrangement = aging()
+    arrangement.beginGesture()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, startSec: 5 } : item)),
+      'Move',
+    )
+    // The loop comes round twice before the stroke is let go.
+    arrangement.age()
+    arrangement.age()
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 8],
+    ])
+  })
+
   it('ages a stroke that was held and let go without a change', () => {
     const arrangement = aging()
     arrangement.beginGesture()

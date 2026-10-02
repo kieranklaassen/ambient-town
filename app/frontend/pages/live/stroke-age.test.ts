@@ -128,6 +128,15 @@ describe('ageStrokes', () => {
     ])
   })
 
+  it('lets the touched ones sit out as many of the passes as they were worked on through', () => {
+    const before = strokes.find((item) => item.id === 'new')
+    const aged = ageStrokes(strokes, 2, new Set(['new']), 3, 3)
+    expect(aged.strokes.map((item) => [item.id, item.row])).toEqual([
+      ['front', 6],
+      ['new', before?.row],
+    ])
+  })
+
   it('keeps everything when the piece does', () => {
     expect(ageStrokes(strokes, 0)).toEqual({ strokes, gone: [] })
   })

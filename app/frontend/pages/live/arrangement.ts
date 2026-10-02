@@ -683,9 +683,10 @@ export class Arrangement {
     this.gesture = null
     this.document.endGesture()
     // The loop came round while the pointer was down: the strokes age now.
+    // What the gesture worked on sits all of them out, however long it was held.
     const owed = this.owed
     this.owed = 0
-    if (owed > 0) this.age(owed)
+    if (owed > 0) this.age(owed, owed)
   }
 
   /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
@@ -759,10 +760,12 @@ export class Arrangement {
    * happens while the piece keeps its strokes. Not an undo step: undo and
    * redo go on stepping through what a person did, and the strokes they
    * leave untouched stay as old as they have grown. While a gesture is open
-   * the passes are kept and land when it ends. Returns the ids of the
-   * strokes that aged away.
+   * the passes are kept and land when it ends. `rest` is how many of the
+   * passes the touched strokes sit out: the first, unless they were being
+   * worked on through all of them. Returns the ids of the strokes that aged
+   * away.
    */
-  age(passes = 1): readonly string[] {
+  age(passes = 1, rest = 1): readonly string[] {
     const whole = Math.floor(passes)
     if (whole <= 0) return []
     if (this.gesture) {
@@ -776,7 +779,7 @@ export class Arrangement {
     const score = this.document.score
     const rows = ageRowsOf(score)
     if (rows <= 0) return []
-    const aged = ageStrokes(settledStrokes(score), rows, touched, whole)
+    const aged = ageStrokes(settledStrokes(score), rows, touched, whole, rest)
     this.amend(
       arrangementOps(score, aged.strokes, depthAmountOf(score), new Set(aged.gone)),
       'Age',
