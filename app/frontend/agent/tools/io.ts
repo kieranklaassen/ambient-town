@@ -16,6 +16,7 @@ import {
   outputTrouble,
   type BufferChoice,
 } from '@/audio/audio-output'
+import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_MIN_SEC, BOUNCE_FADE_SEC } from '@/audio/bounce'
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { MP3_BITRATE_KBPS } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, MAX_EXPORT_SEC, maxExportPasses } from '@/audio/passes'
@@ -464,12 +465,13 @@ export const ioTools: AgentTool[] = [
     name: 'export_audio',
     title: 'Export to a file',
     description:
-      `Renders the timeline, through the same mixer and effects, and hands the file to the person's browser as a download: the export panel in the header, whose choices this sets; what is left out is as the panel has it. format is wav (24-bit, the render as it is), mp3 (${MP3_BITRATE_KBPS} kbps, a small file to pass on) or both, from one render. shape is one-shot (starts on the first pass, the tail rings out after the last) or loop (the piece is played through once first so what rings on lies under the start, and the file ends on the loop's edge: it repeats without a gap, and exactly so as a wav). passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (one loop of the field each, at its tempo and its length; a long piece has room for fewer, ${MAX_EXPORT_SEC / 60} minutes in all, and get_state().export.maxPasses says how many), always from the piece's first pass. With Realign on (set_realign) the sounds slide apart, and a loop repeats as the piece does only when its passes are a multiple of get_state().export.meetsAfterPasses; at another length it still repeats without a gap, and the piece starts over at its edge. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. Returns the file names, the length, the loudness (LUFS) and true peak of what was written, and a warning when it clips.`,
+      `Renders the timeline, through the same mixer and effects, and hands the file to the person's browser as a download: the export panel in the header, whose choices this sets; what is left out is as the panel has it. format is wav (24-bit, the render as it is), mp3 (${MP3_BITRATE_KBPS} kbps, a small file to pass on) or both, from one render. shape is one-shot (starts on the first pass, the tail rings out after the last), loop (the piece is played through once first so what rings on lies under the start, and the file ends on the loop's edge: it repeats without a gap, and exactly so as a wav) or fade-out (starts on the first pass; after the last the piece plays on into the next while the file is turned down to silence over fadeSec seconds, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}, ${BOUNCE_FADE_SEC} unless set, and ends there: a file with an ending, its passes and the fade long). passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (one loop of the field each, at its tempo and its length; a long piece has room for fewer, ${MAX_EXPORT_SEC / 60} minutes in all, and get_state().export.maxPasses says how many), always from the piece's first pass. With Realign on (set_realign) the sounds slide apart, and a loop repeats as the piece does only when its passes are a multiple of get_state().export.meetsAfterPasses; at another length it still repeats without a gap, and the piece starts over at its edge. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. Returns the file names, the length, the loudness (LUFS) and true peak of what was written, and a warning when it clips.`,
     area: 'input',
     input: object({
       format: choice('The files to write.', EXPORT_FORMATS.map((format) => format.value)),
-      shape: choice('A file to play once, or one to play round and round.', EXPORT_SHAPES.map((shape) => shape.value)),
+      shape: choice('A file to play once, one to play round and round, or one that fades out after its last pass.', EXPORT_SHAPES.map((shape) => shape.value)),
       passes: integer('How many passes of the loop to render.', { minimum: 1, maximum: MAX_EXPORT_PASSES }),
+      fadeSec: integer('How many seconds a fade-out takes to fade to silence after the last pass. Only the fade-out shape fades.', { minimum: BOUNCE_FADE_MIN_SEC, maximum: BOUNCE_FADE_MAX_SEC }),
     }),
     needsAudio: true,
     run: async (args: Partial<ExportSettings>, host) => {
@@ -495,6 +497,7 @@ export const ioTools: AgentTool[] = [
         format: state.exportFormat,
         shape: state.exportShape,
         passes: state.exportPasses,
+        ...(state.exportShape === 'fade-out' ? { fadeSec: state.exportFadeSec } : {}),
         seed: host.arrangement.snapshot.seed,
         ...(state.lastExport ?? {}),
         where: "The person's downloads",

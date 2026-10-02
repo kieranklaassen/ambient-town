@@ -57,6 +57,9 @@ import {
   soundOps,
 } from './arrangement-score'
 import {
+  BOUNCE_FADE_MAX_SEC,
+  BOUNCE_FADE_MIN_SEC,
+  BOUNCE_FADE_SEC,
   BOUNCE_SILENCE_FLOOR,
   BOUNCE_TAIL_MAX_SEC,
   RENDER_QUANTUM_FRAMES,
@@ -64,6 +67,10 @@ import {
   bounce,
   captureMix,
   capturePluginStates,
+  clampFadeSec,
+  fadeGain,
+  fadeOut,
+  fadePasses,
   holdRender,
   keepLoop,
   leadClipId,
@@ -1346,6 +1353,175 @@ describe('a bounce says how far it is', () => {
     })
     const total = result.arrangementSec + BOUNCE_TAIL_MAX_SEC
     expect(told[told.length - 1]).toEqual({ renderedSec: total, totalSec: total })
+  })
+})
+
+describe('a bounce that fades out', () => {
+  const startsOf = (ctx: MockOfflineAudioContext): number[] =>
+    ctx.sources.map((source) => source.startCalls.calls[0]?.[0] as number).sort((a, b) => a - b)
+  /** One level all the way, so what the fade does to it is the fade alone. */
+  const steady = (ctx: MockOfflineAudioContext): MockAudioBuffer => rendered(ctx, () => 0.25)
+
+  it('leaves full level slowly, is half-way down in the middle, and arrives at nothing slowly', () => {
+    expect(fadeGain(0)).toBe(1)
+    expect(fadeGain(0.5)).toBeCloseTo(0.5, 12)
+    expect(fadeGain(1)).toBe(0)
+    expect(fadeGain(-1)).toBe(1)
+    expect(fadeGain(2)).toBe(0)
+    // A tenth of the way in it is barely down, and a tenth from the end barely there: no step at either end.
+    expect(fadeGain(0.1)).toBeGreaterThan(0.97)
+    expect(fadeGain(0.9)).toBeLessThan(0.03)
+    const steps = Array.from({ length: 101 }, (_, step) => fadeGain(step / 100))
+    expect(steps).toEqual([...steps].sort((a, b) => b - a))
+  })
+
+  it('takes a fade in whole seconds within its bounds, and knows the passes it plays into', () => {
+    expect(clampFadeSec(20.4)).toBe(20)
+    expect(clampFadeSec(0)).toBe(BOUNCE_FADE_MIN_SEC)
+    expect(clampFadeSec(-5)).toBe(BOUNCE_FADE_MIN_SEC)
+    expect(clampFadeSec(1000)).toBe(BOUNCE_FADE_MAX_SEC)
+    expect(clampFadeSec(Number.NaN)).toBe(BOUNCE_FADE_SEC)
+    expect(fadePasses(0)).toBe(0)
+    expect(fadePasses(20)).toBe(1)
+    expect(fadePasses(LOOP_LENGTH_SEC)).toBe(1)
+    expect(fadePasses(LOOP_LENGTH_SEC + 1)).toBe(2)
+    // A short piece comes round several times under one fade.
+    expect(fadePasses(20, 8)).toBe(3)
+  })
+
+  it('turns the end of the audio down to nothing where it lies, and cuts what comes after', () => {
+    const audio = planar(tone(10 * SAMPLE_RATE, () => 0.5), tone(10 * SAMPLE_RATE, () => -0.5))
+    const faded = fadeOut(audio, 8, 4)
+    expect(faded.channels.map((channel) => channel.length)).toEqual([8 * SAMPLE_RATE, 8 * SAMPLE_RATE])
+    const [left, right] = faded.channels
+    // Untouched up to where the fade starts.
+    expect(left[4 * SAMPLE_RATE - 1]).toBe(0.5)
+    expect(left[6 * SAMPLE_RATE - 1]).toBeCloseTo(0.25, 6)
+    expect(right[6 * SAMPLE_RATE - 1]).toBeCloseTo(-0.25, 6)
+    // The last frame is silence: the file has an end.
+    expect(left[8 * SAMPLE_RATE - 1]).toBe(0)
+    expect(right[8 * SAMPLE_RATE - 1]).toBe(-0)
+    // The same samples: a render of many passes is not held twice.
+    expect(left.buffer).toBe(audio.channels[0].buffer)
+    // A fade longer than the audio takes all of it.
+    const short = fadeOut(planar(tone(SAMPLE_RATE, () => 0.5)), 1, 4)
+    expect(short.channels[0]).toHaveLength(SAMPLE_RATE)
+    expect(short.channels[0][SAMPLE_RATE / 2 - 1]).toBeCloseTo(0.25, 6)
+    expect(short.channels[0][SAMPLE_RATE - 1]).toBe(0)
+  })
+
+  it('plays every pass whole, plays on into the next under the fade, and ends where the fade does', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = steady
+    const result = await bounce(live, { devices, createContext, shape: 'fade-out', passes: 2, fadeSec: 2 })
+    const [ctx] = offline
+    // The two passes and the fade, and no tail after it.
+    expect(ctx.length).toBe((2 * LOOP_LENGTH_SEC + 2) * SAMPLE_RATE)
+    // The third pass begins under the fade: its strokes that start before the fade is over are there.
+    expect(startsOf(ctx)).toEqual([
+      ...[0, 1].flatMap((pass) => [0, 1.5, 2.5].map((startSec) => pass * LOOP_LENGTH_SEC + startSec)),
+      2 * LOOP_LENGTH_SEC,
+      2 * LOOP_LENGTH_SEC + 1.5,
+    ])
+    expect(result).toMatchObject({ shape: 'fade-out', passes: 2, fadeSec: 2 })
+    expect(result.passSec).toBe(2 * LOOP_LENGTH_SEC + 2)
+    expect(result.durationSec).toBe(2 * LOOP_LENGTH_SEC + 2)
+    const [left] = result.audio.channels
+    expect(left).toHaveLength((2 * LOOP_LENGTH_SEC + 2) * SAMPLE_RATE)
+    // Full level to the end of the last pass, half-way down a second later, silence on the last frame.
+    expect(left[0]).toBe(0.25)
+    expect(left[2 * LOOP_LENGTH_SEC * SAMPLE_RATE - 1]).toBe(0.25)
+    expect(left[(2 * LOOP_LENGTH_SEC + 1) * SAMPLE_RATE - 1]).toBeCloseTo(0.125, 6)
+    expect(left[left.length - 1]).toBe(0)
+    expect(result.peak).toBe(0.25)
+    expect(readWavInfo(result.wav).frames).toBe((2 * LOOP_LENGTH_SEC + 2) * SAMPLE_RATE)
+  })
+
+  it('fades for twenty seconds unless told, and no other shape has a fade', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = steady
+    const result = await renderBounce(live, { devices, createContext, shape: 'fade-out' })
+    expect(result.fadeSec).toBe(BOUNCE_FADE_SEC)
+    expect(result.durationSec).toBe(LOOP_LENGTH_SEC + BOUNCE_FADE_SEC)
+    expect(offline[0].length).toBe((LOOP_LENGTH_SEC + BOUNCE_FADE_SEC) * SAMPLE_RATE)
+    // Out of bounds, it is the nearest fade there may be.
+    const long = await renderBounce(live, { devices, createContext, shape: 'fade-out', fadeSec: 900 })
+    expect(long.fadeSec).toBe(BOUNCE_FADE_MAX_SEC)
+    // 120 s of fade are three and three quarter passes: the piece comes round under it.
+    expect(startsOf(offline[1])).toHaveLength(15)
+    for (const shape of ['one-shot', 'loop'] as const) {
+      const plain = await renderBounce(live, { devices, createContext, shape, fadeSec: 30 })
+      expect(plain.fadeSec).toBe(0)
+      const [left] = plain.audio.channels
+      expect(left[left.length - 1]).not.toBe(0)
+    }
+  })
+
+  it('draws the chances of the passes under the fade from the seed, as the piece would play them', async () => {
+    const { live } = await build()
+    await live.loadSample(7, new ArrayBuffer(4))
+    await edit(live, { type: 'transport.seed', seed: 7 })
+    await paint(live, clip('sure', 7, 0), clip('maybe', 7, 4, { chance: 0.5 }))
+    await renderBounce(live, { devices, createContext, shape: 'fade-out', passes: 3, fadeSec: 2 * LOOP_LENGTH_SEC })
+    expect(startsOf(offline[0])).toEqual(
+      Array.from({ length: 5 }, (_, pass) => pass).flatMap((pass) => [
+        pass * LOOP_LENGTH_SEC,
+        ...(soundsOnPass({ id: 'maybe', chance: 0.5 }, pass, 7) ? [pass * LOOP_LENGTH_SEC + 4] : []),
+      ]),
+    )
+  })
+
+  it('lets a sound on a lane of its own come round under the fade at its own length', async () => {
+    const { live } = await build()
+    await live.loadSample(7, new ArrayBuffer(4))
+    await live.loadSample(9, new ArrayBuffer(4))
+    await paint(live, clip('field', 7, 1), clip('lane', 9, 0))
+    await edit(live, { type: 'track.loop', id: brushTrackName(9), lengthSec: 38 })
+    await renderBounce(live, { devices, createContext, shape: 'fade-out', passes: 1, fadeSec: 10 })
+    // The file is 42 s: the field's stroke comes again at 33 s and the lane's at 38 s, both inside the fade.
+    expect(startsOf(offline[0])).toEqual([0, 1, 33, 38])
+    await renderBounce(live, { devices, createContext, shape: 'fade-out', passes: 1, fadeSec: 5 })
+    expect(startsOf(offline[1])).toEqual([0, 1, 33])
+  })
+
+  it('holds a latched note through the fade, and plays the chords on under it', async () => {
+    const { live } = await build()
+    render = (ctx) => {
+      for (const held of [...holds].sort((a, b) => a.timeSec - b.timeSec)) void held.send()
+      return steady(ctx)
+    }
+    const result = await bounce(live, {
+      devices,
+      createContext,
+      hold,
+      shape: 'fade-out',
+      passes: 2,
+      fadeSec: 10,
+      notes: { held: [{ note: 48, gain: null }], chords: null },
+    })
+    expect(offline[0].length).toBe((2 * LOOP_LENGTH_SEC + 10) * SAMPLE_RATE)
+    expect(result.passSec).toBe(2 * LOOP_LENGTH_SEC + 10)
+    // The note goes on at the start; its release falls on the file's end, in silence, and is not rendered.
+    expect(holds).toEqual([])
+
+    const scale = { root: 0, scale: 'major' } as const
+    const asked: number[] = []
+    const chords = (round: number) => {
+      asked.push(round)
+      return chordParameters(DEFAULT_CHORDS, scale)
+    }
+    await bounce(live, { devices, createContext, hold, shape: 'fade-out', passes: 2, fadeSec: 10, notes: { held: [], chords } })
+    // A round a pass: the third begins under the fade.
+    expect(new Set(asked)).toEqual(new Set([0, 1, 2]))
+  })
+
+  it('has no file for a silent mix', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = (ctx) => rendered(ctx, () => BOUNCE_SILENCE_FLOOR / 2)
+    await expect(bounce(live, { devices, createContext, shape: 'fade-out' })).rejects.toThrow(/silent or muted/)
   })
 })
 

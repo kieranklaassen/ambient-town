@@ -78,6 +78,7 @@ export async function runExport(
   const rendered = await (deps.render ?? renderBounce)(live, {
     passes: settings.passes,
     shape: settings.shape,
+    fadeSec: settings.fadeSec,
     notes,
     onProgress: (progress) => {
       renderedSec = progress.renderedSec
@@ -114,7 +115,12 @@ export async function runExport(
 
   return {
     files,
-    settings: { ...settings, passes: rendered.passes },
+    // What was rendered, where that is not what was asked: fewer passes in a long piece, a fade within its bounds.
+    settings: {
+      ...settings,
+      passes: rendered.passes,
+      ...(rendered.shape === 'fade-out' ? { fadeSec: rendered.fadeSec } : {}),
+    },
     durationSec: rendered.durationSec,
     peak: rendered.peak,
     truePeak: loudness.truePeak,
