@@ -881,9 +881,10 @@ export default function Timeline({
                       brush={take.colour}
                       name={take.durationSec * pxPerSec >= 72 ? take.name : undefined}
                       peaks={take.peaks}
-                      tags={take.landing ? undefined : RECORDING_TAGS}
-                      data-testid="recording-stroke"
+                      tags={take.landing || take.ghost ? undefined : RECORDING_TAGS}
+                      data-testid={take.ghost ? 'keep-ghost' : 'recording-stroke'}
                       data-landing={take.landing}
+                      data-ghost={take.ghost ? 'true' : undefined}
                       data-pass={take.pass}
                     />
                   ))}

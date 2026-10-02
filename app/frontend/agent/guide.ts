@@ -35,6 +35,7 @@ Words the app uses, and you should use with the person:
 - Preset: an instrument with its settings and effects, loaded onto the instrument channel. Chain: effects only, loaded onto any channel.
 - Mix: each painted sound has a strip with level, pan, mute and solo. Every strip has an EQ and a compressor one switch away, and the master a limiter (set_strip_tools): they are made for long, sustained sound, so reach for them before a general-purpose EQ or compressor.
 - Take: a recording of the live input. Recording (set_recording) runs with the loop: each time it comes round, what the person played lands as a take with a stroke of its own, and the next pass is recorded over it. With a layer fade set (set_input_source), each new layer turns the earlier ones down, like a tape loop.
+- Keep: nothing is armed. One channel (the keys by default; set_keep_source) always runs into a buffer that holds the last pass of the loop, and keep_played cuts the newest phrase out of it as a take, with its strokes where it was played. So play_notes followed by keep_played puts what you played on the timeline as audio.
 - Chords: a loop of four chords of the key that plays the instrument (get_chords). Each place holds one of the key's seven chords; swap_chord changes one while the rest play on.
 
 How it behaves:

@@ -119,6 +119,7 @@ import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
+import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useLiveShortcuts } from './use-live-shortcuts'
@@ -739,6 +740,30 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     onTake: keepTake,
   })
 
+  // Keep: what the keys just played, cut out of a buffer that is always
+  // listening, and laid on the field where it was played.
+  const keep = useKeep({
+    engineRef,
+    started,
+    arrangement,
+    storage: browserStorage(),
+    inputLatencySec: () => input.compensationRef.current.sec,
+    fieldRows: () => fieldRowsRef.current,
+    takeIds: takes.ids,
+    takesReady: takes.ready,
+    nextColour: (brushColours.size % BRUSH_COLOURS) + 1,
+    ensureSound,
+    onTake: keepTake,
+    pickBrush,
+  })
+  const keepNow = keep.keep
+  const midiKeep = useCallback(() => void keepNow(), [keepNow])
+  // The stroke being recorded and the ghost of what Keep holds are drawn the same way.
+  const fieldRecording = useMemo(
+    () => (keep.ghosts.length === 0 ? recording.strokes : [...recording.strokes, ...keep.ghosts]),
+    [recording.strokes, keep.ghosts],
+  )
+
   /** A take has just been recorded: list it, keep it, and show its waveform. */
   function keepTake(summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) {
     void takes.add(summary, audio)
@@ -1212,6 +1237,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       case 'transport.record':
         recording.toggle()
         return
+      case 'transport.keep':
+        void keep.keep()
+        return
       case 'loop.toggle':
         arrangement.setLoopEnabled(!loopEnabled)
         return
@@ -1409,6 +1437,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       takeLatency: input.compensation,
     },
     recording: { state: recording.state, error: recording.error },
+    keep: { state: keep.state, source: keep.source, heldSec: keep.heldSec },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -1493,6 +1522,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setLayerFade: input.setLayerFadeDb,
     startRecording: recording.start,
     stopRecording: recording.stop,
+    keepPlayed: keep.keep,
+    setKeepSource: keep.setSource,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -1565,6 +1596,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             recording={recording.state}
             recordEnabled={started}
             onRecordToggle={recording.toggle}
+            keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
+            keepEnabled={started}
+            onKeep={() => void keep.keep()}
+            onKeepSourceChange={keep.setSource}
             follow={followState}
             onFollowToggle={toggleFollow}
             zoom={zoom}
@@ -1601,6 +1636,16 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
                 data-testid="record-error"
               >
                 {recording.error}
+              </p>
+            )}
+            {keep.note && (
+              <p
+                className={`truncate px-1.5 text-[10px] ${keep.note.error ? 'text-al-danger' : 'text-al-muted'}`}
+                title={keep.note.text}
+                role="status"
+                data-testid="keep-note"
+              >
+                {keep.note.text}
               </p>
             )}
             {unplayableNote && (
@@ -1775,7 +1820,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
           onFieldRows={setFieldRows}
-          recording={recording.strokes}
+          recording={fieldRecording}
           toolbar={
             <PaintToolbar
               tool={tool}
@@ -1861,6 +1906,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onNoteOff={noteOff}
           onMidiNoteOff={midiNoteOff}
           onMidiSustain={midiSustain}
+          onMidiKeep={midiKeep}
           storage={browserStorage()}
           play={{
             latch,

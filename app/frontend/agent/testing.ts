@@ -15,6 +15,7 @@ import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { NoteRouter } from '@/audio/play-tools'
+import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import type { SampleItem } from '@/pages/live/sample-library'
@@ -160,6 +161,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       takeLatency: { sec: 0.05, source: 'estimated' },
     },
     recording: { state: 'idle', error: null },
+    keep: { state: 'idle', source: 'keys', heldSec: 0 },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
       const isTake = (sampleId: number | null) => takes.some((take) => take.id === sampleId)
@@ -409,6 +411,21 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     stopRecording: async () => {
       log.push('stop recording')
       page.recording = { state: 'idle', error: null }
+    },
+    // The keep button without a buffer behind it: it keeps as many seconds
+    // as the page says it holds, as a take, and says so when it holds none.
+    keepPlayed: async () => {
+      log.push('keep')
+      const { heldSec } = page.keep
+      if (heldSec <= 0) return { kept: false, reason: 'Nothing sounded on Keys in the last 32 seconds.' }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `Keys ${takeNumber(soundId)}`
+      takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: heldSec })
+      page.keep = { ...page.keep, heldSec: 0 }
+      return { kept: true, soundId, name, durationSec: heldSec, strokes: [] }
+    },
+    setKeepSource: (source) => {
+      page.keep = { state: 'idle', source, heldSec: 0 }
     },
     deleteTake: (sampleId) => {
       const at = takes.findIndex((take) => take.id === sampleId)

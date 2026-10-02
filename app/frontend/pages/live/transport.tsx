@@ -1,6 +1,14 @@
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
+import {
+  KEEP_SOURCES,
+  KEEP_SOURCE_HINTS,
+  KEEP_SOURCE_LABELS,
+  keepLands,
+  type KeepSource,
+  type KeepState,
+} from './use-keep'
 import type { RecordingState } from './use-live-recording'
 
 export type TransportState = 'stopped' | 'playing' | 'paused'
@@ -16,6 +24,12 @@ interface TransportProps {
   /** Audio has started, so there is something to record with. */
   recordEnabled?: boolean
   onRecordToggle?: () => void
+  /** Keeping what was just played; left out, the bar has no keep button. */
+  keep?: KeepStatus
+  /** Audio has started, so the buffer Keep cuts from is listening. */
+  keepEnabled?: boolean
+  onKeep?: () => void
+  onKeepSourceChange?: (source: KeepSource) => void
   /** Whether the timeline keeps the playhead in view; left out, the bar has no follow button. */
   follow?: FollowState
   onFollowToggle?: () => void
@@ -30,6 +44,27 @@ export const RECORD_TITLES: Record<RecordingState, string> = {
   arming: 'Opening the input…',
   recording: `Stop recording; the loop plays on (${shortcutKeys('transport.record')})`,
   finishing: 'Finishing the take…',
+}
+
+/** Where Keep stands, as the bar shows it. */
+export interface KeepStatus {
+  state: KeepState
+  /** The channel the buffer listens to. */
+  source: KeepSource
+  /** Seconds of what Keep would keep right now; 0 when nothing has sounded in the last pass. */
+  heldSec: number
+}
+
+/** What the keep button says it will do. */
+export function keepTitle(keep: KeepStatus, isMac: boolean = isMacPlatform()): string {
+  const keys = `${formatShortcutKeys(shortcutKeys('transport.keep'), isMac)}, or \``
+  const channel = KEEP_SOURCE_LABELS[keep.source]
+  if (keep.state === 'keeping') return 'Keeping: waiting for the sound to die away, or for the next note'
+  const where = keepLands(keep.source) ? 'as a stroke where it was played' : 'as a new brush under Takes'
+  if (keep.heldSec <= 0) {
+    return `Keep: nothing is armed. Play, then press this to keep what ${channel} just sounded ${where} (${keys})`
+  }
+  return `Keep the last ${Math.max(1, Math.round(keep.heldSec))} s of ${channel} ${where} (${keys})`
 }
 
 const FOLLOW_KEYS = shortcutKeys('view.follow')
@@ -57,6 +92,10 @@ export default function Transport({
   recording,
   recordEnabled = false,
   onRecordToggle,
+  keep,
+  keepEnabled = false,
+  onKeep,
+  onKeepSourceChange,
   follow,
   onFollowToggle,
   zoom,
@@ -113,6 +152,44 @@ export default function Transport({
             <circle cx="5" cy="5" r="3.5" fill="currentColor" />
           </svg>
         </button>
+      )}
+      {keep !== undefined && (
+        <>
+          <button
+            type="button"
+            onClick={onKeep}
+            disabled={!keepEnabled || keep.state === 'keeping'}
+            className={`al-cell w-10 disabled:opacity-100 ${
+              keep.state === 'keeping' ? 'al-cell--on' : keep.heldSec > 0 ? 'al-cell--target' : ''
+            }`}
+            aria-label="Keep what was just played"
+            data-testid="transport-keep"
+            data-keep={keep.state}
+            data-held={keep.heldSec > 0}
+            title={keepTitle(keep)}
+          >
+            {/* Corners round a dot: what just sounded, taken hold of. */}
+            <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
+              <path d="M1 3.5 V1 H3.5 M8.5 1 H11 V3.5 M11 6.5 V9 H8.5 M3.5 9 H1 V6.5" />
+              <circle cx="6" cy="5" r="1.5" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          <select
+            aria-label="Keep from"
+            value={keep.source}
+            disabled={!onKeepSourceChange || keep.state === 'keeping'}
+            onChange={(event) => onKeepSourceChange?.(event.target.value as KeepSource)}
+            className="al-field al-keep-source"
+            data-testid="transport-keep-source"
+            title={`What Keep listens to. ${KEEP_SOURCE_HINTS[keep.source]}`}
+          >
+            {KEEP_SOURCES.map((source) => (
+              <option key={source} value={source} title={KEEP_SOURCE_HINTS[source]}>
+                {KEEP_SOURCE_LABELS[source]}
+              </option>
+            ))}
+          </select>
+        </>
       )}
       <button
         type="button"

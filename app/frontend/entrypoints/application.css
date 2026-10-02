@@ -571,6 +571,39 @@
     border-radius: 999px;
   }
 
+  /* What Keep would lay down: still only in its buffer, so drawn faint and
+     dashed where it would land. Pressed, it firms up while its ring dies away. */
+  .al-recording-stroke[data-ghost='true'] {
+    outline: 1px dashed var(--lm-muted);
+    outline-offset: 1px;
+    border-radius: 999px;
+    opacity: 0.4;
+    z-index: 2;
+  }
+
+  .al-recording-stroke[data-ghost='true'][data-landing='true'] {
+    outline-style: solid;
+    outline-color: var(--lm-accent);
+    opacity: 0.85;
+  }
+
+  /* The channel Keep listens to: a field one cell high beside its button. */
+  .al-keep-source {
+    inline-size: 4.25rem;
+    padding-inline: 4px 14px;
+    border-inline-end: 1px solid var(--lm-border);
+    background-color: transparent;
+    background-position: right 0 center;
+    background-size: 14px 14px;
+    color: var(--lm-muted);
+    cursor: pointer;
+  }
+
+  .al-keep-source:hover:not(:disabled) {
+    background-color: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
   /* A row in a vertical list of tabs: one cell high, the selected one lit. */
   .al-tab {
     display: flex;

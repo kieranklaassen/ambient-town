@@ -162,6 +162,8 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Pick the input device and its channels: stereo, mono, or one input alone', where: 'Device strip, Input', tools: ['set_input_source', 'get_live_input'], note: 'Device names show once the person has allowed the microphone.' },
       { action: 'Record takes with or without the input\'s effects; let earlier layers fade each pass', where: 'Device strip, Input, Rec and Layers', tools: ['set_input_source'] },
       { action: 'Record the live input onto the field, in time with the loop', where: 'Header transport, record; F9', tools: ['set_recording'], note: 'The agent starts and stops it; what is recorded is what the person plays.' },
+      { action: 'Keep what was just played as a stroke, with nothing armed', where: 'Header transport, Keep; Mod+Shift+C or `; the middle or left pedal', tools: ['keep_played'], note: 'The buffer hears the agent\'s own notes too, so play_notes then keep_played puts them on the field as audio.' },
+      { action: 'Choose what Keep listens to: the keys, the input, all strokes, or the mix', where: 'Header transport, beside Keep', tools: ['set_keep_source'] },
       { action: 'Browse the takes and paint with one', where: 'Browser, Samples, Takes', tools: ['list_sounds', 'set_brush', 'set_layout'], note: 'A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it.' },
       { action: 'Save a take as a WAV file', where: 'Takes row, ↓', tools: ['save_take'], note: 'The file lands in the person\'s downloads.' },
       { action: 'Delete a take', where: 'Takes row, ×', tools: ['delete_take'], note: 'Cannot be undone; the agent is told to ask first.' },
