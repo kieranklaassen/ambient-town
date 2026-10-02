@@ -39,7 +39,7 @@ export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform(
   const keys = formatShortcutKeys(FOLLOW_KEYS, isMac)
   switch (follow) {
     case 'on':
-      return `Follow is on: the timeline moves with the playhead (${keys})`
+      return `Follow is on: the timeline scrolls with the playhead in the middle (${keys})`
     case 'held':
       return 'Follow is waiting, because you scrolled or edited. Click to follow again; it also comes back on the next Play'
     case 'off':

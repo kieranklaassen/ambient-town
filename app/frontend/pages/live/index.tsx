@@ -1641,6 +1641,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           zoom={zoom}
           onZoomChange={changeZoom}
           follow={followState === 'on'}
+          playing={transport === 'playing'}
           onFollowHold={holdFollow}
           onDropSample={handleDropSample}
           onClipAdd={addClip}
