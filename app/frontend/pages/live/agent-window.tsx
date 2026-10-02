@@ -10,10 +10,12 @@ import {
 } from 'react'
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import type { ToolActivity, ToolCaller } from '@/agent/run'
 import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
 
+import { keysLine } from './info-keys'
 import type { AgentProgress, AgentWindowModel, TranscriptEntry } from './use-agent'
 import { WORKSTATION_CELL } from './workstation-layout'
 
@@ -137,18 +139,50 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
           aria-expanded={open}
           title="What was asked and what came back"
           className={`flex min-w-0 flex-1 cursor-pointer select-none items-center gap-1.5 pr-1.5 text-left text-al-muted hover:bg-al-raised hover:text-al-text ${stepInset(flush)}`}
+          {...infoProps(
+            'Step',
+            outcome.ok
+              ? `A step an agent carried out: the control it used and what it gave it. ${
+                  open
+                    ? 'Under it is exactly what was asked and what came back; a press shuts it again.'
+                    : 'A press opens it onto exactly what was asked and what came back.'
+                }`
+              : `A step that failed: the control an agent tried and what it gave it. ${
+                  open
+                    ? 'Under it is why it failed and what was asked; a press shuts it again.'
+                    : 'A press opens it onto why it failed and what was asked.'
+                }`,
+          )}
         >
           <StepMark state={outcome.ok ? 'done' : 'failed'} />
           <span className="shrink-0 text-al-text">{activity.title}</span>
           <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-al-dim">{summary}</span>
           {caller && (
-            <span className="shrink-0 text-[9px] uppercase tracking-wide text-al-dim" title="Called by an agent outside this window">
+            <span
+              className="shrink-0 text-[9px] uppercase tracking-wide text-al-dim"
+              title="Called by an agent outside this window"
+              {...infoProps(
+                'Outside agent',
+                activity.caller === 'webmcp'
+                  ? 'Asked for by an agent outside this window, through WebMCP: an assistant built into the browser, for instance.'
+                  : activity.caller === 'bridge'
+                    ? 'Asked for by an agent outside the app, such as Claude Code or Codex, over the bridge on this machine. It goes by the name it gave. The switch is Outside agent in Settings.'
+                    : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
+              )}
+            >
               {caller}
             </span>
           )}
         </button>
         {undo === 'undone' && (
-          <span className="flex shrink-0 items-center px-1.5 text-al-dim" data-testid="agent-undone">
+          <span
+            className="flex shrink-0 items-center px-1.5 text-al-dim"
+            data-testid="agent-undone"
+            {...infoProps(
+              'Undone',
+              'Taken back, here or with Undo in the top bar: what the step changed is no longer in the arrangement.',
+            )}
+          >
             Undone
           </span>
         )}
@@ -163,6 +197,14 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
             }
             className="shrink-0 cursor-pointer px-1.5 text-al-muted hover:bg-al-raised hover:text-al-text"
             data-testid="agent-undo"
+            {...infoProps(
+              'Undo step',
+              undo.changes === 1
+                ? 'Takes this step back. It is the last change to the arrangement, so nothing else goes with it.'
+                : `Takes this step back, and with it the ${
+                    undo.changes === 2 ? 'change' : `${undo.changes - 1} changes`
+                  } made after it, your own included: undo walks back through the arrangement in order.`,
+            )}
           >
             Undo
           </button>
@@ -170,8 +212,23 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
       </div>
       {open && (
         <>
-          {!outcome.ok && <p className={`pr-1.5 pb-1 leading-4 text-al-danger ${stepInset(flush)}`}>{outcome.error}</p>}
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words bg-al-sunken px-1.5 py-1 font-mono text-[9px] leading-4 text-al-muted">
+          {!outcome.ok && (
+            <p
+              className={`pr-1.5 pb-1 leading-4 text-al-danger ${stepInset(flush)}`}
+              {...infoProps('Why it failed', 'What the control reported when the step failed. The agent is given the same line.')}
+            >
+              {outcome.error}
+            </p>
+          )}
+          <pre
+            className="max-h-40 overflow-auto whitespace-pre-wrap break-words bg-al-sunken px-1.5 py-1 font-mono text-[9px] leading-4 text-al-muted"
+            {...infoProps(
+              'Step detail',
+              outcome.ok
+                ? 'The name of the tool with exactly what it was given, and under that what came back.'
+                : 'The name of the tool with exactly what it was given. A failed step has nothing that came back.',
+            )}
+          >
             {`${activity.tool} ${JSON.stringify(activity.arguments, null, 1)}`}
             {outcome.ok ? `\n\n${JSON.stringify(outcome.result, null, 1)}` : ''}
           </pre>
@@ -184,7 +241,13 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
 /** What was said, after who said it. */
 function Said({ who, text, testId }: { who: 'You' | 'Agent'; text: string; testId: string }) {
   return (
-    <p className="flex gap-2 border-b border-al-line px-1.5 pt-0.5 pb-px text-[11px] leading-4" data-testid={testId}>
+    <p
+      className="flex gap-2 border-b border-al-line px-1.5 pt-0.5 pb-px text-[11px] leading-4"
+      data-testid={testId}
+      {...(who === 'You'
+        ? infoProps('Your message', 'Something you asked the agent for, as you wrote it.')
+        : infoProps('Answer', 'What the agent said back. The steps it took are the rows above it.'))}
+    >
       <span className="w-[34px] shrink-0 text-[9px] text-al-dim">{who}</span>
       <span className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${who === 'You' ? 'text-al-text' : 'text-al-muted'}`}>
         {text}
@@ -207,6 +270,12 @@ function Entry({ entry, model, flush }: { entry: TranscriptEntry; model: AgentWi
           className={`border-b border-al-line pt-0.5 pr-1.5 pb-px text-[10px] leading-4 ${stepInset(flush)} ${entry.tone === 'error' ? 'text-al-danger' : 'text-al-dim'}`}
           role={entry.tone === 'error' ? 'alert' : 'status'}
           data-testid="agent-note"
+          {...infoProps(
+            'Note',
+            entry.tone === 'error'
+              ? 'Something went wrong and the agent could not answer; the line says what. Try again, when it shows below, picks the message up.'
+              : 'A remark from the page and not from the agent, for instance that it was stopped.',
+          )}
         >
           {entry.text}
         </p>
@@ -214,8 +283,8 @@ function Entry({ entry, model, flush }: { entry: TranscriptEntry; model: AgentWi
   }
 }
 
-/** A list under a one-row head that folds it away: its name, and how many it holds. */
-function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+/** A list under a one-row head that folds it away: its name, and how many it holds. `info` says what the list is. */
+function Group({ title, count, info, children }: { title: string; count: number; info: string; children: ReactNode }) {
   const [open, setOpen] = useState(true)
   return (
     <>
@@ -225,6 +294,12 @@ function Group({ title, count, children }: { title: string; count: number; child
         aria-expanded={open}
         className="flex h-5 w-full shrink-0 cursor-pointer select-none items-center gap-1.5 border-b border-al-border bg-al-raised px-1.5 text-left text-al-muted hover:text-al-text"
         data-testid="agent-group"
+        {...infoProps(
+          title,
+          `${info} The number is how many there are. ${
+            open ? 'A press on this head folds the list away.' : 'The list is folded away: a press on this head shows it.'
+          }`,
+        )}
       >
         <svg viewBox="0 0 8 8" className="size-[7px] shrink-0" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2">
           <path d={open ? 'M1 2.5L4 5.5L7 2.5' : 'M2.5 1L5.5 4L2.5 7'} />
@@ -249,7 +324,16 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
     'An agent outside this page (Codex, a browser assistant) can still work every control: through WebMCP, and through window.ambientLive.'
   return (
     <>
-      <div className="border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[1.45] text-al-muted" data-testid="agent-unavailable">
+      <div
+        className="border-b border-al-border px-1.5 py-1.5 text-[10px] leading-[1.45] text-al-muted"
+        data-testid="agent-unavailable"
+        {...infoProps(
+          'Chat not available',
+          model.server?.signedOut
+            ? 'The chat needs you signed in: its model is reached through your account. An agent outside the page can use every control all the same.'
+            : 'Why the chat cannot run here, and what works all the same: an agent outside the page can use every control.',
+        )}
+      >
         {model.server?.signedOut ? (
           <p data-testid="agent-signed-out">Sign in to talk to the agent: its model is reached through your account.</p>
         ) : model.server ? (
@@ -262,13 +346,21 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
         )}
         <p className="mt-1">{outside}</p>
       </div>
-      <Group title="Works from outside" count={AGENT_TOOLS.length}>
+      <Group
+        title="Works from outside"
+        count={AGENT_TOOLS.length}
+        info="Every tool an agent outside the page can call, grouped by the part of the page it works."
+      >
         {TOOLS_BY_AREA.map((area) => (
           <p
             key={area.id}
             className="flex h-5 items-center gap-1.5 border-b border-al-line px-1.5 text-[10px]"
             title={area.tools.join(', ')}
             data-testid="agent-outside-area"
+            {...infoProps(
+              'Tool area',
+              'The tools an agent outside the page can call for this part of the page: their names, and at the right how many. Rest the pointer on the row to read the names in full.',
+            )}
           >
             <span className="shrink-0 text-al-text">{area.label}</span>
             <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-al-dim">{area.tools.join(' · ')}</span>
@@ -362,6 +454,15 @@ export default function AgentWindow({
   }
 
   const status = !canTalk ? 'not available' : model.busy ? 'working' : 'ready'
+  // What the square and the word after the pane's name say in the info view.
+  const statusInfo = infoProps(
+    'Agent status',
+    !canTalk
+      ? 'Not available: the chat cannot run here, and the square is dim. The list below says why.'
+      : model.busy
+        ? 'Working: the agent is thinking or carrying out a step. Stop, under the steps, halts it.'
+        : `Ready for a message.${model.server ? ` The model behind the agent is ${model.server.model}.` : ''}`,
+  )
   const started = model.entries.length > 0
   const running = model.busy ? (model.progress?.running ?? null) : null
 
@@ -386,6 +487,10 @@ export default function AgentWindow({
       }
       data-testid="agent-window"
       data-pane={docked ? 'docked' : 'floating'}
+      {...infoProps(
+        'Agent',
+        'Say in words what you want, a sound, a layout or a change, and the agent does it with the same controls you use. Each thing it does shows as a step.',
+      )}
     >
       <div
         className={`al-bar flex h-5 shrink-0 select-none items-stretch border-b border-al-border bg-al-raised ${docked ? '' : 'cursor-move touch-none'}`}
@@ -394,14 +499,25 @@ export default function AgentWindow({
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         title={docked ? undefined : 'Drag to move'}
+        {...infoProps(
+          'Agent',
+          docked
+            ? 'The agent pane, docked at the right of the field. Drag its left edge to resize it; Float pops it out as a window.'
+            : 'Drag this bar to move the window. It stays on screen and opens where it was left.',
+        )}
       >
         <h2 className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5 text-[11px] font-normal text-al-text">
-          <span aria-hidden="true" className={`size-1.5 shrink-0 ${canTalk ? 'bg-al-accent' : 'bg-al-dim'}`} />
+          <span
+            aria-hidden="true"
+            className={`size-1.5 shrink-0 ${canTalk ? 'bg-al-accent' : 'bg-al-dim'}`}
+            {...statusInfo}
+          />
           Agent
           <span
             className="truncate text-[10px] text-al-muted"
             title={model.server ? `The model is ${model.server.model}` : undefined}
             data-testid="agent-status"
+            {...statusInfo}
           >
             {status}
           </span>
@@ -418,6 +534,12 @@ export default function AgentWindow({
           className="al-cell w-10 border-l border-r-0"
           title="Start a new conversation. What was made and painted stays."
           data-testid="agent-new"
+          {...infoProps(
+            'New conversation',
+            started
+              ? 'Starts a new conversation: the list is emptied, work in hand is stopped and the agent no longer has what was said. What was made and painted stays.'
+              : 'The conversation is empty, so there is nothing to start over.',
+          )}
         >
           New
         </button>
@@ -428,6 +550,10 @@ export default function AgentWindow({
             className="al-cell w-11 border-l border-r-0"
             title="Pop the agent out as a window you can move"
             data-testid="agent-float"
+            {...infoProps(
+              'Float',
+              'Pops the agent out of the page as a window you can move by its title bar. The field gets its room back.',
+            )}
           >
             Float
           </button>
@@ -439,6 +565,12 @@ export default function AgentWindow({
             className="al-cell w-11 border-l border-r-0"
             title={canDock ? 'Dock the agent at the right of the field' : 'The page is too narrow to dock the agent'}
             data-testid="agent-dock"
+            {...infoProps(
+              'Dock',
+              canDock
+                ? 'Docks the agent as a pane at the right of the field, where it stays beside your work and its left edge resizes it.'
+                : 'The page is too narrow to dock the agent beside the browser and the field. Make the window wider and it can dock.',
+            )}
           >
             Dock
           </button>
@@ -449,6 +581,10 @@ export default function AgentWindow({
           aria-label="Close the agent window"
           className="al-cell w-5 border-l border-r-0"
           data-testid="agent-close"
+          {...infoProps(
+            'Close',
+            'Hides the agent. The conversation is kept and work in hand carries on; Agent in the top bar shows it again.',
+          )}
         >
           ×
         </button>
@@ -458,10 +594,20 @@ export default function AgentWindow({
         className="min-h-0 flex-1 overflow-y-auto"
         aria-live="polite"
         data-testid="agent-transcript"
+        {...infoProps(
+          'Conversation',
+          canTalk
+            ? 'What you asked, what the agent answered and every step it took, in order. The newest row is kept in view.'
+            : 'Why the chat cannot run here, what agents outside the page can use, and the steps they have taken.',
+        )}
       >
         {!canTalk && <Unavailable model={model} />}
         {!canTalk && started && (
-          <Group title="From outside" count={model.entries.length}>
+          <Group
+            title="From outside"
+            count={model.entries.length}
+            info="The steps that agents outside the page have taken, in order."
+          >
             {model.entries.map((entry) => (
               <Entry key={entry.id} entry={entry} model={model} flush />
             ))}
@@ -473,7 +619,7 @@ export default function AgentWindow({
               Ask for a sound, a layout or a change. It uses the same controls you do, and what it puts on
               the timeline can be undone step by step.
             </p>
-            <Group title="Try" count={SUGGESTIONS.length}>
+            <Group title="Try" count={SUGGESTIONS.length} info="Things to ask for. A press on one sends it.">
               {SUGGESTIONS.map((suggestion) => (
                 <button
                   key={suggestion}
@@ -481,6 +627,7 @@ export default function AgentWindow({
                   onClick={() => model.send(suggestion)}
                   className="flex h-5 w-full cursor-pointer items-center justify-between gap-1.5 border-b border-al-line px-1.5 text-left text-[10px] text-al-text hover:bg-al-raised"
                   data-testid="agent-suggestion"
+                  {...infoProps('Suggestion', 'Sends this request to the agent as if you had typed it.')}
                 >
                   <span className="truncate">{suggestion}</span>
                   <svg
@@ -507,6 +654,10 @@ export default function AgentWindow({
             className="flex h-5 items-center gap-1.5 border-b border-al-line pr-1.5 pl-12 text-[10px]"
             data-testid="agent-tool-running"
             data-tool={running.tool}
+            {...infoProps(
+              'Step in progress',
+              'The step the agent is carrying out now: the control it is using and what it gave it. It joins the list when it is done.',
+            )}
           >
             <StepMark state="running" />
             <span className="shrink-0 text-al-text">{running.title}</span>
@@ -517,7 +668,15 @@ export default function AgentWindow({
         )}
         {model.busy && (
           <div className="flex h-5 items-stretch pl-12 text-[10px]">
-            <span className="flex min-w-0 flex-1 items-center text-al-dim" role="status" data-testid="agent-busy">
+            <span
+              className="flex min-w-0 flex-1 items-center text-al-dim"
+              role="status"
+              data-testid="agent-busy"
+              {...infoProps(
+                'Progress',
+                'How far the agent is: thinking, or which step it is on. No total is shown, because the model does not say how many steps are to come.',
+              )}
+            >
               {progressWords(model.progress)}
             </span>
             <button
@@ -526,6 +685,10 @@ export default function AgentWindow({
               title="Stop the agent where it is. What it has done stays."
               className="shrink-0 cursor-pointer px-1.5 text-al-text hover:bg-al-raised"
               data-testid="agent-stop"
+              {...infoProps(
+                'Stop',
+                'Stops the agent where it is. What it has done so far stays, and Try again lets it pick the message up.',
+              )}
             >
               Stop
             </button>
@@ -537,6 +700,10 @@ export default function AgentWindow({
             onClick={model.resume}
             className="block h-5 w-full cursor-pointer border-b border-al-line pr-1.5 pl-12 text-left text-[10px] text-al-accent hover:bg-al-raised"
             data-testid="agent-resume"
+            {...infoProps(
+              'Try again',
+              'Lets the agent pick up the last message, which got no answer because of an error or a Stop. Nothing has to be typed again.',
+            )}
           >
             Try again
           </button>
@@ -562,12 +729,37 @@ export default function AgentWindow({
           rows={3}
           className="al-field min-w-0 flex-1 resize-none py-[5px] leading-4"
           data-testid="agent-input"
+          {...infoProps(
+            'Message',
+            !canTalk
+              ? 'The chat is not available here, so there is nothing to write to. The list above says why.'
+              : model.busy
+                ? infoText(
+                    'Write the next thing while the agent works: it is kept here until the agent has finished or been stopped.',
+                    'Shift+Enter starts a new line.',
+                  )
+                : infoText(
+                    'Write what the agent should make or change, in plain words.',
+                    'Enter sends it. Shift+Enter starts a new line.',
+                  ),
+          )}
         />
         <button
           type="submit"
           disabled={!canTalk || model.busy}
           className={`al-cell w-[60px] border-l border-r-0 ${canTalk && !model.busy ? 'al-cell--on' : ''}`}
           data-testid="agent-send"
+          {...infoProps(
+            'Send',
+            !canTalk
+              ? 'The chat is not available here, so there is nothing to send.'
+              : model.busy
+                ? 'The agent is working. Sending waits until it has finished or been stopped.'
+                : infoText(
+                    'Sends what is written to the agent. With nothing written, it puts the cursor in the message box.',
+                    keysLine('Enter'),
+                  ),
+          )}
         >
           Send
         </button>
@@ -577,6 +769,10 @@ export default function AgentWindow({
           className="h-5 shrink-0 truncate border-t border-al-border px-1.5 font-mono text-[9px] leading-5 text-al-dim"
           title="Tokens this conversation has used: sent to the model, and written by it"
           data-testid="agent-usage"
+          {...infoProps(
+            'Tokens used',
+            'Tokens this conversation has used so far: in were sent to the model, out were written by it. New starts the count again.',
+          )}
         >
           {model.usage.input.toLocaleString()} in · {model.usage.output.toLocaleString()} out
         </p>

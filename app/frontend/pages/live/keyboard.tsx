@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
 import { midiToFrequency } from '@/audio/midi'
 import { snapToScale, type ScaleLock } from '@/audio/play-tools'
 
+import { keysLine } from './info-keys'
 import {
   applyKeyboardOctave,
   COMPUTER_KEYS,
@@ -157,6 +160,19 @@ export default function Keyboard({
             onPointerCancel={() => release(sourceId)}
             onPointerLeave={() => release(sourceId)}
             className={`flex flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${plays === sounding ? '' : 'opacity-60'} ${keySizeClass(black, compact, lit)}`}
+            {...infoProps(
+              keyboardNoteLabel(lit ? sounding : plays),
+              infoText(
+                !enabled
+                  ? `Plays ${keyboardNoteLabel(plays)} on the instrument once the audio engine runs.`
+                  : lit
+                    ? `The latch is holding ${keyboardNoteLabel(sounding)} from this key. Press it again to let the note go.`
+                    : plays === sounding
+                      ? `Plays ${keyboardNoteLabel(plays)} on the instrument while it is held down, or with Latch on until it is pressed again.`
+                      : `Plays ${keyboardNoteLabel(plays)}: ${keyboardNoteLabel(sounding)} is not in the scale, and the scale lock moves this key to the nearest note that is.`,
+                computerKeys && keysLine(key.toUpperCase()),
+              ),
+            )}
           >
             <span className={computerKeys ? '' : 'opacity-30'}>{key}</span>
             {!compact && <span className="text-[10px] opacity-60">{keyboardNoteLabel(plays)}</span>}

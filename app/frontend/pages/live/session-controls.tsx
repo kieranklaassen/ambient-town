@@ -1,7 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
 import type { SaveState } from './arrangement-storage'
 import HeaderPanel, { PanelNote } from './header-panel'
+import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
 import { SESSION_NAME_LENGTH, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
 import type { SavedSessions } from './use-saved-sessions'
@@ -21,6 +24,7 @@ function messageOf(error: unknown): string {
 /** The two-button foot of a panel: what it does, and a way out. */
 function PanelActions({
   action,
+  info,
   onAction,
   onCancel,
   disabled = false,
@@ -29,6 +33,8 @@ function PanelActions({
   children,
 }: {
   action: string
+  /** What the action does, for the info view. */
+  info: string
   onAction?: () => void
   onCancel: () => void
   disabled?: boolean
@@ -45,11 +51,17 @@ function PanelActions({
         disabled={disabled}
         className="al-cell al-cell--on flex-1"
         data-testid={testId}
+        {...infoProps(action, info)}
       >
         {action}
       </button>
       {children}
-      <button type="button" onClick={onCancel} className="al-cell w-[60px] border-r-0">
+      <button
+        type="button"
+        onClick={onCancel}
+        className="al-cell w-[60px] border-r-0"
+        {...infoProps('Cancel', infoText('Shuts the panel and changes nothing.', keyLine('overlay.dismiss')))}
+      >
         Cancel
       </button>
     </div>
@@ -97,6 +109,7 @@ function SignInForm({
           className="al-field"
           data-autofocus
           data-testid="sign-in-email"
+          {...infoProps('Email', 'The email of your account.')}
         />
       </div>
       <div className="h-5 border-b border-al-border">
@@ -110,6 +123,7 @@ function SignInForm({
           onChange={(event) => setPassword(event.target.value)}
           className="al-field"
           data-testid="sign-in-password"
+          {...infoProps('Password', infoText('The password of your account.', keysLine('Enter')))}
         />
       </div>
       {error && (
@@ -123,6 +137,12 @@ function SignInForm({
           disabled={busy}
           className="al-cell al-cell--on flex-1 border-r-0"
           data-testid="sign-in-submit"
+          {...infoProps(
+            'Sign in',
+            busy
+              ? 'Signing you in now.'
+              : 'Signs you in without leaving the page: what is on the field and what is playing carry on. Your saved sessions, your library and the agent chat come with it.',
+          )}
         >
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
@@ -156,6 +176,7 @@ function NewPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () 
       )}
       <PanelActions
         action="New session"
+        info={`Clears the field, with its sounds, the instrument and every effect, and starts an empty session. ${kept}`}
         onAction={() => {
           try {
             sessions.startNew()
@@ -202,10 +223,26 @@ function SavedRow({
           className="al-cell al-cell--on w-[60px] border-l"
           data-autofocus
           data-testid="saved-session-yes"
+          {...(asking === 'open'
+            ? infoProps(
+                'Open',
+                `Opens “${saved.name}” in place of what is on the field. The changes on the field that were not saved are lost.`,
+              )
+            : infoProps('Delete', `Deletes “${saved.name}” from your account. This cannot be undone.`))}
         >
           {asking === 'open' ? 'Open' : 'Delete'}
         </button>
-        <button type="button" onClick={() => onAsk(null)} className="al-cell w-[60px] border-r-0">
+        <button
+          type="button"
+          onClick={() => onAsk(null)}
+          className="al-cell w-[60px] border-r-0"
+          {...infoProps(
+            'Cancel',
+            asking === 'open'
+              ? 'Leaves the field as it is and opens nothing.'
+              : 'Leaves the saved session in your account.',
+          )}
+        >
           Cancel
         </button>
       </li>
@@ -220,6 +257,15 @@ function SavedRow({
         title={current ? 'This is the session on the field. Open it again to go back to how it was saved.' : `Open “${saved.name}”`}
         className={`al-tab min-w-0 flex-1 gap-1.5 border-b-0 ${current ? 'text-al-text' : ''}`}
         data-testid="saved-session-open"
+        {...infoProps(
+          'Saved session',
+          infoText(
+            current
+              ? 'The session on the field, as it is saved in your account. A press goes back to how it was saved.'
+              : 'A session saved to your account. A press opens it in place of what is on the field.',
+            'It asks first when the field has changes that were not saved. At the right is when it was last saved.',
+          ),
+        )}
       >
         <span
           className={`size-1.5 shrink-0 ${current ? 'bg-al-accent' : 'bg-transparent'}`}
@@ -236,6 +282,10 @@ function SavedRow({
         title="Delete this saved session from your account"
         className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 hover:text-al-danger focus-visible:opacity-100"
         data-testid="saved-session-delete"
+        {...infoProps(
+          'Delete saved session',
+          'Deletes this session from your account, after asking. It cannot be undone. What is on the field stays.',
+        )}
       >
         ×
       </button>
@@ -348,6 +398,15 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
           className="al-field"
           data-autofocus
           data-testid="save-session-name"
+          {...infoProps(
+            'Session name',
+            infoText(
+              current
+                ? 'The name the session is saved under in your account. Change it to rename the session, or to save a copy under the new name.'
+                : 'The name the session is saved under in your account.',
+              keysLine('Enter'),
+            ),
+          )}
         />
       </div>
       {error && (
@@ -357,6 +416,17 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
       )}
       <PanelActions
         action={busy ? 'Saving…' : current && typed !== current.name ? 'Rename and save' : 'Save'}
+        info={
+          busy
+            ? 'Saving the session to your account now.'
+            : typed === null
+              ? 'Type a name first: a session is saved under one.'
+              : current && typed !== current.name
+                ? `Renames “${current.name}” to this name and saves what is on the field over it.`
+                : current
+                  ? `Saves what is on the field over “${current.name}” in your account.`
+                  : 'Saves what is on the field to your account under this name: the strokes, their sounds, the instrument and the effects.'
+        }
         submit
         disabled={busy || typed === null}
         onCancel={onClose}
@@ -370,6 +440,12 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
             title="Keep the saved session as it is and save this under the new name"
             className="al-cell w-20"
             data-testid="save-session-copy"
+            {...infoProps(
+              'Save a copy',
+              canCopy
+                ? `Leaves “${current.name}” as it was last saved and saves what is on the field as a new session under this name. The field is on the copy from then on.`
+                : 'A copy needs a name of its own: type a different name first.',
+            )}
           >
             Save a copy
           </button>
@@ -433,6 +509,19 @@ export default function SessionControls({
         ? 'Kept in this browser. Save puts it in your account under a name.'
         : 'The session is kept in this browser and comes back on reload'
 
+  // The same, at the length the info view has room for.
+  const stateInfo = failed
+    ? 'The browser would not store the session, so it will be lost when the page is reloaded. Its storage may be full or blocked.'
+    : saving
+      ? 'Saving the session to your account now.'
+      : named
+        ? current.edited
+          ? `“${current.name}” has changed since it was saved to your account: the dot says so. This browser has the changes; Save puts them in your account.`
+          : `“${current.name}” is saved to your account, with nothing changed since.`
+        : available && account
+          ? 'The session is kept in this browser, a moment after every change, and is not in your account yet. Save puts it there under a name.'
+          : 'The session is kept in this browser and comes back when the page is opened again. It saves by itself a moment after every change.'
+
   return (
     <div className="flex items-stretch" role="group" aria-label="Session">
       <HeaderPanel
@@ -444,6 +533,14 @@ export default function SessionControls({
         name="New session"
         width={260}
         testId="session-new"
+        info={infoProps(
+          'New',
+          infoText(
+            'Starts a new session: clears the field, its sounds, the instrument and the effects. It asks first, and says what is kept of the session on the field.',
+            keyLine('session.new'),
+            'A browser keeps that key for a new window, so it works in the desktop app only.',
+          ),
+        )}
       >
         <NewPanel sessions={sessions} onClose={close} />
       </HeaderPanel>
@@ -458,6 +555,15 @@ export default function SessionControls({
             name="Open a saved session"
             width={300}
             testId="session-open"
+            info={infoProps(
+              'Open',
+              infoText(
+                account
+                  ? 'Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one.'
+                  : 'Sessions are saved to your account, so this asks you to sign in first. Signing in leaves the field as it is.',
+                keyLine('session.open'),
+              ),
+            )}
           >
             {account ? (
               <OpenPanel sessions={sessions} onClose={close} />
@@ -476,6 +582,19 @@ export default function SessionControls({
             name="Save the session"
             width={300}
             testId="session-save"
+            info={infoProps(
+              'Save',
+              infoText(
+                saving
+                  ? 'Saving the session to your account now.'
+                  : !account
+                    ? 'Sessions are saved to your account, so this asks you to sign in first. This browser keeps the session by itself all the same.'
+                    : current
+                      ? `Saves what is on the field over “${current.name}” in your account, at one press.`
+                      : 'Asks for a name and saves the session to your account: the strokes, their sounds, the instrument and the effects.',
+                keyLine('session.save'),
+              ),
+            )}
           >
             {account ? (
               <SavePanel sessions={sessions} onClose={close} />
@@ -494,6 +613,10 @@ export default function SessionControls({
           data-testid="save-state"
           data-save-state={saveState}
           data-session-edited={current.edited}
+          {...infoProps(
+            failed ? 'Not saved' : 'Session',
+            infoText(stateInfo, 'A press opens its name, to rename it or to save a copy.'),
+          )}
         >
           <span className="truncate">{label}</span>
           {current.edited && !saving && !failed && (
@@ -508,6 +631,7 @@ export default function SessionControls({
           title={stateTitle}
           data-testid="save-state"
           data-save-state={saveState}
+          {...infoProps(failed ? 'Not saved' : label, infoText(stateInfo, keyLine('session.save')))}
         >
           {label}
         </span>
@@ -530,6 +654,10 @@ export function SignInCell({ sessions, panel, onPanelChange }: PanelState & { se
       width={240}
       align="right"
       testId="sign-in"
+      info={infoProps(
+        'Sign in',
+        'Asks for the email and password of your account. Signed in, you can save sessions to it and open them again, and your library and the agent chat are there. The field stays as it is.',
+      )}
     >
       <SignInForm
         sessions={sessions}

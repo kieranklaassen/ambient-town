@@ -10,6 +10,9 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
+import { infoProps, infoText, type InfoProps } from '@kieranklaassen/live-mix/react'
+
+import { keysLine } from './info-keys'
 import { matchRanges } from './pick-search'
 
 // What the bottom bar's two pickers share: the panel that opens upward from
@@ -61,6 +64,9 @@ export function cursorStep(at: number, delta: number, count: number): number {
   return Math.max(0, Math.min(count - 1, at + delta))
 }
 
+/** A tooltip as a paragraph of the info view: with its full stop. */
+const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
+
 interface PickerPanelProps {
   open: boolean
   /** The cell that opened it: the panel hangs off it, and focus goes back to it. */
@@ -83,6 +89,8 @@ interface PickerPanelProps {
   /** Left and right, for a picker with two columns; true when the key was used. */
   onSide?: (side: 'left' | 'right') => boolean
   testId: string
+  /** The panel's entry in the info view, for its empty space and plain text; left out, it says how a picker is worked. */
+  info?: InfoProps
   children: ReactNode
 }
 
@@ -107,6 +115,7 @@ export function PickerPanel({
   onEnter,
   onSide,
   testId,
+  info,
   children,
 }: PickerPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
@@ -230,6 +239,11 @@ export function PickerPanel({
       onKeyUp={(event) => event.stopPropagation()}
       onClick={handleClick}
       data-testid={testId}
+      {...(info ??
+        infoProps(
+          label,
+          'A list to search and pick from, open above the bottom bar. A letter typed anywhere in it goes to the search, Up and Down move the cursor and Return does what the cell at its foot says. Escape or a press outside closes it.',
+        ))}
     >
       {children}
     </div>,
@@ -291,8 +305,8 @@ const ReturnGlyph = () => (
 // Rows of the panel ----------------------------------------------------------------
 
 /** A key's name in a small box, as a hint beside what it does. */
-export function Keycap({ children }: { children: string }) {
-  return <kbd className="al-keycap">{children}</kbd>
+export function Keycap({ children, info }: { children: string; info?: InfoProps }) {
+  return <kbd className="al-keycap" {...info}>{children}</kbd>
 }
 
 interface PickerSearchProps {
@@ -311,6 +325,10 @@ interface PickerSearchProps {
   controls: string
   activeId?: string
   testId: string
+  /** The field's entry in the info view; left out, it is made of `hint`. */
+  info?: InfoProps
+  /** The count's entry in the info view; left out, it says what the numbers count. */
+  countInfo?: InfoProps
 }
 
 /** The panel's first row: the search field, how many rows it leaves, and the key that closes the panel. */
@@ -326,12 +344,17 @@ export function PickerSearch({
   controls,
   activeId,
   testId,
+  info,
+  countInfo,
 }: PickerSearchProps) {
+  const fieldInfo =
+    info ?? infoProps('Search', `Finds rows by what is typed and draws the letters it found in the accent colour. ${sentence(hint)}`)
   return (
     <div className="flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-sunken">
       <span
         aria-hidden="true"
         className={`flex w-5 shrink-0 items-center justify-center ${value ? 'text-al-accent' : 'text-al-muted'}`}
+        {...fieldInfo}
       >
         <Glyph>
           <circle cx="4.2" cy="4.2" r="2.9" />
@@ -355,16 +378,34 @@ export function PickerSearch({
         placeholder={placeholder}
         className="al-field al-pick__field min-w-0 flex-1 pl-0"
         data-testid={testId}
+        {...fieldInfo}
       />
       <span className="flex shrink-0 items-center gap-1.5 px-1.5">
         <span
           className="font-mono text-[10px] text-al-muted"
           title={shown === total ? `${total} in all` : `${shown} shown of ${total}`}
           data-testid={`${testId}-count`}
+          {...(countInfo ??
+            infoProps(
+              'Count',
+              shown === total
+                ? `How many rows the panel has to pick from: ${total} in all. With a search typed or a chip lit it counts what they leave, out of this number.`
+                : `How many rows the search and the chips leave: ${shown} of the ${total} there are in all.`,
+            ))}
         >
           {shown === total ? total : `${shown} of ${total}`}
         </span>
-        <Keycap>esc</Keycap>
+        <Keycap
+          info={infoProps(
+            'Escape',
+            infoText(
+              'Closes the panel and puts the focus back on the cell that opened it. A press outside the panel closes it too.',
+              keysLine('Escape'),
+            ),
+          )}
+        >
+          esc
+        </Keycap>
       </span>
     </div>
   )
@@ -381,10 +422,12 @@ interface ChipProps {
   title: string
   testId: string
   className?: string
+  /** The chip's entry in the info view; left out, it is made of `title` and of whether the chip is on. */
+  info?: InfoProps
 }
 
 /** A chip of a chip row: a pressed button, with how many rows it stands for. */
-export function Chip({ label, count, on, disabled = false, onClick, title, testId, className = '' }: ChipProps) {
+export function Chip({ label, count, on, disabled = false, onClick, title, testId, className = '', info }: ChipProps) {
   return (
     <button
       type="button"
@@ -394,6 +437,16 @@ export function Chip({ label, count, on, disabled = false, onClick, title, testI
       title={title}
       className={`al-pick-chip ${on ? 'al-pick-chip--on' : ''} ${className}`}
       data-testid={testId}
+      {...(info ??
+        infoProps(
+          label,
+          infoText(
+            sentence(title),
+            disabled
+              ? 'Nothing is behind it now, so it cannot be pressed.'
+              : `It is ${on ? 'on' : 'off'} now.${count !== undefined ? ' The number counts the rows it stands for.' : ''}`,
+          ),
+        ))}
     >
       {label}
       {count !== undefined && <span className="al-pick-chip__count">{count}</span>}
@@ -407,21 +460,30 @@ export function ChipRow({
   end,
   label,
   wrap = false,
+  info,
 }: {
   children: ReactNode
   end?: ReactNode
   label: string
   wrap?: boolean
+  /** The row's entry in the info view, for the space its chips leave; left out, it says what chips are. */
+  info?: InfoProps
 }) {
+  const rowInfo =
+    info ??
+    infoProps(
+      label,
+      'Chips that choose what the panel lists. A lit chip is on, and a number on a chip counts the rows it stands for.',
+    )
   if (wrap) {
     return (
-      <div role="group" aria-label={label} className="al-pick-chips--kinds">
+      <div role="group" aria-label={label} className="al-pick-chips--kinds" {...rowInfo}>
         {children}
       </div>
     )
   }
   return (
-    <div role="group" aria-label={label} className="flex h-5 shrink-0 overflow-hidden border-b border-al-border">
+    <div role="group" aria-label={label} className="flex h-5 shrink-0 overflow-hidden border-b border-al-border" {...rowInfo}>
       {children}
       {end && <span className="ml-auto flex border-l border-al-border">{end}</span>}
     </div>
@@ -429,12 +491,25 @@ export function ChipRow({
 }
 
 /** A group's head in a list of results: its name and how many rows are under it. */
-export function PickGroup({ label, count, testId }: { label: string; count: number; testId?: string }) {
+export function PickGroup({
+  label,
+  count,
+  testId,
+  info,
+}: {
+  label: string
+  count: number
+  testId?: string
+  /** The head's entry in the info view; left out, it says what a head and its number are. */
+  info?: InfoProps
+}) {
   return (
     <div
       role="presentation"
       className="sticky top-0 z-10 flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-border bg-al-panel px-1.5 text-[10px] uppercase tracking-wide text-al-muted"
       data-testid={testId}
+      {...(info ??
+        infoProps(label, 'Heads a group of rows in the list. The number at its right counts the rows under it.'))}
     >
       <span className="min-w-0 truncate">{label}</span>
       <span className="shrink-0 font-mono text-[9px] text-al-dim">{count}</span>
@@ -449,10 +524,12 @@ interface StarCellProps {
   name: string
   testId: string
   className?: string
+  /** The star's entry in the info view; left out, it says what the star does to `name` now. */
+  info?: InfoProps
 }
 
 /** The star of a row: it keeps the row under Starred, and does not pick it. */
-export function StarCell({ on, onToggle, name, testId, className = '' }: StarCellProps) {
+export function StarCell({ on, onToggle, name, testId, className = '', info }: StarCellProps) {
   return (
     <button
       type="button"
@@ -468,6 +545,16 @@ export function StarCell({ on, onToggle, name, testId, className = '' }: StarCel
       onDoubleClick={(event) => event.stopPropagation()}
       className={`al-pick-star ${on ? 'al-pick-star--on' : ''} ${className}`}
       data-testid={testId}
+      {...(info ??
+        infoProps(
+          on ? 'Starred' : 'Star',
+          infoText(
+            on
+              ? `${name} is starred: it is listed under the Starred chip. A press takes the star off.`
+              : `Stars ${name}, to find it again under the Starred chip.`,
+            'The star marks it and changes nothing in the piece. Stars are remembered in this browser.',
+          ),
+        ))}
     >
       <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round">
         <path d="M5 1L6.2 3.8L9.2 4L6.9 6L7.6 9L5 7.4L2.4 9L3.1 6L0.8 4L3.8 3.8Z" />
@@ -502,10 +589,12 @@ interface ActionCellProps {
   title: string
   testId: string
   className?: string
+  /** The cell's entry in the info view; left out, it is made of `title`, with the key that does the same. */
+  info?: InfoProps
 }
 
 /** The picker's one action: what return does, spelled out. */
-export function ActionCell({ children, onClick, disabled = false, title, testId, className = '' }: ActionCellProps) {
+export function ActionCell({ children, onClick, disabled = false, title, testId, className = '', info }: ActionCellProps) {
   return (
     <button
       type="button"
@@ -514,6 +603,16 @@ export function ActionCell({ children, onClick, disabled = false, title, testId,
       title={title}
       className={`al-pick__action ${className}`}
       data-testid={testId}
+      {...(info ??
+        infoProps(
+          'Action',
+          infoText(
+            sentence(title),
+            disabled
+              ? 'Held for now: there is nothing for it to do.'
+              : `${keysLine('Enter')} With Shift held the panel stays open.`,
+          ),
+        ))}
     >
       <span className="min-w-0 truncate">{children}</span>
       <ReturnGlyph />

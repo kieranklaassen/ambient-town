@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
-import { DevicePanel } from '@kieranklaassen/live-mix/react'
+import { DevicePanel, infoProps } from '@kieranklaassen/live-mix/react'
 
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import EffectChain from './effect-picker'
@@ -143,7 +143,14 @@ export default function InstrumentRack({
         </>
       ) : null}
       {error && (
-        <p className="w-40 shrink-0 p-1.5 text-[10px] leading-4 text-al-danger" data-testid="instrument-error">
+        <p
+          className="w-40 shrink-0 p-1.5 text-[10px] leading-4 text-al-danger"
+          data-testid="instrument-error"
+          {...infoProps(
+            'Instrument not loaded',
+            'Why the instrument that was picked could not be loaded. The keys go on playing what they played before. Picking an instrument again clears this note.',
+          )}
+        >
           {error}
         </p>
       )}

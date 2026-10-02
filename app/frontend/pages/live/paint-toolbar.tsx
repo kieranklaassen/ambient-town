@@ -1,17 +1,27 @@
 import { useState } from "react";
 
 import type { SoundKind } from "@kieranklaassen/live-mix";
-import { SOUND_KIND_LABELS, SoundIcon } from "@kieranklaassen/live-mix/react";
+import {
+  SOUND_KIND_LABELS,
+  SoundIcon,
+  infoProps,
+  infoText,
+} from "@kieranklaassen/live-mix/react";
 
 import { CHANCE_CHOICES, chanceChoice } from "@/audio/passes";
+import { keyLine, keysLine } from "./info-keys";
 import { shortcutLabel } from "./keymap";
+import { DEPTH_LEVEL_DB } from "./paint-depth";
 import {
   PAINT_TOOLS,
+  TOOL_HINTS,
   fadeFieldValue,
   levelFieldValue,
+  toolHint,
   type PaintTool,
 } from "./paint-tools";
 import { proposedLabel } from "./proposals";
+import { gainTag } from "./timeline-clip";
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, type AgeRows } from "./stroke-age";
 import {
   MAX_STROKE_ROWS,
@@ -73,6 +83,8 @@ interface FadeFieldProps {
   maxSec: number;
   onChange: (sec: number) => void;
   testId: string;
+  /** What the fade does, for the info view. */
+  info: string;
 }
 
 /** A fade length in seconds: a label and a number that share one cell. */
@@ -82,6 +94,7 @@ function FadeField({
   maxSec,
   onChange,
   testId,
+  info,
 }: FadeFieldProps) {
   // What is being typed, so "1." is not rewritten to "1" under the caret.
   const [draft, setDraft] = useState<string | null>(null);
@@ -89,6 +102,10 @@ function FadeField({
     <label
       className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
       title={`${label} length of the selected stroke, in seconds`}
+      {...infoProps(
+        label,
+        infoText(info, `The arrow keys step by ${FADE_STEP_SEC} s.`),
+      )}
     >
       <span className="pr-1 whitespace-nowrap">{label}</span>
       <input
@@ -133,6 +150,13 @@ function LevelField({ gainDb, onChange }: LevelFieldProps) {
     <label
       className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
       title={`Level of the selected stroke, in dB, ${STROKE_GAIN_MIN_DB} to +${STROKE_GAIN_MAX_DB}: the line across it. The mixer sets the level of the whole sound.`}
+      {...infoProps(
+        "Level",
+        infoText(
+          `The selected stroke's own level in dB, from ${STROKE_GAIN_MIN_DB} to +${STROKE_GAIN_MAX_DB}: the line across it. At 0 it plays as its size and its place on the field make it. The mixer sets the level of the whole sound.`,
+          `The arrow keys step by ${LEVEL_STEP_DB} dB.`,
+        ),
+      )}
     >
       <span className="pr-1 whitespace-nowrap">Level</span>
       <input
@@ -183,6 +207,12 @@ function ChanceField({ chance, onChange }: ChanceFieldProps) {
         className="al-field"
         aria-label="How often the selected stroke sounds"
         data-testid="stroke-chance"
+        {...infoProps(
+          "Sounds",
+          choice.value === 1
+            ? "How often the selected stroke sounds. It sounds on every pass of the loop now; set a share and it sits some passes out, drawn faint on those."
+            : `How often the selected stroke sounds: ${choice.label} passes of the loop now. Which passes is drawn from the piece's seed, so it is the same every time. On a pass it sits out it is drawn faint.`,
+        )}
       >
         {CHANCE_CHOICES.map(({ value, label }) => (
           <option key={label} value={String(value)}>
@@ -207,6 +237,13 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
     <label
       className="flex shrink-0 items-center border-l border-al-border pl-1 text-al-muted"
       title="How much a stroke's height on the field does to its sound, in percent. Lower strokes play quieter, duller, off to a side and further into the room. 0 makes every row sound the same."
+      {...infoProps(
+        "Depth",
+        infoText(
+          `How much a stroke's height on the field does to its sound, in percent. At 100 a stroke low on the field plays up to ${-DEPTH_LEVEL_DB} dB quieter, duller, off to a side and further into the room. At 0 every row sounds the same.`,
+          `The arrow keys step by ${DEPTH_STEP}.`,
+        ),
+      )}
     >
       <span className="pr-1 whitespace-nowrap">Depth</span>
       <input
@@ -235,6 +272,18 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
   );
 }
 
+/** What a brush size does, for the info view: how tall it paints and how loud a stroke that tall plays. */
+function brushSizeInfo(rows: number, resizes: boolean): string {
+  const gain = gainTag(rows);
+  return `Sets the brush ${rows} ${rows === 1 ? "row" : "rows"} tall. Height is loudness: a stroke this tall plays ${
+    gain
+      ? `at ${gain} against the sample's own level`
+      : "the sample at its own level"
+  }.${resizes ? " The selected stroke takes this size too." : ""}`;
+}
+
+const AGE_INFO = `How fast strokes left alone sink through the room each time the loop comes round, in rows a pass. At the back wall a stroke fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Keep leaves every stroke where it was put.`;
+
 interface AgeFieldProps {
   age: AgeRows;
   onChange: (rows: AgeRows) => void;
@@ -250,6 +299,7 @@ function AgeField({ age, onChange }: AgeFieldProps) {
       title={`Strokes age: each time the loop comes round, a stroke that was not painted or changed since sinks this many rows back through the room, and at the back wall it fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Keep leaves every stroke where it was put.`}
       data-testid="age-field"
       data-age={age}
+      {...infoProps("Age", AGE_INFO)}
     >
       <span className="flex items-center border-r border-al-border px-1 whitespace-nowrap">
         Age
@@ -268,6 +318,15 @@ function AgeField({ age, onChange }: AgeFieldProps) {
           onClick={() => onChange(rows)}
           className={`al-cell ${rows === 0 ? "w-10" : "w-5 font-mono text-[10px]"} ${age === rows ? "al-cell--on" : ""} ${index === AGE_ROWS.length - 1 ? "border-r-0" : ""}`}
           data-testid={`age-${rows}`}
+          {...infoProps(
+            rows === 0 ? "Keep" : `Age ${rows}`,
+            infoText(
+              rows === 0
+                ? "Strokes do not age: every stroke stays where it was put, however often the loop comes round."
+                : `Each time the loop comes round, a stroke not painted or changed since sinks ${rows} ${rows === 1 ? "row" : "rows"} back through the room: quieter, duller and further off. At the back wall it fades by ${AGE_FADE_DB_PER_ROW} dB a row until it is gone.`,
+              rows > 0 && "The aging is part of the piece and is no undo step.",
+            ),
+          )}
         >
           {rows === 0 ? "Keep" : rows}
         </button>
@@ -309,7 +368,14 @@ export default function PaintToolbar({
   hintIsHover,
 }: PaintToolbarProps) {
   return (
-    <div className="shrink-0 text-[11px]" data-testid="paint-toolbar">
+    <div
+      className="shrink-0 text-[11px]"
+      data-testid="paint-toolbar"
+      {...infoProps(
+        "Paint toolbar",
+        "The tools for the field, the brush and its size, a line of hints, the depth and the Mix switch. The row below belongs to the selected stroke.",
+      )}
+    >
       {/* Two rows, so nothing is pushed off the end when the field is narrow: the tools, then the picked stroke. */}
       <div className="al-bar flex h-5 items-stretch border-b border-al-border bg-al-panel">
         <div className="flex" role="radiogroup" aria-label="Tool">
@@ -323,6 +389,16 @@ export default function PaintToolbar({
               onClick={() => onToolChange(entry.tool)}
               className={`al-cell w-[60px] ${tool === entry.tool ? "al-cell--on" : ""}`}
               data-testid={`tool-${entry.tool}`}
+              {...infoProps(
+                entry.label,
+                infoText(
+                  TOOL_HINTS[entry.tool],
+                  entry.tool === "paint" &&
+                    !brushName &&
+                    toolHint("paint", null, { hasBrush: false }),
+                  keysLine(entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key),
+                ),
+              )}
             >
               {entry.label}
             </button>
@@ -331,6 +407,12 @@ export default function PaintToolbar({
         <div
           className="flex min-w-0 items-center gap-1.5 border-r border-al-border px-1.5"
           data-testid="brush-readout"
+          {...infoProps(
+            "Brush",
+            brushName
+              ? "The sample the Paint tool lays down. The dot is the colour its strokes have on the field. Picking another sample in the browser changes the brush."
+              : "No sample is picked as the brush, so the Paint tool has nothing to lay down. Picking a sample in the browser makes it the brush and switches to the Paint tool.",
+          )}
         >
           {brushName ? (
             <>
@@ -364,6 +446,10 @@ export default function PaintToolbar({
               onClick={() => onBrushRowsChange(rows)}
               className={`al-cell w-5 font-mono text-[10px] ${brushRows === rows ? "al-cell--on" : ""}`}
               data-testid={`brush-size-${rows}`}
+              {...infoProps(
+                "Brush size",
+                brushSizeInfo(rows, selected !== null && tool === "select"),
+              )}
             >
               {rows}
             </button>
@@ -377,6 +463,10 @@ export default function PaintToolbar({
               title="Strokes an agent has proposed: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it."
               role="status"
               data-testid="proposals-count"
+              {...infoProps(
+                "Proposed strokes",
+                "How many strokes an agent has proposed and you have not answered: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it.",
+              )}
             >
               {proposedLabel(proposed)}
             </span>
@@ -386,6 +476,10 @@ export default function PaintToolbar({
               title="Keep every proposed stroke: they become strokes, in one undo step"
               className="al-cell w-[52px]"
               data-testid="proposals-keep"
+              {...infoProps(
+                "Keep all",
+                "Keeps every proposed stroke: each ghost becomes a stroke like any other, and from then on it sounds and is saved. All of them are one undo step.",
+              )}
             >
               Keep all
             </button>
@@ -395,6 +489,10 @@ export default function PaintToolbar({
               title="Drop every proposed stroke"
               className="al-cell w-[52px]"
               data-testid="proposals-drop"
+              {...infoProps(
+                "Drop all",
+                "Drops every proposed stroke: the ghosts leave the field. Nothing was painted, so there is nothing to undo, and the agent can read that they were dropped.",
+              )}
             >
               Drop all
             </button>
@@ -406,6 +504,10 @@ export default function PaintToolbar({
           title={hint}
           aria-live={hintIsHover ? "off" : "polite"}
           data-testid="tool-hint"
+          {...infoProps(
+            "Hint",
+            "One line on what the tool in hand does, or on what a press would do to the part of a stroke under the pointer.",
+          )}
         >
           {hint}
         </p>
@@ -422,6 +524,12 @@ export default function PaintToolbar({
           onClick={() => onMixShownChange(!mixShown)}
           className={`al-cell w-10 border-l border-r-0 ${mixShown ? "al-cell--on" : ""}`}
           data-testid="mixer-toggle"
+          {...infoProps(
+            "Mix",
+            mixShown
+              ? "The bottom bar shows the mix: a strip for every sound, the keys, the mic and the master. Turned off, it shows the chain again."
+              : "Shows the mix in the bottom bar in place of the chain: a strip for every sound, the keys, the mic and the master.",
+          )}
         >
           Mix
         </button>
@@ -429,6 +537,12 @@ export default function PaintToolbar({
       <div
         className="al-bar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
         data-testid="stroke-bar"
+        {...infoProps(
+          "Selected stroke",
+          selected
+            ? "What can be set on the selected stroke: its fades and its level, automation, mute, reverse, duplicate and delete."
+            : "No stroke is selected. A click on one with the Select tool selects it, and its fades, its level and more show in this row.",
+        )}
       >
         {selected ? (
           <>
@@ -436,6 +550,10 @@ export default function PaintToolbar({
               className="flex w-[120px] shrink-0 items-center truncate border-r border-al-border px-1.5 text-al-text"
               title={selected.name}
               data-testid="stroke-name"
+              {...infoProps(
+                "Stroke name",
+                "The sample the selected stroke plays. Everything to its right in this row works on that stroke.",
+              )}
             >
               <span className="truncate">{selected.name}</span>
             </span>
@@ -447,6 +565,7 @@ export default function PaintToolbar({
                 maxSec={selected.durationSec - selected.fadeOutSec}
                 onChange={onFadeInSelected}
                 testId="fade-in-field"
+                info="How long the selected stroke takes to rise from silence to its level, in seconds. The left knob on the stroke's top edge sets the same. The two fades together fit inside the stroke's length."
               />
               <FadeField
                 key={`out-${selected.id}`}
@@ -455,6 +574,7 @@ export default function PaintToolbar({
                 maxSec={selected.durationSec - selected.fadeInSec}
                 onChange={onFadeOutSelected}
                 testId="fade-out-field"
+                info="How long the selected stroke takes to fall to silence at its end, in seconds. The right knob on the stroke's top edge sets the same. It has the stroke's length less the fade in to grow into."
               />
               <LevelField
                 key={`level-${selected.id}`}
@@ -472,6 +592,15 @@ export default function PaintToolbar({
                 title="Draw the selected stroke's level with the automate tool (4)"
                 className={`al-cell w-[60px] ${tool === "automate" ? "al-cell--on" : ""}`}
                 data-testid="automate-stroke"
+                {...infoProps(
+                  "Automate",
+                  infoText(
+                    tool === "automate"
+                      ? "The Automate tool is on, with this stroke still selected: points on the stroke shape its level along its length. Another tool in the row above leaves it."
+                      : "Switches to the Automate tool with this stroke still selected, to draw how its level rises and falls along its length.",
+                    keyLine("tool.automate"),
+                  ),
+                )}
               >
                 Automate
               </button>
@@ -481,6 +610,15 @@ export default function PaintToolbar({
                 onClick={onMuteSelected}
                 title="Mute the selected stroke (0)"
                 className={`al-cell w-10 ${selected.muted ? "al-cell--on" : ""}`}
+                {...infoProps(
+                  "Mute",
+                  infoText(
+                    selected.muted
+                      ? "The selected stroke is muted: it stays on the field and is left out of playback. Turning this off plays it again."
+                      : "Silences the selected stroke: it stays on the field and is left out of playback until this is turned off.",
+                    keyLine("stroke.mute"),
+                  ),
+                )}
               >
                 Mute
               </button>
@@ -491,6 +629,15 @@ export default function PaintToolbar({
                 title="Play the selected stroke backwards (R)"
                 className={`al-cell w-[52px] ${selected.reversed ? "al-cell--on" : ""}`}
                 data-testid="reverse-stroke"
+                {...infoProps(
+                  "Reverse",
+                  infoText(
+                    selected.reversed
+                      ? "The selected stroke plays backwards. Turning this off plays it forwards again."
+                      : "Plays the selected stroke backwards. Its place and its length on the field stay as they are.",
+                    keyLine("stroke.reverse"),
+                  ),
+                )}
               >
                 Reverse
               </button>
@@ -499,6 +646,13 @@ export default function PaintToolbar({
                 onClick={onDuplicateSelected}
                 title={`Duplicate the selected stroke (${shortcutLabel("stroke.duplicate")})`}
                 className="al-cell w-[60px]"
+                {...infoProps(
+                  "Duplicate",
+                  infoText(
+                    "Puts a copy of the selected stroke right after it on the same rows, or at the start of the loop when there is no room after it. The copy becomes the selected stroke.",
+                    keyLine("stroke.duplicate"),
+                  ),
+                )}
               >
                 Duplicate
               </button>
@@ -508,6 +662,10 @@ export default function PaintToolbar({
                   onClick={onClearAutomation}
                   title="Remove the selected stroke's automation"
                   className="al-cell w-[60px]"
+                  {...infoProps(
+                    "Clear automation",
+                    "Removes every level point from the selected stroke, so it plays at one level again. Shown only while the stroke has points.",
+                  )}
                 >
                   Clear auto
                 </button>
@@ -517,6 +675,13 @@ export default function PaintToolbar({
                 onClick={onDeleteSelected}
                 title="Remove the selected stroke (Delete)"
                 className="al-cell w-10"
+                {...infoProps(
+                  "Delete",
+                  infoText(
+                    "Removes the selected stroke from the field. Undo brings it back.",
+                    keyLine("stroke.delete"),
+                  ),
+                )}
               >
                 Delete
               </button>

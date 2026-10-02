@@ -1,7 +1,8 @@
 import { memo, type PointerEvent as ReactPointerEvent } from 'react'
 
-import { Stroke } from '@kieranklaassen/live-mix/react'
+import { Stroke, infoProps, infoText, type InfoEntry } from '@kieranklaassen/live-mix/react'
 
+import { keyLine } from './info-keys'
 import type { KeepGhostStroke } from './use-keep'
 
 /** A section never shows its notes over fewer semitones than this: one held note is a line, not a slab. */
@@ -48,6 +49,30 @@ export function ghostNoteBoxes(
   })
 }
 
+/**
+ * What the info view says about a section that was played and is not kept
+ * yet. `pressable` is the select tool, where a press anywhere on it keeps it.
+ */
+export function keepGhostInfo(
+  ghost: Pick<KeepGhostStroke, 'durationSec' | 'notes' | 'landing'>,
+  pressable: boolean,
+): InfoEntry {
+  const notes = ghost.notes.length
+  const what = `${ghost.durationSec.toFixed(1)} s${notes > 0 ? ` and ${notes} ${notes === 1 ? 'note' : 'notes'}` : ''}`
+  return {
+    title: 'Played, not kept',
+    text: infoText(
+      `${what} you just played, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it.`,
+      ghost.landing
+        ? 'It is being kept: it lands as a stroke once its sound has died away.'
+        : pressable
+          ? 'Press it to keep this section as a stroke.'
+          : 'Its corner keeps this section as a stroke; with the Select tool a press anywhere on it does.',
+      `Keep takes every section at once. ${keyLine('transport.keep')}`,
+    ),
+  }
+}
+
 interface KeepGhostProps {
   ghost: KeepGhostStroke
   pxPerSec: number
@@ -75,6 +100,7 @@ export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, rowPx, press
   const keep = () => {
     if (!ghost.landing) onKeep(ghost.section)
   }
+  const entry = keepGhostInfo(ghost, pressable)
   return (
     <div
       className="al-keep-ghost"
@@ -88,6 +114,7 @@ export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, rowPx, press
       data-landing={ghost.landing}
       data-pressable={pressable}
       data-notes={ghost.notes.length}
+      {...infoProps(entry.title, entry.text)}
     >
       <Stroke
         aria-hidden="true"
@@ -133,6 +160,15 @@ export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, rowPx, press
           aria-label={label}
           title={label}
           data-testid="keep-ghost-keep"
+          {...infoProps(
+            'Keep this section',
+            infoText(
+              ghost.landing
+                ? 'This section is being kept: it lands as a stroke once its sound has died away.'
+                : 'Keeps this section of what you just played as a stroke, where it is drawn, with any tool in hand. The other sections stay as they are.',
+              `Keep takes every section at once. ${keyLine('transport.keep')}`,
+            ),
+          )}
         >
           <svg viewBox="0 0 12 10" className="h-2 w-2.5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M1 3.5 V1 H3.5 M8.5 1 H11 V3.5 M11 6.5 V9 H8.5 M3.5 9 H1 V6.5" />
