@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { CHAINS, PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { SNAP_SEC, createSampleRegion } from '@/pages/live/timeline-model'
@@ -428,6 +429,76 @@ describe('set_layout', () => {
     await call(host, 'set_layout', { browserTab: 'made', browserCols: 30, deviceRows: 12, stripView: 'mix' })
     expect(host.arrangement.snapshot.strokes).toEqual([])
     expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+})
+
+describe('get_picks and set_starred', () => {
+  it('start with nothing starred and nothing picked lately', async () => {
+    expect(await call(createTestHost(), 'get_picks')).toEqual({ starred: [], recent: [] })
+  })
+
+  it('star an effect, an instrument and a preset, and take a star off again', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_starred', { key: 'device:shimmer', on: true })).toEqual({
+      starred: ['device:shimmer'],
+      recent: [],
+    })
+    await call(host, 'set_starred', { key: 'device:string-machine', on: true })
+    await call(host, 'set_starred', { key: 'preset:tape-echo:Three heads', on: true })
+    expect((await call(host, 'get_picks')).starred).toEqual([
+      'device:shimmer',
+      'device:string-machine',
+      'preset:tape-echo:Three heads',
+    ])
+    // The store the pickers read is the one that changed.
+    expect(host.picks.getSnapshot().starred.has('device:shimmer')).toBe(true)
+    expect((await call(host, 'set_starred', { key: 'device:shimmer', on: false })).starred).toEqual([
+      'device:string-machine',
+      'preset:tape-echo:Three heads',
+    ])
+    // Starring twice is one star.
+    expect((await call(host, 'set_starred', { key: 'device:string-machine', on: true })).starred).toHaveLength(2)
+  })
+
+  it('star a sample, a local file, a preset and a chain of the browser, under the keys its lists use', async () => {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/rain.wav' }] })
+    const preset = PRESETS[0].id
+    const chain = CHAINS[0].id
+    for (const key of ['sample:7', 'sample:local:rain.wav', `sound:${preset}`, `chain:${chain}`]) {
+      expect((await call(host, 'set_starred', { key, on: true })).starred).toContain(key)
+    }
+    expect(await refusal(host, 'set_starred', { key: `sound:${chain}`, on: true })).toBe(`"${chain}" is a chain, not a preset.`)
+    expect(await refusal(host, 'set_starred', { key: 'sample:local:', on: true })).toMatch(/is not a key/)
+  })
+
+  it('report what a picker noted as picked, newest first', async () => {
+    const host = createTestHost()
+    host.picks.noteRecent('device:shimmer')
+    host.picks.noteRecent('preset:tape-echo:Three heads')
+    expect((await call(host, 'get_picks')).recent).toEqual(['preset:tape-echo:Three heads', 'device:shimmer'])
+  })
+
+  it('refuse to star what is not there, and say what a key looks like', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_starred', { key: 'device:nope', on: true })).toBe(
+      'There is no device "nope". Call list_devices for the ids there are.',
+    )
+    expect(await refusal(host, 'set_starred', { key: 'preset:tape-echo:Nope', on: true })).toBe(
+      '"preset:tape-echo:Nope" names no preset of a device. See get_device for a device\'s presets.',
+    )
+    expect(await refusal(host, 'set_starred', { key: 'sample:99', on: true })).toBe(
+      'There is no sound 99. Call list_sounds for the ids there are.',
+    )
+    expect(await refusal(host, 'set_starred', { key: 'shimmer', on: true })).toMatch(
+      /^"shimmer" is not a key\. A key is "device:<deviceId>" for an effect or an instrument, /,
+    )
+    expect(await call(host, 'get_picks')).toEqual({ starred: [], recent: [] })
+  })
+
+  it('take a star off something that has since gone', async () => {
+    const host = createTestHost()
+    host.picks.setStarred('sample:99', true)
+    expect((await call(host, 'set_starred', { key: 'sample:99', on: false })).starred).toEqual([])
   })
 })
 

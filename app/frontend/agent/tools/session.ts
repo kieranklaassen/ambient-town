@@ -21,7 +21,15 @@ import {
   string,
   type AgentTool,
 } from '../tool'
-import { AUDIO_HELD, AUDIO_OFF, describeDevice } from './shared'
+import {
+  AUDIO_HELD,
+  AUDIO_OFF,
+  describeDevice,
+  findDeviceDescriptor,
+  findPatch,
+  findSound,
+  listDevices,
+} from './shared'
 
 /** How long `start_audio` waits for the engine to be built. */
 export const START_AUDIO_TIMEOUT_MS = 6_000
@@ -191,6 +199,40 @@ export function describeState(host: AgentHost) {
   }
 }
 
+const PICK_KEY_FORMS =
+  '"device:<deviceId>" for an effect or an instrument, "preset:<deviceId>:<preset name>" for one of a device\'s own presets, "sound:<patchId>" for a preset of the browser\'s Presets list, "chain:<patchId>" for a chain, "sample:<soundId>" for a sample of the browser (a local file is "sample:local:<file name>", since its id is new on every visit)'
+
+/** Refuses a key that names nothing in the app, so a star never points at something that is not there. */
+function checkPickKey(host: AgentHost, key: string): void {
+  const [kind, ...rest] = key.split(':')
+  const id = rest.join(':')
+  if (kind === 'device' && id) {
+    findDeviceDescriptor(host, id)
+  } else if (kind === 'preset' && id) {
+    // A plug-in's id has colons of its own, so the device is the one whose preset the rest names.
+    const known = listDevices(host).some(
+      (device) =>
+        id.startsWith(`${device.id}:`) && id.slice(device.id.length + 1) in (device.presets ?? {}),
+    )
+    if (!known) fail(`"${key}" names no preset of a device. See get_device for a device's presets.`)
+  } else if (kind === 'sound' && id) {
+    if (findPatch(host, id).type !== 'preset') fail(`"${id}" is a chain, not a preset.`)
+  } else if (kind === 'chain' && id) {
+    if (findPatch(host, id).type !== 'chain') fail(`"${id}" is a preset, not a chain.`)
+  } else if (kind === 'sample' && /^\d+$/.test(id)) {
+    findSound(host, Number(id))
+  } else if (kind === 'sample' && id.startsWith('local:') && id.length > 'local:'.length) {
+    // A local file is starred under its name; whether the folder is open now does not matter to the star.
+  } else {
+    fail(`"${key}" is not a key. A key is ${PICK_KEY_FORMS}.`)
+  }
+}
+
+function describePicks(host: AgentHost) {
+  const { starred, recent } = host.picks.getSnapshot()
+  return { starred: [...starred], recent: [...recent] }
+}
+
 export const sessionTools: AgentTool[] = [
   {
     name: 'get_state',
@@ -305,6 +347,37 @@ export const sessionTools: AgentTool[] = [
       if (args.shortcutsOpen !== undefined) host.setShortcutsOpen(args.shortcutsOpen)
       await host.settle()
       return describeState(host).view
+    },
+  },
+  {
+    name: 'get_picks',
+    title: 'Read what is starred and what was picked lately',
+    description:
+      `What the Starred and Recent chips of the pickers and of the browser's lists hold: the keys the person (or you) starred, and the last things added or loaded there, newest first. They are the person's own, kept in the browser like the colour scheme, not in the arrangement. A key is ${PICK_KEY_FORMS}.`,
+    area: 'session',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: (_args, host) => describePicks(host),
+  },
+  {
+    name: 'set_starred',
+    title: 'Star something, or take its star off',
+    description:
+      `Puts a star on an effect, an instrument, a preset, a chain or a sample, or takes it off: the star of its row in a picker or in the browser's lists. Starred things show under the Starred chip. It changes nothing in the music. A key is ${PICK_KEY_FORMS}. Returns what is starred now.`,
+    area: 'session',
+    input: object(
+      {
+        key: string('What to star, e.g. "device:shimmer" or "preset:ember:Warm Pad".'),
+        on: boolean('Star it (true) or take the star off (false).'),
+      },
+      ['key', 'on'],
+    ),
+    run: async (args: { key: string; on: boolean }, host) => {
+      // A star can always be taken off, even from something that has since gone.
+      if (args.on) checkPickKey(host, args.key)
+      host.picks.setStarred(args.key, args.on)
+      await host.settle()
+      return describePicks(host)
     },
   },
   {
