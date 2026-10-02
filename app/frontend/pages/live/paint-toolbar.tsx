@@ -10,6 +10,7 @@ import {
   levelFieldValue,
   type PaintTool,
 } from "./paint-tools";
+import { proposedLabel } from "./proposals";
 import {
   MAX_STROKE_ROWS,
   STROKE_GAIN_MAX_DB,
@@ -49,6 +50,10 @@ interface PaintToolbarProps {
   /** Whether the bottom bar shows the mix; the Mix cell switches it with the chain. */
   mixShown: boolean;
   onMixShownChange: (shown: boolean) => void;
+  /** How many strokes an agent has proposed and the person has not answered. */
+  proposed: number;
+  onKeepProposed: () => void;
+  onDropProposed: () => void;
 }
 
 const SIZES = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1);
@@ -215,6 +220,9 @@ export default function PaintToolbar({
   onDepthChange,
   mixShown,
   onMixShownChange,
+  proposed,
+  onKeepProposed,
+  onDropProposed,
   hint,
   hintIsHover,
 }: PaintToolbarProps) {
@@ -279,6 +287,37 @@ export default function PaintToolbar({
             </button>
           ))}
         </div>
+        {/* Only while an agent's proposals wait on the field as ghosts. */}
+        {proposed > 0 && (
+          <div className="flex shrink-0" data-testid="proposals-bar">
+            <span
+              className="flex items-center border-r border-al-border px-1.5 whitespace-nowrap text-al-accent"
+              title="Strokes an agent has proposed: the ghosts on the field. They do not sound and are not saved. Paint over one to keep it, erase it to drop it."
+              role="status"
+              data-testid="proposals-count"
+            >
+              {proposedLabel(proposed)}
+            </span>
+            <button
+              type="button"
+              onClick={onKeepProposed}
+              title="Keep every proposed stroke: they become strokes, in one undo step"
+              className="al-cell w-[52px]"
+              data-testid="proposals-keep"
+            >
+              Keep all
+            </button>
+            <button
+              type="button"
+              onClick={onDropProposed}
+              title="Drop every proposed stroke"
+              className="al-cell w-[52px]"
+              data-testid="proposals-drop"
+            >
+              Drop all
+            </button>
+          </div>
+        )}
         {/* The hint takes what room is left and gives it up first when the bar is narrow. */}
         <p
           className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted"

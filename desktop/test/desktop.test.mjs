@@ -7,7 +7,8 @@
 //
 // Needs a display (xvfb-run on a machine without one) and the standalone
 // build in standalone/dist. Skipped when the host or its test plug-ins have
-// not been built, unless AMBIENT_LIVE_REQUIRE_DESKTOP is set.
+// not been built, unless AMBIENT_LIVE_REQUIRE_DESKTOP is set. The outside
+// agent's test at the end needs the standalone build only.
 
 import assert from 'node:assert/strict'
 import {
@@ -84,6 +85,8 @@ async function launch(home, env = {}) {
       HOME: home,
       XDG_CONFIG_HOME: join(home, '.config'),
       AMBIENT_LIVE_PLUGIN_HOST: hostBuild,
+      // Any free port: a bridge already running on this machine is left alone.
+      AMBIENT_LIVE_BRIDGE_PORT: '0',
       ...env,
     },
   })
@@ -465,3 +468,161 @@ describe('Ambient Live desktop without its plug-in host', { skip }, () => {
     }
   })
 })
+
+/** What the app's bridge wrote for agents to find it by: its port and token. */
+async function bridgeState(home) {
+  const file = join(home, '.ambient-live', 'bridge.json')
+  const deadline = Date.now() + 15000
+  while (Date.now() < deadline) {
+    if (existsSync(file)) {
+      const state = JSON.parse(readFileSync(file, 'utf8'))
+      if (Number.isInteger(state.port) && typeof state.token === 'string') return state
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert.fail(`the bridge did not write ${file}`)
+}
+
+/** An agent, as far as the bridge can tell: MCP over HTTP with the token. */
+function outsideAgent({ port, token }, name) {
+  const url = `http://127.0.0.1:${port}/mcp`
+  let session
+  let nextId = 1
+  async function rpc(method, params) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        ...(session ? { 'Mcp-Session-Id': session } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params }),
+    })
+    assert.equal(response.status, 200, `${method} was answered ${response.status}`)
+    session = response.headers.get('mcp-session-id') ?? session
+    const answer = await response.json()
+    assert.equal(answer.error, undefined, `${method}: ${answer.error?.message}`)
+    return answer.result
+  }
+  return {
+    url,
+    connect: () =>
+      rpc('initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name, version: '0' },
+      }),
+    tools: async () => (await rpc('tools/list', {})).tools,
+    async call(tool, args = {}) {
+      const result = await rpc('tools/call', { name: tool, arguments: args })
+      const [{ text }] = result.content
+      assert.equal(result.isError, false, `${tool}: ${text}`)
+      return JSON.parse(text)
+    },
+  }
+}
+
+describe(
+  'Ambient Live desktop and an outside agent',
+  { skip: existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let app
+    let page
+    let problems
+    let state
+    let agent
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+      }))
+      state = await bridgeState(home)
+      agent = outsideAgent(state, 'Desktop test agent')
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('runs the bridge itself and tells the page where it is, without the token', async () => {
+      const told = await page.evaluate(() => globalThis.ambientLiveBridge)
+      assert.deepEqual(told, { url: `http://127.0.0.1:${state.port}` })
+      // On without anybody switching it on: the app found its own bridge.
+      await page.waitForFunction(
+        () => globalThis.ambientLive?.state().outsideAgent.bridge === 'connected',
+        null,
+        { timeout: 15000 },
+      )
+      assert.deepEqual(
+        await page.evaluate(() => globalThis.ambientLive.state().outsideAgent.agents),
+        [],
+      )
+    })
+
+    it('lets an agent with the token in, and no one without it', async () => {
+      const refused = await fetch(agent.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      })
+      assert.equal(refused.status, 401)
+
+      const hello = await agent.connect()
+      assert.equal(hello.serverInfo.name, 'ambient-live')
+      assert.match(hello.instructions, /propose_strokes/)
+      const tools = await agent.tools()
+      const inPage = await page.evaluate(() => globalThis.ambientLive.tools().length)
+      assert.equal(tools.length, inPage)
+      await page.waitForFunction(() =>
+        globalThis.ambientLive.state().outsideAgent.agents.includes('Desktop test agent'),
+      )
+    })
+
+    it('shows what the agent proposes as a ghost, and keeps it when it is painted over', async () => {
+      const { sounds } = await agent.call('list_sounds', { source: 'factory' })
+      const sound = sounds.find((entry) => entry.durationSec >= 8)
+      const { proposed } = await agent.call('propose_strokes', {
+        strokes: [{ soundId: sound.soundId, startSec: 4, durationSec: 8, row: 3, note: 'A bed' }],
+      })
+      const [{ proposalId }] = proposed
+      assert.equal(proposed[0].proposedBy, 'Desktop test agent')
+
+      const ghost = page.locator(`[data-proposal="${proposalId}"]`)
+      await ghost.waitFor()
+      assert.equal(await page.getByTestId('proposals-count').textContent(), '1 proposed')
+      assert.equal((await agent.call('list_strokes')).total, 0)
+
+      // The agent waits for the answer; the person gives it with the brush.
+      const answered = agent.call('list_proposals', { waitSec: 60 })
+      await page.getByTestId('tool-paint').click()
+      const box = await ghost.boundingBox()
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      const { waiting, answered: answers } = await answered
+      assert.deepEqual(waiting, [])
+      assert.deepEqual(
+        answers.map((entry) => [entry.proposalId, entry.answer, entry.answeredBy]),
+        [[proposalId, 'kept', 'person']],
+      )
+      const { strokes } = await agent.call('list_strokes')
+      assert.deepEqual(
+        strokes.map((stroke) => stroke.strokeId),
+        [proposalId],
+      )
+      assert.equal(await page.getByTestId('proposed-stroke').count(), 0)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+
+    it('stops the bridge with the app', async () => {
+      await app.close()
+      app = null
+      await assert.rejects(fetch(agent.url, { method: 'POST', body: '{}' }))
+    })
+  },
+)

@@ -58,6 +58,18 @@ chooser as in a browser; the Push that is plugged in is taken, and no other
 USB device is handed to the page. Quit Ableton Live first. `docs/push.md`
 has what every control does.
 
+## An agent from outside
+
+The app runs the outside-agent bridge, so Claude Code or Codex in a terminal
+can use the app's tools while it is open. **Settings**, **Outside agent** has
+the line to run once for each (`claude mcp add …`, `codex mcp add …`) and
+names the agents that are connected; **Off** shuts them out. What an agent
+proposes shows on the field as ghost strokes: paint over one to keep it,
+erase it to drop it. `docs/outside-agent.md` has the rest.
+
+The bridge listens on 127.0.0.1, port 47447 (`AMBIENT_LIVE_BRIDGE_PORT` names
+another). If `npm run bridge` already has the port, the app uses that one.
+
 ## What is saved
 
 A plug-in on the instrument, a sound or the master is part of the
