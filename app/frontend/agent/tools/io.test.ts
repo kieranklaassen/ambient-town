@@ -388,11 +388,16 @@ describe('set_live_input', () => {
     const host = createTestHost({ engine })
     host.enableLiveInput = async () => {
       host.log.push('input on')
-      host.page.input = { ...host.page.input, enabled: false, error: 'Permission denied', deviceLabel: null }
+      host.page.input = {
+        ...host.page.input,
+        enabled: false,
+        error: 'The microphone is not allowed on this page.',
+        deviceLabel: null,
+      }
     }
     const error = await refusal(host, 'set_live_input', { enabled: true })
     expect(host.log).toEqual(['input on'])
-    expect(error).toContain('The live input did not start: Permission denied')
+    expect(error).toContain('The live input did not start: The microphone is not allowed on this page. The person')
     expect(error).toContain('allow the microphone')
   })
 
@@ -445,6 +450,18 @@ describe('get_audio_output', () => {
       buffer: 'min',
       runningOn: { buffer: 'min', sampleRate: 48000, bufferFrames: 128, bufferMs: 2.7, deviceMs: 4.5, outMs: 7.2 },
     })
+  })
+
+  it('says when the output gave another buffer than the one asked for', async () => {
+    const host = createTestHost()
+    // Chromium on Linux: 10 ms for anything above the smallest.
+    host.page.output = { ...host.page.output, devices: [{ id: 'out', label: 'Output' }], buffer: 256, runningBuffer: 256 }
+    host.page.latency = { sampleRate: 44100, baseLatencySec: 0.01, outputLatencySec: 0.03 }
+    const described = await call(host, 'get_audio_output')
+    expect(described.runningOn).toMatchObject({ buffer: '256', bufferFrames: 441 })
+    expect(described.notes).toEqual([
+      'The output gave 441 frames where 256 were asked for: a device takes only its own sizes.',
+    ])
   })
 
   it('says what stands in the way: call mode, Bluetooth, another rate, a missing device, a waiting buffer', async () => {

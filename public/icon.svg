@@ -1,10 +1,7 @@
 <svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-  <!-- Ambient Town: three strokes painted on the field, and the playhead crossing them. Graphite ground, the accent of the graphite scheme. -->
-  <rect width="512" height="512" rx="112" fill="#232826"/>
-  <g fill="#7fd0bd">
-    <rect x="88" y="150" width="252" height="60" rx="30"/>
-    <rect x="196" y="226" width="228" height="60" rx="30" opacity="0.62"/>
-    <rect x="128" y="302" width="164" height="60" rx="30" opacity="0.36"/>
-  </g>
-  <rect x="253" y="104" width="6" height="304" fill="#e2e7e4"/>
+  <!-- Ambient Town: a lower-case a in Futura's shape. The bowl is a loop, the stem is the playhead. Paper ground, the ink and accent of the paper scheme. -->
+  <rect width="512" height="512" rx="112" fill="#f4f5f0"/>
+  <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="#c4ccbf" stroke-width="4"/>
+  <circle cx="249" cy="256" r="92" fill="none" stroke="#1b2622" stroke-width="28"/>
+  <rect x="341" y="150" width="28" height="212" fill="#2e6f63"/>
 </svg>

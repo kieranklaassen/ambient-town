@@ -10,7 +10,10 @@
 
 import Anthropic from '@anthropic-ai/sdk'
 
-/** The same model the Rails app asks; `AMBIENT_LIVE_AGENT_MODEL` names another there and here. */
+/**
+ * The same model the Rails app asks. `AMBIENT_LIVE_AGENT_MODEL` names another
+ * there and here, and here Settings picks one ahead of it (`agent-model.mjs`).
+ */
 export const DEFAULT_MODEL = 'claude-sonnet-5-5'
 
 export const MAX_MESSAGES = 200
@@ -198,7 +201,7 @@ function redact(text, apiKey) {
   return apiKey ? String(text).split(apiKey).join('[key]') : String(text)
 }
 
-function failureOf(error, apiKey) {
+function failureOf(error, apiKey, model) {
   if (error instanceof Anthropic.AuthenticationError) {
     return new TurnFailed(
       'Anthropic did not accept the API key. It may have been revoked: look in the Claude Console, or give the app another key in Settings.',
@@ -206,7 +209,13 @@ function failureOf(error, apiKey) {
     )
   }
   if (error instanceof Anthropic.PermissionDeniedError) {
-    return new TurnFailed('This API key is not allowed to ask this model. Look at the key in the Claude Console.', 403)
+    return new TurnFailed(
+      `This API key is not allowed to ask ${model}. Pick another model under Agent key in Settings, or look at the key in the Claude Console.`,
+      403,
+    )
+  }
+  if (error instanceof Anthropic.NotFoundError) {
+    return new TurnFailed(`Anthropic has no model called ${model} for this key. Pick another under Agent key in Settings.`, 404)
   }
   if (error instanceof Anthropic.RateLimitError) {
     return new TurnFailed('Anthropic is holding requests on this key back for the moment. Wait a little and try again.', 429)
@@ -265,7 +274,7 @@ export async function answerTurn(request, { apiKey, model = DEFAULT_MODEL, baseU
     }
   } catch (error) {
     if (signal?.aborted || error instanceof Anthropic.APIUserAbortError) throw error
-    throw failureOf(error, apiKey)
+    throw failureOf(error, apiKey, model)
   }
   if (answer.stop_reason === 'refusal') {
     throw new TurnFailed('The model declined to answer this. Say it another way, or start a new conversation.', 422)

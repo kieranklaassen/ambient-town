@@ -230,7 +230,7 @@ The agent's tools live in the browser and run there. The Rails app's part is one
 
 The key is yours to supply and is never committed. Without one the app works as before and the endpoint answers 503, naming the variable to set.
 
-On your own machine nothing has to be set if an Anthropic API key is already there. The desktop app looks for one and asks the model itself: a key you gave it (**Settings**, **Agent key**, **Use key on clipboard**), `ANTHROPIC_API_KEY` where it was started or in your login shell, then the `env` of Claude Code's settings. `bin/dev` reads the key given to the desktop app and Claude Code's settings when it has none of its own. A Claude Code login is not used: Anthropic keeps it for Claude Code, so it takes an API key from the Claude Console. [`docs/agent-native.md`](docs/agent-native.md#a-key-that-is-already-on-the-machine) has the whole of it.
+On your own machine nothing has to be set if an Anthropic API key is already there. The desktop app looks for one and asks the model itself: a key you gave it (**Settings**, **Agent key**, **Use key on clipboard**), `ANTHROPIC_API_KEY` where it was started or in your login shell, then the `env` of Claude Code's settings. `bin/dev` reads the key given to the desktop app and Claude Code's settings when it has none of its own. The model is picked there too: **Settings**, **Agent key**, **Model** offers Sonnet 5.5, Opus 5.5, Fable 5.1 and Haiku 4.5, and `bin/dev` asks the one picked unless `AMBIENT_LIVE_AGENT_MODEL` is set. A Claude Code login is not used: Anthropic keeps it for Claude Code, so it takes an API key from the Claude Console. [`docs/agent-native.md`](docs/agent-native.md#a-key-that-is-already-on-the-machine) has the whole of it.
 
 | Variable | What it sets |
 |---|---|

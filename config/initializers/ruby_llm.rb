@@ -4,7 +4,8 @@
 #
 # On the owner's own machine (development) an Anthropic key they already have there is
 # used when neither holds one, so that nothing has to be set to try the agent: see
-# Agent::LocalKey for where it looks.
+# Agent::LocalKey for where it looks. The model picked in the desktop app's settings is
+# asked there too, unless AMBIENT_LIVE_AGENT_MODEL names one.
 RubyLLM.configure do |config|
   credentials = Rails.application.credentials
 
@@ -25,12 +26,17 @@ Rails.application.configure do
   # Only for a model whose provider neither RubyLLM's registry nor its name gives away.
   config.x.agent.provider = ENV["AMBIENT_LIVE_AGENT_PROVIDER"].presence
 
-  # A key found for Anthropic is not sent to another host named for its API.
-  if Rails.env.development? && ENV["ANTHROPIC_API_BASE"].blank?
+  if Rails.env.development?
     config.after_initialize do
-      if RubyLLM.config.anthropic_api_key.blank? && (found = Agent::LocalKey.find)
+      # A key found for Anthropic is not sent to another host named for its API.
+      if ENV["ANTHROPIC_API_BASE"].blank? && RubyLLM.config.anthropic_api_key.blank? && (found = Agent::LocalKey.find)
         RubyLLM.config.anthropic_api_key = found.key
         Rails.logger.info "The agent uses the Anthropic API key in #{found.place}."
+      end
+
+      if ENV["AMBIENT_LIVE_AGENT_MODEL"].blank? && (picked = Agent::LocalKey.model)
+        config.x.agent.model = picked
+        Rails.logger.info "The agent asks #{picked}, the model picked in the desktop app's settings."
       end
     end
   end

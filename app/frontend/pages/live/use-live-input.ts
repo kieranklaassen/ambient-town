@@ -8,6 +8,7 @@ import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { liveInputConstraints, type LiveEngine } from '@/audio/live-engine'
 import type { LayerFadeDb } from './layer-fade'
 import {
+  microphoneRefusal,
   outputPath,
   readInputSettings,
   storeInputSettings,
@@ -215,7 +216,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null }: U
       } catch (error) {
         setCapture({
           ...IDLE_CAPTURE,
-          error: error instanceof Error ? error.message : String(error),
+          error: microphoneRefusal(error),
         })
         return false
       } finally {

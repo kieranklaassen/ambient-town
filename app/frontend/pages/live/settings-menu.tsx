@@ -313,10 +313,22 @@ function agentKeyLineInfo({ status }: Pick<AgentKey, 'status'>): string {
   )
 }
 
+/** What the model row is for, and how the models on offer stand beside one another. */
+function agentModelInfo(status: AgentKey['status']): string {
+  return infoText(
+    'The model the agent window and Make in the browser ask. Pick another and the next message goes to it; a conversation under way carries on.',
+    ...(status?.models ?? []).filter((model) => model.note).map((model) => `${model.name}: ${model.note}.`),
+    status?.modelFrom === 'environment' &&
+      `AMBIENT_LIVE_AGENT_MODEL names the one in use, ${status.model}; a model picked here comes before it.`,
+    'The choice is kept on this computer, beside the key.',
+  )
+}
+
 /**
  * The agent window's key, in the desktop app: whether the app looks for one
- * on this computer, where the one in use came from, and a key of the person's
- * own from the clipboard. The key itself is never here; the shell holds it.
+ * on this computer, where the one in use came from, a key of the person's
+ * own from the clipboard, and the model asked with it. The key itself is
+ * never here; the shell holds it.
  */
 function AgentKeyRows({ agentKey }: { agentKey: AgentKey }) {
   const { status } = agentKey
@@ -420,6 +432,29 @@ function AgentKeyRows({ agentKey }: { agentKey: AgentKey }) {
           Forget given key
         </button>
       )}
+      <div className="al-bar flex h-5 border-b border-al-border">
+        <span
+          className="flex w-[60px] shrink-0 items-center border-r border-al-border px-1.5 text-al-dim"
+          {...infoProps('Agent model', agentModelInfo(status))}
+        >
+          Model
+        </span>
+        <select
+          aria-label="Agent model"
+          value={status?.model ?? ''}
+          disabled={agentKey.busy || !status}
+          onChange={(event) => agentKey.setModel(event.target.value)}
+          className="al-field min-w-0 flex-1"
+          data-testid="agent-model-select"
+          {...infoProps('Agent model', agentModelInfo(status))}
+        >
+          {(status?.models ?? []).map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.name}
+            </option>
+          ))}
+        </select>
+      </div>
     </>
   )
 }

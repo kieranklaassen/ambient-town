@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-170 things a person can do: 161 an agent can do too, through 120 tools, and 9 only a person can.
+171 things a person can do: 162 an agent can do too, through 121 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -78,7 +78,7 @@ committed.
 | Variable | What it sets |
 |---|---|
 | `ANTHROPIC_API_KEY` | The key. `anthropic: { api_key: }` in the Rails credentials works too. |
-| `AMBIENT_LIVE_AGENT_MODEL` | The model; `claude-sonnet-5-5` unless set. A `gpt-…` or `gemini-…` model switches provider and needs `OPENAI_API_KEY` or `GEMINI_API_KEY` instead. |
+| `AMBIENT_LIVE_AGENT_MODEL` | The model; `claude-sonnet-5-5` unless set. A `gpt-…` or `gemini-…` model switches provider and needs `OPENAI_API_KEY` or `GEMINI_API_KEY` instead. In the desktop app a model picked in **Settings** comes before it. |
 | `AMBIENT_LIVE_AGENT_PROVIDER` | Only for a model RubyLLM cannot place by its name. |
 
 Without a key the app works as before, the window says which variable to set,
@@ -112,6 +112,19 @@ The Rails app in development (`bin/dev`) reads the first and the last of these
 when it has no key of its own (`Agent::LocalKey`); what the shell exports is
 in its environment already. Nowhere else: a deployed server has the key it was
 given.
+
+**The model is picked in the same place.** **Model**, under **Agent key**,
+offers Sonnet 5.5, Opus 5.5, Fable 5.1 and Haiku 4.5
+(`desktop/agent-model.mjs`). The pick is kept beside the key in
+`~/.ambient-live/agent.json` and holds from the next message on, for the
+agent window and for **Make** in the browser; a conversation under way carries
+on with the new model. With nothing picked the app asks
+`AMBIENT_LIVE_AGENT_MODEL`, and Sonnet 5.5 where that is not set; picking the
+model it would ask anyway keeps nothing. A model named in the environment is
+on the list too, so it can be picked again. The `set_agent_model` tool does
+the same for an agent. `bin/dev` asks the picked model as well, unless
+`AMBIENT_LIVE_AGENT_MODEL` names one: there the environment comes first, as it
+does for the key.
 
 **A Claude Code login is not a key.** Signing in to Claude Code with a Claude
 subscription leaves a login token (in the Keychain on a Mac; `claude
@@ -215,6 +228,7 @@ A new control needs its tool and its row:
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | Settings menu, Agent key (desktop app) | `set_agent_key` | The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only. |
+| Pick the model the desktop app's agent window and Make ask | Settings menu, Agent key, Model (desktop app) | `set_agent_model` | The next message goes to the model picked; the choice is kept on the computer, beside the key. |
 | Give the desktop app an API key of your own from the clipboard, and have it forget that key | Settings menu, Agent key: Use key on clipboard, Forget given key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. |
 | Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane, the settings menu, and on a small screen the top bar's menu and the paint toolbar's Piece cells | Header, Agent; header, gear; Mod+, opens the settings; top bar, Menu; paint toolbar, Piece | Person only | They are the person's view; nothing in them is out of the agent's reach. |
@@ -344,7 +358,7 @@ A new control needs its tool and its row:
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| See the plug-in host, the plug-ins it found and the files that failed | Device strip, Plug-ins | `get_plugins` |  |
+| See the plug-in host, the plug-ins it found, the files that failed and the plug-ins a scan left out | Device strip, Plug-ins | `get_plugins` |  |
 | Scan for plug-ins, or scan again from nothing | Plug-ins, Scan and Rescan all | `scan_plugins` |  |
 | Set the buffer plug-ins run at | Plug-ins, Buffer | `set_plugin_buffer` |  |
 | Use a plug-in as the instrument or as an effect | Instrument picker; Add effect picker, under Plug-ins | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
@@ -428,6 +442,7 @@ A new control needs its tool and its row:
 | `set_starred` | Star something, or take its star off |  |
 | `set_outside_agent` | Let an outside agent in |  |
 | `set_agent_key` | Find the agent window's key |  |
+| `set_agent_model` | Pick the agent's model |  |
 | `save_now` | Save now |  |
 | `get_performance` | Processor and memory | reads only |
 | `new_session` | Start a new session | cannot be undone |

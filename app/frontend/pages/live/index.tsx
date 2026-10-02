@@ -2519,6 +2519,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setOutsideAgent: outsideAgent.setOn,
     lookForAgentKey: async (automatic) =>
       automatic === undefined ? agentKey.key?.lookAgain() : agentKey.key?.setAutomatic(automatic),
+    setAgentModel: async (id) => agentKey.key?.setModel(id),
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
     newSession: saved.startNew,
@@ -3105,6 +3106,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           madeSamples={madeSamples}
           generate={generate.controls}
           make={<MakeRow make={make} />}
+          makeReady={make.unavailable === null}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}

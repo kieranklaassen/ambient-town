@@ -26,6 +26,8 @@ if (desktop) {
     platform: process.platform,
     // Why there are no plug-ins, when the host is not running.
     pluginHostError: desktop.pluginHostError,
+    // The only folders a scan looks in, when the shell was given some.
+    pluginFolders: desktop.pluginFolders ?? null,
     // What the app's processes, the plug-in host and the computer take of the
     // processor and of memory, as the system counts them; a page cannot see
     // that. Shares of the processor are since the last call.
@@ -34,11 +36,13 @@ if (desktop) {
     // on this machine. The key never comes here: `key` answers with where it
     // came from and how it ends, for `status`, `look` (look again),
     // `automatic` and `manual` (whether the shell looks by itself),
-    // `clipboard` (keep the key that was copied) and `forget`. `turn` is one
+    // `clipboard` (keep the key that was copied) and `forget`. `model` picks
+    // the model asked, by its name, and answers as `key` does. `turn` is one
     // request to the model under an id of the page's choosing, and `stop`
     // ends the one with that id.
     agent: {
       key: (action) => ipcRenderer.invoke('ambient-live:agent-key', action),
+      model: (id) => ipcRenderer.invoke('ambient-live:agent-model', id),
       turn: (id, request) => ipcRenderer.invoke('ambient-live:agent-turn', id, request),
       stop: (id) => ipcRenderer.send('ambient-live:agent-stop', id),
     },
