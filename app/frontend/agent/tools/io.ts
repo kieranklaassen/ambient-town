@@ -8,7 +8,14 @@ import {
   parseControlSource,
 } from '@kieranklaassen/live-mix'
 
-import { BUFFER_CHOICES, bufferFrames, outputTrouble, type BufferChoice } from '@/audio/audio-output'
+import {
+  BUFFER_CHOICES,
+  bufferFrames,
+  namedFrames,
+  otherBufferGiven,
+  outputTrouble,
+  type BufferChoice,
+} from '@/audio/audio-output'
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { MP3_BITRATE_KBPS } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, MAX_EXPORT_SEC, maxExportPasses } from '@/audio/passes'
@@ -83,6 +90,7 @@ function describeOutput(host: AgentHost) {
   const { output, latency } = host.state()
   const ms = (seconds: number) => round(seconds * 1000, 1)
   const trouble = outputTrouble({ label: output.activeLabel, sampleRate: latency?.sampleRate ?? null })
+  const given = otherBufferGiven(output.runningBuffer, latency)
   const notes = [
     !output.supported && 'This browser plays to the system output and cannot choose another.',
     output.error,
@@ -93,6 +101,8 @@ function describeOutput(host: AgentHost) {
     output.resampledFromHz !== null &&
       latency &&
       `The output runs at ${output.resampledFromHz} Hz and the app at ${latency.sampleRate} Hz, converted on the way out, until the app starts again.`,
+    given !== null &&
+      `The output gave ${given} frames where ${namedFrames(output.runningBuffer)} were asked for: a device takes only its own sizes.`,
     output.buffer !== output.runningBuffer &&
       `Buffer ${output.buffer} is taken when the app starts again; the person starts it again in Settings, Audio.`,
     output.supported && output.devices.length === 0 && 'The browser lists no outputs by name until the person has allowed the microphone.',
@@ -190,7 +200,7 @@ export const ioTools: AgentTool[] = [
       await host.settle()
       const input = describeInput(host)
       if (args.enabled && !input.enabled) {
-        fail(`The live input did not start: ${input.error ?? 'the browser did not give a microphone'}. The person has to allow the microphone for this page.`)
+        fail(`The live input did not start: ${(input.error ?? 'the browser did not give a microphone').replace(/\.$/, '')}. The person has to allow the microphone for this page.`)
       }
       return input
     },
@@ -238,7 +248,7 @@ export const ioTools: AgentTool[] = [
     name: 'get_audio_output',
     title: 'Read the audio output',
     description:
-      'Where the sound goes out and how fast, as Settings, Audio shows it: the output device chosen and the ones there are, the buffer asked for (min is the smallest the device gives, 128 frames where it can; the numbers are frames at 48 kHz), and what audio is running on now: sample rate, the buffer the device gave, and the milliseconds from the app to the device. notes says what stands in the way, such as a Bluetooth headset in call mode. These belong to the person\'s machine, not the piece: they are not saved with it and undo does not touch them.',
+      'Where the sound goes out and how fast, as Settings, Audio shows it: the output device chosen and the ones there are, the buffer asked for (min is the smallest the device gives, 128 frames where it can; the numbers are frames, and a device rounds them to its own sizes), and what audio is running on now: sample rate, the buffer the device gave, and the milliseconds from the app to the device. notes says what stands in the way, such as a Bluetooth headset in call mode. These belong to the person\'s machine, not the piece: they are not saved with it and undo does not touch them.',
     area: 'input',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -252,7 +262,7 @@ export const ioTools: AgentTool[] = [
     area: 'input',
     input: object({
       deviceId: string('A deviceId from get_audio_output, or "system".'),
-      buffer: choice('The buffer to ask the output for: "min", or frames at 48 kHz.', BUFFER_NAMES),
+      buffer: choice('The buffer to ask the output for: "min", or frames.', BUFFER_NAMES),
     }),
     run: async (args: { deviceId?: string; buffer?: string }, host) => {
       const buffer = args.buffer === undefined ? undefined : bufferChoice(args.buffer)
