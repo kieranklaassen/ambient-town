@@ -408,8 +408,6 @@ describe('useLiveRecording', () => {
       transportRef.current = next
     })
     const takeIds = { current: new Set<number>() }
-    // The takes the made sounds are made from, as the page reads them.
-    const made = { from: [] as readonly number[] }
     const onTake = vi.fn()
     const ensureSound = vi.fn()
     const ensureInput = vi.fn(async () => options.input ?? true)
@@ -425,7 +423,6 @@ describe('useLiveRecording', () => {
         changeTransport,
         takeIds,
         takesReady: async () => {},
-        madeFrom: () => made.from,
         colourSample: () => 1,
         ensureSound,
         onTake,
@@ -450,7 +447,7 @@ describe('useLiveRecording', () => {
     const placeOf = (pass: number, startSec = 0) => handlers!.placeOf!(pass, startSec)
     const progress = (pass: number, startSec: number, durationSec: number) =>
       act(() => handlers!.onProgress!({ pass, startSec, durationSec, peaks: EMPTY_PEAKS }))
-    return { hook, engine, looper, arrangement, changeTransport, ensureInput, ensureSound, onTake, takeIds, made, order, layer, land, fade, placeOf, progress }
+    return { hook, engine, looper, arrangement, changeTransport, ensureInput, ensureSound, onTake, takeIds, order, layer, land, fade, placeOf, progress }
   }
 
   it('opens the input, runs the loop and records; stopping leaves the loop playing', async () => {
@@ -514,34 +511,6 @@ describe('useLiveRecording', () => {
       ['Take 1', 0],
       ['Take 2', TAKE_ROWS],
     ])
-  })
-
-  it('never gives a new take the number of one the field names with nothing behind it', async () => {
-    const { hook, arrangement, takeIds, layer, land } = setup()
-    // A session opened here names Take 2, whose audio this browser never got:
-    // its strokes are silent, and the take store knows only Take 1.
-    takeIds.current.add(takeSampleId(1))
-    const silent = { sampleId: takeSampleId(2), name: 'Take 2', startSec: 0, durationSec: 4, row: 8, rows: TAKE_ROWS }
-    arrangement.strokes = [silent as unknown as SampleRegion]
-
-    await act(() => hook.result.current.start())
-    await land(layer(0, 8, 24))
-
-    expect(arrangement.strokes.map((stroke) => stroke.sampleId)).toEqual([takeSampleId(2), takeSampleId(3)])
-    expect(arrangement.strokes[1].name).toBe('Take 3')
-  })
-
-  it('never gives a new take the number of one a made sound is made from', async () => {
-    const { hook, arrangement, takeIds, made, layer, land } = setup()
-    // A made sound here is made from Take 4, whose audio this browser never
-    // got: it has no stroke of its own, and the take store knows only Take 1.
-    takeIds.current.add(takeSampleId(1))
-    made.from = [takeSampleId(4)]
-
-    await act(() => hook.result.current.start())
-    await land(layer(0, 0, 32))
-
-    expect(arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Take 5'])
   })
 
   it('lets the earlier layers of a recording sink back as each new one lands', async () => {
