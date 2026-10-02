@@ -143,7 +143,10 @@ function horizonPlan(passes: number, lanes: number, loopSec: number): RealignPla
     }
   }
   return {
-    lengthsSec: counts.map((count) => horizonSec / count),
+    // A lane that makes every pass with the field is the field's length to the
+    // last bit, whatever the tempo makes of it: the horizon divided back down
+    // can be a hair off.
+    lengthsSec: counts.map((count) => (count === passes ? loopSec : horizonSec / count)),
     meetsEverySec: (indexes) => {
       const shared = indexes.reduce((found, index) => gcd(found, counts[index] ?? passes), 0)
       return shared === 0 ? loopSec : horizonSec / shared
@@ -176,7 +179,8 @@ function neverPlan(lanes: number, loopSec: number): RealignPlan {
     lengthsMs.push(found)
   }
   return {
-    lengthsSec: lengthsMs.map((ms) => ms / 1000),
+    // The first lane is the field's own length, not that length to the millisecond.
+    lengthsSec: lengthsMs.map((ms, lane) => (lane === 0 ? loopSec : ms / 1000)),
     meetsEverySec: (indexes) => {
       let every = 1n
       for (const index of indexes) {

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-135 things a person can do: 130 an agent can do too, through 109 tools, and 5 only a person can.
+139 things a person can do: 134 an agent can do too, through 111 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -180,6 +180,10 @@ A new control needs its tool and its row:
 | Move, name and remove a marker | Marker lane: drag it (Alt lets go of the grid), or left and right arrows with it selected; Mod+R names it; Delete removes it, and so does the Set cell (Del) with the playhead on it | `set_marker`, `remove_marker` |  |
 | See which pass of the loop is playing; go on or back a pass, or to the first | Header transport, the pass count with − and +; a click on the count | `set_pass` | Passes are counted from Stop: a pause, a click on the timeline and the loop switch stay in the pass. With the seed, the pass fixes everything left to chance. |
 | Set the piece's seed, or have another picked | Header, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
+| Set the tempo | Header transport, the bpm field | `set_tempo` | The field is sixteen bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is not an undo step. |
+| Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
+| Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
+| Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
@@ -362,6 +366,8 @@ A new control needs its tool and its row:
 | `set_realign` | Choose when the piece comes round |  |
 | `set_pass` | Go to a pass |  |
 | `set_seed` | Set the seed |  |
+| `set_tempo` | Set the tempo |  |
+| `set_link` | Ableton Link |  |
 | `undo` | Undo |  |
 | `redo` | Redo |  |
 | `set_marker` | Set a marker |  |

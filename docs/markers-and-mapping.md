@@ -15,7 +15,7 @@ a small flag with its number or its name, and a faint line down the field.
 
 | To | Do |
 |---|---|
-| Set one where the playhead is | **Set** at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest half second, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
+| Set one where the playhead is | **Set** at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest beat, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
 | Set one anywhere | Double-click the open lane |
 | Go to one | Click it. Playing, the timeline carries on from there at once |
 | Play from one | Double-click it |

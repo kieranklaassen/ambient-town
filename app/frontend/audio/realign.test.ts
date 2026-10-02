@@ -54,6 +54,22 @@ describe('lane lengths', () => {
     },
   )
 
+  it.each(['10m', '1h', '8h', 'never'] as const)(
+    'keep the first lane on the field to the last bit, at a tempo that makes it a length no float holds (%s)',
+    (realign) => {
+      // Sixteen bars at 98.5, 131.07 and 77 bpm.
+      for (const loopSec of [3840 / 98.5, 3840 / 131.07, 3840 / 77]) {
+        const { lengthsSec } = realignPlan(realign, 6, loopSec)
+        expect(lengthsSec[0]).toBe(loopSec)
+        // (A short horizon runs out of lengths, and a later lane then shares the field's.)
+        for (const lengthSec of lengthsSec.slice(1)) {
+          expect(lengthSec === loopSec || lengthSec > loopSec + 0.001).toBe(true)
+          expect(lengthSec).toBeLessThanOrEqual(loopSec * LANE_STRETCH_MAX + 1e-9)
+        }
+      }
+    },
+  )
+
   it.each(['10m', '1h', '8h'] as const)('all come round at the horizon (%s)', (realign) => {
     const horizonSec = realignHorizonSec(realign, LOOP) as number
     const plan = realignPlan(realign, 8, LOOP)

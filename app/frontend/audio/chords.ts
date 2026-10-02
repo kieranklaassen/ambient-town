@@ -23,13 +23,14 @@ import {
 } from './lilt/music'
 import { driftRandom } from './passes'
 import { NOTE_NAMES, type ScaleId, type ScaleLock } from './play-tools'
+import { BEATS_PER_BAR, BEAT_SEC } from './tempo'
 
 /** The loop is four chords, as in Lilt. */
 export const CHORD_SLOTS = [0, 1, 2, 3] as const
 
-/** The timeline has no tempo; its grid does: strokes snap to half seconds, and that is one beat. */
-export const CHORD_BEAT_SEC = 0.5
-export const CHORD_BEATS_PER_BAR = 4
+/** One beat of the chords is one beat of the field, at its tempo: a live value (`tempo.ts`). */
+export { BEAT_SEC as CHORD_BEAT_SEC } from './tempo'
+export const CHORD_BEATS_PER_BAR = BEATS_PER_BAR
 
 /** Lilt's feel that composes from one moving note and the tonic triad; it has its own colours. */
 const PART_FEEL = 2
@@ -45,10 +46,16 @@ export const CHORD_RHYTHMS = [
   { value: 4, label: 'Offbeats' },
 ] as const
 
-/** How long a chord lasts. `value` is Lilt's bars choice: 1, 2, 4 or 8 bars of four beats. */
+/**
+ * How long a chord lasts. `value` is Lilt's bars choice: 1, 2, 4 or 8 bars of
+ * four beats. `seconds` is that at the field's tempo now.
+ */
 export const CHORD_LENGTHS = [0, 1, 2, 3].map((value) => ({
   value,
-  seconds: (1 << value) * CHORD_BEATS_PER_BAR * CHORD_BEAT_SEC,
+  bars: 1 << value,
+  get seconds(): number {
+    return (1 << value) * BEATS_PER_BAR * BEAT_SEC
+  },
 }))
 
 export const CHORD_OCTAVES = [2, 3, 4, 5] as const
@@ -81,7 +88,7 @@ export interface ChordSetup {
 
 /**
  * Open, held triads, eight seconds each: four chords fill the timeline's
- * 32-second loop once. I, iii, vi, IV in the major key the scale bar starts in.
+ * sixteen-bar loop once. I, iii, vi, IV in the major key the scale bar starts in.
  */
 export const DEFAULT_CHORDS: ChordSetup = {
   feel: 1,

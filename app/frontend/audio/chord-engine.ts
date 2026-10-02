@@ -132,7 +132,7 @@ function variation(tick: number, voice: number): number {
 }
 
 export class ChordEngine {
-  private readonly beatsPerMinute: number
+  private beatsPerMinute: number
   private readonly beatsPerBar: number
   private readonly join: boolean
   private voices: Voice[] = []
@@ -150,6 +150,11 @@ export class ChordEngine {
     this.beatsPerMinute = options.beatsPerMinute ?? 120
     this.beatsPerBar = options.beatsPerBar ?? 4
     this.join = options.join ?? false
+  }
+
+  /** The tempo the strum (set in milliseconds) is counted in beats at; a change is heard from the next hit. */
+  set tempo(beatsPerMinute: number) {
+    if (Number.isFinite(beatsPerMinute) && beatsPerMinute > 0) this.beatsPerMinute = beatsPerMinute
   }
 
   /** Which of the four chords the last hit played; -1 while silent. */

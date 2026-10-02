@@ -63,8 +63,10 @@ npm run desktop           # build the page and open the app
 ```
 
 `desktop:host` fetches JUCE 9.0.2 the first time (or uses `~/JUCE` when it is
-that version) and compiles for a few minutes. It only needs running again
-when the live-mix version in `package.json` changes.
+that version) and Ableton Link, and compiles for a few minutes. It only needs
+running again when the live-mix version in `package.json` changes: a host
+built before Link was added still runs, and the **Link** cell then says to
+build it again.
 
 `npm run desktop:package` makes the app to hand on from the same two builds:
 a disk image on a Mac, an archive elsewhere, in `desktop/build/dist`. Add
@@ -99,6 +101,16 @@ The app gives the page MIDI with sysex and the USB device of an Ableton Push
 chooser as in a browser; the Push that is plugged in is taken, and no other
 USB device is handed to the page. Quit Ableton Live first. `docs/push.md`
 has what every control does.
+
+## Ableton Link
+
+The plug-in host is also the app's Ableton Link peer, so this is where
+**Link** in the transport works: the tempo and the bar in time with Ableton
+Live and other Link apps on the network, and **Link Audio** (Settings) to
+send the master into Live. On a Mac, allow the app to find devices on the
+local network if macOS asks; without that it sees nobody. `docs/link.md` has
+what it does and what has been checked. The host binary links Ableton Link,
+which is GPL v2 or later.
 
 ## An agent from outside
 
@@ -161,8 +173,8 @@ engine's load. `docs/performance-meter.md` has the rest.
 
 ## What has been checked, and where
 
-`npm --prefix desktop test` drives the real window: scan, a plug-in on the
-master with sound through it, its editor, a plug-in instrument, export
+`npm --prefix desktop test` drives the real window: joining and leaving an
+Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, and a
 launch without the host. It uses the two small plug-ins live-mix builds for
 its own tests (build the host with `--test-plugins` for that). CI runs it on
@@ -174,7 +186,8 @@ A Mac runner is a machine without a screen anyone looks at, a sound card or
 anything plugged in. Not checked anywhere yet: the app on a real Mac, the
 Mac's question about an unsigned download, sound out of a real audio device,
 plug-in editor windows on a real desktop, commercial plug-ins such as
-ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, and a Push (the
+ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two
+machines, and a Push (the
 test only sees that the page has WebUSB and the Push block).
 
 ## Settings

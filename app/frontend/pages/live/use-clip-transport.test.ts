@@ -221,4 +221,57 @@ describe('useClipTransport', () => {
       vi.useRealTimers()
     }
   })
+
+  it('keeps the playhead and where it was put on their beats when the tempo changes', async () => {
+    const { DEFAULT_BPM, setFieldTempo } = await import('@/audio/tempo')
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    try {
+      act(() => hook.result.current.locate(8))
+      expect(hook.result.current.startSec).toBe(8)
+
+      // 120 to 60 bpm: the field is told first, as the arrangement tells it, then the transport.
+      act(() => {
+        setFieldTempo(60)
+        hook.result.current.retime(2)
+      })
+      expect(hook.result.current.startSec).toBe(16)
+      expect(hook.result.current.playheadSec).toBe(16)
+      // The wall-clock transport, before audio has started, has the longer loop: 40 s is inside it now.
+      act(() => hook.result.current.locate(40))
+      expect(hook.result.current.playheadSec).toBe(40)
+      // Stop goes back to where the playhead was put, in the new seconds.
+      act(() => hook.result.current.changeTransport('playing'))
+      act(() => hook.result.current.changeTransport('stopped'))
+      expect(hook.result.current.playheadSec).toBe(40)
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
+  it('lets a Link session start the transport, and tells it of every stop', () => {
+    const engineRef = { current: null as LiveEngine | null }
+    const link = { play: vi.fn(() => true), halted: vi.fn() }
+    const linkRef = { current: link }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true, linkRef }))
+
+    act(() => hook.result.current.changeTransport('playing'))
+    expect(link.play).toHaveBeenCalledTimes(1)
+    // The session starts it when its bar comes round: the bar shows Play meanwhile.
+    expect(hook.result.current.transport).toBe('playing')
+
+    // A Stop while it waits is the first Stop, not the second that goes to 0.
+    act(() => hook.result.current.locate(6))
+    act(() => hook.result.current.changeTransport('playing'))
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(link.halted).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.startSec).toBe(6)
+
+    // Out of a session the transport starts itself.
+    link.play.mockReturnValue(false)
+    act(() => hook.result.current.changeTransport('playing'))
+    act(() => hook.result.current.changeTransport('paused'))
+    expect(link.halted).toHaveBeenCalledTimes(2)
+    expect(hook.result.current.transport).toBe('paused')
+  })
 })
