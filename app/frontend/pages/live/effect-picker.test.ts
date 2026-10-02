@@ -52,11 +52,12 @@ describe('effectRows', () => {
     expect(shimmer).toMatchObject({ name: 'Shimmer', kind: 'Reverb', plugin: false, format: null, maker: null })
     expect(shimmer.controls).toContain('Mix')
     expect(shimmer.presets.length).toBeGreaterThan(0)
-    // What the library says of an effect is what its row says; one it has no sentence for has none here either.
-    for (const device of STOCK_WASM_DEVICES.filter(isInsertDevice)) {
-      const row = ROWS.find((candidate) => candidate.id === device.id)!
-      expect(row.description, device.id).toBe(device.description ?? null)
+    // A row says what the library says of its device, and nothing where the library has no sentence.
+    for (const row of ROWS) {
+      const descriptor = STOCK_WASM_DEVICES.find((device) => device.id === row.id)!
+      expect(row.description, row.id).toBe(descriptor.description ?? null)
     }
+    expect(effectRows([{ ...STOCK_WASM_DEVICES.find(isInsertDevice)!, description: undefined }])[0].description).toBeNull()
   })
 })
 

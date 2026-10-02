@@ -525,6 +525,85 @@ describe('save_now', () => {
   })
 })
 
+describe('get_performance', () => {
+  it('says what the header’s CPU and RAM cell shows, with null where the page cannot measure', async () => {
+    const empty = await call(createTestHost(), 'get_performance')
+    expect(empty.audio).toEqual({
+      loadPercent: null,
+      peakPercent: null,
+      measures: null,
+      dropouts: null,
+      dropoutSec: null,
+      sampleRate: null,
+      outputLatencyMs: null,
+    })
+    expect(empty.computerPressure).toBeNull()
+    expect(empty.devices).toEqual([])
+    expect(empty.system).toBeNull()
+    expect(empty.notes[0]).toMatch(/^Audio has not started/)
+  })
+
+  it('reports the measured load by device, and the system’s figures in the desktop app', async () => {
+    const MB = 1024 * 1024
+    const host = createTestHost({
+      performance: {
+        audio: {
+          load: 0.1234,
+          peak: 0.31,
+          source: 'devices',
+          dropouts: 2,
+          dropoutSec: 0.0312,
+          devices: [{ label: 'zita-rev1', count: 2, load: 0.062, memoryBytes: 32 * MB }],
+          sampleRate: 48_000,
+          outputLatencySec: 0.0123,
+        },
+        pressure: 'fair',
+        memory: {
+          samplesBytes: 40 * MB,
+          sampleCount: 3,
+          devicesBytes: 32 * MB,
+          deviceCount: 2,
+          heapBytes: 20 * MB,
+          countedBytes: 92 * MB,
+        },
+        system: {
+          app: { cpu: 0.42, memoryBytes: 600 * MB },
+          host: { cpu: null, memoryBytes: 120 * MB },
+          system: { cores: 8, memoryBytes: 16_384 * MB, freeMemoryBytes: 4096 * MB, cpu: 0.25 },
+        },
+      },
+    })
+    const result = await call(host, 'get_performance')
+    expect(result.audio).toEqual({
+      loadPercent: 12.3,
+      peakPercent: 31,
+      measures: 'the engine\'s instruments and effects',
+      dropouts: 2,
+      dropoutSec: 0.03,
+      sampleRate: 48_000,
+      outputLatencyMs: 12.3,
+    })
+    expect(result.computerPressure).toBe('fair')
+    expect(result.devices).toEqual([
+      { device: 'zita-rev1', count: 2, loadPercent: 6.2, memoryMb: 32 },
+    ])
+    expect(result.memory).toEqual({
+      shownMb: 720,
+      sounds: 3,
+      soundsMb: 40,
+      devicesMb: 32,
+      pageScriptMb: 20,
+    })
+    expect(result.system).toEqual({
+      appMemoryMb: 600,
+      appPercentOfOneCore: 42,
+      pluginHost: { memoryMb: 120, percentOfOneCore: null },
+      computer: { cores: 8, percent: 25, memoryMb: 16_384, freeMemoryMb: 4096 },
+    })
+    expect(result.notes[0]).toMatch(/^Load is measured/)
+  })
+})
+
 describe('the session in get_state', () => {
   it('says who is signed in, which saved session is on the field and whether anything would be lost', async () => {
     const host = createTestHost({ account: 'kieran@example.com' })
