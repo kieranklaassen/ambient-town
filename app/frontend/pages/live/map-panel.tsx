@@ -114,7 +114,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
 
   return (
     <aside
-      className={`workstation-region z-20 flex flex-col border-r border-al-border bg-al-panel ${className}`}
+      className={`workstation-region lm-pane z-20 flex flex-col border-r border-al-border bg-al-panel ${className}`}
       style={style}
       aria-label={TITLES[kind]}
       data-testid="map-panel"

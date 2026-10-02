@@ -577,7 +577,7 @@ export default function PaintToolbar({
       )}
     >
       {/* The tools, then the picked stroke. Where the field is too narrow for the first in one row its cells go onto the next, so nothing is pushed off the end. */}
-      <div className="al-bar al-wrapbar bg-al-panel" data-testid="tool-bar">
+      <div className="al-bar al-wrapbar al-toolbar bg-al-panel" data-testid="tool-bar">
         <div className="flex" role="radiogroup" aria-label="Tool">
           {PAINT_TOOLS.map((entry) => (
             <button
@@ -598,7 +598,7 @@ export default function PaintToolbar({
                   return;
                 onToolChange(entry.tool);
               }}
-              className={`al-cell ${compact ? "w-[52px]" : "w-[60px]"} ${tool === entry.tool ? "al-cell--on" : ""}`}
+              className={`al-cell ${compact ? "w-[52px]" : "w-[60px]"} ${tool === entry.tool ? "al-cell--on al-cell--here" : ""}`}
               data-testid={`tool-${entry.tool}`}
               {...infoProps(
                 entry.label,
@@ -636,7 +636,7 @@ export default function PaintToolbar({
         )}
         <div
           // It gives room up before a cell goes onto the next row: down to a few letters of the name, or on a small screen to the dot, which is enough to know the brush by. It takes what room there is before the hint does.
-          className={`flex min-w-0 max-w-max ${compact ? "flex-[1000_1_24px]" : "flex-[1000_1_96px]"} items-center gap-1.5 overflow-hidden border-r border-al-border px-1.5`}
+          className={`flex min-w-0 max-w-max ${compact ? "flex-[1000_1_24px]" : "flex-[1000_1_96px]"} items-center gap-1.5 overflow-hidden border-r border-al-border px-1.5 al-gap`}
           data-testid="brush-readout"
           {...infoProps(
             "Brush",
@@ -796,7 +796,7 @@ export default function PaintToolbar({
               : "Show the mix in the bottom bar: a strip for every sound, the keys, the mic and the master"
           }
           onClick={() => onMixShownChange(!mixShown)}
-          className={`al-cell w-10 border-l border-r-0 ${mixShown ? "al-cell--on" : ""}`}
+          className={`al-cell al-gap w-10 border-l border-r-0 ${mixShown ? "al-cell--on" : ""}`}
           data-testid="mixer-toggle"
           {...infoProps(
             "Mix",
@@ -809,7 +809,7 @@ export default function PaintToolbar({
         </button>}
       </div>
       {(!compact || selected) && <div
-        className="al-bar al-scrollbar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
+        className="al-bar al-scrollbar al-strokebar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
         data-testid="stroke-bar"
         {...infoProps(
           "Selected stroke",

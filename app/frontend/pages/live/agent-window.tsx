@@ -503,7 +503,7 @@ export default function AgentWindow({
       aria-label="Agent"
       className={
         docked
-          ? 'workstation-region relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex flex-col border-l border-al-rule bg-al-panel text-[11px]'
+          ? 'workstation-region lm-pane relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex flex-col border-l border-al-rule bg-al-panel text-[11px]'
           : 'fixed z-40 flex flex-col border border-al-rule bg-al-panel text-[11px]'
       }
       style={
