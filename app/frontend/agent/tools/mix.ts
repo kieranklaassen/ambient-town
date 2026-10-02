@@ -1,14 +1,32 @@
 // The mix: one strip per painted sound (level, pan, mute, solo), mute and
-// solo of the keys and the mic, and the fixed controls the bottom bar shows as
-// knobs and faders (the plate reverb, the master, the synth, the clips bus,
-// the live input). A sound's strip and the keys' mute and solo are the
+// The mix: one strip per painted sound (level, pan, mute, solo), mute and
+// solo of the keys and the mic, each strip's own tools (EQ, compressor, and
+// the master's limiter), and the fixed controls the bottom bar shows as knobs
+// and faders (the plate reverb, the master, the synth, the clips bus, the
+// live input). A sound's strip and the keys' mute and solo are the
 // arrangement's, so there an edit is an operation on its document.
 
-import { AGENT_AUTHOR, STRIP_PARAM_RANGES, findStripHost, type Operation } from '@kieranklaassen/live-mix'
+import {
+  AGENT_AUTHOR,
+  STRIP_PARAM_RANGES,
+  findStripHost,
+  isMeteredDevice,
+  type Operation,
+} from '@kieranklaassen/live-mix'
 
 import { SYNTH_TRACK } from '@/audio/arrangement-score'
 import { LIVE_CONTROLS, liveControl, type LiveControlId } from '@/audio/live-controls'
-import { HELD_NOTICE, brushTrackName, type LiveEngine } from '@/audio/live-engine'
+import { HELD_NOTICE, brushTrackName, type EffectChannel, type LiveEngine } from '@/audio/live-engine'
+import {
+  STRIP_TOOLS,
+  STRIP_TOOL_METER,
+  findStripTool,
+  setStripTools,
+  stripToolPreset,
+  stripToolStates,
+  stripToolsFor,
+  type StripToolId,
+} from '@/audio/strip-tools'
 
 import type { AgentHost } from '../host'
 import {
@@ -21,7 +39,7 @@ import {
   round,
   type AgentTool,
 } from '../tool'
-import { SOUND_ID, findSound, needEngine } from './shared'
+import { CHANNEL_ARGUMENTS, SOUND_ID, findSound, needEngine, resolveChannel } from './shared'
 
 const [LEVEL_MIN, LEVEL_MAX] = STRIP_PARAM_RANGES.level
 
@@ -49,6 +67,7 @@ function describeMixRow(host: AgentHost, sampleId: number) {
     pan: round(strip?.pan ?? 0, 4),
     mute: strip?.mute ?? false,
     solo: strip?.solo ?? false,
+    tools: stripToolStates(engine, 'sound', sampleId),
     effects: engine.effectIds('sound', sampleId),
   }
 }
@@ -82,25 +101,83 @@ function describeFixedStrips(host: AgentHost) {
     const strip = channel === 'instrument' ? engine.synth.strip : engine.input.strip
     // The mic's mute is the monitor switch the page keeps, turned round.
     const mute = channel === 'input' ? host.state().controls['input.monitor'] < 0.5 : strip.mute
-    return { channel, name, mute, solo: strip.solo }
+    return { channel, name, mute, solo: strip.solo, tools: stripToolStates(engine, channel) }
   })
 }
+
+
+/** How long a tool is listened to for its reading: a few of the reports it sends 30 times a second. */
+const READING_MS = 120
+
+/**
+ * What a channel's tools that are on are taking off right now, in dB (0 or
+ * below), by tool. A tool that reports nothing (it is off, or it is a
+ * stand-in for a device this machine cannot run) is left out.
+ */
+async function toolReductions(
+  engine: LiveEngine,
+  channel: EffectChannel,
+  sampleId: number | null = null,
+): Promise<Partial<Record<StripToolId, number>>> {
+  const target = engine.effectHost(channel, sampleId)
+  if (!target) return {}
+  const watched = stripToolsFor(channel).flatMap((tool) => {
+    const device = findStripTool(target, tool)
+    return device && !device.bypass && isMeteredDevice(device) && STRIP_TOOL_METER in device.meters
+      ? [{ tool, device, stop: device.watchMeters() }]
+      : []
+  })
+  if (watched.length === 0) return {}
+  await new Promise((resolve) => setTimeout(resolve, READING_MS))
+  return Object.fromEntries(
+    watched.map(({ tool, device, stop }) => {
+      const reading = round(device.meter(STRIP_TOOL_METER), 1)
+      stop()
+      return [tool.id, reading]
+    }),
+  )
+}
+
+/** A strip's tools as get_mix shows them, with what each is taking off when any reports it. */
+async function withReductions<Row extends object>(
+  engine: LiveEngine,
+  row: Row,
+  channel: EffectChannel,
+  sampleId: number | null = null,
+): Promise<Row & { reductionDb?: Partial<Record<StripToolId, number>> }> {
+  const reductionDb = await toolReductions(engine, channel, sampleId)
+  return Object.keys(reductionDb).length > 0 ? { ...row, reductionDb } : row
+}
+
+const TOOL_LIST = STRIP_TOOLS.map(
+  (tool) => `"${tool.id}" (${tool.name}, device ${tool.deviceId}${tool.channels ? `, ${tool.channels.join(' and ')} only` : ''}: ${tool.does})`,
+).join('; ')
 
 export const mixTools: AgentTool[] = [
   {
     name: 'get_mix',
     title: 'Read the mix',
     description:
-      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects; mute and solo of the Keys ("instrument") and Mic ("input") strips; the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
+      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects; mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
     area: 'mix',
     input: NO_ARGUMENTS,
     readOnly: true,
     needsAudio: true,
-    run: (_args, host) => {
+    run: async (_args, host) => {
       const engine = needEngine(host)
+      const [sounds, channels, master] = await Promise.all([
+        Promise.all(
+          host.arrangement.snapshot.sounds.map((sound) =>
+            withReductions(engine, describeMixRow(host, sound.sampleId), 'sound', sound.sampleId),
+          ),
+        ),
+        Promise.all(describeFixedStrips(host).map((strip) => withReductions(engine, strip, strip.channel))),
+        withReductions(engine, { tools: stripToolStates(engine, 'master') }, 'master'),
+      ])
       return {
-        sounds: host.arrangement.snapshot.sounds.map((sound) => describeMixRow(host, sound.sampleId)),
-        channels: describeFixedStrips(host),
+        sounds,
+        channels,
+        master,
         controls: describeControls(host),
         outputPeak: round(engine.outputLevel(), 3),
       }
@@ -178,6 +255,62 @@ export const mixTools: AgentTool[] = [
       }
       await host.settle()
       return describeFixedStrips(host).find((entry) => entry.channel === args.channel)
+    },
+  },
+  {
+    name: 'set_strip_tools',
+    title: 'Switch a strip\'s EQ, compressor or limiter',
+    description:
+      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. The tools named in one call are switched together or not at all; on the keys, a sound and the master that is one edit of the arrangement, saved and one undo step (the mic's chain is not saved). Returns the strip's tools as they stand.`,
+    area: 'mix',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        eq: boolean('The EQ on (true) or bypassed (false).'),
+        comp: boolean('The compressor on (true) or bypassed (false).'),
+        limit: boolean('The limiter on (true) or bypassed (false). The master only.'),
+      },
+      ['channel'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: { channel: EffectChannel; soundId?: number; eq?: boolean; comp?: boolean; limit?: boolean },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const wanted = STRIP_TOOLS.filter((tool) => args[tool.id] !== undefined)
+      if (wanted.length === 0) fail('Give eq, comp or limit: true to switch it on, false to bypass it.')
+      const elsewhere = wanted.find((tool) => !stripToolsFor(args.channel).includes(tool))
+      if (elsewhere) {
+        fail(`Only the ${elsewhere.channels!.join(' and ')} strip has "${elsewhere.id}". On another channel, add_effect with deviceId "${elsewhere.deviceId}" puts the same device in its chain.`)
+      }
+      const { sound } = await resolveChannel(host, args)
+      const sampleId = sound?.id ?? null
+      const kind = sound ? (host.state().sampleInfo.get(sound.id)?.analysis?.kind ?? sound.kind ?? null) : null
+      const missing = wanted.find((tool) => !engine.engine.devices.get(tool.deviceId))
+      if (missing) fail(`This engine does not have the device "${missing.deviceId}", so nothing was changed.`)
+      // One edit for all of them: every tool named is switched, or none is.
+      const outcome = await setStripTools(engine, {
+        channel: args.channel,
+        sampleId,
+        tools: Object.fromEntries(wanted.map((tool) => [tool.id, args[tool.id]!])),
+        kind,
+        author: AGENT_AUTHOR,
+      })
+      if (outcome === 'held') fail(HELD_NOTICE)
+      if (outcome === 'unavailable') fail('That channel cannot take those tools, so nothing was changed.')
+      await engine.whenRendered()
+      await host.settle()
+      return {
+        channel: args.channel,
+        ...(sound ? { sound: { soundId: sound.id, name: sound.name } } : {}),
+        tools: stripToolStates(engine, args.channel, sampleId),
+        // What a tool that was just added starts from, so the caller knows what it set.
+        startsFrom: Object.fromEntries(
+          wanted.map((tool) => [tool.id, stripToolPreset(tool.id, args.channel, kind)]),
+        ),
+        effects: engine.effectIds(args.channel, sampleId),
+      }
     },
   },
   {

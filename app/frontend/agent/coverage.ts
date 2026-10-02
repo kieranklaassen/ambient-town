@@ -112,6 +112,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Level, pan, mute and solo a sound', where: 'Mixer strip', tools: ['set_sound_mix'] },
       { action: 'Mute and solo the keys and the mic', where: 'Mixer strip', tools: ['set_channel_mix'] },
       { action: 'Take solo off every strip', where: 'Bottom bar, Mix, Clear', tools: ['set_sound_mix', 'set_channel_mix'] },
+      { action: 'Switch a strip\'s ambient EQ and compressor, and the master\'s limiter, on and off', where: 'Mixer strip, EQ, Comp and Limit', tools: ['set_strip_tools'], note: 'Each is an effect in the channel\'s chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off.' },
       { action: 'Master gain; reverb mix, decay, damping, predelay', where: 'Chain, Master; Master strip of the mix', tools: ['set_control'] },
       { action: 'Synth, clips and input level and pan', where: 'Keys and Mic strips of the mix; MIDI-mapped controls', tools: ['set_control'] },
     ],

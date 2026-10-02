@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-92 things a person can do: 87 an agent can do too, through 80 tools, and 5 only a person can.
+93 things a person can do: 88 an agent can do too, through 81 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -215,6 +215,7 @@ A new control needs its tool and its row:
 | Level, pan, mute and solo a sound | Mixer strip | `set_sound_mix` |  |
 | Mute and solo the keys and the mic | Mixer strip | `set_channel_mix` |  |
 | Take solo off every strip | Bottom bar, Mix, Clear | `set_sound_mix`, `set_channel_mix` |  |
+| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. |
 | Master gain; reverb mix, decay, damping, predelay | Chain, Master; Master strip of the mix | `set_control` |  |
 | Synth, clips and input level and pan | Keys and Mic strips of the mix; MIDI-mapped controls | `set_control` |  |
 
@@ -359,6 +360,7 @@ A new control needs its tool and its row:
 | `get_mix` | Read the mix | reads only, needs audio |
 | `set_sound_mix` | Mix a sound | needs audio |
 | `set_channel_mix` | Mute or solo the keys or the mic | needs audio |
+| `set_strip_tools` | Switch a strip's EQ, compressor or limiter | needs audio |
 | `set_control` | Turn a fixed control | needs audio |
 
 ### Instrument and effects

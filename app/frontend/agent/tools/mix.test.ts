@@ -1,15 +1,17 @@
 // The mix tools: the mixer strip of each painted sound, mute and solo of the
-// keys and the mic, and the fixed controls of the bottom bar. A sound's strip
-// is part of the arrangement, so it is read from, and written to, the
-// document the real engine follows.
+// keys and the mic, each strip's EQ, compressor and limiter, and the fixed
+// controls of the bottom bar. A sound's strip is part of the arrangement, so
+// it is read from, and written to, the document the real engine follows.
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { LOCAL_AUTHOR } from '@kieranklaassen/live-mix'
+import { LOCAL_AUTHOR, findStripHost, patchDeviceParams, type MeteredDevice } from '@kieranklaassen/live-mix'
+import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LIVE_CONTROLS } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
+import { STRIP_TOOLS } from '@/audio/strip-tools'
 
 import type { AgentHost } from '../host'
 import { runTool } from '../run'
@@ -45,8 +47,16 @@ async function audioHost() {
   const made = await createAudioTestHost({ library: [RAIN, SEA] })
   engines.push(made.engine)
   standIn(made.engine, made.context, 'tape-echo')
-  return made
+  // The strips' own tools, which need a module no test loads.
+  const tools = Object.fromEntries(
+    STRIP_TOOLS.map((tool) => [tool.id, standIn(made.engine, made.context, tool.deviceId)]),
+  )
+  return { ...made, tools }
 }
+
+/** A strip's tools before anyone switches one. */
+const NO_TOOLS = { eq: 'none', comp: 'none' }
+const NO_MASTER_TOOLS = { tools: { ...NO_TOOLS, limit: 'none' } }
 
 afterEach(async () => {
   for (const engine of engines.splice(0)) await engine.close()
@@ -61,6 +71,7 @@ const untouched = (sound: { id: number; name: string }, strokes: number) => ({
   pan: 0,
   mute: false,
   solo: false,
+  tools: NO_TOOLS,
   effects: [],
 })
 
@@ -81,8 +92,8 @@ const CONTROL_ROWS = [
 
 /** The keys' and the mic's strips before anyone touches them. */
 const FIXED_STRIPS = [
-  { channel: 'instrument', name: 'Keys', mute: false, solo: false },
-  { channel: 'input', name: 'Mic', mute: false, solo: false },
+  { channel: 'instrument', name: 'Keys', mute: false, solo: false, tools: NO_TOOLS },
+  { channel: 'input', name: 'Mic', mute: false, solo: false, tools: NO_TOOLS },
 ]
 
 const CONTROL_IDS = CONTROL_ROWS.map((row) => `"${row.controlId}"`).join(', ')
@@ -102,6 +113,7 @@ describe('get_mix', () => {
     expect(await ok(host, 'get_mix')).toEqual({
       sounds: [],
       channels: FIXED_STRIPS,
+      master: NO_MASTER_TOOLS,
       controls: CONTROL_ROWS,
       outputPeak: 0,
     })
@@ -158,6 +170,7 @@ describe('set_sound_mix', () => {
       pan: -0.25,
       mute: true,
       solo: true,
+      tools: NO_TOOLS,
       effects: [],
     })
     // The other sound is as it was, and the graph follows the row.
@@ -299,6 +312,7 @@ describe('set_channel_mix', () => {
       name: 'Keys',
       mute: true,
       solo: false,
+      tools: NO_TOOLS,
     })
     expect(engine.synth.strip.mute).toBe(true)
     expect(await ok(host, 'set_channel_mix', { channel: 'instrument', mute: false, solo: true })).toEqual({
@@ -306,12 +320,13 @@ describe('set_channel_mix', () => {
       name: 'Keys',
       mute: false,
       solo: true,
+      tools: NO_TOOLS,
     })
     expect(engine.synth.strip.mute).toBe(false)
     expect(engine.synth.strip.solo).toBe(true)
     expect((await ok(host, 'get_mix')).channels).toEqual([
-      { channel: 'instrument', name: 'Keys', mute: false, solo: true },
-      { channel: 'input', name: 'Mic', mute: false, solo: false },
+      { channel: 'instrument', name: 'Keys', mute: false, solo: true, tools: NO_TOOLS },
+      { channel: 'input', name: 'Mic', mute: false, solo: false, tools: NO_TOOLS },
     ])
   })
 
@@ -322,6 +337,7 @@ describe('set_channel_mix', () => {
       name: 'Mic',
       mute: true,
       solo: true,
+      tools: NO_TOOLS,
     })
     expect(host.state().controls['input.monitor']).toBe(0)
     expect((await ok(host, 'get_state')).liveInput.monitor).toBe(false)
@@ -356,6 +372,161 @@ describe('set_channel_mix', () => {
       'Those arguments do not fit set_channel_mix: channel expected one of "instrument", "input", got "master".',
     )
     expect(engine.synth.strip.mute).toBe(false)
+  })
+})
+
+describe('set_strip_tools', () => {
+  const descriptor = (deviceId: string) => STOCK_WASM_DEVICES.find((device) => device.id === deviceId)!
+
+  it('needs the audio engine', async () => {
+    expect(await refused(createTestHost(), 'set_strip_tools', { channel: 'master', limit: true })).toBe(AUDIO_OFF)
+  })
+
+  it('switches a sound\'s EQ and compressor on, set for the kind of sound it is', async () => {
+    const { host, engine, tools } = await audioHost()
+    const pad = FACTORY_SAMPLES.find((sample) => sample.sound.kind === 'drone')!
+    await ok(host, 'add_strokes', { strokes: [{ soundId: pad.id, startSec: 0 }] })
+    expect(await ok(host, 'set_strip_tools', { channel: 'sound', soundId: pad.id, eq: true, comp: true })).toEqual({
+      channel: 'sound',
+      sound: { soundId: pad.id, name: pad.name },
+      tools: { eq: 'on', comp: 'on' },
+      startsFrom: { eq: 'Drone', comp: 'Level' },
+      effects: ['ambient-eq', 'ambient-comp'],
+    })
+    const eq = tools.eq.at(-1)!.device
+    const drone = patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset: 'Drone' })
+    expect(eq.getParam('lowCut')).toBe(drone.lowCut)
+    // It is an effect of the chain like any other: the device tools find it and turn it.
+    const chain = await ok(host, 'get_channel', { channel: 'sound', soundId: pad.id })
+    expect(chain.effects.map((effect: Result) => effect.deviceId)).toEqual(['ambient-eq', 'ambient-comp'])
+    await ok(host, 'update_effect', { channel: 'sound', soundId: pad.id, index: 0, params: { clear: 0.8 } })
+    expect(findStripHost(engine.arbiter.score, `brush-${pad.id}`)!.strip.inserts.at(-2)!.params.clear).toBe(0.8)
+  })
+
+  it('bypasses with false and keeps the tool, and get_mix shows where each strip\'s tools stand', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 0 }] })
+    await ok(host, 'set_strip_tools', { channel: 'sound', soundId: RAIN.id, eq: true, comp: true })
+    expect(await ok(host, 'set_strip_tools', { channel: 'sound', soundId: RAIN.id, comp: false })).toMatchObject({
+      tools: { eq: 'on', comp: 'off' },
+      effects: ['ambient-eq', 'ambient-comp'],
+    })
+    await ok(host, 'set_strip_tools', { channel: 'instrument', comp: true })
+    await ok(host, 'set_strip_tools', { channel: 'input', eq: true })
+    await ok(host, 'set_strip_tools', { channel: 'master', limit: true, eq: true })
+    const mix = await ok(host, 'get_mix')
+    expect(mix.sounds).toEqual([
+      { ...untouched(RAIN, 1), tools: { eq: 'on', comp: 'off' }, effects: ['ambient-eq', 'ambient-comp'] },
+    ])
+    expect(mix.channels.map((strip: Result) => strip.tools)).toEqual([
+      { eq: 'none', comp: 'on' },
+      { eq: 'on', comp: 'none' },
+    ])
+    expect(mix.master).toEqual({ tools: { eq: 'on', comp: 'none', limit: 'on' } })
+    expect((await ok(host, 'get_channel', { channel: 'master' })).effects.map((effect: Result) => effect.deviceId)).toEqual([
+      'ambient-eq',
+      'ambient-limiter',
+    ])
+  })
+
+  it('is one undo step on the keys and the master, and none on the mic', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'input', eq: true })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    await ok(host, 'set_strip_tools', { channel: 'master', limit: true })
+    await ok(host, 'set_strip_tools', { channel: 'instrument', eq: true, comp: true })
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).effects).toEqual([])
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).master).toEqual(NO_MASTER_TOOLS)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('switches every tool it is given in one edit: one undo takes them all back', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'master', eq: true, comp: true, limit: true })
+    expect((await ok(host, 'get_mix')).master).toEqual({ tools: { eq: 'on', comp: 'on', limit: 'on' } })
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).master).toEqual(NO_MASTER_TOOLS)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('switches none of them when the person holds one', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'master', eq: true })
+    const [scored] = engine.arbiter.score.master.inserts
+    const knob = { kind: 'device', device: scored.id, param: 'clear' } as const
+    engine.arbiter.touch(knob, LOCAL_AUTHOR)
+    expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: true, eq: false, limit: true })).toMatch(
+      /holding that control/,
+    )
+    engine.arbiter.release(knob, LOCAL_AUTHOR)
+    await engine.whenRendered()
+    expect((await ok(host, 'get_mix')).master).toEqual({ tools: { eq: 'on', comp: 'none', limit: 'none' } })
+  })
+
+  it('gives a sound that has no strokes yet its strip first', async () => {
+    const { host } = await audioHost()
+    expect(await ok(host, 'set_strip_tools', { channel: 'sound', soundId: SEA.id, comp: true })).toMatchObject({
+      tools: { eq: 'none', comp: 'on' },
+    })
+    expect((await ok(host, 'get_mix')).sounds).toEqual([
+      { ...untouched(SEA, 0), tools: { eq: 'none', comp: 'on' }, effects: ['ambient-comp'] },
+    ])
+  })
+
+  it('reports what a tool is taking off, for a tool that says', async () => {
+    const { host, tools } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'master', comp: true, limit: true })
+    // The stand-ins report nothing, so there is nothing to read yet.
+    expect((await ok(host, 'get_mix')).master).toEqual({ tools: { eq: 'none', comp: 'on', limit: 'on' } })
+    let watching = 0
+    Object.assign(tools.limit.at(-1)!.device, {
+      meters: { reduction: { id: 0, name: 'Gain reduction', unit: 'dB' } },
+      meter: () => -3.24,
+      watchMeters: () => {
+        watching += 1
+        return () => {
+          watching -= 1
+        }
+      },
+    } satisfies Pick<MeteredDevice, 'meters' | 'meter' | 'watchMeters'>)
+    expect((await ok(host, 'get_mix')).master).toEqual({
+      tools: { eq: 'none', comp: 'on', limit: 'on' },
+      reductionDb: { limit: -3.2 },
+    })
+    // It listened only for as long as it took to read.
+    expect(watching).toBe(0)
+    // A bypassed tool takes nothing off, and is not asked.
+    await ok(host, 'set_strip_tools', { channel: 'master', limit: false })
+    expect((await ok(host, 'get_mix')).master).toEqual({ tools: { eq: 'none', comp: 'on', limit: 'off' } })
+  })
+
+  it('refuses a call that names no tool, a limiter off the master, and a sound it is not told', async () => {
+    const { host, engine } = await audioHost()
+    expect(await refused(host, 'set_strip_tools', { channel: 'master' })).toBe(
+      'Give eq, comp or limit: true to switch it on, false to bypass it.',
+    )
+    expect(await refused(host, 'set_strip_tools', { channel: 'instrument', limit: true })).toBe(
+      'Only the master strip has "limit". On another channel, add_effect with deviceId "ambient-limiter" puts the same device in its chain.',
+    )
+    expect(await refused(host, 'set_strip_tools', { channel: 'sound', eq: true })).toBe(
+      'The "sound" channel needs a soundId: which sound\'s strokes?',
+    )
+    expect(await refused(host, 'set_strip_tools', { channel: 'master', eq: 'on' })).toBe(
+      'Those arguments do not fit set_strip_tools: eq expected boolean, got string.',
+    )
+    expect(engine.effectIds('master')).toEqual([])
+    expect(engine.effectIds('instrument')).toEqual([])
+  })
+
+  it('is refused while the person holds one of the tool\'s knobs', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_strip_tools', { channel: 'master', comp: true })
+    const [scored] = engine.arbiter.score.master.inserts
+    engine.arbiter.touch({ kind: 'device', device: scored.id, param: 'threshold' }, LOCAL_AUTHOR)
+    expect(await refused(host, 'set_strip_tools', { channel: 'master', comp: false })).toBe(HELD)
+    expect((await ok(host, 'get_mix')).master.tools.comp).toBe('on')
   })
 })
 

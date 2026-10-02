@@ -26,9 +26,10 @@ import {
   type UseStripResult,
 } from '@kieranklaassen/live-mix/react'
 
-import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from './device-strip'
 import { SILENT_READING } from './signal-flow'
+import StripToolCells from './strip-tool-cells'
 
 /** One brush in the mix: the sample, its colour, and the track its strokes play through. */
 export interface MixChannel {
@@ -166,6 +167,8 @@ interface StripProps {
   pan?: { value: number; onChange: (pan: number) => void; onStart?: () => void; onEnd?: () => void }
   mute?: Toggle
   solo?: Toggle
+  /** The strip's own tools, a row of cells: EQ and Comp, and Limit on the Master. */
+  tools?: ReactNode
   /** Rows in place of pan, mute and solo, where the strip has none. */
   readouts?: ReactNode
   /** The fader, as a linear level (1 is 0 dB). */
@@ -197,6 +200,7 @@ function Strip({
   pan,
   mute,
   solo,
+  tools,
   readouts,
   level,
   onLevelChange,
@@ -303,6 +307,7 @@ function Strip({
           )}
         </div>
       )}
+      {tools}
       {readouts}
       <div className="al-strip__level">
         <div className="al-strip__scale" aria-hidden="true">
@@ -376,11 +381,13 @@ function OfStrip({
 
 /** Everything one brush laid down: its strokes' level, pan, mute and solo, saved and undone with them. */
 function SoundStrip({
+  live,
   channel,
   selected,
   onSelect,
   onOpenChain,
 }: {
+  live: LiveEngine | null
   channel: MixChannel
   selected: boolean
   onSelect: () => void
@@ -412,6 +419,17 @@ function SoundStrip({
       }}
       mute={{ on: s.mute, onChange: (mute) => s.setMute(mute) }}
       solo={{ on: s.solo, onChange: (solo) => s.setSolo(solo) }}
+      tools={
+        <StripToolCells
+          live={live}
+          channel="sound"
+          target={{ host: channel.track.strip, pinned: BRUSH_PINNED_INSERTS }}
+          sampleId={channel.sampleId}
+          kind={channel.kind}
+          name={channel.name}
+          id={String(channel.sampleId)}
+        />
+      }
       level={s.level}
       onLevelChange={(level) => s.setLevel(level)}
       onLevelStart={() => s.touch('level')}
@@ -497,6 +515,15 @@ export default function MixView({
       pan={{ value: keys.pan, onChange: keys.onPanChange }}
       mute={{ on: s?.mute ?? false, onChange: (mute) => s?.setMute(mute) }}
       solo={{ on: s?.solo ?? false, onChange: (solo) => s?.setSolo(solo) }}
+      tools={
+        <StripToolCells
+          live={live}
+          channel="instrument"
+          target={live && { host: live.synth.strip, pinned: 0 }}
+          name="Keys"
+          id="keys"
+        />
+      }
       level={keys.level}
       onLevelChange={keys.onLevelChange}
       maxLevel={maxLevel}
@@ -518,6 +545,15 @@ export default function MixView({
       pan={{ value: mic.pan, onChange: mic.onPanChange }}
       mute={{ on: !mic.monitor, onChange: (mute) => mic.onMonitorChange(!mute) }}
       solo={{ on: s?.solo ?? false, onChange: (solo) => s?.setSolo(solo) }}
+      tools={
+        <StripToolCells
+          live={live}
+          channel="input"
+          target={live && { host: live.input.strip, pinned: 0 }}
+          name="Mic"
+          id="mic"
+        />
+      }
       level={mic.level}
       onLevelChange={mic.onLevelChange}
       maxLevel={maxLevel}
@@ -534,6 +570,15 @@ export default function MixView({
       note="To speakers"
       wide
       disabled={!live}
+      tools={
+        <StripToolCells
+          live={live}
+          channel="master"
+          target={live && { host: live.engine.master, pinned: MASTER_PINNED_INSERTS }}
+          name="Master"
+          id="master"
+        />
+      }
       readouts={<MasterReadouts master={live?.engine.master ?? null} />}
       level={master.level}
       onLevelChange={master.onLevelChange}
@@ -556,6 +601,7 @@ export default function MixView({
         {channels.map((channel) => (
           <SoundStrip
             key={channel.sampleId}
+            live={live}
             channel={channel}
             selected={channel.sampleId === activeSampleId}
             onSelect={() => onSelect(channel.sampleId)}

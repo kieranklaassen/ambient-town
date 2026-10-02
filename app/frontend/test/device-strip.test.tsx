@@ -16,7 +16,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
-import { LiveMixProvider } from '@kieranklaassen/live-mix/react'
+import { LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
   FAKE_REVERB,
   FAKE_SYNTH,
@@ -29,10 +29,12 @@ import {
 
 import { DEFAULT_CHORDS, chordParameters, withChord, type ChordSetup } from '@/audio/chords'
 import { voiceChords } from '@/audio/lilt/music'
+import { standIn } from '@/agent/testing-engine'
 import { soundOps } from '@/audio/arrangement-score'
 import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
+import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
 import DeviceStrip, {
   DEVICE_CHANNELS,
@@ -45,6 +47,7 @@ import DeviceStrip, {
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { effectsText, levelText, strokesText, type MixChannel, type MixProps } from '@/pages/live/mixer'
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
+import { TOOL_BAR_DB } from '@/pages/live/strip-tool-cells'
 import { useChords } from '@/pages/live/use-chords'
 import {
   DEFAULT_DEVICE_ROWS,
@@ -129,6 +132,27 @@ function registerFake(
   })
 }
 
+/** Frames that come only when a test calls `flush`: what is sampled on frames is read then. */
+class ManualFrames implements FrameScheduler {
+  private readonly pending = new Map<number, (timeMs: number) => void>()
+  private next = 1
+
+  request(callback: (timeMs: number) => void): unknown {
+    this.pending.set(this.next, callback)
+    return this.next++
+  }
+
+  cancel(handle: unknown): void {
+    this.pending.delete(handle as number)
+  }
+
+  flush(timeMs: number): void {
+    const callbacks = [...this.pending.values()]
+    this.pending.clear()
+    for (const callback of callbacks) callback(timeMs)
+  }
+}
+
 const liveInput: LiveInputPanelProps = {
   input: {
     enabled: false,
@@ -173,7 +197,10 @@ function Strip({
   input = liveInput,
   masterGain = DEFAULT_REVERB_SETTINGS.masterGain,
   onMasterGain = () => {},
+  frames,
 }: {
+  /** The frames meters are sampled on, when a test drives them; left out, the browser's. */
+  frames?: FrameScheduler
   /** The channel the page keeps, when it does; left out, the strip keeps its own. */
   channel?: DeviceChannel
   onChannelChange?: (channel: DeviceChannel) => void
@@ -251,7 +278,7 @@ function Strip({
     random,
   })
   return (
-    <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
+    <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null} frame={frames}>
       <DeviceStrip
         enabled={enabled}
         live={live}
@@ -1607,6 +1634,173 @@ describe('The mix', () => {
       expect(Number(part(id, 'meter').getAttribute('aria-valuenow'))).toBe(-60)
     }
     expect((part('keys', 'mute') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  describe('the strips’ own tools', () => {
+    /** The mix, with the three tools swapped for devices that need no module. */
+    async function mixWithTools(...sounds: { sampleId: number; name: string }[]) {
+      const made = await mixOf(...sounds)
+      const standIns = Object.fromEntries(
+        STRIP_TOOLS.map((tool) => [tool.id, standIn(made.live, made.ctx, tool.deviceId)]),
+      )
+      return { ...made, standIns }
+    }
+    const cells = (id: string | number) =>
+      [...part(id, 'tools').querySelectorAll('button')].map((cell) => cell.textContent)
+    const state = (id: string | number, tool: string) => part(id, tool).getAttribute('data-state')
+
+    it('are EQ and Comp on every strip, and Limit on the Master as well', async () => {
+      const { live, channels } = await mixWithTools(RAIN)
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />)
+      expect(['7', 'keys', 'mic'].map(cells)).toEqual([
+        ['EQ', 'Comp'],
+        ['EQ', 'Comp'],
+        ['EQ', 'Comp'],
+      ])
+      expect(cells('master')).toEqual(['EQ', 'Comp', 'Limit'])
+      // Nothing is on a channel until it is asked for.
+      for (const id of ['7', 'keys', 'mic', 'master']) {
+        expect([state(id, 'eq'), state(id, 'comp')]).toEqual(['none', 'none'])
+        expect(part(id, 'eq').getAttribute('aria-pressed')).toBe('false')
+      }
+      expect(state('master', 'limit')).toBe('none')
+      // The row sits under mute and solo, above the fader.
+      expect(part(7, 'tools').previousElementSibling).toBe(part(7, 'solo').parentElement)
+      // A sound's EQ says what it will be set for: this one is a texture.
+      expect(part(7, 'eq').title).toBe(
+        'Ambient EQ: Broad tone, and Clear turns down whatever rings on above the rest as layers stack. Click to add it, set for Texture.',
+      )
+      expect(part('master', 'limit').getAttribute('aria-label')).toBe('Ambient Limiter on Master')
+    })
+
+    it('show before audio has started, switched off', () => {
+      render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+      expect(cells('keys')).toEqual(['EQ', 'Comp'])
+      expect(cells('master')).toEqual(['EQ', 'Comp', 'Limit'])
+      expect((part('master', 'limit') as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('add the tool to a sound on the first click, as one step of the arrangement', async () => {
+      const { live, channels, standIns } = await mixWithTools(RAIN)
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />)
+      expect(screen.getByTestId('mix-open-chain-7').textContent).toBe('No effects')
+
+      fireEvent.click(part(7, 'eq'))
+      await waitFor(() => expect(state(7, 'eq')).toBe('on'))
+      expect(part(7, 'eq').getAttribute('aria-pressed')).toBe('true')
+      expect(part(7, 'eq').classList.contains('al-cell--on')).toBe(true)
+      expect(live.effectIds('sound', 7)).toEqual(['ambient-eq'])
+      // It is one of the sound's effects: the chain row counts it.
+      expect(screen.getByTestId('mix-open-chain-7').textContent).toBe('1 effect')
+      // Set for a texture: its rumble comes off.
+      expect(standIns.eq.at(-1)!.device.getParam('lowCut')).toBeGreaterThan(100)
+      expect(part(7, 'eq').title).toBe(
+        'Ambient EQ: on. Click to switch it off; its knobs are in the chain.',
+      )
+
+      fireEvent.click(part(7, 'comp'))
+      await waitFor(() => expect(state(7, 'comp')).toBe('on'))
+      expect(live.effectIds('sound', 7)).toEqual(['ambient-eq', 'ambient-comp'])
+      expect(state('keys', 'eq')).toBe('none')
+
+      live.document.undo()
+      await waitFor(() => expect(state(7, 'comp')).toBe('none'))
+      expect(state(7, 'eq')).toBe('on')
+    })
+
+    it('switch a tool that is there off and on again without losing it', async () => {
+      const { live, channels, standIns } = await mixWithTools(RAIN)
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />)
+      fireEvent.click(part(7, 'comp'))
+      await waitFor(() => expect(state(7, 'comp')).toBe('on'))
+      const device = standIns.comp.at(-1)!.device
+
+      fireEvent.click(part(7, 'comp'))
+      await waitFor(() => expect(state(7, 'comp')).toBe('off'))
+      expect(device.bypass).toBe(true)
+      expect(part(7, 'comp').getAttribute('aria-pressed')).toBe('false')
+      expect(part(7, 'comp').classList.contains('al-tool--kept')).toBe(true)
+      expect(part(7, 'comp').title).toBe('Ambient Compressor: off, its settings kept. Click to switch it on.')
+      expect(live.effectIds('sound', 7)).toEqual(['ambient-comp'])
+
+      fireEvent.click(part(7, 'comp'))
+      await waitFor(() => expect(state(7, 'comp')).toBe('on'))
+      expect(device.bypass).toBe(false)
+      expect(standIns.comp).toHaveLength(1)
+    })
+
+    it('work on the keys, the mic and the Master, where the limiter stays last', async () => {
+      const { live, channels } = await mixWithTools()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />)
+      fireEvent.click(part('keys', 'comp'))
+      fireEvent.click(part('mic', 'eq'))
+      fireEvent.click(part('master', 'limit'))
+      await waitFor(() =>
+        expect([state('keys', 'comp'), state('mic', 'eq'), state('master', 'limit')]).toEqual(['on', 'on', 'on']),
+      )
+      fireEvent.click(part('master', 'eq'))
+      await waitFor(() => expect(state('master', 'eq')).toBe('on'))
+      expect(live.effectIds('instrument')).toEqual(['ambient-comp'])
+      expect(live.effectIds('input')).toEqual(['ambient-eq'])
+      expect(live.effectIds('master')).toEqual(['ambient-eq', 'ambient-limiter'])
+
+      fireEvent.click(part('keys', 'comp'))
+      await waitFor(() => expect(state('keys', 'comp')).toBe('off'))
+      expect(live.effectIds('instrument')).toEqual(['ambient-comp'])
+    })
+
+    it('draw what a tool is taking off as a bar along its foot, and say it', async () => {
+      const { live, channels, standIns } = await mixWithTools()
+      // This limiter reports, as the real one does.
+      let reduction = 0
+      let watching = 0
+      const report = {
+        meters: { reduction: { id: 0, name: 'Gain reduction', unit: 'dB' } },
+        meter: () => reduction,
+        watchMeters: () => {
+          watching += 1
+          return () => {
+            watching -= 1
+          }
+        },
+      }
+      const descriptor = live.engine.devices.describe('ambient-limiter')
+      live.engine.devices.register(
+        {
+          ...descriptor,
+          create: async (context, options) => Object.assign(await descriptor.create(context, options), report),
+        },
+        { replace: true },
+      )
+      const frames = new ManualFrames()
+      render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} frames={frames} />)
+      fireEvent.click(part('master', 'limit'))
+      await waitFor(() => expect(state('master', 'limit')).toBe('on'))
+      expect(standIns.limit).toHaveLength(1)
+      expect(watching).toBe(1)
+      // At rest there is nothing to draw.
+      expect(part('master', 'limit').querySelector('.al-tool__bar')).toBeNull()
+      expect(part('master', 'limit').getAttribute('data-reduction')).toBeNull()
+
+      reduction = -3
+      act(() => frames.flush(1000))
+      const bar = part('master', 'limit').querySelector<HTMLElement>('.al-tool__bar')!
+      expect(bar.style.inlineSize).toBe(`${(3 / TOOL_BAR_DB) * 100}%`)
+      expect(part('master', 'limit').getAttribute('data-reduction')).toBe('-3.0')
+      expect(part('master', 'limit').title).toBe(
+        'Ambient Limiter: on. Turning down 3.0 dB. Click to switch it off; its knobs are in the chain.',
+      )
+      // The bar is full at its top reading and stays there past it.
+      reduction = -20
+      act(() => frames.flush(2000))
+      expect(part('master', 'limit').querySelector<HTMLElement>('.al-tool__bar')!.style.inlineSize).toBe('100%')
+
+      // Switched off, nobody listens to it and nothing is drawn.
+      fireEvent.click(part('master', 'limit'))
+      await waitFor(() => expect(state('master', 'limit')).toBe('off'))
+      expect(watching).toBe(0)
+      expect(part('master', 'limit').querySelector('.al-tool__bar')).toBeNull()
+    })
   })
 
   it('picks a sound by its strip’s name and marks the strip of the one picked', async () => {
