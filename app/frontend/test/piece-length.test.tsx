@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_BARS } from '@/audio/tempo'
 import LengthField, { barsTitle, doubleTitle } from '@/pages/live/length-field'
 import Timeline from '@/pages/live/timeline'
+import Transport from '@/pages/live/transport'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from '@/pages/live/use-length-drag'
 
 import { undescribedControls } from './info-coverage'
@@ -194,6 +195,47 @@ describe('The loop brace on the ruler', () => {
     timeline({ onBarsChange: undefined })
     expect(screen.getByTestId('loop-brace')).toBeTruthy()
     expect(screen.queryByTestId('loop-brace-end')).toBeNull()
+  })
+})
+
+describe('The zoom buttons in a piece of another length', () => {
+  function bar(bars: number, zoom: number) {
+    const onZoomChange = vi.fn()
+    render(
+      <Transport
+        transport="stopped"
+        playheadSec={0}
+        loopEnabled
+        onTransportChange={vi.fn()}
+        onLoopEnabledChange={vi.fn()}
+        bars={bars}
+        zoom={zoom}
+        onZoomChange={onZoomChange}
+      />,
+    )
+    return { onZoomChange, zoomIn: screen.getByTestId('zoom-in') as HTMLButtonElement }
+  }
+
+  it('zoom in as far as one bar of a long piece, and say how far that is', () => {
+    const { onZoomChange, zoomIn } = bar(64, 16)
+    // Sixteen times is where sixteen bars stop; sixty four bars go on.
+    expect(zoomIn.disabled).toBe(false)
+    expect(infoOf('zoom-in')?.text).toContain('up to 64×')
+    expect(infoOf('zoom-readout')?.text).toContain('up to 64×')
+    fireEvent.click(zoomIn)
+    expect(onZoomChange).toHaveBeenLastCalledWith(32)
+    cleanup()
+    const most = bar(64, 64)
+    expect(most.zoomIn.disabled).toBe(true)
+    expect(infoOf('zoom-in')?.text).toContain('as far as it goes, 64×')
+  })
+
+  it('stop at sixteen times in a piece of sixteen bars or fewer', () => {
+    expect(bar(16, 16).zoomIn.disabled).toBe(true)
+    cleanup()
+    expect(bar(4, 16).zoomIn.disabled).toBe(true)
+    cleanup()
+    expect(bar(4, 8).zoomIn.disabled).toBe(false)
   })
 })
 

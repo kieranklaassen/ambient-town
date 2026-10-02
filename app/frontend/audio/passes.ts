@@ -159,7 +159,8 @@ interface PassStorage {
 export function readStoredExportPasses(storage: PassStorage | null): number {
   try {
     const kept = storage?.getItem(EXPORT_PASSES_KEY)
-    return kept == null ? 1 : clampExportPasses(Number(kept))
+    // What was chosen, not what the piece that is open has room for: the page shows the fewer of the two.
+    return kept == null ? 1 : clampExportPasses(Number(kept), MAX_EXPORT_PASSES)
   } catch {
     return 1
   }
@@ -167,7 +168,7 @@ export function readStoredExportPasses(storage: PassStorage | null): number {
 
 export function storeExportPasses(storage: PassStorage | null, passes: number): void {
   try {
-    storage?.setItem(EXPORT_PASSES_KEY, String(clampExportPasses(passes)))
+    storage?.setItem(EXPORT_PASSES_KEY, String(clampExportPasses(passes, MAX_EXPORT_PASSES)))
   } catch {
     // Storage that cannot be written (a private window): the field keeps its value for the session.
   }

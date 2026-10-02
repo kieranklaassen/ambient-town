@@ -2441,6 +2441,44 @@ describe('the length of the piece', () => {
     expect(spans(arrangement)).toEqual([[3, 4]])
   })
 
+  it('keeps what a drag cut off through a tempo change under it, on its beats', () => {
+    const arrangement = painted(3, 14, 20)
+    arrangement.setMarkers([{ id: 'm', sec: 24, name: '' }], 'Set marker')
+    arrangement.beginGesture()
+    arrangement.setBars(4)
+    expect(spans(arrangement)).toEqual([[3, 4]])
+    // A Link session moves the tempo while the end of the brace is held.
+    arrangement.setTempo(60)
+    arrangement.setBars(16)
+    arrangement.endGesture()
+    // Back at sixteen bars everything is there again, where its beat now is.
+    expect(spans(arrangement)).toEqual([
+      [6, 4],
+      [28, 4],
+      [40, 4],
+    ])
+    expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([48])
+  })
+
+  it('duplicates the strokes as a pass that came round under the pointer left them', () => {
+    const arrangement = new Arrangement()
+    arrangement.setAge(2)
+    arrangement.commit([stroke({ id: 'a', startSec: 4 })], 'Paint')
+    // The pass it was painted in, which it sits out.
+    arrangement.age()
+    arrangement.beginGesture()
+    // The loop comes round with the pointer down: the stroke is owed two rows.
+    arrangement.age()
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.strokes.map((kept) => [kept.startSec, kept.row])).toEqual([
+      [4, 2],
+      [36, 2],
+    ])
+    // The duplicate is still a step of its own: one undo leaves the stroke aged and alone.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes.map((kept) => [kept.startSec, kept.row])).toEqual([[4, 2]])
+  })
+
   it('duplicates the loop: twice the bars, with every stroke painted again in the second half', () => {
     const arrangement = painted(3, 14)
     arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set markers')

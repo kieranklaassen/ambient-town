@@ -5,6 +5,7 @@ import { createScore, soundsOnPass } from '@kieranklaassen/live-mix'
 import { describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC } from './arrangement-score'
+import { DEFAULT_BARS, setFieldBars } from './tempo'
 import {
   CHANCE_CHOICES,
   DEFAULT_SEED,
@@ -186,6 +187,27 @@ describe('the passes of an export', () => {
     expect(clampExportPasses(2.6)).toBe(3)
     expect(clampExportPasses(1000)).toBe(MAX_EXPORT_PASSES)
     expect(clampExportPasses(Number.NaN)).toBe(1)
+  })
+
+  it('are kept as they were chosen, whatever the piece that is open has room for', () => {
+    const kept = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    }
+    storeExportPasses(storage, 20)
+    // 256 bars at 120 bpm have room for seven: the twenty are still what the browser keeps.
+    setFieldBars(256)
+    try {
+      expect(readStoredExportPasses(storage)).toBe(20)
+      expect(clampExportPasses(readStoredExportPasses(storage))).toBe(7)
+      storeExportPasses(storage, 30)
+      expect(kept.size).toBe(1)
+      expect([...kept.values()]).toEqual(['30'])
+    } finally {
+      setFieldBars(DEFAULT_BARS)
+    }
+    expect(clampExportPasses(readStoredExportPasses(storage))).toBe(30)
   })
 
   it('are fewer for a long piece: an export is never longer than forty passes were at the slowest tempo', () => {

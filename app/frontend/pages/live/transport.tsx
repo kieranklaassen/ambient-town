@@ -15,7 +15,7 @@ import {
   loopLengthAt,
 } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
-import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
+import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
 import {
   KEEP_SOURCES,
   KEEP_SOURCE_HINTS,
@@ -331,6 +331,8 @@ export default function Transport({
   const linkable = link?.status === 'on' || link?.status === 'off'
   // The loop's length at this tempo: the piece's bars, however many seconds that is.
   const loopLabel = `${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))}s`
+  // How far in the zoom goes: a sixteenth of the piece, and in a long one on to a single bar.
+  const mostZoom = zoomMax(bars)
   return (
     <div className="flex items-stretch" role="group" aria-label="Transport">
       {link !== undefined && (
@@ -684,7 +686,7 @@ export default function Transport({
         <>
           <button
             type="button"
-            onClick={() => onZoomChange(stepZoom(zoom, -1))}
+            onClick={() => onZoomChange(stepZoom(zoom, -1, mostZoom))}
             disabled={zoom <= ZOOM_MIN}
             className="al-cell w-5"
             aria-label="Zoom out"
@@ -713,7 +715,7 @@ export default function Transport({
             {...infoProps(
               'Zoom',
               infoText(
-                `How far the timeline is zoomed in: 1× fits the whole loop in the pane, and it goes up to ${ZOOM_MAX}×.${
+                `How far the timeline is zoomed in: 1× fits the whole loop in the pane, and it goes up to ${mostZoom}×.${
                   zoom > ZOOM_MIN ? ' A press shows the whole loop again.' : ''
                 }`,
                 'Ctrl or Cmd with the wheel zooms where the pointer is.',
@@ -724,8 +726,8 @@ export default function Transport({
           </button>
           <button
             type="button"
-            onClick={() => onZoomChange(stepZoom(zoom, 1))}
-            disabled={zoom >= ZOOM_MAX}
+            onClick={() => onZoomChange(stepZoom(zoom, 1, mostZoom))}
+            disabled={zoom >= mostZoom}
             className="al-cell w-5"
             aria-label="Zoom in"
             data-testid="zoom-in"
@@ -733,9 +735,9 @@ export default function Transport({
             {...infoProps(
               'Zoom in',
               infoText(
-                zoom >= ZOOM_MAX
-                  ? `Zoomed in as far as it goes, ${ZOOM_MAX}×.`
-                  : `Zooms the timeline in one step, to twice the size, up to ${ZOOM_MAX}×. With Follow on, the view keeps the playhead in sight.`,
+                zoom >= mostZoom
+                  ? `Zoomed in as far as it goes, ${mostZoom}×.`
+                  : `Zooms the timeline in one step, to twice the size, up to ${mostZoom}×. With Follow on, the view keeps the playhead in sight.`,
                 keyLine('view.zoomIn'),
               ),
             )}

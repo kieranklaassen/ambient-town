@@ -48,12 +48,12 @@ export function clampZoom(zoom: number, max: number = zoomMax()): number {
 }
 
 /** The next doubling up or halving down: 1, 2, 4, 8, 16 and on in a longer piece, from wherever the zoom is. */
-export function stepZoom(zoom: number, direction: 1 | -1): number {
-  const power = Math.log2(clampZoom(zoom))
+export function stepZoom(zoom: number, direction: 1 | -1, max: number = zoomMax()): number {
+  const power = Math.log2(clampZoom(zoom, max))
   const whole = Math.round(power)
   const onStep = Math.abs(power - whole) < 1e-6
   const next = direction > 0 ? (onStep ? whole + 1 : Math.ceil(power)) : onStep ? whole - 1 : Math.floor(power)
-  return clampZoom(2 ** next)
+  return clampZoom(2 ** next, max)
 }
 
 /** The zoom after a Ctrl/Cmd wheel or a pinch: up zooms in. */

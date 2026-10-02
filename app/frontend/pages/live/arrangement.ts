@@ -1116,6 +1116,16 @@ export class Arrangement {
     // The lanes are lengths of the field: they stretch with it, so sounds that
     // had slid apart stay as far apart, in beats, as they were.
     ops.push(...laneOps(score, realignOf(score), loopLengthAt(next, barsOf(score))))
+    // The piece a length drag cuts from stays on its beats too, so the drag
+    // can still give back what it cut off at the other tempo.
+    if (this.lengthBase) {
+      const beats = (sec: number) => roundBeat(sec / beatSecAt(this.lengthBase!.bpm)) * beat
+      this.lengthBase = {
+        bpm: next,
+        strokes: this.lengthBase.strokes.map((stroke) => ({ ...stroke, startSec: beats(stroke.startSec) })),
+        markers: this.lengthBase.markers.map((marker) => ({ ...marker, sec: beats(marker.sec) })),
+      }
+    }
     this.tempoEdits += 1
     // Before the document says it changed: whoever hears that reads the field at the new tempo.
     setFieldTempo(next)
@@ -1143,7 +1153,7 @@ export class Arrangement {
     const next = clampBars(bars)
     if (next === from) return from
     const bpm = tempoOf(score)
-    // (A tempo that changed under an open gesture, as a Link session's can: its seconds are stale.)
+    // (The base goes with a tempo that changes under an open gesture, as a Link session's can: see `setTempo`.)
     if (!this.gesture || this.lengthBase?.bpm !== bpm) {
       this.lengthBase = this.gesture
         ? { bpm, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
@@ -1172,10 +1182,14 @@ export class Arrangement {
    * where they are. False when the piece is already too long to double.
    */
   duplicateBars(): boolean {
+    if (barsOf(this.document.score) * 2 > MAX_BARS) return false
+    // A step of its own, whatever was being done before it. Ended first: a
+    // pass that came round while the pointer was down ages the strokes as
+    // the gesture closes, and it is those strokes that are painted again.
+    this.endGesture()
     const score = this.document.score
     const from = barsOf(score)
     const next = from * 2
-    if (next > MAX_BARS) return false
     const bpm = tempoOf(score)
     const strokes = settledStrokes(score)
     const doubled = [...strokes, ...repeatStrokes(strokes, loopLengthAt(bpm, from))]
@@ -1183,8 +1197,6 @@ export class Arrangement {
       ...lengthOps(score, next),
       ...laneOps(score, realignOf(score), loopLengthAt(bpm, next)),
     ]
-    // A step of its own, whatever was being done before it.
-    this.endGesture()
     this.commit(doubled, 'Duplicate loop', also)
     return true
   }
