@@ -11,10 +11,10 @@ export interface ExportNote {
 
 const pad = (value: number): string => String(value).padStart(2, '0')
 
-/** `ambient-live-2026-10-01-1454.wav`, in the clock the person is looking at. */
+/** `ambient-town-2026-10-01-1454.wav`, in the clock the person is looking at. */
 export function bounceFileName(at: Date): string {
   const day = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
-  return `ambient-live-${day}-${pad(at.getHours())}${pad(at.getMinutes())}.wav`
+  return `ambient-town-${day}-${pad(at.getHours())}${pad(at.getMinutes())}.wav`
 }
 
 /** Seconds as `m:ss`. */

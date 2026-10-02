@@ -7,7 +7,7 @@
     "bbPluginSdk": "^0.4.1"
   },
   "bb": {
-    "name": "Ambient Live",
+    "name": "Ambient Town",
     "description": "An ambient live workstation: browse local samples and drop them into playable slots.",
     "branding": {
       "icon": "Zap"

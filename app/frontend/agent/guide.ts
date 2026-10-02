@@ -23,7 +23,7 @@ import { AGENT_TOOLS, TOOL_AREAS } from './tools'
 import { describeState } from './tools/session'
 import { DEVICES } from './tools/shared'
 
-const WORDS = `Ambient Live is a workstation for ambient music. The person paints sound onto a timeline, plays an instrument over it, shapes both with effects, and exports the result.
+const WORDS = `Ambient Town is a workstation for ambient music. The person paints sound onto a timeline, plays an instrument over it, shapes both with effects, and exports the result.
 
 Words the app uses, and you should use with the person:
 - Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours or earlier ones); the library holds uploads; the local folder holds files from the person's disk; takes are what the person recorded from the live input. Every sound has a numeric id (soundId).

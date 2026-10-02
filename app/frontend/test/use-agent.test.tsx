@@ -625,7 +625,7 @@ describe('useAgent: the host and the doors', () => {
     await act(async () => {
       outcome = await window.ambientLive!.call('get_state')
     })
-    expect(outcome).toEqual({ ok: false, error: 'Ambient Live is still opening. Try again in a moment.' })
+    expect(outcome).toEqual({ ok: false, error: 'Ambient Town is still opening. Try again in a moment.' })
     expect(rows(page.model.entries)).toEqual([{ kind: 'tool', tool: 'get_state', caller: 'script', ok: false }])
 
     page.showPage(createTestHost())

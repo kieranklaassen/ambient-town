@@ -239,7 +239,7 @@ describe('AgentChat', () => {
       {
         role: 'tool',
         tool_call_id: 'call_1',
-        content: JSON.stringify({ error: 'Ambient Live is still opening. Try again in a moment.' }),
+        content: JSON.stringify({ error: 'Ambient Town is still opening. Try again in a moment.' }),
       },
     ])
   })

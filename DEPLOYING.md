@@ -1,4 +1,4 @@
-# Deploying Ambient Live
+# Deploying Ambient Town
 
 The production image runs Rails behind Thruster in one container, with Solid
 Queue inside Puma. The Vite bundle is built into the image. The SQLite
@@ -30,7 +30,7 @@ SSH values are the ones your other Kamal apps use. Keep `KAMAL_SERVICE` stable
 after the first deploy: changing it creates a separate Kamal application with
 an empty volume. `KAMAL_IMAGE` is relative to the registry server; for GHCR it
 has the shape `github-user/ambient-live`. `KAMAL_PROXY_HOSTS` is the address
-people type, `ambient.kieranklaassen.com`, and is also the only host Rails
+people type, `ambient.town`, and is also the only host Rails
 answers to. `OWNER_EMAIL` is what you sign in with.
 
 `.kamal/secrets` resolves these from the shell or a password manager:
@@ -47,6 +47,9 @@ master key, SSH private keys, or production environment files.
 
 Point the DNS name in `KAMAL_PROXY_HOSTS` at the server before the first
 deploy: Let's Encrypt issues the certificate only once the name resolves there.
+`ambient.town` is the bare domain, which takes an `A` record with the server's
+address (a `CNAME` is not allowed there). To answer `www.ambient.town` as well,
+give it a record of its own and list both names, separated by a comma.
 
 ## First deployment
 
@@ -78,8 +81,8 @@ After deployment, check that Rails booted and that a visitor gets nothing the
 server keeps:
 
 ```bash
-curl --fail --silent "https://ambient.kieranklaassen.com/up"
-curl --silent --output /dev/null --write-out "%{http_code}\n" "https://ambient.kieranklaassen.com/arrangements"
+curl --fail --silent "https://ambient.town/up"
+curl --silent --output /dev/null --write-out "%{http_code}\n" "https://ambient.town/arrangements"
 ```
 
 The second prints `401`. Then open the page and sign in. With
