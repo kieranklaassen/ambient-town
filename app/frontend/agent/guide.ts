@@ -48,7 +48,7 @@ How it behaves:
 - In the desktop app, VST3 and Audio Unit plug-ins the machine has are devices too (get_plugins): they go on channels like the app's own, but a made sound is rendered from the app's own devices.
 - Markers are places on the timeline to send the playhead to (set_marker, go_to_marker). Any button, marker or mappable knob can be given a key of the computer keyboard or a MIDI controller (get_map, map_control): a mapped key is then no longer a shortcut or a note.
 - An agent outside the app (Claude Code, Codex) comes in over a bridge on the person's machine and gets these same tools (set_outside_agent). What it does shows in the header and in the agent pane, like any other call.
-- Things only the person can do: sign in or out, answer the browser's microphone and MIDI permission prompts, and pick files or a folder from their disk.`
+- Things only the person can do: sign in or out, connect or disconnect SoundCloud and upload there publicly, answer the browser's microphone and MIDI permission prompts, and pick files or a folder from their disk.`
 
 const MAKING = `Making a sound (create_sound) is the creative core. A recipe is a patch plus what drives it:
 - An instrument (or an instrument preset) playing notes through effects. Notes are MIDI numbers (60 = middle C) with a start, a length and a velocity. Ambient material is usually few, long, overlapping notes: a pad is 3 to 5 notes held for most of the length; a drone is 1 or 2 low notes; a bell line is short notes far apart with a long reverb after them.

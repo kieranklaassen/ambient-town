@@ -75,7 +75,7 @@ function plainText({ title, description, tags }: TrackText): string {
 }
 
 /** `ambient-town-2026-10-02-0636-cover.jpg`: named as an export made at the same minute is. */
-function coverFileName(at: Date): string {
+export function coverFileName(at: Date): string {
   return bounceFileName(at).replace(/\.wav$/, '-cover.jpg')
 }
 

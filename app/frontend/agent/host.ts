@@ -42,6 +42,7 @@ import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
 import type { Scheme } from '@/pages/live/scheme-switch'
+import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
 import type { SampleInfo } from '@/pages/live/timeline'
 import type { FollowState } from '@/pages/live/timeline-view'
 import type { LinkCell, TransportState } from '@/pages/live/transport'
@@ -231,6 +232,14 @@ export interface AgentPageState {
   outsideAgent: BridgeState & { on: boolean; desktop: boolean }
 }
 
+/**
+ * SoundCloud as the Upload panel has it: the account, the text and the cover
+ * of the piece, and its upload. Disconnecting is left out, since only the
+ * person lets go of their account, and so is what only the panel's canvas and
+ * its own effects use.
+ */
+export type AgentSoundcloud = Omit<Soundcloud, 'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg'>
+
 export interface AgentHost {
   /** True in the Rails app: there is a server behind the library and uploads. False in the static build. */
   readonly server: boolean
@@ -250,6 +259,8 @@ export interface AgentHost {
   readonly picks: PickPrefs
   /** An Ableton Push 2 or 3: whether one is connected, and what its pads and display are set to. */
   push: PushControl
+  /** The Upload panel's state. It is the page's as last rendered, so a tool reads it again after `settle()`. */
+  readonly soundcloud: AgentSoundcloud
   /** Null until audio has started. */
   engine(): LiveEngine | null
   state(): AgentPageState
@@ -405,4 +416,6 @@ export interface AgentHost {
   saveTake(sampleId: number): Promise<boolean>
   /** Renders `passes` times round the loop, which the Passes field then shows; left out, as many as it says. */
   exportWav(passes?: number): Promise<void>
+  /** Hands the cover as it stands to the person's browser as a JPEG file, and says what it is called: Download cover. */
+  saveCover(): Promise<string>
 }

@@ -14,6 +14,7 @@ import { playingTools } from './playing'
 import { proposalTools } from './proposals'
 import { pushTools } from './push'
 import { sessionTools } from './session'
+import { soundcloudTools } from './soundcloud'
 import { soundTools } from './sounds'
 import { strokeTools } from './strokes'
 import { transportTools } from './transport'
@@ -32,6 +33,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...deviceTools,
   ...playingTools,
   ...ioTools,
+  ...soundcloudTools,
   ...mappingTools,
   ...pushTools,
 ]

@@ -130,7 +130,7 @@ import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
-import SoundcloudPanel, { SoundcloudNote } from './soundcloud/soundcloud-panel'
+import SoundcloudPanel, { SoundcloudNote, coverFileName } from './soundcloud/soundcloud-panel'
 import { useSoundcloud } from './soundcloud/use-soundcloud'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { toggleStrip } from './mix-keys'
@@ -2155,6 +2155,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     plugins: pluginHost,
     picks: pickPrefs(),
     push: push.connection,
+    soundcloud,
     engine: () => engineRef.current,
     state: () => pageState,
     settle: agent.settle,
@@ -2258,6 +2259,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     exportWav: async (passes) => {
       if (passes !== undefined) changeExportPasses(passes)
       await exportWav(passes)
+    },
+    saveCover: async () => {
+      const jpeg = await soundcloud.coverJpeg()
+      const name = coverFileName(new Date())
+      saveFile(await jpeg.arrayBuffer(), name, jpeg.type)
+      return name
     },
   }
   agent.pageRef.current = page

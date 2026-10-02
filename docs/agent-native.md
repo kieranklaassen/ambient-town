@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-138 things a person can do: 133 an agent can do too, through 110 tools, and 5 only a person can.
+149 things a person can do: 143 an agent can do too, through 113 tools, and 6 only a person can.
 
 <!-- summary:end -->
 
@@ -43,6 +43,13 @@ keeps them by painting over them, and the eraser drops them. The agent reads
 the answer with `list_proposals`. [`outside-agent.md`](outside-agent.md) has
 the whole of it.
 
+Most of what only a person can do is kept from an agent by the browser: a
+permission prompt, a file picker, the first click that lets sound through.
+SoundCloud adds two things that are the person's by decision. Connecting and
+disconnecting the account are theirs alone, and so is publishing a track
+publicly: `upload_to_soundcloud` always uploads a private track and refuses
+while the Upload panel is set to Public ([`soundcloud.md`](soundcloud.md)).
+
 ```js
 // In any page that has Ambient Town open:
 window.ambientLive.guide()                    // what the app is and how to work in it
@@ -69,6 +76,11 @@ sentence that says what to do instead.
 | The static build (`npm run standalone`, GitHub Pages) | No: there is no server to reach a model through. The window says so. | Yes, with `npm run bridge` (and `--origin` for a copy not served from this machine) | Yes |
 | The desktop app (`npm run desktop`) | No: it shows the static build | Yes: the app runs the bridge | Yes, plug-in tools included |
 
+The tools are the same everywhere, and one that needs the server says so
+where there is none. Uploading to SoundCloud and its Draft need the Rails app
+with the person signed in, as saved sessions do; the SoundCloud text and cover
+work in the static build and the desktop app too.
+
 ## Setting up the model
 
 The agent window talks to a model through the Rails app, with
@@ -86,6 +98,11 @@ and `POST /agent/turns` answers 503. The README has the same table and a
 stand-in provider (`test/support/fake_anthropic.rb`) for trying the window
 with no key.
 
+The Upload panel's Draft is a second use of the same model and key
+(`POST /soundcloud/draft`): it writes a title, a description and tags from
+facts about the piece. Without a key it answers 503 too, and the text written
+from the piece stays.
+
 ## How it is built
 
 **The tools are in the browser.** Audio, the arrangement and the devices all
@@ -98,11 +115,23 @@ it is saved with the arrangement, and what lands on the timeline, the mixer
 rows and the effects of sounds and the master is on the one undo history the
 person has. Mod+Z takes back what the agent did.
 
-**The server is one endpoint.** `POST /agent/turns` (`app/models/agent/turn.rb`)
-takes the conversation and the browser's tool definitions, asks the model for
-its next message, and returns it with the tool calls it wants. The browser
-runs them (`agent/chat.ts`) and asks again until the model answers in words.
-The server runs no tool and stores nothing.
+**For the agent's loop, the server is one endpoint.** `POST /agent/turns`
+(`app/models/agent/turn.rb`) takes the conversation and the browser's tool
+definitions, asks the model for its next message, and returns it with the
+tool calls it wants. The browser runs them (`agent/chat.ts`) and asks again
+until the model answers in words. That endpoint runs no tool and stores
+nothing.
+
+**For SoundCloud, the server holds a sign-in.** The Rails app already keeps
+saved sessions and the library, which tools reach through the page's own
+requests. For SoundCloud it also keeps the tokens of an outside service
+(encrypted) and a record of each upload, with its staged file until SoundCloud
+has it or a day has passed; it sends the track from a job, and it asks the
+model outside the agent's loop, for the Draft. The tools still act through the
+page: `upload_to_soundcloud` is the panel's Upload, with the sharing fixed to
+private. No token, authorization code or verifier reaches the page, so none
+can be in a tool result; the cover is only ever its variation number there.
+[`soundcloud.md`](soundcloud.md) has the whole of it.
 
 **The agent knows what the person sees.** The guide (`agent/guide.ts`: the
 app's words, the size of the field, every device, every tool) is the system
@@ -326,6 +355,17 @@ A new control needs its tool and its row:
 | Set what the Push pads and display are: notes or chords, the page, the layout, the octave, accent | Push block, Pads; the buttons on the Push | `set_push` |  |
 | See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
 | Export a WAV file of one pass of the loop or many | Header, Passes and Export; Mod+Shift+R | `export_wav` | The file lands in the person's downloads. Many passes are rendered from the piece's first, with chance and drift as the seed has them. |
+| See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | Header, Upload, which opens the panel; the note beside it while an upload runs; in the panel, the account's name and "Open the track on SoundCloud" | `get_soundcloud` | The tool returns what the panel shows, both links included. The cover is its variation number: no picture is in a tool's answer. Opening the panel is the person's view. |
+| Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it | Upload panel, Connect, Connect again and Disconnect | Person only | Connecting is the person approving the app on SoundCloud's own page, and the account is theirs to let go of. get_soundcloud says which account is connected, and with waitSec waits for the person to connect one. |
+| Write the title, the description and the tags that go up with the track | Upload panel, Title, Description and Tags | `set_soundcloud` | They start as text written from the piece. A field that was set stops following the piece, for a person and an agent alike. |
+| Have the model draft the title, the description and the tags | Upload panel, Draft | `set_soundcloud` | With draft. Rails app, signed in, with a model key on the server; otherwise the tool says why and the text stays. |
+| Copy the title, the description and the tags as plain text | Upload panel, Copy | `get_soundcloud` | The agent reads the text in the tool's answer where the person copies it. |
+| Draw another cover from the same piece | Upload panel, Another | `set_soundcloud` | Another steps to the next one. The agent names the variation, so it can also go back to one. |
+| Save the cover as a JPEG file | Upload panel, Download cover | `set_soundcloud` | With saveCover. The file lands in the person's downloads. |
+| Choose who can hear the track: private or public | Upload panel, Private and Public | `set_soundcloud` | The agent can set either for the person. The panel goes back to private after each upload. |
+| Upload the piece to SoundCloud, with its cover and text | Upload panel, Upload; Upload publicly while Public is chosen | `upload_to_soundcloud` | The agent's upload is always a private track: the tool refuses while the panel is set to Public, since publishing publicly is the person's own press. Rails app, signed in, with a SoundCloud account connected. |
+| Send a render that clips to SoundCloud as it is | Upload panel, Upload anyway | `upload_to_soundcloud` | With allowClipping, after a call that stopped on the clip: the same render goes up, without rendering again. |
+| Send a failed or cut-off upload again, from the file the server kept | Upload panel, Send again | `upload_to_soundcloud` | With retry, and never by itself. After a cut-off the track may already be on SoundCloud, so the person looks there first. |
 
 <!-- matrix:end -->
 
@@ -486,6 +526,9 @@ A new control needs its tool and its row:
 | `map_midi_control` | Map a MIDI control |  |
 | `unmap_midi_control` | Remove a MIDI mapping |  |
 | `export_wav` | Export a WAV file | needs audio |
+| `get_soundcloud` | Read SoundCloud | reads only |
+| `set_soundcloud` | Set up the SoundCloud track |  |
+| `upload_to_soundcloud` | Upload to SoundCloud | needs audio, cannot be undone |
 | `get_map` | Read the key and MIDI maps | reads only |
 | `set_map_mode` | Key or MIDI Map mode |  |
 | `map_control` | Map a key or controller |  |
@@ -505,6 +548,12 @@ A new control needs its tool and its row:
   WebMCP, nor from Codex itself. `window.ambientLive` was driven from a
   headless Chromium.
 - The plug-in tools have not been run against a real plug-in host.
+- Nothing was sent to the real SoundCloud. The tests run the three SoundCloud
+  tools against a stand-in host (`agent/testing.ts`) that plays the page's
+  SoundCloud state. Over the page's own hook they were run once, in a check
+  that was not kept, with a stand-in for the Rails app; they have never run
+  against the Rails app or SoundCloud itself. [`soundcloud.md`](soundcloud.md)
+  lists what to look at on the first real upload.
 - Nothing was listened to. Made sounds are checked by measurement.
 - The agent pane follows the design canvas (board Y). The sketch has Undo on
   every step and "Step 5 of about 7"; the pane has Undo only where the
