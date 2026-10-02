@@ -75,7 +75,7 @@ import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
-import { DEFAULT_AGE_ROWS, ageStrokes, clampAgeRows, type AgeRows } from './stroke-age'
+import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import { applySourceDuration, effectiveFades, type ClipFades } from './timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
@@ -562,12 +562,17 @@ export class Arrangement {
    */
   private readonly touched = new Set<string>()
   /**
-   * The passes of age that came round while a gesture was open. The field
-   * does not move under a pointer that is holding it: what the pointer holds
-   * is written from where it was picked up, which would put an aged stroke
-   * back. They land when the gesture ends.
+   * The passes of age that came round while a gesture was open, each as the
+   * strokes that sit it out. The field does not move under a pointer that is
+   * holding it: what the pointer holds is written from where it was picked
+   * up, which would put an aged stroke back. They land when the gesture ends.
    */
-  private owed = 0
+  private owed: ReadonlySet<string>[] = []
+  /**
+   * The strokes the open gesture has painted or changed. They sit out every
+   * pass it holds up: what is let go of stays where it was put.
+   */
+  private readonly held = new Set<string>()
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
@@ -677,16 +682,18 @@ export class Arrangement {
     this.document.endGesture()
     this.gestureCount += 1
     this.gesture = `paint-${this.gestureCount}`
+    this.held.clear()
   }
 
   endGesture(): void {
     this.gesture = null
     this.document.endGesture()
     // The loop came round while the pointer was down: the strokes age now.
-    // What the gesture worked on sits all of them out, however long it was held.
+    // The loop came round while the pointer was down: the strokes age now.
     const owed = this.owed
-    this.owed = 0
-    if (owed > 0) this.age(owed, owed)
+    this.owed = []
+    if (owed.length > 0) this.land(owed, this.held)
+    this.held.clear()
   }
 
   /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
@@ -760,31 +767,24 @@ export class Arrangement {
    * happens while the piece keeps its strokes. Not an undo step: undo and
    * redo go on stepping through what a person did, and the strokes they
    * leave untouched stay as old as they have grown. While a gesture is open
-   * the passes are kept and land when it ends. `rest` is how many of the
-   * passes the touched strokes sit out: the first, unless they were being
-   * worked on through all of them. Returns the ids of the strokes that aged
-   * away.
+   * the passes are kept, each with the strokes touched during it, and land
+   * when it ends; the strokes the gesture itself worked on sit all of them
+   * out. Returns the ids of the strokes that aged away.
    */
-  age(passes = 1, rest = 1): readonly string[] {
+  age(passes = 1): readonly string[] {
     const whole = Math.floor(passes)
     if (whole <= 0) return []
+    // What was touched was touched during the first of the passes, and sits
+    // that one out. The pass is over for a piece that keeps its strokes too:
+    // nothing is still touched when the piece is told to age.
+    const sat: ReadonlySet<string>[] = [new Set(this.touched)]
+    while (sat.length < whole) sat.push(new Set())
+    this.touched.clear()
     if (this.gesture) {
-      this.owed += whole
+      this.owed.push(...sat)
       return []
     }
-    // The pass is over for a piece that keeps its strokes too: what was
-    // touched during it is not still touched when the piece is told to age.
-    const touched = new Set(this.touched)
-    this.touched.clear()
-    const score = this.document.score
-    const rows = ageRowsOf(score)
-    if (rows <= 0) return []
-    const aged = ageStrokes(settledStrokes(score), rows, touched, whole, rest)
-    this.amend(
-      arrangementOps(score, aged.strokes, depthAmountOf(score), new Set(aged.gone)),
-      'Age',
-    )
-    return aged.gone
+    return this.land(sat)
   }
 
   /**
@@ -848,13 +848,38 @@ export class Arrangement {
     }
   }
 
+  /**
+   * Writes passes of age into the document, each given as the strokes that
+   * sit it out. The strokes in `held` sit out all of them.
+   */
+  private land(
+    passes: readonly ReadonlySet<string>[],
+    held: ReadonlySet<string> = new Set(),
+  ): readonly string[] {
+    const score = this.document.score
+    const rows = ageRowsOf(score)
+    if (rows <= 0) return []
+    const aged = ageStrokesBy(settledStrokes(score), rows, (stroke) =>
+      held.has(stroke.id)
+        ? 0
+        : passes.reduce((count, sat) => count + (sat.has(stroke.id) ? 0 : 1), 0),
+    )
+    this.amend(
+      arrangementOps(score, aged.strokes, depthAmountOf(score), new Set(aged.gone)),
+      'Age',
+    )
+    return aged.gone
+  }
+
   /** Marks the strokes of `next` that are new or differ from `before` as touched since the loop last came round. */
   private touch(before: readonly SampleRegion[], next: readonly SampleRegion[]): void {
     if (before === next) return
     const was = new Map(before.map((stroke) => [stroke.id, stroke]))
     for (const stroke of next) {
       const earlier = was.get(stroke.id)
-      if (!earlier || !sameStroke(earlier, stroke)) this.touched.add(stroke.id)
+      if (earlier && sameStroke(earlier, stroke)) continue
+      this.touched.add(stroke.id)
+      if (this.gesture) this.held.add(stroke.id)
     }
   }
 

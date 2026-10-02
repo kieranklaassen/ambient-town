@@ -7,6 +7,7 @@ import {
   PassCounter,
   ageStroke,
   ageStrokes,
+  ageStrokesBy,
   clampAgeRows,
   isAgeRows,
   passesLeft,
@@ -128,13 +129,14 @@ describe('ageStrokes', () => {
     ])
   })
 
-  it('lets the touched ones sit out as many of the passes as they were worked on through', () => {
-    const before = strokes.find((item) => item.id === 'new')
-    const aged = ageStrokes(strokes, 2, new Set(['new']), 3, 3)
+  it('ages each stroke by its own number of passes', () => {
+    const aged = ageStrokesBy(strokes, 2, (item) => (item.id === 'front' ? 3 : 0))
     expect(aged.strokes.map((item) => [item.id, item.row])).toEqual([
       ['front', 6],
-      ['new', before?.row],
+      ['new', 2],
+      ['faint', wallRow(stroke())],
     ])
+    expect(aged.gone).toEqual([])
   })
 
   it('keeps everything when the piece does', () => {

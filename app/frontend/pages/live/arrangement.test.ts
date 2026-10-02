@@ -1131,21 +1131,27 @@ describe('strokes that age', () => {
       'Move',
     )
     arrangement.endGesture()
-    // The pass lands: the stroke that was moved sits it out, the other sinks once.
+    // The pass lands: the stroke that was moved stays where it was put, the other sinks once.
     expect(rowsOf(arrangement)).toEqual([
       ['a', 0],
       ['b', 6],
     ])
+    // It was moved after the loop came round, so it sits the pass that is playing out too.
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 8],
+    ])
     arrangement.age()
     expect(rowsOf(arrangement)).toEqual([
       ['a', 2],
-      ['b', 8],
+      ['b', 10],
     ])
     // The drag is one undo step, and the age is none.
     arrangement.undo()
     expect(arrangement.strokes.map((item) => [item.id, item.startSec, item.row])).toEqual([
       ['a', held.startSec, 2],
-      ['b', 12, 8],
+      ['b', 12, 10],
     ])
   })
 
@@ -1163,6 +1169,31 @@ describe('strokes that age', () => {
     expect(rowsOf(arrangement)).toEqual([
       ['a', 0],
       ['b', 8],
+    ])
+  })
+
+  it('lets a stroke touched before a long gesture sit out the first of its passes only', () => {
+    const arrangement = aging()
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 20 })], 'Paint')
+    arrangement.beginGesture()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, startSec: 5 } : item)),
+      'Move',
+    )
+    arrangement.age()
+    arrangement.age()
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      ['b', 8],
+      ['c', 2],
+    ])
+    // Nothing was touched since the loop last came round: all three go on down.
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 10],
+      ['c', 4],
     ])
   })
 
