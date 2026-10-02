@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
 // The header's Settings cell and the panel it opens into the themed shell:
-// the colour scheme, the shortcut sheet, clearing the field and signing out.
+// the colour scheme, the shortcut sheet, the outside agent, clearing the field
+// and signing out.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -12,13 +13,34 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import HistoryControls from '@/pages/live/history-controls'
 import type { Scheme } from '@/pages/live/scheme-switch'
-import SettingsMenu from '@/pages/live/settings-menu'
+import SettingsMenu, { outsideAgentStatus } from '@/pages/live/settings-menu'
+import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 
 import { undescribedControls } from './info-coverage'
 
 afterEach(cleanup)
 
-function setup({ canClear = true, initiallyOpen = false } = {}) {
+/** A browser tab on its first visit: the bridge is not looked for. */
+const NO_BRIDGE: Omit<OutsideAgent, 'setOn'> = {
+  on: false,
+  status: 'off',
+  agents: [],
+  commands: null,
+  desktop: false,
+  note: null,
+}
+
+const COMMANDS = {
+  claudeCode: 'claude mcp add --scope user ambient-live -- node /app/bridge/stdio.mjs',
+  codex: 'codex mcp add ambient-live -- node /app/bridge/stdio.mjs',
+}
+
+function setup({
+  canClear = true,
+  initiallyOpen = false,
+  outsideAgent = {},
+}: { canClear?: boolean; initiallyOpen?: boolean; outsideAgent?: Partial<OutsideAgent> } = {}) {
+  const onOutsideAgent = vi.fn()
   const onShortcuts = vi.fn()
   const onClear = vi.fn()
   const onSignOut = vi.fn()
@@ -27,6 +49,7 @@ function setup({ canClear = true, initiallyOpen = false } = {}) {
   function Shell() {
     const [open, setOpen] = useState(initiallyOpen)
     const [scheme, setScheme] = useState<Scheme>('graphite')
+    const [agentOn, setAgentOn] = useState(outsideAgent.on ?? false)
     return (
       <main className="workstation-shell" data-lm-theme={scheme} data-testid="shell">
         <header data-testid="header">
@@ -42,6 +65,15 @@ function setup({ canClear = true, initiallyOpen = false } = {}) {
               onSchemeChange(next)
             }}
             onShortcuts={onShortcuts}
+            outsideAgent={{
+              ...NO_BRIDGE,
+              ...outsideAgent,
+              on: agentOn,
+              setOn: (on) => {
+                setAgentOn(on)
+                onOutsideAgent(on)
+              },
+            }}
             canClear={canClear}
             onClear={onClear}
             onSignOut={onSignOut}
@@ -56,7 +88,7 @@ function setup({ canClear = true, initiallyOpen = false } = {}) {
 
   render(<Shell />)
   const toggle = screen.getByTestId('settings-toggle')
-  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange }
+  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent }
 }
 
 describe('SettingsMenu', () => {
@@ -125,6 +157,10 @@ describe('SettingsMenu', () => {
     press('ArrowDown')
     expect(document.activeElement).toBe(screen.getByTestId('settings-shortcuts'))
     press('Tab')
+    expect(document.activeElement).toBe(screen.getByTestId('outside-agent-off'))
+    press('Tab')
+    expect(document.activeElement).toBe(screen.getByTestId('outside-agent-on'))
+    press('Tab')
     press('Tab')
     expect(document.activeElement).toBe(screen.getByTestId('sign-out'))
     // Past the last row comes the first.
@@ -142,7 +178,7 @@ describe('SettingsMenu', () => {
     fireEvent.click(clear)
     expect(onClear).not.toHaveBeenCalled()
 
-    screen.getByTestId('settings-shortcuts').focus()
+    screen.getByTestId('outside-agent-on').focus()
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
     expect(document.activeElement).toBe(screen.getByTestId('sign-out'))
   })
@@ -183,13 +219,91 @@ describe('SettingsMenu', () => {
   it('says in the info view what every control does', () => {
     // The shell's two other buttons are this file's own, there to be pressed outside the menu.
     const own = ['[data-testid="elsewhere"]', '[data-testid="close-from-page"]']
-    for (const state of [{}, { initiallyOpen: true }, { initiallyOpen: true, canClear: false }]) {
+    const bridge = { on: true, status: 'connected', commands: COMMANDS } as const
+    for (const state of [
+      {},
+      { initiallyOpen: true },
+      { initiallyOpen: true, canClear: false },
+      // The outside agent's rows in each state the bridge can be in.
+      { initiallyOpen: true, outsideAgent: { on: true, status: 'looking' } as const },
+      { initiallyOpen: true, outsideAgent: { on: true, status: 'looking', desktop: true } as const },
+      { initiallyOpen: true, outsideAgent: bridge },
+      { initiallyOpen: true, outsideAgent: { ...bridge, agents: ['Claude Code'] } },
+    ]) {
       setup(state)
       expect(screen.queryByTestId('settings-panel') !== null, JSON.stringify(state)).toBe(state.initiallyOpen === true)
       const missing = undescribedControls(screen.getByTestId('shell')).filter((name) => !own.includes(name))
       expect(missing, JSON.stringify(state)).toEqual([])
+      // The line under the switch is no control, and says at more length what it reports.
+      if (state.initiallyOpen) {
+        expect(screen.getByTestId('outside-agent-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+      }
       cleanup()
     }
+  })
+})
+
+describe('SettingsMenu, outside agent', () => {
+  it('is off in a browser until switched on, and stays open while it is', () => {
+    const { toggle, onOutsideAgent } = setup()
+    fireEvent.click(toggle)
+    const group = screen.getByRole('radiogroup', { name: 'Outside agent' })
+    expect(within(group).getAllByRole('radio')).toHaveLength(2)
+    expect(screen.getByTestId('outside-agent-off').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('outside-agent-status').textContent).toBe('No agent outside the app can reach it.')
+
+    fireEvent.click(screen.getByTestId('outside-agent-on'))
+    expect(onOutsideAgent).toHaveBeenLastCalledWith(true)
+    expect(screen.getByTestId('outside-agent-on').getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('says where the bridge stands', () => {
+    const base = { on: true, agents: [], desktop: false } as const
+    expect(outsideAgentStatus({ ...base, on: false, status: 'off' })).toBe('No agent outside the app can reach it.')
+    // In a browser the person starts the bridge; the desktop app is only a moment from having it.
+    expect(outsideAgentStatus({ ...base, status: 'looking' })).toBe('No bridge found. Run npm run bridge.')
+    expect(outsideAgentStatus({ ...base, status: 'looking', desktop: true })).toBe('Looking for the bridge…')
+    expect(outsideAgentStatus({ ...base, status: 'connected' })).toBe('Bridge ready. No agent yet.')
+    expect(outsideAgentStatus({ ...base, status: 'connected', agents: ['Claude Code'] })).toBe('Claude Code connected.')
+    expect(outsideAgentStatus({ ...base, status: 'connected', agents: ['Claude Code', 'codex'] })).toBe(
+      'Claude Code, codex connected.',
+    )
+  })
+
+  it('has no line to copy until the bridge has said where it is', () => {
+    const { toggle } = setup({ outsideAgent: { on: true, status: 'looking' } })
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('outside-agent-copy-claude-code')).toBeNull()
+    expect(screen.queryByTestId('outside-agent-copy-codex')).toBeNull()
+  })
+
+  it('copies the line that connects Claude Code or Codex, and says so', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    try {
+      const { toggle } = setup({ outsideAgent: { on: true, status: 'connected', commands: COMMANDS } })
+      fireEvent.click(toggle)
+      const claude = screen.getByTestId('outside-agent-copy-claude-code')
+      expect(claude.textContent).toBe('Copy line for Claude Code')
+      expect(claude.title).toContain(COMMANDS.claudeCode)
+      fireEvent.click(claude)
+      expect(writeText).toHaveBeenLastCalledWith(COMMANDS.claudeCode)
+      expect((await screen.findByText('Copied')).getAttribute('data-testid')).toBe('outside-agent-copy-claude-code')
+      // Copying is not leaving: the panel stays for the other line.
+      expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+
+      fireEvent.click(screen.getByTestId('outside-agent-copy-codex'))
+      expect(writeText).toHaveBeenLastCalledWith(COMMANDS.codex)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('hides the lines while it is switched off', () => {
+    const { toggle } = setup({ outsideAgent: { on: false, status: 'off', commands: COMMANDS } })
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('outside-agent-copy-claude-code')).toBeNull()
   })
 })
 

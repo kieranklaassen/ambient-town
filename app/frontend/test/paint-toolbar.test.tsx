@@ -16,6 +16,7 @@ import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
 import PaintToolbar from '@/pages/live/paint-toolbar'
 import { PAINT_TOOLS, TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
+import { proposalHint, type Proposal } from '@/pages/live/proposals'
 import StrokeHandles, {
   AutomationGuide,
   FADE_KNOB_PX,
@@ -23,7 +24,7 @@ import StrokeHandles, {
   LEVEL_GRIP_HEIGHT_PX,
   LEVEL_POINT_INFO,
 } from '@/pages/live/stroke-handles'
-import Timeline, { fieldInfo, strokeInfo } from '@/pages/live/timeline'
+import Timeline, { fieldInfo, proposalInfo, strokeInfo } from '@/pages/live/timeline'
 import { strokeNotes } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import {
@@ -77,6 +78,9 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onDepthChange: vi.fn(),
     mixShown: false,
     onMixShownChange: vi.fn(),
+    proposed: 0,
+    onKeepProposed: vi.fn(),
+    onDropProposed: vi.fn(),
     ...overrides,
   }
   render(<PaintToolbar {...props} />)
@@ -111,6 +115,37 @@ describe('PaintToolbar Mix cell', () => {
     toolbar({ mixShown: true })
     expect(undescribedControls(document.body)).toEqual([])
     expect(infoOf('mixer-toggle')?.text).toMatch(/shows the chain again/)
+  })
+
+  it('says what the count of ghosts and Keep all and Drop all do, while ghosts wait', () => {
+    toolbar({ proposed: 3 })
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('proposals-count')).toMatchObject({
+      title: 'Proposed strokes',
+      text: expect.stringMatching(/^How many strokes an agent has proposed/),
+    })
+    expect(infoOf('proposals-keep')?.text).toMatch(/one undo step\.$/)
+    expect(infoOf('proposals-drop')?.text).toMatch(/^Drops every proposed stroke/)
+  })
+})
+
+describe('PaintToolbar proposals', () => {
+  it('says nothing of proposals while none wait', () => {
+    toolbar()
+    expect(screen.queryByTestId('proposals-bar')).toBeNull()
+  })
+
+  it('counts the ghosts on the field and answers them all at once', () => {
+    const props = toolbar({ proposed: 3 })
+    expect(screen.getByTestId('proposals-count').textContent).toBe('3 proposed')
+    expect(screen.getByTestId('proposals-keep').textContent).toBe('Keep all')
+    expect(screen.getByTestId('proposals-drop').textContent).toBe('Drop all')
+
+    fireEvent.click(screen.getByTestId('proposals-keep'))
+    expect(props.onKeepProposed).toHaveBeenCalledTimes(1)
+    expect(props.onDropProposed).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('proposals-drop'))
+    expect(props.onDropProposed).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -991,6 +1026,63 @@ describe('The field in the info view', () => {
         )
         over(200, 80)
         expect(entry()).toEqual(LEVEL_POINT_INFO)
+      })
+    } finally {
+      measure.mockRestore()
+    }
+  })
+
+  it('has the field and a stroke under a ghost speak for the ghost while the pointer is over it', () => {
+    // A ghost over the same place as the stroke: 8 s from 4 s on rows 3 and 4, 100 to 300 px across.
+    const clip = stroke()
+    const proposal: Proposal = {
+      id: 'ghost-1',
+      stroke: stroke({ id: 'ghost-1', name: 'swell' }),
+      note: 'a swell into the second half.',
+      by: 'Claude Code',
+      at: 0,
+    }
+    expect(proposalInfo('paint', proposal)).toEqual({
+      title: 'Proposed stroke',
+      text: 'swell, proposed: a ghost that does not sound and is not saved until you keep it.\nClaude Code: a swell into the second half. Click or drag over it to keep it.',
+    })
+    for (const { tool } of PAINT_TOOLS) {
+      expect(proposalInfo(tool, proposal).text.split('\n')[1], tool).toBe(proposalHint(proposal, tool))
+      expect(proposalInfo(tool, { ...proposal, note: 'x'.repeat(140) }).text.length, tool).toBeLessThanOrEqual(310)
+    }
+
+    const measure = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const box =
+          this.dataset.testid === 'timeline-surface'
+            ? { left: 0, top: 0, width: 800, height: 30 * ROW_PX }
+            : { left: 0, top: 0, width: 0, height: 0 }
+        return { ...box, right: box.left + box.width, bottom: box.top + box.height } as DOMRect
+      })
+    try {
+      laidOut(() => {
+        const onProposalHover = vi.fn()
+        const { view } = field({ regions: [clip], proposals: [proposal], tool: 'erase', onProposalHover })
+        expect(undescribedControls(view.container)).toEqual([])
+        const whole = { hasBrush: true, trimmable: true }
+        const stood = { title: 'Stroke', text: strokeInfo('erase', null, whole).info }
+        expect(infoOf('timeline-clip')).toEqual(stood)
+        expect(infoOf('timeline-surface')).toEqual(fieldInfo('erase', { hasBrush: true, depth: 1 }))
+
+        // The ghost draws over the stroke and takes no pointer: the pointer is on the stroke, and on the ghost.
+        // A row is as high as the pane makes it, so the place is counted in rows.
+        const rowPx = Number(screen.getByTestId('timeline-surface').dataset.rowPx)
+        fireEvent.pointerMove(screen.getByTestId('timeline-clip'), { clientX: 200, clientY: 3.5 * rowPx, pointerId: 1 })
+        expect(onProposalHover).toHaveBeenLastCalledWith(proposal)
+        expect(infoOf('timeline-clip')).toEqual(proposalInfo('erase', proposal))
+        expect(infoOf('timeline-surface')).toEqual(proposalInfo('erase', proposal))
+
+        // Off the ghost, each says what it is again.
+        fireEvent.pointerMove(screen.getByTestId('timeline-surface'), { clientX: 600, clientY: 10 * rowPx, pointerId: 1 })
+        expect(onProposalHover).toHaveBeenLastCalledWith(null)
+        expect(infoOf('timeline-clip')).toEqual(stood)
+        expect(infoOf('timeline-surface')).toEqual(fieldInfo('erase', { hasBrush: true, depth: 1 }))
       })
     } finally {
       measure.mockRestore()

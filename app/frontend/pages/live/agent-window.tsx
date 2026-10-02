@@ -50,6 +50,7 @@ const CALLER_LABELS: Record<ToolCaller, string | null> = {
   window: null,
   webmcp: 'WebMCP',
   script: 'script',
+  bridge: 'outside',
 }
 
 interface Place {
@@ -120,7 +121,8 @@ interface ToolRowProps {
 function ToolRow({ activity, model, flush }: ToolRowProps) {
   const [open, setOpen] = useState(false)
   const { outcome } = activity
-  const caller = CALLER_LABELS[activity.caller]
+  // An agent that came over the bridge and said who it is goes by its own name.
+  const caller = activity.agent ?? CALLER_LABELS[activity.caller]
   const summary = summarizeArguments(activity.arguments)
   const undo = model.undoFor(activity)
   return (
@@ -163,7 +165,9 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
                 'Outside agent',
                 activity.caller === 'webmcp'
                   ? 'Asked for by an agent outside this window, through WebMCP: an assistant built into the browser, for instance.'
-                  : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
+                  : activity.caller === 'bridge'
+                    ? 'Asked for by an agent outside the app, such as Claude Code or Codex, over the bridge on this machine. It goes by the name it gave. The switch is Outside agent in Settings.'
+                    : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
               )}
             >
               {caller}

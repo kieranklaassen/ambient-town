@@ -11,6 +11,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
+import type { OutsideAgent } from './use-outside-agent'
 
 interface SettingsMenuProps {
   open: boolean
@@ -19,6 +20,8 @@ interface SettingsMenuProps {
   onSchemeChange: (scheme: Scheme) => void
   /** Opens the keyboard shortcut sheet. */
   onShortcuts: () => void
+  /** The local bridge an agent outside the app comes in over. */
+  outsideAgent: OutsideAgent
   /** There is at least one stroke to take off the field. */
   canClear: boolean
   onClear: () => void
@@ -58,9 +61,142 @@ export function panelFocusStep(
   return (at + (forward ? 1 : -1) + count) % count
 }
 
+/** Where the bridge stands, in a line under its switch. */
+export function outsideAgentStatus(agent: Pick<OutsideAgent, 'on' | 'status' | 'agents' | 'desktop'>): string {
+  if (!agent.on) return 'No agent outside the app can reach it.'
+  if (agent.status !== 'connected') {
+    return agent.desktop ? 'Looking for the bridge…' : 'No bridge found. Run npm run bridge.'
+  }
+  if (agent.agents.length === 0) return 'Bridge ready. No agent yet.'
+  return `${agent.agents.join(', ')} connected.`
+}
+
+/** What each side of the switch does, and whether it is the side that is set. */
+function outsideAgentSwitchInfo(on: boolean, agent: Pick<OutsideAgent, 'on' | 'desktop'>): string {
+  if (on) {
+    return infoText(
+      'Lets an agent outside the app work in it over the bridge on this machine. What it suggests for the field arrives as ghost strokes that you keep or drop.',
+      agent.on
+        ? 'It is on.'
+        : agent.desktop
+          ? 'The desktop app runs the bridge itself.'
+          : 'In a browser, start the bridge first: npm run bridge.',
+    )
+  }
+  return infoText(
+    'Shuts the bridge: no agent outside the app can reach it. The agent window is not touched.',
+    !agent.on && 'It is off.',
+  )
+}
+
+/** What the line under the switch is telling, at more length than the line has. */
+function outsideAgentStatusInfo(agent: Pick<OutsideAgent, 'on' | 'status' | 'agents' | 'desktop'>): string {
+  if (!agent.on) return 'The switch is off, so the app is not looking for the bridge and no outside agent can reach it.'
+  if (agent.status !== 'connected') {
+    return agent.desktop
+      ? 'The app is looking for the bridge that the desktop app runs. It keeps trying until it finds it.'
+      : 'Nothing answers on this machine. Run npm run bridge in a terminal in the app folder; the app keeps trying until it finds it.'
+  }
+  if (agent.agents.length === 0) {
+    return 'The bridge is running and the app is on it, but no agent has come yet. The rows below copy the line that points one here.'
+  }
+  return 'The agents on the bridge now, by the name each gave. What they do shows for a moment in the top bar and as steps in the agent window.'
+}
+
+/** How long a copy row says Copied. */
+const COPIED_MS = 1500
+
+/**
+ * The outside agent's rows: the switch, where the bridge stands, and the
+ * line to run in a terminal so Claude Code or Codex finds the app.
+ */
+function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
+  const [copied, setCopied] = useState<string | null>(null)
+  useEffect(() => {
+    if (copied === null) return
+    const timer = setTimeout(() => setCopied(null), COPIED_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  function copy(which: string, text: string) {
+    void navigator.clipboard?.writeText(text).then(
+      () => setCopied(which),
+      // No clipboard here: the line is in the row's title to read off.
+      () => {},
+    )
+  }
+
+  const commands = agent.on ? agent.commands : null
+  return (
+    <>
+      <p
+        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps(
+          'Outside agent',
+          'Whether an agent outside the app, such as Claude Code or Codex, may work in it. It reaches the app over a bridge on this machine and uses the same tools as the agent window.',
+        )}
+      >
+        Outside agent
+      </p>
+      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Outside agent">
+        {[false, true].map((on) => (
+          <button
+            key={String(on)}
+            type="button"
+            role="radio"
+            aria-checked={agent.on === on}
+            onClick={() => agent.setOn(on)}
+            title={
+              on
+                ? 'Let an agent outside the app, such as Claude Code or Codex, work in it over the bridge on this machine'
+                : 'Shut the bridge: no agent outside the app can reach it'
+            }
+            className={`al-cell w-[90px] last:border-r-0 ${agent.on === on ? 'al-cell--on' : ''}`}
+            data-testid={`outside-agent-${on ? 'on' : 'off'}`}
+            {...infoProps(on ? 'Outside agent on' : 'Outside agent off', outsideAgentSwitchInfo(on, agent))}
+          >
+            {on ? 'On' : 'Off'}
+          </button>
+        ))}
+      </div>
+      <p
+        className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+        role="status"
+        data-testid="outside-agent-status"
+        data-status={agent.status}
+        {...infoProps('Bridge', outsideAgentStatusInfo(agent))}
+      >
+        {outsideAgentStatus(agent)}
+      </p>
+      {commands &&
+        (
+          [
+            ['claude-code', 'Copy line for Claude Code', commands.claudeCode],
+            ['codex', 'Copy line for Codex', commands.codex],
+          ] as const
+        ).map(([which, label, line]) => (
+          <button
+            key={which}
+            type="button"
+            onClick={() => copy(which, line)}
+            className="al-tab w-full"
+            title={`Run once in a terminal: ${line}`}
+            data-testid={`outside-agent-copy-${which}`}
+            {...infoProps(
+              label,
+              `Copies the line that tells ${which === 'codex' ? 'Codex' : 'Claude Code'} where the app is. Run it once in a terminal; after that the agent finds the app whenever this switch is on.`,
+            )}
+          >
+            {copied === which ? 'Copied' : label}
+          </button>
+        ))}
+    </>
+  )
+}
+
 /**
  * The header's last cell and the panel it opens: the colour scheme, the
- * shortcut sheet, clearing the field and signing out. The header clips what
+ * shortcut sheet, the outside agent, clearing the field and signing out. The header clips what
  * hangs out of it, so the panel is rendered into the shell beside it, where
  * the scheme's colours still reach it.
  */
@@ -70,6 +206,7 @@ export default function SettingsMenu({
   scheme,
   onSchemeChange,
   onShortcuts,
+  outsideAgent,
   canClear,
   onClear,
   onSignOut,
@@ -209,6 +346,7 @@ export default function SettingsMenu({
               Keyboard shortcuts
               <kbd className="font-mono text-[10px] text-al-dim">?</kbd>
             </button>
+            <OutsideAgentRows agent={outsideAgent} />
             <button
               type="button"
               onClick={() => run(onClear)}

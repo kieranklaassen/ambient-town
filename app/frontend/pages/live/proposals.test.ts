@@ -1,0 +1,274 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  ANSWERED_KEPT,
+  MAX_WAITING,
+  Proposals,
+  proposalAt,
+  proposalHint,
+  proposalsUnderErase,
+  proposedLabel,
+  type Proposal,
+} from './proposals'
+import { createSampleRegion, type SampleRegion } from './timeline-model'
+
+function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
+  return {
+    ...createSampleRegion({ sampleId: 7, name: 'Glass pad', url: '/pad.wav', startSec: 4, row: 2, rows: 2 }),
+    durationSec: 8,
+    sourceDurationSec: 8,
+    ...overrides,
+  }
+}
+
+function proposal(overrides: Partial<SampleRegion> = {}, note: string | null = null): Proposal {
+  const region = stroke(overrides)
+  return { id: region.id, stroke: region, note, by: 'Claude Code', at: 0 }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('Proposals', () => {
+  it('holds proposed strokes under the id each keeps as a stroke, in the order given', () => {
+    const proposals = new Proposals()
+    const first = stroke()
+    const second = stroke({ startSec: 16 })
+    const added = proposals.propose(
+      [
+        { stroke: first, note: 'a swell' },
+        { stroke: second, note: null },
+      ],
+      'Claude Code',
+    )
+    expect(added.map((entry) => entry.id)).toEqual([first.id, second.id])
+    expect(proposals.snapshot.waiting).toEqual(added)
+    expect(added[0]).toMatchObject({ stroke: first, note: 'a swell', by: 'Claude Code' })
+    expect(proposals.snapshot.answered).toEqual([])
+    expect(proposals.room).toBe(MAX_WAITING - 2)
+  })
+
+  it('tells its listeners of every change, and of nothing when nothing changed', () => {
+    const proposals = new Proposals()
+    const heard = vi.fn()
+    const stop = proposals.onChange(heard)
+    proposals.propose([], 'Claude Code')
+    expect(heard).not.toHaveBeenCalled()
+    const [added] = proposals.propose([{ stroke: stroke(), note: null }], 'Claude Code')
+    expect(heard).toHaveBeenCalledTimes(1)
+    proposals.answer(['no-such-proposal'], 'kept', 'person')
+    expect(heard).toHaveBeenCalledTimes(1)
+    proposals.answer([added.id], 'dropped', 'person')
+    expect(heard).toHaveBeenCalledTimes(2)
+    stop()
+    proposals.propose([{ stroke: stroke(), note: null }], 'Claude Code')
+    expect(heard).toHaveBeenCalledTimes(2)
+  })
+
+  it('hands back what was answered, in the order proposed, and remembers the answer', () => {
+    const proposals = new Proposals()
+    const [a, b, c] = proposals.propose(
+      [{ stroke: stroke(), note: null }, { stroke: stroke(), note: null }, { stroke: stroke(), note: null }],
+      'Claude Code',
+    )
+    const kept = proposals.answer([c.id, a.id], 'kept', 'person')
+    expect(kept.map((entry) => entry.id)).toEqual([a.id, c.id])
+    expect(proposals.snapshot.waiting.map((entry) => entry.id)).toEqual([b.id])
+    expect(proposals.snapshot.answered).toMatchObject([
+      { id: a.id, soundId: 7, name: 'Glass pad', answer: 'kept', by: 'person' },
+      { id: c.id, answer: 'kept', by: 'person' },
+    ])
+
+    proposals.answer([b.id], 'dropped', 'agent')
+    expect(proposals.snapshot.waiting).toEqual([])
+    expect(proposals.snapshot.answered[2]).toMatchObject({ id: b.id, answer: 'dropped', by: 'agent' })
+  })
+
+  it('answers a proposal once: a second answer finds nothing waiting', () => {
+    const proposals = new Proposals()
+    const [added] = proposals.propose([{ stroke: stroke(), note: null }], 'Claude Code')
+    expect(proposals.answer([added.id], 'kept', 'person')).toHaveLength(1)
+    expect(proposals.answer([added.id], 'dropped', 'person')).toEqual([])
+    expect(proposals.snapshot.answered).toHaveLength(1)
+    expect(proposals.snapshot.answered[0].answer).toBe('kept')
+  })
+
+  it('remembers only the latest answers', () => {
+    const proposals = new Proposals()
+    for (let round = 0; round < 3; round += 1) {
+      const added = proposals.propose(
+        Array.from({ length: 30 }, () => ({ stroke: stroke(), note: null })),
+        'Claude Code',
+      )
+      proposals.answer(
+        added.map((entry) => entry.id),
+        'dropped',
+        'person',
+      )
+    }
+    expect(proposals.snapshot.answered).toHaveLength(ANSWERED_KEPT)
+  })
+
+  it('gives a ghost laid down before its sound was decoded the sound’s real length', () => {
+    const proposals = new Proposals()
+    const pending = createSampleRegion({ sampleId: 7, name: 'Glass pad', url: '/pad.wav', startSec: 4 })
+    const fixed = { ...stroke({ durationSec: 3, fixedLength: true }), sourceDurationSec: null }
+    const other = createSampleRegion({ sampleId: 8, name: 'Rain', url: '/rain.wav', startSec: 0 })
+    proposals.propose(
+      [{ stroke: pending, note: null }, { stroke: fixed, note: null }, { stroke: other, note: null }],
+      'Claude Code',
+    )
+    proposals.sourceLoaded(7, 12)
+    const [first, second, third] = proposals.snapshot.waiting.map((entry) => entry.stroke)
+    expect(first).toMatchObject({ durationSec: 12, sourceDurationSec: 12 })
+    // Proposed at a length, it keeps it.
+    expect(second).toMatchObject({ durationSec: 3, sourceDurationSec: 12 })
+    expect(third.sourceDurationSec).toBeNull()
+
+    const before = proposals.snapshot
+    proposals.sourceLoaded(7, 12)
+    expect(proposals.snapshot).toBe(before)
+  })
+
+  it('drops what was proposed with a sound that is deleted', () => {
+    const proposals = new Proposals()
+    const [gone, stays] = proposals.propose(
+      [{ stroke: stroke({ sampleId: 7 }), note: null }, { stroke: stroke({ sampleId: 8 }), note: null }],
+      'Claude Code',
+    )
+    proposals.dropSound(7)
+    expect(proposals.snapshot.waiting.map((entry) => entry.id)).toEqual([stays.id])
+    expect(proposals.snapshot.answered).toMatchObject([{ id: gone.id, answer: 'dropped' }])
+  })
+
+  describe('waiting for the answer', () => {
+    it('is answered at once when none of them waits', async () => {
+      const proposals = new Proposals()
+      expect(await proposals.answered([], 1000)).toBe(true)
+      expect(await proposals.answered(['long-gone'], 1000)).toBe(true)
+    })
+
+    it('does not wait when given no time', async () => {
+      const proposals = new Proposals()
+      const [added] = proposals.propose([{ stroke: stroke(), note: null }], 'Claude Code')
+      expect(await proposals.answered([added.id], 0)).toBe(false)
+    })
+
+    it('resolves when the last of them is answered, not before', async () => {
+      const proposals = new Proposals()
+      const [a, b] = proposals.propose(
+        [{ stroke: stroke(), note: null }, { stroke: stroke(), note: null }],
+        'Claude Code',
+      )
+      let done: boolean | null = null
+      void proposals.answered([a.id, b.id], 60_000).then((value) => {
+        done = value
+      })
+      proposals.answer([a.id], 'kept', 'person')
+      await Promise.resolve()
+      expect(done).toBeNull()
+      proposals.answer([b.id], 'dropped', 'person')
+      await Promise.resolve()
+      expect(done).toBe(true)
+    })
+
+    it('gives up when the time runs out, and stops listening', async () => {
+      vi.useFakeTimers()
+      const proposals = new Proposals()
+      const [added] = proposals.propose([{ stroke: stroke(), note: null }], 'Claude Code')
+      const waited = proposals.answered([added.id], 5000)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await waited).toBe(false)
+      expect(proposals.snapshot.waiting).toHaveLength(1)
+    })
+
+    it('is not ended by a proposal made after the wait began', async () => {
+      const proposals = new Proposals()
+      const [first] = proposals.propose([{ stroke: stroke(), note: null }], 'Claude Code')
+      const waited = proposals.answered([first.id], 60_000)
+      proposals.propose([{ stroke: stroke(), note: null }], 'Codex')
+      proposals.answer([first.id], 'kept', 'person')
+      expect(await waited).toBe(true)
+      expect(proposals.snapshot.waiting).toHaveLength(1)
+    })
+  })
+})
+
+describe('proposalAt', () => {
+  // Rows 2 and 3, seconds 4 to 12.
+  const under = proposal()
+  // Rows 3 and 4, seconds 10 to 14: laid down later, so drawn on top.
+  const over = proposal({ startSec: 10, durationSec: 4, row: 3 })
+  const waiting = [under, over]
+
+  it('finds the ghost under a point', () => {
+    expect(proposalAt(waiting, 5, 2)).toBe(under)
+    expect(proposalAt(waiting, 13, 4)).toBe(over)
+  })
+
+  it('takes the one drawn on top where two overlap', () => {
+    expect(proposalAt(waiting, 11, 3)).toBe(over)
+    expect(proposalAt(waiting, 11, 2)).toBe(under)
+  })
+
+  it('finds none off their rows or past their ends', () => {
+    expect(proposalAt(waiting, 5, 1)).toBeNull()
+    expect(proposalAt(waiting, 5, 4)).toBeNull()
+    expect(proposalAt(waiting, 3.9, 2)).toBeNull()
+    // A stroke ends where the next second starts.
+    expect(proposalAt(waiting, 12, 2)).toBeNull()
+    expect(proposalAt([], 5, 2)).toBeNull()
+  })
+})
+
+describe('proposalsUnderErase', () => {
+  const early = proposal({ startSec: 0, durationSec: 4, row: 0, rows: 1 })
+  const late = proposal({ startSec: 8, durationSec: 4, row: 0, rows: 2 })
+  const below = proposal({ startSec: 0, durationSec: 16, row: 5, rows: 1 })
+  const waiting = [early, late, below]
+
+  it('takes every ghost the drag passes on its row, in either direction', () => {
+    expect(proposalsUnderErase(waiting, 0, 2, 9)).toEqual([early, late])
+    expect(proposalsUnderErase(waiting, 0, 9, 2)).toEqual([early, late])
+    expect(proposalsUnderErase(waiting, 1, 0, 16)).toEqual([late])
+    expect(proposalsUnderErase(waiting, 5, 6, 7)).toEqual([below])
+  })
+
+  it('leaves a ghost the drag only reaches the edge of', () => {
+    expect(proposalsUnderErase(waiting, 0, 4, 8)).toEqual([])
+    expect(proposalsUnderErase(waiting, 3, 0, 16)).toEqual([])
+  })
+})
+
+describe('what the toolbar says', () => {
+  it('counts the ghosts', () => {
+    expect(proposedLabel(1)).toBe('1 proposed')
+    expect(proposedLabel(12)).toBe('12 proposed')
+  })
+
+  it('reads out who proposed a ghost and why, then what the tool in hand does to it', () => {
+    const noted = proposal({}, 'a swell into the second half')
+    expect(proposalHint(noted, 'paint')).toBe(
+      'Claude Code: a swell into the second half. Click or drag over it to keep it.',
+    )
+    expect(proposalHint(noted, 'erase')).toBe(
+      'Claude Code: a swell into the second half. Click or drag over it to drop it.',
+    )
+    expect(proposalHint(noted, 'select')).toBe(
+      'Claude Code: a swell into the second half. Click to hear its sound. Paint over it to keep it, erase it to drop it.',
+    )
+  })
+
+  it('does not double the full stop of a note that brings its own', () => {
+    expect(proposalHint(proposal({}, 'More air here. '), 'paint')).toBe(
+      'Claude Code: More air here. Click or drag over it to keep it.',
+    )
+  })
+
+  it('names the proposer alone when there is no note', () => {
+    expect(proposalHint(proposal(), 'automate')).toBe(
+      'Proposed by Claude Code. Paint over it to keep it, erase it to drop it.',
+    )
+  })
+})

@@ -31,6 +31,8 @@ import { keyLine } from './info-keys'
 
 An entry on a pane is what its empty space says; each control inside still needs its own.
 
+Something drawn on the field that takes no pointer of its own cannot carry an entry the view would find. What lies under it speaks for it instead: while the pointer is over a ghost stroke, the field and any stroke under the ghost carry the ghost's entry (`proposalInfo` in `timeline.tsx`), and take their own back when it moves off.
+
 ## The rule, and the test that holds it
 
 Every control has an entry of its own. `undescribedControls(root)` in `app/frontend/test/info-coverage.ts` lists the controls under `root` that have none (a tooltip does not count, nor does the text of a pane with other controls in it), and the component tests end with
