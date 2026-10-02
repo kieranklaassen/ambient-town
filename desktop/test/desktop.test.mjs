@@ -336,9 +336,13 @@ describe('Ambient Live desktop', { skip }, () => {
     assert.match(await panel.getByTestId('performance-load').textContent(), /^Load\d/)
     // Electron's Chromium counts the moments the output ran dry.
     assert.match(await panel.getByTestId('performance-dropouts').textContent(), /^Dropouts\d/)
+    // The plug-in is listed by its name, with the engine's own devices: from
+    // the first reading taken after it was loaded, so within a second.
+    await panel
+      .getByTestId('performance-device')
+      .filter({ hasText: 'LiveMix Test Gain' })
+      .waitFor({ timeout: 10000 })
     const text = await panel.textContent()
-    // The plug-in is listed by its name, with the engine's own devices.
-    assert.match(text, /LiveMix Test Gain/)
     assert.match(text, /Plug-in host, of one core/)
     assert.match(text, /Load is measured/)
     await page.keyboard.press('Escape')
