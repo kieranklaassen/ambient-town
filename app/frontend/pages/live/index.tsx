@@ -1350,7 +1350,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     storage: browserStorage(),
     inputLatencySec: () => input.compensationRef.current.sec,
     inputOn: input.capture.enabled,
-    recording: recording.state !== 'idle',
+    // Only once a take is really being recorded: a Record press that is still
+    // opening the input, or that fails, keeps nothing and takes nothing away.
+    recording: recording.state === 'recording' || recording.state === 'finishing',
     takeIds: takes.ids,
     takesReady: takes.ready,
     nextColour: (brushColours.size % BRUSH_COLOURS) + 1,

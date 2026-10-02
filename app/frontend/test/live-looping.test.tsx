@@ -29,7 +29,7 @@ import { strokePlace } from '@/pages/live/paint-depth'
 import { regionToClip } from '@/pages/live/regions-to-clips'
 import SampleBrowser from '@/pages/live/sample-browser'
 import { TAKE_ROWS } from '@/pages/live/take-rows'
-import { LOOP_LENGTH_SEC, type SampleRegion } from '@/pages/live/timeline-model'
+import { LOOP_LENGTH_SEC, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Transport, { RECORD_TITLES, type TransportState } from '@/pages/live/transport'
 import { inputDevices } from '@/pages/live/use-live-input'
@@ -697,6 +697,20 @@ describe('useLiveRecording', () => {
       ['Take 1', 0],
       ['Take 2', TAKE_ROWS],
     ])
+  })
+
+  it('finds a line again for a layer a tempo change moved along the loop', async () => {
+    const { hook, arrangement, layer, land, progress } = setup()
+    await act(() => hook.result.current.start())
+    // A stroke painted clear of where the layer is being played, from 10 s on.
+    arrangement.strokes = [
+      createSampleRegion({ sampleId: 99, name: 'pad', url: 'pad.wav', startSec: 2, durationSec: 4, row: 0, rows: TAKE_ROWS }),
+    ]
+    await progress(0, 10, 2)
+    expect(hook.result.current.strokes[0]!.row).toBe(0)
+    // A faster tempo puts the beat it was played on at 3 s, where that stroke is: it goes a line down.
+    await land(layer(0, 3, 2))
+    expect(arrangement.strokes[1]).toMatchObject({ sampleId: takeSampleId(1), startSec: 3, row: TAKE_ROWS })
   })
 
   it('lets the earlier layers of a recording sink back as each new one lands', async () => {

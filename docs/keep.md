@@ -150,10 +150,12 @@ loop.
   `LiveEngine.noteOn` and `noteOff`, which everything that plays the
   instrument goes through.
 - `LiveEngine.keepInputBuffer()` makes a second one, with a recorder of its
-  own, for the live input beside the keys. `use-keep.ts` asks for it once the
-  input is on and Keep is set to Played, and merges what the two hold into
-  one list of ghosts, each with the channel it is from. `holdKeepInput` keeps
-  the input out of both while a take is recorded.
+  own, for the live input beside the keys. It holds the input under Played and
+  under Input alike, so pointing Keep from the one to the other keeps what it
+  has heard. `use-keep.ts` asks for it once the input is on and Keep listens
+  to it, and merges what the two buffers hold into one list of ghosts, each
+  with the channel it is from. `holdKeepInput` keeps the input out of it
+  while a take is recorded.
 - A buffer told its channel is `measured` (the input) reads silence off the
   floor it keeps (`KeepBuffer.level` and `silencePeak`); the plan in
   `keep-plan.ts` is the same for both.

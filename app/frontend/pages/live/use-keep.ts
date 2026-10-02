@@ -306,11 +306,16 @@ const NOTHING_HELD: Held = { ghosts: [], keeping: [] }
 
 /**
  * What Keep holds, from what its buffers last said: the first buffer's
- * channel, and after it the live input's own while everything played is kept.
+ * channel, and the live input from the buffer of its own that holds it in
+ * both the choices that listen to it.
  */
 function heldBy(source: KeepSource, first: Heard, input: Heard): Held {
   const heard: [KeepChannel, Heard][] =
-    source === 'played' ? [['keys', first], ['input', input]] : [[source, first]]
+    source === 'played'
+      ? [['keys', first], ['input', input]]
+      : source === 'input'
+        ? [['input', input]]
+        : [[source, first]]
   const ghosts: PlayedGhost[] = []
   const keeping: SectionName[] = []
   for (const [from, { ghosts: sections, keeping: section }] of heard) {
@@ -396,7 +401,7 @@ export function useKeep(options: UseKeepOptions) {
     return made
   }, [engineRef, say])
 
-  /** The live input's own buffer, beside the keys' while everything played is kept. */
+  /** The live input's own buffer, which holds it in both the choices that listen to it. */
   const inputBuffer = useCallback(async (): Promise<KeepBuffer | null> => {
     const engine = engineRef.current
     if (!engine) return null
@@ -430,7 +435,7 @@ export function useKeep(options: UseKeepOptions) {
   // And the live input from the moment it is on, once it has been on at all.
   const { inputOn = false, recording = false } = options
   useEffect(() => {
-    if (!started || !inputOn || source !== 'played') return
+    if (!started || !inputOn || !keepChannels(source).includes('input')) return
     void inputBuffer().catch(() => {
       // Without it the keys are still kept.
     })
@@ -511,8 +516,8 @@ export function useKeep(options: UseKeepOptions) {
     try {
       const rolling = await buffer()
       if (!rolling) return refuse('Audio has not started yet.', true)
-      // The live input's own buffer, once the input has been on while everything played is kept.
-      const beside = kept === 'played' ? inputBufferRef.current : null
+      // The live input's own buffer, once the input has been on while Keep listens to it.
+      const beside = keepChannels(kept).includes('input') ? inputBufferRef.current : null
       let cut: { phrase: KeptPhrase | null; from: KeepChannel }[]
       if (named === undefined) {
         // Each channel waits for its own sound to die away, side by side.
@@ -522,7 +527,7 @@ export function useKeep(options: UseKeepOptions) {
           ...input.map((phrase) => ({ phrase, from: 'input' as const })),
         ]
       } else {
-        const holder = kept === 'played' && named.from === 'input' ? beside : rolling
+        const holder = named.from === 'input' && beside ? beside : rolling
         cut = [{ phrase: holder ? await holder.keep(named.section) : null, from: named.from }]
       }
       const gone = left()

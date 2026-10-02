@@ -206,8 +206,20 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         return
       }
       const { sampleId, name } = stroke
+      // A layer a tempo change moved lands on another stretch of the loop than
+      // the one its stroke was drawn on: its line is found again there, so it
+      // does not share one with a stroke it now overlaps.
+      const row =
+        layer.startSec === stroke.startSec
+          ? stroke.row
+          : takeRow(
+              [...arrangement.strokes, ...passesRef.current.values()].filter((laid) => laid !== stroke),
+              layer.startSec,
+              Math.min(layer.durationSec, room),
+            )
       passesRef.current.set(layer.pass, {
         ...stroke,
+        row,
         startSec: layer.startSec,
         durationSec: layer.durationSec,
         landing: true,
@@ -236,7 +248,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           startSec: layer.startSec,
           durationSec: Math.min(layer.durationSec, room),
           sourceDurationSec: loaded.durationSec,
-          row: stroke.row,
+          row,
           rows: stroke.rows,
           fixedLength: true,
         })
