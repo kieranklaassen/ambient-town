@@ -70,6 +70,7 @@ import {
   type SampleRegion,
 } from './timeline-model'
 import {
+  ZOOM_MIN,
   followPlaying,
   followScroll,
   barLabel,
@@ -510,6 +511,9 @@ export default function Timeline({
       // Let go: where the end of the piece is in the pane now, before the loop is fitted again.
       const view = viewRef.current
       heldEndRef.current = view ? loopPxRef.current - view.scrollLeft : null
+      // Zoomed in, the end let go is a place looked at by hand: following
+      // waits there, as after a scroll, and does not turn back to the playhead.
+      if (zoomRef.current > ZOOM_MIN) onFollowHold('scroll')
       onGestureEnd()
     },
     onHold: () => onFollowHold('edit'),
