@@ -196,16 +196,44 @@ project's files (67 checks):
   the keys, undo, a reload, New with a Keep waiting and a note ringing, and
   the tape pushed 6% for seven seconds between two phrases.
 
+That script was written while Keep listened to the keys alone: two of its
+checks still expect `keys` as the default and the old refusal text, and want
+`played` and "Nothing was played" now.
+
+The live input, with a stand-in microphone in the same headless Chromium
+(`/mnt/project-files/ambient-live/live-capture/check.mjs`, 48 checks with
+those for Record in `docs/live-looping.md`). The microphone played two
+phrases every 16 seconds, 2.0 and 1.5 s long, over a steady hiss at −54 dB,
+which is twice what counts as silence on a channel made in the page:
+
+- Each phrase was a section of its own, four over one pass of the loop, 2.11
+  and 1.60 s long (the phrase with its lead and tail). Without the measured
+  floor the hiss would have made them one section 32 s long.
+- A phrase on the keys between two of them was held beside them. Keep laid
+  all five down in one undo step: `Keys 1`, `Input 2` to `Input 5`.
+- One pass later, with the input off so only the strokes sounded, each stroke
+  played what had come in 966 frames earlier than one loop on, which is the
+  round trip takes are moved by there (21.9 ms, estimated), to the frame;
+  correlation 0.9989, the fades at both ends being the rest. Between two
+  phrases the output read 0: none of the hiss was kept.
+- One section's corner kept that one and left the others; `keep_played` with
+  `at` and `from: "input"` kept one by name.
+- While a take was recorded nothing of the input was held, and what had been
+  held was let go; with the recording over it was held again.
+
 Not checked:
 
 - Nothing was listened to.
 - No MIDI keyboard, pedal or Push was plugged in. The pedal's press is tested
   as a function; the keyboard and Push reach the instrument by the same path
   as the notes the check played.
-- Keep from Input was not run with sound coming in. It is cut by the same
-  rules and moved earlier by the same round trip as a recorded take
-  (`docs/live-looping.md`).
-- The ghost's look had no round on the design canvas.
+- No real interface played into it. The 10 dB margin, the −40 dB ceiling and
+  the five seconds the floor takes to double are choices tested against a
+  made-up hiss, not against a preamp's hum or a room with a fan in it. Hum
+  that is louder than quiet playing would make one long section; a noise
+  gate on the input's chain, with `Rec: with FX`, is the way round it.
+- The ghost's look had no round on the design canvas, and an input's ghost
+  looks like the keys' without the notes.
 
 ## Not built
 

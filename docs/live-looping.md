@@ -236,6 +236,30 @@ held up for longer than its 0.2 s lookahead (it joins the clip late rather
 than skip it), so a stall of the page is the likely cause; it is not
 confirmed.
 
+Record on and off while the loop plays, 2026-10-02, on the same rig
+(`/mnt/project-files/ambient-live/live-capture/check.mjs`), the field flat
+and the input not monitored, so only strokes were at the output:
+
+| Check | Result |
+|---|---|
+| Record pressed on and, 0.9 s later, off, under a stroke that was playing | State `recording` then `idle`, the transport `playing` throughout. The 2.6 s of output round the presses against the same stretch one pass earlier: lag 0 frames, correlation 1.00000. |
+| The playhead across each press | Where the audio clock says it should be, within the 5 to 22 ms two separate reads of it are apart. |
+| F9, a recording that runs over the end of the loop, F9 | Recording throughout; the takes landed with the loop still playing. |
+| The playhead moved under a recording (5.1 s to 12 s) | Still recording. One stroke ends where the playhead left (5.16 s), the next starts where it was put (12.00 s). |
+| Tempo 120 to 100 and back under it | Still recording. The layer played at 120 lies from 12.00 to 28.44 s; the one played at 100 begins at 28.44 s, on the frame; the last begins where that one's beats end. No stroke has a length below nothing and none lies past the end. |
+| Stop | Ends the recording. |
+
+Before the fix for the tempo, the same run laid the 120 bpm layer at 10.02 s
+instead of 12.00 s and gave the 100 bpm layer a length of −2.15 s, and the
+arrangement refused to render from then on. That was there before this
+change for any recording a tempo change ended.
+
+Not run: Ableton Link, which lives in the desktop app. What it does to a
+recording is a `seek` when the field is more than 20 ms out (which is the
+move that was run) and a nudge that tells nobody when it is less. And the
+one wait in turning Record on, opening an input that was off, was only run
+against Chromium's stand-in device.
+
 Not checked, because a cloud machine has no interface and no ears: a real
 audio interface with a piano on it, the estimate against a measured round trip
 on real hardware, and how any of it sounds. Firefox and Safari were not run;
@@ -246,8 +270,8 @@ matters more.
 
 - Takes live in this browser's storage, not on the server and not in the
   saved arrangement file. Save the ones that matter as WAV.
-- The loop is 32 s; a recording follows it. There is no count-in and no
-  punch-in at a set bar.
+- A recording follows the loop. There is no count-in and no punch-in at a
+  set bar: Record goes on and off by hand.
 - The stand-in's first half second bypasses the take's own track. A new take
   has no effects there yet, so nothing is lost.
 - Recording `with FX` records the input's effects; the master reverb is after
