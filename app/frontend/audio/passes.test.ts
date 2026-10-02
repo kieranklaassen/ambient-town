@@ -1,0 +1,173 @@
+// The seed and the counted passes: everything left to chance is a function
+// of the two, so it can be asked again and gives the same answer.
+
+import { createScore, soundsOnPass } from '@kieranklaassen/live-mix'
+import { describe, expect, it } from 'vitest'
+
+import { LOOP_LENGTH_SEC } from './arrangement-score'
+import {
+  CHANCE_CHOICES,
+  DEFAULT_SEED,
+  MAX_EXPORT_PASSES,
+  SEED_MAX,
+  SEED_MIN,
+  anotherSeed,
+  chanceChoice,
+  chanceLabel,
+  clampChance,
+  clampExportPasses,
+  clampSeed,
+  driftRandom,
+  pieceSeconds,
+  readStoredExportPasses,
+  seedOf,
+  soundingPasses,
+  storeExportPasses,
+  strokeSounds,
+} from './passes'
+
+describe('the seed', () => {
+  it('is a whole number from 1 to 9999, whatever is typed', () => {
+    expect(clampSeed(7)).toBe(7)
+    expect(clampSeed(7.4)).toBe(7)
+    expect(clampSeed(0)).toBe(SEED_MIN)
+    expect(clampSeed(-3)).toBe(SEED_MIN)
+    expect(clampSeed(123_456)).toBe(SEED_MAX)
+    expect(clampSeed(Number.NaN)).toBe(DEFAULT_SEED)
+    expect(clampSeed(Infinity)).toBe(DEFAULT_SEED)
+  })
+
+  it('is read from the score, and is 0 for a piece saved before it had one', () => {
+    const score = createScore()
+    expect(seedOf(score)).toBe(0)
+    expect(seedOf({ ...score, transport: { ...score.transport, seed: 42 } })).toBe(42)
+  })
+
+  it('is replaced by another one, never the same, across the whole range', () => {
+    for (const current of [SEED_MIN, 2, 5000, SEED_MAX]) {
+      expect(anotherSeed(current, () => 0)).toBe(current === SEED_MIN ? SEED_MIN + 1 : SEED_MIN)
+      expect(anotherSeed(current, () => 0.999999)).toBe(current === SEED_MAX ? SEED_MAX - 1 : SEED_MAX)
+      for (let step = 0; step < 200; step += 1) {
+        const picked = anotherSeed(current, () => step / 200)
+        expect(picked).not.toBe(current)
+        expect(picked).toBeGreaterThanOrEqual(SEED_MIN)
+        expect(picked).toBeLessThanOrEqual(SEED_MAX)
+        expect(Number.isInteger(picked)).toBe(true)
+      }
+    }
+  })
+})
+
+describe('a stroke left to chance', () => {
+  const stroke = (id: string, chance: number) => ({ id, chance })
+
+  it('sounds on every pass at 1 and on none at 0', () => {
+    expect(soundingPasses(stroke('a', 1), 7, 12)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    expect(soundingPasses(stroke('a', 0), 7, 12)).toEqual([])
+  })
+
+  it('sounds on about its share of the passes', () => {
+    for (const { value } of CHANCE_CHOICES) {
+      const heard = soundingPasses(stroke('share', value), 3, 4000).length
+      expect(heard / 4000).toBeGreaterThan(value - 0.03)
+      expect(heard / 4000).toBeLessThan(value + 0.03)
+    }
+  })
+
+  it('is the same every time for one seed, and something else for another', () => {
+    const one = soundingPasses(stroke('a', 0.5), 7, 64)
+    expect(soundingPasses(stroke('a', 0.5), 7, 64)).toEqual(one)
+    expect(soundingPasses(stroke('a', 0.5), 8, 64)).not.toEqual(one)
+    // Two strokes of one piece do not move together.
+    expect(soundingPasses(stroke('b', 0.5), 7, 64)).not.toEqual(one)
+  })
+
+  it('keeps the passes it had when its chance is raised', () => {
+    const quarter = soundingPasses(stroke('a', 0.25), 7, 200)
+    const half = soundingPasses(stroke('a', 0.5), 7, 200)
+    const most = soundingPasses(stroke('a', 0.75), 7, 200)
+    for (const pass of quarter) expect(half).toContain(pass)
+    for (const pass of half) expect(most).toContain(pass)
+  })
+
+  it('asks what the scheduler asks: the page and the audio agree on every pass', () => {
+    for (let pass = 0; pass < 100; pass += 1) {
+      expect(strokeSounds(stroke('a', 2 / 3), pass, 11)).toBe(soundsOnPass({ id: 'a', chance: 2 / 3 }, pass, 11))
+    }
+  })
+
+  it('has a chance from 0 to 1, shown as the nearest choice or a percentage', () => {
+    expect(clampChance(1.4)).toBe(1)
+    expect(clampChance(-1)).toBe(0)
+    expect(clampChance(Number.NaN)).toBe(1)
+    expect(chanceChoice(1).label).toBe('Every pass')
+    expect(chanceChoice(0.66).label).toBe('2 in 3')
+    expect(chanceChoice(0.1).label).toBe('1 in 4')
+    expect(chanceLabel(1)).toBe('every pass')
+    expect(chanceLabel(2 / 3)).toBe('2 in 3')
+    expect(chanceLabel(0.25)).toBe('1 in 4')
+    expect(chanceLabel(0.6)).toBe('60%')
+  })
+})
+
+describe('where the piece is', () => {
+  it('is the passes gone by and the place in this one', () => {
+    expect(pieceSeconds(0, 0)).toBe(0)
+    expect(pieceSeconds(0, 12.5)).toBe(12.5)
+    expect(pieceSeconds(3, 12.5)).toBe(3 * LOOP_LENGTH_SEC + 12.5)
+    expect(pieceSeconds(-1, 4)).toBe(4)
+  })
+})
+
+describe('the drift’s draws', () => {
+  const draws = (seed: number, round: number, count = 6) => {
+    const random = driftRandom(seed, round)
+    return Array.from({ length: count }, () => random())
+  }
+
+  it('are the same for a seed and a round, and others for another of either', () => {
+    expect(draws(7, 3)).toEqual(draws(7, 3))
+    expect(draws(7, 4)).not.toEqual(draws(7, 3))
+    expect(draws(8, 3)).not.toEqual(draws(7, 3))
+    for (const draw of draws(7, 3, 200)) {
+      expect(draw).toBeGreaterThanOrEqual(0)
+      expect(draw).toBeLessThan(1)
+    }
+  })
+})
+
+describe('the passes of an export', () => {
+  it('are a whole number from 1 to the most there may be', () => {
+    expect(clampExportPasses(10)).toBe(10)
+    expect(clampExportPasses(0)).toBe(1)
+    expect(clampExportPasses(2.6)).toBe(3)
+    expect(clampExportPasses(1000)).toBe(MAX_EXPORT_PASSES)
+    expect(clampExportPasses(Number.NaN)).toBe(1)
+  })
+
+  it('are kept in the browser, and are 1 where nothing is kept or can be', () => {
+    const kept = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    }
+    expect(readStoredExportPasses(storage)).toBe(1)
+    storeExportPasses(storage, 12)
+    expect(readStoredExportPasses(storage)).toBe(12)
+    storeExportPasses(storage, 400)
+    expect(readStoredExportPasses(storage)).toBe(MAX_EXPORT_PASSES)
+    kept.set([...kept.keys()][0], 'lots')
+    expect(readStoredExportPasses(storage)).toBe(1)
+    expect(readStoredExportPasses(null)).toBe(1)
+    const broken = {
+      getItem: (): string | null => {
+        throw new Error('no storage')
+      },
+      setItem: (): void => {
+        throw new Error('no storage')
+      },
+    }
+    expect(readStoredExportPasses(broken)).toBe(1)
+    expect(() => storeExportPasses(broken, 3)).not.toThrow()
+  })
+})
