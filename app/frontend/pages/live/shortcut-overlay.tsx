@@ -1,4 +1,7 @@
-import { formatShortcutKeys, isMacPlatform, SHORTCUT_SECTIONS } from './keymap'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine } from './info-keys'
+import { formatShortcutKeys, isMacPlatform, SHORTCUT_SECTIONS, shortcutKeys } from './keymap'
 
 interface ShortcutOverlayProps {
   open: boolean
@@ -20,6 +23,10 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
+      {...infoProps(
+        'Dimmed page',
+        infoText('The page is dimmed while the list of shortcuts is open. A press here closes the list.', keyLine('overlay.dismiss')),
+      )}
     >
       <div
         role="dialog"
@@ -27,6 +34,13 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
         aria-labelledby="shortcut-overlay-title"
         data-testid="shortcut-overlay"
         className="flex max-h-[min(86dvh,44rem)] w-full max-w-md flex-col rounded-[1px] border border-al-border bg-al-panel shadow-none"
+        {...infoProps(
+          'Keyboard shortcuts',
+          infoText(
+            'Every key and gesture the page answers to: what it does on the left, the key on the right.',
+            keyLine('overlay.shortcuts'),
+          ),
+        )}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-al-border bg-al-raised px-sg-2 py-sg-1">
           <h2
@@ -40,6 +54,10 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
             onClick={onClose}
             className="rounded-[1px] border border-al-hairline bg-al-sunken px-2 py-0.5 text-[10px] uppercase tracking-wide text-al-muted"
             data-testid="shortcut-overlay-close"
+            {...infoProps(
+              'Close',
+              infoText('Closes the list of shortcuts. A press on the dimmed page around it does the same.', keyLine('overlay.dismiss')),
+            )}
           >
             Esc
           </button>
@@ -85,7 +103,7 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
           ))}
         </div>
         <p className="shrink-0 border-t border-al-border px-sg-2 py-sg-1 text-[10px] text-al-dim">
-          The keys are Ableton Live&apos;s. Press ? anytime to reopen.
+          The keys are Ableton Live&apos;s. {formatShortcutKeys(shortcutKeys('overlay.shortcuts'), isMac)} opens this list again.
         </p>
       </div>
     </div>

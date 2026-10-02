@@ -9,6 +9,8 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
 import {
   CPU_PRESSURES,
   PRESSURE_WORDS,
@@ -318,6 +320,17 @@ export default function PerformanceMeter({
           className={`al-cell hidden w-[60px] border-l border-r-0 p-0 @min-[60px]:inline-flex @min-[140px]:w-[140px] ${open ? 'bg-al-raised' : ''}`}
           data-testid="performance-meter"
           data-tone={tone}
+          {...infoProps(
+            'CPU and memory',
+            infoText(
+              reading.audio.load !== null
+                ? 'CPU is the load of the audio engine, as in Live: the share of real time it needs to make the sound. At 100% the sound drops out, and the cell turns red for a moment when it does.'
+                : reading.pressure
+                  ? 'CPU is how busy the whole computer is, in four steps: this page cannot time its own audio. The cell turns red for a moment when the sound drops out.'
+                  : 'CPU cannot be read on this page. The cell still turns red for a moment when the sound drops out, where the browser counts that.',
+              `RAM is ${reading.system ? 'what the system holds for the app' : 'what the page can count of itself'}. A press ${open ? 'shuts' : 'opens'} the figures behind both.`,
+            ),
+          )}
         >
           <span className="relative flex h-full w-[60px] items-center justify-between px-1.5">
             <span className="text-al-dim">CPU</span>
@@ -354,6 +367,10 @@ export default function PerformanceMeter({
             className="fixed z-40 w-[260px] bg-al-panel text-[11px] outline outline-al-rule"
             style={{ top: anchor.top, right: anchor.right }}
             data-testid="performance-panel"
+            {...infoProps(
+              'Processor and memory',
+              'The figures behind the cell: the load of the audio engine now and at its busiest, what each kind of device takes of it, the dropouts counted, and memory. A figure that cannot be measured where the app runs is shown as missing; none is estimated.',
+            )}
           >
             <PerformancePanel reading={reading} deviceName={deviceName} />
           </div>,

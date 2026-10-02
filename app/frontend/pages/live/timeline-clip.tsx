@@ -5,11 +5,12 @@ import {
 } from 'react'
 
 import { slicePeaks, type SoundAnalysis, type WaveformPeaks } from '@kieranklaassen/live-mix'
-import { Stroke } from '@kieranklaassen/live-mix/react'
+import { Stroke, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { levelReadout } from './paint-tools'
 import {
   clipRepeats,
+  isClipLooping,
   levelWaveScale,
   passLengthSec,
   passSourceStartSec,
@@ -51,7 +52,15 @@ interface TimelineClipProps {
   ) => void
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void
   onDoubleClick: (event: ReactMouseEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades) => void
+  /** For the info view: what a press does to the stroke with the tool in hand. */
+  info?: string
+  /** For the info view: the part of the stroke under the pointer, when the entry is about that part. */
+  infoTitle?: string
 }
+
+/** What the info view says about a stroke that is told nothing of the tool in hand. */
+const STROKE_INFO =
+  'A sound painted onto the loop: its length is how long it plays, its height how loud, its row how near.'
 
 /** A stroke's drawn size: its length is time, its height the brush size; never too thin to see. */
 export function strokeSize(
@@ -98,6 +107,25 @@ export function gainTag(rows: number, gainDb = 0): string | null {
   return `${db > 0 ? '+' : ''}${db} dB`
 }
 
+/**
+ * What the marks on a stroke mean, for the info view: a sentence for each
+ * thing it shows that not every stroke does. Empty for a plain stroke.
+ */
+export function strokeNotes(
+  clip: SampleRegion,
+  { crossfade = false, bpm = null }: { crossfade?: boolean; bpm?: number | null } = {},
+): string {
+  const notes: string[] = []
+  if (clip.muted) notes.push('Muted: it stays on the field and is left out of playback.')
+  if (clip.reversed) notes.push('It plays backwards.')
+  if (isClipLooping(clip)) notes.push('It is longer than its sound, so it repeats it.')
+  if (crossfade) notes.push('It crossfades with a stroke it overlaps.')
+  if (bpm !== null) notes.push(`${bpm} bpm is the tempo found in its sound.`)
+  const gain = gainTag(clip.rows, clip.gainDb)
+  if (gain) notes.push(`${gain} is how loud it plays against its sample, from its size and its level.`)
+  return notes.join(' ')
+}
+
 export default function TimelineClip({
   clip,
   fades,
@@ -114,6 +142,8 @@ export default function TimelineClip({
   onPointerMove,
   onPointerUp,
   onDoubleClick,
+  info = STROKE_INFO,
+  infoTitle,
 }: TimelineClipProps) {
   const { width, height } = strokeSize(clip, pxPerSec, rowPx)
   const pass = passLengthSec(clip)
@@ -155,6 +185,15 @@ export default function TimelineClip({
       data-region={clip.id}
       data-testid="timeline-clip"
       data-sits-out={sitsOut ? 'true' : undefined}
+      {...infoProps(
+        infoTitle ?? 'Stroke',
+        // The marks are the whole stroke's: an entry about one part of it leaves them out.
+        infoText(
+          info,
+          infoTitle === undefined &&
+            strokeNotes(clip, { crossfade, bpm: analysis?.tempo ? Math.round(analysis.tempo.bpm) : null }),
+        ),
+      )}
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s${
         clip.gainDb === 0 ? '' : ` · ${levelReadout(clip.gainDb)}`
       }${
