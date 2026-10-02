@@ -688,17 +688,7 @@ export default function Timeline({
     )
     // (A zoom on its way back, above, lays the pane out around the end itself.)
     if (held !== null && zoomRef.current <= zoomMax(bars)) {
-      const contentPx = room.clientWidth
-      view.scrollLeft = Math.max(0, contentPx - held)
-      // Letting the end go where it was held is looking there by hand: where
-      // following would leave it for the playhead, following waits, as after a scroll.
-      const leaves = followScroll({
-        playheadPx: playheadRef.current * (contentPx / LOOP_LENGTH_SEC),
-        scrollLeft: view.scrollLeft,
-        viewPx: view.clientWidth,
-        contentPx,
-      })
-      if (leaves !== null) onFollowHoldRef.current('scroll')
+      view.scrollLeft = Math.max(0, room.clientWidth - held)
     }
     ownScrollRef.current = view.scrollLeft
     setScrollPx(view.scrollLeft)
