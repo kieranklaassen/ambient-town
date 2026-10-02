@@ -35,9 +35,21 @@ export const INSTRUMENT_DEVICE = defineWasmDevice({
 export type InstrumentParams = typeof INSTRUMENT_PARAMS
 export type InstrumentDevice = WasmDevice<InstrumentParams>
 
-/** Ships decoded PCM to the core's single audition voice (codec-free core, plan KTD-6 / R17). */
+/**
+ * Frames the core's audition voice holds (`SampleVoice::kMaxFrames`,
+ * engine/src/sample_voice.h): about 43 seconds at 48 kHz. It plays no more of
+ * a sound than this, so no more is sent to it.
+ */
+export const AUDITION_MAX_FRAMES = 1 << 21
+
+/**
+ * Ships decoded PCM to the core's single audition voice (codec-free core,
+ * plan KTD-6 / R17): as much of the sound as the voice holds. A long file is
+ * not gone through to its end on the calling thread, nor handed to the audio
+ * thread whole, for a voice that plays its first 43 seconds.
+ */
 export function loadSampleIntoInstrument(device: InstrumentDevice, audioBuffer: AudioBuffer): void {
-  const frames = audioBuffer.length
+  const frames = Math.min(audioBuffer.length, AUDITION_MAX_FRAMES)
   const channels: 1 | 2 = audioBuffer.numberOfChannels >= 2 ? 2 : 1
 
   let pcm: Float32Array
@@ -50,7 +62,7 @@ export function loadSampleIntoInstrument(device: InstrumentDevice, audioBuffer: 
       pcm[i * 2 + 1] = right[i]
     }
   } else {
-    pcm = new Float32Array(audioBuffer.getChannelData(0))
+    pcm = audioBuffer.getChannelData(0).slice(0, frames)
   }
 
   device.postMessage(
