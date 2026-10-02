@@ -7,6 +7,7 @@ import {
   createPickPrefs,
   deviceKey,
   presetKey,
+  sampleKey,
 } from './pick-prefs'
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -19,6 +20,12 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe('pick-prefs', () => {
+  it('keys a sample by its id, and a local file, whose id is new on every visit, by its name', () => {
+    expect(sampleKey(1_000_000_103, 'Glass bell A')).toBe('sample:1000000103')
+    expect(sampleKey(12)).toBe('sample:12')
+    expect(sampleKey(-3, 'rain.wav')).toBe('sample:local:rain.wav')
+  })
+
   it('stars and unstars, tells its listeners and keeps the stars in storage', () => {
     const storage = memoryStorage()
     const prefs = createPickPrefs(storage)

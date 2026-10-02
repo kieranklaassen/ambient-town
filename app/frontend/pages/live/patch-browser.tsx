@@ -3,17 +3,29 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
 
 import {
-  FilterRow,
   FooterNote,
   FooterTitle,
   GroupHeader,
+  KindCells,
   ListFooter,
   LOADED_ROW,
+  Matched,
+  MoreRow,
   PlayCell,
   ProgressLine,
+  ScopeChips,
+  SearchRow,
+  StarCell,
+  countOf,
+  scopeInUse,
+  scopeRows,
   useFolds,
+  type ListScope,
   type PreviewModeProps,
+  type ScopeChip,
 } from './browser-list'
+import { queryWords, searchRows, type Searchable } from './pick-search'
+import { usePickPrefs } from './use-pick-prefs'
 
 /** What one row needs beyond the patch itself. */
 export interface PatchRow<T extends Patch> {
@@ -37,16 +49,6 @@ export interface PatchGroup<T extends Patch> {
 /** A group's key in the list: the made group apart from a bank category of the same id. */
 function groupKey<T extends Patch>(group: PatchGroup<T>): string {
   return group.made ? 'made' : `bank-${group.id}`
-}
-
-/**
- * The jump cell that is lit: All while every group is open, a group's while it
- * is the only one open, none when groups were folded by hand into anything else.
- */
-export function litJump(keys: readonly string[], folded: ReadonlySet<string>): string | null {
-  const open = keys.filter((key) => !folded.has(key))
-  if (open.length === keys.length) return 'all'
-  return open.length === 1 ? open[0] : null
 }
 
 /** Rows under their category in the bank's order; a category nothing is in is left out. */
@@ -73,25 +75,41 @@ export function groupPatches<T extends Patch>(
   return groups.filter((group) => group.rows.length > 0)
 }
 
-/** True when every word of the query is in the row's name, detail, category or description. */
-export function matchesPatch<T extends Patch>(
-  row: PatchRow<T>,
-  categoryLabel: string,
-  query: string,
-): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  if (words.length === 0) return true
-  const text = [row.patch.name, row.detail ?? '', categoryLabel, row.patch.description]
-    .join(' ')
-    .toLowerCase()
-  return words.every((word) => text.includes(word))
+/** What a row is found by: its name first, then its group, its instrument or effects, and how it sounds. */
+export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: string): Searchable {
+  return {
+    name: row.patch.name,
+    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.patch.description],
+  }
+}
+
+/** The chip that leads the row of chips: the rows that suit where things stand now. */
+export interface PatchContext<T extends Patch> {
+  /** What the chip reads: the loaded instrument's name, "For Master". */
+  label: string
+  title: string
+  has: (row: PatchRow<T>) => boolean
+  /**
+   * The groups that lead the list while the chip is on, by category id, first
+   * one first. Given, the chip puts its rows ahead of the others; left out, it
+   * shows its rows alone and the last row offers the rest.
+   */
+  lead?: readonly string[]
+  /** Where the rows it leaves out are, for that last row: "in other instruments". */
+  rest?: string
 }
 
 interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
-  /** What the rows are, for labels: "preset" or "chain". */
+  /** What the rows are, for labels and test ids: "preset" or "chain". */
   noun: string
+  /** What the search and the chips call one of them, where that is not the noun: "sound". */
+  thing?: string
   rows: readonly PatchRow<T>[]
   categories: readonly PatchCategory[]
+  /** A row's key among the stars and recent picks, from its patch id. */
+  pickKey: (id: string) => string
+  /** The first chip, on until another is chosen; left out, the chips start at All. */
+  context?: PatchContext<T>
   /** False until audio has started: the list reads, nothing loads or plays. */
   enabled: boolean
   /** Whether the picked row can load now (a chain needs a channel to go on). */
@@ -116,25 +134,50 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   made?: readonly PatchRow<T>[]
   /** Deletes a made patch: the × on its row. */
   onDelete?: (patch: T) => void
-  /** A row of cells over the list, one per group: a click shows that group alone. */
-  jump?: boolean
-  /** A bar between the filter and the list (where a chain goes). */
+  /** A bar between the search and the chips (where a chain goes). */
   children?: ReactNode
 }
 
 const NOTHING_MADE: readonly PatchRow<never>[] = []
 
+/** One row with the group it is in, as the search reads it. */
+interface Entry<T extends Patch> extends Searchable {
+  row: PatchRow<T>
+  group: PatchGroup<T>
+}
+
+/** A chain's effects in order, each a small chip with the chain's arrow between two. */
+function StepChips({ steps }: { steps: readonly string[] }) {
+  return (
+    <>
+      {steps.map((step, index) => (
+        <span key={index} className="flex min-w-0 items-center">
+          {index > 0 && <span aria-hidden="true" className="al-arrow al-arrow--tight text-al-accent" />}
+          <span className="al-step">{step}</span>
+        </span>
+      ))}
+    </>
+  )
+}
+
 /**
- * A list of patches by category, each group under a header that folds. The
- * cell that leads a row sounds it first, beside the session, without loading
- * anything; a click on the row picks it (and, with Preview on, sounds it), and
- * the footer says what it is and holds the one action that loads it. A
- * double-click loads outright.
+ * A list of patches under a search. The chips say which of them show: the
+ * ones that suit where things stand now, all, the ones loaded lately or the
+ * starred; the kind cells count each group and narrow to one. At rest the
+ * rows sit by category, each group under a header that folds; while a search
+ * is typed they are one flat list, best match first. The cell that leads a
+ * row sounds it first, beside the session, without loading anything; a click
+ * on the row picks it (and, with Preview on, sounds it), and the footer says
+ * what it is and holds the one action that loads it. A double-click loads
+ * outright, and the cell that ends a row stars it.
  */
 export default function PatchBrowser<T extends Patch>({
   noun,
+  thing = noun,
   rows,
   categories,
+  pickKey,
+  context,
   enabled,
   canLoad = true,
   loadedOn,
@@ -150,38 +193,78 @@ export default function PatchBrowser<T extends Patch>({
   error,
   made = NOTHING_MADE,
   onDelete,
-  jump = false,
   previewMode = false,
   onPreviewModeChange,
   children,
 }: PatchBrowserProps<T>) {
+  const plural = `${thing}s`
   const [filter, setFilter] = useState('')
   const [pickedId, setPickedId] = useState<string | null>(null)
-  const { folded, setFolded, toggle } = useFolds()
+  // The chip clicked last; until one is, the context chip is on where it holds anything.
+  const [chosen, setChosen] = useState<ListScope | null>(null)
+  const [kind, setKind] = useState<string | null>(null)
+  const { folded, toggle } = useFolds()
+  const { starred, recent, prefs } = usePickPrefs()
   const list = useRef<HTMLDivElement>(null)
-  // The group a jump cell asked for: scrolled to once the others have folded.
-  const [jumped, setJumped] = useState<{ key: string } | null>(null)
   const groups = useMemo((): PatchGroup<T>[] => {
     const factory = groupPatches(rows, categories)
     return made.length > 0
       ? [{ id: 'made', label: 'Made', rows: [...made], made: true }, ...factory]
       : factory
   }, [rows, categories, made])
-  const visible = useMemo(
-    () =>
-      groups
-        .map((group) => ({
-          ...group,
-          rows: group.rows.filter((row) => matchesPatch(row, group.label, filter)),
-        }))
-        .filter((group) => group.rows.length > 0),
-    [groups, filter],
+  const contextApplies = useMemo(
+    () => context !== undefined && groups.some((group) => group.rows.some(context.has)),
+    [groups, context],
   )
-  // A filter shows every match: nothing stays folded away while one is typed.
-  const filtering = filter.trim() !== ''
-  const shown = visible.reduce((count, group) => count + group.rows.length, 0)
-  const keys = useMemo(() => groups.map(groupKey), [groups])
-  const lit = filtering ? null : litJump(keys, folded)
+  const scope = scopeInUse(chosen, 'context', contextApplies)
+  const lead = scope === 'context' ? context?.lead : undefined
+  // The groups in the order they show: the bank's, or with the context's own first.
+  const ordered = useMemo(() => {
+    if (!lead) return groups
+    // What was made stays first, as it is everywhere.
+    const place = (group: PatchGroup<T>) => {
+      if (group.made) return -1
+      const at = lead.indexOf(group.id)
+      return at < 0 ? lead.length : at
+    }
+    return [...groups].sort((a, b) => place(a) - place(b))
+  }, [groups, lead])
+  const entries = useMemo(
+    (): Entry<T>[] =>
+      ordered.flatMap((group) =>
+        group.rows.map((row) => ({ ...patchSearchable(row, group.label), row, group })),
+      ),
+    [ordered],
+  )
+  const searching = queryWords(filter).length > 0
+  const found = useMemo(() => searchRows(entries, filter), [entries, filter])
+  const { counts, rows: scoped } = useMemo(
+    () =>
+      scopeRows({
+        found,
+        scope,
+        keyOf: (entry) => pickKey(entry.row.patch.id),
+        starred,
+        recent,
+        inContext: (entry) => context?.has(entry.row) ?? false,
+        lead: context?.lead !== undefined,
+        searching,
+      }),
+    [found, scope, pickKey, starred, recent, context, searching],
+  )
+  // A kind whose group is gone (the last made row deleted) narrows nothing.
+  const narrowed = kind !== null && groups.some((group) => groupKey(group) === kind) ? kind : null
+  const shown = narrowed ? scoped.filter((entry) => groupKey(entry.group) === narrowed) : scoped
+  // What the context chip leaves out of what was found: the last row offers it.
+  const hidden =
+    context && scope === 'context' && !context.lead
+      ? found.filter(
+          (entry) => !context.has(entry.row) && (!narrowed || groupKey(entry.group) === narrowed),
+        ).length
+      : 0
+  // A search is one list, best match first, and so is Recent, newest first.
+  const flat = searching || scope === 'recent'
+  const total = rows.length + made.length
   const picked = useMemo(() => {
     for (const group of groups) {
       const row = group.rows.find((entry) => entry.patch.id === pickedId)
@@ -190,60 +273,159 @@ export default function PatchBrowser<T extends Patch>({
     return null
   }, [groups, pickedId])
 
+  // What the list shows changed under it: it starts from its top again.
   useEffect(() => {
-    const pane = list.current
-    if (!pane || !jumped) return
-    const section = pane.querySelector<HTMLElement>(`[data-group="${jumped.key}"]`)
-    pane.scrollTop = section?.offsetTop ?? 0
-  }, [jumped])
+    if (list.current) list.current.scrollTop = 0
+  }, [filter, scope, narrowed])
 
-  function showGroup(key: string) {
-    setFolded(new Set(key === 'all' ? [] : keys.filter((other) => other !== key)))
-    setJumped({ key })
-  }
   // With Preview on, picking a row sounds it too, through the play cell's own path.
   function pick(patch: T) {
     setPickedId(patch.id)
     if (previewMode && enabled) onPreview(patch)
   }
+  // What is loaded goes to the head of Recent.
+  function load(patch: T) {
+    prefs.noteRecent(pickKey(patch.id))
+    onLoad(patch)
+  }
   const loadable = enabled && canLoad && loadingId === null
   const sounding = (id: string) => previewingId === id || renderingId === id
 
+  const chips: ScopeChip[] = [
+    ...(context
+      ? [{ id: 'context' as const, label: context.label, count: counts.context, title: context.title, empty: !contextApplies }]
+      : []),
+    { id: 'all', label: 'All', count: counts.all, title: `Every one of the ${plural}`, empty: false },
+    { id: 'recent', label: 'Recent', count: counts.recent, title: `The ${plural} loaded lately, newest first` },
+    { id: 'starred', label: 'Starred', count: counts.starred, title: `The ${plural} you gave a star` },
+  ]
+
+  const renderRow = ({ row: { patch, detail, steps }, group }: Entry<T>) => {
+    const where = loadedOn.get(patch.id)
+    const loading = loadingId === patch.id
+    const playing = previewingId === patch.id
+    const rendering = renderingId === patch.id
+    const isPicked = pickedId === patch.id
+    const key = pickKey(patch.id)
+    // A chain of two effects or more names them on a line of its own, under its name.
+    const tall = steps !== undefined && steps.length > 1
+    return (
+      <li
+        key={patch.id}
+        aria-current={where ? 'true' : undefined}
+        className={`group relative flex items-stretch border-b border-al-line text-[11px] ${tall ? 'al-row--tall' : 'h-5'} ${
+          where ? LOADED_ROW : isPicked ? 'bg-al-raised' : 'hover:bg-al-raised'
+        }`}
+        data-testid={`${noun}-row`}
+        data-patch-id={patch.id}
+        data-picked={isPicked || undefined}
+      >
+        <PlayCell
+          playing={playing}
+          rendering={rendering}
+          disabled={!enabled}
+          onClick={() => (playing || rendering ? onStopPreview() : onPreview(patch))}
+          label={playing || rendering ? `Stop ${patch.name}` : `Play ${patch.name}`}
+          title="Hear it first: plays beside what you have, changes nothing"
+          testId={`${noun}-play`}
+        />
+        <button
+          type="button"
+          onClick={() => pick(patch)}
+          onDoubleClick={() => loadable && load(patch)}
+          aria-pressed={isPicked}
+          title={patch.description}
+          className="flex min-w-0 flex-1 flex-col text-left text-al-text"
+          data-testid={`${noun}-pick`}
+        >
+          <span className="flex min-h-0 w-full flex-1 items-center gap-1 px-1.5">
+            <span className="max-w-[70%] shrink-0 truncate">
+              <Matched text={patch.name} query={filter} />
+            </span>
+            <span className="min-w-0 flex-1" />
+            {where && (
+              <span className="shrink-0 text-[9px] text-al-accent" data-testid={`${noun}-where`}>
+                on {where}
+              </span>
+            )}
+            {loading ? (
+              <span className="shrink-0 text-[9px] text-al-dim">…</span>
+            ) : steps && !tall ? (
+              <span className="al-list__aside flex min-w-0 items-center" data-testid={`${noun}-row-steps`}>
+                <StepChips steps={steps} />
+              </span>
+            ) : (
+              detail && !steps && <span className="al-list__aside min-w-0 truncate text-[9px] text-al-dim">{detail}</span>
+            )}
+          </span>
+          {/* The line of effects runs on under the star, which sits in the name's line. */}
+          {tall && (
+            <span className="al-list__aside flex min-h-0 w-[calc(100%+20px)] flex-1 items-center overflow-hidden px-1.5" data-testid={`${noun}-row-steps`}>
+              <StepChips steps={steps} />
+            </span>
+          )}
+        </button>
+        <span className="al-bar flex shrink-0 self-start">
+          <StarCell
+            on={starred.has(key)}
+            onToggle={() => prefs.toggleStar(key)}
+            name={patch.name}
+            testId={`${noun}-star`}
+          />
+          {group.made && onDelete && (
+            <button
+              type="button"
+              onClick={() => onDelete(patch)}
+              aria-label={`Delete ${patch.name}`}
+              title={`Delete this ${noun}`}
+              className="al-cell h-[19px] w-5 border-l border-r-0 opacity-0 hover:text-al-danger focus-visible:opacity-100 group-hover:opacity-100"
+              data-testid={`${noun}-delete`}
+            >
+              ×
+            </button>
+          )}
+        </span>
+        {playing && <ProgressLine durationSec={previewSec} />}
+      </li>
+    )
+  }
+
   return (
     <>
-      <FilterRow
+      <SearchRow
         value={filter}
         onChange={setFilter}
-        count={shown}
-        label={`Filter ${noun}s`}
+        placeholder={`Search ${countOf(total, thing)}`}
+        shown={shown.length}
+        total={total}
+        label={`Search ${plural}`}
         testId="patch-filter"
         countTestId="patch-count"
         previewMode={previewMode}
         onPreviewModeChange={onPreviewModeChange}
       />
-      {jump && groups.length > 1 && (
-        <div className="shrink-0 overflow-hidden" role="group" aria-label={`Jump to a group of ${noun}s`}>
-          <div className="al-bar -mr-px flex flex-wrap" data-testid={`${noun}-jump`}>
-            {[{ key: 'all', label: 'All' }, ...groups.map((group) => ({ key: groupKey(group), label: group.label }))].map(
-              ({ key, label }) => (
-                <button
-                  key={key}
-                  type="button"
-                  disabled={filtering}
-                  onClick={() => showGroup(key)}
-                  aria-pressed={lit === key}
-                  title={key === 'all' ? 'Open every group' : `Show ${label} alone`}
-                  className={`al-cell h-5 flex-auto border-b border-al-border text-[10px] ${lit === key ? 'al-cell--on' : ''}`}
-                  data-testid={`${noun}-jump-${key}`}
-                >
-                  {label}
-                </button>
-              ),
-            )}
-          </div>
-        </div>
-      )}
       {children}
+      <ScopeChips
+        chips={chips}
+        value={scope}
+        onChange={setChosen}
+        label={`Which ${plural} show`}
+        testId={`${noun}-scope`}
+      />
+      {groups.length > 1 && (
+        <KindCells
+          kinds={groups.map((group) => ({
+            key: groupKey(group),
+            label: group.label,
+            count: scoped.filter((entry) => entry.group === group).length,
+          }))}
+          value={narrowed}
+          onChange={setKind}
+          label={`Kinds of ${plural}`}
+          testId={`${noun}-jump`}
+          cellTestId={(key) => `${noun}-jump-${key}`}
+        />
+      )}
       {error && (
         <p
           className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger"
@@ -254,17 +436,29 @@ export default function PatchBrowser<T extends Patch>({
       )}
       <div
         ref={list}
-        className="relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
+        className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
         data-testid={`${noun}-list`}
       >
-        {visible.length === 0 ? (
+        {shown.length === 0 ? (
           <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">
-            {rows.length + made.length === 0 ? `No ${noun}s.` : 'No match.'}
+            {total === 0
+              ? `No ${plural}.`
+              : !searching && scope === 'starred'
+                ? 'Nothing starred yet.'
+                : !searching && scope === 'recent'
+                  ? 'Nothing loaded lately.'
+                  : 'No match.'}
           </p>
+        ) : flat ? (
+          <ul role="list" data-testid={`${noun}-found`}>
+            {shown.map(renderRow)}
+          </ul>
         ) : (
-          visible.map((group) => {
+          ordered.map((group) => {
+            const inside = shown.filter((entry) => entry.group === group)
+            if (inside.length === 0) return null
             const key = groupKey(group)
-            const open = filtering || !folded.has(key)
+            const open = !folded.has(key)
             return (
               <section
                 key={key}
@@ -274,86 +468,23 @@ export default function PatchBrowser<T extends Patch>({
               >
                 <GroupHeader
                   label={group.label}
-                  count={group.rows.length}
+                  count={inside.length}
                   open={open}
-                  onToggle={filtering ? undefined : () => toggle(key)}
+                  onToggle={() => toggle(key)}
                   testId={`${noun}-group`}
                 />
-                {open && (
-                  <ul role="list">
-                    {group.rows.map(({ patch, detail }) => {
-                      const where = loadedOn.get(patch.id)
-                      const loading = loadingId === patch.id
-                      const playing = previewingId === patch.id
-                      const rendering = renderingId === patch.id
-                      const isPicked = pickedId === patch.id
-                      return (
-                        <li
-                          key={patch.id}
-                          aria-current={where ? 'true' : undefined}
-                          className={`group relative flex h-5 items-stretch border-b border-al-line text-[11px] ${
-                            where ? LOADED_ROW : isPicked ? 'bg-al-raised' : 'hover:bg-al-raised'
-                          }`}
-                          data-testid={`${noun}-row`}
-                          data-patch-id={patch.id}
-                          data-picked={isPicked || undefined}
-                        >
-                          <PlayCell
-                            playing={playing}
-                            rendering={rendering}
-                            disabled={!enabled}
-                            onClick={() => (playing || rendering ? onStopPreview() : onPreview(patch))}
-                            label={playing || rendering ? `Stop ${patch.name}` : `Play ${patch.name}`}
-                            title="Hear it first: plays beside what you have, changes nothing"
-                            testId={`${noun}-play`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => pick(patch)}
-                            onDoubleClick={() => loadable && onLoad(patch)}
-                            aria-pressed={isPicked}
-                            title={patch.description}
-                            className="flex min-w-0 flex-1 items-center gap-1 px-1.5 text-left text-al-text"
-                            data-testid={`${noun}-pick`}
-                          >
-                            <span className="max-w-[70%] shrink-0 truncate">{patch.name}</span>
-                            <span className="min-w-0 flex-1" />
-                            {where && (
-                              <span className="shrink-0 text-[9px] text-al-accent" data-testid={`${noun}-where`}>
-                                on {where}
-                              </span>
-                            )}
-                            {loading ? (
-                              <span className="shrink-0 text-[9px] text-al-dim">…</span>
-                            ) : (
-                              detail && (
-                                <span className="min-w-0 truncate text-[9px] text-al-dim">{detail}</span>
-                              )
-                            )}
-                          </button>
-                          {group.made && onDelete && (
-                            <span className="al-bar flex shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => onDelete(patch)}
-                                aria-label={`Delete ${patch.name}`}
-                                title={`Delete this ${noun}`}
-                                className="al-cell w-5 border-l border-r-0 opacity-0 hover:text-al-danger focus-visible:opacity-100 group-hover:opacity-100"
-                                data-testid={`${noun}-delete`}
-                              >
-                                ×
-                              </button>
-                            </span>
-                          )}
-                          {playing && <ProgressLine durationSec={previewSec} />}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
+                {open && <ul role="list">{inside.map(renderRow)}</ul>}
               </section>
             )
           })
+        )}
+        {hidden > 0 && (
+          <MoreRow
+            count={hidden}
+            where={context?.rest ?? 'elsewhere'}
+            onShowAll={() => setChosen('all')}
+            testId={`${noun}-more`}
+          />
         )}
       </div>
       <ListFooter testId={`${noun}-footer`}>
@@ -390,7 +521,7 @@ export default function PatchBrowser<T extends Patch>({
               <button
                 type="button"
                 disabled={!loadable}
-                onClick={() => onLoad(picked.patch)}
+                onClick={() => load(picked.patch)}
                 title={loadHint}
                 className="al-cell al-cell--on min-w-0 flex-1 border-r-0"
                 data-testid={`${noun}-load`}

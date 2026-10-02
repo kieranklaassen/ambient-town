@@ -6,7 +6,10 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 //
 // A key names one thing across every picker: `device:<id>` for an effect or
 // an instrument, `preset:<deviceId>:<preset>` for a device's preset,
-// `sound:<id>` for a factory sound and `chain:<id>` for a factory chain.
+// `sound:<id>` for a factory sound, `chain:<id>` for a factory chain and
+// `sample:<id>` for a sample to paint with. A file from a local folder is
+// given a new id on every visit (a negative one), so it goes by its name:
+// `sample:local:<name>`.
 
 export const STARRED_STORAGE_KEY = 'ambient-live.starred'
 export const RECENT_STORAGE_KEY = 'ambient-live.recent'
@@ -17,6 +20,7 @@ export const deviceKey = (id: string) => `device:${id}`
 export const presetKey = (deviceId: string, preset: string) => `preset:${deviceId}:${preset}`
 export const soundKey = (id: string) => `sound:${id}`
 export const chainKey = (id: string) => `chain:${id}`
+export const sampleKey = (id: number, name = '') => (id < 0 ? `sample:local:${name}` : `sample:${id}`)
 
 function readList(storage: StorageLike | null, key: string): string[] {
   try {

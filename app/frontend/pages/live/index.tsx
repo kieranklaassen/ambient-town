@@ -936,6 +936,13 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     return used
   }, [sounds, madeLibrary.sounds])
 
+  /** The samples with a stroke on the field: the browser's "In this piece". */
+  const samplesInPiece = useMemo(() => {
+    const used = new Set<number>()
+    for (const sound of sounds) if (sound.strokes > 0) used.add(sound.sampleId)
+    return used
+  }, [sounds])
+
   function removeMadeSound(sampleId: number) {
     if (playingSampleId === sampleId) stopSample()
     if (!made.removeSound(sampleId)) return
@@ -1567,6 +1574,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               enabled={started}
               canLoad={instrumentLoadingId === null}
               loadedId={factory.presetId}
+              instrumentId={instrumentId}
               loadingId={factory.presetLoadingId}
               preview={factory.preview}
               error={factory.error}
@@ -1605,6 +1613,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           brushSampleId={brushSample?.id ?? null}
           onPickBrush={pickBrush}
           brushColours={brushColours}
+          inPiece={samplesInPiece}
           sampleInfo={sampleInfo}
           knownLocalSounds={knownLocalSounds}
           onLocalSamplesChange={changeLocalSamples}

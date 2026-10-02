@@ -1,8 +1,11 @@
 import { router, useForm } from '@inertiajs/react'
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { FilterRow, FooterNote, FooterTitle, GroupHeader, ListFooter, LOADED_ROW, PlayCell, ProgressLine, useFolds, type PreviewModeProps } from './browser-list'
+import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useFolds, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
+import { sampleKey } from './pick-prefs'
+import { queryWords, searchRows } from './pick-search'
 import { setSampleDragData } from './sample-drag'
+import { usePickPrefs } from './use-pick-prefs'
 import type { SoundKind } from '@kieranklaassen/live-mix'
 import { SOUND_KIND_LABELS, SoundIcon } from '@kieranklaassen/live-mix/react'
 
@@ -85,6 +88,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   onPickBrush: (sample: SampleItem) => void
   /** Brush colour per sample id, for the samples that have one. */
   brushColours: ReadonlyMap<number, number>
+  /** The samples with a stroke in the open arrangement: the "In this piece" chip. Left out, there is no such chip. */
+  inPiece?: ReadonlySet<number>
   /** Kind, tempo and length of the samples decoded so far. */
   sampleInfo: ReadonlyMap<number, SampleInfo>
   className?: string
@@ -127,7 +132,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
   const [ownView, setOwnView] = useState<BrowserView>(() => initialBrowserView(samples, factorySamples))
@@ -148,15 +153,42 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const takeById = useMemo(() => new Map((takes ?? NO_TAKES).map((take) => [take.id, take])), [takes])
   // Factory and made sounds are rendered when first used: until then their kind and length come from the recipe.
   const describedById = useMemo(() => new Map([...factorySamples, ...(madeSamples ?? [])].map((sample) => [sample.id, sample])), [factorySamples, madeSamples])
-  const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    return q ? activeList.filter((s) => s.name.toLowerCase().includes(q)) : activeList
-  }, [activeList, filter])
+  // The chip clicked last. Until one is, All is on: "In this piece" would close the list round the brush at the first stroke.
+  const [chosen, setChosen] = useState<ListScope | null>(null)
+  const [kind, setKind] = useState<SoundKind | null>(null)
+  const { starred, recent, prefs } = usePickPrefs()
   const { folded, toggle } = useFolds()
-  // A filter shows every match: nothing stays folded away while one is typed.
-  const filtering = filter.trim() !== ''
+  const searching = queryWords(filter).length > 0
+  // A sample is found by its name first, then by its kind and, for a factory or made sound, how it sounds.
+  const found = useMemo(() => {
+    const entries = activeList.map((sample) => {
+      const described = describedById.get(sample.id)
+      const sampleKind = sampleInfo.get(sample.id)?.analysis?.kind ?? described?.kind
+      return { sample, name: sample.name, more: [sampleKind ? SOUND_KIND_LABELS[sampleKind] : '', described?.description ?? ''] }
+    })
+    return searchRows(entries, filter).map((entry) => entry.sample)
+  }, [activeList, describedById, sampleInfo, filter])
+  const pieceApplies = useMemo(() => inPiece !== undefined && activeList.some((sample) => inPiece.has(sample.id)), [activeList, inPiece])
+  const scope = scopeInUse(chosen, 'all', pieceApplies)
+  const { counts, rows: scoped } = useMemo(
+    () => scopeRows({ found, scope, keyOf: (sample: SampleItem) => sampleKey(sample.id, sample.name), starred, recent, inContext: (sample) => inPiece?.has(sample.id) ?? false, searching }),
+    [found, scope, starred, recent, inPiece, searching],
+  )
   // The factory sounds come by kind, known from their recipes; the other lists fill in as files are read, so they stay flat.
-  const groups = useMemo(() => (tab === 'factory' ? groupByKind(visible, (sample) => describedById.get(sample.id)?.kind) : null), [tab, visible, describedById])
+  const kindOf = (sample: SampleItem) => describedById.get(sample.id)?.kind
+  const kinds = useMemo(() => (tab === 'factory' ? groupByKind(activeList, kindOf) : null), [tab, activeList, describedById])
+  const narrowed = kinds && kind !== null && kinds.some((group) => group.kind === kind) ? kind : null
+  const visible = narrowed ? scoped.filter((sample) => kindOf(sample) === narrowed) : scoped
+  // What "In this piece" leaves out of what was found: the last row offers it.
+  const hidden = scope === 'context' ? found.filter((sample) => !inPiece?.has(sample.id) && (!narrowed || kindOf(sample) === narrowed)).length : 0
+  // A search is one list, best match first, and so is Recent, newest first.
+  const groups = useMemo(() => (kinds && !searching && scope !== 'recent' ? groupByKind(visible, kindOf) : null), [kinds, searching, scope, visible, describedById])
+  const chips: ScopeChip[] = [
+    ...(inPiece ? [{ id: 'context' as const, label: 'In this piece', count: counts.context, title: 'The samples with a stroke in the piece that is open', empty: !pieceApplies }] : []),
+    { id: 'all', label: 'All', count: counts.all, title: 'Every sample in this list', empty: false },
+    { id: 'recent', label: 'Recent', count: counts.recent, title: 'The samples picked to paint with lately, newest first' },
+    { id: 'starred', label: 'Starred', count: counts.starred, title: 'The samples you gave a star' },
+  ]
   // The row painting is done with, when this list has it: the footer says what it is.
   const brush = brushSampleId === null ? undefined : activeList.find((sample) => sample.id === brushSampleId)
 
@@ -224,7 +256,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         key={`${tab}-${sample.id}`}
         draggable
         onDragStart={(event) => onDragStart(event, sample)}
-        onClick={() => { onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
+        onClick={() => { prefs.noteRecent(sampleKey(sample.id, sample.name)); onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
         aria-current={isBrush ? 'true' : undefined}
         title={factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field'}
         className={`group relative flex h-5 cursor-pointer items-stretch border-b border-al-line text-[11px] text-al-text ${isBrush ? LOADED_ROW : 'hover:bg-al-raised'}`}
@@ -233,9 +265,9 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         <PlayCell playing={playing} disabled={!enabled} onClick={() => { if (playing) onStop(); else onPlay(sample) }} label={playing ? 'Stop' : 'Play'} testId="sample-play" />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
-          <span className="min-w-0 flex-1 truncate">{sample.name}</span>
-          {bpm != null && <span className="shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
-          {durationSec != null && <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatLength(durationSec)}</span>}
+          <span className="min-w-0 flex-1 truncate"><Matched text={sample.name} query={filter} /></span>
+          {bpm != null && <span className="al-list__aside shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
+          {durationSec != null && <span className="al-list__aside shrink-0 font-mono text-[9px] text-al-dim">{formatLength(durationSec)}</span>}
           {/* The brush dot: its place is kept, and filled once the sound has a colour on the field. */}
           <span
             aria-hidden="true"
@@ -245,6 +277,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           />
         </span>
         <span className="al-bar flex h-full shrink-0">
+          <StarCell on={starred.has(sampleKey(sample.id, sample.name))} onToggle={() => prefs.toggleStar(sampleKey(sample.id, sample.name))} name={sample.name} testId="sample-star" />
           {tab === 'made' && onDeleteMade && (
             <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); onDeleteMade(sample) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="made-delete">×</button>
           )}
@@ -321,23 +354,28 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           {localError && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{localError}</p>}
         </div>
       )}
-      <FilterRow value={filter} onChange={setFilter} count={visible.length} label="Filter samples" testId="sample-filter" countTestId="sample-count" previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
-      <div className="min-h-0 flex-1 overflow-y-auto bg-al-sunken">
+      <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
+      <ScopeChips chips={chips} value={scope} onChange={setChosen} label="Which samples show" testId="sample-scope" />
+      {kinds && kinds.length > 1 && (
+        <KindCells kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))} value={narrowed} onChange={(key) => setKind(key as SoundKind | null)} label="Kinds of samples" testId="sample-kinds" cellTestId={(key) => `sample-kind-${key}`} />
+      )}
+      <div className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken">
         {visible.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">{activeList.length === 0 ? EMPTY_LIST_HINTS[tab] : 'No match.'}</p>
+          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">{activeList.length === 0 ? EMPTY_LIST_HINTS[tab] : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
           <div data-testid="sample-list">
             {groups ? groups.map((group) => {
-              const open = filtering || !folded.has(group.kind)
+              const open = !folded.has(group.kind)
               return (
                 <section key={group.kind} aria-label={group.label} data-group={group.kind}>
-                  <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={filtering ? undefined : () => toggle(group.kind)} testId="sample-group" />
+                  <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={() => toggle(group.kind)} testId="sample-group" />
                   {open && <ul role="list">{group.rows.map(row)}</ul>}
                 </section>
               )
             }) : <ul role="list">{visible.map(row)}</ul>}
           </div>
         )}
+        {hidden > 0 && <MoreRow count={hidden} where="not in this piece" onShowAll={() => setChosen('all')} testId="sample-more" />}
       </div>
       {brush && (() => {
         const { kind, durationSec, described } = describe(brush)

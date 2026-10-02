@@ -900,3 +900,145 @@
     box-shadow: none;
   }
 }
+
+/*
+  The browser's lists (r9): the search row that heads one, the chips and kind
+  cells under it, the star that ends a row and the chips a chain's row names
+  its effects with. The pane can be as narrow as six cells, so the chips and
+  kind cells wrap, the search row gives up its magnifier and its count before
+  it gives up the field, and a row gives up everything but its name.
+*/
+@layer components {
+  .al-search {
+    container-type: inline-size;
+  }
+
+  .al-search__glass,
+  .al-search__count {
+    display: flex;
+  }
+
+  .al-search__field {
+    padding-inline-start: 2px;
+  }
+
+  .al-search__preview {
+    inline-size: 60px;
+  }
+
+  @container (max-width: 199px) {
+    .al-search__glass,
+    .al-search__count {
+      display: none;
+    }
+
+    .al-search__field {
+      padding-inline-start: 6px;
+    }
+
+    .al-search__preview {
+      inline-size: auto;
+    }
+  }
+
+  /* The letters a search found in a name. */
+  .al-match {
+    background: none;
+    color: var(--lm-accent);
+  }
+
+  /* On a lit row's own accent the found letters would vanish: there they are underlined instead. */
+  .al-cell--on .al-match {
+    color: inherit;
+    text-decoration: underline;
+  }
+
+  /* Chips and kind cells sit one pixel past the right and bottom edge of the
+     box that clips them, so the last cell of a row and the last row draw no
+     second line against the pane's. */
+  .al-chips {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 -1px -1px 0;
+  }
+
+  .al-kinds {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+    margin: 0 -1px -1px 0;
+  }
+
+  .al-chip,
+  .al-kind {
+    block-size: 20px;
+    gap: 4px;
+    border-block-end: 1px solid var(--lm-border);
+    font-size: 10px;
+  }
+
+  .al-chip {
+    flex: 1 0 auto;
+    justify-content: flex-start;
+    max-inline-size: calc(100% + 1px);
+    padding: 0 6px;
+  }
+
+  .al-kind {
+    justify-content: space-between;
+    padding: 0 5px;
+  }
+
+  /* A star not yet given is dim; given, it is the accent. */
+  .al-star {
+    align-self: flex-start;
+    block-size: 19px;
+    color: var(--lm-dim);
+  }
+
+  .al-star--on,
+  .al-star--on:hover:not(:disabled) {
+    color: var(--lm-accent);
+  }
+
+  /* A list measures itself: under nine cells a row keeps its name and gives
+     up what stands beside it (a length, an instrument, a chain's effects),
+     and a chain's row is one line again. The footer still says the rest. */
+  .al-list {
+    container-type: inline-size;
+  }
+
+  .al-row--tall {
+    block-size: 40px;
+  }
+
+  /* One effect of a chain, named on its row; the arrow between two is the
+     chain's own, drawn narrower than in the bottom bar. */
+  .al-step {
+    min-inline-size: 0;
+    overflow: hidden;
+    padding: 0 3px;
+    border: 1px solid var(--lm-hairline);
+    color: var(--lm-text);
+    font-size: 9px;
+    line-height: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* Unlayered, so it holds over a `flex` utility on the same element. */
+@container (max-width: 179px) {
+  .al-list__aside {
+    display: none;
+  }
+
+  .al-row--tall {
+    block-size: 20px;
+  }
+}
+
+/* Unlayered, as `al-arrow` is. */
+.al-arrow--tight {
+  inline-size: 13px;
+  block-size: 13px;
+}
