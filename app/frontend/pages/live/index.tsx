@@ -22,7 +22,6 @@ import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
-import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
 import {
   anotherSeed,
@@ -66,8 +65,20 @@ import AgentWindow from './agent-window'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeSampleIdFromUrl } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
-import ExportButton from './export-button'
-import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
+import {
+  exportDoneNote,
+  saveBlob,
+  summarizeExport,
+  type ExportNote,
+  type ExportResult,
+} from './export-file'
+import { runExport, type ExportProgress } from './export-job'
+import ExportPanel from './export-panel'
+import {
+  readStoredExportChoices,
+  storeExportChoices,
+  type ExportSettings,
+} from './export-settings'
 import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
 import {
   chordPickDegree,
@@ -138,7 +149,7 @@ import Transport from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
-import { ExportPasses, SeedControl } from './seed-control'
+import { SeedControl } from './seed-control'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
@@ -356,8 +367,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   instrumentPicksRef.current ??= createPickTurns()
   const instrumentPicks = instrumentPicksRef.current
   const [exporting, setExporting] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   // How many passes of the loop an export holds.
   const [exportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
+  // The kind of file an export writes and its shape; with the passes, what the panel is set to.
+  const [exportChoices, setExportChoices] = useState(() => readStoredExportChoices(browserStorage()))
+  // How far the export that is running is, and when it began on `Date.now`'s clock.
+  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null)
+  const [exportStartedAt, setExportStartedAt] = useState<number | null>(null)
+  // The last export's files, kept with their bytes until the next: to save again, play back or send on.
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null)
   const [exportNote, setExportNote] = useState<ExportNote | null>(null)
   // The channel the device strip shows; the browser's chains load onto it.
   const [deviceChannel, setDeviceChannel] = useState<DeviceChannel>('instrument')
@@ -571,6 +590,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     storeExportPasses(browserStorage(), kept)
   }, [])
 
+  const exportSettings: ExportSettings = { ...exportChoices, passes: exportPasses }
+  const exportSummary = useMemo(
+    () => (exportResult ? summarizeExport(exportResult) : null),
+    [exportResult],
+  )
+
+  /** Sets what the export panel is set to; what is left out stays. */
+  function changeExportSettings(next: Partial<ExportSettings>) {
+    if (next.passes !== undefined) changeExportPasses(next.passes)
+    if (next.format === undefined && next.shape === undefined) return
+    const choices = {
+      format: next.format ?? exportChoices.format,
+      shape: next.shape ?? exportChoices.shape,
+    }
+    setExportChoices(choices)
+    storeExportChoices(browserStorage(), choices)
+  }
+
   // The strokes left to chance that sit this pass out: drawn faint, as the
   // scheduler leaves them silent. Both ask the same question of the seed.
   const sittingOut = useMemo(() => {
@@ -764,29 +801,34 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   /**
-   * Renders the field to a WAV file and hands it to the browser as a
-   * download: `passes` times round the loop, or as many as the Passes field says.
+   * Renders the piece as the export panel is set, or as `settings` say, and
+   * hands the files to the browser as downloads. They stay in the panel
+   * afterwards, with what was measured of them.
    */
-  async function exportWav(passes?: number) {
+  async function exportAudio(settings: ExportSettings = exportSettings) {
     const engine = engineRef.current
     if (!engine || exporting) return
     setExporting(true)
     setExportNote(null)
+    setExportStartedAt(Date.now())
+    setExportProgress({ phase: 'rendering', fraction: 0, renderedSec: 0, totalSec: 0 })
     try {
-      const result = await bounce(engine, {
-        passes: passes ?? exportPasses,
-        notes: {
-          held: noteRouter.latchedNotes,
-          chords: chords.playingPlan,
-        },
-      })
-      const name = bounceFileName(new Date())
-      saveFile(result.wav, name, 'audio/wav')
-      setExportNote(exportDoneNote(name, result))
+      const result = await runExport(
+        engine,
+        settings,
+        { held: noteRouter.latchedNotes, chords: chords.playingPlan },
+        setExportProgress,
+      )
+      setExportResult(result)
+      for (const file of result.files) saveBlob(file.blob, file.name)
+      setExportNote(exportDoneNote(result.files, result))
     } catch (error) {
+      setExportResult(null)
       setExportNote({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
     } finally {
       setExporting(false)
+      setExportProgress(null)
+      setExportStartedAt(null)
     }
   }
 
@@ -949,7 +991,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   async function saveTake(take: SampleItem): Promise<boolean> {
     const audio = await takes.audio(take.id)
     if (!audio) return false
-    saveFile(encodeWav(audio), `${take.name}.wav`, 'audio/wav')
+    saveBlob(new Blob([encodeWav(audio)], { type: 'audio/wav' }), `${take.name}.wav`)
     return true
   }
 
@@ -1370,6 +1412,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSelectedId(null)
     setUnplayableNote(null)
     setExportNote(null)
+    setExportResult(null)
     setSessionError(null)
     // A sound that could not be fetched for the last session may be there for this one.
     failedLoadsRef.current.clear()
@@ -1519,7 +1562,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         saveSession()
         return
       case 'session.export':
-        if (canExport) void exportWav()
+        // Live's key opens its export dialog; here a second press, with the panel open, exports.
+        if (!exportOpen) setExportOpen(true)
+        else if (canExport) void exportAudio()
         return
       case 'browser.focusFilter':
         document
@@ -1596,6 +1641,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         }
         if (performanceOpen) {
           setPerformanceOpen(false)
+          return
+        }
+        if (exportOpen) {
+          setExportOpen(false)
           return
         }
         if (shortcutsOpen) {
@@ -1729,7 +1778,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
     exporting,
     exportNote,
+    lastExport: exportSummary,
     exportPasses,
+    exportFormat: exportChoices.format,
+    exportShape: exportChoices.shape,
     sounds: soundEntries,
     localFolderName,
     sampleInfo,
@@ -1835,9 +1887,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const take = takes.takes.find((item) => item.id === sampleId)
       return take ? saveTake(take) : false
     },
-    exportWav: async (passes) => {
-      if (passes !== undefined) changeExportPasses(passes)
-      await exportWav(passes)
+    exportAudio: async (settings = {}) => {
+      changeExportSettings(settings)
+      await exportAudio({ ...exportSettings, ...settings })
     },
   }
   agent.pageRef.current = page
@@ -1989,7 +2041,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 {sessionError}
               </p>
             )}
-            {exportNote && (
+            {exportNote && !exportOpen && (
               <p
                 className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}
                 title={exportNote.text}
@@ -2016,11 +2068,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onSeedChange={(next) => arrangement.setSeed(next)}
             onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
           />
-          <ExportPasses passes={exportPasses} onPassesChange={changeExportPasses} disabled={exporting} />
-          <ExportButton
+          <ExportPanel
+            open={exportOpen}
+            onOpenChange={setExportOpen}
             enabled={canExport}
-            exporting={exporting}
-            onExport={() => void exportWav()}
+            settings={exportSettings}
+            onSettingsChange={changeExportSettings}
+            progress={exportProgress}
+            startedAt={exportStartedAt}
+            result={exportResult}
+            error={exportNote?.kind === 'error' ? exportNote.text : null}
+            onExport={() => void exportAudio()}
+            onSave={(file) => saveBlob(file.blob, file.name)}
+            sampleRate={started ? (engineRef.current?.context.sampleRate ?? null) : null}
           />
           <div className="flex items-center border-l border-al-border">
             <OutputMeter live={started} />

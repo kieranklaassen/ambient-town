@@ -1,0 +1,125 @@
+// One export, from the press to its files: the render, the measuring of what
+// was rendered, and the writing of each file asked for. The WAV and the MP3
+// of one export come from the same render, so they are the same sound. Each
+// step says how far it is, so the page can show a bar that moves the whole
+// way and not only while the render runs.
+
+import { encodeWav, type PlanarAudio } from '@kieranklaassen/live-mix'
+
+import {
+  BOUNCE_BIT_DEPTH,
+  renderBounce,
+  type BounceOptions,
+  type Rendered,
+} from '@/audio/bounce'
+import type { BounceNotes } from '@/audio/bounce-notes'
+import type { LiveEngine } from '@/audio/live-engine'
+import { measureLoudness, type Loudness } from '@/audio/loudness'
+import { encodeMp3 } from '@/audio/mp3'
+import { EXPORT_MIME, exportFileName, type ExportFile, type ExportResult } from './export-file'
+import { formatFiles, type ExportSettings } from './export-settings'
+
+export type ExportPhase = 'rendering' | 'measuring' | 'encoding'
+
+/** How far an export is. */
+export interface ExportProgress {
+  phase: ExportPhase
+  /** Of the whole export, 0 to 1. */
+  fraction: number
+  /** While rendering: how many seconds of the render are done, and of how many. */
+  renderedSec: number
+  totalSec: number
+}
+
+/** The share of an export's time each step is given on the bar. */
+function shares(mp3: boolean): Record<ExportPhase, number> {
+  return mp3
+    ? { rendering: 0.7, measuring: 0.08, encoding: 0.22 }
+    : { rendering: 0.9, measuring: 0.1, encoding: 0 }
+}
+
+const ORDER: readonly ExportPhase[] = ['rendering', 'measuring', 'encoding']
+
+export interface ExportDeps {
+  render?: (live: LiveEngine, options: BounceOptions) => Promise<Rendered>
+  measure?: (audio: PlanarAudio, options: { onProgress: (fraction: number) => void }) => Promise<Loudness>
+  mp3?: (audio: PlanarAudio, options: { onProgress: (fraction: number) => void }) => Promise<ArrayBuffer>
+  now?: () => number
+  date?: () => Date
+}
+
+/**
+ * Renders what `live` plays as `settings` ask and writes the files. Nothing
+ * is saved here: the files come back with their bytes, for the page to hand
+ * to the browser, keep for another save, or send somewhere else.
+ */
+export async function runExport(
+  live: LiveEngine,
+  settings: ExportSettings,
+  notes: BounceNotes,
+  onProgress: (progress: ExportProgress) => void = () => {},
+  deps: ExportDeps = {},
+): Promise<ExportResult> {
+  const now = deps.now ?? (() => performance.now())
+  const started = now()
+  const kinds = formatFiles(settings.format)
+  const share = shares(kinds.includes('mp3'))
+  let renderedSec = 0
+  let totalSec = 0
+  const tell = (phase: ExportPhase, done: number): void => {
+    const before = ORDER.slice(0, ORDER.indexOf(phase)).reduce((sum, each) => sum + share[each], 0)
+    // The last step ends on the whole, whatever the shares add up to in floats.
+    const whole = phase === ORDER[ORDER.length - 1] && done >= 1
+    const fraction = whole ? 1 : before + share[phase] * Math.min(1, Math.max(0, done))
+    onProgress({ phase, fraction: Math.min(1, fraction), renderedSec, totalSec })
+  }
+
+  tell('rendering', 0)
+  const rendered = await (deps.render ?? renderBounce)(live, {
+    passes: settings.passes,
+    shape: settings.shape,
+    notes,
+    onProgress: (progress) => {
+      renderedSec = progress.renderedSec
+      totalSec = progress.totalSec
+      tell('rendering', progress.totalSec > 0 ? progress.renderedSec / progress.totalSec : 0)
+    },
+  })
+  renderedSec = totalSec
+
+  tell('measuring', 0)
+  const loudness = await (deps.measure ?? measureLoudness)(rendered.audio, {
+    onProgress: (fraction) => tell('measuring', fraction),
+  })
+
+  const at = (deps.date ?? (() => new Date()))()
+  const files: ExportFile[] = []
+  for (const format of kinds) {
+    let bytes: ArrayBuffer
+    if (format === 'wav') {
+      bytes = encodeWav(rendered.audio, { bitDepth: BOUNCE_BIT_DEPTH })
+    } else {
+      tell('encoding', 0)
+      bytes = await (deps.mp3 ?? encodeMp3)(rendered.audio, {
+        onProgress: (fraction) => tell('encoding', fraction),
+      })
+    }
+    files.push({
+      format,
+      name: exportFileName(at, format),
+      blob: new Blob([bytes], { type: EXPORT_MIME[format] }),
+    })
+  }
+  tell('encoding', 1)
+
+  return {
+    files,
+    settings: { ...settings, passes: rendered.passes },
+    durationSec: rendered.durationSec,
+    peak: rendered.peak,
+    truePeak: loudness.truePeak,
+    integratedLufs: loudness.integratedLufs,
+    tookMs: now() - started,
+    at,
+  }
+}

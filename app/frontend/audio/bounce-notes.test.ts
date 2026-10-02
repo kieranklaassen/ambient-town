@@ -223,3 +223,68 @@ describe('planNotes', () => {
     expect(before.map(({ on, noteId }) => [on, noteId])).toEqual(live.slice(0, before.length).map(({ on, noteId }) => [on, noteId]))
   })
 })
+
+describe('planNotes for a loop', () => {
+  it('holds the latched notes through the join and lets go only at the end', () => {
+    const events = planNotes({ held: [{ note: 48, gain: null }], chords: null }, 64, KEY_GAIN, 32)
+    expect(brief(events)).toEqual(['0 on 48', '96 off 48'])
+  })
+
+  it('plays the end of the piece first, then the piece from its first chord', () => {
+    const p = parameters()
+    const chords = voiceChords(p)
+    // Four chords of two seconds make the piece; its last two seconds lead in.
+    const events = planNotes({ held: [], chords: p }, 8, KEY_GAIN, 2)
+    const lead = [
+      ...chords[3].map((note) => `0 on ${note}`),
+      ...chords[3].map((note) => `1 off ${note}`),
+    ]
+    const piece = chords.flatMap((chord, step) => [
+      ...chord.map((note) => `${2 + step * 2} on ${note}`),
+      ...chord.map((note) => `${2 + step * 2 + 1} off ${note}`),
+    ])
+    expect(brief(events)).toEqual([...lead, ...piece])
+    expect(sounding(events)).toEqual([])
+  })
+
+  it('lets go of a chord that sounds at the join, where the first chord starts', () => {
+    // A full gate: each chord is held until the next.
+    const p = parameters({}, { gate: 100 })
+    const chords = voiceChords(p)
+    const events = planNotes({ held: [], chords: p }, 8, KEY_GAIN, 2)
+    const atJoin = brief(events).filter((line) => line.startsWith('2 '))
+    for (const note of chords[3]) {
+      if (!chords[0].includes(note)) expect(atJoin).toContain(`2 off ${note}`)
+    }
+    for (const note of chords[0]) expect(atJoin).toContain(`2 on ${note}`)
+    // What a chord leaves ringing is let go before the next one starts.
+    const firstOn = atJoin.findIndex((line) => line.includes(' on '))
+    expect(atJoin.slice(firstOn).every((line) => line.includes(' on '))).toBe(true)
+  })
+
+  it('leads in with the round the drift is on at the end of the piece', () => {
+    const first = parameters()
+    const second = parameters({ degrees: [0, 5, 3, 4] })
+    // Rounds of eight seconds; the piece is two of them, so the lead-in is from the second.
+    const events = planNotes(
+      { held: [], chords: (round) => (round === 0 ? first : second) },
+      16,
+      KEY_GAIN,
+      8,
+    )
+    const leadOns = events.filter((event) => event.on && event.timeSec < 8).map((event) => event.noteId)
+    expect(leadOns).toEqual(voiceChords(second).flat())
+    const pieceOns = events
+      .filter((event) => event.on && event.timeSec >= 8 && event.timeSec < 16)
+      .map((event) => event.noteId)
+    expect(pieceOns).toEqual(voiceChords(first).flat())
+  })
+
+  it('is the piece itself without a lead-in', () => {
+    const p = parameters()
+    expect(planNotes({ held: [], chords: p }, 8, KEY_GAIN, 0)).toEqual(
+      planNotes({ held: [], chords: p }, 8, KEY_GAIN),
+    )
+  })
+})
+

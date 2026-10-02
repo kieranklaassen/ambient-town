@@ -1,5 +1,5 @@
 // What goes in and out of the instrument: the live input and what is
-// recorded from it, the MIDI map, and the WAV export.
+// recorded from it, the MIDI map, and the export.
 
 import {
   MIDI_OMNI,
@@ -10,8 +10,10 @@ import {
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { MP3_BITRATE_KBPS } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES } from '@/audio/passes'
 import { LIVE_CONTROLS, liveControl, liveControlFor, type LiveControlId } from '@/audio/live-controls'
+import { EXPORT_FORMATS, EXPORT_SHAPES, type ExportSettings } from '@/pages/live/export-settings'
 import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
 import { KEEP_SOURCES, keepLands, type KeepSource } from '@/pages/live/use-keep'
 
@@ -358,16 +360,18 @@ export const ioTools: AgentTool[] = [
     },
   },
   {
-    name: 'export_wav',
-    title: 'Export a WAV file',
+    name: 'export_audio',
+    title: 'Export to a file',
     description:
-      `Renders the timeline, through the same mixer and effects, with the tail rung out, to a 24-bit WAV and hands it to the person's browser as a download: the Export button. passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (${LOOP_LENGTH_SEC} s each), always from the piece's first pass: the Passes field beside the button, which this sets; left out, as many as that field says. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. Returns the file name, its length and whether it clips.`,
+      `Renders the timeline, through the same mixer and effects, and hands the file to the person's browser as a download: the export panel in the header, whose choices this sets; what is left out is as the panel has it. format is wav (24-bit, the render as it is), mp3 (${MP3_BITRATE_KBPS} kbps, a small file to pass on) or both, from one render. shape is one-shot (starts on the first pass, the tail rings out after the last) or loop (the piece is played through once first so what rings on lies under the start, and the file ends on the loop's edge: it repeats without a gap, and exactly so as a wav). passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (${LOOP_LENGTH_SEC} s each), always from the piece's first pass. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. Returns the file names, the length, the loudness (LUFS) and true peak of what was written, and a warning when it clips.`,
     area: 'input',
     input: object({
+      format: choice('The files to write.', EXPORT_FORMATS.map((format) => format.value)),
+      shape: choice('A file to play once, or one to play round and round.', EXPORT_SHAPES.map((shape) => shape.value)),
       passes: integer('How many passes of the loop to render.', { minimum: 1, maximum: MAX_EXPORT_PASSES }),
     }),
     needsAudio: true,
-    run: async (args: { passes?: number }, host) => {
+    run: async (args: Partial<ExportSettings>, host) => {
       needEngine(host)
       if (host.state().exporting) fail('An export is already rendering.')
       const audible =
@@ -375,15 +379,19 @@ export const ioTools: AgentTool[] = [
         host.state().latched.length > 0 ||
         host.state().chordsPlaying
       if (!audible) fail('There is nothing to export: paint a stroke, hold a note with the latch on, or play the chords.')
-      await host.exportWav(args.passes)
+      await host.exportAudio(args)
       await host.settle()
-      const note = host.state().exportNote
+      const state = host.state()
+      const note = state.exportNote
       if (!note) fail('The export did not finish.')
       if (note.kind === 'error') fail(`The export failed: ${note.text}`)
       return {
         exported: note.text,
-        passes: host.state().exportPasses,
+        format: state.exportFormat,
+        shape: state.exportShape,
+        passes: state.exportPasses,
         seed: host.arrangement.snapshot.seed,
+        ...(state.lastExport ?? {}),
         where: "The person's downloads",
       }
     },

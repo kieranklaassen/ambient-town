@@ -1,7 +1,8 @@
-// What the page does with a finished bounce: names it, hands it to the
-// browser as a download, and says in a line what was written.
+// What the page does with a finished export: names its files, hands them to
+// the browser as downloads, and says in a line what was written.
 
-import type { Bounce } from '@/audio/bounce'
+import { LOSSY_PEAK_CEILING_DB, levelDb } from '@/audio/loudness'
+import type { ExportSettings } from './export-settings'
 
 /** What the header shows after an export: the file that was written, or why none was. */
 export interface ExportNote {
@@ -9,12 +10,43 @@ export interface ExportNote {
   text: string
 }
 
+/** One file an export wrote. The bytes stay with it, so it can be saved again or sent somewhere else. */
+export interface ExportFile {
+  format: 'wav' | 'mp3'
+  name: string
+  blob: Blob
+}
+
+/** A finished export: its files, and what was measured of the sound in them. */
+export interface ExportResult {
+  files: ExportFile[]
+  settings: ExportSettings
+  /** Length of the sound: a one shot's with its tail, a loop's to the loop's edge. */
+  durationSec: number
+  /** Highest sample, linear; above 1 the file clips. */
+  peak: number
+  /** The highest the wave goes between samples, linear. */
+  truePeak: number
+  /** Loudness of the whole file, LUFS; -Infinity when too quiet to measure. */
+  integratedLufs: number
+  /** How long the export took, from the press to the files. */
+  tookMs: number
+  at: Date
+}
+
+export const EXPORT_MIME = { wav: 'audio/wav', mp3: 'audio/mpeg' } as const
+
 const pad = (value: number): string => String(value).padStart(2, '0')
 
 /** `ambient-town-2026-10-01-1454.wav`, in the clock the person is looking at. */
-export function bounceFileName(at: Date): string {
+export function exportFileName(at: Date, format: 'wav' | 'mp3' = 'wav'): string {
   const day = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
-  return `ambient-town-${day}-${pad(at.getHours())}${pad(at.getMinutes())}.wav`
+  return `ambient-town-${day}-${pad(at.getHours())}${pad(at.getMinutes())}.${format}`
+}
+
+/** The WAV's name; see `exportFileName`. */
+export function bounceFileName(at: Date): string {
+  return exportFileName(at, 'wav')
 }
 
 /** Seconds as `m:ss`. */
@@ -23,24 +55,105 @@ export function formatDuration(sec: number): string {
   return `${Math.floor(whole / 60)}:${pad(whole % 60)}`
 }
 
+/** A file's size the way a file browser prints it: `812 KB`, `17.3 MB`. */
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`
+  if (bytes < 999_500) return `${Math.round(bytes / 1000)} KB`
+  const mb = bytes / 1_000_000
+  return `${mb < 99.95 ? mb.toFixed(1) : Math.round(mb)} MB`
+}
+
+/** How long something took: `0.8 s`, `12 s`, `2:05`. */
+export function formatTook(ms: number): string {
+  const sec = Math.max(0, ms) / 1000
+  if (sec < 9.95) return `${sec.toFixed(1)} s`
+  if (sec < 59.5) return `${Math.round(sec)} s`
+  return formatDuration(sec)
+}
+
+/** A level in dB with its sign, one decimal: `-3.1 dB`, `+0.4 dB`. */
+export function formatDb(db: number): string {
+  if (!Number.isFinite(db)) return '-∞ dB'
+  const rounded = Math.round(db * 10) / 10
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(1)} dB`
+}
+
+/** Loudness as a meter prints it: `-16.3 LUFS`. */
+export function formatLufs(lufs: number): string {
+  return Number.isFinite(lufs) ? `${lufs.toFixed(1)} LUFS` : 'too quiet to measure'
+}
+
 /** How far the loudest sample is over full scale, in dB; 0 when the file does not clip. */
 export function overFullScaleDb(peak: number): number {
   return peak > 1 ? 20 * Math.log10(peak) : 0
 }
 
-/** The line for a written file; a file that clips says by how much, since the fix is the master fader. */
-export function exportDoneNote(name: string, result: Pick<Bounce, 'durationSec' | 'peak'>): ExportNote {
+/**
+ * What is wrong with a file's level, if anything, and what to do about it.
+ * A file over full scale clips in any format. An MP3 is also told when its
+ * peaks are within a decibel of full scale: encoding moves them, and what
+ * goes over is clipped by whatever plays the file.
+ */
+export function levelWarning(
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'>,
+): string | null {
+  const over = overFullScaleDb(result.peak)
+  if (over > 0) return `Clips by ${over.toFixed(1)} dB: lower the master and export again.`
+  const lossy = result.files.some((file) => file.format === 'mp3')
+  if (lossy && levelDb(result.truePeak) > LOSSY_PEAK_CEILING_DB) {
+    return `Peaks reach ${formatDb(levelDb(result.truePeak))}: the MP3 may clip. Lower the master a little.`
+  }
+  return null
+}
+
+/** A finished export in plain numbers, for whoever asks without looking at the panel. */
+export interface ExportSummary {
+  files: { name: string; bytes: number }[]
+  lengthSec: number
+  /** Loudness of the whole file, LUFS; null when too quiet to measure. */
+  loudnessLufs: number | null
+  /** The highest the wave goes between samples, dB below full scale; null for silence. */
+  truePeakDb: number | null
+  /** What is wrong with the level, if anything; see `levelWarning`. */
+  warning: string | null
+  tookSec: number
+}
+
+const tenth = (value: number): number => Math.round(value * 10) / 10
+
+export function summarizeExport(result: ExportResult): ExportSummary {
+  const peakDb = levelDb(result.truePeak)
+  return {
+    files: result.files.map((file) => ({ name: file.name, bytes: file.blob.size })),
+    lengthSec: tenth(result.durationSec),
+    loudnessLufs: Number.isFinite(result.integratedLufs) ? tenth(result.integratedLufs) : null,
+    truePeakDb: Number.isFinite(peakDb) ? tenth(peakDb) : null,
+    warning: levelWarning(result),
+    tookSec: tenth(result.tookMs / 1000),
+  }
+}
+
+function fileList(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** The line for a written export; a file that clips says by how much, since the fix is the master fader. */
+export function exportDoneNote(
+  files: readonly Pick<ExportFile, 'name'>[] | string,
+  result: Pick<ExportResult, 'durationSec' | 'peak'>,
+): ExportNote {
+  const names = typeof files === 'string' ? files : fileList(files.map((file) => file.name))
   const over = overFullScaleDb(result.peak)
   const clipped = over > 0 ? `, clips by ${over.toFixed(1)} dB: lower the master` : ''
-  return { kind: 'done', text: `Saved ${name} (${formatDuration(result.durationSec)}${clipped})` }
+  return { kind: 'done', text: `Saved ${names} (${formatDuration(result.durationSec)}${clipped})` }
 }
 
 /** How long the download's URL is kept; the browser has taken the bytes long before. */
 const REVOKE_AFTER_MS = 60_000
 
-/** Hands `bytes` to the browser as a download called `name`. */
-export function saveFile(bytes: ArrayBuffer, name: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([bytes], { type }))
+/** Hands `blob` to the browser as a download called `name`. */
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = name
@@ -50,4 +163,9 @@ export function saveFile(bytes: ArrayBuffer, name: string, type: string): void {
   link.click()
   link.remove()
   setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS)
+}
+
+/** Hands `bytes` to the browser as a download called `name`. */
+export function saveFile(bytes: ArrayBuffer, name: string, type: string): void {
+  saveBlob(new Blob([bytes], { type }), name)
 }

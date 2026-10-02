@@ -54,13 +54,18 @@ import {
   captureMix,
   capturePluginStates,
   holdRender,
+  keepLoop,
+  leadClipId,
   passClipId,
+  passOrder,
+  renderBounce,
   scheduleNotes,
   trimToSound,
   undecodedSamples,
   unrollPasses,
   type BrushState,
   type RenderHold,
+  type RenderProgress,
 } from './bounce'
 import { planNotes, type NoteEvent } from './bounce-notes'
 import { DEFAULT_CHORDS, chordDrift, chordParameters } from './chords'
@@ -745,6 +750,182 @@ describe('unrollPasses', () => {
       { timeSec: LOOP_LENGTH_SEC + 8, value: 0, curve: 'linear' },
     ])
     expect(unrollPasses([brushOf([clip('a', 7, 0)])], 5, 7)[0].automation).toEqual([])
+  })
+
+  it('leads a loop in with its last pass, under ids of its own, and lays the passes out after it', () => {
+    expect(passOrder(3, 'one-shot')).toEqual([0, 1, 2])
+    expect(passOrder(3, 'loop')).toEqual([2, 0, 1, 2])
+    expect(passOrder(1, 'loop')).toEqual([0, 0])
+    const [looped] = unrollPasses([brushOf([clip('a', 7, 0), clip('b', 7, 4)])], 2, 7, LOOP_LENGTH_SEC, 'loop')
+    expect(laid([looped])).toEqual([
+      [leadClipId('a'), 0],
+      [leadClipId('b'), 4],
+      ['a', LOOP_LENGTH_SEC],
+      ['b', LOOP_LENGTH_SEC + 4],
+      ['a@2', 2 * LOOP_LENGTH_SEC],
+      ['b@2', 2 * LOOP_LENGTH_SEC + 4],
+    ])
+    expect(new Set(looped.clips.map((placed) => placed.id)).size).toBe(6)
+  })
+
+  it('leads a loop in with the strokes its last pass has, not the first one’s', () => {
+    const maybe = clip('maybe', 7, 4, { chance: 0.5 })
+    // A seed and a length where the first and the last pass differ.
+    const passes = 8
+    const seed = [7, 8, 9, 10, 11, 12].find(
+      (each) => soundsOnPass(maybe, 0, each) !== soundsOnPass(maybe, passes - 1, each),
+    )
+    expect(seed).toBeDefined()
+    const [looped] = unrollPasses([brushOf([maybe])], passes, seed as number, LOOP_LENGTH_SEC, 'loop')
+    const led = looped.clips.some((placed) => placed.id === leadClipId('maybe'))
+    expect(led).toBe(soundsOnPass(maybe, passes - 1, seed as number))
+    const first = looped.clips.some((placed) => placed.id === 'maybe')
+    expect(first).toBe(soundsOnPass(maybe, 0, seed as number))
+  })
+
+  it('starts a loop’s level lane over on every pass, the last one too', () => {
+    const ramp: Breakpoint[] = [
+      { timeSec: 0, value: -6, curve: 'linear' },
+      { timeSec: 8, value: 0, curve: 'linear' },
+    ]
+    const [looped] = unrollPasses([brushOf([clip('a', 7, 0)], ramp)], 1, 7, LOOP_LENGTH_SEC, 'loop')
+    expect(looped.automation).toEqual([
+      { timeSec: 0, value: -6, curve: 'linear' },
+      { timeSec: 8, value: 0, curve: 'step' },
+      { timeSec: LOOP_LENGTH_SEC, value: -6, curve: 'linear' },
+      { timeSec: LOOP_LENGTH_SEC + 8, value: 0, curve: 'linear' },
+    ])
+  })
+})
+
+describe('a bounce as a loop', () => {
+  const startsOf = (ctx: MockOfflineAudioContext): number[] =>
+    ctx.sources.map((source) => source.startCalls.calls[0]?.[0] as number).sort((a, b) => a - b)
+  /** A level that rises with time, so where a file was cut from shows in its samples. */
+  const ramp = (ctx: MockOfflineAudioContext): MockAudioBuffer =>
+    rendered(ctx, (frame) => 0.1 + (0.8 * frame) / ctx.length)
+
+  it('keeps the frames after the lead-in, to the frame', () => {
+    const audio = planar(tone(10 * SAMPLE_RATE, (frame) => frame), tone(10 * SAMPLE_RATE, (frame) => -frame))
+    const kept = keepLoop(audio, 2, 6)
+    expect(kept.channels.map((channel) => channel.length)).toEqual([6 * SAMPLE_RATE, 6 * SAMPLE_RATE])
+    expect(kept.channels[0][0]).toBe(2 * SAMPLE_RATE)
+    expect(kept.channels[1][6 * SAMPLE_RATE - 1]).toBe(-(8 * SAMPLE_RATE - 1))
+  })
+
+  it('plays the pass through once in front and writes what comes after, with no tail', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = ramp
+    const result = await bounce(live, { devices, createContext, shape: 'loop' })
+    const [ctx] = offline
+    // The lead-in and the pass, and not a frame more.
+    expect(ctx.length).toBe(2 * LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(startsOf(ctx)).toEqual(
+      [0, LOOP_LENGTH_SEC].flatMap((at) => [0, 1.5, 2.5].map((startSec) => at + startSec)),
+    )
+    expect(result.shape).toBe('loop')
+    expect(result.passes).toBe(1)
+    expect(result.passSec).toBe(LOOP_LENGTH_SEC)
+    expect(result.durationSec).toBe(LOOP_LENGTH_SEC)
+    const [left] = result.audio.channels
+    expect(left).toHaveLength(LOOP_LENGTH_SEC * SAMPLE_RATE)
+    // The first frame kept is the first after the lead-in, the last is the render's last: nothing trimmed or faded.
+    expect(left[0]).toBeCloseTo(0.1 + 0.8 * 0.5, 6)
+    expect(left[left.length - 1]).toBeCloseTo(0.1 + (0.8 * (ctx.length - 1)) / ctx.length, 6)
+    const info = readWavInfo(result.wav)
+    expect(info.frames).toBe(LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(info.bitDepth).toBe(24)
+  })
+
+  it('holds several passes behind one lead-in', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = ramp
+    const result = await renderBounce(live, { devices, createContext, shape: 'loop', passes: 3 })
+    expect(offline[0].length).toBe(4 * LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(result.durationSec).toBe(3 * LOOP_LENGTH_SEC)
+    expect(result.audio.channels[0]).toHaveLength(3 * LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(startsOf(offline[0])).toHaveLength(12)
+    // A render is not a file yet.
+    expect('wav' in result).toBe(false)
+  })
+
+  it('keeps the silence a loop ends on, and has no file for a silent mix', async () => {
+    const { live } = await build()
+    await arrange(live)
+    // Sound in the lead-in and the first second after it, then nothing: a one shot would end there.
+    render = (ctx) => rendered(ctx, (frame) => (frame < (LOOP_LENGTH_SEC + 1) * SAMPLE_RATE ? 0.25 : 0))
+    const result = await bounce(live, { devices, createContext, shape: 'loop' })
+    expect(result.audio.channels[0]).toHaveLength(LOOP_LENGTH_SEC * SAMPLE_RATE)
+    render = (ctx) => rendered(ctx, (frame) => (frame < SAMPLE_RATE ? 0.25 : BOUNCE_SILENCE_FLOOR / 2))
+    await expect(bounce(live, { devices, createContext, shape: 'loop' })).rejects.toThrow(/silent or muted/)
+  })
+
+  it('holds a latched note from the lead-in on and never lets go inside the file', async () => {
+    const { live } = await build()
+    render = (ctx) => {
+      for (const held of [...holds].sort((a, b) => a.timeSec - b.timeSec)) void held.send()
+      return ramp(ctx)
+    }
+    const result = await bounce(live, {
+      devices,
+      createContext,
+      hold,
+      shape: 'loop',
+      passes: 2,
+      notes: { held: [{ note: 48, gain: null }], chords: null },
+    })
+    expect(offline[0].length).toBe(3 * LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(result.durationSec).toBe(2 * LOOP_LENGTH_SEC)
+    // The note goes on at the start; its release falls on the render's end, which is not rendered.
+    expect(holds).toEqual([])
+  })
+})
+
+describe('a bounce says how far it is', () => {
+  it('from nothing to the whole render, the lead-in of a loop counted', async () => {
+    vi.useFakeTimers()
+    const { live } = await build()
+    await arrange(live)
+    const told: RenderProgress[] = []
+    try {
+      render = (ctx) => {
+        // Half way, as the browser's context would say while it renders.
+        Object.defineProperty(ctx, 'currentTime', { value: LOOP_LENGTH_SEC, configurable: true })
+        vi.advanceTimersByTime(250)
+        return rendered(ctx, () => 0.25)
+      }
+      await renderBounce(live, {
+        devices,
+        createContext,
+        shape: 'loop',
+        onProgress: (progress) => told.push(progress),
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    const total = 2 * LOOP_LENGTH_SEC
+    expect(told[0]).toEqual({ renderedSec: 0, totalSec: total })
+    expect(told).toContainEqual({ renderedSec: LOOP_LENGTH_SEC, totalSec: total })
+    expect(told.every((progress) => progress.totalSec === total)).toBe(true)
+    // Nothing is told once the render is over.
+    const count = told.length
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(told).toHaveLength(count)
+  })
+
+  it('ends on the whole of it', async () => {
+    const { live } = await build()
+    await arrange(live)
+    const told: RenderProgress[] = []
+    const result = await renderBounce(live, {
+      devices,
+      createContext,
+      onProgress: (progress) => told.push(progress),
+    })
+    const total = result.arrangementSec + BOUNCE_TAIL_MAX_SEC
+    expect(told[told.length - 1]).toEqual({ renderedSec: total, totalSec: total })
   })
 })
 

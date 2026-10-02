@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
-import { MAX_EXPORT_PASSES, SEED_MAX, SEED_MIN, clampExportPasses, clampSeed } from '@/audio/passes'
-import { LOOP_LENGTH_SEC } from './timeline-model'
+import { SEED_MAX, SEED_MIN, clampSeed } from '@/audio/passes'
 
 interface SeedControlProps {
   /** The piece's seed: what every chance in it is drawn from. */
@@ -67,43 +66,5 @@ export function SeedControl({ seed, onSeedChange, onNewSeed }: SeedControlProps)
         Reseed
       </button>
     </div>
-  )
-}
-
-interface ExportPassesProps {
-  passes: number
-  onPassesChange: (passes: number) => void
-  disabled?: boolean
-}
-
-/** How many passes of the loop the export holds; sits against the Export cell. */
-export function ExportPasses({ passes, onPassesChange, disabled = false }: ExportPassesProps) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const minutes = Math.round((passes * LOOP_LENGTH_SEC) / 6) / 10
-  return (
-    <label
-      className="flex shrink-0 items-center border-l border-al-border pl-1.5 text-[10px] text-al-muted"
-      title={`How many passes of the loop the export holds, 1 to ${MAX_EXPORT_PASSES}, from the piece's first: ${passes} ${passes === 1 ? 'pass is' : 'passes are'} ${passes * LOOP_LENGTH_SEC} s${passes > 1 ? ` (${minutes} min)` : ''} and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live, the same way every time for one seed.`}
-    >
-      <span className={`pr-1 whitespace-nowrap ${NARROW_HIDDEN}`}>Passes</span>
-      <input
-        type="number"
-        min={1}
-        max={MAX_EXPORT_PASSES}
-        step={1}
-        disabled={disabled}
-        value={draft ?? String(passes)}
-        onChange={(event) => {
-          const typed = event.target.valueAsNumber
-          const whole = Number.isFinite(typed) && clampExportPasses(typed) === typed
-          setDraft(whole ? null : event.target.value)
-          if (whole) onPassesChange(typed)
-        }}
-        onBlur={() => setDraft(null)}
-        className={`${NUMBER_FIELD} w-7`}
-        aria-label="Passes to export"
-        data-testid="export-passes"
-      />
-    </label>
   )
 }

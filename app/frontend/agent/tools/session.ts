@@ -241,6 +241,14 @@ export function describeState(host: AgentHost) {
       error: state.input.error,
     },
     auditioning: { soundId: state.playingSampleId, patchId: state.previewingId },
+    // What export_audio is set to, whether one is rendering, and what the last one wrote and measured.
+    export: {
+      format: state.exportFormat,
+      shape: state.exportShape,
+      passes: state.exportPasses,
+      rendering: state.exporting,
+      last: state.lastExport,
+    },
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
     view: {
       theme: state.scheme,
@@ -298,7 +306,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
