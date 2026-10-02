@@ -99,7 +99,7 @@ describe('list_patches', () => {
       effects: ['chorus', 'zita-rev1'],
     })
 
-    const everything = await ok(host, 'list_patches', { limit: 200 })
+    const everything = await ok(host, 'list_patches', { limit: 400 })
     expect(ids(everything)).toEqual([...PRESETS, ...CHAINS].map((patch) => patch.id))
     expect(new Set(ids(everything)).size).toBe(everything.total)
     const few = await ok(host, 'list_patches', { limit: 3 })
@@ -170,7 +170,7 @@ describe('list_patches', () => {
     await ok(host, 'save_preset', WARM_SINE)
     await ok(host, 'save_chain', DUB_WASH)
 
-    const everything = await ok(host, 'list_patches', { limit: 200 })
+    const everything = await ok(host, 'list_patches', { limit: 400 })
     expect(everything.total).toBe(PRESETS.length + CHAINS.length + 2)
     expect(ids(everything)[0]).toBe('made-warm-sine')
     expect(ids(everything)[PRESETS.length + 1]).toBe('made-dub-wash')
@@ -196,7 +196,7 @@ describe('list_patches', () => {
         made: true,
       },
     ])
-    const factory = await ok(host, 'list_patches', { made: false, limit: 200 })
+    const factory = await ok(host, 'list_patches', { made: false, limit: 400 })
     expect(factory.total).toBe(PRESETS.length + CHAINS.length)
     expect(factory.patches.some((patch: Result) => patch.made)).toBe(false)
     expect(ids(await ok(host, 'list_patches', { made: true, type: 'chain' }))).toEqual(['made-dub-wash'])

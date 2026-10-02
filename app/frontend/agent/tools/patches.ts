@@ -92,7 +92,7 @@ export const patchTools: AgentTool[] = [
       ),
       made: boolean('Only made ones (true) or only factory ones (false).'),
       query: string('Only patches whose name, description or devices have every one of these words.'),
-      limit: integer('At most this many (default 80).', { minimum: 1, maximum: 200 }),
+      limit: integer('At most this many (default 80).', { minimum: 1, maximum: 400 }),
     }),
     readOnly: true,
     run: (

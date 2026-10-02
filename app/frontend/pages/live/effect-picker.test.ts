@@ -114,13 +114,14 @@ describe('effectResults', () => {
 
   it('counts each kind for the search and the filter, before a kind narrows the rows', () => {
     const { kinds } = results({ query: 'tape' })
-    expect(kinds.get('Delay')).toBe(2)
-    // Tape itself, and Patina, which has tape among its media.
-    expect(kinds.get('Texture')).toBe(2)
+    // The two tape delays, and Analog Delay, which has a tape preset.
+    expect(kinds.get('Delay')).toBe(3)
+    // Tape itself, and Patina and Noise Floor, which have tape among their media.
+    expect(kinds.get('Texture')).toBe(3)
     const narrowed = results({ query: 'tape', kind: 'Texture' })
-    expect(narrowed.shown).toBe(2)
+    expect(narrowed.shown).toBe(3)
     // The counts are still those of the search, so another kind can be gone to.
-    expect(narrowed.kinds.get('Delay')).toBe(2)
+    expect(narrowed.kinds.get('Delay')).toBe(3)
   })
 
   it('keeps what only a control or preset answers in a group of its own, last', () => {

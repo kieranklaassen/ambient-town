@@ -1145,7 +1145,7 @@ describe('DeviceStrip with audio', () => {
 
   it('adds an effect after the instrument and keeps instruments out of the picker', async () => {
     const { ctx, live } = await buildEngine()
-    registerFake(live, ctx, 'echo', 'Echo', 'delay')
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
     render(<Strip live={live} />)
     const cell = screen.getByTestId('instrument-chain-add')
     expect(cell.textContent).toBe('Add effect')
@@ -1158,18 +1158,18 @@ describe('DeviceStrip with audio', () => {
     fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'String Machine' } })
     expect(pickRows()).toEqual([])
     expect(screen.getByTestId('pick-empty').textContent).toContain('No effect answers')
-    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'echo' } })
-    expect(pickRows()[0]).toBe('echo')
+    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'repeat' } })
+    expect(pickRows()[0]).toBe('repeat')
     expect(screen.getByTestId('pick-action').textContent).toBe('Add to Keys, after Sine')
     await press('pick-search', 'Enter')
     expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
-    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
-    expect(screen.getByRole('heading', { name: 'Echo' })).toBeTruthy()
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
+    expect(screen.getByRole('heading', { name: 'Repeat' })).toBeTruthy()
     // The effect is in the arrangement, beside the instrument it is on.
     const saved = () => live.document.score.tracks.find((track) => track.id === 'synth')!.strip.inserts
-    expect(saved().map((device) => device.deviceId)).toEqual(['echo'])
+    expect(saved().map((device) => device.deviceId)).toEqual(['repeat'])
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Remove Echo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Repeat' }))
     })
     await waitFor(() => expect(live.synth.strip.inserts).toEqual([]))
     expect(saved()).toEqual([])
@@ -1178,12 +1178,12 @@ describe('DeviceStrip with audio', () => {
       live.document.undo()
       await live.whenRendered()
     })
-    expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo'])
+    expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat'])
   })
 
   it('gives the active sound its own chain behind the stroke level trim', async () => {
     const { ctx, live } = await buildEngine()
-    registerFake(live, ctx, 'echo', 'Echo', 'delay')
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
     render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />)
     openChain('sound')
     expect(screen.getByTestId('device-sound').textContent).toContain('Effects on every stroke')
@@ -1202,12 +1202,12 @@ describe('DeviceStrip with audio', () => {
       'device-out',
     ])
     expect(within(screen.getByTestId('device-out')).getByTestId('flow-to-master')).toBeTruthy()
-    await addEffect('sound', 'Echo')
-    await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'echo']))
-    expect((screen.getByRole('button', { name: 'Move echo earlier' }) as HTMLButtonElement).disabled).toBe(true)
+    await addEffect('sound', 'Repeat')
+    await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat']))
+    expect((screen.getByRole('button', { name: 'Move repeat earlier' }) as HTMLButtonElement).disabled).toBe(true)
     // The effect is in the arrangement, so it is saved and one undo takes it off again.
     const saved = live.document.score.tracks.find((item) => item.id === 'brush-7')!
-    expect(saved.strip.inserts.map((device) => device.deviceId)).toEqual(['utility', 'echo'])
+    expect(saved.strip.inserts.map((device) => device.deviceId)).toEqual(['utility', 'repeat'])
     await act(async () => {
       live.document.undo()
       await live.whenRendered()
@@ -1226,11 +1226,11 @@ describe('DeviceStrip with audio', () => {
 
   it('adds effects to the live input and, after the plate, to the master', async () => {
     const { ctx, live } = await buildEngine()
-    registerFake(live, ctx, 'echo', 'Echo', 'delay')
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
     render(<Strip live={live} />)
     openChain('input')
-    await addEffect('input', 'Echo')
-    await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['echo']))
+    await addEffect('input', 'Repeat')
+    await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
 
     openChain('master')
     expect(headings().slice(0, 3)).toEqual(['In', 'Master', 'Reverb'])
@@ -1240,11 +1240,11 @@ describe('DeviceStrip with audio', () => {
         .getAllByRole('heading')
         .map((heading) => heading.textContent)
     expect(chained()).toEqual(['Ambient Limiter'])
-    await addEffect('master', 'Echo')
-    await waitFor(() => expect(live.effectIds('master')).toEqual(['echo', MASTER_LIMITER]))
+    await addEffect('master', 'Repeat')
+    await waitFor(() => expect(live.effectIds('master')).toEqual(['repeat', MASTER_LIMITER]))
     expect(live.engine.master.inserts[0]).toBe(live.plate)
-    expect(chained()).toEqual(['Echo', 'Ambient Limiter'])
-    expect((screen.getByRole('button', { name: 'Move echo earlier' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(chained()).toEqual(['Repeat', 'Ambient Limiter'])
+    expect((screen.getByRole('button', { name: 'Move repeat earlier' }) as HTMLButtonElement).disabled).toBe(true)
     // In, the gain, the plate, then the chain, the Add effect cell and out to the speakers.
     expect(chainOrder()).toEqual([
       'device-in',
@@ -1274,11 +1274,11 @@ describe('DeviceStrip with audio', () => {
 
   it('draws the Keys channel with audio: the instrument, its effects, the Add effect cell, out', async () => {
     const { ctx, live } = await buildEngine()
-    registerFake(live, ctx, 'echo', 'Echo', 'delay')
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
     render(<Strip live={live} />)
-    await addEffect('instrument', 'Echo')
-    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
-    expect(headings()).toEqual(['Keyboard', 'MIDI', 'Play', 'Chords', 'Instrument', 'Sine', 'Echo', 'Out'])
+    await addEffect('instrument', 'Repeat')
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
+    expect(headings()).toEqual(['Keyboard', 'MIDI', 'Play', 'Chords', 'Instrument', 'Sine', 'Repeat', 'Out'])
     expect(chainOrder()).toEqual([
       'device-keyboard',
       'device-midi',
@@ -1342,7 +1342,7 @@ describe('DeviceStrip with audio', () => {
     'says in the info view what every control of the %s chain does, with audio',
     async (id) => {
       const { ctx, live } = await buildEngine()
-      registerFake(live, ctx, 'echo', 'Echo', 'delay')
+      registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
       const { container } = render(
         <Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />,
       )
@@ -1350,10 +1350,10 @@ describe('DeviceStrip with audio', () => {
       fireEvent.click(screen.getByTestId('instrument-chain-add'))
       // The picker hangs in the page, outside the strip: every cell, chip and row of it has its entry too.
       expect(undescribedControls(document.body)).toEqual([])
-      fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'echo' } })
+      fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'repeat' } })
       expect(undescribedControls(document.body)).toEqual([])
       await press('pick-search', 'Enter')
-      await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
+      await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
       openChain(id)
       if (id === 'sound') await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
       expect(undescribedControls(container)).toEqual([])
@@ -1362,6 +1362,47 @@ describe('DeviceStrip with audio', () => {
       expect(undescribedControls(document.body)).toEqual([])
     },
   )
+
+  it('says of an effect’s knob what the library says of its parameter', async () => {
+    const { ctx, live } = await buildEngine()
+    // One of the library's effects with its own parameters, on a node that needs no module.
+    const descriptor = STOCK_WASM_DEVICES.find((device) => device.id === 'echo-memory')!
+    const values = new Map(Object.entries(descriptor.params).map(([name, spec]) => [name, spec.default]))
+    live.engine.devices.unregister(descriptor.id)
+    live.engine.devices.register({
+      ...descriptor,
+      create: async () => {
+        const node = ctx.createGain() as unknown as AudioNode
+        return {
+          id: descriptor.id,
+          input: node,
+          output: node,
+          params: descriptor.params,
+          setParam: (name: string, value: number) => void values.set(name, value),
+          getParam: (name: string) => values.get(name) ?? 0,
+          bypass: false,
+          latencySec: 0,
+          dispose: vi.fn(),
+        }
+      },
+    })
+    const { container } = render(<Strip live={live} />)
+    await act(async () => {
+      live.synth.strip.addInsert(await live.engine.devices.create(descriptor.id, live.context))
+    })
+    await waitFor(() => expect(screen.getByRole('heading', { name: descriptor.name })).toBeTruthy())
+    // The knobs that fit, and then the ones behind the cell that shows the rest.
+    fireEvent.click(screen.getByRole('button', { name: /more controls of Echo Memory/ }))
+    const knobs = within(screen.getByTestId('instrument-chain')).getAllByRole('slider')
+    expect(knobs.length).toBeGreaterThan(8)
+    for (const knob of knobs) {
+      const name = knob.getAttribute('aria-label')!
+      const spec = Object.values(descriptor.params).find((entry) => entry.name === name)!
+      expect(spec.description, name).toBeTruthy()
+      expect(findInfo(knob, document.body)?.entry.text, name).toContain(spec.description)
+    }
+    expect(undescribedControls(container)).toEqual([])
+  })
 
   it('says in the info view what the instrument list does while one loads and after one failed', async () => {
     const { live } = await buildEngine()
