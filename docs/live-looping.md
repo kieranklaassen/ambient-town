@@ -47,6 +47,13 @@ Record clears it, as does the input coming on. The loop is not started for a
 recording that did not start, and one that is playing plays on. The top bar's
 own one-line note is still there for a narrow window's toasts.
 
+A press that got no take going for some other reason (the loop never ran,
+audio has not started) gets the same note without **Show Input**: the Input
+tab has nothing to do with it. A take that did start and was then cut short —
+one that could not be laid on the field, or a capture that ended of itself —
+is headed **Recording was cut short** instead, so the note never claims a
+recording never started when it did.
+
 ## On and off while the loop plays
 
 Record is a switch, and the loop does not know about it. Neither press stops,

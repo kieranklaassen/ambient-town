@@ -24,6 +24,13 @@ import type { TransportState } from './transport'
  */
 export type RecordingState = 'idle' | 'arming' | 'recording' | 'finishing'
 
+/**
+ * What a press on Record ran into: `input` is no live input to record from,
+ * the one thing the Input tab can do something about; `start` is a take that
+ * never got going; `take` is one that started and was cut short.
+ */
+export type RecordFault = 'input' | 'start' | 'take'
+
 /** A take as the field draws it before it is a stroke: still growing, or about to land. */
 export interface RecordingStroke {
   /** Which pass of the loop it belongs to; one stroke per pass. */
@@ -122,6 +129,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
   const stateRef = useRef(state)
   const [strokes, setStrokes] = useState<readonly RecordingStroke[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [fault, setFault] = useState<RecordFault | null>(null)
   const looperRef = useRef<LoopRecorder | null>(null)
   // The take each pass is recorded into, from its first sound to its landing.
   const passesRef = useRef(new Map<number, RecordingStroke>())
@@ -131,6 +139,17 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
   const move = useCallback((next: RecordingState) => {
     stateRef.current = next
     setState(next)
+  }, [])
+
+  const clearError = useCallback(() => {
+    setError(null)
+    setFault(null)
+  }, [])
+
+  /** Says why a press on Record did not record, and what it ran into. */
+  const fail = useCallback((message: string, from: RecordFault) => {
+    setError(message)
+    setFault(from)
   }, [])
 
   const show = useCallback(() => {
@@ -274,7 +293,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         }
       } catch (failure) {
         bridge?.stop()
-        setError(failure instanceof Error ? failure.message : String(failure))
+        fail(failure instanceof Error ? failure.message : String(failure), 'take')
       } finally {
         if (passesRef.current.get(layer.pass)?.sampleId === sampleId) {
           passesRef.current.delete(layer.pass)
@@ -282,7 +301,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         show()
       }
     },
-    [begin, show],
+    [begin, fail, show],
   )
 
   /**
@@ -316,19 +335,25 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     const { engineRef, ensureInput, takesReady, transportRef, changeTransport } = optionsRef.current
     if (stateRef.current !== 'idle') return
     if (!engineRef.current) {
-      setError('Audio has not started yet.')
+      fail('Audio has not started yet.', 'start')
       return
     }
     move('arming')
-    setError(null)
+    clearError()
+    // Until the input is open, whatever goes wrong is the input's, and the
+    // Input tab is where to go about it; after that it is a take that did
+    // not get going.
+    let from: RecordFault = 'input'
     try {
       if (!(await ensureInput())) {
-        setError(
+        fail(
           optionsRef.current.inputRefusal?.() ?? 'The live input could not be opened. The Input tab says why.',
+          'input',
         )
         move('idle')
         return
       }
+      from = 'start'
       await takesReady()
       const engine = engineRef.current
       if (!engine) {
@@ -341,7 +366,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         onProgress: (progress) => handlersRef.current.onProgress(progress),
         placeOf: (pass, startSec) => handlersRef.current.placeOf(pass, startSec),
         onEnd: (failure) => {
-          if (failure) setError(failure.message)
+          // The capture ended of itself: the take it was recording was cut short.
+          if (failure) fail(failure.message, 'take')
           stateRef.current = 'idle'
           setState('idle')
         },
@@ -365,10 +391,10 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       }
       move('recording')
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure))
+      fail(failure instanceof Error ? failure.message : String(failure), from)
       move('idle')
     }
-  }, [move])
+  }, [clearError, fail, move])
 
   /** Ends the take here. The loop plays on, with the take in it. */
   const stop = useCallback(async () => {
@@ -391,9 +417,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  const clearError = useCallback(() => setError(null), [])
-
-  return { state, strokes, error, toggle, start, stop, clearError }
+  return { state, strokes, error, fault, toggle, start, stop, clearError }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>

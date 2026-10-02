@@ -227,6 +227,7 @@ describe('the record button', () => {
         recording: 'idle' as const,
         recordEnabled: true,
         onRecordToggle: vi.fn(),
+        recordFault: 'input' as const,
         onShowInput,
       }
       const shell = (extra: Partial<Parameters<typeof Transport>[0]>) => (
@@ -312,6 +313,22 @@ describe('the record button', () => {
       renderRefused({ onShowInput: undefined })
       expect(screen.queryByTestId('record-note-input')).toBeNull()
       expect(screen.getByTestId('record-note-close')).toBeTruthy()
+    })
+
+    it('says a take was cut short when one did start, and sends nobody to the Input tab for it', () => {
+      const WHY_CUT = 'The take could not be laid on the field.'
+      renderRefused({ recordError: WHY_CUT, recordFault: 'take' })
+      const record = screen.getByTestId('transport-record') as HTMLButtonElement
+      expect(record.title).toBe(`Recording was cut short: ${WHY_CUT}`)
+      expect(record.getAttribute('data-lm-info')).toContain('The last take was cut short.')
+      expect(screen.getByTestId('record-note').getAttribute('aria-label')).toBe('Recording was cut short')
+      expect(screen.queryByTestId('record-note-input')).toBeNull()
+    })
+
+    it('says a take did not start without pointing at the input when the input was not the trouble', () => {
+      renderRefused({ recordError: 'Recording could not start: the loop is not running.', recordFault: 'start' })
+      expect(screen.getByTestId('record-note').getAttribute('aria-label')).toBe('Recording did not start')
+      expect(screen.queryByTestId('record-note-input')).toBeNull()
     })
   })
 
@@ -611,6 +628,8 @@ describe('useLiveRecording', () => {
     expect(looper.start).toHaveBeenCalledTimes(1)
     expect(hook.result.current.state).toBe('idle')
     expect(hook.result.current.error).toMatch(/the loop is not running/)
+    // Nothing to do with the input: the note under the button says so and sends nobody there.
+    expect(hook.result.current.fault).toBe('start')
   })
 
   it('goes back to idle without a word when the loop is stopped while it waits', async () => {
@@ -630,6 +649,7 @@ describe('useLiveRecording', () => {
     await act(() => hook.result.current.start())
     expect(hook.result.current.state).toBe('idle')
     expect(hook.result.current.error).toMatch(/input could not be opened/)
+    expect(hook.result.current.fault).toBe('input')
     expect(engine.loopRecorder).not.toHaveBeenCalled()
   })
 
@@ -652,6 +672,7 @@ describe('useLiveRecording', () => {
     expect(hook.result.current.error).toBe('No input.')
     act(() => hook.result.current.clearError())
     expect(hook.result.current.error).toBeNull()
+    expect(hook.result.current.fault).toBeNull()
   })
 
   it('says in the input\'s own words what it waits for, and records nothing', async () => {
@@ -660,6 +681,7 @@ describe('useLiveRecording', () => {
     await act(() => hook.result.current.start())
     expect(hook.result.current.state).toBe('idle')
     expect(hook.result.current.error).toBe('Nothing to record yet. Waiting for 1-Audio from Live on Link.')
+    expect(hook.result.current.fault).toBe('input')
     expect(engine.loopRecorder).not.toHaveBeenCalled()
     expect(changeTransport).not.toHaveBeenCalled()
   })
@@ -827,5 +849,7 @@ describe('useLiveRecording', () => {
     expect(stop).toHaveBeenCalledTimes(1)
     expect(arrangement.commit).not.toHaveBeenCalled()
     expect(hook.result.current.error).toBe('Out of memory')
+    // The take did start: it was cut short, not refused the input.
+    expect(hook.result.current.fault).toBe('take')
   })
 })

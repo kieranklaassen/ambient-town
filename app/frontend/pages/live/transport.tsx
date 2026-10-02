@@ -28,7 +28,7 @@ import {
   type KeepState,
 } from './use-keep'
 import { useValue, type ReadableValue } from './value-store'
-import type { RecordingState } from './use-live-recording'
+import type { RecordFault, RecordingState } from './use-live-recording'
 import type { TapeHold } from './use-tape'
 
 export type TransportState = 'stopped' | 'playing' | 'paused'
@@ -64,6 +64,8 @@ interface TransportProps {
   onRecordToggle?: () => void
   /** Why the last press on Record did not record; said under the button until the next press. */
   recordError?: string | null
+  /** What that press ran into: it names the note under the button, and only an input the Input tab can help with is sent there. */
+  recordFault?: RecordFault | null
   /** Shows the Input tab, from the note under the button. */
   onShowInput?: () => void
   /** Keeping what was just played; left out, the bar has no keep button. */
@@ -326,6 +328,7 @@ export default function Transport({
   recordEnabled = false,
   onRecordToggle,
   recordError = null,
+  recordFault = null,
   onShowInput,
   keep,
   keepEnabled = false,
@@ -355,6 +358,9 @@ export default function Transport({
   }, [recordError])
   const shutNote = useCallback(() => setNoteShut(true), [])
   const refused = recordError !== null && recording === 'idle'
+  // A take that was cut short did start: only a press that never got one going did not.
+  const cutShort = recordFault === 'take'
+  const recordHeading = cutShort ? 'Recording was cut short' : 'Recording did not start'
   // Off its own speed, or with a hand on it: the bar says so until it is back.
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   const linkable = link?.status === 'on' || link?.status === 'off'
@@ -472,14 +478,14 @@ export default function Transport({
           data-lead=""
           data-recording={recording}
           data-refused={refused ? '' : undefined}
-          title={refused ? `Recording did not start: ${recordError}` : RECORD_TITLES[recording]}
+          title={refused ? `${recordHeading}: ${recordError}` : RECORD_TITLES[recording]}
           {...infoProps(
             'Record',
             infoText(
               recordEnabled
                 ? RECORD_INFO[recording]
                 : 'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.',
-              refused && `The last press did not record. ${recordError}`,
+              refused && `${cutShort ? 'The last take was cut short.' : 'The last press did not record.'} ${recordError}`,
               recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('transport.record'),
             ),
           )}
@@ -490,7 +496,13 @@ export default function Transport({
         </button>
       )}
       {recording !== undefined && refused && !noteShut && (
-        <RecordNote buttonRef={recordRef} text={recordError} onShowInput={onShowInput} onDismiss={shutNote} />
+        <RecordNote
+          buttonRef={recordRef}
+          heading={recordHeading}
+          text={recordError}
+          onShowInput={recordFault === 'input' ? onShowInput : undefined}
+          onDismiss={shutNote}
+        />
       )}
       {keep !== undefined && (
         <>

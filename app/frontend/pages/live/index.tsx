@@ -3006,6 +3006,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             recordEnabled={started}
             onRecordToggle={recording.toggle}
             recordError={recording.error}
+            recordFault={recording.fault}
             onShowInput={showInput}
             keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
             keepEnabled={started}
