@@ -86,6 +86,9 @@ export function makeBrief(kind: MakeKind): string {
 export function makeUnavailable(server: AgentServer | null): string | null {
   if (server?.available) return null
   if (server?.signedOut) return 'Sign in to make things in words: the agent’s model is reached through your account.'
+  // The desktop app, which finds the key itself: Settings is where one is given.
+  if (server?.key === 'looking') return 'Looking for an API key on this computer…'
+  if (server?.key) return 'Making in words needs the agent, and the app has no API key yet. Agent key, in Settings, takes one.'
   if (server) return 'Making in words needs the agent, and it has no model key yet. Agent, in the top bar, says what to set.'
   return 'Making in words needs the agent’s model, and this build runs without it.'
 }

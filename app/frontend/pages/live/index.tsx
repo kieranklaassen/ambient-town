@@ -188,6 +188,7 @@ import {
 } from './timeline-model'
 import Transport, { type TransportState } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
+import { useAgentKey } from './use-agent-key'
 import { useArrangement } from './use-arrangement'
 import { useAudioOutput } from './use-audio-output'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
@@ -380,14 +381,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [sessionError, setSessionError] = useState<string | null>(null)
   // The agent's model is reached through the account: signed out, the window says so.
   const signedIn = saved.account !== null
+  // The desktop app has no server: its shell asks the model, with a key it found on this machine.
+  const agentKey = useAgentKey()
   const agentAccess = useMemo(
     () =>
       agentServer
         ? { ...agentServer, available: agentServer.available && signedIn, signedOut: !signedIn }
-        : null,
-    [agentServer, signedIn],
+        : agentKey.server,
+    [agentServer, agentKey.server, signedIn],
   )
-  const agent = useAgent({ server: agentAccess, storage: browserStorage() })
+  const agent = useAgent({ server: agentAccess, storage: browserStorage(), send: agentKey.send })
   // The browser's Make row: a few words, and the agent makes a sample, an instrument preset or an effect preset.
   const [madeInWords, setMadeInWords] = useState<MadeThing | null>(null)
   const make = useMake({ agent: agent.window, mode: browserView.mode, onMade: setMadeInWords })
@@ -2467,6 +2470,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       commands: outsideAgent.commands,
       desktop: outsideAgent.desktop,
     },
+    agentKey: agentKey.key ? (agentKey.key.status ?? 'looking') : null,
   }
   const page: AgentHost = {
     server: agentServer !== undefined,
@@ -2512,6 +2516,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setDisplaySize: displaySize.setSize,
     setShortcutsOpen,
     setOutsideAgent: outsideAgent.setOn,
+    lookForAgentKey: async (automatic) =>
+      automatic === undefined ? agentKey.key?.lookAgain() : agentKey.key?.setAutomatic(automatic),
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
     newSession: saved.startNew,
@@ -3017,6 +3023,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onSchemeChange={changeScheme}
             onShortcuts={() => setShortcutsOpen(true)}
             outsideAgent={outsideAgent}
+            agentKey={agentKey.key ?? undefined}
             canClear={regions.length > 0}
             onClear={clearField}
             account={saved.account?.email ?? null}

@@ -1,0 +1,92 @@
+// The agent window's model in the desktop app.
+//
+// There is no server there, so the shell asks the model itself, with an API
+// key it found on the person's machine (`desktop/agent-key.mjs`,
+// `desktop/agent-turn.mjs`). The key never comes to the page: all the page
+// learns is where it came from and its last four characters. This is the
+// page's end of that: `findDesktopAgent` is what the preload script set, and
+// `desktopSendTurn` stands where the request to the Rails app does.
+
+import { ChatError, type SendTurn, type TurnReply, type TurnRequest } from './chat'
+
+/**
+ * Where the key in use was found: `given` the person gave it to the app,
+ * `environment` ANTHROPIC_API_KEY where the app was started, `shell` the same
+ * as a login shell sets it, `claude-code` the env of Claude Code's settings.
+ */
+export type KeySource = 'given' | 'environment' | 'shell' | 'claude-code'
+
+/**
+ * What was seen and left alone: `login` a Claude Code login, which is for
+ * Claude Code only, `gateway` a key for a gateway named beside it, `admin` a
+ * Console admin key, which cannot ask a model anything.
+ */
+export type KeyPassed = 'login' | 'gateway' | 'admin'
+
+export interface AgentKeyStatus {
+  /** There is a key, so the window can talk. */
+  available: boolean
+  source: KeySource | null
+  /** How the key ends, to tell it from another; never more of it. */
+  hint: string | null
+  /** The app looks for a key by itself. Off, only one the person gave counts. */
+  automatic: boolean
+  passed: readonly KeyPassed[]
+  /** The model the shell asks. */
+  model: string
+}
+
+/** What came of giving the app the key on the clipboard, or of a change it could not keep. */
+export interface AgentKeyAnswer extends AgentKeyStatus {
+  /** Why the clipboard was not kept: what it held, as in `KeyPassed`, or `nothing` like a key. */
+  refused?: 'login' | 'admin' | 'nothing' | null
+  /** Why the change was not kept, in the system's words. */
+  failed?: string
+}
+
+export type AgentKeyAction = 'status' | 'look' | 'automatic' | 'manual' | 'clipboard' | 'forget'
+
+type TurnAnswer = { reply: TurnReply } | { error: string; status: number } | { stopped: true } | null
+
+/** `ambientLiveDesktop.agent`, as the preload script exposes it. */
+export interface DesktopAgent {
+  key: (action: AgentKeyAction) => Promise<AgentKeyAnswer | null>
+  turn: (id: string, request: TurnRequest) => Promise<TurnAnswer>
+  stop: (id: string) => void
+}
+
+/** The shell's agent, in the desktop app; null in a browser. */
+export function findDesktopAgent(): DesktopAgent | null {
+  const candidate = (globalThis as { ambientLiveDesktop?: { agent?: Partial<DesktopAgent> } }).ambientLiveDesktop?.agent
+  return candidate &&
+    typeof candidate.key === 'function' &&
+    typeof candidate.turn === 'function' &&
+    typeof candidate.stop === 'function'
+    ? (candidate as DesktopAgent)
+    : null
+}
+
+let turns = 0
+
+/** Asks the shell for the model's next message, as `sendTurn` asks the Rails app. */
+export function desktopSendTurn(agent: DesktopAgent): SendTurn {
+  return async (request, signal) => {
+    signal.throwIfAborted()
+    turns += 1
+    const id = `turn-${turns}`
+    const stop = () => agent.stop(id)
+    signal.addEventListener('abort', stop, { once: true })
+    let answer: TurnAnswer
+    try {
+      answer = await agent.turn(id, request)
+    } catch {
+      throw new ChatError('The app could not ask the model. Try again.', 0)
+    } finally {
+      signal.removeEventListener('abort', stop)
+    }
+    signal.throwIfAborted()
+    if (answer && 'reply' in answer) return answer.reply
+    if (answer && 'error' in answer) throw new ChatError(answer.error, answer.status)
+    throw new ChatError('The app could not ask the model. Try again.', 0)
+  }
+}

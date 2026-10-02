@@ -8,9 +8,10 @@
   "scripts": {
     "start": "electron .",
     "package": "node package.mjs",
-    "test": "node --test --test-timeout=180000 test/usage.test.mjs test/desktop.test.mjs"
+    "test": "node --test --test-timeout=180000 test/usage.test.mjs test/agent-key.test.mjs test/agent-turn.test.mjs test/desktop.test.mjs"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^0.131.0",
     "electron": "^44.5.1",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",

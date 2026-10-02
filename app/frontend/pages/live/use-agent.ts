@@ -10,18 +10,25 @@ import {
   type SendTurn,
   type WireToolCall,
 } from '@/agent/chat'
+import type { AgentKeyStatus } from '@/agent/desktop'
 import type { AgentHost } from '@/agent/host'
 import { onToolActivity, type ToolActivity } from '@/agent/run'
 import { agentTool } from '@/agent/tools'
 import { exposeTools } from '@/agent/webmcp'
 
-/** What the Rails app says about the model behind the agent window; absent in the static build. */
+/**
+ * What stands behind the agent window's model: the Rails app, or in the
+ * desktop app its shell with a key found on this machine (`use-agent-key.ts`).
+ * Absent in the static build in a browser.
+ */
 export interface AgentServer {
   /** The provider has a key, and someone is signed in to reach it through: the window can talk. */
   available: boolean
   model: string
   /** Nobody is signed in, and the model is reached through the account. */
   signedOut?: boolean
+  /** The desktop app: the key its shell found, or that it is still looking. Left out in the Rails app. */
+  key?: AgentKeyStatus | 'looking'
 }
 
 type EntryContent =
@@ -63,7 +70,7 @@ export type SendResult =
 export interface AgentWindowModel {
   open: boolean
   setOpen: (open: boolean) => void
-  /** Null in the static build: there is no server to reach a model through. */
+  /** Null in the static build in a browser: there is nothing to reach a model through. */
   server: AgentServer | null
   entries: readonly TranscriptEntry[]
   /** The model is thinking or its tools are running. */
@@ -106,7 +113,7 @@ export interface Agent {
 interface UseAgentOptions {
   server: AgentServer | null
   storage: StorageLike | null
-  /** Replaces the request to the Rails app in tests. */
+  /** Asks the model in place of the request to the Rails app: the desktop app's shell, or a test. */
   send?: SendTurn
 }
 

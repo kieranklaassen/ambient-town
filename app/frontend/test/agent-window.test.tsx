@@ -13,7 +13,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolActivity } from '@/agent/run'
 import { memoryStorage } from '@/agent/testing'
 import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
-import AgentWindow, { AGENT_WINDOW_PLACE_KEY, progressWords, summarizeArguments } from '@/pages/live/agent-window'
+import type { AgentKeyStatus } from '@/agent/desktop'
+import AgentWindow, {
+  AGENT_WINDOW_PLACE_KEY,
+  missingKeyWords,
+  progressWords,
+  summarizeArguments,
+} from '@/pages/live/agent-window'
 import type { AgentWindowModel, TranscriptEntry } from '@/pages/live/use-agent'
 
 import { undescribedControls } from './info-coverage'
@@ -132,6 +138,70 @@ describe('AgentWindow', () => {
     fireEvent.change(input(), { target: { value: 'Hello' } })
     fireEvent.submit(input().closest('form')!)
     expect(model.send).not.toHaveBeenCalled()
+  })
+
+  it('says in the desktop app that no key was found on the computer, and the one thing to do', () => {
+    const none: AgentKeyStatus = {
+      available: false,
+      source: null,
+      hint: null,
+      automatic: true,
+      passed: [],
+      model: 'claude-test',
+    }
+    const { model } = show({ server: { available: false, model: 'claude-test', key: none } })
+    const note = screen.getByTestId('agent-unavailable')
+    const words = screen.getAllByTestId('agent-no-key').map((line) => line.textContent)
+    expect(words).toEqual(missingKeyWords(none))
+    expect(words[0]).toContain('No API key was found on this computer.')
+    expect(words[0]).toContain('Use key on clipboard under Agent key in Settings')
+    expect(words.at(-1)).toContain('Being signed in to Claude Code does not count.')
+    // There is no server here whose environment could be set.
+    expect(note.textContent).not.toContain('restart')
+    expect(note.textContent).toContain('window.ambientLive')
+    expect(note.getAttribute('data-lm-info')).toContain('Agent key in Settings')
+    expect(input().disabled).toBe(true)
+    fireEvent.submit(input().closest('form')!)
+    expect(model.send).not.toHaveBeenCalled()
+    expect(undescribedControls(screen.getByTestId('agent-window'))).toEqual([])
+  })
+
+  it('says what the desktop app left alone, and why a Claude Code login is not a key', () => {
+    const none = { available: false, source: null, hint: null, automatic: true, model: 'claude-test' } as const
+    expect(missingKeyWords('looking')).toEqual(['Looking for an API key on this computer…'])
+    expect(missingKeyWords({ ...none, passed: ['login', 'gateway', 'admin'] })).toEqual([
+      'No API key was found on this computer. Create an API key in the Claude Console (platform.claude.com), copy it, and press Use key on clipboard under Agent key in Settings.',
+      'A key that is for a gateway, not for Anthropic, was found and left alone.',
+      'An admin key was found and left alone: it cannot ask a model anything.',
+      'A Claude Code login was found and left alone. Anthropic keeps that login for Claude Code itself, so another app may not run on it.',
+    ])
+    const off = missingKeyWords({ ...none, automatic: false, passed: [] })
+    expect(off).toHaveLength(1)
+    expect(off[0]).toContain('Agent key in Settings is off')
+  })
+
+  it('waits without a model’s name while the desktop app is still looking for its key', () => {
+    show({ server: { available: false, model: '', key: 'looking' } })
+    expect(screen.getByTestId('agent-no-key').textContent).toBe('Looking for an API key on this computer…')
+    expect(screen.getByTestId('agent-status').title).toBe('')
+    expect(input().disabled).toBe(true)
+  })
+
+  it('talks in the desktop app once a key was found', () => {
+    const found: AgentKeyStatus = {
+      available: true,
+      source: 'shell',
+      hint: '…0001',
+      automatic: true,
+      passed: [],
+      model: 'claude-test',
+    }
+    show({ server: { available: true, model: 'claude-test', key: found } })
+    expect(screen.queryByTestId('agent-unavailable')).toBeNull()
+    expect(screen.getByTestId('agent-status').textContent).toBe('ready')
+    expect(input().disabled).toBe(false)
+    // The window says nothing of the key: Settings does.
+    expect(screen.getByTestId('agent-window').textContent).not.toContain('0001')
   })
 
   it('lists what still works from outside where it cannot talk: every tool, by area', () => {

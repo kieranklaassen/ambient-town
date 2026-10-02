@@ -462,8 +462,21 @@ describe('Make: when it cannot be used', () => {
     )
     noKey.unmount()
 
-    setup({ server: { available: false, model: 'claude-test', signedOut: true } })
+    const signedOut = setup({ server: { available: false, model: 'claude-test', signedOut: true } })
     expect(line()!.textContent).toBe('Sign in to make things in words: the agent’s model is reached through your account.')
+    signedOut.unmount()
+
+    // The desktop app finds the key itself, and Settings is where one is given.
+    const none = { available: false, source: null, hint: null, automatic: true, passed: [], model: 'claude-test' } as const
+    const noKeyHere = setup({ server: { available: false, model: 'claude-test', key: none } })
+    expect(line()!.textContent).toBe(
+      'Making in words needs the agent, and the app has no API key yet. Agent key, in Settings, takes one.',
+    )
+    noKeyHere.unmount()
+    expect(makeUnavailable({ available: false, model: '', key: 'looking' })).toBe('Looking for an API key on this computer…')
+    expect(
+      makeUnavailable({ available: true, model: 'claude-test', key: { ...none, available: true, source: 'shell', hint: '…0001' } }),
+    ).toBeNull()
   })
 })
 
