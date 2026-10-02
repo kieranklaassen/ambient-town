@@ -6,6 +6,7 @@ import { CHAINS } from './factory'
 import type { RenderJob } from './render-jobs'
 import { WorkerRenderPool, renderLanes, type RenderRunner, type RenderWorker } from './render-pool'
 import type { RenderAnswer, RenderAsk } from './render-worker'
+import { knownLook, type SoundLook } from './sound-look'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -28,9 +29,11 @@ class FakeWorker implements RenderWorker {
     this.terminated = true
   }
 
-  answer(value = 0.5): void {
+  answer(value = 0.5, look?: SoundLook): void {
     const ask = this.asks.at(-1)!
-    this.onmessage?.({ data: { id: ask.id, ok: true, sampleRate: ask.sampleRate, channels: [Float32Array.of(value)] } })
+    this.onmessage?.({
+      data: { id: ask.id, ok: true, sampleRate: ask.sampleRate, channels: [Float32Array.of(value)], look },
+    })
   }
 
   refuse(error: string): void {
@@ -71,6 +74,17 @@ describe('renderLanes', () => {
 })
 
 describe('WorkerRenderPool', () => {
+  it('hands over the look the worker worked out, with the audio it is of', async () => {
+    const { renders, workers } = pool(2)
+    const look: SoundLook = { peaks: null, analysis: null, durationSec: 4 }
+    const described = renders.run(job('pad'), 48000)
+    const plain = renders.run(job('bell'), 48000)
+    workers[0].answer(0.5, look)
+    workers[1].answer()
+    expect(knownLook(await described)).toBe(look)
+    expect(knownLook(await plain)).toBeUndefined()
+  })
+
   it('starts a worker only when a job needs one, and gives each one job at a time', async () => {
     const { renders, workers } = pool(2)
     expect(workers).toHaveLength(0)

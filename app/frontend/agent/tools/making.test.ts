@@ -3,14 +3,16 @@
 // device modules, as it is in a browser before audio has started; with one,
 // its audio is kept as a sample too.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
-import { MADE_SAMPLE_ID_BASE } from '@/audio/made-sounds'
+import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
+import { renderJobKey } from '@/audio/render-jobs'
+import { describeAudio, withLook } from '@/audio/sound-look'
 import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
 
 import type { AgentHost } from '../host'
@@ -224,6 +226,58 @@ describe('get_device', () => {
     expect(await refused(host, 'get_device')).toBe(
       'Those arguments do not fit get_device: deviceId is required.',
     )
+  })
+})
+
+describe('a made sound rendered off the page\u2019s own thread', () => {
+  it('is rendered where the page says, with what it is made from, and takes its kind from the look that came with it', async () => {
+    const { host } = await audioHost()
+    // A worker's render: a second of tone, read there for its waveform and its kind.
+    const elsewhere = tone(1, 220)
+    const look = describeAudio(elsewhere)
+    const renderMade = vi.fn((_recipe: MadeSound, _source?: PlanarAudio) => Promise.resolve(withLook(elsewhere, look)))
+    host.renderMade = renderMade
+
+    const made = await ok(host, 'create_sound', TWO_SINES)
+    expect(renderMade).toHaveBeenCalledTimes(1)
+    expect(renderMade.mock.calls[0][0]).toMatchObject({ name: 'Two sines', durationSec: 2 })
+    expect(renderMade.mock.calls[0][1]).toBeUndefined()
+    // What the worker rendered is what is kept and loaded, not a render made here.
+    expect(made.durationSec).toBe(2)
+    expect(host.engine()!.sample(made.soundId)?.durationSec).toBe(1)
+    expect(host.engine()!.sample(made.soundId)?.peaks).toBe(look.peaks)
+    expect(made.analysis.kind).toBe(look.analysis!.kind)
+
+    // One made from another sound is handed that sound's audio.
+    await ok(host, 'create_sound', {
+      name: 'Echoed rain',
+      durationSec: 1,
+      effects: [{ deviceId: 'tape-echo', preset: 'Three heads' }],
+      sourceSoundId: RAIN.id,
+    })
+    expect(renderMade.mock.calls[1][1]?.channels[0]).toHaveLength(48_000)
+  })
+
+  it('asks for the same render when a sound is only renamed, so what was kept is read back', async () => {
+    const { host } = await audioHost()
+    const asked: (string | null)[] = []
+    host.renderMade = (recipe) => {
+      asked.push(renderJobKey({ kind: 'made', recipe }))
+      return Promise.resolve(tone(1, 220))
+    }
+    const made = await ok(host, 'create_sound', TWO_SINES)
+    await ok(host, 'update_sound', { soundId: made.soundId, name: 'Two sines, renamed' })
+    await ok(host, 'update_sound', { soundId: made.soundId, durationSec: 3 })
+    expect(asked).toHaveLength(3)
+    expect(asked[1]).toBe(asked[0])
+    expect(asked[2]).not.toBe(asked[0])
+  })
+
+  it('is rendered here where the page has nowhere else: before audio, or with no workers', async () => {
+    const { host } = await audioHost()
+    host.renderMade = () => null
+    const made = await ok(host, 'create_sound', TWO_SINES)
+    expect(host.engine()!.sample(made.soundId)?.durationSec).toBe(2)
   })
 })
 

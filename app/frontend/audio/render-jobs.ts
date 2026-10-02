@@ -57,6 +57,19 @@ function soundStamp(sound: FactorySound): string {
 }
 
 /**
+ * What of a recipe its render reads (made-render.ts): the devices of its
+ * patch, the notes, the lengths and the level. A sound that was renamed (the
+ * name is on its patch too), described anew or filed under another kind is
+ * the same audio, so is the same recipe kept as another sound, and a field
+ * added to a recipe or a patch that the render does not read changes no key.
+ */
+function recipeStamp(recipe: MadeSound): string {
+  const { patch, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb } = recipe
+  const devices = { instrument: patch.instrument, effects: patch.effects }
+  return stampOf({ devices, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
+}
+
+/**
  * What tells a job's audio from every other job's: the same key is the same
  * audio at a given sample rate. Null when the job runs on audio that has no
  * name (a file from the person's own disk), which is then rendered each time.
@@ -75,7 +88,7 @@ export function renderJobKey(job: RenderJob): string | null {
       return `chain:${patchStamp(job.patch)}:${job.input?.key ?? 'piano'}`
     case 'made':
       if (job.source && job.source.key === null) return null
-      return `made:${job.recipe.sampleId}:${stampOf(job.recipe)}:${job.source?.key ?? 'none'}`
+      return `made:${recipeStamp(job.recipe)}:${job.source?.key ?? 'none'}`
   }
 }
 
@@ -99,6 +112,15 @@ export function runRenderJob(job: RenderJob, context: FactoryRenderContext): Pro
 /** True for a channel that is all of its buffer, not a view onto part of a larger one. */
 function isWhole(channel: Float32Array): boolean {
   return channel.byteLength === channel.buffer.byteLength
+}
+
+/**
+ * True for a render that is taken into the engine as a sound, and so is
+ * drawn: its look is worked out where it is rendered (sound-look.ts). A
+ * preview of a preset or a chain is only played.
+ */
+export function isDrawn(job: RenderJob): boolean {
+  return job.kind === 'sound' || job.kind === 'made'
 }
 
 /**

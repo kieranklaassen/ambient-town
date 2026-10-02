@@ -2,8 +2,9 @@
 // recipe that takes up to a second to render, and without this every visit
 // rendered it again. The browser's IndexedDB holds the float PCM as it was
 // rendered, under the job's key (render-jobs.ts), with what the lists and
-// the field draw of it (its "look": peaks, kind, length), so a sound can be
-// shown before its audio is read. A browser that refuses storage (a
+// the field draw of it (its "look", sound-look.ts: peaks, kind, length), so
+// a sound can be shown before its audio is read and is not read again for
+// its look when it is. A browser that refuses storage (a
 // sandboxed frame, private browsing in some) gets a store that keeps nothing.
 //
 // Two object stores, so listing what is kept never reads audio:
@@ -12,9 +13,12 @@
 //
 // The store has a size it keeps under: what was used longest ago goes first.
 
-import type { PlanarAudio, SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
+import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { audioBytes, compactAudio } from './render-jobs'
+import type { SoundLook } from './sound-look'
+
+export type { SoundLook }
 
 export const RENDER_DATABASE = 'ambient-live-renders'
 export const RENDER_DATABASE_VERSION = 1
@@ -26,13 +30,6 @@ const USES_WRITTEN_AFTER_MS = 2000
 
 /** What is kept on disk before the least recently used renders go: about three times the factory sounds. */
 export const RENDER_STORE_BUDGET_BYTES = 512 * 1024 * 1024
-
-/** What a list row and a stroke on the field show of a sound, without its audio. */
-export interface SoundLook {
-  peaks: WaveformPeaks | null
-  analysis: SoundAnalysis | null
-  durationSec: number
-}
 
 export interface RenderEntry {
   key: string
@@ -50,7 +47,8 @@ export interface RenderStore {
   has(key: string): boolean
   look(key: string): SoundLook | undefined
   audio(key: string): Promise<PlanarAudio | null>
-  put(key: string, audio: PlanarAudio): Promise<void>
+  /** Keeps the audio, with its look where whoever rendered it worked one out. */
+  put(key: string, audio: PlanarAudio, look?: SoundLook): Promise<void>
   setLook(key: string, look: SoundLook): Promise<void>
   /** Bytes of audio kept. */
   readonly bytes: number
@@ -112,8 +110,13 @@ export class MemoryRenderStore implements RenderStore {
     return kept.audio
   }
 
-  async put(key: string, audio: PlanarAudio): Promise<void> {
-    const entry = { key, bytes: audioBytes(audio), usedAt: ++this.clock, look: this.kept.get(key)?.entry.look }
+  async put(key: string, audio: PlanarAudio, look?: SoundLook): Promise<void> {
+    const entry = {
+      key,
+      bytes: audioBytes(audio),
+      usedAt: ++this.clock,
+      look: look ?? this.kept.get(key)?.entry.look,
+    }
     this.kept.set(key, { entry, audio })
     const entries = [...this.kept.values()].map((kept) => kept.entry)
     for (const gone of entriesToEvict(entries, this.budgetBytes, new Set([key]))) this.kept.delete(gone.key)
@@ -273,11 +276,11 @@ export class IndexedDbRenderStore implements RenderStore {
     }, USES_WRITTEN_AFTER_MS)
   }
 
-  put(key: string, rendered: PlanarAudio): Promise<void> {
+  put(key: string, rendered: PlanarAudio, look?: SoundLook): Promise<void> {
     const full = this.prefix + key
     // One write of a render at a time: a second waits for the first, whether or not it landed.
     const before = this.putting.get(full)
-    const writing = (before ? before.catch(() => {}) : Promise.resolve()).then(() => this.write(full, rendered))
+    const writing = (before ? before.catch(() => {}) : Promise.resolve()).then(() => this.write(full, rendered, look))
     this.putting.set(full, writing)
     const done = () => {
       if (this.putting.get(full) === writing) this.putting.delete(full)
@@ -286,13 +289,13 @@ export class IndexedDbRenderStore implements RenderStore {
     return writing
   }
 
-  private async write(full: string, rendered: PlanarAudio): Promise<void> {
+  private async write(full: string, rendered: PlanarAudio, look?: SoundLook): Promise<void> {
     const audio = compactAudio(rendered)
     const entry: RenderEntry = {
       key: full,
       bytes: audioBytes(audio),
       usedAt: this.now(),
-      look: this.known.get(full)?.look,
+      look: look ?? this.known.get(full)?.look,
     }
     const evicted = entriesToEvict(
       [...this.known.values()].filter((known) => known.key !== full).concat(entry),
