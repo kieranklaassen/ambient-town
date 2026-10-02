@@ -33,14 +33,23 @@ interface KeyboardProps {
   latched?: readonly number[]
 }
 
+/**
+ * Under a pointer the keys are a row of strips, each as wide as its share of
+ * the frame. Under a finger (`pointer-coarse`) they are a piano: the white
+ * keys keep their full width side by side, and each black key lies over the
+ * line between its two neighbours, so every key is wide enough to land on.
+ */
 function keySizeClass(black: boolean, compact: boolean, lit: boolean): string {
   if (black) {
-    const size = compact ? 'h-12 w-6' : 'h-20 w-8'
+    const size = compact
+      ? 'h-12 w-6 pointer-coarse:-mx-2.5 pointer-coarse:h-11 pointer-coarse:w-5'
+      : 'h-20 w-8 pointer-coarse:-mx-4'
+    const piano = 'pointer-coarse:z-10 pointer-coarse:shrink-0'
     return lit
-      ? `${size} bg-al-accent text-al-chrome`
-      : `${size} bg-al-key-black text-al-dim hover:bg-al-chrome active:bg-al-accent active:text-al-chrome`
+      ? `${size} ${piano} bg-al-accent text-al-chrome`
+      : `${size} ${piano} bg-al-key-black text-al-dim hover:bg-al-chrome active:bg-al-accent active:text-al-chrome`
   }
-  const size = compact ? 'h-18 w-8' : 'h-28 w-10'
+  const size = `${compact ? 'h-18 w-8' : 'h-28 w-10'} pointer-coarse:shrink-0`
   return lit
     ? `${size} bg-al-accent text-al-chrome`
     : `${size} bg-al-key-white text-al-key-black hover:brightness-110 active:bg-al-accent active:text-al-chrome`
@@ -135,7 +144,11 @@ export default function Keyboard({
   }, [computerKeys, release])
 
   return (
-    <div className="flex items-end gap-px p-1.5" role="group" aria-label="Playing surface">
+    <div
+      className="flex items-end gap-px p-1.5 pointer-coarse:items-start pointer-coarse:gap-0"
+      role="group"
+      aria-label="Playing surface"
+    >
       {KEYS.map(({ note, key, black }) => {
         const sounding = applyKeyboardOctave(note, octaveOffset)
         const plays = snapToScale(sounding, lock)
@@ -159,7 +172,8 @@ export default function Keyboard({
             onPointerUp={() => release(sourceId)}
             onPointerCancel={() => release(sourceId)}
             onPointerLeave={() => release(sourceId)}
-            className={`flex flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${plays === sounding ? '' : 'opacity-60'} ${keySizeClass(black, compact, lit)}`}
+            // A finger held on a key is the note, however it drifts: the chain does not scroll under it.
+            className={`flex touch-none flex-col items-center justify-end rounded-[1px] border border-al-border pb-1 text-[10px] transition-colors select-none disabled:opacity-40 ${plays === sounding ? '' : 'opacity-60'} ${keySizeClass(black, compact, lit)}`}
             {...infoProps(
               keyboardNoteLabel(lit ? sounding : plays),
               infoText(

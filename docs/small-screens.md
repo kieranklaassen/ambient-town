@@ -10,7 +10,7 @@ The shell is laid out in 20px cells (`workstation-layout.ts`). Two things make a
 |---|---|---|
 | narrow | under 36 cells across (a phone upright, an iPad sharing its screen) | The browser is a drawer over the field. The info view is a strip above the bottom bar. The bottom bar's side column lies across its first row. |
 | short | under 28 rows down (a phone on its side) | Nothing of its own: see below. |
-| either | | The top bar is one row; the rest of its cells open under it from the Menu cell. The paint toolbar keeps the tools in one row and folds the piece's settings behind Piece. The browser starts put away and the bottom bar starts folded, so the field has the screen. |
+| either | | The top bar is one row: playing, recording, undo and redo, in cells 30px wide so that all of them fit a phone drawn larger. The rest of its cells open under it from the Menu cell. The paint toolbar keeps the tools in one row and folds the piece's settings behind Piece. The browser starts put away and the bottom bar starts folded, so the field has the screen. |
 
 An iPad on its own, upright or on its side, is neither: it has the desktop shell.
 
@@ -28,6 +28,10 @@ The page is not scaled in CSS. The viewport is told a scale and held to it, so t
 
 - A row's cells that show under the pointer (delete, another, save) always show where there is nothing to hover with (`al-on-hover`).
 - With a finger, a × that takes something away for good asks for a second press (`use-two-presses.ts`): the first press turns it red for three seconds.
+- The on-screen keys are a piano under a finger (`pointer-coarse` in `keyboard.tsx`): nine white keys 32px wide, each black key over the line between two. Every finger that is down is a note of its own, and a held finger keeps its key however it drifts: the chain does not scroll under a key. It scrolls from a frame's title row.
+- An effect's plate always shows its presets, move and remove cells on a touch screen; under a pointer they show while the plate is pointed at.
+- The Add effect list has no room on a phone for its list and its detail side by side: the detail goes under the list as the picked effect's name and the cell that adds it. A press on a row picks it, a press on that cell adds it.
+- A mixer strip's fader and its pan line take a press that lands just beside them (8px either side of a fader, the rest of its row for the pan line).
 - The shell keeps clear of the notch and the home bar (`env(safe-area-inset-*)`), does not zoom on a double tap or when a field takes the focus, and does not bounce when a list reaches its end.
 - Pen and finger on the paint field are in [pencil.md](pencil.md).
 
@@ -35,6 +39,10 @@ The page is not scaled in CSS. The viewport is told a scale and held to it, so t
 
 - The page asks for the `playback` audio session (`audio-session.ts`), so the ring switch on silent does not mute it. Safari 16.4 and later.
 - A context the browser holds is woken on `pointerup`, `touchend` and `click` as well as a key, and again when the page comes back to the front.
+
+## On the home screen
+
+Added to a home screen from Safari's share sheet, the app opens without the browser's bars (`apple-mobile-web-app-capable`, and `display: standalone` in `public/manifest.webmanifest`). Its icon is `public/apple-touch-icon.png`, a full square that iOS rounds itself; `public/icon.png` is the same drawing with round corners, for the browser tab and the desktop app, and `public/icon-maskable.png` is the square at 512px for Android. All three are drawn from `public/icon.svg`: three strokes on the field and the playhead, in the graphite scheme's colours. The static build (`npm run standalone`) carries no icon.
 
 ## Not tried on a device
 

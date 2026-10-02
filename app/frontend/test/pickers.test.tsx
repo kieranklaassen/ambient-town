@@ -253,6 +253,24 @@ describe('The Add effect picker', () => {
     expect(rows()).toHaveLength(all.length)
   })
 
+  it('keeps the picked effect\'s name and the cell that adds it under the list on a narrow panel', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="master" />)
+    fireEvent.click(screen.getByTestId('master-chain-add'))
+    type(search(), 'repeat')
+    const detail = screen.getByTestId('pick-detail')
+    // A phone's panel has no room for the list and the detail side by side, and a finger has no return key:
+    // the detail goes under the list and keeps its first row (the name) and its last (the action).
+    expect(detail.parentElement?.className).toContain('@max-[479px]:flex-col')
+    expect(detail.className).not.toContain('@max-[479px]:hidden')
+    expect(detail.className).toContain('@max-[479px]:[&>:not(:first-child):not(:last-child)]:hidden')
+    expect(detail.firstElementChild?.textContent).toContain('Repeat')
+    expect(detail.lastElementChild?.contains(screen.getByTestId('pick-action'))).toBe(true)
+    // The line about Shift and Return is for a keyboard.
+    const hint = [...detail.querySelectorAll('p')].find((line) => line.textContent?.includes('adds and keeps this open'))
+    expect(hint?.className).toContain('@max-[479px]:hidden')
+  })
+
   it('shows the row under the cursor: kind, description where there is one, controls and presets', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="master" />)

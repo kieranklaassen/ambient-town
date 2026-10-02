@@ -19,13 +19,15 @@ export default function HistoryControls({
 }: HistoryControlsProps) {
   const mac = isMacPlatform()
   return (
-    <div className="flex items-stretch" role="group" aria-label="Arrangement" data-lead="">
+    // In a one-row bar (a small screen) the two are cells of the row like the rest, so each stays in it for as long as it fits.
+    <div className="flex items-stretch in-data-menu:contents" role="group" aria-label="Arrangement">
       <button
         type="button"
         onClick={onUndo}
         disabled={!canUndo}
-        className="al-cell w-10"
+        className="al-cell w-10 in-data-menu:w-[30px]"
         data-testid="undo"
+        data-lead=""
         aria-label="Undo"
         title={`Undo (${formatShortcutKeys('Mod+Z', mac)})`}
         {...infoProps(
@@ -53,8 +55,9 @@ export default function HistoryControls({
         type="button"
         onClick={onRedo}
         disabled={!canRedo}
-        className="al-cell w-10"
+        className="al-cell w-10 in-data-menu:w-[30px]"
         data-testid="redo"
+        data-lead=""
         aria-label="Redo"
         title={`Redo (${formatShortcutKeys('Mod+Shift+Z', mac)})`}
         {...infoProps(
