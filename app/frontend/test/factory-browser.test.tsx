@@ -8,17 +8,27 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_AUTHOR, type Patch, type PlanarAudio } from '@kieranklaassen/live-mix'
 import { FACTORY_CHAIN_CATEGORIES, FACTORY_PRESET_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 
 import { CHAINS, PRESETS, SINE_PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
+import { PACKS, PACK_PRESET_COUNT, loadPacks, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
-import { CHAIN_GROUPS_FOR, ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser, chainSteps } from '@/pages/live/factory-browser'
-import PatchBrowser, { groupPatches, patchSearchable, type PatchRow } from '@/pages/live/patch-browser'
+import {
+  ALL_PACKS,
+  CHAIN_GROUPS_FOR,
+  ChainBrowser,
+  FACTORY_ONLY,
+  FACTORY_SAMPLE_ITEMS,
+  PACK_CHOICE_STORAGE_KEY,
+  PresetBrowser,
+  chainSteps,
+} from '@/pages/live/factory-browser'
+import PatchBrowser, { ROWS_AT_A_TIME, groupPatches, patchSearchable, type PatchRow } from '@/pages/live/patch-browser'
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, chainKey, resetPickPrefs, sampleKey, soundKey } from '@/pages/live/pick-prefs'
 import { searchScore } from '@/pages/live/pick-search'
 import SampleBrowser, { formatLength, groupByKind } from '@/pages/live/sample-browser'
@@ -31,6 +41,16 @@ import { undescribedControls } from './info-coverage'
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
+
+// The packs' presets are a script of their own, fetched once: here before any list is drawn.
+beforeAll(async () => {
+  await loadPacks()
+})
+
+// A list starts on the factory presets alone unless a test chooses otherwise: what most of these are about.
+beforeEach(() => {
+  window.localStorage.setItem(PACK_CHOICE_STORAGE_KEY, FACTORY_ONLY)
+})
 
 afterEach(() => {
   cleanup()
@@ -907,6 +927,138 @@ describe('PatchBrowser', () => {
     // An empty bank.
     expect(undescribedControls(setup({ rows: [] }).container)).toEqual([])
   })
+})
+
+describe('the packs in the Presets list', () => {
+  const browser = (
+    <PresetBrowser enabled loadedId={null} loadingId={null} preview={IDLE_PREVIEW} error={null} onLoad={() => {}} onPreview={() => {}} />
+  )
+  const chosen = () => screen.getByTestId('preset-pack') as HTMLSelectElement
+  const choose = (pack: string) => fireEvent.change(chosen(), { target: { value: pack } })
+  const drawnRows = () => screen.queryAllByTestId('preset-row')
+  const searchBox = () => screen.getByTestId('patch-filter') as HTMLInputElement
+
+  it('fetched every pack the library names, a hundred presets each, apart from the factory presets', () => {
+    expect(PACKS.length).toBeGreaterThan(0)
+    expect(packPresets()).toHaveLength(PACK_PRESET_COUNT)
+    for (const pack of PACKS) expect(packPresets().filter((preset) => preset.pack === pack.id)).toHaveLength(pack.count)
+    const bank = new Set(PRESETS.map((preset) => preset.id))
+    expect(packPresets().some((preset) => bank.has(preset.id))).toBe(false)
+  })
+
+  it('starts on every pack, counts them all, and draws only the first rows until more are asked for', () => {
+    window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
+    render(browser)
+    const everything = PRESETS.length + PACK_PRESET_COUNT
+    expect(chosen().value).toBe(ALL_PACKS)
+    expect([...chosen().options].map((option) => option.textContent)).toEqual([
+      `All packs \u00b7 ${everything}`,
+      `Factory \u00b7 ${PRESETS.length}`,
+      ...PACKS.map((pack) => `${pack.name} \u00b7 ${pack.count}`),
+    ])
+    expect(searchBox().placeholder).toBe(`Search ${everything} sounds`)
+    // The cells count every preset of a kind, drawn or not.
+    const pads = [...PRESETS, ...packPresets()].filter((preset) => preset.category === 'pad').length
+    expect(within(screen.getByTestId('preset-jump')).getAllByRole('button')[0].textContent).toBe(`Pads${pads}`)
+
+    expect(drawnRows()).toHaveLength(ROWS_AT_A_TIME)
+    const rest = screen.getByTestId('preset-rest')
+    expect(rest.textContent).toContain(`${everything - ROWS_AT_A_TIME} more below`)
+    fireEvent.click(rest)
+    expect(drawnRows()).toHaveLength(ROWS_AT_A_TIME * 2)
+    expect(screen.getByTestId('preset-rest').textContent).toContain(`${everything - ROWS_AT_A_TIME * 2} more below`)
+    // No note while no one pack is chosen.
+    expect(screen.queryByTestId('preset-pack-note')).toBeNull()
+    expect(screen.queryByTestId('preset-packs-waiting')).toBeNull()
+    // jsdom takes a second or two for each few hundred rows it draws.
+  }, 30_000)
+
+  it('narrows to one pack, says what the pack is, and keeps the choice for the next visit', () => {
+    window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
+    const view = render(browser)
+    const pack = PACKS[PACKS.length - 1]
+    const own = packPresets().filter((preset) => preset.pack === pack.id)
+    choose(pack.id)
+    expect(drawnRows()).toHaveLength(own.length)
+    expect(new Set(drawnRows().map((row) => row.dataset.patchId))).toEqual(new Set(own.map((preset) => preset.id)))
+    expect(screen.getByTestId('preset-pack-note').textContent).toBe(pack.description)
+    expect(searchBox().placeholder).toBe(`Search ${own.length} sounds`)
+    expect(screen.queryByTestId('preset-rest')).toBeNull()
+    expect(screen.getByTestId('preset-packs').dataset.pack).toBe(pack.id)
+    expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(pack.id)
+
+    view.unmount()
+    render(browser)
+    expect(chosen().value).toBe(pack.id)
+    expect(drawnRows()).toHaveLength(own.length)
+
+    choose(FACTORY_ONLY)
+    expect(drawnRows()).toHaveLength(PRESETS.length)
+    expect(screen.queryByTestId('preset-pack-note')).toBeNull()
+    expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(FACTORY_ONLY)
+  })
+
+  it('goes back to every pack when the stored choice is a pack the library no longer has', () => {
+    window.localStorage.setItem(PACK_CHOICE_STORAGE_KEY, 'a-pack-that-was')
+    render(browser)
+    expect(chosen().value).toBe(ALL_PACKS)
+  })
+
+  it('finds a preset of any pack by its name, by its pack\u2019s name, and says in the footer which pack it is of', () => {
+    window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
+    const onLoad = vi.fn()
+    render(
+      <PresetBrowser enabled loadedId={null} loadingId={null} preview={IDLE_PREVIEW} error={null} onLoad={onLoad} onPreview={() => {}} />,
+    )
+    const pack = PACKS[PACKS.length - 1]
+    // The last preset of the last pack: far below what is drawn at first.
+    const preset = packPresets()[packPresets().length - 1]
+    expect(preset.pack).toBe(pack.id)
+    expect(drawnRows().some((row) => row.dataset.patchId === preset.id)).toBe(false)
+
+    fireEvent.change(searchBox(), { target: { value: preset.name } })
+    const found = drawnRows().find((row) => row.dataset.patchId === preset.id)!
+    expect(found).toBeDefined()
+    fireEvent.click(within(found).getByTestId('preset-pick'))
+    expect(screen.getByTestId('preset-source').textContent).toBe(`Pack${pack.name}`)
+    fireEvent.click(screen.getByTestId('preset-load'))
+    expect(onLoad).toHaveBeenCalledWith(expect.objectContaining({ id: preset.id }))
+
+    // A pack's name finds its presets.
+    fireEvent.change(searchBox(), { target: { value: pack.name } })
+    const named = new Set(drawnRows().map((row) => row.dataset.patchId))
+    for (const one of packPresets().filter((entry) => entry.pack === pack.id)) expect(named.has(one.id)).toBe(true)
+
+    // Inside the one pack every row is of it, and the footer does not repeat it.
+    fireEvent.change(searchBox(), { target: { value: '' } })
+    choose(pack.id)
+    fireEvent.click(within(drawnRows()[0]).getByTestId('preset-pick'))
+    expect(screen.queryByTestId('preset-source')).toBeNull()
+  }, 30_000)
+
+  it('counts the instrument on Keys across the packs, and says something about every control of the Pack bar', () => {
+    window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
+    const deviceId = packPresets()[0].instrument.deviceId
+    const view = render(
+      <PresetBrowser
+        enabled
+        loadedId={null}
+        instrumentId={deviceId}
+        loadingId={null}
+        preview={IDLE_PREVIEW}
+        error={null}
+        onLoad={() => {}}
+        onPreview={() => {}}
+      />,
+    )
+    const own = [...PRESETS, ...packPresets()].filter((preset) => preset.instrument.deviceId === deviceId)
+    expect(own.length).toBeGreaterThan(PRESETS.filter((preset) => preset.instrument.deviceId === deviceId).length)
+    expect(screen.getByTestId('preset-scope-context').textContent).toBe(`${instrumentName(deviceId)}${own.length}`)
+    expect(undescribedControls(view.container)).toEqual([])
+    choose(PACKS[0].id)
+    expect(undescribedControls(view.container)).toEqual([])
+    expect(screen.getByTestId('preset-pack-note').getAttribute('data-lm-info-title')).toBe(PACKS[0].name)
+  }, 30_000)
 })
 
 describe('PresetBrowser and ChainBrowser', () => {
