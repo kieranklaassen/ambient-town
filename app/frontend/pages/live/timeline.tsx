@@ -75,6 +75,7 @@ import {
   followScroll,
   barLabel,
   gridColumnBeats,
+  heldInPane,
   rulerStepBeats,
   scrollForAnchor,
   wheelZoom,
@@ -508,9 +509,10 @@ export default function Timeline({
     onBarsChange,
     onGestureStart,
     onGestureEnd: () => {
-      // Let go: where the end of the piece is in the pane now, before the loop is fitted again.
+      // Let go: where the end of the piece is in the pane now, before the loop
+      // is fitted again, or just inside the pane when it was let go past an edge.
       const view = viewRef.current
-      heldEndRef.current = view ? loopPxRef.current - view.scrollLeft : null
+      heldEndRef.current = view ? heldInPane(loopPxRef.current - view.scrollLeft, view.clientWidth) : null
       // Zoomed in, the end let go is a place looked at by hand: following
       // waits there, as after a scroll, and does not turn back to the playhead.
       if (zoomRef.current > ZOOM_MIN) onFollowHold('scroll')
