@@ -21,10 +21,14 @@ RUN apt-get update -qq && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 
 # Set production environment variables and enable jemalloc for reduced memory usage and latency.
+# Thruster gives up on an answer after 30 seconds unless told otherwise, and the agent's
+# takes as long as the model does: up to the 300 seconds RubyLLM waits for one. The proxy
+# in front has the same limit to raise (config/deploy.yml, response_timeout).
 ENV RAILS_ENV="production" \
     BUNDLE_DEPLOYMENT="1" \
     BUNDLE_PATH="/usr/local/bundle" \
     BUNDLE_WITHOUT="development" \
+    HTTP_WRITE_TIMEOUT="300" \
     LD_PRELOAD="/usr/local/lib/libjemalloc.so"
 
 # Throw-away build stage to reduce size of final image
