@@ -14,7 +14,8 @@
 //     insert brush-<id>-trim     a utility the level lane writes to
 //   lane   brush-<id>-level      the strokes' level automation, in dB
 //   master insert                the limiter every piece starts with, last
-//   tempo                        the field's tempo; the loop is sixteen bars of it
+//   tempo                        the field's tempo; the loop is the field's bars at it
+//   meta   length                how many bars the field is (sixteen, when it does not say)
 //   meta   key, chords           the key of the scale bar and the chord loop
 //   meta   depth                 how much a stroke's height on the field does to its sound
 //   meta   masterLimiter         that the piece has been given its limiter
@@ -61,12 +62,12 @@ import {
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
 
-import { DEFAULT_BPM, clampBpm, loopLengthAt } from './tempo'
+import { DEFAULT_BARS, DEFAULT_BPM, clampBars, clampBpm, loopLengthAt } from './tempo'
 
 export const ARRANGEMENT_SCORE_ID = 'ambient-live'
 /** The group every brush track feeds: one level and pan for all painted sound. */
 export const CLIPS_GROUP = 'clips'
-/** The loop the timeline paints onto, in seconds: sixteen bars at the field's tempo (`tempo.ts`). */
+/** The loop the timeline paints onto, in seconds: the field's bars at its tempo (`tempo.ts`). */
 export { LOOP_LENGTH_SEC } from './tempo'
 /** How far ahead of the audio clock clip starts are handed to the graph. */
 export const SCHEDULE_LOOKAHEAD_SEC = 0.2
@@ -102,6 +103,12 @@ export const AGE_META = 'age'
  * `pages/live/markers.ts` reads and writes it.
  */
 export const MARKERS_META = 'markers'
+/**
+ * The entry that holds how long the piece is: `{ bars }`, whole bars of four
+ * beats. Missing, the piece is the sixteen bars every piece was before it
+ * could be made longer.
+ */
+export const LENGTH_META = 'length'
 /**
  * The entry that holds the beat every stroke starts on, by its clip's id. A
  * clip's own start is that beat in seconds at the document's tempo; an undo
@@ -200,7 +207,7 @@ function masterLimiter(score: Score): ScoreDevice {
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Town' })
   // A new document is at 120 bpm, which is live-mix's own default tempo map.
-  score.transport.loop = { enabled: true, lengthSec: loopLengthAt(DEFAULT_BPM) }
+  score.transport.loop = { enabled: true, lengthSec: loopLengthAt(DEFAULT_BPM, DEFAULT_BARS) }
   score.transport.seed = NEW_PIECE_SEED
   score.groups = [
     { id: CLIPS_GROUP, name: 'Clips', destination: masterDestination(), strip: defaultStrip() },
@@ -233,10 +240,17 @@ export function tempoOf(score: Score): number {
   return clampBpm(score.tempo[0]?.bpm ?? DEFAULT_BPM)
 }
 
+/** How many bars the document's field is. */
+export function barsOf(score: Score): number {
+  const entry = score.meta?.[LENGTH_META]
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return DEFAULT_BARS
+  return typeof entry.bars === 'number' ? clampBars(entry.bars) : DEFAULT_BARS
+}
+
 /**
  * What it takes to give the document another tempo: the tempo map, and the
- * loop at the sixteen bars' new length. The strokes are moved to their beats
- * by whoever applies this (`pages/live/arrangement.ts`).
+ * loop at the new length of the field's bars. The strokes are moved to their
+ * beats by whoever applies this (`pages/live/arrangement.ts`).
  */
 export function tempoOps(score: Score, bpm: number): Operation[] {
   const next = clampBpm(bpm)
@@ -244,7 +258,24 @@ export function tempoOps(score: Score, bpm: number): Operation[] {
   if (score.tempo.length !== 1 || score.tempo[0].bpm !== next) {
     ops.push({ type: 'tempo.set', segments: [{ atSec: 0, bpm: next }] })
   }
-  const lengthSec = loopLengthAt(next)
+  const lengthSec = loopLengthAt(next, barsOf(score))
+  if (score.transport.loop.lengthSec !== lengthSec) ops.push({ type: 'transport.loop', lengthSec })
+  return ops
+}
+
+/**
+ * What it takes to make the document's field another number of bars: the
+ * entry that says so, and the loop at that many bars of its tempo. What
+ * becomes of the strokes past a nearer end is up to whoever applies this
+ * (`pages/live/arrangement.ts`).
+ */
+export function lengthOps(score: Score, bars: number): Operation[] {
+  const next = clampBars(bars)
+  const ops: Operation[] = []
+  if (barsOf(score) !== next || (next !== DEFAULT_BARS && score.meta?.[LENGTH_META] === undefined)) {
+    ops.push({ type: 'score.setMeta', patch: { [LENGTH_META]: { bars: next } } })
+  }
+  const lengthSec = loopLengthAt(tempoOf(score), next)
   if (score.transport.loop.lengthSec !== lengthSec) ops.push({ type: 'transport.loop', lengthSec })
   return ops
 }

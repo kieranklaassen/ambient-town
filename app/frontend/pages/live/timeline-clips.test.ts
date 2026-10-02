@@ -27,6 +27,8 @@ import {
   strokeGainDb,
   trimClipEnd,
   trimClipStart,
+  cropStrokes,
+  repeatStrokes,
 } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
@@ -815,5 +817,50 @@ describe('duplicateClip', () => {
     expect(copy.startSec).toBe(0)
     expect(copy.row).toBe(3)
     expect(copy.durationSec).toBe(6)
+  })
+})
+
+describe('cropStrokes', () => {
+  it('keeps what fits, leaves out what starts at the new end or past it, and cuts what runs over it', () => {
+    const fits = clip({ id: 'fits', startSec: 4, durationSec: 6 })
+    const past = clip({ id: 'past', startSec: 12, durationSec: 2 })
+    const onEnd = clip({ id: 'on-end', startSec: 10, durationSec: 2 })
+    const over = clip({ id: 'over', startSec: 8, durationSec: 6, fadeOutSec: 1 })
+    const kept = cropStrokes([fits, past, onEnd, over], 10)
+    expect(kept.map((stroke) => stroke.id)).toEqual(['fits', 'over'])
+    // A stroke that fits is the stroke it was.
+    expect(kept[0]).toBe(fits)
+    // One over the end is cut there, as an erase from the end on would cut it.
+    expect(kept[1]).toEqual(eraseSpan(over, 10, 14)[0])
+    expect(kept[1]).toMatchObject({ startSec: 8, durationSec: 2 })
+  })
+
+  it('takes a start or an end a hair off the new end as on it: beats in seconds leave float dust', () => {
+    const endSec = 3840 / 98.5
+    const upTo = clip({ id: 'up-to', startSec: endSec - 6 + 1e-9, durationSec: 6 })
+    const from = clip({ id: 'from', startSec: endSec - 1e-9, durationSec: 6 })
+    const kept = cropStrokes([upTo, from], endSec)
+    expect(kept).toEqual([upTo])
+    expect(kept[0]).toBe(upTo)
+  })
+
+  it('leaves a longer piece as it was', () => {
+    const strokes = [clip({ id: 'a' }), clip({ id: 'b', startSec: 20 })]
+    expect(cropStrokes(strokes, 64)).toEqual(strokes)
+  })
+})
+
+describe('repeatStrokes', () => {
+  it('copies every stroke that far on under a new id, as it stands', () => {
+    const first = clip({ id: 'a', startSec: 4, row: 3, rows: 4, gainDb: -6, muted: true, fadeInSec: 0.5 })
+    const second = clip({ id: 'b', startSec: 30, durationSec: 6 })
+    const copies = repeatStrokes([first, second], 32)
+    expect(copies).toHaveLength(2)
+    expect(copies[0]).toEqual({ ...first, id: copies[0].id, startSec: 36 })
+    // One that rang past the old end rings past the middle of the new piece.
+    expect(copies[1]).toEqual({ ...second, id: copies[1].id, startSec: 62 })
+    expect(new Set([first.id, second.id, copies[0].id, copies[1].id]).size).toBe(4)
+    // The strokes copied from are not touched.
+    expect(first.startSec).toBe(4)
   })
 })

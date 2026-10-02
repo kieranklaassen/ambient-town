@@ -3,7 +3,7 @@
 // does not hold them, since one piece is exported many ways. Pure.
 
 import { loopComesRound, type BounceShape } from '@/audio/bounce'
-import { MAX_EXPORT_PASSES, clampExportPasses } from '@/audio/passes'
+import { clampExportPasses, maxExportPasses } from '@/audio/passes'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 
 /** The files an export writes: the render as it is, a small one to pass on, or the two from one render. */
@@ -59,7 +59,8 @@ export function passesToComeRound(
   passSec: number = LOOP_LENGTH_SEC,
 ): number | null | undefined {
   if (laneSecs.every((laneSec) => laneSec === passSec)) return undefined
-  for (let passes = 1; passes <= MAX_EXPORT_PASSES; passes += 1) {
+  const most = maxExportPasses(passSec)
+  for (let passes = 1; passes <= most; passes += 1) {
     if (loopComesRound(laneSecs, passes, passSec)) return passes
   }
   return null

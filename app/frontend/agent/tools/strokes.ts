@@ -280,6 +280,7 @@ export async function sourceDuration(host: AgentHost, sound: SoundEntry): Promis
 function fieldOf(host: AgentHost) {
   return {
     bpm: host.arrangement.bpm,
+    bars: host.arrangement.bars,
     loopLengthSec: round(LOOP_LENGTH_SEC, 4),
     snapSec: round(SNAP_SEC, 4),
     fieldRows: ROOM_ROWS,
@@ -315,7 +316,7 @@ export const strokeTools: AgentTool[] = [
   {
     name: 'add_strokes',
     title: 'Paint strokes',
-    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of sixteen bars, loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
+    description: `Paints strokes onto the timeline: what dragging the brush across the field, or dropping a sound on it, does. The timeline is a loop of bars (sixteen unless set_length changed it), loopLengthSec long at the tempo it has; starts and lengths snap to the beat (snapSec) unless snap is false. Each stroke names its sound; left without a row it takes the first free one. All strokes of one call are one undo step. A sound gets a mixer strip with its first stroke.`,
     area: 'strokes',
     input: object(
       {

@@ -44,6 +44,7 @@ describe('get_state', () => {
       tapeSpeed: 1,
       loop: true,
       bpm: 120,
+      bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       seed: 1,
@@ -69,7 +70,7 @@ describe('get_state', () => {
     expect(state.devices.effects).toBeNull()
     expect(state.devices.instrument).toMatchObject({ deviceId: 'sine', loading: null, error: null })
     expect(state.made).toEqual({ sounds: 0, presets: 0, chains: 0 })
-    expect(state.export).toEqual({ format: 'wav', shape: 'one-shot', passes: 1, rendering: false, last: null })
+    expect(state.export).toEqual({ format: 'wav', shape: 'one-shot', passes: 1, maxPasses: 40, rendering: false, last: null })
     expect(state.view).toEqual({
       theme: 'graphite',
       browser: { mode: 'samples', tab: 'factory' },

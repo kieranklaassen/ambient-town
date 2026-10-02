@@ -13,6 +13,7 @@ import {
 } from '@/audio/passes'
 import {
   LANE_STRETCH_MAX,
+  LANE_STRETCH_WIDE,
   REALIGN_CHOICES,
   formatSpan,
   nextMeetSec,
@@ -21,7 +22,18 @@ import {
 } from '@/audio/realign'
 import { TAPE_MAX_DRIFT, clampTapeSpeed, tapeCents } from '@/audio/tape'
 import { lanePositionSec } from '@/pages/live/lane-playheads'
-import { BEAT_SEC, DEFAULT_BPM, MAX_BPM, MAX_LOOP_LENGTH_SEC, MIN_BPM, loopLengthAt } from '@/audio/tempo'
+import {
+  BEAT_SEC,
+  DEFAULT_BARS,
+  DEFAULT_BPM,
+  MAX_BARS,
+  MAX_BPM,
+  MAX_LOOP_LENGTH_SEC,
+  MIN_BARS,
+  MIN_BPM,
+  barsLabel,
+  loopLengthAt,
+} from '@/audio/tempo'
 import { ZOOM_MAX, ZOOM_MIN } from '@/pages/live/timeline-view'
 
 import {
@@ -45,6 +57,7 @@ function transportOf(host: AgentHost) {
     placedSec: round(state.startSec, 2),
     loop: host.arrangement.snapshot.loopEnabled,
     bpm: host.arrangement.bpm,
+    bars: host.arrangement.bars,
     loopLengthSec: round(LOOP_LENGTH_SEC, 4),
     beatSec: round(BEAT_SEC, 4),
     pass: state.pass + 1,
@@ -105,7 +118,7 @@ export function realignOf(host: AgentHost) {
 }
 
 /** What the times come to at the tempo a new piece has: the field's length is the tempo's, so they move with it. */
-const DEFAULT_LOOP_SEC = loopLengthAt(DEFAULT_BPM)
+const DEFAULT_LOOP_SEC = loopLengthAt(DEFAULT_BPM, DEFAULT_BARS)
 const HORIZONS = (['10m', '1h', '8h'] as const)
   .map((every) => `"${every}" is ${formatSpan(realignHorizonSec(every, DEFAULT_LOOP_SEC) ?? 0)}`)
   .join(', ')
@@ -226,11 +239,11 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_timeline_view',
     title: 'Follow the playhead; zoom the timeline',
-    description: `How the timeline is looked at, which changes nothing that is heard. follow: on, the view scrolls along with the playhead as it plays and holds it in the middle, so the loop runs past under it, as Follow can in Ableton Live; stopped, it only keeps the playhead in sight; off, the view stays where it was put. Scrolling by hand or editing a stroke while it plays makes following wait ("held") until the next play, seek, or follow set on again. zoom: ${ZOOM_MIN} shows the whole ${LOOP_LENGTH_SEC}-second loop, ${ZOOM_MAX} a sixteenth of it; following only has somewhere to go when zoomed in. Call it with neither to read the view.`,
+    description: `How the timeline is looked at, which changes nothing that is heard. follow: on, the view scrolls along with the playhead as it plays and holds it in the middle, so the loop runs past under it, as Follow can in Ableton Live; stopped, it only keeps the playhead in sight; off, the view stays where it was put. Scrolling by hand or editing a stroke while it plays makes following wait ("held") until the next play, seek, or follow set on again. zoom: ${ZOOM_MIN} shows the whole loop, ${ZOOM_MAX} a sixteenth of it, and a piece longer than ${ZOOM_MAX} bars zooms in as far as one bar; following only has somewhere to go when zoomed in. Call it with neither to read the view.`,
     area: 'transport',
     input: object({
       follow: boolean('The view moves with the playhead.'),
-      zoom: number(`How far in: ${ZOOM_MIN} is the whole loop.`, { minimum: ZOOM_MIN, maximum: ZOOM_MAX }),
+      zoom: number(`How far in: ${ZOOM_MIN} is the whole loop.`, { minimum: ZOOM_MIN, maximum: Math.max(ZOOM_MAX, MAX_BARS) }),
     }),
     run: async (args: { follow?: boolean; zoom?: number }, host) => {
       if (args.zoom !== undefined) host.setZoom(args.zoom)
@@ -242,7 +255,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_loop',
     title: 'Loop on or off',
-    description: 'Whether the timeline starts over when it reaches its end, sixteen bars in (on by default), or plays through once and stops.',
+    description: 'Whether the timeline starts over when it reaches the end of its bars (on by default; set_length says how many), or plays through once and stops.',
     area: 'transport',
     input: object({ enabled: boolean('Loop the timeline.') }, ['enabled']),
     run: async (args: { enabled: boolean }, host) => {
@@ -252,9 +265,30 @@ export const transportTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_length',
+    title: 'Set the length',
+    description: `How long the piece is, in bars of four beats: ${MIN_BARS} to ${MAX_BARS}, ${barsLabel(DEFAULT_BARS)} until it is changed. The loop, the ruler and every time on the timeline run to that end (loopLengthSec in the result): the brace along the top of the ruler, its end dragged, and the Bars field above it. bars sets it. A longer piece gets empty bars at the end; a shorter one loses the strokes and markers that start past the new end, and a stroke that runs over it is cut there. duplicate: true doubles the piece instead and paints every stroke again in its second half, as ×2 and Mod+D with no stroke selected do (Duplicate Time in Ableton Live). Either is one undo step, and the lanes of a realign are planned again over the new length. Call it with neither to read the length.`,
+    area: 'transport',
+    input: object({
+      bars: integer('How many bars the piece is.', { minimum: MIN_BARS, maximum: MAX_BARS }),
+      duplicate: boolean('Double the piece, with its strokes painted again in the second half.'),
+    }),
+    run: async (args: { bars?: number; duplicate?: boolean }, host) => {
+      if (args.bars !== undefined && args.duplicate) {
+        fail('Give bars or duplicate, not both: duplicate doubles the piece as long as it is.')
+      }
+      if (args.duplicate && !host.arrangement.duplicateBars()) {
+        fail(`The piece is ${barsLabel(host.arrangement.bars)}: doubled it would be past the ${MAX_BARS} a piece can be.`)
+      }
+      if (args.bars !== undefined) host.arrangement.setBars(args.bars)
+      await host.settle()
+      return { ...transportOf(host), strokes: host.arrangement.strokes.length }
+    },
+  },
+  {
     name: 'set_realign',
     title: 'Choose when the piece comes round',
-    description: `How long before the piece comes round to the same place. "off" (the default): every sound repeats with the field's sixteen bars, so every pass is the same. With a time, each painted sound's lane loops at a length of its own, between the field's and ${LANE_STRETCH_MAX} times it (${DEFAULT_LOOP_SEC} to ${DEFAULT_LOOP_SEC * LANE_STRETCH_MAX} seconds at ${DEFAULT_BPM} bpm), like tape loops of unequal length: the sounds start together, slide apart, and are all back at their start together only after that time, to the nearest whole pass of the field (at ${DEFAULT_BPM} bpm ${HORIZONS}). A tempo change stretches every lane with the field, so the sounds stay as far apart in beats as they had slid. "never" picks lengths that do not all meet again in any time worth waiting for. You do not set the lengths; they follow from this one choice and the order the sounds were first used. Nothing painted changes: a lane is never shorter than the field, so every stroke still plays whole once per pass of its lane, with silence after the field's end until the lane comes round. The first sound used keeps the field's length, so the main playhead is its playhead, and recorded takes stay on the field's loop too. The lanes start together at stop, and pause and seek keep them as far apart as they had slid. A stroke left to chance (its chance) is drawn on the passes of its own lane, so each lane also says the pass it is on. An export of several passes lays each lane end to end at its own length, as it plays. Needs the loop on. Undoable. Returns each lane's length, where it is and its pass, and when they next all meet (get_state has the same under realign).`,
+    description: `How long before the piece comes round to the same place. "off" (the default): every sound repeats with the field's loop, so every pass is the same. With a time, each painted sound's lane loops at a length of its own, between the field's and ${LANE_STRETCH_MAX} times it (${DEFAULT_LOOP_SEC} to ${DEFAULT_LOOP_SEC * LANE_STRETCH_MAX} seconds at ${DEFAULT_BPM} bpm; up to ${LANE_STRETCH_WIDE} times it where the time holds few passes of the field, a slow or a long piece in ten minutes), like tape loops of unequal length: the sounds start together, slide apart, and are all back at their start together only after that time, to the nearest whole pass of the field (at ${DEFAULT_BPM} bpm ${HORIZONS}). A tempo change stretches every lane with the field, so the sounds stay as far apart in beats as they had slid. "never" picks lengths that do not all meet again in any time worth waiting for. You do not set the lengths; they follow from this one choice and the order the sounds were first used. Nothing painted changes: a lane is never shorter than the field, so every stroke still plays whole once per pass of its lane, with silence after the field's end until the lane comes round. The first sound used keeps the field's length, so the main playhead is its playhead, and recorded takes stay on the field's loop too. The lanes start together at stop, and pause and seek keep them as far apart as they had slid. A stroke left to chance (its chance) is drawn on the passes of its own lane, so each lane also says the pass it is on. An export of several passes lays each lane end to end at its own length, as it plays. Needs the loop on. Undoable. Returns each lane's length, where it is and its pass, and when they next all meet (get_state has the same under realign).`,
     area: 'transport',
     input: object({ every: choice('When the piece comes round.', REALIGN_CHOICES) }, ['every']),
     run: async (args: { every: Realign }, host) => {
@@ -299,7 +333,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_tempo',
     title: 'Set the tempo',
-    description: `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute (120 until it is changed). The field is sixteen bars of four beats at any tempo, so the loop gets longer or shorter in seconds (loopLengthSec) and so does the beat that strokes and the chords snap to. Every stroke stays on its bar and beat: its start moves to where that beat now is, and its sound plays at the speed and pitch it always had, so a stroke near the end can ring past it. While it plays, the playhead stays on its beat and what sounds goes on sounding. Saved with the arrangement, and not an undo step. In an Ableton Link session (set_link) the tempo is the session's: setting it here changes it for every program in the session.`,
+    description: `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute (120 until it is changed). The field keeps its bars of four beats at any tempo (sixteen, unless set_length changed it), so the loop gets longer or shorter in seconds (loopLengthSec) and so does the beat that strokes and the chords snap to. Every stroke stays on its bar and beat: its start moves to where that beat now is, and its sound plays at the speed and pitch it always had, so a stroke near the end can ring past it. While it plays, the playhead stays on its beat and what sounds goes on sounding. Saved with the arrangement, and not an undo step. In an Ableton Link session (set_link) the tempo is the session's: setting it here changes it for every program in the session.`,
     area: 'transport',
     input: object({ bpm: number('Beats a minute.', { minimum: MIN_BPM, maximum: MAX_BPM }) }, ['bpm']),
     run: async (args: { bpm: number }, host) => {

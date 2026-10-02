@@ -10,6 +10,7 @@ import type { RenderRunner } from './render-pool'
 import { MemoryRenderStore } from './render-store'
 import { Renders } from './renders'
 import { SampleLoader, predictedBudgetBytes, type SampleEngine, type SampleLoaderHost } from './sample-loader'
+import { READ_ELSEWHERE_FROM, knownLook, type SoundLook, type SoundReader } from './sound-look'
 import { takeUrl } from './takes'
 import { Warmer } from './warmer'
 
@@ -24,6 +25,15 @@ const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 const settle = async () => {
   for (let turn = 0; turn < 5; turn += 1) await tick()
 }
+
+/** What the worker says of audio it read. */
+const READ_LOOK: SoundLook = {
+  peaks: null,
+  analysis: { kind: 'texture', onsetsSec: [], tempo: null, loop: false },
+  durationSec: 10,
+}
+/** A take long enough to be read by a worker. */
+const longTake = (): PlanarAudio => ({ sampleRate: 48000, channels: [new Float32Array(READ_ELSEWHERE_FROM)] })
 
 function loadedFrom(sampleId: number, audio: PlanarAudio): LoadedSample {
   const frames = audio.channels[0]?.length ?? 0
@@ -50,13 +60,17 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
   const engine: SampleEngine & { adoptSample: ReturnType<typeof vi.fn>; loadSample: ReturnType<typeof vi.fn> } = {
     context: { sampleRate: 48000 },
     sample: (sampleId) => samples.get(sampleId),
-    adoptSample: vi.fn(async (sampleId: number, audio: PlanarAudio) => {
-      const loaded = loadedFrom(sampleId, audio)
+    // Like the engine, both have audio that comes without its look read by the reader they are given.
+    adoptSample: vi.fn(async (sampleId: number, audio: PlanarAudio, reader?: SoundReader) => {
+      const look = knownLook(audio) ?? (await reader?.(audio))
+      const loaded = { ...loadedFrom(sampleId, audio), analysis: look?.analysis ?? null }
       samples.set(sampleId, loaded)
       return loaded
     }),
-    loadSample: vi.fn(async (sampleId: number, encoded: ArrayBuffer) => {
-      const loaded = loadedFrom(sampleId, { sampleRate: 48000, channels: [new Float32Array(encoded.byteLength / 4)] })
+    loadSample: vi.fn(async (sampleId: number, encoded: ArrayBuffer, reader?: SoundReader) => {
+      const audio = { sampleRate: 48000, channels: [new Float32Array(encoded.byteLength / 4)] }
+      const look = await reader?.(audio)
+      const loaded = { ...loadedFrom(sampleId, audio), analysis: look?.analysis ?? null }
       samples.set(sampleId, loaded)
       return loaded
     }),
@@ -68,7 +82,8 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
       channels: [new Float32Array(FRAMES).fill(0.5)],
     }),
   )
-  const runner: RenderRunner = { lanes, offThread, run, dispose: () => {} }
+  const read = vi.fn(async (_audio: PlanarAudio): Promise<SoundLook> => READ_LOOK)
+  const runner: RenderRunner = { lanes, offThread, run, read, dispose: () => {} }
   const renders = new Renders({
     runner,
     store: Promise.resolve(new MemoryRenderStore()),
@@ -116,7 +131,7 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
     urls.set(sampleId, madeSoundUrl(sampleId))
     return sound
   }
-  return { loader, engine, samples, run, renders, host, made, urls, inUse, state, recipe, shifts }
+  return { loader, engine, samples, run, read, renders, host, made, urls, inUse, state, recipe, shifts }
 }
 
 describe('predictedBudgetBytes', () => {
@@ -307,6 +322,57 @@ describe('SampleLoader', () => {
     expect(host.fetch).toHaveBeenCalledWith('/rails/active_storage/blobs/pad.wav')
     expect(engine.loadSample).toHaveBeenCalledTimes(1)
     expect(loaded?.bytes).toBe(BYTES)
+  })
+
+  it('has a long take and a long file read by a worker as they are taken in, and a short one where it is', async () => {
+    const { loader, engine, read, host } = setup()
+    const takeId = 3_000_000_001
+    host.takeAudio.mockResolvedValueOnce(longTake())
+    const take = await loader.load(takeId, takeUrl(takeId))
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(take?.analysis).toBe(READ_LOOK.analysis)
+
+    host.fetch.mockResolvedValueOnce(new ArrayBuffer(READ_ELSEWHERE_FROM * 4))
+    const file = await loader.load(8, '/samples/long.wav')
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(file?.analysis).toBe(READ_LOOK.analysis)
+
+    // A short one is not worth the trip: the engine reads it itself.
+    const short = await loader.load(9, '/samples/short.wav')
+    expect(engine.loadSample.mock.calls.at(-1)?.[2]).toBeTypeOf('function')
+    expect(short?.analysis).toBeNull()
+    expect(read).toHaveBeenCalledTimes(2)
+    // A rendered sound comes with its look or is short: nothing of it goes to a reader.
+    await loader.load(pad.id, pad.url)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('has a predicted sound read as a prediction, and at once when somebody asks for it meanwhile', async () => {
+    const { loader, run, read, renders, host } = setup({ lanes: 1 })
+    // The one lane is taken by a render that ends when the test says.
+    let release: (audio: PlanarAudio) => void = () => {}
+    run.mockImplementationOnce(
+      () =>
+        new Promise<PlanarAudio>((resolve) => {
+          release = resolve
+        }),
+    )
+    void renders.audio({ kind: 'sound', soundId: bell.sound.id }, 'now')
+    await settle()
+
+    const takeId = 3_000_000_002
+    host.takeAudio.mockResolvedValueOnce(longTake())
+    loader.preload(takeId, takeUrl(takeId), 'near')
+    await settle()
+    expect(renders.warmer.urgencyOf('read:1')).toBe('near')
+    expect(read).not.toHaveBeenCalled()
+
+    const asked = loader.load(takeId, takeUrl(takeId))
+    await settle()
+    expect(renders.warmer.urgencyOf('read:1')).toBe('now')
+    release({ sampleRate: 48000, channels: [new Float32Array(FRAMES)] })
+    expect((await asked)?.analysis).toBe(READ_LOOK.analysis)
+    expect(read).toHaveBeenCalledTimes(1)
   })
 
   it('reads a take from where this browser keeps it, and says so when it is gone', async () => {

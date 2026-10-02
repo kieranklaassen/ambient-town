@@ -71,7 +71,7 @@ import {
 } from './arrangement-score'
 import { timelineSeconds } from './chord-player'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
-import { describeAudio, withLook } from './sound-look'
+import { describeAudio, withLook, type SoundLook } from './sound-look'
 import { TAKE_RECORDER_PROCESSOR_NAME } from './take-recorder'
 import {
   MIDI_MAP_STORAGE_KEY,
@@ -2766,6 +2766,53 @@ describe('LiveEngine previews and rendered samples', () => {
     expect(worked.peaks).not.toBe(look.peaks)
     expect(worked.peaks).toEqual(look.peaks)
     expect(worked.analysis).toEqual(look.analysis)
+    await live.close()
+  })
+
+  it('has audio that comes without its look read wherever its reader reads it, and reads it here when that gives nothing', async () => {
+    const { live } = await build()
+    const take = rendered(48000)
+    const look = describeAudio(rendered(48000))
+    const read = vi.fn(async (_audio: PlanarAudio): Promise<SoundLook | undefined> => look)
+    const elsewhere = await live.adoptSample(3_000_000_001, take, read)
+    expect(read).toHaveBeenCalledWith(take)
+    expect(elsewhere.peaks).toBe(look.peaks)
+    expect(elsewhere.analysis).toBe(look.analysis)
+
+    // Audio with its look is not read at all.
+    await live.adoptSample(3_000_000_002, withLook(rendered(48000), look), read)
+    expect(read).toHaveBeenCalledTimes(1)
+
+    // A reader with nothing to say, or one that failed: the store reads the sound itself.
+    read.mockResolvedValueOnce(undefined)
+    const here = await live.adoptSample(3_000_000_003, rendered(48000), read)
+    expect(here.peaks === look.peaks).toBe(false)
+    expect(here.peaks).toEqual(look.peaks)
+    read.mockRejectedValueOnce(new Error('The worker that was to read this sound was lost.'))
+    const afterAll = await live.adoptSample(3_000_000_004, rendered(48000), read)
+    expect(afterAll.peaks).toEqual(look.peaks)
+    await live.close()
+  })
+
+  it('decodes a file first when it has a reader, and hands the reader every channel of it', async () => {
+    const { live } = await build()
+    const look: SoundLook = { ...describeAudio(rendered(48000)), durationSec: 2 }
+    const read = vi.fn(async (_audio: PlanarAudio): Promise<SoundLook | undefined> => look)
+    const loaded = await live.loadSample(7, new ArrayBuffer(2), read)
+    expect(loaded.durationSec).toBe(2)
+    // What was decoded is what was read, not copied: both of its channels, at the context's rate.
+    const heard = read.mock.calls[0][0]
+    expect(heard.sampleRate).toBe(loaded.buffer.sampleRate)
+    expect(heard.channels).toHaveLength(loaded.buffer.numberOfChannels)
+    expect(heard.channels[0] === loaded.buffer.getChannelData(0)).toBe(true)
+    expect(loaded.peaks).toBe(look.peaks)
+    expect(loaded.analysis).toBe(look.analysis)
+    expect(live.sample(7)).toBe(loaded)
+
+    // With nothing said of it, it is loaded as a file always was.
+    read.mockResolvedValueOnce(undefined)
+    const plain = await live.loadSample(8, new ArrayBuffer(2), read)
+    expect(plain.peaks?.min).toHaveLength(512)
     await live.close()
   })
 })

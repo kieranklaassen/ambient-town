@@ -470,6 +470,7 @@ describe('list_strokes', () => {
     const { host } = await setup()
     expect(await call(host, 'list_strokes')).toEqual({
       bpm: 120,
+      bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
       snapSec: SNAP_SEC,
       fieldRows: ROOM_ROWS,

@@ -86,6 +86,31 @@ named by what the render reads of its recipe, so a sound renamed or filed
 under another kind is not rendered again, and a sound just made is already
 kept for the next visit.
 
+A file (Library, Local) and a take are not rendered, so no worker has read
+them. Reading one on the page takes about 10 ms for every million samples:
+90 ms for a minute in stereo, 280 ms for five. From `READ_ELSEWHERE_FROM`
+samples (about ten seconds in stereo) the loader has it read by a worker
+instead (`Renders.read`, the reader handed to `LiveEngine.loadSample` and
+`adoptSample`): the file is decoded first, copied a few milliseconds at a time
+(`copyForReading`), the copy is given to the worker, and the engine takes
+the audio in with the look that comes back. A shorter sound is read where it
+is: the trip would cost more than it spares. So is one over
+`READ_ELSEWHERE_UP_TO` samples (more than eight minutes in stereo), since a
+second copy of it is too much memory, and so is everything where there are
+no workers. A read that fails says nothing and the sound is read on the page
+as before.
+
+Measured with three files opened from a folder (20 s, 60 s and 300 s, stereo),
+as the longest gap between two frames while they load: 133 to 183 ms for the
+minute and 367 to 400 ms for the five before, 33 to 100 ms and 83 to 117 ms
+now. What is left for the long one is the browser handing the decoded audio
+to the page, which nothing here can move.
+
+Play on a sound sends its audio to the core's audition voice, which holds
+about 43 seconds (`AUDITION_MAX_FRAMES`). Only that much is sent now: Play on
+a five minute file went through all of it on the page first, 87 to 127 ms a
+click, and is 17 to 55 ms now.
+
 ## Making a row predictable
 
 A row says what it would need with one attribute. The watcher is on the
@@ -202,9 +227,13 @@ build, and with `indexedDB` made to throw.
 
 ## Not done
 
-- A Library or Local file, or a take, is still read once on the page's
-  thread for its waveform and its kind when it is taken in (10 to 60 ms a
-  sound). On a prediction that waits for a moment the page has to spare.
+- A take is read on the page's thread at the moment it is recorded or kept
+  (`use-live-recording.ts`, `use-keep.ts`): its landing is timed against the
+  loop, and a worker's answer would move it. Ten seconds of it cost about
+  10 ms. Read back later (a saved session, the Takes tab) it goes through a
+  worker like a file.
+- Play on a file plays its first 43 seconds, which is all the audition voice
+  holds.
 - Generated sounds follow a key change one after the other, not side by
   side.
 - Library and Local files are fetched and decoded on prediction, but their

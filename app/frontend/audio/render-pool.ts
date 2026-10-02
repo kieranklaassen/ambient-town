@@ -6,9 +6,9 @@
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
-import { compactJob, runRenderJob, type RenderJob } from './render-jobs'
+import { audioTransfers, compactJob, runRenderJob, type RenderJob } from './render-jobs'
 import type { RenderAnswer, RenderAsk } from './render-worker'
-import { withLook } from './sound-look'
+import { describeAudio, withLook, type SoundLook } from './sound-look'
 
 export interface RenderRunner {
   /** How many jobs render side by side. */
@@ -16,6 +16,13 @@ export interface RenderRunner {
   /** True while jobs render off the calling thread: only then is rendering in the background free for the page. */
   readonly offThread: boolean
   run(job: RenderJob, sampleRate: number, signal?: AbortSignal): Promise<PlanarAudio>
+  /**
+   * What audio that was not rendered here (a file, a take) looks like
+   * (sound-look.ts). The audio is handed over: where workers read, its
+   * buffers go to one and are no longer the caller's, so the caller gives a
+   * copy it has no other use for.
+   */
+  read(audio: PlanarAudio): Promise<SoundLook>
   dispose(): void
 }
 
@@ -28,26 +35,38 @@ export class InlineRenderRunner implements RenderRunner {
     return runRenderJob(job, { sampleRate, signal })
   }
 
+  read(audio: PlanarAudio): Promise<SoundLook> {
+    return Promise.resolve().then(() => describeAudio(audio))
+  }
+
   dispose(): void {}
 }
 
 /** The part of a Worker the pool uses. */
 export interface RenderWorker {
-  postMessage(message: RenderAsk): void
+  postMessage(message: RenderAsk, transfer?: Transferable[]): void
   terminate(): void
   onmessage: ((event: { data: RenderAnswer }) => void) | null
   onerror: ((event: unknown) => void) | null
 }
 
-interface Waiting {
-  ask: RenderAsk
-  resolve: (audio: PlanarAudio) => void
-  reject: (failure: unknown) => void
-}
+type Waiting =
+  | {
+      kind: 'render'
+      ask: Extract<RenderAsk, { job: RenderJob }>
+      resolve: (audio: PlanarAudio) => void
+      reject: (failure: unknown) => void
+    }
+  | {
+      kind: 'read'
+      ask: Extract<RenderAsk, { read: PlanarAudio }>
+      resolve: (look: SoundLook) => void
+      reject: (failure: unknown) => void
+    }
 
 interface Lane {
   worker: RenderWorker
-  /** The job it is rendering now. */
+  /** What it is rendering or reading now. */
   busy: Waiting | null
   /** It has answered at least once: it loaded and can render. */
   proven: boolean
@@ -57,11 +76,14 @@ interface Lane {
 export const WORKERS_REST_AFTER_MS = 30_000
 
 /**
- * A few render workers. Each renders one job at a time; a job with no free
- * worker waits its turn, first come first served (who goes first is decided
- * above, in warmer.ts). A worker that fails before it ever answered could not
- * be loaded here at all: the pool then renders on the calling thread instead,
- * for that job and every one after. Workers that have had nothing to render
+ * A few render workers. Each renders one job at a time, or reads one sound
+ * for its look; a job with no free worker waits its turn, first come first
+ * served (who goes first is decided above, in warmer.ts). A worker that fails
+ * before it ever answered could not be loaded here at all: the pool then
+ * renders on the calling thread instead, for that job and every one after.
+ * A read that a worker was lost on fails: its audio went with the worker, and
+ * whoever asked still has the audio it was copied from. Workers that have had
+ * nothing to render
  * for a while are let go, all but one: each holds the device modules it
  * compiled, and one is enough to answer the next ask at once.
  */
@@ -108,7 +130,21 @@ export class WorkerRenderPool implements RenderRunner {
     if (this.broken) return this.fallback.run(job, sampleRate, signal)
     return new Promise<PlanarAudio>((resolve, reject) => {
       // What the job plays is copied to the worker: only the part it plays.
-      this.queue.push({ ask: { id: this.nextId++, job: compactJob(job), sampleRate }, resolve, reject })
+      this.queue.push({
+        kind: 'render',
+        ask: { id: this.nextId++, job: compactJob(job), sampleRate },
+        resolve,
+        reject,
+      })
+      this.pump()
+    })
+  }
+
+  read(audio: PlanarAudio): Promise<SoundLook> {
+    if (this.disposed) return Promise.reject(new Error('The renderer was closed.'))
+    if (this.broken) return this.fallback.read(audio)
+    return new Promise<SoundLook>((resolve, reject) => {
+      this.queue.push({ kind: 'read', ask: { id: this.nextId++, read: audio }, resolve, reject })
       this.pump()
     })
   }
@@ -131,7 +167,9 @@ export class WorkerRenderPool implements RenderRunner {
       const waiting = this.queue.shift()!
       lane.busy = waiting
       try {
-        lane.worker.postMessage(waiting.ask)
+        // Audio to be read is given to the worker, not copied to it: it is a copy already.
+        if (waiting.kind === 'read') lane.worker.postMessage(waiting.ask, audioTransfers(waiting.ask.read))
+        else lane.worker.postMessage(waiting.ask)
       } catch (failure) {
         // What the job carries could not be sent: that is this job's failure, not the worker's.
         lane.busy = null
@@ -182,12 +220,20 @@ export class WorkerRenderPool implements RenderRunner {
     if (!waiting || waiting.ask.id !== answer.id) return
     lane.busy = null
     lane.proven = true
-    if (answer.ok) {
-      // The worker read the sound for its look as well: it travels with this audio from here on.
-      waiting.resolve(withLook({ sampleRate: answer.sampleRate, channels: answer.channels }, answer.look))
-    }
-    else waiting.reject(new Error(answer.error))
+    if (!answer.ok) waiting.reject(new Error(answer.error))
+    else if (waiting.kind === 'read') {
+      if ('read' in answer) waiting.resolve(answer.read)
+      else waiting.reject(new Error('The worker answered a read with a render.'))
+    } else if ('read' in answer) waiting.reject(new Error('The worker answered a render with a read.'))
+    // The worker read the sound for its look as well: it travels with this audio from here on.
+    else waiting.resolve(withLook({ sampleRate: answer.sampleRate, channels: answer.channels }, answer.look))
     this.pump()
+  }
+
+  /** What a worker was lost on, or never got to, is done on the calling thread; a read is given up (see the class). */
+  private here(waiting: Waiting): void {
+    if (waiting.kind === 'read') waiting.reject(new Error('The worker that was to read this sound was lost.'))
+    else this.fallback.run(waiting.ask.job, waiting.ask.sampleRate).then(waiting.resolve, waiting.reject)
   }
 
   private failed(lane: Lane): void {
@@ -203,9 +249,7 @@ export class WorkerRenderPool implements RenderRunner {
       return
     }
     // A worker died on this job while others render: the job is rendered here, and another worker takes its place when one is needed.
-    if (waiting) {
-      this.fallback.run(waiting.ask.job, waiting.ask.sampleRate).then(waiting.resolve, waiting.reject)
-    }
+    if (waiting) this.here(waiting)
     this.pump()
   }
 
@@ -219,9 +263,7 @@ export class WorkerRenderPool implements RenderRunner {
     ]
     for (const lane of this.pool) lane.worker.terminate()
     this.pool.length = 0
-    for (const waiting of stranded) {
-      this.fallback.run(waiting.ask.job, waiting.ask.sampleRate).then(waiting.resolve, waiting.reject)
-    }
+    for (const waiting of stranded) this.here(waiting)
   }
 }
 

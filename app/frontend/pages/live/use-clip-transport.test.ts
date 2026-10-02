@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Transport } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
-import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
+import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { useClipTransport } from './use-clip-transport'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -350,6 +350,89 @@ describe('useClipTransport', () => {
       expect(hook.result.current.elapsedSec).toBeCloseTo(2 * (2 * loopBefore + 8), 3)
     } finally {
       setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
+  it('runs to the end of a piece made longer, before audio has started', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(
+      ({ bars }: { bars: number }) => useClipTransport({ engineRef, started: false, loopEnabled: true, bars }),
+      { initialProps: { bars: DEFAULT_BARS } },
+    )
+    const run = (ms: number) => {
+      act(() => void vi.advanceTimersByTime(ms))
+      act(() => vi.advanceTimersToNextFrame())
+    }
+    try {
+      // The field is told first, as the arrangement tells it, then the page hands the hook the bars.
+      act(() => setFieldBars(32))
+      hook.rerender({ bars: 32 })
+      expect(LOOP_LENGTH_SEC).toBe(64)
+      act(() => hook.result.current.locate(50))
+      expect(hook.result.current.playheadSec).toBe(50)
+      act(() => hook.result.current.changeTransport('playing'))
+      run(10_000)
+      // Past where sixteen bars ended, and not round yet.
+      expect(hook.result.current.playheadSec).toBeCloseTo(60, 0)
+      expect(hook.result.current.pass).toBe(0)
+      run(8_000)
+      expect(hook.result.current.playheadSec).toBeCloseTo(4, 0)
+      expect(hook.result.current.pass).toBe(1)
+    } finally {
+      setFieldBars(DEFAULT_BARS)
+    }
+  })
+
+  it('folds the playhead into a piece cut shorter than where it stood, and puts the start marker at the start', () => {
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(
+      ({ bars }: { bars: number }) => useClipTransport({ engineRef, started: false, loopEnabled: true, bars }),
+      { initialProps: { bars: DEFAULT_BARS } },
+    )
+    try {
+      act(() => hook.result.current.locate(20))
+      expect(hook.result.current.startSec).toBe(20)
+      act(() => setFieldBars(4))
+      hook.rerender({ bars: 4 })
+      // Four bars are 8 s: 20 s is 4 s into the third time round.
+      expect(hook.result.current.playheadSec).toBe(4)
+      expect(hook.result.current.startSec).toBe(0)
+      // Stop goes to the start, not to a place the piece no longer has.
+      act(() => hook.result.current.changeTransport('playing'))
+      act(() => hook.result.current.changeTransport('stopped'))
+      expect(hook.result.current.playheadSec).toBe(0)
+
+      // A start marker that is still inside the piece stays.
+      act(() => hook.result.current.locate(6))
+      act(() => setFieldBars(8))
+      hook.rerender({ bars: 8 })
+      expect(hook.result.current.startSec).toBe(6)
+      expect(hook.result.current.playheadSec).toBe(6)
+    } finally {
+      setFieldBars(DEFAULT_BARS)
+    }
+  })
+
+  it('draws the playhead where the engine folded it when the piece is cut short with audio on', () => {
+    const transport = new Transport({ now: () => 0, loop: { enabled: true, lengthSec: LOOP_LENGTH_SEC } })
+    const engine = { engine: { transport }, setSpeed: () => true } as unknown as LiveEngine
+    const engineRef = { current: engine }
+    const hook = renderHook(
+      ({ bars }: { bars: number }) => useClipTransport({ engineRef, started: true, loopEnabled: true, bars }),
+      { initialProps: { bars: DEFAULT_BARS } },
+    )
+    try {
+      act(() => hook.result.current.locate(20))
+      act(() => setFieldBars(4))
+      hook.rerender({ bars: 4 })
+      // The engine takes the new loop from the document at its next render.
+      act(() => transport.setLoop({ enabled: true, lengthSec: LOOP_LENGTH_SEC }))
+      expect(transport.position().positionSec).toBe(4)
+      expect(hook.result.current.playheadSec).toBe(4)
+      expect(hook.result.current.startSec).toBe(0)
+    } finally {
+      setFieldBars(DEFAULT_BARS)
     }
   })
 
