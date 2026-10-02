@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-164 things a person can do: 156 an agent can do too, through 116 tools, and 8 only a person can.
+165 things a person can do: 157 an agent can do too, through 116 tools, and 8 only a person can.
 
 <!-- summary:end -->
 
@@ -178,7 +178,7 @@ A new control needs its tool and its row:
 | Push and pull the tape: play a little faster or slower, by hand | Header transport: hold Play and drag right or left | `set_tape_speed` | A hand lets go and the tape comes back up to speed; the agent holds a speed until it sets 1 again. Not while a take is recorded. |
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad; on a touch screen two fingers on the field, pinched or moved together, and one finger dragged across the open field | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
-| Loop on or off | Header transport; Mod+L | `set_loop` |  |
+| Loop on or off | Header transport; Mod+L | `set_loop` | Saved with the piece, and an undo step. |
 | Make the piece longer or shorter, in bars | The end of the brace along the top of the ruler, dragged; paint toolbar, Bars | `set_length` | A shorter piece loses what starts past its new end, and a stroke that runs over it is cut there: one undo step. The loop, the ruler and exports run to the new end. |
 | Duplicate the loop: the piece twice as long, with every stroke painted again in its second half | Paint toolbar, ×2; Mod+D with no stroke selected; Mod+Shift+D | `set_length` | duplicate: true. Markers stay where they are. |
 | Choose how long before the piece comes round to the same place: every pass, a time, or never | Paint toolbar, Realign | `set_realign` | Each sound then loops at a length of its own, picked from that one choice. get_state lists the lengths, where each lane is, and when they next all meet, as the bar's "meets in" does. |
@@ -191,7 +191,7 @@ A new control needs its tool and its row:
 | Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
 | Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
 | Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
-| Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
+| Undo and redo | Header; Mod+Z, Mod+Shift+Z or Ctrl+Y; held, the keys step on | `undo`, `redo` | One history, shared with the person: strokes, the piece, markers, every mixer strip, the master reverb, the instrument and every channel's effects. Not on it: the tempo, the scale lock, latch and computer-keys switches, mappings, the view. In a text field the keys are the field's own. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
 ### Sounds
@@ -249,6 +249,7 @@ A new control needs its tool and its row:
 | Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | Toolbar, Sounds | `update_strokes`, `add_strokes` | Which passes is drawn from the seed. A stroke sitting the pass out is drawn faint; list_strokes says the same in soundsThisPass, and which of the first passes it sounds on. |
 | Draw, move and clear level automation | Automate tool; toolbar Automate and Clear; a pen draws it as it paints, by how hard it presses | `update_strokes`, `add_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
+| Cut, copy and paste a stroke | Mod+X, Mod+C and Mod+V with a stroke selected; it is pasted at the playhead, on the rows it came from | `duplicate_strokes`, `remove_strokes` | The agent has no clipboard and needs none: duplicate_strokes with shiftSec puts a copy where it is wanted, and remove_strokes takes the original off for a cut. |
 | Delete | Toolbar; Delete | `remove_strokes` |  |
 | Erase part of a stroke | Erase tool; a pen scratched back and forth over the paint; the eraser end of a pen that has one | `erase_span` |  |
 | Clear the field | Settings menu, Clear | `clear_strokes` |  |
@@ -264,11 +265,11 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Read the mixer and the output meter | Bottom bar, Mix; header meter | `get_mix` |  |
 | Level, pan, mute and solo a sound | Mixer strip; F1 to F8 mute the first eight strips; S solos the selected sound | `set_sound_mix` |  |
-| Mute and solo the keys and the mic | Mixer strip; the F key of the strip's place | `set_channel_mix` |  |
+| Mute and solo the keys and the mic | Mixer strip; the F key of the strip's place | `set_channel_mix` | Saved with the piece, and an undo step each. |
 | Take solo off every strip | Bottom bar, Mix, Clear | `set_sound_mix`, `set_channel_mix` |  |
 | Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. The master's limiter is there and on in every piece from the start, last in its chain; add_effect and load_chain put what they add in front of it. |
-| Master gain; reverb mix, decay, damping, predelay | Chain, Master; Master strip of the mix | `set_control` |  |
-| Synth, clips and input level and pan | Keys and Mic strips of the mix; MIDI-mapped controls | `set_control` |  |
+| Master gain; reverb mix, decay, damping, predelay | Chain, Master; Master strip of the mix | `set_control` | Saved with the piece; a turn of a fader or a knob is one undo step. |
+| Synth, clips and input level and pan | Keys and Mic strips of the mix; MIDI-mapped controls | `set_control` | Saved with the piece; a turn is one undo step. |
 
 ### Instrument and effects
 
@@ -317,7 +318,7 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Turn the live input on and off | Device strip, Input | `set_live_input`, `get_live_input` | The first time, the browser asks the person for the microphone. |
-| Monitor, level and pan of the input | Device strip, Input | `set_control` |  |
+| Monitor, level and pan of the input | Device strip, Input | `set_control` | Saved with the piece, as the input's effects are, and undone with the rest. |
 | Measure round-trip latency | Device strip, Input, Measure | `measure_latency` |  |
 | Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |

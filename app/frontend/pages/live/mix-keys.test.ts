@@ -76,15 +76,23 @@ describe('toggleStrip', () => {
     expect((await ok(host, 'get_mix')).sounds[0].mute).toBe(false)
   })
 
-  it('mutes the keys through the arrangement too, and solos the mic on the engine itself', async () => {
+  it('mutes the keys and solos the mic through the arrangement too, each press one undo step', async () => {
     const { host, engine } = await audioHost()
     toggleStrip(engine, engine.synth.strip, 'mute')
-    await engine.whenRendered()
     toggleStrip(engine, engine.input.strip, 'solo')
+    await engine.whenRendered()
     expect((await ok(host, 'get_mix')).channels).toMatchObject([
       { channel: 'instrument', name: 'Keys', mute: true, solo: false },
       { channel: 'input', name: 'Mic', mute: false, solo: true },
     ])
     expect(engine.input.strip.solo).toBe(true)
+
+    await ok(host, 'undo')
+    expect(engine.input.strip.solo).toBe(false)
+    expect(engine.synth.strip.mute).toBe(true)
+    await ok(host, 'undo')
+    await engine.whenRendered()
+    expect(engine.synth.strip.mute).toBe(false)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 })

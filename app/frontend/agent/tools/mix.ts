@@ -14,7 +14,7 @@ import {
   type Operation,
 } from '@kieranklaassen/live-mix'
 
-import { SYNTH_TRACK } from '@/audio/arrangement-score'
+import { INPUT_TRACK, SYNTH_TRACK } from '@/audio/arrangement-score'
 import { LIVE_CONTROLS, liveControl, type LiveControlId } from '@/audio/live-controls'
 import { HELD_NOTICE, brushTrackName, type EffectChannel, type LiveEngine } from '@/audio/live-engine'
 import {
@@ -87,8 +87,8 @@ function applyStripOps(engine: LiveEngine, ops: Operation[], label: string): voi
 }
 
 /**
- * The keys' and the mic's strips. The keys' mute and solo are the
- * arrangement's, with the instrument's track; the mic's are the engine's own.
+ * The keys' and the mic's strips. Their mute and solo are the arrangement's,
+ * with the instrument's track and the live input's.
  */
 const FIXED_STRIPS = [
   { channel: 'instrument', name: 'Keys' },
@@ -99,9 +99,7 @@ function describeFixedStrips(host: AgentHost) {
   const engine = needEngine(host)
   return FIXED_STRIPS.map(({ channel, name }) => {
     const strip = channel === 'instrument' ? engine.synth.strip : engine.input.strip
-    // The mic's mute is the monitor switch the page keeps, turned round.
-    const mute = channel === 'input' ? host.state().controls['input.monitor'] < 0.5 : strip.mute
-    return { channel, name, mute, solo: strip.solo, tools: stripToolStates(engine, channel) }
+    return { channel, name, mute: strip.mute, solo: strip.solo, tools: stripToolStates(engine, channel) }
   })
 }
 
@@ -227,7 +225,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_channel_mix',
     title: 'Mute or solo the keys or the mic',
     description:
-      'Mute and solo on the Keys ("instrument") and Mic ("input") strips of the mixer: the M and S cells. Solo is in place: while any strip is soloed, only soloed strips are heard. Muting the mic is the same switch as input.monitor turned round. The keys\' mute and solo are saved with the arrangement and undoable; the mic\'s are not. Their level and pan are set_control (synth.level, synth.pan, input.level, input.pan); a painted sound\'s strip is set_sound_mix.',
+      'Mute and solo on the Keys ("instrument") and Mic ("input") strips of the mixer: the M and S cells. Solo is in place: while any strip is soloed, only soloed strips are heard. Muting the mic is the same switch as input.monitor turned round. Both are saved with the arrangement and undoable. Their level and pan are set_control (synth.level, synth.pan, input.level, input.pan); a painted sound\'s strip is set_sound_mix.',
     area: 'mix',
     input: object(
       {
@@ -241,18 +239,13 @@ export const mixTools: AgentTool[] = [
     run: async (args: { channel: 'instrument' | 'input'; mute?: boolean; solo?: boolean }, host) => {
       const engine = needEngine(host)
       if (args.mute === undefined && args.solo === undefined) fail('Give mute or solo.')
-      if (args.channel === 'instrument') {
-        // The instrument's track is in the arrangement, so its strip is written there.
-        const ops: Operation[] = []
-        if (args.mute !== undefined) ops.push({ type: 'strip.mute', owner: SYNTH_TRACK, mute: args.mute })
-        if (args.solo !== undefined) ops.push({ type: 'strip.solo', owner: SYNTH_TRACK, solo: args.solo })
-        applyStripOps(engine, ops, 'Mix the keys')
-        await engine.whenRendered()
-      } else {
-        // The page keeps the mic's monitor switch; its solo is the strip's own.
-        if (args.mute !== undefined) host.setControl('input.monitor', args.mute ? 0 : 1)
-        if (args.solo !== undefined) engine.input.strip.setSolo(args.solo)
-      }
+      // Both tracks are in the arrangement, so their strips are written there.
+      const owner = args.channel === 'instrument' ? SYNTH_TRACK : INPUT_TRACK
+      const ops: Operation[] = []
+      if (args.mute !== undefined) ops.push({ type: 'strip.mute', owner, mute: args.mute })
+      if (args.solo !== undefined) ops.push({ type: 'strip.solo', owner, solo: args.solo })
+      applyStripOps(engine, ops, args.channel === 'instrument' ? 'Mix the keys' : 'Mix the mic')
+      await engine.whenRendered()
       await host.settle()
       return describeFixedStrips(host).find((entry) => entry.channel === args.channel)
     },
@@ -261,7 +254,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_strip_tools',
     title: 'Switch a strip\'s EQ, compressor or limiter',
     description:
-      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. The master's limiter is the one tool a piece starts with: on, last in the master's chain and very soft (nothing pushed into it, a ceiling at -1 dB), so the mix is limited unless it is switched off here. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. The tools named in one call are switched together or not at all; on the keys, a sound and the master that is one edit of the arrangement, saved and one undo step (the mic's chain is not saved). Returns the strip's tools as they stand.`,
+      `The EQ, Comp and Limit cells of a mixer strip: tools made for ambient sound, which is long, layered and sustained where ordinary mix tools expect transients. ${TOOL_LIST}. true switches a tool on, adding it after the channel's other effects when it is not there yet, with settings that fit the channel (a sound's EQ goes by its kind: a drone keeps its weight, a texture loses its rumble); false bypasses it and keeps its settings. The master's limiter is the one tool a piece starts with: on, last in the master's chain and very soft (nothing pushed into it, a ceiling at -1 dB), so the mix is limited unless it is switched off here. Give only the tools to change. A tool is an effect like any other from then on: get_channel finds it, update_effect turns its knobs and picks its presets, remove_effect takes it away. The tools named in one call are switched together or not at all: one edit of the arrangement, saved and one undo step. Returns the strip's tools as they stand.`,
     area: 'mix',
     input: object(
       {
@@ -317,7 +310,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_control',
     title: 'Turn a fixed control',
     description:
-      'Sets one of the knobs and faders the strip always has: the plate reverb every channel runs into (reverb.mix, reverb.decay, reverb.damping, reverb.predelayMs), master.gain, synth.level and synth.pan (the instrument), clips.level and clips.pan (all painted sound together), input.level, input.pan and input.monitor (1 hears the live input, 0 does not). Ranges are in get_mix. These are also what a MIDI controller can be mapped to.',
+      'Sets one of the knobs and faders the workstation always has: the plate reverb every channel runs into (reverb.mix, reverb.decay, reverb.damping, reverb.predelayMs), master.gain, synth.level and synth.pan (the instrument), clips.level and clips.pan (all painted sound together), input.level, input.pan and input.monitor (a switch: 1 hears the live input, 0 does not, and a value between lands on the nearer). Ranges are in get_mix. Each is saved with the arrangement, and a turn is one undo step. These are also what a MIDI controller can be mapped to.',
     area: 'mix',
     input: object(
       {

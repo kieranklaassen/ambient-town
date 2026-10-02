@@ -158,7 +158,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_chain',
     title: 'Load a chain',
     description:
-      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. On the instrument, a sound or the master it is saved with the arrangement and one undo step.',
+      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step.',
     area: 'patches',
     input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
     needsAudio: true,

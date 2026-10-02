@@ -419,9 +419,9 @@ describe('bounce', () => {
     const result = await bounce(live, { devices, createContext })
     expect(result.arrangementSec).toBe(4)
     const [ctx] = offline
-    // Master fader: the first gain, created at the captured level.
+    // Master fader: the first gain, created at the captured level. Its document asks for that level, and nothing else does.
     expect(ctx.gains[0].gain.value).toBe(0.5)
-    expect(ctx.gains[0].gain.events).toEqual([])
+    expect(ctx.gains[0].gain.events.map((event) => event.args[0])).toEqual([0.5])
     // The plate starts on the captured values (processor options), not on a message.
     const plate = ctx.workletNodes[1]
     const options = plate.options?.processorOptions as { params: [number, number][] }

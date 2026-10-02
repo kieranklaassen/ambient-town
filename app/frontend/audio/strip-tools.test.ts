@@ -9,7 +9,7 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { createAudioTestHost, standIn, type StandIn } from '@/agent/testing-engine'
 
-import { SYNTH_TRACK } from './arrangement-score'
+import { INPUT_TRACK, SYNTH_TRACK } from './arrangement-score'
 import { MASTER_PINNED_INSERTS, brushTrackName, type EffectChannel, type LiveEngine } from './live-engine'
 import {
   STRIP_TOOLS,
@@ -385,12 +385,18 @@ describe('setStripTool on the keys', () => {
 })
 
 describe('setStripTool on the mic', () => {
-  it('changes the graph: added in order, bypassed in place, and not on the undo history', async () => {
+  it('is an edit of the arrangement too: after the effects it has, set for a mic, undone', async () => {
     const { engine, standIns } = await audio()
-    const host = engine.effectHost('input')!.host
-    host.addInsert(await engine.engine.devices.create('tape-echo', engine.context))
+    const scored = () => findStripHost(engine.arbiter.score, INPUT_TRACK)!.strip.inserts
+    engine.document.apply({
+      type: 'device.add',
+      owner: INPUT_TRACK,
+      device: { id: 'tape-echo-1', deviceId: 'tape-echo', params: {}, bypass: false },
+    })
+    await engine.whenRendered()
     expect(await setStripTool(engine, { channel: 'input', tool: 'comp', on: true })).toBe('changed')
     expect(await setStripTool(engine, { channel: 'input', tool: 'eq', on: true })).toBe('changed')
+    expect(scored().map((device) => device.deviceId)).toEqual(['tape-echo', 'ambient-eq', 'ambient-comp'])
     expect(engine.effectIds('input')).toEqual(['tape-echo', 'ambient-eq', 'ambient-comp'])
     expect(stripToolStates(engine, 'input')).toEqual({ eq: 'on', comp: 'on' })
 
@@ -404,7 +410,13 @@ describe('setStripTool on the mic', () => {
     expect(micComp.getParam('attack')).toBe(
       patchDeviceParams(descriptor('ambient-comp'), { deviceId: 'ambient-comp', preset: 'Mic' }).attack,
     )
-    expect(engine.document.canUndo).toBe(false)
+
+    // Each switch is one undo step: the EQ off, then the EQ itself.
+    engine.document.undo()
+    engine.document.undo()
+    await engine.whenRendered()
+    expect(stripToolStates(engine, 'input')).toEqual({ eq: 'none', comp: 'on' })
+    expect(engine.effectIds('input')).toEqual(['tape-echo', 'ambient-comp'])
   })
 
   it('makes one device when it is asked twice before the first is there', async () => {

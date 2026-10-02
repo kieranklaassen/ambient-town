@@ -411,6 +411,18 @@ export function repeatStrokes(strokes: readonly SampleRegion[], bySec: number): 
   return strokes.map((stroke) => ({ ...stroke, id: createRegionId(), startSec: stroke.startSec + bySec }))
 }
 
+/**
+ * A copy put down so it starts at `atSec`, on the rows it came from, or as
+ * near to there as keeps it whole inside the loop: what Paste lays down.
+ */
+export function pasteClip(
+  clip: SampleRegion,
+  atSec: number,
+  loopLengthSec: number = LOOP_LENGTH_SEC,
+): SampleRegion {
+  return { ...moveClip(clip, atSec - clip.startSec, loopLengthSec), id: createRegionId() }
+}
+
 /** A copy placed right after the original, or back at the start of its rows when there is no room. */
 export function duplicateClip(
   clip: SampleRegion,

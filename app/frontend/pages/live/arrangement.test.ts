@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { parseScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, createArrangementScore, soundOps, tempoOf } from '@/audio/arrangement-score'
+import { brushLaneId, createArrangementScore, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
 import {
   DEFAULT_BARS,
   DEFAULT_BPM,
@@ -16,12 +16,14 @@ import {
   setFieldTempo,
 } from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
+import { defaultLiveControls, liveControlsOf } from '@/audio/live-controls'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { realignHorizonSec, realignPlan } from '@/audio/realign'
 import { takeSampleId } from '@/audio/takes'
 import { DEFAULT_VIBE_AMOUNT, NO_VIBE, VIBE_META } from '@/audio/vibes'
 import {
   Arrangement,
+  CONTROL_TURN_MS,
   arrangementOps,
   depthAmountOf,
   laneOps,
@@ -538,8 +540,8 @@ describe('Arrangement', () => {
       // A local file's object URL means nothing after a reload, so it is not kept.
       { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0, laneSec: 32 },
     ])
-    // After the instrument's own track, which every arrangement starts with.
-    expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['synth', 'brush-7', 'brush--1'])
+    // After the instrument's own track and the live input's, which every arrangement starts with.
+    expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['synth', 'input', 'brush-7', 'brush--1'])
     // Making a sound's track is not an edit to undo.
     expect(arrangement.snapshot.canUndo).toBe(false)
   })
@@ -780,13 +782,35 @@ describe('Arrangement', () => {
     ])
   })
 
-  it('remembers the loop switch without making it an undo step', () => {
+  it('remembers the loop switch, and switching it is an undo step', () => {
     const arrangement = new Arrangement()
     expect(arrangement.snapshot.loopEnabled).toBe(true)
     arrangement.setLoopEnabled(false)
     expect(arrangement.snapshot.loopEnabled).toBe(false)
-    expect(arrangement.snapshot.canUndo).toBe(false)
     expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.loopEnabled).toBe(false)
+
+    arrangement.undo()
+    expect(arrangement.snapshot.loopEnabled).toBe(true)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(arrangement.snapshot.loopEnabled).toBe(false)
+
+    // Asked for what it already is, it is no step.
+    arrangement.undo()
+    arrangement.setLoopEnabled(true)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    expect(arrangement.snapshot.canRedo).toBe(true)
+  })
+
+  it('makes two quick flicks of the loop switch two undo steps', () => {
+    const arrangement = new Arrangement()
+    arrangement.setLoopEnabled(false)
+    arrangement.setLoopEnabled(true)
+    arrangement.undo()
+    expect(arrangement.snapshot.loopEnabled).toBe(false)
+    arrangement.undo()
+    expect(arrangement.snapshot.loopEnabled).toBe(true)
+    expect(arrangement.snapshot.canUndo).toBe(false)
   })
 
   describe('realign', () => {
@@ -1014,8 +1038,13 @@ describe('Arrangement', () => {
 
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
-    // Beside the mark every piece carries: that it was given its master limiter.
-    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 }, masterLimiter: { given: true }, beats: { a: 6 } })
+    // Beside the marks every piece carries: that it was given its master limiter, and that it holds the Master fader.
+    expect(arrangement.score.meta).toEqual({
+      depth: { amount: 0.5 },
+      masterLimiter: { given: true },
+      mix: { held: true },
+      beats: { a: 6 },
+    })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
     expect(clip()).toMatchObject({
       gainDb: half.levelDb,
@@ -1163,8 +1192,8 @@ describe('Arrangement', () => {
     const arrangement = new Arrangement()
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
-    // Neither is written until it is set: a new piece's meta says only that it has its master limiter.
-    expect(arrangement.score.meta).toEqual({ masterLimiter: { given: true } })
+    // Neither is written until it is set: a new piece's meta says only that it has its master limiter and holds the Master fader.
+    expect(arrangement.score.meta).toEqual({ masterLimiter: { given: true }, mix: { held: true } })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
     arrangement.commit([stroke()], 'Paint')
@@ -1402,7 +1431,12 @@ describe('Arrangement', () => {
 
     // The chords drifting is not among them any more: it writes nothing.
     arrangement.sourceLoaded(7, 12)
+    expect(arrangement.editMark).toBe(painted)
+
+    // The loop switch is a person's edit: it moves the mark, and undo brings it back.
     arrangement.setLoopEnabled(false)
+    expect(arrangement.editMark).not.toBe(painted)
+    arrangement.undo()
     expect(arrangement.editMark).toBe(painted)
 
     arrangement.replace()
@@ -2077,6 +2111,155 @@ describe('markers in the arrangement', () => {
     arrangement.commit([stroke(), stroke({ id: 'b', startSec: 9 })], 'Paint')
     expect(arrangement.snapshot.markers).toBe(marked)
     expect(arrangement.snapshot.strokes).toHaveLength(2)
+  })
+})
+
+describe('the workstation’s own controls', () => {
+  it('start where the workstation always started, and are read from the document', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('keeps one set of them until a control changes: an edit of the strokes hands the same one back', () => {
+    const arrangement = new Arrangement()
+    const controls = arrangement.snapshot.controls
+    arrangement.commit([stroke()], 'Paint')
+    expect(arrangement.snapshot.controls).toBe(controls)
+    arrangement.setControl('master.gain', 0.5)
+    expect(arrangement.snapshot.controls).not.toBe(controls)
+    expect(arrangement.snapshot.controls).toEqual({ ...controls, 'master.gain': 0.5 })
+  })
+
+  it('makes one undo step of a fader’s whole turn, and another of the next fader', () => {
+    const arrangement = new Arrangement()
+    for (const [index, level] of [0.7, 0.6, 0.5].entries()) arrangement.setControl('master.gain', level, 1000 + index * 16)
+    arrangement.setControl('synth.pan', -0.5, 1100)
+    arrangement.setControl('synth.pan', -1, 1116)
+    expect(arrangement.snapshot.controls).toMatchObject({ 'master.gain': 0.5, 'synth.pan': -1 })
+
+    arrangement.undo()
+    expect(arrangement.snapshot.controls).toMatchObject({ 'master.gain': 0.5, 'synth.pan': 0 })
+    arrangement.undo()
+    expect(arrangement.snapshot.controls).toMatchObject({ 'master.gain': 0.8, 'synth.pan': 0 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    arrangement.redo()
+    expect(arrangement.snapshot.controls).toMatchObject({ 'master.gain': 0.5, 'synth.pan': -1 })
+  })
+
+  it('makes one undo step of a reverb knob’s whole turn, another of the next knob, and another after a pause', () => {
+    const arrangement = new Arrangement()
+    let now = 1000
+    for (const mix of [0.4, 0.5, 0.6]) arrangement.setControl('reverb.mix', mix, (now += 16))
+    for (const decay of [0.8, 0.9]) arrangement.setControl('reverb.decay', decay, (now += 16))
+    // The same knob again after the hand rested: a turn of its own.
+    arrangement.setControl('reverb.decay', 0.5, (now += CONTROL_TURN_MS + 1))
+    expect(arrangement.snapshot.controls).toMatchObject({ 'reverb.mix': 0.6, 'reverb.decay': 0.5 })
+
+    arrangement.undo()
+    expect(arrangement.snapshot.controls).toMatchObject({ 'reverb.mix': 0.6, 'reverb.decay': 0.9 })
+    arrangement.undo()
+    expect(arrangement.snapshot.controls).toMatchObject({ 'reverb.mix': 0.6, 'reverb.decay': 0.7 })
+    arrangement.undo()
+    expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(arrangement.snapshot.controls).toMatchObject({ 'reverb.mix': 0.6, 'reverb.decay': 0.7 })
+  })
+
+  it('starts a new step with a knob turned again straight after an undo', () => {
+    const arrangement = new Arrangement()
+    arrangement.setControl('reverb.mix', 0.5, 1000)
+    arrangement.setControl('reverb.mix', 0.6, 1016)
+    arrangement.undo()
+    arrangement.setControl('reverb.mix', 0.9, 1032)
+    arrangement.undo()
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0.35)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('makes a step of each press of the monitor switch', () => {
+    const arrangement = new Arrangement()
+    arrangement.setControl('input.monitor', 0)
+    arrangement.setControl('input.monitor', 1)
+    arrangement.undo()
+    expect(arrangement.snapshot.controls['input.monitor']).toBe(0)
+    arrangement.undo()
+    expect(arrangement.snapshot.controls['input.monitor']).toBe(1)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('keeps a control inside its range, and writes nothing for the value it already has', () => {
+    const arrangement = new Arrangement()
+    arrangement.setControl('reverb.decay', 0.7)
+    arrangement.setControl('master.gain', 0.8)
+    arrangement.setControl('input.monitor', 1)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.setControl('reverb.decay', 4)
+    arrangement.setControl('clips.pan', -3, Date.now() + CONTROL_TURN_MS * 4)
+    expect(arrangement.snapshot.controls).toMatchObject({ 'reverb.decay': 0.99, 'clips.pan': -1 })
+  })
+
+  it('are saved with the piece, and an undo step among the strokes’', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setControl('reverb.mix', 0.6)
+    arrangement.setControl('clips.level', 0.5)
+    arrangement.setControl('input.monitor', 0)
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.snapshot.controls).toEqual({
+      ...defaultLiveControls(),
+      'reverb.mix': 0.6,
+      'clips.level': 0.5,
+      'input.monitor': 0,
+    })
+    expect(liveControlsOf(reopened.score)).toEqual(reopened.snapshot.controls)
+    // Opening is nothing to undo.
+    expect(reopened.snapshot.canUndo).toBe(false)
+
+    arrangement.undo()
+    arrangement.undo()
+    arrangement.undo()
+    expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
+    expect(arrangement.strokes).toHaveLength(1)
+    arrangement.undo()
+    expect(arrangement.strokes).toHaveLength(0)
+  })
+
+  it('moves the edit mark, so a turned knob is a change to save', () => {
+    const arrangement = new Arrangement()
+    const mark = arrangement.editMark
+    arrangement.setControl('reverb.damping', 0.6)
+    expect(arrangement.editMark).not.toBe(mark)
+    arrangement.undo()
+    expect(arrangement.editMark).toBe(mark)
+  })
+
+  it('opens a piece saved before the document kept them on the defaults, the Master where the app played it', () => {
+    const saved = () => {
+      const old = parseScore(new Arrangement().serialize())
+      old.tracks = old.tracks.filter((track) => track.id !== 'input')
+      old.master.level = 1
+      delete old.meta!.mix
+      return old
+    }
+    const arrangement = new Arrangement(saved())
+    expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
+    expect(arrangement.score.tracks.map((track) => track.id)).toEqual(['synth', 'input'])
+    expect(arrangement.score.master.level).toBe(0.8)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+
+    // Its strips are there before the audio is, so a fader turned by then is kept: nothing is left for the engine to write in.
+    arrangement.setControl('master.gain', 0.6)
+    arrangement.setControl('input.level', 0.4)
+    expect(upgradeOps(arrangement.score).map((op) => op.type)).not.toContain('strip.set')
+    expect(arrangement.snapshot.controls).toMatchObject({ 'master.gain': 0.6, 'input.level': 0.4 })
+
+    // The same for one opened over what is there.
+    arrangement.replace(saved())
+    expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
+    expect(arrangement.snapshot.canUndo).toBe(false)
   })
 })
 
