@@ -2296,7 +2296,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     scheme,
     previewMode,
     computerKeys,
-    panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows },
+    // The rows of the bar's view: across a narrow shell the bar's side is a row of its own over them.
+    panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows - layout.barSideRows },
     stripView,
     agentPane,
     agentCols,
@@ -2304,7 +2305,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     infoView,
     browserShown: layout.browser !== 'hidden',
     barOpen,
-    displaySize: { size: displaySize.size, applies: displaySize.applies },
+    displaySize: { size: displaySize.size, applies: displaySize.applies, restarts: displaySize.restarts },
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -2934,7 +2935,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             canClear={regions.length > 0}
             onClear={clearField}
             account={saved.account?.email ?? null}
-            displaySize={displaySize.applies ? { size: displaySize.size, onChange: displaySize.setSize } : undefined}
+            displaySize={
+              displaySize.applies
+                ? { size: displaySize.size, onChange: displaySize.setSize, restarts: displaySize.restarts }
+                : undefined
+            }
             onSignOut={() => {
               saved.signOut().catch((error: unknown) => {
                 setSessionError(error instanceof Error ? error.message : String(error))

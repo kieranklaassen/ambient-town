@@ -58,8 +58,11 @@ interface SettingsMenuProps {
   onSignOut: () => void
   /** Ableton Link's switches; left out where Link cannot run (a browser tab). */
   link?: LinkSettings
-  /** How large the page is drawn; left out where it cannot be changed (a desktop, a page inside another). */
-  displaySize?: { size: DisplaySize; onChange: (size: DisplaySize) => void }
+  /**
+   * How large the page is drawn; left out where it cannot be changed (a desktop, a page inside another that
+   * cannot scale it). `restarts`: a size above 100 starts the page again here, and its info text says so.
+   */
+  displaySize?: { size: DisplaySize; onChange: (size: DisplaySize) => void; restarts?: boolean }
 }
 
 /** What the info view says of each size. */
@@ -68,6 +71,10 @@ const DISPLAY_SIZE_INFO: Record<DisplaySize, string> = {
   125: 'Draws the whole page a quarter larger: a row is 25 points high. What a phone starts at.',
   150: 'Draws the whole page half as large again: a row is 30 points high, the easiest for a finger. Less fits, and more of the top bar waits in its menu.',
 }
+
+/** What a larger size adds to its info where the page has to start again to be drawn larger. */
+const RESTARTS_INFO =
+  'Inside another page the app starts again to be drawn larger. What is painted is kept, and the sound starts again with the next press.'
 
 /** Where the panel hangs: in the themed shell, under the Settings cell, right edges together. */
 export interface PanelAnchor {
@@ -407,7 +414,10 @@ export default function SettingsMenu({
                       onClick={() => displaySize.onChange(size)}
                       className={`al-cell w-[60px] last:border-r-0 ${displaySize.size === size ? 'al-cell--on' : ''}`}
                       data-testid={`display-size-${size}`}
-                      {...infoProps(`Size ${size}%`, DISPLAY_SIZE_INFO[size])}
+                      {...infoProps(
+                        `Size ${size}%`,
+                        infoText(DISPLAY_SIZE_INFO[size], displaySize.restarts && size > 100 && RESTARTS_INFO),
+                      )}
                     >
                       {size}%
                     </button>

@@ -28,6 +28,13 @@ export const NARROW_COLS = 36
 export const SHORT_ROWS = 28
 /** The bottom bar folded away: its one row says what it holds and opens it. */
 export const FOLDED_DEVICE_ROWS = 1
+/**
+ * Across a narrow shell the open bar's side (where you are, the way back,
+ * the fold) lies in a row of its own on top of the view. The bar is that row
+ * taller there, so the view keeps the rows it was given: a device is as tall
+ * on a phone as anywhere.
+ */
+export const BAR_SIDE_ROWS = 1
 /** The info view as a strip: its title row and three lines of text. */
 export const INFO_STRIP_ROWS = 4
 /** The browser as a drawer is at most this wide, */
@@ -80,6 +87,12 @@ export interface WorkstationLayout {
   deviceStart: number
   deviceRows: number
   /**
+   * The rows of the open bar that its side takes across a narrow shell: the
+   * view under it has `deviceRows - barSideRows`. 0 where the side stands at
+   * the bar's left, and while the bar is folded.
+   */
+  barSideRows: number
+  /**
    * The info view's width: it sits under the browser, at the left of the
    * bottom bar, which starts right after it. 0 while it is hidden.
    */
@@ -115,6 +128,7 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   contentRows: 22,
   deviceStart: 24,
   deviceRows: 7,
+  barSideRows: 0,
   infoCols: 0,
   colCount: 48,
   rowCount: 30,
@@ -362,7 +376,10 @@ export function layoutWorkstation(
   // The bar is open only where the field keeps its least over it.
   const maxDeviceRows = rowCount - headerRows - infoRows - MIN_TIMELINE_ROWS
   const barOpen = (intent.barOpen ?? true) && maxDeviceRows >= MIN_DEVICE_ROWS
-  const deviceRows = barOpen ? clamp(intent.deviceRows, MIN_DEVICE_ROWS, maxDeviceRows) : FOLDED_DEVICE_ROWS
+  const barSideRows = barOpen && narrow ? BAR_SIDE_ROWS : 0
+  const deviceRows = barOpen
+    ? clamp(intent.deviceRows + barSideRows, MIN_DEVICE_ROWS, maxDeviceRows)
+    : FOLDED_DEVICE_ROWS
 
   const contentStart = headerRows + 1
   const contentRows = rowCount - headerRows - infoRows - deviceRows
@@ -378,6 +395,7 @@ export function layoutWorkstation(
     contentRows,
     deviceStart,
     deviceRows,
+    barSideRows,
     // The corner needs the bar's rows: beside a folded bar there is no room to say anything.
     infoCols:
       intent.infoView && !narrow && barOpen ? Math.min(pane ? browserCols : DEFAULT_BROWSER_COLS, MAX_INFO_COLS) : 0,

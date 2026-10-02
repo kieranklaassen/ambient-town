@@ -42,9 +42,12 @@ function setup({
   outsideAgent = {},
   account = 'kieran@example.com',
   touch = false,
+  restarts = false,
 }: {
   /** A touch screen whose page is the whole tab: the panel has its Size row. */
   touch?: boolean
+  /** The page is inside another: a larger size starts it again. */
+  restarts?: boolean
   canClear?: boolean
   initiallyOpen?: boolean
   outsideAgent?: Partial<OutsideAgent>
@@ -94,6 +97,7 @@ function setup({
               touch
                 ? {
                     size,
+                    restarts,
                     onChange: (next) => {
                       setSize(next)
                       onSizeChange(next)
@@ -160,6 +164,21 @@ describe('SettingsMenu', () => {
     expect(screen.getByTestId('display-size-150').getAttribute('aria-checked')).toBe('true')
     expect(screen.getByTestId('display-size-125').getAttribute('aria-checked')).toBe('false')
     expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says of a larger size that the page starts again, where it does', () => {
+    const { toggle } = setup({ touch: true, restarts: true })
+    fireEvent.click(toggle)
+    const info = (size: number) => screen.getByTestId(`display-size-${size}`).getAttribute('data-lm-info')
+    expect(info(125)).toContain('starts again')
+    expect(info(150)).toContain('What is painted is kept')
+    // The page's own size starts nothing again.
+    expect(info(100)).not.toContain('starts again')
+    cleanup()
+
+    // In a whole tab, and once the page is in the frame that is scaled, no size starts it again.
+    fireEvent.click(setup({ touch: true }).toggle)
+    expect(info(125)).not.toContain('starts again')
   })
 
   it('offers the nine schemes as radios and stays open while they are tried', () => {

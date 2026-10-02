@@ -14,6 +14,7 @@ import PaneSplitter from '@/pages/live/pane-splitter'
 import { useWorkstationPanes, type WorkstationPanes } from '@/pages/live/use-workstation-panes'
 import {
   AGENT_PANE_STORAGE_KEY,
+  BAR_SIDE_ROWS,
   DEFAULT_AGENT_COLS,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
@@ -192,6 +193,71 @@ describe('the bottom bar’s view and its height', () => {
     expect(next.rows).toBe(DEFAULT_DEVICE_ROWS)
     act(() => next.panes.setStripView('mix'))
     expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
+  })
+})
+
+describe('the bottom bar in a narrow shell', () => {
+  const PHONE = { width: 393, height: 740 }
+
+  /** A phone held upright, for one test: the shell and the window's foot are the phone's. */
+  function onAPhone(): void {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(PHONE.width)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(PHONE.height)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: PHONE.width,
+      bottom: PHONE.height,
+      width: PHONE.width,
+      height: PHONE.height,
+      toJSON: () => ({}),
+    })
+  }
+
+  afterEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(SHELL.width)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(SHELL.height)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: SHELL.width,
+      bottom: SHELL.height,
+      width: SHELL.width,
+      height: SHELL.height,
+      toJSON: () => ({}),
+    })
+  })
+
+  it('is a row taller than its view, and keeps the view’s rows when its divider is dragged', () => {
+    onAPhone()
+    const shell = mount()
+    expect(shell.panes.layout.narrow).toBe(true)
+    // A phone starts with the bar folded: opened, the chain has its seven rows under the side's row.
+    act(() => {
+      shell.panes.setBarOpen(true)
+      shell.panes.setStripView('chain')
+    })
+    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS + BAR_SIDE_ROWS)
+
+    // Dragged to ten rows the bar is ten rows, nine of them the view's.
+    const dragTo = (rows: number) => {
+      const divider = screen.getByTestId('pane-splitter-devices')
+      const at = { pointerId: 1, clientY: PHONE.height - rows * 20 }
+      fireEvent.pointerDown(divider, { pointerId: 1, clientY: 0 })
+      fireEvent.pointerMove(divider, at)
+      fireEvent.pointerUp(divider, at)
+    }
+    dragTo(10)
+    expect(shell.rows).toBe(10)
+    expect(shell.rows - shell.panes.layout.barSideRows).toBe(9)
+
+    // Asked for in rows, as an agent does, it is the view that gets them.
+    act(() => shell.panes.setPanes({ deviceRows: 7 }))
+    expect(shell.rows).toBe(7 + BAR_SIDE_ROWS)
   })
 })
 

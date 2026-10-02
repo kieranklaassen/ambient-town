@@ -8,7 +8,7 @@ The shell is laid out in 20px cells (`workstation-layout.ts`). Two things make a
 
 | Form | When | What changes |
 |---|---|---|
-| narrow | under 36 cells across (a phone upright, an iPad sharing its screen) | The browser is a drawer over the field. The info view is a strip above the bottom bar. The bottom bar's side column lies across its first row. |
+| narrow | under 36 cells across (a phone upright, an iPad sharing its screen) | The browser is a drawer over the field. The info view is a strip above the bottom bar. The bottom bar's side column lies across a row of its own on top, and the open bar is that row taller (`BAR_SIDE_ROWS`), so a device has its seven rows on a phone too. |
 | short | under 28 rows down (a phone on its side) | Nothing of its own: see below. |
 | either | | The top bar is one row: playing, recording, undo and redo, in cells 30px wide so that all of them fit a phone drawn larger. The rest of its cells open under it from the Menu cell. The paint toolbar keeps the tools in one row and folds the piece's settings behind Piece. The browser starts put away and the bottom bar starts folded, so the field has the screen. |
 
@@ -22,14 +22,24 @@ A new cell in the top bar needs nothing for a phone: it lands in the menu. Give 
 
 A 20px row is right for a pointer and small for a finger. On a touch screen the Settings menu has a Size row: 100%, 125% or 150% (`display-size.ts`). A phone starts at 125%, an iPad at 100%.
 
-The page is not scaled in CSS. The viewport is told a scale and held to it, so the browser lays the page out in fewer, larger pixels: every measure in the app stays in its own pixels and nothing has to divide by a scale. That only works where the page is the whole tab on a touch screen. A desktop browser takes no notice of the viewport, and a page shown inside another page (the try-it page) has none of its own: there the row is not shown and `set_layout` refuses `displaySize`.
+The page is not scaled in CSS. The viewport is told a scale and held to it, so the browser lays the page out in fewer, larger pixels: every measure in the app stays in its own pixels and nothing has to divide by a scale. That only works where the page is the whole tab on a touch screen. A desktop browser takes no notice of the viewport, and there the row is not shown and `set_layout` refuses `displaySize`.
+
+### Inside another page
+
+A page shown inside another page (the try-it page) has no viewport of its own. The static build draws itself larger there another way (`standalone/display-host.ts`): the page becomes a host that shows the app in a frame of its own, laid out `100 / size` as wide and as high as the screen, and scales that frame up to fill it. The browser maps every touch into the frame, so inside it the app is again laid out in fewer, larger pixels and knows nothing of the scale.
+
+- It is for the person to ask for. Inside another page a phone starts at 100%, and the first larger size starts the app again inside the frame: what is painted is kept, the sound starts again with the next press. The Size cells say so in the info view. After that every size is only a change of the frame's scale, and the choice is kept, so the next visit opens straight in the frame.
+- The page in the frame tells its host it is up. A frame that has not said so after eight seconds (a host page that will not have one) is taken away: the app goes on at 100%, and shows no Size row for that visit.
+- The frame borrows the host page's save capability, so an export from inside it is saved as before.
+- An agent is refused the size that would start the page again (it would end its conversation) and told to ask the person.
+- The Rails app has no such host: inside another page it shows no Size row.
 
 ## Touch
 
 - A row's cells that show under the pointer (delete, another, save) always show where there is nothing to hover with (`al-on-hover`).
 - With a finger, a × that takes something away for good asks for a second press (`use-two-presses.ts`): the first press turns it red for three seconds.
 - The on-screen keys are a piano under a finger (`pointer-coarse` in `keyboard.tsx`): nine white keys 32px wide, each black key over the line between two. Every finger that is down is a note of its own, and a held finger keeps its key however it drifts: the chain does not scroll under a key. It scrolls from a frame's title row.
-- An effect's plate always shows its presets, move and remove cells on a touch screen; under a pointer they show while the plate is pointed at.
+- An effect's plate always shows its presets, move and remove cells on a touch screen; under a pointer they show while the plate is pointed at. Under a finger each is a row high and at least a cell wide.
 - The Add effect list has no room on a phone for its list and its detail side by side: the detail goes under the list as the picked effect's name and the cell that adds it. A press on a row picks it, a press on that cell adds it.
 - A mixer strip's fader and its pan line take a press that lands just beside them (8px either side of a fader, the rest of its row for the pan line).
 - The shell keeps clear of the notch and the home bar (`env(safe-area-inset-*)`), does not zoom on a double tap or when a field takes the focus, and does not bounce when a list reaches its end.
@@ -46,6 +56,6 @@ Added to a home screen from Safari's share sheet, the app opens without the brow
 
 ## Not tried on a device
 
-Everything here was checked in headless Chromium with touch emulation, at nine phone and iPad sizes. Never on Safari on iOS itself: how audio starts there, the WASM devices and the audio worklets, the playback session, and the viewport scale are as the standards and Apple's notes describe them, not as seen.
+Everything here was checked in headless Chromium with touch emulation, at nine phone and iPad sizes. Never on Safari on iOS itself: how audio starts there, the WASM devices and the audio worklets, the playback session, and the viewport scale are as the standards and Apple's notes describe them, not as seen. The scaled frame was tried inside a page of another origin, and inside a sandboxed one, in that same Chromium: never inside the try-it page's own host, and never in Safari, where a scaled frame may draw less sharply or map a touch differently.
 
 Still small for a finger: the dividers between panes (six pixels; the browser cell and the fold cell do their work on a phone), and a fader's double-click to reset.

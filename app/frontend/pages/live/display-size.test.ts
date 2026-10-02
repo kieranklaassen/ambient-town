@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  DISPLAY_HOST_KEY,
   DISPLAY_SIZES,
   DISPLAY_SIZE_STORAGE_KEY,
   PHONE_SHORT_SIDE_PX,
   applyDisplaySize,
   defaultDisplaySize,
   displaySizeApplies,
+  findDisplayHost,
   isDisplaySize,
   readStoredDisplaySize,
   screenFacts,
@@ -72,6 +74,13 @@ describe('where a size does anything', () => {
     expect(displaySizeApplies({ ...phone, embedded: true })).toBe(false)
   })
 
+  it('is also a touch screen whose page, inside another, has a host to scale it', () => {
+    expect(displaySizeApplies({ ...phone, embedded: true, hosted: true })).toBe(true)
+    expect(displaySizeApplies({ ...ipad, embedded: true, hosted: true })).toBe(true)
+    // A pointer has no need, host or not.
+    expect(displaySizeApplies({ ...desktop, embedded: true, hosted: true })).toBe(false)
+  })
+
   it('starts a phone a quarter larger and leaves an iPad as it is', () => {
     expect(defaultDisplaySize(phone)).toBe(125)
     // A phone on its side is the same phone: the short side is what counts.
@@ -80,6 +89,11 @@ describe('where a size does anything', () => {
     expect(defaultDisplaySize(ipad)).toBe(100)
     expect(defaultDisplaySize(desktop)).toBe(100)
     expect(defaultDisplaySize({ ...phone, embedded: true })).toBe(100)
+  })
+
+  it('leaves a hosted page as it is until the person asks: the host starts it again to draw it larger', () => {
+    expect(defaultDisplaySize({ ...phone, embedded: true, hosted: true })).toBe(100)
+    expect(defaultDisplaySize({ ...ipad, embedded: true, hosted: true })).toBe(100)
   })
 })
 
@@ -109,7 +123,12 @@ describe('screenFacts', () => {
 
   it('reads the pointer, the short side and whether the page is the whole tab', () => {
     const top = {} as Window
-    expect(screenFacts(win({ self: top, top }))).toEqual({ coarse: true, embedded: false, shortSidePx: 393 })
+    expect(screenFacts(win({ self: top, top }))).toEqual({
+      coarse: true,
+      embedded: false,
+      hosted: false,
+      shortSidePx: 393,
+    })
     expect(screenFacts(win({ self: {}, top: {} })).embedded).toBe(true)
     expect(screenFacts(win({ self: top, top, matchMedia: () => ({ matches: false }) })).coarse).toBe(false)
     expect(screenFacts(win({ self: top, top, screen: { width: 1180, height: 820 } })).shortSidePx).toBe(820)
@@ -130,8 +149,17 @@ describe('screenFacts', () => {
     expect(screenFacts({ self: top, top } as unknown as Window)).toEqual({
       coarse: false,
       embedded: false,
+      hosted: false,
       shortSidePx: Infinity,
     })
+  })
+
+  it('finds the host that was left on the page\'s own window', () => {
+    const host = { setSize: () => {} }
+    const hosted = win({ self: {}, top: {}, [DISPLAY_HOST_KEY]: host })
+    expect(findDisplayHost(hosted)).toBe(host)
+    expect(screenFacts(hosted)).toMatchObject({ embedded: true, hosted: true })
+    expect(findDisplayHost(win({ self: {}, top: {} }))).toBeNull()
   })
 })
 

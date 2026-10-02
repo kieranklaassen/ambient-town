@@ -284,7 +284,7 @@ export function describeState(host: AgentHost) {
       infoView: state.infoView,
       browserShown: state.browserShown,
       barOpen: state.barOpen,
-      // Only where it can be changed: a touch screen, in a page that is the whole tab.
+      // Only where it can be changed: a touch screen, in a page that is the whole tab or scales itself.
       ...(state.displaySize.applies ? { displaySize: state.displaySize.size } : {}),
       shortcutsOpen: state.shortcutsOpen,
       ...state.panes,
@@ -409,7 +409,7 @@ export const sessionTools: AgentTool[] = [
       infoView: boolean('Show the info view in the bottom left corner: it names the control under the pointer and says what it does. The person\'s own setting, kept across visits.'),
       browserShown: boolean('Show the browser: a pane at the left of the field, or on a narrow screen a drawer over it, which starts shut. Put away, the field takes its columns.'),
       barOpen: boolean('Open the bottom bar, or fold it down to one row so the field takes its rows. What plays through it goes on playing.'),
-      displaySize: choice('How large the whole page is drawn, in percent: 100 is a 20-point row, 125 what a phone starts at, 150 the easiest for a finger. Only on a touch screen, in a page that is the whole tab: elsewhere it is refused.', DISPLAY_SIZES),
+      displaySize: choice('How large the whole page is drawn, in percent: 100 is a 20-point row, 125 what a phone starts at, 150 the easiest for a finger. Only on a touch screen, in a page that is the whole tab or that scales itself inside another: elsewhere it is refused.', DISPLAY_SIZES),
       shortcutsOpen: boolean('Show the keyboard-shortcut sheet.'),
     }),
     run: async (
@@ -431,7 +431,10 @@ export const sessionTools: AgentTool[] = [
       host,
     ) => {
       if (args.displaySize !== undefined && !host.state().displaySize.applies) {
-        fail('The page can be drawn larger only on a touch screen, where it is the whole tab: not on a desktop, and not inside another page. Nothing was changed.')
+        fail('The page can be drawn larger only on a touch screen, where it is the whole tab or scales itself: not on a desktop, and not inside a page that leaves it no way to. Nothing was changed.')
+      }
+      if (args.displaySize !== undefined && args.displaySize > 100 && host.state().displaySize.restarts) {
+        fail('Inside another page, the app starts again to be drawn larger, and that would end this conversation. Ask the person to pick the size in the Settings menu, under Size. Nothing was changed.')
       }
       if (args.browserMode !== undefined || args.browserTab !== undefined) {
         host.showBrowser({
