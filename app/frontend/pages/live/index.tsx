@@ -16,7 +16,7 @@ import {
   type PlanarAudio,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
-import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
+import { LiveMixProvider, Meter, infoProps } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { bounce } from '@/audio/bounce'
@@ -63,6 +63,7 @@ import PaneSplitter from './pane-splitter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
+import InfoPane from './info-pane'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
@@ -316,6 +317,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     agentCols,
     setAgentPane,
     agentFits,
+    infoView,
+    setInfoView,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,
@@ -1118,6 +1121,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       case 'view.zoomOut':
         changeZoom(stepZoom(zoom, -1))
         return
+      case 'view.info':
+        setInfoView(!infoView)
+        return
       case 'transport.record':
         recording.toggle()
         return
@@ -1247,6 +1253,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     agentPane,
     agentCols,
     agentOpen: agent.window.open,
+    infoView,
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -1324,6 +1331,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     setPanes,
     setStripView,
     setAgentPane,
+    setInfoView,
     setShortcutsOpen,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     saveNow,
@@ -1520,6 +1528,19 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           </div>
           <button
             type="button"
+            onClick={() => setInfoView(!infoView)}
+            aria-pressed={infoView}
+            className={`al-cell w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
+            data-testid="info-toggle"
+            {...infoProps(
+              'Info',
+              'Shows and hides the box in the bottom left corner that says what the control under the pointer does.\nKey: I.',
+            )}
+          >
+            Info
+          </button>
+          <button
+            type="button"
             onClick={() => agent.window.setOpen(!agent.window.open)}
             aria-pressed={agent.window.open}
             title="The agent: ask for sounds and changes in words"
@@ -1690,9 +1711,33 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             />
           }
         />
+        {layout.infoCols > 0 && (
+          <InfoPane
+            root={shellRef}
+            onHide={() => setInfoView(false)}
+            className="sg-col-1 sg-span-1 sg-row-1 sg-rows-1"
+            style={paneVars({
+              col: 1,
+              span: layout.infoCols,
+              row: layout.deviceStart,
+              rows: layout.deviceRows,
+            })}
+          >
+            <PaneSplitter
+              orientation="horizontal"
+              label="Resize devices"
+              testId="pane-splitter-info"
+              onPointerDown={startDeviceDrag}
+              onPointerMove={moveDeviceDrag}
+              onPointerUp={endDrag}
+            />
+          </InfoPane>
+        )}
         <DeviceStrip
           className="relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
           style={paneVars({
+            // After the info view while it shows; from the shell's left edge otherwise.
+            col: layout.infoCols + 1,
             row: layout.deviceStart,
             rows: layout.deviceRows,
           })}

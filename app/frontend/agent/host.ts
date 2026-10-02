@@ -69,6 +69,8 @@ export interface AgentPageState {
   agentCols: number
   /** Whether the agent shows at all; opening and closing it is the person's. */
   agentOpen: boolean
+  /** Whether the info view shows in the bottom left corner: what the control under the pointer does. */
+  infoView: boolean
   shortcutsOpen: boolean
   browser: BrowserView
   transport: TransportState
@@ -183,6 +185,7 @@ export interface AgentHost {
   setPanes(panes: { browserCols?: number; deviceRows?: number; agentCols?: number }): void
   setStripView(view: StripView): void
   setAgentPane(pane: AgentPane): void
+  setInfoView(shown: boolean): void
   setShortcutsOpen(open: boolean): void
   showBrowser(view: Partial<BrowserView>): void
   saveNow(): void

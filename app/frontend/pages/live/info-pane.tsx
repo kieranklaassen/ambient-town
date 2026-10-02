@@ -1,0 +1,61 @@
+import type { CSSProperties, ReactNode, RefObject } from 'react'
+
+import { InfoView, infoProps, type InfoEntry } from '@kieranklaassen/live-mix/react'
+
+interface InfoPaneProps {
+  /** The shell: everything inside it is described. */
+  root: RefObject<HTMLElement | null>
+  onHide: () => void
+  className?: string
+  style?: CSSProperties
+  /** The divider on its top edge. */
+  children?: ReactNode
+}
+
+/** What the box says about itself, and while the pointer is over nothing that has an entry. */
+export const INFO_ABOUT: InfoEntry = {
+  title: 'Info',
+  text: 'Point at a button, a knob or anything on the field, and this box says what it is and what it does.\nI hides the box and shows it again, as does Info in the top bar.',
+}
+
+/**
+ * The info view, in the bottom left corner as in Ableton Live: the name of
+ * the control under the pointer and a sentence or two on what it does. Every
+ * control of the page carries its text (`infoProps`); the kit's knobs, faders
+ * and devices bring their own.
+ */
+export default function InfoPane({ root, onHide, className = '', style, children }: InfoPaneProps) {
+  return (
+    <section
+      className={`workstation-region relative border-t border-r border-al-rule bg-al-panel ${className}`}
+      style={style}
+      data-testid="info-pane"
+      data-fill-block-end=""
+      aria-label="Info view"
+      {...infoProps(INFO_ABOUT.title, INFO_ABOUT.text)}
+    >
+      {children}
+      <InfoView
+        root={root}
+        idle={INFO_ABOUT}
+        className="h-full"
+        data-testid="info-view"
+        actions={
+          <button
+            type="button"
+            onClick={onHide}
+            aria-label="Hide the info view"
+            className="al-cell h-full w-5 border-l border-r-0"
+            data-testid="info-hide"
+            {...infoProps(
+              'Hide info',
+              'Hides this box and gives its room to the bottom bar. I or Info in the top bar shows it again.',
+            )}
+          >
+            ×
+          </button>
+        }
+      />
+    </section>
+  )
+}

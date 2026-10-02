@@ -5,7 +5,8 @@
  * Synth collision policy (see `keyboard.tsx` KEYS):
  * bare letter keys a/w/s/e/d/f/t/g/y/h/u/j/k drive the sine keyboard.
  * Z/X shift octave (Ableton computer-keyboard convention) and are not note keys.
- * Transport shortcuts therefore never bind those bare letters (L loops, R records).
+ * Transport shortcuts therefore never bind those bare letters (L loops, R records,
+ * I shows and hides the info view).
  * Focus-filter uses Mod+F (not bare F) so F3 remains playable.
  * The chord control sits on the brackets and the shifted digits, which
  * neither the synth nor the tools use.
@@ -20,6 +21,7 @@ export type ShortcutAction =
   | 'view.follow'
   | 'view.zoomIn'
   | 'view.zoomOut'
+  | 'view.info'
   | 'browser.focusFilter'
   | 'keyboard.octaveDown'
   | 'keyboard.octaveUp'
@@ -122,6 +124,10 @@ export const SHORTCUT_HELP: readonly ShortcutHelpEntry[] = [
   {
     keys: 'R',
     description: 'Record the live input onto the field / stop recording',
+  },
+  {
+    keys: 'I',
+    description: 'Show or hide the info view: what the control under the pointer does',
   },
   {
     keys: '1 / 2 / 3 / 4',
@@ -314,6 +320,15 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     return 'transport.record'
   }
 
+  // I is no synth key either (the row above the notes stops at U).
+  if (
+    bareKey(event) &&
+    !event.shiftKey &&
+    (event.key === 'i' || event.key === 'I' || event.code === 'KeyI')
+  ) {
+    return 'view.info'
+  }
+
   // Tools sit on the digits, which no synth key uses.
   if (bareKey(event) && !event.shiftKey) {
     switch (event.code) {
@@ -434,6 +449,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
       return true
     case 'view.zoomIn':
     case 'view.zoomOut':
+    case 'view.info':
     case 'tool.select':
     case 'tool.paint':
     case 'tool.erase':

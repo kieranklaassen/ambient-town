@@ -41,6 +41,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Resize the browser, the bottom bar and the docked agent pane', where: 'Pane dividers', tools: ['set_layout'] },
       { action: 'Switch the bottom bar between the chain and the mix', where: 'Bottom bar, Chain and Mix; paint toolbar, Mix', tools: ['set_layout'] },
       { action: 'Dock the agent at the right of the field, or float it as a window', where: 'Agent pane, Float and Dock', tools: ['set_layout'], note: 'Where the floating window sits is the person\'s to drag.' },
+      { action: 'Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does', where: 'Header, Info; I key; the box\'s own close cell', tools: ['set_layout'], note: 'What a control does is the agent\'s through get_guide and each tool\'s own description.' },
       { action: 'Open the keyboard-shortcut sheet', where: '? key; Settings menu', tools: ['set_layout'], note: 'Every shortcut is one of the tools in this table.' },
       { action: 'Save now', where: 'Mod+S (it also saves by itself)', tools: ['save_now'] },
       person('Sign in and out', 'Login page; Settings menu, Sign out', 'Signing in is the person proving who they are.'),
