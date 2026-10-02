@@ -8,6 +8,7 @@ import { COVERAGE, coverageCounts, coverageMarkdown, toolsMarkdown } from './cov
 import { AGENT_TOOLS } from './tools'
 
 const DOC = join(dirname(fileURLToPath(import.meta.url)), '../../../docs/agent-native.md')
+const TURN = join(dirname(fileURLToPath(import.meta.url)), '../../models/agent/turn.rb')
 
 /** The part of the document between a pair of markers, without the blank lines around it. */
 function section(text: string, name: string): string {
@@ -38,6 +39,15 @@ describe('the parity matrix', () => {
   it('names every tool the agent has', () => {
     const unnamed = AGENT_TOOLS.map((tool) => tool.name).filter((name) => !named.has(name))
     expect(unnamed).toEqual([])
+  })
+
+  // The page sends the server every tool with each turn, and the server refuses
+  // a turn that carries more than it allows: one tool too many and the agent
+  // stops answering anywhere the server stands between it and the model.
+  it('has no more tools than the server lets a turn carry', () => {
+    const limit = Number(/^\s*MAX_TOOLS = (\d+)$/m.exec(readFileSync(TURN, 'utf8'))?.[1])
+    expect(limit, 'MAX_TOOLS is in app/models/agent/turn.rb').toBeGreaterThan(0)
+    expect(AGENT_TOOLS.length).toBeLessThanOrEqual(limit)
   })
 
   it('names no tool that does not exist', () => {

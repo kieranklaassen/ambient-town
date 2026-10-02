@@ -6,6 +6,18 @@ class UserTest < ActiveSupport::TestCase
     assert_equal("downcased@example.com", user.email_address)
   end
 
+  test "a new password signs every browser and device out, and no other change does" do
+    user = users(:owner)
+    user.sessions.create!
+
+    assert_no_difference -> { user.sessions.count } do
+      user.update!(email_address: "elsewhere@example.com")
+    end
+    assert_difference -> { user.sessions.count }, -1 do
+      user.update!(password: "another password")
+    end
+  end
+
   test "the owner gets the fallback password outside production" do
     with_owner_password(nil) do
       assert User.owner.authenticate("ambient-live")

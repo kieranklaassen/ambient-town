@@ -44,9 +44,9 @@ The app is no page of the site: it has no cookie and no forgery token. It signs 
 
 - **The shell makes the requests, not the page** (`desktop/account.mjs`). The page says what it wants; it never sees the token and cannot pick the server. What it may ask for is the saved sessions and the audio of takes, nothing else on that server.
 - **The token is in `account.json`** in the app's own folder, readable by the person alone, beside the server it is for. It is not in the system's keychain: an app that is rebuilt often would be asked for it at every build. The password is sent once and kept nowhere.
-- **A token is a session of the account** like a browser's (`Session#device_token`, a signed id made for this purpose alone). Signing out ends it on the server, so a copy of the file is no good after.
+- **A token is a session of the account** like a browser's (`Session#device_token`, a signed id made for this purpose alone). Signing out ends it on the server, so a copy of the file is no good after; a new password for the account ends every one.
 - **The server** is `https://ambient.town`; `AMBIENT_LIVE_SERVER` names another (a local `http://localhost:3000` while developing), and set to nothing switches the account off. A sign-in is to one server: pointed at another, the app starts signed out.
-- **Early access.** While `EARLY_ACCESS_PASSWORD` is set the app does not give that password: signing in as the owner says more, so `/device` takes a sign-in without it and a request with a good token passes.
+- **Early access.** While `EARLY_ACCESS_PASSWORD` is set the app does not give that password: signing in as the owner says more, so `/device` takes a sign-in without it and a request with a good token passes. A token that has ended is answered 401 like anywhere else, not 403 with the request for the password, so the app signs its person out.
 
 ## On the server
 

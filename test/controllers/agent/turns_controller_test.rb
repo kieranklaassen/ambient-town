@@ -146,7 +146,7 @@ class Agent::TurnsControllerTest < ActionDispatch::IntegrationTest
         [ { name: "has spaces" } ],
         [ { name: "x" * 65 } ],
         [ { name: "get_state", input_schema: "object" } ],
-        Array.new(129) { |index| { name: "tool_#{index}" } }
+        Array.new(Agent::Turn::MAX_TOOLS + 1) { |index| { name: "tool_#{index}" } }
       ].each do |tools|
         post agent_turns_path, params: { tools: tools, messages: [ { role: "user", content: "hi" } ] }, as: :json
 

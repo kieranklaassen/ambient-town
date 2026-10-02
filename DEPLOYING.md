@@ -146,7 +146,9 @@ everyone is asked again. To open the site, deploy with it unset.
 
 The desktop app is not asked for it. It signs in as the owner at `/device`
 with the email address and password (File, Sign in to ambient.town…), and a
-request that carries its token passes.
+request that carries its token passes. A token that has ended is answered 401,
+so the app shows its person signed out, where a browser would be asked for the
+password.
 
 ## Change the owner's password
 
@@ -160,6 +162,9 @@ bin/kamal console
 ```ruby
 User.owner.update!(password: "the new password")
 ```
+
+A new password signs every browser and every desktop app out: each signs in
+again with it. That is also how to end the sign-in on a computer that is lost.
 
 ## What is on the server
 
