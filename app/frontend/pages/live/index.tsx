@@ -9,7 +9,13 @@ import {
   type CSSProperties,
 } from 'react'
 
-import { encodeWav, type PlanarAudio, type StorageLike } from '@kieranklaassen/live-mix'
+import {
+  AGENT_AUTHOR,
+  encodeWav,
+  type Author,
+  type PlanarAudio,
+  type StorageLike,
+} from '@kieranklaassen/live-mix'
 import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
@@ -38,6 +44,7 @@ import {
 import { renderMadeSound } from '@/audio/made-render'
 import { madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { NoteRouter } from '@/audio/play-tools'
+import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeSampleIdFromUrl } from '@/audio/takes'
@@ -353,15 +360,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     onSoundNeeded: needSound,
     brushSampleId: brushSample?.id ?? null,
     instrumentBusy: instrumentLoadingId !== null,
-    onInstrumentLoading: (deviceId) => {
-      setInstrumentLoadingId(deviceId)
-      if (deviceId === null && engineRef.current) setInstrumentId(engineRef.current.instrumentId)
-    },
-    // As with a pick in the instrument list: the keys' holds belong to the instrument that left.
-    onPresetLoaded: (swapped) => {
-      setInstrumentError(null)
-      if (swapped) noteRouter.handOver()
-    },
+    onInstrumentLoading: setInstrumentLoadingId,
+    onPresetLoaded: () => setInstrumentError(null),
     onPreviewStart: stopSample,
   })
 
@@ -452,6 +452,35 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   )
   const followState: FollowState = !follow ? 'off' : followHeld ? 'held' : 'on'
   const rendered = useRenderCount(started ? engineRef.current : null)
+
+  // The desktop app's window waits for this before it closes: what each
+  // plug-in holds besides its knobs is read into the arrangement one last
+  // time, and the arrangement is saved.
+  useEffect(
+    () =>
+      onDesktopClose(async () => {
+        await engineRef.current?.capturePluginState()
+        saveNow()
+      }),
+    [saveNow],
+  )
+
+  // What the keys play is the arrangement's: a pick, a preset, an undo, a
+  // redo or an agent's edit can each put another instrument on the track, and
+  // the graph says when it is there. The keys' holds belong to the instrument
+  // that left, and what the latch holds starts again on the new one.
+  const playingRef = useRef<unknown>(null)
+  useEffect(() => {
+    const engine = started ? engineRef.current : null
+    if (!engine) {
+      playingRef.current = null
+      return
+    }
+    const playing = engine.synth.device
+    setInstrumentId(engine.instrumentId)
+    if (playingRef.current !== null && playingRef.current !== playing) noteRouter.handOver()
+    playingRef.current = playing
+  }, [rendered, started, noteRouter])
 
   useEffect(() => () => {
     revokeLocalSampleUrls(localSamplesRef.current)
@@ -551,23 +580,18 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     if (started) engineRef.current?.setInstrumentSample(brushSample?.id ?? null)
   }, [started, brushSample])
 
-  async function changeInstrument(id: string) {
+  /** `author` is who picks it when that is not the person at the screen (an agent). */
+  async function changeInstrument(id: string, author?: Author) {
     const engine = engineRef.current
     if (!engine || instrumentLoadingId !== null) return
     setInstrumentLoadingId(id)
     setInstrumentError(null)
     try {
-      // After a swap the keys' holds belong to the instrument that just left
-      // the track, and what the latch holds starts again on the new one.
       // Picking the instrument already playing changes nothing.
-      if (await engine.setInstrument(id)) {
-        noteRouter.handOver()
-        factory.clearPreset()
-      }
+      if (await engine.setInstrument(id, undefined, undefined, author)) factory.clearPreset()
     } catch (error) {
       setInstrumentError(error instanceof Error ? error.message : String(error))
     } finally {
-      setInstrumentId(engine.instrumentId)
       setInstrumentLoadingId(null)
     }
   }
@@ -1326,9 +1350,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
       setDeviceChannel(channel)
       setStripView('chain')
     },
-    changeInstrument,
-    loadPreset: factory.loadPreset,
-    loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }),
+    changeInstrument: (id) => changeInstrument(id, AGENT_AUTHOR),
+    loadPreset: (preset) => factory.loadPreset(preset, AGENT_AUTHOR),
+    loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }, AGENT_AUTHOR),
     previewPreset: factory.previewPreset,
     previewChain: factory.previewChain,
     stopPreview: factory.preview.stop,

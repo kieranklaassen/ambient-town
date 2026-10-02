@@ -117,6 +117,20 @@ async function waitForOutput(page, test, what) {
 }
 
 /**
+ * What a slider reads once it no longer reads `before`. A plug-in words its
+ * own values, so the new wording comes back from the host a moment later.
+ */
+async function valueTextAfter(page, slider, before) {
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    const text = await slider.getAttribute('aria-valuetext')
+    if (text !== before) return text
+    await page.waitForTimeout(50)
+  }
+  assert.fail(`the slider still reads ${before}`)
+}
+
+/**
  * Saves the app's downloads into `dir` without the dialog a person gets, and
  * returns a function that waits for the next one and hands back its path.
  */
@@ -353,6 +367,15 @@ describe('Ambient Live desktop', { skip }, () => {
     // The save is written a moment after the change.
     await page.waitForTimeout(1000)
 
+    // The plug-in instrument's own knob, turned as the last thing before the
+    // window closes: the window waits for the page to save.
+    await tab(page, 'instrument').click()
+    const level = page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' })
+    const levelBefore = await level.getAttribute('aria-valuetext')
+    await level.focus()
+    await page.keyboard.press('PageDown')
+    const levelLeft = await valueTextAfter(page, level, levelBefore)
+
     await app.close()
     ;({ app, page, problems } = await launch(home))
     await waitForPlugins(page)
@@ -368,6 +391,35 @@ describe('Ambient Live desktop', { skip }, () => {
         .getAttribute('aria-valuetext'),
       'Invert',
     )
+
+    // The instrument is the plug-in again, with its knob where it was left.
+    await tab(page, 'instrument').click()
+    const instrument = page
+      .getByTestId('instrument-list')
+      .getByRole('option', { name: 'LiveMix Test Sine' })
+    await page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' }).waitFor()
+    assert.equal(await instrument.getAttribute('aria-selected'), 'true')
+    assert.equal(
+      await page
+        .getByTestId('instrument-panel')
+        .getByRole('slider', { name: 'Level' })
+        .getAttribute('aria-valuetext'),
+      levelLeft,
+    )
+    // What each plug-in holds besides its knobs is in the saved arrangement too.
+    const saved = await page.evaluate(
+      () => JSON.parse(globalThis.localStorage.getItem('ambient-live.arrangement')).score,
+    )
+    const played = saved.tracks.find((track) => track.id === 'synth').device
+    assert.match(played.deviceId, /^native:/)
+    assert.ok(typeof played.state === 'string' && played.state.length > 0, 'the instrument’s state')
+    const [onMaster] = saved.master.inserts
+    assert.ok(typeof onMaster.state === 'string' && onMaster.state.length > 0, 'the effect’s state')
+
+    // And it plays.
+    await page.keyboard.down('s')
+    await waitForOutput(page, (db) => db > -40, 'a note on the plug-in instrument after a restart')
+    await page.keyboard.up('s')
   })
 
   it('raised no errors in the page', () => {

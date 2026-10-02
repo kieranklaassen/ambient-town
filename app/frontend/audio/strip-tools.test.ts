@@ -1,6 +1,6 @@
 // The mixer strip's tools: which device and which settings each channel gets,
 // where in the chain it lands, and that switching one is an edit of the
-// arrangement on a sound and the master and of the graph on the keys and mic.
+// arrangement on the keys, a sound and the master and of the graph on the mic.
 
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -9,6 +9,7 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { createAudioTestHost, standIn, type StandIn } from '@/agent/testing-engine'
 
+import { SYNTH_TRACK } from './arrangement-score'
 import { MASTER_PINNED_INSERTS, brushTrackName, type EffectChannel, type LiveEngine } from './live-engine'
 import {
   STRIP_TOOLS,
@@ -332,39 +333,62 @@ describe('setStripTool on the master', () => {
   })
 })
 
-describe('setStripTool on the keys and the mic', () => {
+describe('setStripTool on the keys', () => {
+  it('is an edit of the arrangement, as on a sound: in order, set for the keys, undone', async () => {
+    const { engine } = await audio()
+    const scored = () => findStripHost(engine.arbiter.score, SYNTH_TRACK)!.strip.inserts
+    expect(await setStripTool(engine, { channel: 'instrument', tool: 'comp', on: true })).toBe('changed')
+    expect(await setStripTool(engine, { channel: 'instrument', tool: 'eq', on: true })).toBe('changed')
+    expect(scored().map((device) => device.deviceId)).toEqual(['ambient-eq', 'ambient-comp'])
+    expect(engine.effectIds('instrument')).toEqual(['ambient-eq', 'ambient-comp'])
+    expect(scored()[1].params).toEqual(
+      patchDeviceParams(descriptor('ambient-comp'), { deviceId: 'ambient-comp', preset: 'Keys' }),
+    )
+
+    expect(await setStripTool(engine, { channel: 'instrument', tool: 'eq', on: false })).toBe('changed')
+    expect(stripToolStates(engine, 'instrument')).toEqual({ eq: 'off', comp: 'on' })
+    expect(scored().map((device) => device.deviceId)).toEqual(['ambient-eq', 'ambient-comp'])
+    expect(await setStripTool(engine, { channel: 'instrument', tool: 'limit', on: true })).toBe('unavailable')
+
+    engine.document.undo()
+    engine.document.undo()
+    await engine.whenRendered()
+    expect(stripToolStates(engine, 'instrument')).toEqual({ eq: 'none', comp: 'on' })
+    expect(engine.effectIds('instrument')).toEqual(['ambient-comp'])
+  })
+})
+
+describe('setStripTool on the mic', () => {
   it('changes the graph: added in order, bypassed in place, and not on the undo history', async () => {
     const { engine, standIns } = await audio()
-    for (const channel of ['instrument', 'input'] as const) {
-      const host = engine.effectHost(channel)!.host
-      host.addInsert(await engine.engine.devices.create('tape-echo', engine.context))
-      expect(await setStripTool(engine, { channel, tool: 'comp', on: true })).toBe('changed')
-      expect(await setStripTool(engine, { channel, tool: 'eq', on: true })).toBe('changed')
-      expect(engine.effectIds(channel)).toEqual(['tape-echo', 'ambient-eq', 'ambient-comp'])
-      expect(stripToolStates(engine, channel)).toEqual({ eq: 'on', comp: 'on' })
+    const host = engine.effectHost('input')!.host
+    host.addInsert(await engine.engine.devices.create('tape-echo', engine.context))
+    expect(await setStripTool(engine, { channel: 'input', tool: 'comp', on: true })).toBe('changed')
+    expect(await setStripTool(engine, { channel: 'input', tool: 'eq', on: true })).toBe('changed')
+    expect(engine.effectIds('input')).toEqual(['tape-echo', 'ambient-eq', 'ambient-comp'])
+    expect(stripToolStates(engine, 'input')).toEqual({ eq: 'on', comp: 'on' })
 
-      expect(await setStripTool(engine, { channel, tool: 'eq', on: false })).toBe('changed')
-      expect(stripToolStates(engine, channel)).toEqual({ eq: 'off', comp: 'on' })
-      expect(engine.effectIds(channel)).toEqual(['tape-echo', 'ambient-eq', 'ambient-comp'])
-      expect(await setStripTool(engine, { channel, tool: 'limit', on: true })).toBe('unavailable')
-    }
-    // The keys' EQ and compressor start from Keys, the mic's from Voice and Mic.
-    const [keysComp, micComp] = standIns['ambient-comp'].map((made) => made.device)
-    const comp = (preset: string) =>
-      patchDeviceParams(descriptor('ambient-comp'), { deviceId: 'ambient-comp', preset })
-    expect(keysComp.getParam('attack')).toBe(comp('Keys').attack)
-    expect(micComp.getParam('attack')).toBe(comp('Mic').attack)
+    expect(await setStripTool(engine, { channel: 'input', tool: 'eq', on: false })).toBe('changed')
+    expect(stripToolStates(engine, 'input')).toEqual({ eq: 'off', comp: 'on' })
+    expect(engine.effectIds('input')).toEqual(['tape-echo', 'ambient-eq', 'ambient-comp'])
+    expect(await setStripTool(engine, { channel: 'input', tool: 'limit', on: true })).toBe('unavailable')
+
+    // The mic's EQ and compressor start from Voice and Mic.
+    const [micComp] = standIns['ambient-comp'].map((made) => made.device)
+    expect(micComp.getParam('attack')).toBe(
+      patchDeviceParams(descriptor('ambient-comp'), { deviceId: 'ambient-comp', preset: 'Mic' }).attack,
+    )
     expect(engine.document.canUndo).toBe(false)
   })
 
   it('makes one device when it is asked twice before the first is there', async () => {
     const { engine, standIns } = await audio()
     const [first, second] = await Promise.all([
-      setStripTool(engine, { channel: 'instrument', tool: 'eq', on: true }),
-      setStripTool(engine, { channel: 'instrument', tool: 'eq', on: true }),
+      setStripTool(engine, { channel: 'input', tool: 'eq', on: true }),
+      setStripTool(engine, { channel: 'input', tool: 'eq', on: true }),
     ])
     expect([first, second].sort()).toEqual(['changed', 'unchanged'])
-    expect(engine.effectIds('instrument')).toEqual(['ambient-eq'])
+    expect(engine.effectIds('input')).toEqual(['ambient-eq'])
     expect(standIns['ambient-eq']).toHaveLength(1)
   })
 })

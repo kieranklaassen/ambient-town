@@ -19,7 +19,6 @@ import {
   renderFactorySound,
   renderPatch,
   renderPresetPreview,
-  wasmDeviceDescriptor,
   type FactoryChain,
   type FactoryPreset,
   type FactoryPresetCategory,
@@ -28,20 +27,12 @@ import {
   type RenderPatchOptions,
 } from '@kieranklaassen/live-mix/dsp'
 
-import { INSTRUMENT_DEVICE } from './instrument'
+import { SINE_DESCRIPTOR } from './instrument'
 import { BUILT_IN_INSTRUMENT, INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './live-engine'
 
 // The sine core ---------------------------------------------------------------
 
-/** The app's sine core described like a library device, so its presets render like the others. */
-export const SINE_DESCRIPTOR = wasmDeviceDescriptor(
-  { ...INSTRUMENT_DEVICE, id: BUILT_IN_INSTRUMENT },
-  {
-    name: 'Sine',
-    category: 'instrument',
-    description: 'Pure tones: the built-in sine voices.',
-  },
-)
+export { SINE_DESCRIPTOR }
 
 const descriptors = new Map<string, DeviceDescriptor>([
   ...STOCK_WASM_DEVICES.map((descriptor): [string, DeviceDescriptor] => [

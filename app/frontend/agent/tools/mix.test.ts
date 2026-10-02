@@ -348,9 +348,20 @@ describe('set_channel_mix', () => {
     expect(engine.input.strip.solo).toBe(true)
   })
 
-  it('is not on the undo history: the keys and the mic are not in the arrangement', async () => {
+  it('saves the keys\' mute and solo with the arrangement, each call one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_channel_mix', { channel: 'instrument', mute: true, solo: true })
+    const track = engine.document.score.tracks.find((entry) => entry.id === 'synth')!
+    expect(track.strip).toMatchObject({ mute: true, solo: true })
+    await ok(host, 'undo')
+    expect(engine.synth.strip.mute).toBe(false)
+    expect(engine.synth.strip.solo).toBe(false)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('leaves the mic off the undo history: it is not in the arrangement', async () => {
     const { host } = await audioHost()
-    await ok(host, 'set_channel_mix', { channel: 'instrument', solo: true })
+    await ok(host, 'set_channel_mix', { channel: 'input', solo: true })
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
@@ -418,12 +429,14 @@ describe('set_strip_tools', () => {
     ])
   })
 
-  it('is one undo step on a sound and the master, and none on the keys', async () => {
+  it('is one undo step on the keys and the master, and none on the mic', async () => {
     const { host } = await audioHost()
-    await ok(host, 'set_strip_tools', { channel: 'instrument', eq: true })
+    await ok(host, 'set_strip_tools', { channel: 'input', eq: true })
     expect(host.arrangement.snapshot.canUndo).toBe(false)
     await ok(host, 'set_strip_tools', { channel: 'master', limit: true })
-    expect(host.arrangement.snapshot.canUndo).toBe(true)
+    await ok(host, 'set_strip_tools', { channel: 'instrument', eq: true, comp: true })
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).effects).toEqual([])
     await ok(host, 'undo')
     expect((await ok(host, 'get_mix')).master).toEqual(NO_MASTER_TOOLS)
     expect(host.arrangement.snapshot.canUndo).toBe(false)

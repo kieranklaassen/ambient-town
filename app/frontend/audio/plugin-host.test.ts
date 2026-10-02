@@ -14,6 +14,7 @@ import {
 import {
   PLUGIN_BUFFER_STORAGE_KEY,
   PluginHost,
+  onDesktopClose,
   pluginHostAvailable,
   pluginHostProblem,
   readPluginBuffer,
@@ -103,6 +104,33 @@ describe('pluginHostProblem', () => {
     await host.open()
     await host.scan()
     expect(host.state.status).toBe('failed')
+  })
+})
+
+describe('onDesktopClose', () => {
+  it('hands the listener to the desktop shell, which waits for it before the window closes', async () => {
+    const listeners = new Set<() => Promise<void> | void>()
+    ;(globalThis as { ambientLiveDesktop?: unknown }).ambientLiveDesktop = {
+      onBeforeClose: (listener: () => Promise<void> | void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+    const done: string[] = []
+    const stop = onDesktopClose(async () => {
+      await Promise.resolve()
+      done.push('saved')
+    })
+    await Promise.all([...listeners].map((listener) => listener()))
+    expect(done).toEqual(['saved'])
+    stop()
+    expect(listeners.size).toBe(0)
+  })
+
+  it('is nothing in a browser tab, or in a shell from before it could wait', () => {
+    expect(() => onDesktopClose(() => {})()).not.toThrow()
+    ;(globalThis as { ambientLiveDesktop?: unknown }).ambientLiveDesktop = { pluginHostError: null }
+    expect(() => onDesktopClose(() => {})()).not.toThrow()
   })
 })
 

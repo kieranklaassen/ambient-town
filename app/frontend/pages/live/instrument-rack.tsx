@@ -21,13 +21,19 @@ const SINE: InstrumentChoice = {
 /**
  * The sine core first, then every instrument in the list, by name: the ones
  * the library ships, and in the desktop app the plug-in instruments its host
- * found. A plug-in that cannot be loaded here is left out.
+ * found. A plug-in that cannot be loaded here is left out. The engine's own
+ * list has the sine core in it too; it is shown once, at the top.
  */
 export function instrumentChoices(
   descriptors: readonly DeviceDescriptor[] = STOCK_WASM_DEVICES,
 ): InstrumentChoice[] {
   const listed = descriptors
-    .filter((descriptor) => descriptor.category === 'instrument' && !descriptor.unavailable)
+    .filter(
+      (descriptor) =>
+        descriptor.category === 'instrument' &&
+        !descriptor.unavailable &&
+        descriptor.id !== BUILT_IN_INSTRUMENT,
+    )
     .map(({ id, name, description }) => ({ id, name, description: description ?? name }))
     .sort((a, b) => a.name.localeCompare(b.name))
   return [SINE, ...listed]
@@ -73,7 +79,12 @@ export default function InstrumentRack({
     () => instrumentChoices(registry ? registry.list() : undefined),
     [registry, pluginCount],
   )
-  const current = choices.find((choice) => choice.id === instrumentId) ?? SINE
+  // A plug-in that is not here is not in the list, but an arrangement can
+  // still name it: its panel keeps its name and says why it is silent.
+  const named = registry?.get(instrumentId)
+  const current =
+    choices.find((choice) => choice.id === instrumentId) ??
+    (named ? { id: named.id, name: named.name, description: named.description ?? named.name } : SINE)
   // Read on every render: the page re-renders with the new id once a swap lands.
   const device = live?.synth.device ?? null
 

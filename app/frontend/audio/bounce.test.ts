@@ -23,10 +23,13 @@ import {
   MissingNativeDevice,
   NativeDevice,
   NativeHostClient,
+  registerNativeDevices,
 } from '@kieranklaassen/live-mix/native'
 import {
   FAKE_HOST_ADDRESS,
   FAKE_REVERB,
+  FAKE_STATE,
+  FAKE_SYNTH,
   FakePluginHost,
   MockAudioBuffer,
   advance,
@@ -40,7 +43,7 @@ import {
 } from '@kieranklaassen/live-mix/testing'
 import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 
-import { brushLaneId, brushTrackName, soundOps } from './arrangement-score'
+import { brushLaneId, brushTrackName, instrumentOf, soundOps } from './arrangement-score'
 import {
   BOUNCE_SILENCE_FLOOR,
   BOUNCE_TAIL_MAX_SEC,
@@ -675,8 +678,8 @@ describe('bounce with the instrument', () => {
     expect(result.passSec).toBe(LOOP_LENGTH_SEC)
     const [ctx] = offline
     expect(ctx.length).toBe((LOOP_LENGTH_SEC + BOUNCE_TAIL_MAX_SEC) * SAMPLE_RATE)
-    // The sine core starts on the live one's settings.
-    const [sine] = ctx.workletNodes
+    // The sine core under the keys (after the audition core and the plate) starts on the live one's settings.
+    const sine = ctx.workletNodes[2]
     const options = sine.options?.processorOptions as { params: [number, number][] }
     expect(options.params).toContainEqual([expect.any(Number), 0.5])
     // On before rendering starts; off held for the block the pass ends on.
@@ -722,7 +725,7 @@ describe('bounce with the instrument', () => {
     expect(planned.length).toBeGreaterThan(10)
     const times = holds.map((held) => held.timeSec)
     expect(new Set(times).size).toBe(times.length)
-    expect(posted(offline[0].workletNodes[0])).toEqual(
+    expect(posted(offline[0].workletNodes[2])).toEqual(
       planned.map((event) =>
         event.on
           ? { type: 'note-on', noteId: event.noteId, frequency: event.frequency, gain: event.gain }
@@ -748,8 +751,9 @@ describe('bounce with the instrument', () => {
       render = renderWithNotes
       await bounce(live, { devices: withSamples, createContext, hold, notes: drone })
 
-      expect(pads).toHaveLength(2)
-      const [, rendered] = pads
+      // One made to try the pick and taken down, the live one, and the render's.
+      expect(pads).toHaveLength(3)
+      const [, playing, rendered] = pads
       expect(rendered.context).toBe(offline[0])
       expect(rendered.params).toEqual({ volume: 0.3 })
       // A library instrument takes a key press as velocity.
@@ -766,8 +770,10 @@ describe('bounce with the instrument', () => {
       expect(levels.map((event) => event.args)).toContainEqual([0.6, 0, 0])
       // The render's instrument goes with its engine; the live one is untouched.
       expect(rendered.dispose).toHaveBeenCalled()
-      expect(pads[0].dispose).not.toHaveBeenCalled()
-      expect(pads[0].notes).toEqual([])
+      expect(playing.dispose).not.toHaveBeenCalled()
+      expect(playing.notes).toEqual([])
+      // The arrangement that plays is not the one that was rendered: it has no new step to undo.
+      expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: 'pad' })
     } finally {
       await live.close()
     }
@@ -779,8 +785,9 @@ describe('bounce with the instrument', () => {
     const pads = registerPad(live)
     try {
       await live.setInstrument('pad')
+      const made = pads.length
       await bounce(live, { devices, createContext, hold })
-      expect(pads).toHaveLength(1)
+      expect(pads).toHaveLength(made)
       expect(holds).toEqual([])
     } finally {
       await live.close()
@@ -793,19 +800,27 @@ describe('bounce with the instrument', () => {
     registerPad(live, id)
     try {
       await live.setInstrument(id)
-      // The second time, for the file, the host cannot load it.
+      // The second time, for the file, the host cannot load it: the library
+      // hands back a stand-in that plays nothing and says why.
       const pad = live.engine.devices.describe(id)
       live.engine.devices.register(
         {
           ...pad,
           name: 'Fickle Synth',
           kind: 'native',
-          create: () => Promise.reject(new Error('live-mix: the host could not open its file.')),
+          create: (context, options) =>
+            new MissingNativeDevice(
+              context,
+              id,
+              options.params,
+              'Fickle Synth did not load: the host could not open its file.',
+              true,
+            ),
         },
         { replace: true },
       )
       await expect(bounce(live, { devices, createContext, hold, notes: drone })).rejects.toThrow(
-        'The export stopped: the plug-in instrument Fickle Synth did not load: the host could not open its file.',
+        'The export stopped: Fickle Synth did not load: the host could not open its file. It plays nothing and its settings are kept.',
       )
 
       // The host has gone and left a stand-in, or nothing at all.
@@ -818,12 +833,69 @@ describe('bounce with the instrument', () => {
         'The export stopped: the plug-in instrument Fickle Synth is not available.',
       )
     } finally {
-      live.engine.devices.unregister(id)
+      if (live.engine.devices.has(id)) live.engine.devices.unregister(id)
       await live.close()
     }
   })
 
-  it('refuses an instrument it cannot make again, and takes its engine down', async () => {
+  it('starts a hosted instrument in the file on the state it holds, not only on its knobs', async () => {
+    const { live } = await build()
+    const host = new FakePluginHost()
+    const client = await NativeHostClient.connect(FAKE_HOST_ADDRESS, {
+      createSocket: host.createSocket,
+    })
+    registerNativeDevices(client, [FAKE_SYNTH], {
+      registry: live.engine.devices,
+      defaults: {
+        processorUrl: 'https://app.example/worklets/native-bridge.js',
+        pumpUrl: 'https://app.example/worklets/native-pump.js',
+        createNode: mockNodeFactory,
+        createWorker: () => ({ onmessage: null, postMessage: () => {}, terminate: () => {} }),
+      },
+    })
+    const id = `native:${FAKE_SYNTH.id}`
+    try {
+      await live.setInstrument(id, { p1: 0.8 })
+      expect(live.synth.device).toBeInstanceOf(NativeDevice)
+
+      // The file's copy is made through the registry; this one records what it was asked for.
+      const asked: Record<string, unknown>[] = []
+      live.engine.devices.register(
+        {
+          ...live.engine.devices.describe(id),
+          create: (context, options) => {
+            asked.push({ ...options })
+            const node = context.createGain()
+            return {
+              id,
+              input: node,
+              output: node,
+              params: {},
+              setParam: () => {},
+              getParam: () => 0,
+              bypass: false,
+              latencySec: 0,
+              dispose: () => node.disconnect(),
+              noteOn: () => {},
+              noteOff: () => {},
+            }
+          },
+        },
+        { replace: true },
+      )
+      render = renderWithNotes
+      await bounce(live, { devices, createContext, hold, notes: drone })
+      expect(asked).toHaveLength(1)
+      expect(asked[0].state).toBe(FAKE_STATE)
+      expect(asked[0].params).toMatchObject({ p1: 0.8 })
+    } finally {
+      live.engine.devices.unregister(id)
+      await live.close()
+      client.close()
+    }
+  })
+
+  it('refuses an instrument it cannot make again, before anything is built for the file', async () => {
     const { live } = await build()
     registerPad(live)
     try {
@@ -833,7 +905,7 @@ describe('bounce with the instrument', () => {
         'The instrument "pad" cannot be rendered to a file.',
       )
       expect(offline[0].renderCount).toBe(0)
-      expect(offline[0].workletNodes[0].disconnectCalls.count).toBeGreaterThanOrEqual(1)
+      expect(offline[0].workletNodes).toEqual([])
     } finally {
       await live.close()
     }

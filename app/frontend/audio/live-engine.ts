@@ -9,7 +9,8 @@
 //   brush tracks (one AudioTrack per sample,      │
 //     each with a level-automation insert)        │
 //     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → meter → destination
-//   live input (LiveInputTrack) ──────────────────┘  (getUserMedia, monitoring through the same mix)
+//   live input (LiveInputTrack) ──────────────────┤  (getUserMedia, monitoring through the same mix)
+//   sample audition (a sine core of its own) ─────┘
 //
 // The live input can be recorded in time with the loop (`loop-recorder.ts`):
 // a tap after its effects and level, or before them, feeds a capture worklet,
@@ -25,19 +26,22 @@
 // uses a plug-in this machine cannot load keeps it as a stand-in that passes
 // the sound through and holds on to its settings.
 //
-// The painted half of that graph is not built here. The clips group, the
-// brush tracks, their clips, level lanes and effects, and the effects added
-// to the master are declared in the arrangement's score document
-// (`arrangement-score.ts`); the library's renderer keeps the graph in step
-// with it, so an edit, an undo and a reload all reach the audio the same way.
-// The synth, the plate and the live input are made by hand and stay outside
-// the document.
+// Most of that graph is not built here. The synth track with its instrument
+// and effects, the clips group, the brush tracks, their clips, level lanes
+// and effects, and the effects added to the master are declared in the
+// arrangement's score document (`arrangement-score.ts`); the library's
+// renderer keeps the graph in step with it, so an edit, an undo and a reload
+// all reach the audio the same way. The plate, the live input and the core
+// that auditions samples are made by hand and stay outside the document.
 //
-// A preset is an instrument with its chain, loaded onto the synth track in
-// one go, and a chain replaces a channel's effects: on a sound or the master
-// that is an edit of the document, elsewhere it is done to the graph. A
-// preview of either is rendered elsewhere and played straight into the
-// master, beside the session.
+// So what the keys play is the document's: picking an instrument replaces the
+// synth track's device there, a preset is that plus its chain in one step,
+// and a hosted plug-in's own state (the sample it loaded, the program it is
+// on) is kept beside its parameters as the plug-in changes it. A chain
+// replaces a channel's effects: on the instrument, a sound or the master that
+// is an edit of the document, on the live input it is done to the graph. A
+// preview of a preset or a chain is rendered elsewhere and played straight
+// into the master, beside the session.
 
 import {
   Arbiter,
@@ -47,13 +51,14 @@ import {
   MASTER_OWNER,
   createPatchEffects,
   findTrack,
-  isNoteDevice,
   loadScore,
-  patchDeviceParams,
   patchEffectOps,
+  patchInstrumentOps,
   replaceInserts,
   serializeScore,
   validatePatch,
+  isNoteDevice,
+  type Author,
   type Device,
   type DeviceRegistry,
   type Engine,
@@ -63,14 +68,19 @@ import {
   type LiveInputTrack,
   type LoadedSample,
   type NoteDevice,
+  type Operation,
   type ParamLane,
   type Patch,
-  type PatchDevice,
   type PatchInsertHost,
   type PlanarAudio,
   type ScoreRenderer,
 } from '@kieranklaassen/live-mix'
-import { followNativeEdits, registerMissingNativeDevices } from '@kieranklaassen/live-mix/native'
+import {
+  captureNativeState,
+  followNativeEdits,
+  isMissingNativeDevice,
+  registerMissingNativeDevices,
+} from '@kieranklaassen/live-mix/native'
 import {
   SAMPLE_DEVICE_IDS,
   createDattorroReverb,
@@ -80,19 +90,26 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import {
+  BUILT_IN_INSTRUMENT,
   CLIPS_GROUP,
   LOOP_LENGTH_SEC,
   SCHEDULE_LOOKAHEAD_SEC,
+  SYNTH_TRACK,
   brushLaneId,
   brushTrackName,
   brushTracksOf,
   createArrangementScore,
+  freshDeviceId,
+  instrumentOf,
   isArrangementScore,
   isRenderable,
   repairOps,
+  upgradeOps,
 } from './arrangement-score'
 import {
+  SINE_DESCRIPTOR,
   createInstrument,
+  loadInstrumentsWith,
   loadSampleIntoInstrument,
   playInstrumentSample,
   stopInstrumentSample,
@@ -118,7 +135,7 @@ import { StrokeEdits } from './stroke-edits'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 
 export type { LoadedSample }
-export { LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
+export { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
 
 export const SCHEDULE_TICK_MS = 40
 /**
@@ -128,8 +145,6 @@ export const SCHEDULE_TICK_MS = 40
  */
 export const REJOIN_SETTLE_MS = 60
 export const DEFAULT_MASTER_GAIN = 0.8
-/** The app's own sine core: what the keys play until another instrument is picked. */
-export const BUILT_IN_INSTRUMENT = 'sine'
 
 /**
  * What a key press plays at when it carries no velocity (computer keys, the
@@ -144,8 +159,9 @@ export const INSTRUMENT_KEY_GAIN = 0.8
  * notes it was holding is heard instead of cut.
  */
 export const INSTRUMENT_TAIL_MS = 10_000
-/** The sine core's release is 0.4 s; after this it leaves the instrument strip for the master. */
-export const SINE_TAIL_MS = 1_000
+/** What another author (an agent) is told when the person holds what its edit would change. */
+export const HELD_NOTICE =
+  'The person is holding that control right now, so the change was not made. Try again in a moment.'
 /** A brush track's first insert is its level-automation trim; device chains start after it. */
 export const BRUSH_PINNED_INSERTS = 1
 /** The master's first insert is the plate the Reverb panel and the MIDI map drive. */
@@ -168,7 +184,7 @@ export interface EffectHost {
 
 /**
  * How a preset landed: on a new instrument, on the one already playing, or
- * not at all because a later pick took over while it loaded.
+ * not at all because something else holds the instrument (an agent's lock).
  */
 export type PresetLoad = 'swapped' | 'updated' | 'superseded'
 
@@ -278,7 +294,6 @@ export class LiveEngine {
   readonly renderer: ScoreRenderer
   /** In front of the document for the kit's faders, mutes and device chains, so they save and undo too. */
   readonly arbiter: Arbiter
-  readonly synth: InstrumentTrack
   /** The bus every brush track feeds: one level and pan for all painted sound. */
   readonly clips: GroupTrack
   /**
@@ -289,23 +304,26 @@ export class LiveEngine {
   /** Live input (mic/instrument); node-free until a stream is attached. */
   readonly input: LiveInputTrack
   readonly plate: DattorroReverb
-  private readonly instrument: InstrumentDevice
-  // Which sample currently occupies the core's single audition voice.
+  // A sine core of the engine's own, straight into the master: its sample
+  // voice auditions a sound whatever instrument the keys play.
+  private readonly audition: InstrumentDevice
+  // Which sample currently occupies the audition voice.
   private voiceSampleId: number | null = null
-  private instrumentIdValue = BUILT_IN_INSTRUMENT
   // Bumped by every instrument pick so a slower, older pick cannot land last.
   private instrumentPick = 0
+  // Built-in devices that have been made once, and whether each plays notes: none is tried twice.
+  private readonly tried = new Map<string, boolean>([[BUILT_IN_INSTRUMENT, true]])
   private instrumentSampleId: number | null = null
-  // Swapped-out instruments still ringing through the strip, each with the timer that retires it.
-  private readonly retiring = new Map<NoteDevice, ReturnType<typeof setTimeout>>()
-  // `notesDelivered` calls waiting for the sine core's answer, by the id each sent.
+  // The instrument that was last handed the brush's sound, so a new one gets it too.
+  private fedInstrument: NoteDevice | null = null
+  // `notesDelivered` calls waiting for a sine core's answer, by the id each sent.
   private readonly syncs = new Map<
     number,
     { done: () => void; timer: ReturnType<typeof setTimeout> }
   >()
   private nextSync = 0
-  // Whether the sine core feeds the master directly, as it does while off the track.
-  private sineOnMaster = false
+  // The sine cores whose port already hands their answers to `syncs`.
+  private readonly answering = new WeakSet<InstrumentDevice>()
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
   private inputStream: MediaStream | null = null
   private inputFormat: InputFormat | null = null
@@ -333,9 +351,7 @@ export class LiveEngine {
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
   private readonly stopFollowing: () => void
-  // Bumped by every preset load so a slower, older load cannot land last.
-  private presetLoad = 0
-  // The same per channel, for chains put straight on the graph.
+  // Bumped by every chain put straight on the graph, per channel, so a slower, older load cannot land last.
   private readonly chainLoads = new WeakMap<PatchInsertHost, number>()
   private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
   private readonly stopFollowingPlugins: () => void
@@ -347,10 +363,9 @@ export class LiveEngine {
     document: ScoreDocument,
     renderer: ScoreRenderer,
     unplayable: string | null,
-    synth: InstrumentTrack,
     input: LiveInputTrack,
     plate: DattorroReverb,
-    instrument: InstrumentDevice,
+    audition: InstrumentDevice,
   ) {
     this.context = context
     this.engine = engine
@@ -358,11 +373,11 @@ export class LiveEngine {
     this.renderer = renderer
     this.arbiter = new Arbiter(document, { renderer })
     this.unplayable = unplayable
-    this.synth = synth
     this.clips = renderer.group(CLIPS_GROUP)
     this.input = input
     this.plate = plate
-    this.instrument = instrument
+    this.audition = audition
+    this.fedInstrument = this.synth.device
     this.strokeEdits = new StrokeEdits(document.score)
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
@@ -376,15 +391,13 @@ export class LiveEngine {
       if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
     })
     // A knob turned in a plug-in's own window is an edit like any other: it
-    // goes into the arrangement, so it is saved and can be undone.
+    // goes into the arrangement, so it is saved and can be undone. What the
+    // plug-in holds besides its knobs is kept there too, as it changes.
     this.stopFollowingPlugins = followNativeEdits(document, renderer, {
       label: (plugin, param) => `${plugin}: ${param}`,
+      onStateError: (error) =>
+        console.warn('Ambient Live: a plug-in did not hand over its state', error),
     })
-    // Nothing else listens to the sine core's port.
-    instrument.node.port.onmessage = (event: MessageEvent<InstrumentReply>) => {
-      if (event.data.type !== 'synced') return
-      this.syncs.get(event.data.id)?.done()
-    }
   }
 
   /**
@@ -435,16 +448,19 @@ export class LiveEngine {
     document: ScoreDocument = new ScoreDocument(createArrangementScore()),
   ): Promise<LiveEngine> {
     const context = engine.context as AudioContext
-    const [instrument, plate] = await Promise.all([
+    loadInstrumentsWith(context, devices.instrument)
+    const [audition, plate] = await Promise.all([
       createInstrument(context, devices.instrument),
       createDattorroReverb(context, devices.plate),
     ])
     registerStockWasmDevices(engine.devices)
+    // The sine core is an instrument like the library's: an arrangement names it.
+    if (!engine.devices.has(BUILT_IN_INSTRUMENT)) engine.devices.register(SINE_DESCRIPTOR)
     devices.register?.(engine.devices)
     // Whatever plug-in the arrangement names and nothing above brought: a
     // stand-in, so the arrangement plays and keeps the plug-in's settings.
     registerMissingNativeDevices(document.score, engine.devices)
-    const synth = engine.addInstrumentTrack('synth', { device: instrument })
+    audition.output.connect(engine.master.input)
     engine.master.addInsert(plate)
     const input = engine.addLiveInputTrack('input')
 
@@ -452,6 +468,7 @@ export class LiveEngine {
     // The app fetches and decodes samples itself (it wants their peaks and
     // kind for the field), so the renderer is told not to.
     const renderer = loadScore(engine, document, {
+      instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
       resolveSource: () => undefined,
       onError: (error) => console.error('Ambient Live: the arrangement did not render', error),
     })
@@ -463,10 +480,9 @@ export class LiveEngine {
       document,
       renderer,
       unplayable,
-      synth,
       input,
       plate,
-      instrument,
+      audition,
     )
     if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
     return live
@@ -495,7 +511,15 @@ export class LiveEngine {
 
   private async announceRender(): Promise<void> {
     await this.whenRendered()
+    // Closed while the graph caught up: there is nothing left to tell of.
+    if (this.renderer.isDisposed) return
     this.settleStandIns()
+    // An instrument that was not there a moment ago (picked, undone back to) has not heard of the brush.
+    const instrument = this.synth.device
+    if (instrument !== this.fedInstrument) {
+      this.fedInstrument = instrument
+      this.feedInstrument()
+    }
     this.renderCountValue += 1
     for (const listener of [...this.renderListeners]) listener()
   }
@@ -552,20 +576,32 @@ export class LiveEngine {
    * running context gets there by itself; a bounce needs to know, since a
    * render that is let go on before a note has arrived plays it late or never.
    *
-   * The sine core answers on its own port, where notes sent to it are ahead
-   * in the queue. Notes to a library instrument travel on another port: there
-   * one answer was enough in Chrome every time it was measured, and a second
-   * gives them one more turn of the audio thread.
+   * A sine core answers on its own port, where notes sent to it are ahead in
+   * the queue. Notes to a library instrument travel on another port: there
+   * one answer from the audition core was enough in Chrome every time it was
+   * measured, and a second gives them one more turn of the audio thread.
    */
   async notesDelivered(): Promise<void> {
-    await this.syncSine()
-    if (this.synth.device === this.instrument) return
-    await this.syncSine()
+    const device = this.synth.device
+    if (this.instrumentId === BUILT_IN_INSTRUMENT) {
+      await this.sync(device as InstrumentDevice)
+      return
+    }
+    await this.sync(this.audition)
+    await this.sync(this.audition)
     // A hosted plug-in's notes go to another process; it says when they have left.
-    await this.synth.device.notesDelivered?.()
+    await device.notesDelivered?.()
   }
 
-  private syncSine(): Promise<void> {
+  private sync(core: InstrumentDevice): Promise<void> {
+    if (!this.answering.has(core)) {
+      this.answering.add(core)
+      // Nothing else listens to a sine core's port.
+      core.node.port.onmessage = (event: MessageEvent<InstrumentReply>) => {
+        if (event.data.type !== 'synced') return
+        this.syncs.get(event.data.id)?.done()
+      }
+    }
     const id = this.nextSync++
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -578,95 +614,120 @@ export class LiveEngine {
         resolve()
       }
       this.syncs.set(id, { done, timer })
-      this.instrument.postMessage({ type: 'sync', id } satisfies InstrumentMessage)
+      core.postMessage({ type: 'sync', id } satisfies InstrumentMessage)
     })
   }
 
   // Instrument ---------------------------------------------------------------
 
+  /** The track the keys play: its instrument, strip and effects are the arrangement's. */
+  get synth(): InstrumentTrack {
+    return this.renderer.instrument(SYNTH_TRACK)
+  }
+
   /** What the keys play: `BUILT_IN_INSTRUMENT` or a registry device id. */
   get instrumentId(): string {
-    return this.instrumentIdValue
+    const playing = instrumentOf(this.renderer.rendered ?? this.document.score)
+    return playing?.deviceId ?? BUILT_IN_INSTRUMENT
   }
 
   /** The gain for a key press without velocity, for the current instrument. */
   get keyGain(): number {
-    return this.instrumentIdValue === BUILT_IN_INSTRUMENT ? SINE_KEY_GAIN : INSTRUMENT_KEY_GAIN
+    return this.instrumentId === BUILT_IN_INSTRUMENT ? SINE_KEY_GAIN : INSTRUMENT_KEY_GAIN
   }
 
   /**
    * Put another instrument on the synth track; its level, pan and effects
-   * stay. The sine core is never disposed: off the track it feeds the master
-   * directly so sample audition, which runs through it, keeps sounding.
-   * Resolves true when this call swapped the instrument, false when it was
-   * the one already playing or a later pick took over. `params` are what the
-   * instrument starts on (a preset's settings, or the live one's in a
-   * bounce); without them it starts on its defaults.
+   * stay. The pick is an edit of the arrangement, so it is saved with it and
+   * is one undo step, and the instrument that left rings out behind the new
+   * one. Resolves true when this call swapped the instrument, false when it
+   * was the one already playing, a later pick took over, or something else
+   * holds the instrument. `params` are what the instrument starts on, and
+   * `state` a hosted plug-in's own state; without them it starts on its
+   * defaults. `author` is who picked it when that is not the person at the
+   * screen (an agent): the edit is theirs in the arrangement's history.
    */
   async setInstrument(
     id: string,
     params?: Readonly<Record<string, number>>,
-    /** A hosted plug-in's own state to start on (a bounce hands over the playing one's). */
     state?: string,
+    author?: Author,
   ): Promise<boolean> {
     const pick = ++this.instrumentPick
-    if (id === this.instrumentIdValue) return false
-    const builtIn = id === BUILT_IN_INSTRUMENT
-    const next = builtIn
-      ? this.instrument
-      : await this.engine.devices.create(id, this.context, {
-          params,
+    if (id === instrumentOf(this.document.score)?.deviceId) return false
+    await this.proveInstrument(id)
+    // A later pick was made while this one was tried: that one decides.
+    if (pick !== this.instrumentPick) return false
+    const playing = instrumentOf(this.document.score)
+    if (!playing || playing.deviceId === id) return false
+    const name = this.engine.devices.describe(id).name
+    const label = `Play ${name}`
+    const applied = this.write(
+      {
+        type: 'device.replace',
+        id: playing.id,
+        device: {
+          id: freshDeviceId(this.document.score, id),
+          deviceId: id,
+          params: { ...params },
+          bypass: false,
           ...(state === undefined ? {} : { state }),
-        })
-    // A later pick was made while this one loaded: that one decides.
-    if (pick !== this.instrumentPick) {
-      if (!builtIn) next.dispose()
-      return false
-    }
-    if (!isNoteDevice(next)) {
-      next.dispose()
-      throw new Error(`"${id}" is not an instrument`)
-    }
-    if (builtIn) this.reclaimSine()
-    this.retire(this.synth.setDevice(next))
-    this.instrumentIdValue = id
-    // The sine core is never made anew, so coming back to it sets it as a new
-    // one would be: on its defaults, or on the settings handed in.
-    if (builtIn) this.applyInstrumentParams(params ?? this.instrumentParams({ deviceId: id }))
-    this.feedInstrument()
+        },
+      },
+      label,
+      author,
+    )
+    if (!applied) return false
+    await this.instrumentLoaded()
     return true
   }
 
   /**
-   * The track leaves a swapped-out instrument wired so its release rings out.
-   * Once the tail has gone a registry instrument is disposed; the sine core,
-   * which also plays sample audition, moves to the master instead.
+   * Call right after an edit that put an instrument on the synth track. A
+   * hosted plug-in is only known to load once it is rendered: one that did
+   * not is a stand-in that plays nothing, so the keys go back to what they
+   * played, unless the arrangement has moved on since, and the caller hears
+   * why.
    */
-  private retire(device: NoteDevice): void {
-    const sine = device === this.instrument
-    const timer = setTimeout(
-      () => {
-        this.retiring.delete(device)
-        if (!sine) {
-          device.dispose()
-          return
-        }
-        device.output.disconnect()
-        device.output.connect(this.engine.master.input)
-        this.sineOnMaster = true
-      },
-      sine ? SINE_TAIL_MS : INSTRUMENT_TAIL_MS,
-    )
-    this.retiring.set(device, timer)
+  private async instrumentLoaded(): Promise<void> {
+    const edited = this.document.score
+    await this.whenRendered()
+    const standIn = this.synth.device
+    if (!isMissingNativeDevice(standIn)) return
+    if (this.document.score === edited) {
+      this.arbiter.undo()
+      await this.whenRendered()
+    }
+    throw new Error(standIn.notice)
   }
 
-  /** The sine core is going back on the track: stop its move to the master, or undo it. */
-  private reclaimSine(): void {
-    clearTimeout(this.retiring.get(this.instrument))
-    this.retiring.delete(this.instrument)
-    if (!this.sineOnMaster) return
-    this.instrument.output.disconnect(this.engine.master.input)
-    this.sineOnMaster = false
+  /**
+   * Refuses what cannot play the keys before the arrangement is told to use
+   * it: the renderer would stop at a device that makes no notes or does not
+   * load, and leave a document it cannot render.
+   */
+  private async proveInstrument(id: string): Promise<void> {
+    const descriptor = this.engine.devices.describe(id)
+    if (descriptor.unavailable) throw new Error(`${descriptor.name} is not available here`)
+    if (!(await this.tryDevice(id))) throw new Error(`"${id}" is not an instrument`)
+  }
+
+  /**
+   * Whether a device plays notes. A built-in one is made once and taken down
+   * again to find out, which also finds one that does not load. A hosted
+   * plug-in is not loaded twice for it: the host said what it is, and one
+   * that fails to load comes back as a stand-in.
+   */
+  private async tryDevice(id: string): Promise<boolean> {
+    const known = this.tried.get(id)
+    if (known !== undefined) return known
+    const descriptor = this.engine.devices.describe(id)
+    if (descriptor.kind === 'native') return descriptor.category === 'instrument'
+    const trial = await this.engine.devices.create(id, this.context)
+    const plays = isNoteDevice(trial)
+    trial.dispose()
+    this.tried.set(id, plays)
+    return plays
   }
 
   /** The sound a sample instrument is pointed at, whether or not the current instrument plays one. */
@@ -681,9 +742,9 @@ export class LiveEngine {
     this.feedInstrument()
   }
 
-  /** Call when a sample finishes decoding: the instrument may have been waiting for it. */
+  /** Call when a sample finishes decoding or the instrument changes: the instrument may be waiting for the sound. */
   private feedInstrument(): void {
-    if (this.instrumentSampleId === null || !this.sampleInstruments.has(this.instrumentIdValue)) return
+    if (this.instrumentSampleId === null || !this.sampleInstruments.has(this.instrumentId)) return
     const loaded = this.sample(this.instrumentSampleId)
     const device = this.synth.device as NoteDevice & {
       loadSample?: (channels: readonly Float32Array[], sampleRate: number) => void
@@ -700,50 +761,48 @@ export class LiveEngine {
 
   /**
    * Load an instrument preset: its instrument with its settings on the synth
-   * track, and its effects in place of the track's. The effects are made
-   * first, so a preset that fails to load changes nothing.
+   * track, and its effects in place of the track's. One edit of the
+   * arrangement, so it is saved with it and is one undo step; a preset that
+   * names something this build cannot make, or that does not load, changes
+   * nothing.
    */
-  async loadPreset(preset: Patch): Promise<PresetLoad> {
+  async loadPreset(preset: Patch, author?: Author): Promise<PresetLoad> {
     const settings = preset.instrument
     if (!settings) throw new Error(`"${preset.name}" has no instrument`)
-    const load = ++this.presetLoad
-    const effects = await createPatchEffects(this.engine.devices, this.context, preset)
-    const drop = (): PresetLoad => {
-      for (const device of effects) device.dispose()
+    // The renderer refuses a document that names a device it cannot make.
+    const [issue] = validatePatch(preset, this.engine.devices)
+    if (issue) throw new Error(`"${preset.name}" cannot be loaded: ${issue.path} ${issue.message}`)
+    const pick = ++this.instrumentPick
+    await this.proveInstrument(settings.deviceId)
+    for (const effect of preset.effects) await this.tryDevice(effect.deviceId)
+    // Another preset, or a pick in the instrument list, was made meanwhile.
+    if (pick !== this.instrumentPick) return 'superseded'
+    const swapped = instrumentOf(this.document.score)?.deviceId !== settings.deviceId
+    const label = `Load ${preset.name}`
+    const ops = patchInstrumentOps(this.document.score, SYNTH_TRACK, preset)
+    const applied = this.write({ type: 'batch', ops, label }, label, author)
+    if (!applied) {
+      await this.whenRendered()
       return 'superseded'
     }
-    if (load !== this.presetLoad) return drop()
-    const params = this.instrumentParams(settings)
-    let swapped: boolean
-    try {
-      swapped = await this.setInstrument(settings.deviceId, params)
-    } catch (error) {
-      drop()
-      throw error
-    }
-    // Another preset, or a pick in the instrument list, landed meanwhile.
-    if (load !== this.presetLoad || this.instrumentIdValue !== settings.deviceId) return drop()
-    // An instrument already playing stays and takes the preset's settings as it is.
-    if (!swapped) this.applyInstrumentParams(params)
-    for (const device of replaceInserts(this.synth.strip, effects)) device.dispose()
+    await this.instrumentLoaded()
     return swapped ? 'swapped' : 'updated'
   }
 
-  /** Every parameter of an instrument as a preset leaves it: its defaults, the named preset, then the preset's own values. */
-  private instrumentParams(settings: PatchDevice): Record<string, number> {
-    const descriptor = this.engine.devices.get(settings.deviceId)
-    if (descriptor) return patchDeviceParams(descriptor, settings)
-    // The sine core is not in the registry and has no presets of its own.
-    const params: Record<string, number> = {}
-    for (const [name, spec] of Object.entries(this.instrument.params)) params[name] = spec.default
-    return { ...params, ...settings.params }
-  }
-
-  private applyInstrumentParams(params: Readonly<Record<string, number>>): void {
-    const device = this.synth.device
-    for (const [name, value] of Object.entries(params)) {
-      if (name in device.params) device.setParam(name, value)
-    }
+  /**
+   * One edit of the arrangement as its own undo step, in `author`'s name or
+   * the person's. False when the arbiter did not let it in; for another
+   * author that is an error, since the person is holding what it would change.
+   */
+  private write(op: Operation, label: string, author?: Author): boolean {
+    const { outcome, ticket } = this.arbiter.apply(op, { label, ...(author ? { author } : {}) })
+    // The next edit is its own undo step.
+    this.arbiter.endGesture()
+    if (outcome === 'applied') return true
+    // A write left waiting would land later, after the caller was told it was not made.
+    if (ticket !== undefined) this.arbiter.cancel(ticket)
+    if (author) throw new Error(HELD_NOTICE)
+    return false
   }
 
   /**
@@ -773,23 +832,27 @@ export class LiveEngine {
 
   /**
    * Put a chain on a channel in place of the effects it has; the inserts the
-   * app pins (a sound's level trim, the master's plate) stay. A sound's and
-   * the master's effects belong to the arrangement, so there the load is one
-   * edit of the document: saved with it, and one undo step. Resolves false
-   * when the sound has no track yet or a later load onto the channel took over.
+   * app pins (a sound's level trim, the master's plate) stay. The
+   * instrument's, a sound's and the master's effects belong to the
+   * arrangement, so there the load is one edit of the document: saved with
+   * it, and one undo step. Resolves false when the sound has no track yet or
+   * a later load onto the channel took over. `author` is who loaded it when
+   * that is not the person at the screen.
    */
   async loadChain(
     channel: EffectChannel,
     chain: Patch,
     sampleId: number | null = null,
+    author?: Author,
   ): Promise<boolean> {
     // The plate is not in the document, so nothing of the master's is pinned there.
-    if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, 0, chain)
+    if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, 0, chain, author)
+    if (channel === 'instrument') return this.loadScoredChain(SYNTH_TRACK, 0, chain, author)
     if (channel === 'sound') {
       const owner = sampleId === null ? null : brushTrackName(sampleId)
       if (owner === null || !findTrack(this.document.score, owner)) return false
       // The trim is the track's first insert in the document too.
-      return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain)
+      return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain, author)
     }
     const target = this.effectHost(channel)
     if (!target) return false
@@ -805,17 +868,20 @@ export class LiveEngine {
     return true
   }
 
-  private async loadScoredChain(owner: string, pinned: number, chain: Patch): Promise<boolean> {
+  private async loadScoredChain(
+    owner: string,
+    pinned: number,
+    chain: Patch,
+    author?: Author,
+  ): Promise<boolean> {
     // The renderer refuses a document that names a device it cannot make.
     const [issue] = validatePatch(chain, this.engine.devices)
     if (issue) throw new Error(`"${chain.name}" cannot be loaded: ${issue.path} ${issue.message}`)
     const label = `Load ${chain.name}`
     const ops = patchEffectOps(this.document.score, owner, chain, { pinned })
-    const { outcome } = this.arbiter.apply({ type: 'batch', ops, label }, { label })
-    // The next edit is its own undo step.
-    this.arbiter.endGesture()
+    const applied = this.write({ type: 'batch', ops, label }, label, author)
     await this.whenRendered()
-    return outcome === 'applied'
+    return applied
   }
 
   /**
@@ -1245,19 +1311,32 @@ export class LiveEngine {
     if (this.instrumentSampleId === sampleId) this.instrumentSampleId = null
   }
 
-  /** Auditions a loaded sample through the core's single sample voice. */
+  /** Auditions a loaded sample through the audition core's single sample voice, straight into the master. */
   playSample(sampleId: number): void {
     const loaded = this.sample(sampleId)
     if (!loaded) return
     if (this.voiceSampleId !== sampleId) {
-      loadSampleIntoInstrument(this.instrument, loaded.buffer)
+      loadSampleIntoInstrument(this.audition, loaded.buffer)
       this.voiceSampleId = sampleId
     }
-    playInstrumentSample(this.instrument)
+    playInstrumentSample(this.audition)
   }
 
   stopSample(): void {
-    stopInstrumentSample(this.instrument)
+    stopInstrumentSample(this.audition)
+  }
+
+  /**
+   * Reads what every hosted plug-in holds right now into the arrangement:
+   * what to call before the arrangement is saved for the last time (the
+   * window is closing), so a change the plug-in never announced is in it.
+   * Resolves to how many plug-ins had something new.
+   */
+  capturePluginState(): Promise<number> {
+    return captureNativeState(this.document, this.renderer, {
+      onError: (error) =>
+        console.warn('Ambient Live: a plug-in did not hand over its state', error),
+    })
   }
 
   /** Clock the timeline schedules against. */
@@ -1283,11 +1362,6 @@ export class LiveEngine {
     this.standInTails.clear()
     this.dropInput()
     this.stopPreview()
-    for (const [device, timer] of this.retiring) {
-      clearTimeout(timer)
-      if (device !== this.instrument) device.dispose()
-    }
-    this.retiring.clear()
     for (const { timer } of this.syncs.values()) clearTimeout(timer)
     this.syncs.clear()
     this.stopFollowing()
@@ -1295,8 +1369,8 @@ export class LiveEngine {
     this.stopFollowingTransport()
     this.renderListeners.clear()
     this.arbiter.dispose()
-    // Off the track the sine core is not the engine's to take down.
-    if (this.synth.device !== this.instrument) this.instrument.dispose()
+    // The audition core is no track's, so the engine does not take it down.
+    this.audition.dispose()
     this.engine.dispose()
   }
 
@@ -1307,13 +1381,22 @@ export class LiveEngine {
 }
 
 /**
- * Leaves `document` in a state the engine can render. Effects this build no
- * longer has are taken out; a document that still cannot be rendered, or that
- * this app did not write, is replaced by an empty arrangement and returned as
- * text so the caller can keep it.
+ * Leaves `document` in a state the engine can render. An arrangement saved
+ * without an instrument track is given one, and effects this build no longer
+ * has are taken out; a document that still cannot be rendered, or that this
+ * app did not write, is replaced by an empty arrangement and returned as text
+ * so the caller can keep it.
  */
 function makePlayable(document: ScoreDocument, engine: Engine): string | null {
   if (isArrangementScore(document.score)) {
+    // Saved before the instrument was the arrangement's: it gets the track a new one starts with.
+    const upgrades = upgradeOps(document.score)
+    if (upgrades.length > 0) {
+      document.apply(
+        { type: 'batch', ops: upgrades, label: 'Add the instrument track' },
+        { history: false },
+      )
+    }
     const repairs = repairOps(document.score, engine.devices)
     if (repairs.length > 0) {
       document.apply(

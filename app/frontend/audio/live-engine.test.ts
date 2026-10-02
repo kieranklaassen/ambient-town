@@ -1,9 +1,9 @@
 // The graph the workstation runs on, built on the library's recording mocks
 // with the real committed engine.wasm and dattorro.wasm: proves the wiring
 // (synth + brush tracks → clips group → master 0.8 → plate → meter →
-// destination), that the painted half follows the arrangement's score
-// document, the parameter routing, and that engine.wasm implements the
-// device ABI plus the instrument's extras.
+// destination), that the synth track and the painted half follow the
+// arrangement's score document, the parameter routing, and that engine.wasm
+// implements the device ABI plus the instrument's extras.
 
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -17,6 +17,8 @@ import {
   controlTargetKey,
   parseMappingTable,
   ScoreDocument,
+  findTrack,
+  parseScore,
   type Breakpoint,
   type Clip,
   type ControlEvent,
@@ -31,6 +33,16 @@ import {
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import {
+  NativeDevice,
+  NativeHostClient,
+  registerNativeDevices,
+} from '@kieranklaassen/live-mix/native'
+import {
+  FAKE_HOST_ADDRESS,
+  FAKE_REVERB,
+  FAKE_STATE,
+  FAKE_SYNTH,
+  FakePluginHost,
   MockAudioBuffer,
   asAudioContext,
   createMockContext,
@@ -46,9 +58,11 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import {
+  SYNTH_TRACK,
   brushLaneId,
   brushTracksOf,
   createArrangementScore,
+  instrumentOf,
   soundOps,
 } from './arrangement-score'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
@@ -75,7 +89,6 @@ import {
   type LiveEngine,
   liveInputConstraints,
   SINE_KEY_GAIN,
-  SINE_TAIL_MS,
   STROKE_LEAD_SEC,
   STROKE_PASSED_SEC,
   SYNC_TIMEOUT_MS,
@@ -184,11 +197,25 @@ describe('LiveEngine graph', () => {
     const { ctx, live } = await build()
     const master = ctx.gains[0]
     expect(master.gain.value).toBe(0.8)
-    const [synthNode, plateNode] = ctx.workletNodes
-    expect(synthNode.name).toBe('ambient-instrument')
+    // The audition core and the plate are the engine's own; the sine under the
+    // keys is made from the arrangement, which names it.
+    const [auditionNode, plateNode, synthNode] = ctx.workletNodes
+    expect(ctx.workletNodes).toHaveLength(3)
+    expect(auditionNode.name).toBe('ambient-instrument')
     expect(plateNode.name).toBe('live-mix-wasm-device')
+    expect(synthNode.name).toBe('ambient-instrument')
     expect(ctx.audioWorklet.modules).toEqual(['/instrument-processor.js', '/wasm-device.js'])
-    expect(synthNode.isConnectedTo(master)).toBe(true)
+    expect(auditionNode.isConnectedTo(master)).toBe(true)
+    expect(live.synth).toBe(live.engine.instrument(SYNTH_TRACK))
+    expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.device.output).toBe(synthNode)
+    expect(synthNode.reaches(master)).toBe(true)
+    expect(instrumentOf(live.document.score)).toEqual({
+      id: 'sine-1',
+      deviceId: BUILT_IN_INSTRUMENT,
+      params: {},
+      bypass: false,
+    })
     // master fader → plate (post-fader insert) → analyser meter → destination
     const meter = ctx.analysers[0]
     expect(meter.fftSize).toBe(2048)
@@ -208,7 +235,7 @@ describe('LiveEngine graph', () => {
 
   it('routes reverb params to the plate, master gain to the fader, notes to the synth', async () => {
     const { ctx, live } = await build()
-    const [synthNode, plateNode] = ctx.workletNodes
+    const [, plateNode, synthNode] = ctx.workletNodes
     live.setReverbParam('decay', 0.9)
     live.setReverbParam('predelayMs', 40)
     expect(plateNode.port.posted.calls.map((c) => c[0])).toEqual([
@@ -227,9 +254,10 @@ describe('LiveEngine graph', () => {
     ])
   })
 
-  it('decodes samples with peaks and auditions them through the synth once per sample', async () => {
+  it('decodes samples with peaks and auditions them on a core of its own, once per sample', async () => {
     const { ctx, live } = await build()
-    const [synthNode] = ctx.workletNodes
+    // The audition core, not the instrument under the keys.
+    const [synthNode, , keysNode] = ctx.workletNodes
     const loaded = await live.loadSample(7, new ArrayBuffer(2))
     expect(loaded.durationSec).toBe(2)
     expect(loaded.peaks?.min).toHaveLength(512)
@@ -250,6 +278,7 @@ describe('LiveEngine graph', () => {
     expect(live.sample(7)).toBeUndefined()
     live.playSample(7)
     expect(synthNode.port.posted.count).toBe(4)
+    expect(keysNode.port.posted.count).toBe(0)
   })
 
   it('outputLevel reads the master meter and close disposes the engine', async () => {
@@ -326,42 +355,47 @@ describe('LiveEngine instruments', () => {
   it('puts a registry instrument on the synth track and sends it the notes', async () => {
     vi.useFakeTimers()
     const { ctx, live } = await build()
-    const [sineNode] = ctx.workletNodes
+    const [auditionNode, , sineNode] = ctx.workletNodes
     const log: string[] = []
     const made = registerInstrument(live, ctx, 'pad', log)
     live.synth.strip.setLevel(0.5)
     live.noteOn(60, 261.6)
 
-    await live.setInstrument('pad')
+    await expect(live.setInstrument('pad')).resolves.toBe(true)
     expect(live.instrumentId).toBe('pad')
     // A library instrument reads a key press as velocity, the sine core as amplitude.
     expect(live.keyGain).toBe(INSTRUMENT_KEY_GAIN)
-    expect(live.synth.device === made[0].device).toBe(true)
+    // Made once to find out that it loads and plays notes, then for the track.
+    expect(made).toHaveLength(2)
+    expect(made[0].device.dispose).toHaveBeenCalledTimes(1)
+    const pad = made[1]
+    expect(live.synth.device === pad.device).toBe(true)
+    // The pick is written in the arrangement, under an instance id of its own.
+    expect(instrumentOf(live.document.score)).toMatchObject({ id: 'pad-1', deviceId: 'pad' })
     // The held note was released on the sine core, which stays wired into the
     // strip while that release rings out…
     expect(sineNode.port.posted.calls.at(-1)?.[0]).toEqual({ type: 'note-off', noteId: 60 })
-    expect(live.synth.strip.sourceNodes).toEqual([made[0].node])
+    expect(live.synth.strip.sourceNodes).toEqual([pad.node])
     expect(live.synth.strip.level).toBe(0.5)
     const stripInput = asNode(live.synth.strip.inputGainNode)
     expect(sineNode.isConnectedTo(stripInput)).toBe(true)
-    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(false)
-    // …then moves to the master, so sample audition keeps sounding.
-    vi.advanceTimersByTime(SINE_TAIL_MS)
+    // …and is taken down once it has.
+    vi.advanceTimersByTime(INSTRUMENT_TAIL_MS)
     expect(sineNode.isConnectedTo(stripInput)).toBe(false)
-    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(true)
 
     live.noteOn(64, 329.6, 0.3)
     live.noteOff(64)
     expect(log).toEqual(['pad on 64', 'pad off 64'])
+    // Sample audition has a core of its own, whatever the keys play.
     await live.loadSample(7, new ArrayBuffer(2))
     live.playSample(7)
-    expect((sineNode.port.posted.calls.at(-1)?.[0] as { type: string }).type).toBe('play-sample')
+    expect((auditionNode.port.posted.calls.at(-1)?.[0] as { type: string }).type).toBe('play-sample')
+    expect(auditionNode.isConnectedTo(ctx.gains[0])).toBe(true)
   })
 
   it('swaps between instruments, disposing the one that left once its tail has gone, and back to the sine core', async () => {
     vi.useFakeTimers()
     const { ctx, live } = await build()
-    const [sineNode] = ctx.workletNodes
     const log: string[] = []
     const pads = registerInstrument(live, ctx, 'pad', log)
     const bells = registerInstrument(live, ctx, 'bells', log)
@@ -369,30 +403,35 @@ describe('LiveEngine instruments', () => {
     live.synth.strip.setLevel(0.5)
 
     await live.setInstrument('pad')
-    vi.advanceTimersByTime(SINE_TAIL_MS)
-    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(true)
-
+    const pad = pads.at(-1)!
     await expect(live.setInstrument('bells')).resolves.toBe(true)
-    expect(live.synth.strip.sourceNodes).toEqual([bells[0].node])
+    const bell = bells.at(-1)!
+    expect(live.synth.strip.sourceNodes).toEqual([bell.node])
     // The pad keeps ringing until its tail has gone.
     vi.advanceTimersByTime(INSTRUMENT_TAIL_MS - 1)
-    expect(pads[0].device.dispose).not.toHaveBeenCalled()
+    expect(pad.device.dispose).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
-    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
+    expect(pad.device.dispose).toHaveBeenCalledTimes(1)
 
     // Picking the instrument already playing swaps nothing, and says so.
+    const before = live.document.score
     await expect(live.setInstrument('bells')).resolves.toBe(false)
-    expect(bells).toHaveLength(1)
+    expect(bells.at(-1)).toBe(bell)
+    expect(live.document.score).toBe(before)
 
+    const nodes = ctx.workletNodes.length
     await live.setInstrument(BUILT_IN_INSTRUMENT)
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
-    expect(bells[0].device.dispose).not.toHaveBeenCalled()
+    expect(live.keyGain).toBe(SINE_KEY_GAIN)
+    expect(bell.device.dispose).not.toHaveBeenCalled()
     vi.advanceTimersByTime(INSTRUMENT_TAIL_MS)
-    expect(bells[0].device.dispose).toHaveBeenCalledTimes(1)
-    expect(live.synth.device.id).toBe('ambient-instrument')
+    expect(bell.device.dispose).toHaveBeenCalledTimes(1)
+    // A sine core made for the track: the arrangement names it like any instrument.
+    expect(ctx.workletNodes).toHaveLength(nodes + 1)
+    const sineNode = ctx.workletNodes.at(-1)!
+    expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
     expect(live.synth.strip.sourceNodes).toEqual([sineNode])
-    // Back on the track, the core no longer feeds the master directly.
-    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(false)
+    expect(instrumentOf(live.document.score)).toMatchObject({ id: 'sine-1', deviceId: 'sine' })
     live.noteOn(60, 440, 0.4)
     expect(sineNode.port.posted.calls.at(-1)?.[0]).toEqual({
       type: 'note-on',
@@ -402,27 +441,97 @@ describe('LiveEngine instruments', () => {
     })
   })
 
-  it('takes the sine core back before its move to the master, and retires what is left on close', async () => {
+  it('makes each pick one undo step: undo and redo put the instruments back under the keys', async () => {
+    const { ctx, live } = await build()
+    const pads = registerInstrument(live, ctx, 'pad', [])
+    const bells = registerInstrument(live, ctx, 'bells', [])
+    await live.setInstrument('pad', { volume: 0.4 })
+    await live.setInstrument('bells')
+    expect(live.instrumentId).toBe('bells')
+
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe('pad')
+    expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: 'pad', params: { volume: 0.4 } })
+    expect(live.synth.device === pads.at(-1)!.device).toBe(true)
+
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.document.canUndo).toBe(false)
+
+    live.document.redo()
+    live.document.redo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe('bells')
+    expect(live.synth.device === bells.at(-1)!.device).toBe(true)
+    await live.close()
+  })
+
+  it('opens a saved arrangement on the instrument, settings and effects it was saved with', async () => {
+    const first = await build()
+    registerInstrument(first.live, first.ctx, 'pad', [])
+    registerInstrument(first.live, first.ctx, 'echo', [])
+    await first.live.setInstrument('pad', { volume: 0.4 })
+    await edit(
+      first.live,
+      {
+        type: 'device.add',
+        owner: SYNTH_TRACK,
+        device: { id: 'echo-1', deviceId: 'echo', params: { volume: 0.2 }, bypass: false },
+      },
+      { type: 'device.setParam', device: 'pad-1', param: 'volume', value: 0.7 },
+    )
+    const saved = first.live.document.serialize()
+    await first.live.close()
+
+    // The next launch: the same arrangement, read back from where it was saved.
+    const handed: Record<string, unknown[]> = { pad: [], echo: [] }
+    const reopened = await build(undefined, new ScoreDocument(parseScore(saved)), (registry) => {
+      for (const id of ['pad', 'echo']) {
+        // The registry outlives one engine: the first one's devices are still in it.
+        if (registry.has(id)) registry.unregister(id)
+        registry.register({
+          id,
+          name: id,
+          kind: 'wasm',
+          category: id === 'pad' ? 'instrument' : 'delay',
+          version: 1,
+          params: {
+            volume: { id: 0, name: 'Volume', min: 0, max: 1, default: 1, taper: 'linear', unit: '' },
+          },
+          create: async (context, options) => {
+            handed[id].push(options.params)
+            return fakeInstrument(context as unknown as MockAudioContext, id, []).device
+          },
+        })
+      }
+    })
+    expect(reopened.live.unplayable).toBeNull()
+    expect(reopened.live.instrumentId).toBe('pad')
+    expect(reopened.live.keyGain).toBe(INSTRUMENT_KEY_GAIN)
+    expect(handed.pad).toEqual([{ volume: 0.7 }])
+    expect(handed.echo).toEqual([{ volume: 0.2 }])
+    expect(reopened.live.effectIds('instrument')).toEqual(['echo'])
+    await reopened.live.close()
+  })
+
+  it('takes down an instrument still inside its tail when the engine closes', async () => {
     vi.useFakeTimers()
     const { ctx, live } = await build()
-    const [sineNode] = ctx.workletNodes
     const pads = registerInstrument(live, ctx, 'pad', [])
-    // With its nodes made, the strip's input is no longer the master's.
-    live.synth.strip.setLevel(0.5)
-
     await live.setInstrument('pad')
     await live.setInstrument(BUILT_IN_INSTRUMENT)
-    vi.advanceTimersByTime(SINE_TAIL_MS)
-    // The pending move was cancelled: the core is on the track, not on the master.
-    expect(live.synth.strip.sourceNodes).toEqual([sineNode])
-    expect(sineNode.isConnectedTo(ctx.gains[0])).toBe(false)
+    const pad = pads.at(-1)!
 
-    // The pad is still inside its tail when the engine closes.
-    expect(pads[0].device.dispose).not.toHaveBeenCalled()
+    // The pad is still ringing out when the engine closes.
+    expect(pad.device.dispose).not.toHaveBeenCalled()
     await live.close()
-    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
+    expect(pad.device.dispose).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(INSTRUMENT_TAIL_MS)
-    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
+    expect(pad.device.dispose).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('starts a picked instrument on the settings it is handed, and is taken down without closing its context', async () => {
@@ -430,7 +539,6 @@ describe('LiveEngine instruments', () => {
     const { ctx, live } = await build()
     const handed: unknown[] = []
     if (live.engine.devices.has('pad')) live.engine.devices.unregister('pad')
-    const pad = fakeInstrument(ctx, 'pad', [])
     live.engine.devices.register({
       id: 'pad',
       name: 'pad',
@@ -442,11 +550,13 @@ describe('LiveEngine instruments', () => {
       },
       create: async (_context, options) => {
         handed.push(options.params)
-        return pad.device
+        return fakeInstrument(ctx, 'pad', []).device
       },
     })
     await live.setInstrument('pad', { volume: 0.3 })
-    expect(handed).toEqual([{ volume: 0.3 }])
+    // The trial is made on its defaults; the one on the track on what was handed in.
+    expect(handed).toEqual([{}, { volume: 0.3 }])
+    expect(instrumentOf(live.document.score)?.params).toEqual({ volume: 0.3 })
     expect(live.instrumentSample).toBeNull()
     live.setInstrumentSample(7)
     expect(live.instrumentSample).toBe(7)
@@ -454,17 +564,20 @@ describe('LiveEngine instruments', () => {
     // What a bounce does with its engine: the graph goes, the timers with it, the context stays.
     live.dispose()
     expect(ctx.state).not.toBe('closed')
-    expect(ctx.workletNodes[0].disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    for (const node of ctx.workletNodes) {
+      expect(node.disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    }
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it('knows when the audio thread has taken in the notes sent so far', async () => {
     const { ctx, live } = await build()
-    const [sineNode] = ctx.workletNodes
-    const syncs = () =>
-      sineNode.port.posted.calls
+    const [auditionNode, , sineNode] = ctx.workletNodes
+    const syncsOn = (node: MockAudioWorkletNode) =>
+      node.port.posted.calls
         .map((call) => call[0] as { type: string; id: number })
         .filter((message) => message.type === 'sync')
+    const syncs = () => syncsOn(sineNode)
     let delivered = false
     live.noteOn(60, 261.6)
     const waiting = live.notesDelivered().then(() => (delivered = true))
@@ -473,28 +586,31 @@ describe('LiveEngine instruments', () => {
       'note-on',
       'sync',
     ])
+    expect(syncsOn(auditionNode)).toEqual([])
     await Promise.resolve()
     expect(delivered).toBe(false)
     // An answer to something else does not count.
     sineNode.port.receive({ type: 'synced', id: syncs()[0].id + 100 })
-    sineNode.port.receive({ type: 'ready', deviceId: 'ambient-instrument', maxBlockFrames: 128 })
+    sineNode.port.receive({ type: 'ready', deviceId: 'sine', maxBlockFrames: 128 })
     await Promise.resolve()
     expect(delivered).toBe(false)
     sineNode.port.receive({ type: 'synced', id: syncs()[0].id })
     await waiting
     expect(delivered).toBe(true)
 
-    // A library instrument's notes go out on another port: the core is asked twice.
+    // A library instrument's notes go out on another port: the audition core is asked twice.
     registerInstrument(live, ctx, 'pad', [])
     await live.setInstrument('pad')
+    const asked = () => syncsOn(auditionNode)
     const twice = live.notesDelivered()
-    expect(syncs()).toHaveLength(2)
-    sineNode.port.receive({ type: 'synced', id: syncs()[1].id })
+    expect(asked()).toHaveLength(1)
+    auditionNode.port.receive({ type: 'synced', id: asked()[0].id })
     await Promise.resolve()
     await Promise.resolve()
-    expect(syncs()).toHaveLength(3)
-    sineNode.port.receive({ type: 'synced', id: syncs()[2].id })
+    expect(asked()).toHaveLength(2)
+    auditionNode.port.receive({ type: 'synced', id: asked()[1].id })
     await twice
+    expect(syncs()).toHaveLength(1)
     await live.close()
   })
 
@@ -523,17 +639,34 @@ describe('LiveEngine instruments', () => {
       true,
     ])
     expect(live.instrumentId).toBe('bells')
-    expect(live.synth.device === bells[0].device).toBe(true)
-    expect(pads[0].device.dispose).toHaveBeenCalledTimes(1)
-    expect(bells[0].device.dispose).not.toHaveBeenCalled()
+    expect(live.synth.device === bells.at(-1)!.device).toBe(true)
+    // The pad was only ever tried: nothing of it is left, in the graph or in the arrangement.
+    for (const pad of pads) expect(pad.device.dispose).toHaveBeenCalledTimes(1)
+    expect(bells.at(-1)!.device.dispose).not.toHaveBeenCalled()
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.document.canUndo).toBe(false)
   })
 
-  it('refuses a device that plays no notes and keeps the instrument it had', async () => {
-    const { live } = await build()
-    await expect(live.setInstrument('filter')).rejects.toThrow(/not an instrument/)
+  it('refuses a device that plays no notes or does not load, and keeps the instrument it had', async () => {
+    const { ctx, live } = await build()
+    const before = live.document.score
+    // An effect: it takes no notes. It is made once to find that out, and taken down.
+    const halls = registerRecorded(live, ctx, 'hall', 'reverb')
+    await expect(live.setInstrument('hall')).rejects.toThrow(/not an instrument/)
+    expect(halls).toHaveLength(1)
+    expect(halls[0].device.dispose).toHaveBeenCalledTimes(1)
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    await expect(live.setInstrument('hall')).rejects.toThrow(/not an instrument/)
+    expect(halls).toHaveLength(1)
     await expect(live.setInstrument('no-such-device')).rejects.toThrow()
+    registerRecorded(live, ctx, 'broken-pad', 'instrument', true)
+    await expect(live.setInstrument('broken-pad')).rejects.toThrow(/would not load/)
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    // Nothing was written: the arrangement is as it was, with nothing to undo.
+    expect(live.document.score).toBe(before)
+    expect(live.document.canUndo).toBe(false)
   })
 
   it('hands a sample instrument the brush, now or once it has decoded', async () => {
@@ -546,7 +679,9 @@ describe('LiveEngine instruments', () => {
     await live.loadSample(7, new ArrayBuffer(2))
     live.setInstrumentSample(7)
     await live.setInstrument(sampleInstrument)
-    const { loadSample } = grains[0].device
+    // The graph says when the instrument is there; the brush goes to it then.
+    await live.whenRendered()
+    const { loadSample } = grains.at(-1)!.device
     expect(loadSample).toHaveBeenCalledTimes(1)
     const [channels, rate] = loadSample.mock.calls[0] as [Float32Array[], number]
     expect(channels).toHaveLength(2)
@@ -563,8 +698,16 @@ describe('LiveEngine instruments', () => {
 
     // An instrument that plays no sample is left alone.
     await live.setInstrument('pad')
+    await live.whenRendered()
     live.setInstrumentSample(7)
-    expect(pads[0].device.loadSample).not.toHaveBeenCalled()
+    expect(pads.at(-1)!.device.loadSample).not.toHaveBeenCalled()
+
+    // Undone back to, the sample instrument is a new one: it is handed the brush again.
+    live.document.undo()
+    await live.whenRendered()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(sampleInstrument)
+    expect(grains.at(-1)!.device.loadSample).toHaveBeenCalledTimes(1)
   })
 
   it('adds a sound\u2019s effects through the arrangement, after its level trim', async () => {
@@ -741,6 +884,7 @@ describe('LiveEngine brush tracks', () => {
 })
 
 const VERB_ID = 'native:VST3-ValhallaVintageVerb-5a3c1f2e-a1b2c3d4'
+const KEYS_ID = 'native:VST3-Electric Keys-9d8c7b6a-11223344'
 // The engines here share the library's registry, so each test names its own plug-in.
 const HOSTED_ID = 'native:VST3-Hosted Verb-77aa-88bb'
 
@@ -946,12 +1090,84 @@ describe('LiveEngine follows the arrangement', () => {
 
     const { live } = await build(undefined, saved)
     expect(live.unplayable).toBeNull()
-    const track = live.document.score.tracks[0]
+    const track = findTrack(live.document.score, 'brush-7')!
     expect(track.strip.inserts.map((device) => device.deviceId)).toEqual(['utility'])
     expect(live.document.score.master.inserts[0].params).toEqual({ gainDb: -3 })
     expect(live.brushTrack(7)?.track.clips.all()).toHaveLength(1)
     // The repair is not something to undo.
     expect(live.document.canUndo).toBe(saved.canUndo)
+  })
+
+  it('gives an arrangement saved before the instrument was in it the sine core under the keys', async () => {
+    const written = new ScoreDocument(createArrangementScore())
+    for (const op of soundOps(written.score, { sampleId: 7, name: 'Rain' })) written.apply(op)
+    written.apply({ type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 4) })
+    // As a build before this one saved it: no track for the keys.
+    const old = parseScore(written.serialize())
+    old.tracks = old.tracks.filter((track) => track.id !== SYNTH_TRACK)
+    const saved = new ScoreDocument(old)
+
+    const { live } = await build(undefined, saved)
+    expect(live.unplayable).toBeNull()
+    expect(live.document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, 'brush-7'])
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.brushTrack(7)?.track.clips.all()).toHaveLength(1)
+    expect(live.brushTracks().map((brush) => brush.sampleId)).toEqual([7])
+    // Bringing an old save up to date is not something to undo.
+    expect(live.document.canUndo).toBe(false)
+    await live.close()
+  })
+
+  it('puts the sine core under the keys when the saved instrument is one this build lacks', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    saved.apply({
+      type: 'device.replace',
+      id: instrumentOf(saved.score)!.id,
+      device: { id: 'left-1', deviceId: 'an-instrument-that-left', params: { tone: 1 }, bypass: false },
+    })
+    const { live } = await build(undefined, saved)
+    expect(live.unplayable).toBeNull()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: BUILT_IN_INSTRUMENT, params: {} })
+    await live.close()
+  })
+
+  it('keeps a plug-in instrument this machine lacks under the keys, silent, with its settings and state', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    saved.apply({
+      type: 'device.replace',
+      id: instrumentOf(saved.score)!.id,
+      device: {
+        id: 'keys-1',
+        deviceId: KEYS_ID,
+        params: { p3: 0.6 },
+        bypass: false,
+        state: 'd2hhdCBpdCBsb2FkZWQ=',
+      },
+    })
+    const before = saved.serialize()
+
+    // A browser tab, or the desktop app without that plug-in: nothing registers it.
+    const { live } = await build(undefined, saved)
+    expect(live.unplayable).toBeNull()
+    expect(live.document.serialize()).toBe(before)
+    expect(live.instrumentId).toBe(KEYS_ID)
+    const standIn = live.synth.device
+    expect(standIn.id).toBe(KEYS_ID)
+    expect(standIn.getParam('p3')).toBe(0.6)
+    expect((standIn as { notice?: string }).notice).toMatch(/not available/)
+    // The keys play nothing, and say nothing about it.
+    expect(() => {
+      live.noteOn(60, 261.6)
+      live.noteOff(60)
+    }).not.toThrow()
+    // Another instrument can still be picked, and undo brings the plug-in's place back.
+    await expect(live.setInstrument(BUILT_IN_INSTRUMENT)).resolves.toBe(true)
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.document.serialize()).toBe(before)
+    await live.close()
   })
 
   it('keeps a plug-in this machine lacks in the arrangement, settings and all, and plays around it', async () => {
@@ -1635,14 +1851,24 @@ function chain(id: string, effects: PatchDevice[]): Patch {
   return { id, name: id, category: 'space', description: '', effects }
 }
 
+/**
+ * The devices of a kind that are in the graph. The engine makes a device once
+ * to find out that it loads, and takes that one down again.
+ */
+const standing = (made: Recorded[]) =>
+  made.filter((entry) => entry.device.dispose.mock.calls.length === 0)
+
+const instrumentInserts = (live: LiveEngine) =>
+  findTrack(live.document.score, SYNTH_TRACK)!.strip.inserts
+
 describe('LiveEngine presets', () => {
   it('loads a preset: its instrument on its settings, its effects in place of the track’s', async () => {
     const { ctx, live } = await build()
     const pads = registerRecorded(live, ctx, 'pad', 'instrument')
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')
     const echoes = registerRecorded(live, ctx, 'echo', 'delay')
-    const old = fakeInstrument(ctx, 'old-effect', []).device
-    live.synth.strip.addInsert(old)
+    await live.loadChain('instrument', chain('before', [{ deviceId: 'hall' }]))
+    const [old] = standing(halls)
 
     const landed = await live.loadPreset(
       preset('warm', { deviceId: 'pad', preset: 'Dark', params: { volume: 0.5 } }, [
@@ -1652,14 +1878,35 @@ describe('LiveEngine presets', () => {
     )
     expect(landed).toBe('swapped')
     expect(live.instrumentId).toBe('pad')
-    expect(live.synth.device === pads[0].device).toBe(true)
+    const [pad] = standing(pads)
+    const [echo] = standing(echoes)
+    const [hall] = standing(halls)
+    expect(live.synth.device === pad.device).toBe(true)
     // A device preset names every parameter; the explicit values go over it.
-    expect(pads[0].made).toEqual({ tone: 0.1, volume: 0.5 })
-    expect(live.synth.strip.inserts).toEqual([echoes[0].device, halls[0].device])
-    expect(echoes[0].made).toEqual({ tone: 0.3 })
-    expect(halls[0].made).toEqual({ tone: 0.5, volume: 0.25 })
-    expect(halls[0].device.bypass).toBe(true)
-    expect(old.dispose).toHaveBeenCalledTimes(1)
+    expect(pad.made).toEqual({ tone: 0.1, volume: 0.5 })
+    expect(live.synth.strip.inserts).toEqual([echo.device, hall.device])
+    expect(echo.made).toMatchObject({ tone: 0.3 })
+    expect(hall.made).toMatchObject({ volume: 0.25 })
+    expect(hall.device.bypass).toBe(true)
+    expect(old.device.dispose).toHaveBeenCalledTimes(1)
+
+    // It is written in the arrangement as the preset says it, so it is saved with it…
+    expect(instrumentOf(live.document.score)).toMatchObject({
+      deviceId: 'pad',
+      preset: 'Dark',
+      params: { volume: 0.5 },
+    })
+    expect(instrumentInserts(live).map((device) => device.deviceId)).toEqual(['echo', 'hall'])
+    expect(instrumentInserts(live)[1]).toMatchObject({ preset: 'Quiet', bypass: true })
+    // …and the whole load is one undo step.
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.effectIds('instrument')).toEqual(['hall'])
+    live.document.redo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe('pad')
+    expect(live.effectIds('instrument')).toEqual(['echo', 'hall'])
     await live.close()
   })
 
@@ -1668,26 +1915,35 @@ describe('LiveEngine presets', () => {
     const pads = registerRecorded(live, ctx, 'pad', 'instrument')
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')
     await live.loadPreset(preset('one', { deviceId: 'pad', params: { tone: 0.9 } }, [{ deviceId: 'hall' }]))
+    const [pad] = standing(pads)
+    const [first] = standing(halls)
+    const instance = instrumentOf(live.document.score)!.id
 
     const landed = await live.loadPreset(
       preset('two', { deviceId: 'pad', preset: 'Dark' }, [{ deviceId: 'hall', preset: 'Dark' }]),
     )
     expect(landed).toBe('updated')
-    expect(pads).toHaveLength(1)
-    // Every parameter is written, so nothing of the preset before survives.
-    expect(pads[0].sets).toEqual([
-      ['tone', 0.1],
-      ['volume', 1],
-    ])
-    expect(halls).toHaveLength(2)
-    expect(live.synth.strip.inserts).toEqual([halls[1].device])
-    expect(halls[0].device.dispose).toHaveBeenCalledTimes(1)
+    // The same instrument goes on playing: what it holds is not cut off.
+    expect(standing(pads)).toEqual([pad])
+    expect(live.synth.device === pad.device).toBe(true)
+    expect(instrumentOf(live.document.score)).toEqual({
+      id: instance,
+      deviceId: 'pad',
+      preset: 'Dark',
+      params: {},
+      bypass: false,
+    })
+    // Nothing of the preset before survives.
+    expect(pad.sets.at(-1)).toEqual(['tone', 0.1])
+    const [second] = standing(halls)
+    expect(second).not.toBe(first)
+    expect(live.synth.strip.inserts).toEqual([second.device])
+    expect(first.device.dispose).toHaveBeenCalledTimes(1)
     await live.close()
   })
 
   it('loads a preset of the sine core: back on the track, at the preset\u2019s level', async () => {
     const { ctx, live } = await build()
-    const [sineNode] = ctx.workletNodes
     registerRecorded(live, ctx, 'pad', 'instrument')
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')
     await live.setInstrument('pad')
@@ -1697,20 +1953,22 @@ describe('LiveEngine presets', () => {
     ])
     expect(await live.loadPreset(sine)).toBe('swapped')
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
-    expect(live.synth.strip.inserts).toEqual([halls[0].device])
-    expect(sineNode.port.posted.calls.at(-1)?.[0]).toMatchObject({ type: 'set-param', value: 0.2 })
+    expect(live.synth.strip.inserts).toEqual([standing(halls)[0].device])
+    expect(live.synth.device.getParam('gain')).toBe(0.2)
     // Already on the sine, the next one changes what it runs through; one that
     // names no level puts the sine back on its own.
+    const core = live.synth.device
     const plain = preset('sine-plain', { deviceId: BUILT_IN_INSTRUMENT })
     expect(await live.loadPreset(plain)).toBe('updated')
+    expect(live.synth.device).toBe(core)
     expect(live.synth.strip.inserts).toEqual([])
-    expect(sineNode.port.posted.calls.at(-1)?.[0]).toMatchObject({ type: 'set-param', value: 1 })
+    expect(core.getParam('gain')).toBe(1)
 
     // Picked in the instrument list after a preset, the sine is the plain one again.
     await live.loadPreset(sine)
     await live.setInstrument('pad')
     await live.setInstrument(BUILT_IN_INSTRUMENT)
-    expect(sineNode.port.posted.calls.at(-1)?.[0]).toMatchObject({ type: 'set-param', value: 1 })
+    expect(live.synth.device.getParam('gain')).toBe(1)
     await live.close()
   })
 
@@ -1720,24 +1978,28 @@ describe('LiveEngine presets', () => {
     registerRecorded(live, ctx, 'broken-pad', 'instrument', true)
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')
     registerRecorded(live, ctx, 'broken', 'delay', true)
-    const kept = fakeInstrument(ctx, 'kept', []).device
-    live.synth.strip.addInsert(kept)
+    await live.loadChain('instrument', chain('kept', [{ deviceId: 'hall' }]))
+    const [kept] = standing(halls)
+    const before = live.document.score
 
     await expect(
       live.loadPreset(preset('bad', { deviceId: 'pad' }, [{ deviceId: 'hall' }, { deviceId: 'broken' }])),
     ).rejects.toThrow(/would not load/)
     expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
-    expect(live.synth.strip.inserts).toEqual([kept])
-    // The effect that did load is not left behind.
-    expect(halls[0].device.dispose).toHaveBeenCalledTimes(1)
+    expect(live.synth.strip.inserts).toEqual([kept.device])
 
     await expect(
       live.loadPreset(preset('worse', { deviceId: 'broken-pad' }, [{ deviceId: 'hall' }])),
     ).rejects.toThrow(/would not load/)
-    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
-    expect(live.synth.strip.inserts).toEqual([kept])
-    expect(halls[1].device.dispose).toHaveBeenCalledTimes(1)
+    await expect(
+      live.loadPreset(preset('lost', { deviceId: 'pad' }, [{ deviceId: 'not-in-this-build' }])),
+    ).rejects.toThrow(/"lost" cannot be loaded/)
     await expect(live.loadPreset(chain('no-instrument', []))).rejects.toThrow(/no instrument/)
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.strip.inserts).toEqual([kept.device])
+    // Nothing of what was tried is left behind, and the arrangement was never told.
+    expect(standing(halls)).toEqual([kept])
+    expect(live.document.score).toBe(before)
     await live.close()
   })
 
@@ -1754,10 +2016,13 @@ describe('LiveEngine presets', () => {
     ])
     expect(landed).toEqual(['superseded', 'swapped'])
     expect(live.instrumentId).toBe('bells')
-    expect(live.synth.device === bells[0].device).toBe(true)
-    expect(live.synth.strip.inserts).toEqual([echoes[0].device])
-    expect(pads).toHaveLength(0)
-    expect(halls[0].device.dispose).toHaveBeenCalledTimes(1)
+    expect(live.synth.device === standing(bells)[0].device).toBe(true)
+    expect(live.synth.strip.inserts).toEqual([standing(echoes)[0].device])
+    expect(standing(pads)).toEqual([])
+    expect(standing(halls)).toEqual([])
+    // One load landed, so there is one step to undo.
+    live.document.undo()
+    expect(live.document.canUndo).toBe(false)
     await live.close()
   })
 })
@@ -1848,7 +2113,34 @@ describe('LiveEngine chains', () => {
     await live.close()
   })
 
-  it('puts a chain on the instrument or the input straight on the graph: the last one wins', async () => {
+  it('loads a chain onto the instrument as one edit of the arrangement, saved with it', async () => {
+    const { ctx, live } = await build()
+    const halls = registerRecorded(live, ctx, 'hall', 'reverb')
+    const echoes = registerRecorded(live, ctx, 'echo', 'delay')
+    const wash = chain('wash', [{ deviceId: 'echo', preset: 'Dark' }, { deviceId: 'hall' }])
+
+    expect(await live.loadChain('instrument', wash)).toBe(true)
+    expect(live.synth.strip.inserts).toEqual([echoes[0].device, halls[0].device])
+    expect(live.effectIds('instrument')).toEqual(['echo', 'hall'])
+    expect(instrumentInserts(live).map((device) => device.id)).toEqual(['echo-1', 'hall-1'])
+    expect(instrumentInserts(live)[0].preset).toBe('Dark')
+    // The instrument under the keys is not the chain's to change.
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+
+    // A second chain takes the first one's place, and each load is one undo step.
+    expect(await live.loadChain('instrument', chain('dry-hall', [{ deviceId: 'hall' }]))).toBe(true)
+    expect(live.effectIds('instrument')).toEqual(['hall'])
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.effectIds('instrument')).toEqual(['echo', 'hall'])
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.effectIds('instrument')).toEqual([])
+    expect(live.document.canUndo).toBe(false)
+    await live.close()
+  })
+
+  it('puts a chain on the live input straight on the graph: the last one wins', async () => {
     const { ctx, live } = await build()
     const halls = registerRecorded(live, ctx, 'hall', 'reverb')
     const echoes = registerRecorded(live, ctx, 'echo', 'delay')
@@ -1856,23 +2148,159 @@ describe('LiveEngine chains', () => {
     const before = live.document.score
 
     const landed = await Promise.all([
-      live.loadChain('instrument', chain('first', [{ deviceId: 'hall' }])),
-      live.loadChain('instrument', chain('second', [{ deviceId: 'echo' }])),
+      live.loadChain('input', chain('first', [{ deviceId: 'hall' }])),
+      live.loadChain('input', chain('second', [{ deviceId: 'echo' }])),
     ])
     expect(landed).toEqual([false, true])
-    expect(live.synth.strip.inserts).toEqual([echoes[0].device])
+    expect(live.input.strip.inserts).toEqual([echoes[0].device])
     expect(halls[0].device.dispose).toHaveBeenCalledTimes(1)
 
     await expect(
-      live.loadChain('instrument', chain('bad', [{ deviceId: 'hall' }, { deviceId: 'broken' }])),
+      live.loadChain('input', chain('bad', [{ deviceId: 'hall' }, { deviceId: 'broken' }])),
     ).rejects.toThrow(/would not load/)
-    expect(live.synth.strip.inserts).toEqual([echoes[0].device])
-
-    expect(await live.loadChain('input', chain('room', [{ deviceId: 'hall' }]))).toBe(true)
-    expect(live.effectIds('input')).toEqual(['hall'])
-    // Neither channel is in the arrangement.
+    expect(live.input.strip.inserts).toEqual([echoes[0].device])
+    expect(live.effectIds('input')).toEqual(['echo'])
+    // The live input is not in the arrangement.
     expect(live.document.score).toBe(before)
     await live.close()
+  })
+})
+
+const SYNTH_ID = `native:${FAKE_SYNTH.id}`
+const REVERB_ID = `native:${FAKE_REVERB.id}`
+const GHOST = { ...FAKE_SYNTH, id: 'VST3-Ghost Synth-0a0b-0c0d', name: 'Ghost Synth' }
+
+/** An engine in the desktop app: its registry holds what the plug-in host found. */
+async function buildWithHost(document?: ScoreDocument, host = new FakePluginHost()) {
+  const client = await NativeHostClient.connect(FAKE_HOST_ADDRESS, {
+    createSocket: host.createSocket,
+  })
+  const built = await build(undefined, document, (registry) => {
+    // The fake host knows the synth and the reverb; the ghost is one it found and can no longer load.
+    registerNativeDevices(client, [FAKE_SYNTH, FAKE_REVERB, GHOST], {
+      registry,
+      defaults: {
+        processorUrl: 'https://app.example/worklets/native-bridge.js',
+        pumpUrl: 'https://app.example/worklets/native-pump.js',
+        createNode: mockNodeFactory,
+        createWorker: () => ({ onmessage: null, postMessage: () => {}, terminate: () => {} }),
+      },
+    })
+  })
+  const close = async () => {
+    await built.live.close()
+    client.close()
+    for (const id of [SYNTH_ID, REVERB_ID, `native:${GHOST.id}`]) {
+      if (built.live.engine.devices.has(id)) built.live.engine.devices.unregister(id)
+    }
+  }
+  return { ...built, host, client, close }
+}
+
+/** The fake host's slot for the plug-in a device stands for. */
+function slotOf(host: FakePluginHost, device: unknown) {
+  const slot = host.slots.get((device as NativeDevice).slot.slot)
+  if (!slot) throw new Error('the host has no such slot')
+  return slot
+}
+
+describe('LiveEngine hosted plug-ins', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps what a plug-in instrument holds besides its knobs in the arrangement, with no undo step', async () => {
+    vi.useFakeTimers()
+    const { live, host, close } = await buildWithHost()
+    await expect(live.setInstrument(SYNTH_ID)).resolves.toBe(true)
+    const synth = live.synth.device
+    expect(synth).toBeInstanceOf(NativeDevice)
+    // Read as soon as the plug-in is there: the state it starts on.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: SYNTH_ID, state: FAKE_STATE })
+
+    // The person loads a sample in the plug-in's own window: no knob moves, the plug-in says its state changed.
+    slotOf(host, synth).state = 'YSBzYW1wbGU='
+    host.emit('stateChanged', { slot: (synth as NativeDevice).slot.slot })
+    await vi.advanceTimersByTimeAsync(600)
+    expect(instrumentOf(live.document.score)?.state).toBe('YSBzYW1wbGU=')
+    // Undo takes the pick back, not the plug-in's own goings-on.
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.document.canUndo).toBe(false)
+    await close()
+  })
+
+  it('opens a saved arrangement with each plug-in on the state it was saved with', async () => {
+    const first = await buildWithHost()
+    await first.live.setInstrument(SYNTH_ID)
+    await edit(first.live, {
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'verb-1', deviceId: REVERB_ID, params: {}, bypass: false },
+    })
+    slotOf(first.host, first.live.synth.device).state = 'YSBzYW1wbGU='
+    slotOf(first.host, first.live.engine.master.inserts.at(-1)).state = 'YSBjdXJ2ZQ=='
+    // The window is closing: nothing announced those changes, so they are read now.
+    await expect(first.live.capturePluginState()).resolves.toBe(2)
+    await expect(first.live.capturePluginState()).resolves.toBe(0)
+    const saved = first.live.document.serialize()
+    await first.close()
+
+    const reopened = await buildWithHost(new ScoreDocument(parseScore(saved)))
+    expect(reopened.live.unplayable).toBeNull()
+    expect(reopened.live.instrumentId).toBe(SYNTH_ID)
+    expect(slotOf(reopened.host, reopened.live.synth.device)).toMatchObject({
+      plugin: FAKE_SYNTH.id,
+      state: 'YSBzYW1wbGU=',
+    })
+    expect(slotOf(reopened.host, reopened.live.engine.master.inserts.at(-1))).toMatchObject({
+      plugin: FAKE_REVERB.id,
+      state: 'YSBjdXJ2ZQ==',
+    })
+    // Loaded with what was saved, so there was nothing to read back.
+    expect(reopened.live.document.serialize()).toBe(saved)
+    await reopened.close()
+  })
+
+  it('goes back to the instrument it had when a plug-in instrument does not load, and says why', async () => {
+    const { live, close } = await buildWithHost()
+    const before = live.document.serialize()
+    await expect(live.setInstrument(`native:${GHOST.id}`)).rejects.toThrow(
+      /Ghost Synth did not load: .*It plays nothing and its settings are kept\./,
+    )
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.document.serialize()).toBe(before)
+    expect(live.document.canUndo).toBe(false)
+    // A plug-in that is an effect is not something the keys can play.
+    await expect(live.setInstrument(REVERB_ID)).rejects.toThrow(/not an instrument/)
+    expect(live.document.serialize()).toBe(before)
+    await close()
+  })
+
+  it('loads nothing of a preset whose plug-in instrument does not load, and says why', async () => {
+    const { live, close } = await buildWithHost()
+    await edit(live, {
+      type: 'device.add',
+      owner: SYNTH_TRACK,
+      device: { id: 'verb-1', deviceId: REVERB_ID, params: {}, bypass: false },
+    })
+    const before = live.document.serialize()
+    const preset: Patch = {
+      id: 'ghost-pad',
+      name: 'Ghost pad',
+      instrument: { deviceId: `native:${GHOST.id}`, params: {} },
+      effects: [],
+    }
+    await expect(live.loadPreset(preset)).rejects.toThrow(/Ghost Synth did not load/)
+    // The sine and the effect after it are still what the keys play.
+    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.synth.device.id).toBe(BUILT_IN_INSTRUMENT)
+    expect(live.effectIds('instrument')).toEqual([REVERB_ID])
+    expect(live.document.serialize()).toBe(before)
+    await close()
   })
 })
 
@@ -1943,7 +2371,7 @@ describe('LiveEngine previews and rendered samples', () => {
     expect(loaded.durationSec).toBe(1)
     expect(loaded.peaks?.min).toHaveLength(512)
     expect(live.sample(1_000_000_101)).toBe(loaded)
-    expect(grains[0].device.loadSample).toHaveBeenCalledTimes(1)
+    expect(grains.at(-1)!.device.loadSample).toHaveBeenCalledTimes(1)
     // It gets a track like any decoded sample.
     await addSound(live, 1_000_000_101)
     expect(live.brushTracks().map((channel) => channel.sampleId)).toEqual([1_000_000_101])

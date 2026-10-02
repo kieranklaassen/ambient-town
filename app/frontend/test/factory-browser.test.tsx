@@ -10,7 +10,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { Patch, PlanarAudio } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, type Patch, type PlanarAudio } from '@kieranklaassen/live-mix'
 import { FACTORY_CHAIN_CATEGORIES, FACTORY_PRESET_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 
 import { CHAINS, PRESETS, SINE_PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
@@ -1152,13 +1152,24 @@ describe('useFactory', () => {
   /** An engine that keeps each channel's effects as registry ids and says when they change. */
   function fakeEngine() {
     const listeners = new Set<() => void>()
+    const renders = new Set<() => void>()
     const effects = new Map<string, string[]>()
     const key = (channel: string, sampleId: number | null = null) =>
       channel === 'sound' ? `sound:${sampleId}` : channel
     const engine = {
       context: { sampleRate: 48000 },
       renderCount: 0,
-      onRendered: () => () => {},
+      onRendered: (listener: () => void) => {
+        renders.add(listener)
+        return () => renders.delete(listener)
+      },
+      instrumentId: 'sine',
+      /** What a pick in the instrument list, a preset or an undo does. */
+      setInstrumentId(id: string) {
+        engine.instrumentId = id
+        engine.renderCount += 1
+        for (const listener of [...renders]) listener()
+      },
       effectHost: () => ({
         pinned: 0,
         host: {
@@ -1181,6 +1192,7 @@ describe('useFactory', () => {
       }),
       loadPreset: vi.fn(async (loaded: Patch) => {
         engine.setEffects('instrument', loaded.effects.map((effect) => effect.deviceId))
+        engine.setInstrumentId(loaded.instrument!.deviceId)
         return 'swapped' as const
       }),
       sample: () => undefined,
@@ -1218,7 +1230,7 @@ describe('useFactory', () => {
   it('loads a chain onto the channel shown and marks it while its effects are the ones there', async () => {
     const { engine, hook } = setup()
     await act(() => hook.result.current.loadChain(chain))
-    expect(engine.loadChain).toHaveBeenCalledWith('master', chain, null)
+    expect(engine.loadChain).toHaveBeenCalledWith('master', chain, null, undefined)
     expect(hook.result.current.chainId).toBe(chain.id)
 
     // Another channel has its own chain, or none.
@@ -1269,7 +1281,7 @@ describe('useFactory', () => {
     expect(onSoundNeeded.mock.invocationCallOrder[0]).toBeLessThan(
       engine.loadChain.mock.invocationCallOrder[0],
     )
-    expect(engine.loadChain).toHaveBeenCalledWith('sound', otherChain, 7)
+    expect(engine.loadChain).toHaveBeenCalledWith('sound', otherChain, 7, undefined)
     expect(hook.result.current.chainId).toBe(otherChain.id)
   })
 
@@ -1308,9 +1320,9 @@ describe('useFactory', () => {
   it('loads a preset, shows the Instrument channel, and unmarks it when the instrument changes', async () => {
     const { engine, hook, onChannelChange, onInstrumentLoading, onPresetLoaded } = setup()
     await act(() => hook.result.current.loadPreset(preset))
-    expect(engine.loadPreset).toHaveBeenCalledWith(preset)
+    expect(engine.loadPreset).toHaveBeenCalledWith(preset, undefined)
     expect(onInstrumentLoading.mock.calls).toEqual([[preset.instrument.deviceId], [null]])
-    expect(onPresetLoaded).toHaveBeenCalledWith(true)
+    expect(onPresetLoaded).toHaveBeenCalledWith()
     expect(onChannelChange).toHaveBeenCalledWith('instrument')
     expect(hook.result.current.presetId).toBe(preset.id)
 
@@ -1320,9 +1332,23 @@ describe('useFactory', () => {
     act(() => engine.setEffects('instrument', preset.effects.map((effect) => effect.deviceId)))
     expect(hook.result.current.presetId).toBe(preset.id)
 
+    // Another instrument under the keys, by an undo say: its effects alone are not the preset.
+    act(() => engine.setInstrumentId('string-machine'))
+    expect(hook.result.current.presetId).toBeNull()
+    act(() => engine.setInstrumentId(preset.instrument.deviceId))
+    expect(hook.result.current.presetId).toBe(preset.id)
+
     // Another instrument picked in the list.
     act(() => hook.result.current.clearPreset())
     expect(hook.result.current.presetId).toBeNull()
+  })
+
+  it('loads in the name of whoever asked, so an agent\'s load is the agent\'s edit', async () => {
+    const { engine, hook } = setup()
+    await act(() => hook.result.current.loadPreset(preset, AGENT_AUTHOR))
+    expect(engine.loadPreset).toHaveBeenCalledWith(preset, AGENT_AUTHOR)
+    await act(() => hook.result.current.loadChain(chain, { channel: 'master', sound: null }, AGENT_AUTHOR))
+    expect(engine.loadChain).toHaveBeenCalledWith('master', chain, null, AGENT_AUTHOR)
   })
 
   it('leaves the marks alone when a later pick took over a preset that was loading', async () => {
