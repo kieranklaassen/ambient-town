@@ -1217,6 +1217,35 @@ describe('export_audio', () => {
     }
   })
 
+  it('exports with the fade in it is given, which the Fade in row then shows', async () => {
+    const host = hostThatExports()
+    await paint(host)
+    await call(host, 'export_audio', { fadeIn: 'layers', fadeInSec: 45 })
+    expect(host.page).toMatchObject({ exportFadeIn: 'layers', exportFadeInSec: 45 })
+    // Left out, the row's choice and its seconds stand; with a fade-out the file has both.
+    await call(host, 'export_audio', { shape: 'fade-out', fadeSec: 10 })
+    await call(host, 'export_audio', { fadeIn: 'whole' })
+    expect(host.page).toMatchObject({ exportShape: 'fade-out', exportFadeIn: 'whole', exportFadeInSec: 45 })
+    // A loop has none, and the answer says so; the choice is kept for the next file that can.
+    expect(await call(host, 'export_audio', { shape: 'loop' })).toMatchObject({
+      shape: 'loop',
+      note: 'A loop has no fade in: the file starts where its end leaves off.',
+    })
+    expect(host.page.exportFadeIn).toBe('whole')
+    expect(await call(host, 'export_audio', { shape: 'one-shot', fadeIn: 'off' })).not.toHaveProperty('note')
+    expect(host.log).toEqual([
+      'export in by layer 45 s',
+      'export fade 10 s in by layer 45 s',
+      'export fade 10 s in 45 s',
+      'export loop',
+      'export',
+    ])
+    for (const fadeInSec of [0, 121, 2.5]) {
+      expect(await refusal(host, 'export_audio', { fadeInSec })).toContain('do not fit export_audio')
+    }
+    expect(await refusal(host, 'export_audio', { fadeIn: 'layer' })).toContain('do not fit export_audio')
+  })
+
   it('exports as many passes as it is given, which the Passes field then shows', async () => {
     const host = hostThatExports()
     await paint(host)

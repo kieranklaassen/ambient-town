@@ -10,8 +10,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { ScoreDocument } from '@kieranklaassen/live-mix'
+
 import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_SEC, type BounceOptions, type Rendered } from '@/audio/bounce'
+import { createArrangementScore, soundOps } from '@/audio/arrangement-score'
 import { NO_NOTES } from '@/audio/bounce-notes'
+import { FADE_IN_MAX_SEC, FADE_IN_SEC } from '@/audio/fade-in'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MAX_EXPORT_PASSES } from '@/audio/passes'
 import { realignPlan } from '@/audio/realign'
@@ -33,8 +37,10 @@ import {
   type ExportFile,
   type ExportResult,
 } from '@/pages/live/export-file'
+import { arrangementOps } from '@/pages/live/arrangement'
 import { runExport, type ExportProgress } from '@/pages/live/export-job'
 import ExportPanel, {
+  fadeInLine,
   formatLine,
   lengthLine,
   progressLine,
@@ -42,14 +48,18 @@ import ExportPanel, {
   shapeLine,
 } from '@/pages/live/export-panel'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys } from '@/pages/live/keymap'
+import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import {
   DEFAULT_EXPORT_SETTINGS,
   comesRoundAt,
   exportLengthSec,
   exportShapeWords,
+  fadeInFor,
+  fadeInSecFor,
   formatFiles,
   passesToComeRound,
   readStoredExportChoices,
+  steppedFadeInSec,
   steppedFadeSec,
   storeExportChoices,
   type ExportSettings,
@@ -74,8 +84,9 @@ function file(format: 'wav' | 'mp3', bytes: number): ExportFile {
 function result(overrides: Partial<ExportResult> = {}): ExportResult {
   return {
     files: [file('wav', 2_400_000), file('mp3', 240_000)],
-    settings: { format: 'both', shape: 'one-shot', passes: 2, fadeSec: 20 },
+    settings: { format: 'both', shape: 'one-shot', passes: 2, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 },
     durationSec: 71.4,
+    fadeInLayers: 0,
     peak: 0.7,
     truePeak: 0.71,
     integratedLufs: -18.24,
@@ -196,7 +207,7 @@ describe('ExportPanel', () => {
   })
 
   it('takes a fade in whole seconds, and steps it by five', () => {
-    const fading = (fadeSec: number): ExportSettings => ({ format: 'wav', shape: 'fade-out', passes: 2, fadeSec })
+    const fading = (fadeSec: number): ExportSettings => ({ ...DEFAULT_EXPORT_SETTINGS, shape: 'fade-out', passes: 2, fadeSec })
     const { onSettingsChange, view, props } = panel({ settings: fading(20) })
     const field = screen.getByTestId('export-fade') as HTMLInputElement
     expect(field.value).toBe('20')
@@ -278,7 +289,7 @@ describe('ExportPanel', () => {
     view.rerender(
       <div data-lm-theme="graphite">
         <div className="al-bar">
-          <ExportPanel {...props} settings={{ format: 'wav', shape: 'loop', passes: 1, fadeSec: 20 }} />
+          <ExportPanel {...props} settings={{ format: 'wav', shape: 'loop', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 }} />
         </div>
       </div>,
     )
@@ -294,7 +305,7 @@ describe('ExportPanel', () => {
       setFieldTempo(60)
       expect(exportLengthSec(1)).toBe(64)
       expect(lengthLine({ shape: 'loop', passes: 3 })).toBe('3:12')
-      panel({ settings: { format: 'wav', shape: 'one-shot', passes: 2, fadeSec: 20 } })
+      panel({ settings: { format: 'wav', shape: 'one-shot', passes: 2, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 } })
       expect(text('export-length-line')).toBe('2:08 + tail')
     } finally {
       setFieldTempo(DEFAULT_BPM)
@@ -444,7 +455,7 @@ describe('ExportPanel', () => {
       }),
       revokeObjectURL: vi.fn(),
     })
-    const last = result({ settings: { format: 'both', shape: 'loop', passes: 1, fadeSec: 20 } })
+    const last = result({ settings: { format: 'both', shape: 'loop', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 } })
     panel({ result: last })
 
     fireEvent.click(button('export-play-wav'))
@@ -475,7 +486,7 @@ describe('ExportPanel', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
     Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:file'), revokeObjectURL: vi.fn() })
-    const last = result({ settings: { format: 'both', shape: 'loop', passes: 1, fadeSec: 20 } })
+    const last = result({ settings: { format: 'both', shape: 'loop', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 } })
     const { view, props } = panel({ result: last })
     const show = (next: Partial<PanelProps>) =>
       view.rerender(
@@ -540,22 +551,97 @@ describe('ExportPanel', () => {
     expect(text('upload-mp3')).toBe('2 to send')
   })
 
+  it('offers a fade in: off, the whole piece or by layer, with its seconds once it is on', () => {
+    const { onSettingsChange, view, props } = panel()
+    expect(button('export-fade-in-off').getAttribute('aria-checked')).toBe('true')
+    expect(['off', 'whole', 'layers'].map((value) => text(`export-fade-in-${value}`))).toEqual([
+      'Off',
+      'Whole piece',
+      'By layer',
+    ])
+    // Off: the file starts as the piece does, and there is nothing to set.
+    expect(screen.queryByTestId('export-fade-in-sec')).toBeNull()
+    expect(screen.queryByTestId('export-fade-in-line')).toBeNull()
+    fireEvent.click(button('export-fade-in-layers'))
+    expect(onSettingsChange).toHaveBeenLastCalledWith({ fadeIn: 'layers' })
+    expect(button('export-fade-in-layers').getAttribute('data-lm-info')).toContain('cut in three by height')
+
+    view.rerender(
+      <div data-lm-theme="graphite">
+        <div className="al-bar">
+          <ExportPanel {...props} settings={{ ...DEFAULT_EXPORT_SETTINGS, fadeIn: 'layers' }} />
+        </div>
+      </div>,
+    )
+    expect(button('export-fade-in-layers').getAttribute('aria-checked')).toBe('true')
+    const field = screen.getByTestId('export-fade-in-sec') as HTMLInputElement
+    expect(field.value).toBe(String(FADE_IN_SEC))
+    expect(field.max).toBe(String(FADE_IN_MAX_SEC))
+    expect(text('export-fade-in-line')).toBe(
+      'The back of the field comes in first, then the front, then the middle, each on a slow fade. All of it is there after 30 seconds.',
+    )
+    // Coming in adds nothing to the file's length.
+    expect(text('export-length-line')).toBe('0:32 + tail')
+    fireEvent.click(button('export-fade-in-longer'))
+    expect(onSettingsChange).toHaveBeenLastCalledWith({ fadeInSec: 35 })
+    fireEvent.click(button('export-fade-in-shorter'))
+    expect(onSettingsChange).toHaveBeenLastCalledWith({ fadeInSec: 25 })
+    fireEvent.change(field, { target: { value: '42' } })
+    expect(onSettingsChange).toHaveBeenLastCalledWith({ fadeInSec: 42 })
+    const calls = onSettingsChange.mock.calls.length
+    for (const typed of ['', '0', String(FADE_IN_MAX_SEC + 1), '2.5']) {
+      fireEvent.change(field, { target: { value: typed } })
+    }
+    expect(onSettingsChange).toHaveBeenCalledTimes(calls)
+  })
+
+  it('says what a fade in does to the start of the file', () => {
+    const settings = { ...DEFAULT_EXPORT_SETTINGS, passes: 2 }
+    expect(fadeInLine(settings)).toBeNull()
+    expect(fadeInLine({ ...settings, fadeIn: 'whole', fadeInSec: 20 })).toBe(
+      'The whole file comes up from silence over 20 seconds.',
+    )
+    expect(fadeInLine({ ...settings, fadeIn: 'whole', fadeInSec: 1 })).toContain('over 1 second.')
+    // Never longer than the passes: one pass is 32 s.
+    expect(fadeInLine({ ...settings, passes: 1, fadeIn: 'layers', fadeInSec: 120 })).toContain('after 32 seconds.')
+    expect(fadeInLine({ ...settings, shape: 'fade-out', fadeIn: 'layers', fadeInSec: 120 })).toContain(
+      'after 64 seconds.',
+    )
+  })
+
+  it('has no fade in for a loop, and says why', () => {
+    panel({ settings: { ...DEFAULT_EXPORT_SETTINGS, shape: 'loop', fadeIn: 'layers' } })
+    // The choice is kept for the other shapes, and cannot be turned here.
+    expect(button('export-fade-in-layers').getAttribute('aria-checked')).toBe('true')
+    expect(['off', 'whole', 'layers'].every((value) => button(`export-fade-in-${value}`).disabled)).toBe(true)
+    expect(screen.queryByTestId('export-fade-in-sec')).toBeNull()
+    expect(text('export-fade-in-line')).toBe('A loop has no fade in: its start follows its end.')
+    expect(button('export-fade-in-layers').getAttribute('data-lm-info')).toContain('A loop has no fade in')
+    cleanup()
+    // With the fade in off there is nothing to say about it.
+    panel({ settings: { ...DEFAULT_EXPORT_SETTINGS, shape: 'loop' } })
+    expect(screen.queryByTestId('export-fade-in-line')).toBeNull()
+  })
+
   it('says in the info view what every control does, in every state', () => {
     const states: Partial<PanelProps>[] = [
       {},
       { enabled: false },
       { open: false },
-      { settings: { format: 'both', shape: 'loop', passes: 3, fadeSec: 20 } },
-      { settings: { format: 'wav', shape: 'loop', passes: 3, fadeSec: 20 }, comesRound: 19 },
-      { settings: { format: 'mp3', shape: 'fade-out', passes: 5, fadeSec: 45 } },
+      { settings: { format: 'both', shape: 'loop', passes: 3, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 } },
+      { settings: { format: 'wav', shape: 'loop', passes: 3, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 }, comesRound: 19 },
+      { settings: { format: 'mp3', shape: 'fade-out', passes: 5, fadeSec: 45, fadeIn: 'off', fadeInSec: 30 } },
+      { settings: { ...DEFAULT_EXPORT_SETTINGS, fadeIn: 'whole' } },
+      { settings: { ...DEFAULT_EXPORT_SETTINGS, shape: 'fade-out', fadeIn: 'layers', fadeInSec: 90 } },
+      { settings: { ...DEFAULT_EXPORT_SETTINGS, shape: 'loop', fadeIn: 'layers' } },
       {
-        settings: { format: 'wav', shape: 'fade-out', passes: 2, fadeSec: 20 },
+        settings: { format: 'wav', shape: 'fade-out', passes: 2, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 },
         startedAt: 0,
         progress: { phase: 'rendering', fraction: 0.2, renderedSec: 12, totalSec: 84 },
       },
       { startedAt: 0, progress: { phase: 'encoding', fraction: 0.9, renderedSec: 64, totalSec: 64 } },
       { result: result() },
-      { result: result({ settings: { format: 'both', shape: 'loop', passes: 1, fadeSec: 20 } }), error: 'It failed.' },
+      { result: result({ settings: { format: 'both', shape: 'loop', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 } }), error: 'It failed.' },
     ]
     for (const state of states) {
       const { view } = panel(state)
@@ -587,27 +673,58 @@ describe('export settings', () => {
   }
 
   it('starts as a WAV of one pass, played once', () => {
-    expect(DEFAULT_EXPORT_SETTINGS).toEqual({ format: 'wav', shape: 'one-shot', passes: 1, fadeSec: 20 })
-    expect(readStoredExportChoices(null)).toEqual({ format: 'wav', shape: 'one-shot', fadeSec: 20 })
+    expect(DEFAULT_EXPORT_SETTINGS).toEqual({
+      format: 'wav',
+      shape: 'one-shot',
+      passes: 1,
+      fadeSec: 20,
+      fadeIn: 'off',
+      fadeInSec: 30,
+    })
+    expect(readStoredExportChoices(null)).toEqual({ format: 'wav', shape: 'one-shot', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
   })
 
   it('keeps the format, the shape and the fade in the browser', () => {
     const storage = memory()
-    storeExportChoices(storage, { format: 'both', shape: 'loop', fadeSec: 20 })
-    expect(readStoredExportChoices(storage)).toEqual({ format: 'both', shape: 'loop', fadeSec: 20 })
+    storeExportChoices(storage, { format: 'both', shape: 'loop', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
+    expect(readStoredExportChoices(storage)).toEqual({ format: 'both', shape: 'loop', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     expect([...storage.data.keys()]).toEqual(['ambient-live.export'])
-    storeExportChoices(storage, { format: 'mp3', shape: 'fade-out', fadeSec: 45 })
-    expect(readStoredExportChoices(storage)).toEqual({ format: 'mp3', shape: 'fade-out', fadeSec: 45 })
+    storeExportChoices(storage, { format: 'mp3', shape: 'fade-out', fadeSec: 45, fadeIn: 'off', fadeInSec: 30 })
+    expect(readStoredExportChoices(storage)).toEqual({ format: 'mp3', shape: 'fade-out', fadeSec: 45, fadeIn: 'off', fadeInSec: 30 })
+  })
+
+  it('keeps how an export comes in, and for how long', () => {
+    const storage = memory()
+    const choices = { format: 'wav', shape: 'fade-out', fadeSec: 20, fadeIn: 'layers', fadeInSec: 45 } as const
+    storeExportChoices(storage, choices)
+    expect(readStoredExportChoices(storage)).toEqual(choices)
+    // Choices kept before there was a fade in, and ones it does not know, are the default: off, thirty seconds.
+    storage.setItem('ambient-live.export', JSON.stringify({ format: 'wav', shape: 'fade-out', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 }))
+    expect(readStoredExportChoices(storage)).toMatchObject({ fadeIn: 'off', fadeInSec: FADE_IN_SEC })
+    storage.setItem('ambient-live.export', JSON.stringify({ fadeIn: 'sideways', fadeInSec: '12' }))
+    expect(readStoredExportChoices(storage)).toMatchObject({ fadeIn: 'off', fadeInSec: FADE_IN_SEC })
+    storage.setItem('ambient-live.export', JSON.stringify({ fadeIn: 'whole', fadeInSec: 900 }))
+    expect(readStoredExportChoices(storage)).toMatchObject({ fadeIn: 'whole', fadeInSec: FADE_IN_MAX_SEC })
+    // Its − and + move on the fives, within its own bounds.
+    expect(steppedFadeInSec(30, 1)).toBe(35)
+    expect(steppedFadeInSec(32, -1)).toBe(30)
+    expect(steppedFadeInSec(FADE_IN_MAX_SEC, 1)).toBe(FADE_IN_MAX_SEC)
+    expect(steppedFadeInSec(3, -1)).toBe(1)
+    // A loop has none, and one is never longer than the passes.
+    expect(fadeInFor({ shape: 'loop', fadeIn: 'layers' })).toBe('off')
+    expect(fadeInFor({ shape: 'fade-out', fadeIn: 'layers' })).toBe('layers')
+    expect(fadeInSecFor({ passes: 1, fadeInSec: 120 })).toBe(32)
+    expect(fadeInSecFor({ passes: 5, fadeInSec: 120 })).toBe(120)
   })
 
   it('reads choices kept before there was a fade, and a fade that is none, as the default fade', () => {
     const storage = memory()
     storage.setItem('ambient-live.export', JSON.stringify({ format: 'both', shape: 'loop' }))
-    expect(readStoredExportChoices(storage)).toEqual({ format: 'both', shape: 'loop', fadeSec: 20 })
+    expect(readStoredExportChoices(storage)).toEqual({ format: 'both', shape: 'loop', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     storage.setItem('ambient-live.export', JSON.stringify({ format: 'wav', shape: 'fade-out', fadeSec: '30' }))
-    expect(readStoredExportChoices(storage)).toEqual({ format: 'wav', shape: 'fade-out', fadeSec: 20 })
+    expect(readStoredExportChoices(storage)).toEqual({ format: 'wav', shape: 'fade-out', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     // One out of bounds is brought inside them.
-    storage.setItem('ambient-live.export', JSON.stringify({ format: 'wav', shape: 'fade-out', fadeSec: 900 }))
+    storage.setItem('ambient-live.export', JSON.stringify({ format: 'wav', shape: 'fade-out', fadeSec: 900, fadeIn: 'off', fadeInSec: 30 }))
     expect(readStoredExportChoices(storage).fadeSec).toBe(BOUNCE_FADE_MAX_SEC)
     storage.setItem('ambient-live.export', JSON.stringify({ format: 'wav', shape: 'fade-out', fadeSec: 0.2 }))
     expect(readStoredExportChoices(storage).fadeSec).toBe(1)
@@ -616,11 +733,11 @@ describe('export settings', () => {
   it('reads what it does not know as the default', () => {
     const storage = memory()
     storage.setItem('ambient-live.export', JSON.stringify({ format: 'flac', shape: 'loop' }))
-    expect(readStoredExportChoices(storage)).toEqual({ format: 'wav', shape: 'loop', fadeSec: 20 })
+    expect(readStoredExportChoices(storage)).toEqual({ format: 'wav', shape: 'loop', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     storage.setItem('ambient-live.export', 'not json')
-    expect(readStoredExportChoices(storage)).toEqual({ format: 'wav', shape: 'one-shot', fadeSec: 20 })
+    expect(readStoredExportChoices(storage)).toEqual({ format: 'wav', shape: 'one-shot', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     storage.setItem('ambient-live.export', 'null')
-    expect(readStoredExportChoices(storage)).toEqual({ format: 'wav', shape: 'one-shot', fadeSec: 20 })
+    expect(readStoredExportChoices(storage)).toEqual({ format: 'wav', shape: 'one-shot', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     const broken = {
       getItem: () => {
         throw new Error('no storage')
@@ -629,8 +746,8 @@ describe('export settings', () => {
         throw new Error('no storage')
       },
     }
-    expect(readStoredExportChoices(broken)).toEqual({ format: 'wav', shape: 'one-shot', fadeSec: 20 })
-    expect(() => storeExportChoices(broken, { format: 'mp3', shape: 'loop', fadeSec: 20 })).not.toThrow()
+    expect(readStoredExportChoices(broken)).toEqual({ format: 'wav', shape: 'one-shot', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
+    expect(() => storeExportChoices(broken, { format: 'mp3', shape: 'loop', fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })).not.toThrow()
   })
 
   it('knows the files of a format and the length of its passes', () => {
@@ -690,6 +807,8 @@ describe('runExport', () => {
             passes: options.passes,
             shape: options.shape,
             ...(options.shape === 'fade-out' ? { fadeSec: options.fadeSec } : {}),
+            ...(options.fadeIn === 'off' ? {} : { fadeIn: options.fadeIn, fadeInSec: options.fadeInSec }),
+            ...(options.heights ? { heights: [...options.heights] } : {}),
             notes: options.notes,
           })
           options.onProgress?.({ renderedSec: 0, totalSec: 64 })
@@ -704,6 +823,10 @@ describe('runExport', () => {
             shape: settings.shape,
             // The render keeps a fade within what a fade may be.
             fadeSec: settings.shape === 'fade-out' ? Math.min(BOUNCE_FADE_MAX_SEC, settings.fadeSec) : 0,
+            // The render gives a loop no fade in, and keeps one within the passes.
+            fadeIn: options.fadeIn ?? 'off',
+            fadeInSec: options.fadeIn === 'off' ? 0 : Math.min(settings.fadeInSec, settings.passes * 32),
+            fadeInLayers: options.fadeIn === 'layers' ? 2 : 0,
             peak: 0.25,
           }
           return rendered
@@ -724,7 +847,7 @@ describe('runExport', () => {
   }
 
   it('renders once and writes the WAV and the MP3 from that render, under one name', async () => {
-    const settings: ExportSettings = { format: 'both', shape: 'loop', passes: 2, fadeSec: 20 }
+    const settings: ExportSettings = { format: 'both', shape: 'loop', passes: 2, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 }
     const { deps: with_, asked } = deps(settings)
     const told: ExportProgress[] = []
     const done = await runExport(live, settings, NO_NOTES, (progress) => told.push(progress), with_)
@@ -765,12 +888,12 @@ describe('runExport', () => {
   })
 
   it('writes only the file that is asked for', async () => {
-    const wav = deps({ format: 'wav', shape: 'one-shot', passes: 1, fadeSec: 20 })
+    const wav = deps({ format: 'wav', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
     const mp3Called = vi.spyOn(wav.deps, 'mp3')
     const told: ExportProgress[] = []
     const only = await runExport(
       live,
-      { format: 'wav', shape: 'one-shot', passes: 1, fadeSec: 20 },
+      { format: 'wav', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 },
       NO_NOTES,
       (progress) => told.push(progress),
       wav.deps,
@@ -781,13 +904,13 @@ describe('runExport', () => {
     expect(told.find((progress) => progress.renderedSec === 32)?.fraction).toBe(0.45)
     expect(told[told.length - 1].fraction).toBe(1)
 
-    const mp3 = deps({ format: 'mp3', shape: 'one-shot', passes: 1, fadeSec: 20 })
-    const lossy = await runExport(live, { format: 'mp3', shape: 'one-shot', passes: 1, fadeSec: 20 }, NO_NOTES, undefined, mp3.deps)
+    const mp3 = deps({ format: 'mp3', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 })
+    const lossy = await runExport(live, { format: 'mp3', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 }, NO_NOTES, undefined, mp3.deps)
     expect(lossy.files.map((written) => written.name)).toEqual(['ambient-town-2026-10-02-0712.mp3'])
   })
 
   it('asks a fade-out for its fade, and says of the files how long the fade was', async () => {
-    const settings: ExportSettings = { format: 'wav', shape: 'fade-out', passes: 5, fadeSec: 45 }
+    const settings: ExportSettings = { format: 'wav', shape: 'fade-out', passes: 5, fadeSec: 45, fadeIn: 'off', fadeInSec: 30 }
     const { deps: with_, asked } = deps(settings)
     const done = await runExport(live, settings, NO_NOTES, undefined, with_)
     expect(asked).toEqual([{ passes: 5, shape: 'fade-out', fadeSec: 45, notes: NO_NOTES }])
@@ -799,9 +922,64 @@ describe('runExport', () => {
     expect((await runExport(live, long, NO_NOTES, undefined, longer.deps)).settings.fadeSec).toBe(BOUNCE_FADE_MAX_SEC)
 
     // Another shape has no fade; the one the panel keeps for later stays as it is.
-    const loop: ExportSettings = { format: 'wav', shape: 'loop', passes: 2, fadeSec: 45 }
+    const loop: ExportSettings = { format: 'wav', shape: 'loop', passes: 2, fadeSec: 45, fadeIn: 'off', fadeInSec: 30 }
     const looped = deps(loop)
     expect((await runExport(live, loop, NO_NOTES, undefined, looped.deps)).settings).toEqual(loop)
+  })
+
+  it('asks for the fade in, hands a build by layer the height of every stroke, and says what the file got', async () => {
+    const whole: ExportSettings = { ...DEFAULT_EXPORT_SETTINGS, fadeIn: 'whole', fadeInSec: 45 }
+    const first = deps(whole)
+    const done = await runExport(live, whole, NO_NOTES, undefined, first.deps)
+    // One fade over the whole file needs no heights.
+    expect(first.asked).toEqual([{ passes: 1, shape: 'one-shot', fadeIn: 'whole', fadeInSec: 45, notes: NO_NOTES }])
+    // One pass is 32 s: the fade in is held to it, and the files say so.
+    expect(done.settings).toEqual({ ...whole, fadeInSec: 32 })
+    expect(done.fadeInLayers).toBe(0)
+    expect(summarizeExport(done).fadeIn).toEqual({ how: 'whole', sec: 32 })
+
+    // By layer: where each stroke sits on the field goes with it, read off the piece.
+    const document = new ScoreDocument(createArrangementScore())
+    const stroke = (id: string, row: number, rows: number): SampleRegion => ({
+      ...createSampleRegion({ sampleId: 7, name: 'Rain', url: '/rain.wav', startSec: 0, sourceDurationSec: 10 }),
+      id,
+      row,
+      rows,
+    })
+    document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Rain' }) })
+    document.apply({
+      type: 'batch',
+      ops: arrangementOps(document.score, [stroke('top', 0, 2), stroke('low', 20, 4)]),
+    })
+    const painted = { document } as unknown as LiveEngine
+    const layers: ExportSettings = { ...DEFAULT_EXPORT_SETTINGS, passes: 2, fadeIn: 'layers', fadeInSec: 40 }
+    const second = deps(layers)
+    const built = await runExport(painted, layers, NO_NOTES, undefined, second.deps)
+    expect(second.asked).toEqual([
+      {
+        passes: 2,
+        shape: 'one-shot',
+        fadeIn: 'layers',
+        fadeInSec: 40,
+        // The middle of each stroke, in rows from the top.
+        heights: [
+          ['top', 1],
+          ['low', 22],
+        ],
+        notes: NO_NOTES,
+      },
+    ])
+    expect(built.settings).toEqual(layers)
+    expect(built.fadeInLayers).toBe(2)
+    expect(summarizeExport(built).fadeIn).toEqual({ how: 'layers', sec: 40, layers: 2 })
+
+    // A loop is asked for none; the choice the panel keeps for the other shapes stays as it is.
+    const loop: ExportSettings = { ...layers, shape: 'loop' }
+    const third = deps(loop)
+    const looped = await runExport(painted, loop, NO_NOTES, undefined, third.deps)
+    expect(third.asked).toEqual([{ passes: 2, shape: 'loop', notes: NO_NOTES }])
+    expect(looped.settings).toEqual(loop)
+    expect(summarizeExport(looped)).not.toHaveProperty('fadeIn')
   })
 
   it('fails as the render does, with nothing written', async () => {

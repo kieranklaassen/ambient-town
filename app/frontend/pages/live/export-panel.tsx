@@ -9,6 +9,7 @@ import {
   BOUNCE_TAIL_MAX_SEC,
   clampFadeSec,
 } from '@/audio/bounce'
+import { FADE_IN_MAX_SEC, FADE_IN_MIN_SEC, clampFadeInSec } from '@/audio/fade-in'
 import { levelDb } from '@/audio/loudness'
 import { MP3_BITRATE_KBPS, mp3SampleRate } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, clampExportPasses, maxExportPasses } from '@/audio/passes'
@@ -24,12 +25,16 @@ import {
 } from './export-file'
 import type { ExportPhase, ExportProgress } from './export-job'
 import {
+  EXPORT_FADE_INS,
   EXPORT_FORMATS,
   EXPORT_SHAPES,
   FADE_STEP_SEC,
   comesRoundAt,
   exportLengthSec,
+  fadeInFor,
+  fadeInSecFor,
   formatFiles,
+  steppedFadeInSec,
   steppedFadeSec,
   type ExportSettings,
 } from './export-settings'
@@ -122,6 +127,33 @@ function shapeInfo(shape: ExportSettings['shape']): string {
     return 'A file to play once, with an ending. Every pass is heard whole, then the piece plays on while the file is turned down slowly to silence, and ends there. Fade, below, sets how many seconds that takes.'
   }
   return `A file to play once. It starts on the first pass and the reverb and delays ring out after the last, for up to ${BOUNCE_TAIL_MAX_SEC} seconds, so it ends where the sound does.`
+}
+
+/**
+ * What a fade in does to the start of the file, in a line under the choice;
+ * null when the file starts as the piece does. A loop says why it has none.
+ * The seconds are what the file gets: never more than its passes.
+ */
+export function fadeInLine(
+  settings: Pick<ExportSettings, 'shape' | 'passes' | 'fadeIn' | 'fadeInSec'>,
+): string | null {
+  if (settings.fadeIn === 'off') return null
+  if (settings.shape === 'loop') return 'A loop has no fade in: its start follows its end.'
+  // A piece shorter than a second per pass is not made; the whole seconds are what the field shows.
+  const within = secondsWords(Math.round(fadeInSecFor(settings) * 10) / 10)
+  if (settings.fadeIn === 'whole') return `The whole file comes up from silence over ${within}.`
+  return `The back of the field comes in first, then the front, then the middle, each on a slow fade. All of it is there after ${within}.`
+}
+
+/** What a fade in's cell says in the info view. */
+function fadeInInfo(fadeIn: ExportSettings['fadeIn']): string {
+  if (fadeIn === 'whole') {
+    return 'The file starts in silence and the whole piece comes up slowly, as one turn of the fader, over the seconds set below. The piece plays as it is underneath: nothing waits.'
+  }
+  if (fadeIn === 'layers') {
+    return 'The piece builds up. What is painted is cut in three by height: the lowest strokes, at the back, come in first, then the top ones in front, then the middle. Each layer has a slow fade of its own, the next starting half-way through it. Held notes and chords come in with the first.'
+  }
+  return 'The file starts as the piece does, at full level from the first stroke.'
 }
 
 /** What a running export says on its bar. */
@@ -278,6 +310,10 @@ export default function ExportPanel({
   const [draft, setDraft] = useState<string | null>(null)
   // The same for the fade's seconds.
   const [fadeDraft, setFadeDraft] = useState<string | null>(null)
+  const [fadeInDraft, setFadeInDraft] = useState<string | null>(null)
+  // A loop starts where its end leaves off: the choice is kept for the other shapes.
+  const fadesIn = fadeInFor(settings) !== 'off'
+  const fadeInNote = fadeInLine(settings)
   // Forty, or fewer when the piece is long: an export is one buffer in memory.
   const mostPasses = maxExportPasses()
   const percent = Math.round((progress?.fraction ?? 0) * 100)
@@ -287,7 +323,7 @@ export default function ExportPanel({
   const cellInfo = exporting
     ? 'An export is running. The bar shows how far it is; the files are saved when it is done. Press to see the panel.'
     : enabled
-      ? 'Opens the export panel: a WAV, an MP3 or both, as a one shot with its tail, a loop or a fade-out, over as many passes as you like. The last export’s files stay there to play or save again.'
+      ? 'Opens the export panel: a WAV, an MP3 or both, as a one shot with its tail, a loop or a fade-out, over as many passes as you like, coming in at once, on a fade or layer by layer. The last export’s files stay there to play or save again.'
       : 'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.'
 
   return (
@@ -430,6 +466,86 @@ export default function ExportPanel({
           </div>
         </>
       )}
+
+      <p className={HEADING}>Fade in</p>
+      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Fade in">
+        {EXPORT_FADE_INS.map(({ value, label }) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={settings.fadeIn === value}
+            disabled={exporting || settings.shape === 'loop'}
+            onClick={() => onSettingsChange({ fadeIn: value })}
+            className={`al-cell flex-1 last:border-r-0 ${settings.fadeIn === value ? 'al-cell--on' : ''}`}
+            data-testid={`export-fade-in-${value}`}
+            {...infoProps(
+              value === 'off' ? 'No fade in' : `Fade in: ${label.toLowerCase()}`,
+              settings.shape === 'loop'
+                ? 'A loop has no fade in: played round and round, its start follows its end. Choose One shot or Fade out for a file that comes in slowly.'
+                : fadeInInfo(value),
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {fadesIn && (
+        <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Seconds to come in">
+          <button
+            type="button"
+            disabled={exporting || settings.fadeInSec <= FADE_IN_MIN_SEC}
+            onClick={() => onSettingsChange({ fadeInSec: steppedFadeInSec(settings.fadeInSec, -1) })}
+            className="al-cell w-10"
+            aria-label="Come in sooner"
+            data-testid="export-fade-in-shorter"
+            {...infoProps('Sooner', `The piece is all there ${FADE_STEP_SEC} seconds sooner.`)}
+          >
+            −
+          </button>
+          <label
+            className="flex w-10 items-stretch border-r border-al-border"
+            {...infoProps(
+              'Seconds to come in',
+              `How many seconds the piece takes to come in, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}: the length of the one fade, or by layer the time until the last layer is all there. It is never longer than the passes of the file, and it adds nothing to the file’s length.`,
+            )}
+          >
+            <input
+              type="number"
+              min={FADE_IN_MIN_SEC}
+              max={FADE_IN_MAX_SEC}
+              step={1}
+              disabled={exporting}
+              value={fadeInDraft ?? String(settings.fadeInSec)}
+              onChange={(event) => {
+                const typed = event.target.valueAsNumber
+                const whole = Number.isFinite(typed) && clampFadeInSec(typed) === typed
+                setFadeInDraft(whole ? null : event.target.value)
+                if (whole) onSettingsChange({ fadeInSec: typed })
+              }}
+              onBlur={() => setFadeInDraft(null)}
+              className={NUMBER_FIELD}
+              aria-label="Seconds to come in"
+              data-testid="export-fade-in-sec"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={exporting || settings.fadeInSec >= FADE_IN_MAX_SEC}
+            onClick={() => onSettingsChange({ fadeInSec: steppedFadeInSec(settings.fadeInSec, 1) })}
+            className="al-cell w-10"
+            aria-label="Come in later"
+            data-testid="export-fade-in-longer"
+            {...infoProps('Later', `The piece takes ${FADE_STEP_SEC} seconds longer to be all there: a slower build.`)}
+          >
+            +
+          </button>
+          <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
+            {settings.fadeInSec === 1 ? 'second to come in' : 'seconds to come in'}
+          </span>
+        </div>
+      )}
+      {fadeInNote && <PanelNote testId="export-fade-in-line">{fadeInNote}</PanelNote>}
 
       <p className={HEADING}>
         <span>Length</span>

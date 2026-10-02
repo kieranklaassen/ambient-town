@@ -1,8 +1,10 @@
-// What an export is asked for: the kind of file, its shape and its length.
+// What an export is asked for: the kind of file, its shape, how it comes in
+// and its length.
 // The choices are the browser's, kept from one export to the next; the piece
 // does not hold them, since one piece is exported many ways. Pure.
 
 import { BOUNCE_FADE_SEC, clampFadeSec, loopComesRound, type BounceShape } from '@/audio/bounce'
+import { FADE_IN_SEC, clampFadeInSec, isFadeIn, type FadeIn } from '@/audio/fade-in'
 import { clampExportPasses, maxExportPasses } from '@/audio/passes'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 
@@ -16,6 +18,10 @@ export interface ExportSettings {
   passes: number
   /** How long a fade-out's fade is, in seconds. Kept while another shape is chosen, which has no fade. */
   fadeSec: number
+  /** How the file comes in: as the piece is, the whole of it on one fade, or layer by layer. A loop has none. */
+  fadeIn: FadeIn
+  /** How long coming in takes, in seconds. Kept while the fade in is off. */
+  fadeInSec: number
 }
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
@@ -23,6 +29,8 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   shape: 'one-shot',
   passes: 1,
   fadeSec: BOUNCE_FADE_SEC,
+  fadeIn: 'off',
+  fadeInSec: FADE_IN_SEC,
 }
 
 export const EXPORT_FORMATS: readonly { value: ExportFormat; label: string }[] = [
@@ -37,14 +45,39 @@ export const EXPORT_SHAPES: readonly { value: BounceShape; label: string }[] = [
   { value: 'fade-out', label: 'Fade out' },
 ]
 
+export const EXPORT_FADE_INS: readonly { value: FadeIn; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'whole', label: 'Whole piece' },
+  { value: 'layers', label: 'By layer' },
+]
+
 /** How far the fade's − and + move it: a fade is set in seconds and heard in fives. */
 export const FADE_STEP_SEC = 5
 
-/** The fade one step shorter or longer, on the fives: 12 goes down to 10 and up to 15. */
-export function steppedFadeSec(fadeSec: number, direction: -1 | 1): number {
+/** The fade one step shorter or longer, on the fives: 12 goes down to 10 and up to 15. `clamp` is the fade's own bounds. */
+export function steppedFadeSec(
+  fadeSec: number,
+  direction: -1 | 1,
+  clamp: (sec: number) => number = clampFadeSec,
+): number {
   const on = fadeSec / FADE_STEP_SEC
   const next = direction < 0 ? Math.ceil(on) - 1 : Math.floor(on) + 1
-  return clampFadeSec(next * FADE_STEP_SEC)
+  return clamp(next * FADE_STEP_SEC)
+}
+
+/** A fade in's seconds one step shorter or longer. */
+export function steppedFadeInSec(fadeInSec: number, direction: -1 | 1): number {
+  return steppedFadeSec(fadeInSec, direction, clampFadeInSec)
+}
+
+/** The fade in an export of this shape gets: a loop starts where its end leaves off, so it has none. */
+export function fadeInFor(settings: Pick<ExportSettings, 'shape' | 'fadeIn'>): FadeIn {
+  return settings.shape === 'loop' ? 'off' : settings.fadeIn
+}
+
+/** How long coming in takes in an export of these passes: never longer than they are. */
+export function fadeInSecFor(settings: Pick<ExportSettings, 'passes' | 'fadeInSec'>): number {
+  return Math.min(settings.fadeInSec, exportLengthSec(settings.passes))
 }
 
 /** A shape in running text: `one shot`, `loop`, `fade out`. */
@@ -107,22 +140,25 @@ interface ChoiceStorage {
 }
 
 /** What an export is set to besides its passes, which are kept on their own (`audio/passes.ts`). */
-export type ExportChoices = Pick<ExportSettings, 'format' | 'shape' | 'fadeSec'>
+export type ExportChoices = Omit<ExportSettings, 'passes'>
 
-/** The format, shape and fade the last export was set to, in this browser; the defaults where nothing is kept. */
+/** The format, shape and fades the last export was set to, in this browser; the defaults where nothing is kept. */
 export function readStoredExportChoices(storage: ChoiceStorage | null): ExportChoices {
-  const { format, shape, fadeSec } = DEFAULT_EXPORT_SETTINGS
+  const { passes: _passes, ...defaults } = DEFAULT_EXPORT_SETTINGS
   try {
     const kept = storage?.getItem(CHOICES_KEY)
-    if (kept == null) return { format, shape, fadeSec }
-    const read = JSON.parse(kept) as { format?: unknown; shape?: unknown; fadeSec?: unknown } | null
+    if (kept == null) return defaults
+    const read = JSON.parse(kept) as Partial<Record<keyof ExportChoices, unknown>> | null
     return {
-      format: isExportFormat(read?.format) ? read.format : format,
-      shape: isExportShape(read?.shape) ? read.shape : shape,
-      fadeSec: typeof read?.fadeSec === 'number' ? clampFadeSec(read.fadeSec) : fadeSec,
+      format: isExportFormat(read?.format) ? read.format : defaults.format,
+      shape: isExportShape(read?.shape) ? read.shape : defaults.shape,
+      fadeSec: typeof read?.fadeSec === 'number' ? clampFadeSec(read.fadeSec) : defaults.fadeSec,
+      fadeIn: isFadeIn(read?.fadeIn) ? read.fadeIn : defaults.fadeIn,
+      fadeInSec:
+        typeof read?.fadeInSec === 'number' ? clampFadeInSec(read.fadeInSec) : defaults.fadeInSec,
     }
   } catch {
-    return { format, shape, fadeSec }
+    return defaults
   }
 }
 
@@ -130,7 +166,13 @@ export function storeExportChoices(storage: ChoiceStorage | null, choices: Expor
   try {
     storage?.setItem(
       CHOICES_KEY,
-      JSON.stringify({ format: choices.format, shape: choices.shape, fadeSec: choices.fadeSec }),
+      JSON.stringify({
+        format: choices.format,
+        shape: choices.shape,
+        fadeSec: choices.fadeSec,
+        fadeIn: choices.fadeIn,
+        fadeInSec: choices.fadeInSec,
+      }),
     )
   } catch {
     // Storage that cannot be written (a private window): the panel keeps its choices for the session.

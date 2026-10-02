@@ -79,7 +79,17 @@ describe('get_state', () => {
     expect(state.devices.effects).toBeNull()
     expect(state.devices.instrument).toMatchObject({ deviceId: 'sine', loading: null, error: null })
     expect(state.made).toEqual({ sounds: 0, presets: 0, chains: 0 })
-    expect(state.export).toEqual({ format: 'wav', shape: 'one-shot', passes: 1, fadeSec: 20, maxPasses: 40, rendering: false, last: null })
+    expect(state.export).toEqual({
+      format: 'wav',
+      shape: 'one-shot',
+      passes: 1,
+      fadeSec: 20,
+      fadeIn: 'off',
+      fadeInSec: 30,
+      maxPasses: 40,
+      rendering: false,
+      last: null,
+    })
     expect(state.view).toEqual({
       theme: 'graphite',
       browser: { mode: 'samples', tab: 'factory' },

@@ -21,6 +21,7 @@ import {
   type OfflineContextFactory,
   type Operation,
   type PlanarAudio,
+  type Score,
 } from '@kieranklaassen/live-mix'
 import {
   MissingNativeDevice,
@@ -88,6 +89,7 @@ import {
   type RenderProgress,
 } from './bounce'
 import { planNotes, type NoteEvent } from './bounce-notes'
+import { FADE_IN_MAX_SEC, FADE_IN_SEC } from './fade-in'
 import { DEFAULT_CHORDS, chordDrift, chordParameters } from './chords'
 import {
   BUILT_IN_INSTRUMENT,
@@ -1522,6 +1524,200 @@ describe('a bounce that fades out', () => {
     await arrange(live)
     render = (ctx) => rendered(ctx, () => BOUNCE_SILENCE_FLOOR / 2)
     await expect(bounce(live, { devices, createContext, shape: 'fade-out' })).rejects.toThrow(/silent or muted/)
+  })
+})
+
+describe('a bounce that comes in slowly', () => {
+  /** One level all the way, so what a fade does to it is the fade alone. */
+  const steady = (ctx: MockOfflineAudioContext): MockAudioBuffer => rendered(ctx, () => 0.25)
+  /** The engine a render built, to read what it was told to play. */
+  async function rendering() {
+    const { LiveEngine } = await import('./live-engine')
+    const built = vi.spyOn(LiveEngine, 'build')
+    return {
+      score: async () => {
+        const engine = (await built.mock.results[built.mock.results.length - 1].value) as LiveEngine
+        return engine.document.score
+      },
+      restore: () => built.mockRestore(),
+    }
+  }
+  const insertsOf = (score: Score, track: string): string[] =>
+    score.tracks.find((each) => each.id === track)?.strip.inserts.map((insert) => insert.id) ?? []
+  const fadesOf = (score: Score): Record<string, [number, number]> =>
+    Object.fromEntries(
+      score.lanes
+        .filter((lane) => lane.id.endsWith('-fade-in-level'))
+        .map((lane) => [
+          lane.id.replace('-fade-in-level', ''),
+          [lane.breakpoints[0].timeSec, lane.breakpoints[lane.breakpoints.length - 1].timeSec],
+        ]),
+    )
+  /** `arrange`'s strokes on the field: `a` at the top, `c` in the middle, `b` at the bottom. */
+  const heights = new Map([
+    ['a', 1],
+    ['b', 22],
+    ['c', 11],
+  ])
+
+  it('turns the whole file up from silence, and is no longer for it', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = steady
+    const plain = await bounce(live, { devices, createContext })
+    const result = await bounce(live, { devices, createContext, fadeIn: 'whole', fadeInSec: 2 })
+    expect(result).toMatchObject({ shape: 'one-shot', fadeIn: 'whole', fadeInSec: 2, fadeInLayers: 0 })
+    expect(plain).toMatchObject({ fadeIn: 'off', fadeInSec: 0, fadeInLayers: 0 })
+    expect(result.durationSec).toBe(plain.durationSec)
+    expect(offline[1].length).toBe(offline[0].length)
+    const [left, right] = result.audio.channels
+    expect(left[0]).toBe(0)
+    expect(left[SAMPLE_RATE]).toBeCloseTo(0.125, 6)
+    expect(right[SAMPLE_RATE]).toBeCloseTo(0.125, 6)
+    expect(left[2 * SAMPLE_RATE]).toBe(0.25)
+    // The strokes are where they were: the piece plays as it is under the fade.
+    expect(offline[1].sources.map((source) => source.startCalls.calls[0]?.[0])).toEqual(
+      offline[0].sources.map((source) => source.startCalls.calls[0]?.[0]),
+    )
+  })
+
+  it('takes thirty seconds unless told, and never longer than the passes', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = steady
+    const unset = await bounce(live, { devices, createContext, fadeIn: 'whole' })
+    expect(unset.fadeInSec).toBe(FADE_IN_SEC)
+    const long = await bounce(live, { devices, createContext, fadeIn: 'whole', fadeInSec: 500 })
+    expect(long.fadeInSec).toBe(LOOP_LENGTH_SEC)
+    const longer = await bounce(live, { devices, createContext, fadeIn: 'whole', fadeInSec: 500, passes: 5 })
+    expect(longer.fadeInSec).toBe(FADE_IN_MAX_SEC)
+  })
+
+  it('comes in and fades out in one file: the passes and the fade-out long', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = steady
+    const result = await bounce(live, {
+      devices,
+      createContext,
+      shape: 'fade-out',
+      passes: 2,
+      fadeSec: 2,
+      fadeIn: 'whole',
+      fadeInSec: 4,
+    })
+    expect(result).toMatchObject({ shape: 'fade-out', fadeSec: 2, fadeIn: 'whole', fadeInSec: 4 })
+    expect(result.durationSec).toBe(2 * LOOP_LENGTH_SEC + 2)
+    const [left] = result.audio.channels
+    expect(left[0]).toBe(0)
+    expect(left[2 * SAMPLE_RATE]).toBeCloseTo(0.125, 6)
+    expect(left[4 * SAMPLE_RATE]).toBe(0.25)
+    expect(left[2 * LOOP_LENGTH_SEC * SAMPLE_RATE - 1]).toBe(0.25)
+    expect(left[left.length - 1]).toBe(0)
+  })
+
+  it('leaves a loop as it is: its start follows its end', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = steady
+    const made = await rendering()
+    const result = await bounce(live, { devices, createContext, shape: 'loop', fadeIn: 'layers', fadeInSec: 8, heights })
+    expect(result).toMatchObject({ shape: 'loop', fadeIn: 'off', fadeInSec: 0, fadeInLayers: 0 })
+    expect(result.audio.channels[0][0]).toBe(0.25)
+    expect(fadesOf(await made.score())).toEqual({})
+    const whole = await bounce(live, { devices, createContext, shape: 'loop', fadeIn: 'whole', fadeInSec: 8 })
+    expect(whole.fadeIn).toBe('off')
+    expect(whole.audio.channels[0][0]).toBe(0.25)
+    made.restore()
+  })
+
+  it('brings the piece in by layer: each band of the field on a fade of its own, ahead of its effects', async () => {
+    const { ctx, live } = await build()
+    await arrange(live)
+    brush(live, 7).track.strip.addInsert(await live.engine.devices.create('delay', asAudioContext(ctx)))
+    render = steady
+    await bounce(live, { devices, createContext })
+    const made = await rendering()
+    const result = await bounce(live, { devices, createContext, fadeIn: 'layers', fadeInSec: 8, heights })
+    const score = await made.score()
+    made.restore()
+
+    expect(result).toMatchObject({ shape: 'one-shot', fadeIn: 'layers', fadeInSec: 8, fadeInLayers: 3 })
+    // The back from the start, the front half-way through its fade, the middle half-way through the front's.
+    expect(fadesOf(score)).toEqual({ 'brush-7': [0, 4], 'brush-10': [2, 6], 'brush-9': [4, 8] })
+    // Sound 7 is painted at the top and at the bottom: its top stroke plays on a track of its own.
+    const clipsOn = (track: string) =>
+      (score.tracks.find((each) => each.id === track) as { clips: Clip[] }).clips.map((played) => [
+        played.id,
+        played.sourceId,
+      ])
+    expect(clipsOn('brush-7')).toEqual([['b', '7']])
+    expect(clipsOn('brush-10')).toEqual([['a', '10']])
+    expect(clipsOn('brush-9')).toEqual([['c', '9']])
+    // The fade is a trim after the sound's own, so a level drawn on the stroke still plays under it.
+    expect(insertsOf(score, 'brush-7')).toEqual(['brush-7-trim', 'brush-7-fade-in'])
+    expect(insertsOf(score, 'brush-10')).toEqual(['brush-10-trim', 'brush-10-fade-in'])
+    const fade = score.lanes.find((lane) => lane.id === 'brush-10-fade-in-level')
+    expect(fade?.target).toEqual({ kind: 'device', device: 'brush-10-fade-in', param: 'gainDb' })
+    const own = score.lanes.find((lane) => lane.id === brushLaneId(7))?.breakpoints
+    expect(own?.map((point) => [point.timeSec, point.value])).toEqual(level.map((point) => [point.timeSec, point.value]))
+    expect(score.lanes.find((lane) => lane.id === brushLaneId(10))?.breakpoints).toEqual(own)
+    // The whole file is not turned up as well: the layers are the fade.
+    expect(result.audio.channels[0][0]).toBe(0.25)
+
+    const [plain, layered] = offline
+    // Every stroke starts where it did, and the sound's effect is on both of its tracks.
+    expect(layered.sources.map((source) => source.startCalls.calls[0]?.[0]).sort()).toEqual([0, 1.5, 2.5])
+    expect(plain.delays.length).toBeGreaterThan(0)
+    expect(layered.delays).toHaveLength(2 * plain.delays.length)
+    // The instrument does not play: it is left alone.
+    expect(insertsOf(score, 'synth')).toEqual([])
+  })
+
+  it('is one layer without the strokes’ heights', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = steady
+    const made = await rendering()
+    const result = await bounce(live, { devices, createContext, fadeIn: 'layers', fadeInSec: 8 })
+    expect(result.fadeInLayers).toBe(1)
+    expect(fadesOf(await made.score())).toEqual({ 'brush-7': [0, 8], 'brush-9': [0, 8] })
+    made.restore()
+  })
+
+  it('brings held notes and chords in with the first layer', async () => {
+    const { live } = await build()
+    await arrange(live)
+    render = renderWithNotes
+    const made = await rendering()
+    const result = await bounce(live, {
+      devices,
+      createContext,
+      hold,
+      fadeIn: 'layers',
+      fadeInSec: 8,
+      heights,
+      notes: { held: [{ note: 48, gain: null }], chords: null },
+    })
+    const score = await made.score()
+    expect(result.fadeInLayers).toBe(3)
+    expect(insertsOf(score, 'synth')).toEqual(['synth-fade-in'])
+    expect(fadesOf(score).synth).toEqual([0, 4])
+
+    // On an empty field the instrument is all there is: it takes the whole time.
+    holds = []
+    const { live: empty } = await build()
+    const alone = await bounce(empty, {
+      devices,
+      createContext,
+      hold,
+      fadeIn: 'layers',
+      fadeInSec: 8,
+      notes: { held: [{ note: 48, gain: null }], chords: null },
+    })
+    expect(alone.fadeInLayers).toBe(0)
+    expect(fadesOf(await made.score())).toEqual({ synth: [0, 8] })
+    made.restore()
   })
 })
 

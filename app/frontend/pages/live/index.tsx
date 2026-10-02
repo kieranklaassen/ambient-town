@@ -25,6 +25,7 @@ import { clampBpm } from '@/audio/tempo'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
+import { clampFadeInSec } from '@/audio/fade-in'
 import { timelineSeconds } from '@/audio/chord-player'
 import { chordNames } from '@/audio/chords'
 import {
@@ -964,11 +965,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** Sets what the export panel is set to; what is left out stays. */
   function changeExportSettings(next: Partial<ExportSettings>) {
     if (next.passes !== undefined) changeExportPasses(next.passes)
-    if (next.format === undefined && next.shape === undefined && next.fadeSec === undefined) return
+    const { passes: _passes, ...chosen } = next
+    if (Object.values(chosen).every((value) => value === undefined)) return
     const choices = {
       format: next.format ?? exportChoices.format,
       shape: next.shape ?? exportChoices.shape,
       fadeSec: next.fadeSec === undefined ? exportChoices.fadeSec : clampFadeSec(next.fadeSec),
+      fadeIn: next.fadeIn ?? exportChoices.fadeIn,
+      fadeInSec:
+        next.fadeInSec === undefined ? exportChoices.fadeInSec : clampFadeInSec(next.fadeInSec),
     }
     setExportChoices(choices)
     storeExportChoices(browserStorage(), choices)
@@ -2611,6 +2616,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     exportFormat: exportChoices.format,
     exportShape: exportChoices.shape,
     exportFadeSec: exportChoices.fadeSec,
+    exportFadeIn: exportChoices.fadeIn,
+    exportFadeInSec: exportChoices.fadeInSec,
     sounds: soundEntries,
     localFolderName,
     sampleInfo,
@@ -2767,6 +2774,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         ...exportSettings,
         ...settings,
         ...(settings.fadeSec === undefined ? {} : { fadeSec: clampFadeSec(settings.fadeSec) }),
+        ...(settings.fadeInSec === undefined
+          ? {}
+          : { fadeInSec: clampFadeInSec(settings.fadeInSec) }),
       })
     },
     saveCover: () => saveCover(soundcloud.coverJpeg),

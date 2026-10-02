@@ -30,6 +30,11 @@
 // number of seconds. Every pass asked for is heard whole, and the file ends
 // on silence where the fade does, with no tail after it.
 //
+// A one shot and a fade-out can come in slowly as well (`fade-in.ts`): the
+// whole file turned up from silence over a number of seconds, or the piece
+// built up layer by layer, each band of the field on a fade of its own. A
+// loop starts where its end leaves off, so it has no fade in.
+//
 // The instrument is in the file for what plays it without a hand on it: the
 // notes the latch holds and the generated chords. An instrument takes notes
 // as messages with no timestamp, so the render is held at each note's time,
@@ -70,10 +75,24 @@ import {
 } from '@kieranklaassen/live-mix/native'
 
 import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
+import {
+  FADE_IN_SEC,
+  FADE_IN_SILENT_DB,
+  clampFadeInSec,
+  fadeInLane,
+  fadeInto,
+  inLayers,
+  type FadeIn,
+  type FadeWindow,
+  type StrokeHeights,
+} from './fade-in'
 import { clampExportPasses, maxExportPasses, seedOf, strokeSounds } from './passes'
 import { lanePassesIn } from './realign'
 import {
+  BRUSH_TRIM_DEVICE,
+  BRUSH_TRIM_PARAM,
   REVERB_META,
+  SYNTH_TRACK,
   brushLaneId,
   brushTrackName,
   createArrangementScore,
@@ -140,6 +159,8 @@ export interface BrushState {
   automation: Breakpoint[]
   strip: StripState
   effects: DeviceState[]
+  /** The fade the sound comes in on, in a render that comes in by layer (`fade-in.ts`): a second level lane, over its own. */
+  fadeIn?: FadeWindow
 }
 
 /** What the keys play: the instrument, its settings, its mixer strip and its effects. */
@@ -155,6 +176,8 @@ export interface InstrumentState {
   effects: DeviceState[]
   /** The sound a sample instrument plays, when it has one that is decoded. */
   sample: { id: number; buffer: AudioBuffer } | null
+  /** The fade it comes in on, in a render that comes in by layer: with the first band. */
+  fadeIn?: FadeWindow
 }
 
 /** Everything a bounce needs from the running engine, copied so later edits do not reach it. */
@@ -596,12 +619,52 @@ async function createEffects(
   return created
 }
 
+/** The trim a track's fade in is played on, after the one its own level lane moves. */
+export function fadeInTrimId(track: string): string {
+  return `${track}-fade-in`
+}
+
+/**
+ * A track's fade in: a trim of its own ahead of the track's effects, silent
+ * from the first frame, and the lane that brings it up.
+ */
+function fadeInOps(track: string, window: FadeWindow): Operation[] {
+  const device = fadeInTrimId(track)
+  return [
+    {
+      type: 'device.add',
+      owner: track,
+      device: {
+        id: device,
+        deviceId: BRUSH_TRIM_DEVICE,
+        params: { [BRUSH_TRIM_PARAM]: FADE_IN_SILENT_DB },
+        bypass: false,
+      },
+    },
+    {
+      type: 'lane.add',
+      lane: {
+        id: `${device}-level`,
+        target: { kind: 'device', device, param: BRUSH_TRIM_PARAM },
+        defaultValue: 0,
+        breakpoints: fadeInLane(window),
+      },
+    },
+  ]
+}
+
 /**
  * Puts the captured strokes and level lanes into the offline engine's own
- * document, which gives each sound its track, and waits for the graph.
+ * document, which gives each sound its track, and waits for the graph. With
+ * `instrumentFadeIn`, the instrument's track gets that fade.
  */
-async function arrange(offline: LiveEngine, brushes: readonly BrushState[]): Promise<void> {
+async function arrange(
+  offline: LiveEngine,
+  brushes: readonly BrushState[],
+  instrumentFadeIn?: FadeWindow,
+): Promise<void> {
   const ops: Operation[] = []
+  if (instrumentFadeIn) ops.push(...fadeInOps(SYNTH_TRACK, instrumentFadeIn))
   for (const brush of brushes) {
     // Each sound's ops are worked out against a document the ones before it
     // have not reached yet; they only ever name their own sound, so that holds.
@@ -621,6 +684,7 @@ async function arrange(offline: LiveEngine, brushes: readonly BrushState[]): Pro
         breakpoints: brush.automation,
       })
     }
+    if (brush.fadeIn) ops.push(...fadeInOps(brushTrackName(brush.sampleId), brush.fadeIn))
   }
   if (ops.length === 0) return
   offline.document.apply({ type: 'batch', ops, label: 'Bounce' }, { history: false })
@@ -683,7 +747,7 @@ export async function applyMix(
   offline.plate.bypass = mix.plateBypass
   // The document first: nothing changes it after this, so what is added to
   // the strips by hand below is not something a later render would take off.
-  await arrange(offline, mix.brushes)
+  await arrange(offline, mix.brushes, withInstrument ? mix.instrument.fadeIn : undefined)
   for (const device of await createEffects(engine.devices, context, mix.masterEffects)) {
     engine.master.addInsert(device)
   }
@@ -864,6 +928,19 @@ export interface BounceOptions {
    * after the last pass. Default `BOUNCE_FADE_SEC`; other shapes have none.
    */
   fadeSec?: number
+  /**
+   * How the file comes in: as the piece is (the default), the whole of it on
+   * one fade, or layer by layer (`fade-in.ts`). A loop has none.
+   */
+  fadeIn?: FadeIn
+  /**
+   * How long coming in takes, in seconds: one fade's length, or until the
+   * last layer is all there. Default `FADE_IN_SEC`, and never longer than
+   * the passes.
+   */
+  fadeInSec?: number
+  /** Where each stroke sits on the field, which says what layer it is in. Without it everything painted is one layer. */
+  heights?: StrokeHeights
   /** How long a one shot's tail may ring after the end of the last pass. Default `BOUNCE_TAIL_MAX_SEC`. */
   tailSec?: number
   bitDepth?: WavBitDepth
@@ -900,6 +977,12 @@ export interface Rendered {
   shape: BounceShape
   /** How long the file's fade is, in seconds; 0 for a shape without one. */
   fadeSec: number
+  /** How the file comes in; `off` for a loop, whatever was asked. */
+  fadeIn: FadeIn
+  /** How long coming in takes, in seconds; 0 when the file comes in as the piece is. */
+  fadeInSec: number
+  /** How many layers came in one after another; 0 unless it came in by layer. */
+  fadeInLayers: number
   /** Highest sample in the file, linear; above 1 the file clips. */
   peak: number
 }
@@ -953,7 +1036,8 @@ const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampl
  * and ends on the loop's edge; a fade-out plays on past the last pass for
  * `fadeSec` while it is turned down, and ends there. With `notes`, the
  * instrument plays them over those passes (and under a fade) and lets go at
- * the end.
+ * the end. With `fadeIn`, a one shot or a fade-out comes in over `fadeInSec`:
+ * the whole file turned up, or the piece layer by layer.
  */
 export async function renderBounce(
   live: LiveEngine,
@@ -979,9 +1063,31 @@ export async function renderBounce(
     loop ? 'loop' : 'one-shot',
     leadPasses,
   )
-  const mix = { ...captured, brushes: fade ? startingBefore(unrolled, fadeEndSec) : unrolled }
+  const laid = fade ? startingBefore(unrolled, fadeEndSec) : unrolled
   const notes = options.notes ?? NO_NOTES
   const playing = hasNotes(notes)
+  // A loop starts where its end leaves off: there is nothing to come in from.
+  const fadeIn = loop ? 'off' : (options.fadeIn ?? 'off')
+  // The piece is in by the end of its passes at the latest: what comes after them is its ending.
+  const fadeInSec =
+    fadeIn === 'off'
+      ? 0
+      : Math.min(clampFadeInSec(options.fadeInSec ?? FADE_IN_SEC), passes * LOOP_LENGTH_SEC)
+  const layered =
+    fadeIn === 'layers'
+      ? inLayers(
+          laid,
+          options.heights ?? new Map(),
+          fadeInSec,
+          captured.instrument.sample ? [captured.instrument.sample.id] : [],
+        )
+      : null
+  const mix: MixState = {
+    ...captured,
+    brushes: layered?.brushes ?? laid,
+    // What is not painted comes in with the first layer.
+    instrument: layered ? { ...captured.instrument, fadeIn: layered.first } : captured.instrument,
+  }
   const arrangementSec = arrangementEndSec(mix)
   if (arrangementSec <= 0 && !playing) {
     throw new Error(
@@ -1067,6 +1173,7 @@ export async function renderBounce(
       : fade
         ? fadeOut(rendered.audio, passSec, fadeSec)
         : trimToSound(rendered.audio, { inPlace: true })
+    if (fadeIn === 'whole') fadeInto(audio, fadeInSec)
     const peak = peakOf(audio.channels)
     if (audio.channels[0].length === 0 || ((loop || fade) && peak <= BOUNCE_SILENCE_FLOOR)) {
       throw new Error('Nothing to export: every sound is silent or muted.')
@@ -1080,6 +1187,9 @@ export async function renderBounce(
       passes,
       shape,
       fadeSec,
+      fadeIn,
+      fadeInSec,
+      fadeInLayers: layered?.layers.length ?? 0,
       peak,
     }
   } finally {

@@ -303,6 +303,10 @@ export interface AgentPageState {
   exportShape: ExportSettings['shape']
   /** How many seconds a fade-out's fade takes, as the panel's Fade says; kept while another shape is chosen. */
   exportFadeSec: number
+  /** How an export comes in, as the panel's Fade in says: as the piece is, on one fade, or layer by layer. A loop has none. */
+  exportFadeIn: ExportSettings['fadeIn']
+  /** How many seconds coming in takes; kept while the fade in is off. */
+  exportFadeInSec: number
   /** Every sound the browser lists, across its tabs. */
   sounds: readonly SoundEntry[]
   localFolderName: string | null
