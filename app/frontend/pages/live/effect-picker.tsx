@@ -975,7 +975,7 @@ function AddEffect({
                       className="flex h-5 shrink-0 items-stretch border-b border-al-line text-[10px]"
                       {...infoProps(
                         'Presets',
-                        `How many presets ${cursor.name} comes with, and the one it is added on. Their names are under this line: a press picks one, and the effect then goes into the chain on it.`,
+                        `How many presets ${cursor.name} comes with, and the one that is picked. Their names are under this line. A press on a name picks it and adds nothing yet: the play cell plays it, and Add, Return or a double-click on the name puts the effect into the chain on it.`,
                       )}
                     >
                       {canPreview && preview && (
@@ -1018,7 +1018,7 @@ function AddEffect({
                         <span className="w-11 shrink-0 text-al-muted">Presets</span>
                         <span className="shrink-0 font-mono text-al-text">{cursor.presets.length}</span>
                         <span className="min-w-0 truncate text-al-dim" data-testid="pick-preset-picked">
-                          {preset !== null ? `added on ${preset}` : 'press one to add on it'}
+                          {preset !== null ? `${preset} picked, not added yet` : 'press one to pick it, twice to add'}
                         </span>
                       </p>
                     </div>
@@ -1028,7 +1028,7 @@ function AddEffect({
                       data-testid="pick-presets"
                       {...infoProps(
                         'Preset names',
-                        `The presets ${cursor.name} comes with. A press picks the one the effect is added on, and a second press lets it go again; a double-click adds the effect on it at once. Typing one of these names in the search finds the effect.`,
+                        `The presets ${cursor.name} comes with. A press picks one and adds nothing yet, so it can be heard first; Add, Return or a double-click on the name then puts the effect into the chain on it. A second press lets the preset go again. Typing one of these names in the search finds the effect.`,
                       )}
                     >
                       {cursor.presets.map((name) => {
@@ -1049,16 +1049,16 @@ function AddEffect({
                               }}
                               title={
                                 on
-                                  ? `${cursor.name} is added on ${name}. Click to add it as it starts instead.`
-                                  : `Add ${cursor.name} on ${name}: click to pick it, double-click to add it at once`
+                                  ? `${name} is picked and not added yet: Add or a double-click adds ${cursor.name} on it. Click to let it go.`
+                                  : `${name}: click to pick it and hear it first, double-click to add ${cursor.name} on it at once`
                               }
                               className="al-tag"
                               data-testid={`pick-preset-${presetSlug(name)}`}
                               {...infoProps(
                                 'Preset',
                                 on
-                                  ? `Picked: ${cursor.name} goes into the chain on ${name}, every knob where the preset puts it. Return adds it. A second press lets the preset go, and the effect is added as it starts.`
-                                  : `Picks ${name} as the preset ${cursor.name} is added on. A double-click, or Return with the focus here, adds the effect on it at once. Once it is in the chain, the preset cell on the effect steps through the others.`,
+                                  ? `Picked, and nothing is added yet. Add, Return or a double-click puts ${cursor.name} into the chain on ${name}, every knob where the preset puts it. A second press lets the preset go, and the effect is added as it starts.`
+                                  : `A press picks ${name} and adds nothing yet: the play cell then plays it, and Add puts ${cursor.name} into the chain on it. A double-click, or Return with the focus here, adds the effect on it at once. Once it is in the chain, the preset cell on the effect steps through the others.`,
                               )}
                             >
                               {name}

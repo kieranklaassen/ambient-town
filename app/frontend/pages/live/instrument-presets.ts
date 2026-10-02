@@ -1,4 +1,4 @@
-import type { ParamSpec, Preset } from '@kieranklaassen/live-mix'
+import type { ParamSpec, Preset, PresetSource } from '@kieranklaassen/live-mix'
 
 import type { PresetPatch } from '@/audio/factory'
 
@@ -27,6 +27,21 @@ export function presetIsOn(preset: Preset, values: Values, specs: Specs): boolea
     const value = preset.params[name] ?? spec.default
     return near(spec, values[name], Math.min(spec.max, Math.max(spec.min, value)))
   })
+}
+
+/**
+ * The presets a device no longer lists: ones that were retuned, under the
+ * name and with the settings they had. A piece saved with one opens on those
+ * settings, so the knobs can still be on one, and its name says where they are.
+ */
+export function retiredPresets(descriptor: PresetSource | null | undefined): Preset[] {
+  if (!descriptor) return []
+  return Object.entries(descriptor.retiredPresets ?? {}).map(([name, params]) => ({
+    name,
+    deviceId: descriptor.id,
+    deviceVersion: descriptor.version,
+    params: { ...(params as Record<string, number>) },
+  }))
 }
 
 /** Whether every knob is where the device starts it. */
