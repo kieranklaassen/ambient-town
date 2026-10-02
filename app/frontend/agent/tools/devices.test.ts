@@ -9,7 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LOCAL_AUTHOR, findTrack, parseScore } from '@kieranklaassen/live-mix'
 
 import { NativeHostClient, type NativeHostAddress } from '@kieranklaassen/live-mix/native'
-import { FAKE_HOST_ADDRESS, FakePluginHost } from '@kieranklaassen/live-mix/testing'
+import {
+  FAKE_BROKEN_REASON,
+  FAKE_HOST_ADDRESS,
+  FakePluginHost,
+} from '@kieranklaassen/live-mix/testing'
 
 import { INPUT_TRACK } from '@/audio/arrangement-score'
 import { PluginHost } from '@/audio/plugin-host'
@@ -1124,6 +1128,21 @@ describe('the plug-in tools with a plug-in host', () => {
     expect(seen.leftOut).toEqual([
       { name: 'Stuck', file: STUCK },
       { name: 'aufx,Pure,UADx', file: UNIT },
+    ])
+  })
+
+  it('get_plugins says why a file could not be loaded, where the scan could tell', async () => {
+    const fake = new FakePluginHost({ failed: ['/plugins/Old.vst3'] })
+    const plugins = new PluginHost({
+      address: FAKE_HOST_ADDRESS,
+      folders: null,
+      connect: (address: NativeHostAddress) =>
+        NativeHostClient.connect(address, { createSocket: fake.createSocket }),
+    })
+    await plugins.open()
+    const seen = await ok(createTestHost({ plugins }), 'get_plugins')
+    expect(seen.couldNotLoad).toEqual([
+      { name: 'Old', file: '/plugins/Old.vst3', why: FAKE_BROKEN_REASON },
     ])
   })
 
