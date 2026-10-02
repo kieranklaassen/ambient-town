@@ -130,6 +130,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
   const [strokes, setStrokes] = useState<readonly RecordingStroke[]>([])
   const [error, setError] = useState<string | null>(null)
   const [fault, setFault] = useState<RecordFault | null>(null)
+  const faultRef = useRef<RecordFault | null>(null)
   const looperRef = useRef<LoopRecorder | null>(null)
   // The take each pass is recorded into, from its first sound to its landing.
   const passesRef = useRef(new Map<number, RecordingStroke>())
@@ -142,12 +143,19 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
   }, [])
 
   const clearError = useCallback(() => {
+    faultRef.current = null
     setError(null)
     setFault(null)
   }, [])
 
+  /** Lets go of an input that would not open and of nothing else: the input coming on does not unsay a take that went wrong. */
+  const clearInputFault = useCallback(() => {
+    if (faultRef.current === 'input') clearError()
+  }, [clearError])
+
   /** Says why a press on Record did not record, and what it ran into. */
   const fail = useCallback((message: string, from: RecordFault) => {
+    faultRef.current = from
     setError(message)
     setFault(from)
   }, [])
@@ -417,7 +425,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  return { state, strokes, error, fault, toggle, start, stop, clearError }
+  return { state, strokes, error, fault, toggle, start, stop, clearError, clearInputFault }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>

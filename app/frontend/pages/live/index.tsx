@@ -1343,11 +1343,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
 
   // The input is on after all (picked on the Input tab, allowed in the browser): the refusal is old news.
-  const clearRecordError = recording.clearError
+  const clearInputFault = recording.clearInputFault
   const inputOn = input.capture.enabled
   useEffect(() => {
-    if (inputOn) clearRecordError()
-  }, [inputOn, clearRecordError])
+    if (inputOn) clearInputFault()
+  }, [inputOn, clearInputFault])
 
   // Keep: what the keys just played, cut out of a buffer that is always
   // listening, and laid on the field where it was played.
@@ -2823,7 +2823,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           Audio did not start: {startError}
         </p>
       )}
-      {recording.error && (
+      {/* Said once: with no recording running the note under the record button has it, and this line does not repeat it. */}
+      {recording.error && recording.state !== 'idle' && (
         <p
           className="truncate px-1.5 text-[10px] text-al-danger"
           title={recording.error}
@@ -2831,7 +2832,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           data-testid="record-error"
           {...infoProps(
             'Recording error',
-            'Why the last recording did not start or was cut short, as the note under the record button says in full. The next recording clears it.',
+            'What went wrong with the recording that is running: a take that could not be laid on the field. Once the recording has ended the note under the record button says it, and shutting that note lets it go.',
           )}
         >
           {recording.error}
@@ -3007,6 +3008,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onRecordToggle={recording.toggle}
             recordError={recording.error}
             recordFault={recording.fault}
+            onRecordErrorDismiss={recording.clearError}
             onShowInput={showInput}
             keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
             keepEnabled={started}

@@ -62,8 +62,10 @@ interface TransportProps {
   /** Audio has started, so there is something to record with. */
   recordEnabled?: boolean
   onRecordToggle?: () => void
-  /** Why the last press on Record did not record; said under the button until the next press. */
+  /** Why the last press on Record did not record; said under the button until it is shut or the next press. */
   recordError?: string | null
+  /** The note under the button was shut: the reason has been read, and is let go. */
+  onRecordErrorDismiss?: () => void
   /** What that press ran into: it names the note under the button, and only an input the Input tab can help with is sent there. */
   recordFault?: RecordFault | null
   /** Shows the Input tab, from the note under the button. */
@@ -329,6 +331,7 @@ export default function Transport({
   onRecordToggle,
   recordError = null,
   recordFault = null,
+  onRecordErrorDismiss,
   onShowInput,
   keep,
   keepEnabled = false,
@@ -356,8 +359,12 @@ export default function Transport({
   useEffect(() => {
     if (!recordError) setNoteShut(false)
   }, [recordError])
-  const shutNote = useCallback(() => setNoteShut(true), [])
-  const refused = recordError !== null && recording === 'idle'
+  // Shutting the note lets go of the reason, ring and all: it has been read.
+  const shutNote = useCallback(() => {
+    setNoteShut(true)
+    onRecordErrorDismiss?.()
+  }, [onRecordErrorDismiss])
+  const refused = recordError !== null && recording === 'idle' && !noteShut
   // A take that was cut short did start: only a press that never got one going did not.
   const cutShort = recordFault === 'take'
   const recordHeading = cutShort ? 'Recording was cut short' : 'Recording did not start'
@@ -495,7 +502,7 @@ export default function Transport({
           </svg>
         </button>
       )}
-      {recording !== undefined && refused && !noteShut && (
+      {recording !== undefined && refused && (
         <RecordNote
           buttonRef={recordRef}
           heading={recordHeading}
