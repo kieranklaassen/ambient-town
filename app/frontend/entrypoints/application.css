@@ -2415,11 +2415,12 @@
 .al-mix .al-strip__level {
   gap: 0;
   margin: 4px;
-  padding: 10px 5px 8px 3px;
+  padding: 10px 4px 8px 2px;
 }
 
+/* Scale, fader and meter each have a column: 26, 24 and what is left, which is the meter's own width and more. */
 .al-mix .al-strip__scale {
-  flex: 0 0 30px;
+  flex: 0 0 26px;
   margin: 0;
   color: var(--lm-muted);
 }
@@ -2452,7 +2453,8 @@
 }
 
 .al-mix .al-strip__level > .lm-meter {
-  margin-inline-start: 5px;
+  flex: 0 0 auto;
+  margin-inline-start: 3px;
 }
 
 /* The foot: where the fader stands, and the highest peak. */
