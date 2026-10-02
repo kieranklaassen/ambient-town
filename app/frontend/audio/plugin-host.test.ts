@@ -17,6 +17,7 @@ import {
 
 import {
   PLUGIN_BUFFER_STORAGE_KEY,
+  PLUGIN_SCAN_STOPPED_STORAGE_KEY,
   PluginHost,
   onDesktopClose,
   pluginFolders,
@@ -260,6 +261,40 @@ describe('PluginHost', () => {
     expect(seen).toEqual(['connecting', 'ready', 'scanning'])
     await host.whenIdle()
     expect(fake.calls('scan').map((call) => call.params)).toEqual([{ rescan: false }])
+  })
+
+  it('stops a scan that is running, keeps what it found, and does not start one by itself again', async () => {
+    const fake = new FakePluginHost({ scanUnfinished: true, holdScans: true })
+    const { host, storage, seen } = rig(fake)
+    await host.open()
+    expect(host.state.status).toBe('scanning')
+    expect(host.state.stopped).toBe(false)
+
+    await host.stop()
+    expect(fake.calls('stopScan')).toHaveLength(1)
+    expect(seen).toEqual(['connecting', 'ready', 'scanning', 'ready'])
+    expect(host.state.plugins).toHaveLength(2)
+    expect(host.state.stopped).toBe(true)
+    expect(storage.values.get(PLUGIN_SCAN_STOPPED_STORAGE_KEY)).toBe('1')
+    // Nothing to stop now.
+    await host.stop()
+    expect(fake.calls('stopScan')).toHaveLength(1)
+
+    // At the next launch the host still says its list is not all there is,
+    // and nothing scans until it is asked for.
+    const later = rig(new FakePluginHost({ scanUnfinished: true, holdScans: true }), storage)
+    await later.host.open()
+    expect(later.host.state.status).toBe('ready')
+    expect(later.host.state.stopped).toBe(true)
+    expect(later.fake.calls('scan')).toHaveLength(0)
+
+    // Scan carries on, and one that runs to its end takes the mark away.
+    const scan = later.host.scan()
+    await vi.waitFor(() => expect(later.fake.calls('scan')).toHaveLength(1))
+    expect(later.fake.finishScan()).toBe(true)
+    await scan
+    expect(later.host.state.stopped).toBe(false)
+    expect(storage.values.get(PLUGIN_SCAN_STOPPED_STORAGE_KEY)).toBe('0')
   })
 
   it('looks only in the folders it was given', async () => {

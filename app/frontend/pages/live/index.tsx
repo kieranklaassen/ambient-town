@@ -3421,6 +3421,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                   state: pluginState,
                   onScan: (fresh) => void pluginHost.scan(fresh),
                   onRetry: (file) => void pluginHost.retry([file]),
+                  onStop: () => void pluginHost.stop(),
                   onBufferChange: (buffer) => pluginHost.setBuffer(buffer),
                 }
               : null

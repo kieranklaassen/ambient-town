@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-172 things a person can do: 163 an agent can do too, through 121 tools, and 9 only a person can.
+173 things a person can do: 164 an agent can do too, through 122 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -361,6 +361,7 @@ A new control needs its tool and its row:
 | See the plug-in host, the plug-ins it found, the files that failed and the plug-ins a scan left out | Device strip, Plug-ins | `get_plugins` |  |
 | Scan for plug-ins, or scan again from nothing | Plug-ins, Scan and Rescan all | `scan_plugins` |  |
 | Try a plug-in again that could not be loaded or was left out | Plug-ins, Try again on its row | `scan_plugins` |  |
+| Stop a plug-in scan that is running | Plug-ins, Stop while a scan runs | `stop_plugin_scan` |  |
 | Set the buffer plug-ins run at | Plug-ins, Buffer | `set_plugin_buffer` |  |
 | Use a plug-in as the instrument or as an effect | Instrument picker; Add effect picker, under Plug-ins | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
 | Open and close a plug-in's own window | Device panel, Edit | `open_device_window` | The window is the plug-in maker's and only the person can see into it; the agent turns the same parameters with update_effect and set_instrument_params. |
@@ -557,6 +558,7 @@ A new control needs its tool and its row:
 | `open_device_window` | Open a plug-in's own window | needs audio |
 | `get_plugins` | Read the plug-in host | reads only |
 | `scan_plugins` | Scan for plug-ins |  |
+| `stop_plugin_scan` | Stop the plug-in scan |  |
 | `set_plugin_buffer` | Set the plug-in buffer |  |
 
 ### Playing

@@ -12,6 +12,7 @@ interface PluginsPanelProps {
   state: PluginHostState
   onScan: (fresh: boolean) => void
   onRetry: (file: string) => void
+  onStop: () => void
   onBufferChange: (buffer: PluginBuffer) => void
 }
 
@@ -32,7 +33,7 @@ const STATUS_INFO: Record<PluginHostState['status'], string> = {
   ready:
     'The plug-in host is running. The counts are the plug-ins it found: effects for every Add effect… list, instruments for the instrument list.',
   scanning:
-    'The host is looking at the plug-ins one at a time, and names the one it is on. With many plug-ins this takes minutes; what it finds joins the lists every few seconds, so a plug-in can be used before the scan is done. One that crashes or never answers is left out and the scan goes on.',
+    'The host is looking at the plug-ins one at a time, and names the one it is on. With many plug-ins this takes minutes; what it finds joins the lists every few seconds, so a plug-in can be used before the scan is done. One that crashes or never answers is left out and the scan goes on. Stop ends it and keeps what it found.',
   lost: 'The plug-in host was running and has stopped. Restart the app to use plug-ins again.',
   failed: 'The plug-in host did not start or did not answer, so there are no plug-ins. The line under this one says why.',
 }
@@ -109,8 +110,14 @@ function bufferLabel(buffer: PluginBuffer): string {
  * effect picker and the instrument picker offer, with a rescan and the buffer
  * the trip to the host is given.
  */
-export default function PluginsPanel({ state, onScan, onRetry, onBufferChange }: PluginsPanelProps) {
-  const { status, plugins, failed, crashed, names, scanning, error, info, buffer } = state
+export default function PluginsPanel({
+  state,
+  onScan,
+  onRetry,
+  onStop,
+  onBufferChange,
+}: PluginsPanelProps) {
+  const { status, plugins, failed, crashed, names, scanning, stopped, error, info, buffer } = state
   const busy = status === 'scanning' || status === 'connecting'
   const usable = status === 'ready'
   const effects = plugins.filter((plugin) => !plugin.isInstrument).length
@@ -181,23 +188,39 @@ export default function PluginsPanel({ state, onScan, onRetry, onBufferChange }:
             >
               {busy ? 'Scanning…' : 'Scan'}
             </button>
-            <button
-              type="button"
-              disabled={!usable}
-              onClick={() => onScan(true)}
-              className="lm-button lm-button--neutral h-4"
-              title="Forget what was found, plug-ins that failed or were left out included, and look at every file again"
-              data-testid="plugin-host-rescan"
-              {...infoProps(
-                'Rescan all',
-                infoText(
-                  'Forgets what was found before and looks at every plug-in again, which gives the ones that could not be loaded, and the ones left out for crashing or never answering, another try.',
-                  SCAN_LOCKED[status],
-                ),
-              )}
-            >
-              Rescan all
-            </button>
+            {status === 'scanning' ? (
+              <button
+                type="button"
+                onClick={onStop}
+                className="lm-button lm-button--neutral h-4"
+                title="End the scan and keep what it found"
+                data-testid="plugin-host-stop"
+                {...infoProps(
+                  'Stop scan',
+                  'Ends the scan that is running. What it found stays in the lists, and the plug-in it was on is not counted as left out. No scan starts by itself after that, at the next launch either: Scan carries on from where this one stopped.',
+                )}
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!usable}
+                onClick={() => onScan(true)}
+                className="lm-button lm-button--neutral h-4"
+                title="Forget what was found, plug-ins that failed or were left out included, and look at every file again"
+                data-testid="plugin-host-rescan"
+                {...infoProps(
+                  'Rescan all',
+                  infoText(
+                    'Forgets what was found before and looks at every plug-in again, which gives the ones that could not be loaded, and the ones left out for crashing or never answering, another try.',
+                    SCAN_LOCKED[status],
+                  ),
+                )}
+              >
+                Rescan all
+              </button>
+            )}
             <label className="ml-auto flex items-center gap-1" {...BUFFER_INFO}>
               <span className="shrink-0">Buffer</span>
               <select
@@ -221,6 +244,17 @@ export default function PluginsPanel({ state, onScan, onRetry, onBufferChange }:
               </select>
             </label>
           </div>
+          {stopped && usable && (
+            <p
+              data-testid="plugin-host-stopped"
+              {...infoProps(
+                'Scan stopped',
+                'The last scan was stopped before it had looked at every plug-in, so the lists may not be all there is on this machine. Nothing scans by itself until it is asked for: Scan carries on from where it stopped, and Rescan all starts over.',
+              )}
+            >
+              The scan was stopped. Scan carries on from there.
+            </p>
+          )}
           {failed.length > 0 && (
             <details
               data-testid="plugin-host-failed"

@@ -1127,6 +1127,32 @@ describe('the plug-in tools with a plug-in host', () => {
     ])
   })
 
+  it('stop_plugin_scan ends a scan that is running, and says so when none is', async () => {
+    const idle = await pluginRig()
+    const nothing = await ok(idle.host, 'stop_plugin_scan')
+    expect(nothing.stopped).toBe(false)
+    expect(idle.fake.calls('stopScan')).toHaveLength(0)
+
+    const fake = new FakePluginHost({ holdScans: true })
+    const plugins = new PluginHost({
+      address: FAKE_HOST_ADDRESS,
+      folders: null,
+      connect: (address: NativeHostAddress) =>
+        NativeHostClient.connect(address, { createSocket: fake.createSocket }),
+    })
+    await plugins.open()
+    const host = createTestHost({ plugins })
+    void plugins.scan()
+    await vi.waitFor(() => expect(fake.calls('scan')).toHaveLength(1))
+    expect((await ok(host, 'get_plugins')).status).toBe('scanning')
+
+    const after = await ok(host, 'stop_plugin_scan')
+    expect(after.stopped).toBe(true)
+    expect(after.status).toBe('ready')
+    expect(after.scanStopped).toBe(true)
+    expect(fake.calls('stopScan')).toHaveLength(1)
+  })
+
   it('scan_plugins with retry gives the named ones another go, by name or by file', async () => {
     const { host, fake } = await pluginRig()
     const after = await ok(host, 'scan_plugins', { retry: ['stuck'] })

@@ -179,13 +179,16 @@ const NO_PLUGIN_HOST =
 
 function describePlugins(host: AgentHost) {
   if (!host.plugins) return { available: false, note: NO_PLUGIN_HOST }
-  const { status, plugins, failed, crashed, names, scanning, error, info, buffer } = host.plugins.state
+  const { status, plugins, failed, crashed, names, scanning, stopped, error, info, buffer } =
+    host.plugins.state
   return {
     available: true,
     status,
     ...(info ? { formats: info.formats } : {}),
     ...(error ? { error } : {}),
     ...(scanning ? { scanning } : {}),
+    // A scan was stopped: the list may not be all there is until scan_plugins carries on.
+    ...(stopped ? { scanStopped: true } : {}),
     buffer,
     plugins: plugins.map((plugin) => ({
       deviceId: plugin.id,
@@ -599,6 +602,21 @@ export const deviceTools: AgentTool[] = [
       await plugins.scan(args.fresh === true)
       await host.settle()
       return describePlugins(host)
+    },
+  },
+  {
+    name: 'stop_plugin_scan',
+    title: 'Stop the plug-in scan',
+    description:
+      'Ends the plug-in scan that is running: the Plug-ins list\'s Stop. What the scan found stays, and the plug-in it was on is not counted as left out. No scan starts by itself after that, at a later launch either, until scan_plugins is called or the person presses Scan, which carries on from where this one stopped. Says stopped: false when no scan was running.',
+    area: 'devices',
+    input: object({}),
+    run: async (_args, host) => {
+      const plugins = host.plugins ?? fail(NO_PLUGIN_HOST)
+      const stopped = plugins.state.status === 'scanning'
+      await plugins.stop()
+      await host.settle()
+      return { stopped, ...describePlugins(host) }
     },
   },
   {
