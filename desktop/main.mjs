@@ -12,6 +12,10 @@
 // storage (the arrangement, MIDI mappings) is there on the next launch, and
 // every answer carries the cross-origin isolation headers the plug-in audio
 // bridge needs (it shares memory between the audio thread and a worker).
+//
+// The app also runs the outside-agent bridge (`bridge/`): an MCP server on
+// this machine through which Claude Code or Codex in a terminal uses the
+// app's tools. The page is told where it is and connects to it by itself.
 
 import { existsSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -31,6 +35,7 @@ import {
 
 import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/native/shell'
 
+import { startBridge } from '../bridge/server.mjs'
 import { UsageMeter } from './usage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -128,8 +133,9 @@ function hostBinary() {
 }
 
 /** What the page is told about its surroundings, through the preload script. */
-const desktop = { host: null, pluginHostError: null }
+const desktop = { host: null, pluginHostError: null, bridge: null }
 let pluginHost = null
+let bridge = null
 
 async function startHost() {
   const binary = hostBinary()
@@ -151,6 +157,38 @@ async function startHost() {
     desktop.host = { url: pluginHost.url, token: pluginHost.token }
   } catch (error) {
     desktop.pluginHostError = `The plug-in host did not start: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+/** Where the bridge listens: `AMBIENT_LIVE_BRIDGE_PORT` names another port, and 0 any free one. */
+function bridgePort() {
+  const named = Number(process.env.AMBIENT_LIVE_BRIDGE_PORT ?? '')
+  return process.env.AMBIENT_LIVE_BRIDGE_PORT && Number.isInteger(named) && named >= 0 ? named : 47447
+}
+
+/**
+ * The outside agent's way in. The page gets the address only; the token an
+ * agent shows the bridge stays in the bridge's own file, where the agent's
+ * command reads it.
+ */
+async function startOutsideBridge() {
+  const port = bridgePort()
+  try {
+    bridge = await startBridge({
+      port,
+      version: app.getVersion(),
+      log: (line) => console.error(`[bridge] ${line}`),
+    })
+    desktop.bridge = { url: bridge.url }
+  } catch (error) {
+    if (error?.code === 'EADDRINUSE') {
+      // `npm run bridge` is running, most likely. It serves this app as well, and agents already know it.
+      desktop.bridge = { url: `http://127.0.0.1:${port}` }
+      console.error(`[bridge] port ${port} is taken: using the bridge that is already there`)
+      return
+    }
+    // The app is whole without it; Settings then shows no bridge.
+    console.error(`[bridge] did not start: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -288,11 +326,11 @@ if (!app.requestSingleInstanceLock()) {
 
   let stopping = false
   app.on('will-quit', (event) => {
-    if (!pluginHost || stopping) return
-    // Let the host close its plug-ins before the app goes.
+    if ((!pluginHost && !bridge) || stopping) return
+    // Let the host close its plug-ins, and the bridge tell a waiting agent, before the app goes.
     stopping = true
     event.preventDefault()
-    void pluginHost.stop().finally(() => app.quit())
+    void Promise.allSettled([pluginHost?.stop(), bridge?.close()]).finally(() => app.quit())
   })
 
   void app.whenReady().then(async () => {
@@ -306,7 +344,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     protocol.handle(SCHEME, serve)
     allowPermissions()
-    await startHost()
+    await Promise.all([startHost(), startOutsideBridge()])
     createWindow()
   })
 }

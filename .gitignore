@@ -5,6 +5,10 @@
 config/master.key
 config/credentials/*.key
 
+# Ignore the local Kamal settings and secrets (see DEPLOYING.md).
+/.kamal/deploy.env
+/.kamal/secrets
+
 # Ignore all logfiles and tempfiles.
 /log/*
 /tmp/*

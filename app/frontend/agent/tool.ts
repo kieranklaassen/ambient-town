@@ -1,7 +1,8 @@
 // What an agent tool is. A tool does one thing the person can do in the app,
 // through the same function the control for it calls, so the effect shows on
 // screen, is saved and (on the timeline) undone like the person's own. The
-// same tools serve the agent window, WebMCP and `window.ambientLive`.
+// same tools serve the agent window, WebMCP, `window.ambientLive` and the
+// local bridge an outside agent comes in over.
 
 import type { JsonSchema } from '@kieranklaassen/live-mix'
 
@@ -37,7 +38,22 @@ export interface AgentTool {
   /** Needs the audio engine: until audio has started the call fails and says so. */
   needsAudio?: boolean
   // Arguments are checked against `input` before `run` sees them, so each tool types its own.
-  run: (args: any, host: AgentHost) => unknown
+  run: (args: any, host: AgentHost, context: ToolContext) => unknown
+}
+
+/** Who asked for a tool call. */
+export type ToolCaller = 'window' | 'webmcp' | 'script' | 'bridge'
+
+/** What a tool is told about the call it is running. */
+export interface ToolContext {
+  caller: ToolCaller
+  /** The agent as the person knows it ("Claude Code"), when it said who it is: over the bridge. */
+  agent: string | null
+}
+
+/** The agent behind a call, in words for the person. */
+export function agentName(context: ToolContext): string {
+  return context.agent ?? (context.caller === 'window' ? 'The agent' : 'An outside agent')
 }
 
 /** A failure the caller can act on: the message says what was wrong and what to do instead. */

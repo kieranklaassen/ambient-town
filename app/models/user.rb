@@ -1,6 +1,5 @@
 class User < ApplicationRecord
   OWNER_EMAIL = ENV.fetch("OWNER_EMAIL", "kieran@example.com")
-  OWNER_PASSWORD = ENV.fetch("OWNER_PASSWORD", "ambient-live")
 
   has_secure_password
   has_many :sessions, dependent: :destroy
@@ -11,8 +10,22 @@ class User < ApplicationRecord
   # The single account this app belongs to. Seeding and dev auto-login share it so a
   # fresh checkout works without a manual `db:seed`.
   def self.owner
-    find_or_create_by!(email_address: OWNER_EMAIL) { |user| user.password = OWNER_PASSWORD }
+    find_or_create_by!(email_address: OWNER_EMAIL) { |user| user.password = owner_password }
   rescue ActiveRecord::RecordNotUnique
     find_by!(email_address: OWNER_EMAIL)
   end
+
+  def self.owner_password
+    ENV["OWNER_PASSWORD"].presence || default_owner_password
+  end
+
+  # Written here for all to read, so production never falls back to it: on a public
+  # address it would let in anyone who has seen this file.
+  def self.default_owner_password
+    raise "OWNER_PASSWORD is not set. Production has no default owner password." if Rails.env.production?
+
+    "ambient-live"
+  end
+
+  private_class_method :owner_password, :default_owner_password
 end
