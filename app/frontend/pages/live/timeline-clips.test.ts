@@ -12,6 +12,7 @@ import {
   effectiveFades,
   eraseSpan,
   isClipLooping,
+  levelWaveScale,
   moveAutomationPoint,
   moveClip,
   moveClipRows,
@@ -20,6 +21,7 @@ import {
   removeAutomationPoint,
   reverseClip,
   rowsOverlap,
+  setClipGain,
   setFadeIn,
   setFadeOut,
   strokeGainDb,
@@ -29,6 +31,8 @@ import {
 import {
   LOOP_LENGTH_SEC,
   MAX_STROKE_ROWS,
+  STROKE_GAIN_MAX_DB,
+  STROKE_GAIN_MIN_DB,
   createSampleRegion,
   type AutomationPoint,
   type SampleRegion,
@@ -655,6 +659,13 @@ describe('eraseSpan', () => {
     expect(right).toMatchObject({ startSec: 6, durationSec: 2, offsetSec: 3 })
   })
 
+  it('leaves every piece at the level the stroke had', () => {
+    const quiet = clip({ id: 'a', gainDb: -9.5 })
+    // The middle cut out: two pieces. One end cut off: one.
+    expect(eraseSpan(quiet, 6, 8).map((piece) => piece.gainDb)).toEqual([-9.5, -9.5])
+    expect(eraseSpan(quiet, 2, 6).map((piece) => piece.gainDb)).toEqual([-9.5])
+  })
+
   describe('on a stroke that repeats its source', () => {
     // 0..12 s, entering a 6 s source at 1 s: a 5 s pass played 2.4 times.
     const looping = clip({ id: 'a', startSec: 0, durationSec: 12, offsetSec: 1 })
@@ -733,12 +744,63 @@ describe('eraseSpan', () => {
   })
 })
 
+describe('setClipGain', () => {
+  it('sets the stroke\u2019s own level and nothing else', () => {
+    const origin = clip({ rows: 4, fadeInSec: 1 })
+    expect(setClipGain(origin, -6)).toEqual({ ...origin, gainDb: -6 })
+    expect(setClipGain(origin, -6).rows).toBe(4)
+  })
+
+  it('keeps the level inside its range, to a tenth of a dB', () => {
+    expect(STROKE_GAIN_MIN_DB).toBe(-36)
+    expect(STROKE_GAIN_MAX_DB).toBe(6)
+    expect(setClipGain(clip(), -90).gainDb).toBe(STROKE_GAIN_MIN_DB)
+    expect(setClipGain(clip(), 24).gainDb).toBe(STROKE_GAIN_MAX_DB)
+    expect(setClipGain(clip(), -6.04).gainDb).toBe(-6)
+    expect(setClipGain(clip(), 0.1 + 0.2).gainDb).toBe(0.3)
+    expect(setClipGain(clip(), Number.NaN).gainDb).toBe(0)
+    expect(Object.is(setClipGain(clip({ gainDb: -3 }), -0.01).gainDb, 0)).toBe(true)
+  })
+
+  it('hands back the same stroke when nothing changed', () => {
+    const origin = clip({ gainDb: -6 })
+    expect(setClipGain(origin, -6)).toBe(origin)
+    expect(setClipGain(origin, -6.04)).toBe(origin)
+  })
+})
+
+describe('levelWaveScale', () => {
+  it('draws the wave at its full height at 0 dB and half of it for every 10 dB down', () => {
+    expect(levelWaveScale(0)).toBe(1)
+    expect(levelWaveScale(-10)).toBeCloseTo(0.5, 10)
+    expect(levelWaveScale(-20)).toBeCloseTo(0.25, 10)
+  })
+
+  it('is plainly smaller at −6 dB, and nearly flat but still there at the bottom of the range', () => {
+    expect(levelWaveScale(-6)).toBeCloseTo(0.66, 2)
+    expect(levelWaveScale(-18)).toBeCloseTo(0.287, 3)
+    expect(levelWaveScale(STROKE_GAIN_MIN_DB)).toBeGreaterThan(0.08)
+    expect(levelWaveScale(STROKE_GAIN_MIN_DB)).toBeLessThan(0.1)
+  })
+
+  it('gets smaller with every step down, and fills out over 0 dB', () => {
+    for (let db = STROKE_GAIN_MAX_DB; db > STROKE_GAIN_MIN_DB; db -= 1) {
+      expect(levelWaveScale(db - 1), `${db - 1} dB`).toBeLessThan(levelWaveScale(db))
+    }
+    expect(levelWaveScale(STROKE_GAIN_MAX_DB)).toBeGreaterThan(1)
+  })
+})
+
 describe('duplicateClip', () => {
   it('places the copy right after the original under a new id', () => {
     const origin = clip({ id: 'a', row: 3, rows: 4, offsetSec: 1, durationSec: 5, muted: true })
     const copy = duplicateClip(origin)
     expect(copy.id).not.toBe('a')
     expect(copy).toEqual({ ...origin, id: copy.id, startSec: 9 })
+  })
+
+  it('keeps the stroke\u2019s own level', () => {
+    expect(duplicateClip(clip({ gainDb: -12 })).gainDb).toBe(-12)
   })
 
   it('uses the room up to the very end of the loop', () => {

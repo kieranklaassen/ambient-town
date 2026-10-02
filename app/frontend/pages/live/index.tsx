@@ -71,6 +71,7 @@ import {
   effectiveFades,
   eraseSpan,
   reverseClip,
+  setClipGain,
   setFadeIn,
   setFadeOut,
 } from './timeline-clips'
@@ -1560,6 +1561,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               onClearAutomation={() => selected && changeClip({ ...selected, automation: [] })}
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
               onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
+              onLevelSelected={(db) => selected && changeClip(setClipGain(selected, db))}
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}

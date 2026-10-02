@@ -55,6 +55,17 @@ describe('gainTag', () => {
     expect(gainTag(4)).toBe('+6 dB')
   })
 
+  it('adds the stroke\u2019s own level to its brush size, to the tenth of a dB', () => {
+    expect(gainTag(2, -6)).toBe('-6 dB')
+    expect(gainTag(2, -7.5)).toBe('-7.5 dB')
+    expect(gainTag(2, 3)).toBe('+3 dB')
+    expect(gainTag(1, -6)).toBe('-12 dB')
+    expect(gainTag(4, -36)).toBe('-30 dB')
+    // A level that takes back what the brush size gives leaves nothing to say.
+    expect(gainTag(4, -6)).toBeNull()
+    expect(gainTag(2, 0)).toBeNull()
+  })
+
   it('agrees with the gain the stroke plays at', () => {
     for (const rows of [1, 3, 4]) {
       expect(Number.parseInt(gainTag(rows)!, 10)).toBe(Math.round(strokeGainDb(rows)))
