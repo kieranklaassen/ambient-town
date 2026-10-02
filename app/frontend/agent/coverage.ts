@@ -183,7 +183,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
   {
     title: 'Plug-ins (desktop app)',
     rows: [
-      { action: 'See the plug-in host, the plug-ins it found and the files that failed', where: 'Device strip, Plug-ins', tools: ['get_plugins'] },
+      { action: 'See the plug-in host, the plug-ins it found, the files that failed and the plug-ins a scan left out', where: 'Device strip, Plug-ins', tools: ['get_plugins'] },
       { action: 'Scan for plug-ins, or scan again from nothing', where: 'Plug-ins, Scan and Rescan all', tools: ['scan_plugins'] },
       { action: 'Set the buffer plug-ins run at', where: 'Plug-ins, Buffer', tools: ['set_plugin_buffer'] },
       { action: 'Use a plug-in as the instrument or as an effect', where: 'Instrument picker; Add effect picker, under Plug-ins', tools: ['set_instrument', 'add_effect', 'list_devices'], note: 'A plug-in is a device like the app\'s own once the host has found it.' },

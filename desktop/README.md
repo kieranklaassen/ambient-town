@@ -78,7 +78,10 @@ app in a folder.
 
 1. The Mix in the bar at the bottom has a **Plug-ins** row: it opens the
    host's state, what it found, and **Scan**. **Mix** at the top goes back. The first launch scans by itself; **Rescan
-   all** looks again at plug-ins that failed before.
+   all** looks again at plug-ins that failed before. A scan runs in a process of its own beside the host: a
+   plug-in that crashes or never answers while it is looked at is left out, named under **left out**, and the scan
+   goes on with the rest. What it finds joins the lists every few seconds, and a scan the app was quit in the
+   middle of carries on at the next launch.
 2. Audio starts with the app. Press **Chain** at the foot of a strip in the
    Mix (the master, a sound, Keys or Mic) and open **Add effect** at the end
    of the chain: plug-ins are in its list, and a chip
@@ -231,6 +234,7 @@ opened from the Finder with a key in `~/.zshrc`.
 | `AMBIENT_LIVE_AGENT_MODEL` | The agent window's model; `claude-sonnet-5-5` unless set        |
 | `ANTHROPIC_API_BASE`       | Another host speaking Anthropic's API; it is sent the key       |
 | `AMBIENT_LIVE_HOME`        | Another folder than `~/.ambient-live` for the bridge's file and the given key |
+| `AMBIENT_LIVE_PLUGIN_FOLDERS` | The only folders a scan looks in, set apart like `PATH`; no standard folders and no Audio Units then |
 | `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
 
 In the packaged app the page and the host come from inside it and the first

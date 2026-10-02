@@ -31,7 +31,7 @@ const STATUS_INFO: Record<PluginHostState['status'], string> = {
   ready:
     'The plug-in host is running. The counts are the plug-ins it found: effects for every Add effect… list, instruments for the instrument list.',
   scanning:
-    'The host is looking through the plug-in folders one file at a time, and names the file it is on. With many plug-ins this takes minutes; what it finds is listed when it is done.',
+    'The host is looking at the plug-ins one at a time, and names the one it is on. With many plug-ins this takes minutes; what it finds joins the lists every few seconds, so a plug-in can be used before the scan is done. One that crashes or never answers is left out and the scan goes on.',
   lost: 'The plug-in host was running and has stopped. Restart the app to use plug-ins again.',
   failed: 'The plug-in host did not start or did not answer, so there are no plug-ins. The line under this one says why.',
 }
@@ -69,7 +69,7 @@ function bufferLabel(buffer: PluginBuffer): string {
  * the trip to the host is given.
  */
 export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsPanelProps) {
-  const { status, plugins, failed, scanning, error, info, buffer } = state
+  const { status, plugins, failed, crashed, names, scanning, error, info, buffer } = state
   const busy = status === 'scanning' || status === 'connecting'
   const usable = status === 'ready'
   const effects = plugins.filter((plugin) => !plugin.isInstrument).length
@@ -145,12 +145,12 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               disabled={!usable}
               onClick={() => onScan(true)}
               className="lm-button lm-button--neutral h-4"
-              title="Forget what was found, plug-ins that failed included, and look at every file again"
+              title="Forget what was found, plug-ins that failed or were left out included, and look at every file again"
               data-testid="plugin-host-rescan"
               {...infoProps(
                 'Rescan all',
                 infoText(
-                  'Forgets what was found before and looks at every plug-in file again, which gives the ones that could not be loaded another try.',
+                  'Forgets what was found before and looks at every plug-in again, which gives the ones that could not be loaded, and the ones left out for crashing or never answering, another try.',
                   SCAN_LOCKED[status],
                 ),
               )}
@@ -200,7 +200,33 @@ export default function PluginsPanel({ state, onScan, onBufferChange }: PluginsP
               <ul>
                 {failed.map((file) => (
                   <li key={file} className="truncate" title={file}>
-                    {fileName(file)}
+                    {names[file] ?? fileName(file)}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {crashed.length > 0 && (
+            <details
+              data-testid="plugin-host-crashed"
+              {...infoProps(
+                'Left out',
+                'The plug-ins a scan left out because they crashed or never answered while it looked at them. A scan does not try them again, so they cannot stop the others from being found; Rescan all gives them another try.',
+              )}
+            >
+              <summary
+                className="cursor-pointer select-none text-al-dim hover:text-al-text"
+                {...infoProps(
+                  'Left out',
+                  'How many plug-ins are left out because they crashed or never answered while they were scanned. Opens and closes the list of their names.',
+                )}
+              >
+                {crashed.length} left out: crashed or never answered
+              </summary>
+              <ul>
+                {crashed.map((file) => (
+                  <li key={file} className="truncate" title={file}>
+                    {names[file] ?? fileName(file)}
                   </li>
                 ))}
               </ul>
