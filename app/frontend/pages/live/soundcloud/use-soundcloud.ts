@@ -57,7 +57,11 @@ export type UploadStage =
   | { kind: 'rendering' }
   /** The render is over full scale by `overDb`; nothing is sent until that is allowed. */
   | { kind: 'clipped'; overDb: number }
-  | { kind: 'sending'; sentBytes: number; totalBytes: number }
+  /**
+   * `elsewhere` when another tab is sending it, or this one was before a
+   * reload: this page holds no file for it and sends nothing more of it.
+   */
+  | { kind: 'sending'; sentBytes: number; totalBytes: number; elsewhere?: true }
   | { kind: 'publishing' }
   | { kind: 'done' }
   | { kind: 'failed'; error: string }
@@ -81,9 +85,14 @@ export const NO_SERVER = 'Uploading needs the signed-in hosted app. The cover an
 /** What a done upload says when SoundCloud has the track without its cover. */
 export const COVER_SKIPPED = 'SoundCloud took the audio but not the cover.'
 
-/** An upload is on its way, so another cannot start: pressing Upload again does nothing. */
+/**
+ * An upload is on its way, so another cannot start: pressing Upload again
+ * does nothing. Audio that is sent elsewhere does not count: the server lets
+ * it make way for the next upload, and after a reload nothing sends it on.
+ */
 export function isRunning(stage: UploadStage): boolean {
-  return stage.kind === 'rendering' || stage.kind === 'sending' || stage.kind === 'publishing'
+  if (stage.kind === 'sending') return !stage.elsewhere
+  return stage.kind === 'rendering' || stage.kind === 'publishing'
 }
 
 const NOTHING_TO_RENDER =
@@ -257,11 +266,15 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
  */
 const sameData = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
-/** The stage an upload is in, from what Rails says of it. */
+/**
+ * The stage an upload is in, from what Rails says of it. A page that sends
+ * the audio shows its own count: one Rails says is still coming in is sent
+ * from somewhere else.
+ */
 function stageOf(upload: SoundcloudUpload): UploadStage {
   switch (upload.status) {
     case 'receiving':
-      return { kind: 'sending', sentBytes: upload.bytesReceived, totalBytes: upload.byteSize }
+      return { kind: 'sending', sentBytes: upload.bytesReceived, totalBytes: upload.byteSize, elsewhere: true }
     case 'queued':
     case 'sending':
       return { kind: 'publishing' }

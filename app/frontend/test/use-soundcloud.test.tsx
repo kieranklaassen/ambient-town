@@ -24,7 +24,7 @@ import {
   type SoundcloudUpload,
 } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts, type PieceFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
-import { CARRY_ON, useSoundcloud, type Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
+import { CARRY_ON, isRunning, useSoundcloud, type Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
 
 const MB = 1024 * 1024
 const LINK = 'https://soundcloud.com/kieran/low-tide'
@@ -1013,9 +1013,24 @@ describe('the latest upload, on a page that did not send it', () => {
   it('shows how much another tab has sent', async () => {
     const fake = fakeServer({ latest: kept({ status: 'receiving', bytesReceived: 8 * MB }) })
     const page = await setup({ fake })
-    expect(page.soundcloud.stage).toEqual({ kind: 'sending', sentBytes: 8 * MB, totalBytes: 20 * MB })
+    expect(page.soundcloud.stage).toEqual({ kind: 'sending', sentBytes: 8 * MB, totalBytes: 20 * MB, elsewhere: true })
     // This page is not the one sending it.
     expect(warnsOnLeaving()).toBe(false)
+    expect(isRunning(page.soundcloud.stage)).toBe(false)
+  })
+
+  it('starts over at once after a reload in the middle of a transfer, in place of the one that stopped', async () => {
+    // What a reloaded page finds: audio still coming in, and no file here to send the rest of.
+    const fake = fakeServer({ latest: kept({ status: 'receiving', bytesReceived: 8 * MB }) })
+    const page = await setup({ fake })
+
+    await doing(() => page.soundcloud.upload())
+    await run(60_000)
+    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(fake.created).toHaveLength(1)
+    expect(fake.created[0].uid).not.toBe('earlier-0001')
+    expect(fake.uploads.get('earlier-0001')).toMatchObject({ status: 'failed', error: GAVE_WAY })
+    expect(page.soundcloud.latest?.uid).toBe(fake.created[0].uid)
   })
 
   it('says the transfer stopped, and offers Upload and not Send again', async () => {

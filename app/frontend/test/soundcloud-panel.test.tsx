@@ -808,6 +808,20 @@ describe('uploading', () => {
     expect(words('soundcloud-retry')).toBe('Send again')
   })
 
+  it('says a transfer is sent from elsewhere, and lets Upload start over in its place', async () => {
+    const fake = fakeServer({ latest: kept({ status: 'receiving', bytesReceived: 8 * MB }) })
+    const page = await setup({ fake })
+    expect(words('soundcloud-stage')).toBe('Sending 8 of 20 MB')
+    expect(words('soundcloud-elsewhere')).toMatch(/another tab.*reloaded.*Upload starts over/)
+    expect(button('soundcloud-upload').disabled).toBe(false)
+    expect(screen.queryByTestId('soundcloud-upload-note')).toBeNull()
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await press('soundcloud-upload')
+    expect(fake.created).toHaveLength(1)
+    expect(screen.queryByTestId('soundcloud-elsewhere')).toBeNull()
+  })
+
   it('offers no Send again when the server no longer has the file', async () => {
     await setup({ fake: fakeServer({ latest: kept({ status: 'failed', error: REFUSED, canRetry: false }) }) })
     expect(words('soundcloud-error')).toBe(REFUSED)

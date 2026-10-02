@@ -8,6 +8,7 @@ import { CARRY_ON, NO_SERVER } from '@/pages/live/soundcloud/use-soundcloud'
 import { COVERAGE, coverageCounts } from '../coverage'
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
+import { soundcloudHint } from './soundcloud'
 
 type Row = Record<string, any>
 
@@ -487,6 +488,20 @@ describe('upload_to_soundcloud', () => {
       expect(host.log).toEqual([])
       expect(host.soundcloud.stage).toEqual({ kind: 'idle' })
     }
+  })
+
+  it('uploads in place of audio that another tab sends, or that a reload left behind', async () => {
+    const host = await withPiece()
+    host.soundcloud.stage = { kind: 'sending', sentBytes: 8, totalBytes: 20, elsewhere: true }
+    expect((await call(host, 'get_soundcloud')).upload).toEqual({
+      stage: 'sending',
+      sentBytes: 8,
+      totalBytes: 20,
+      elsewhere: true,
+    })
+    expect(soundcloudHint(host)).toBeNull()
+    expect((await call(host, 'upload_to_soundcloud')).stage).toBe('done')
+    expect(host.log).toEqual(['upload private', 'render'])
   })
 
   it('does not start a second upload while one is running', async () => {

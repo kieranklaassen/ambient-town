@@ -1138,9 +1138,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       )
       setExportResult(result)
       return result
-    } catch (error) {
-      setExportResult(null)
-      throw error
     } finally {
       setExporting(false)
       setExportProgress(null)
@@ -1162,6 +1159,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       for (const file of result.files) saveBlob(file.blob, file.name)
       setExportNote(exportDoneNote(result.files, result))
     } catch (error) {
+      // The panel says of the last export only that it failed. A render for an
+      // upload that fails says so in the Upload panel, and what was exported stays.
+      setExportResult(null)
       setExportNote({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
     }
   }

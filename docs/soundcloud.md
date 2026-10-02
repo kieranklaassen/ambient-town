@@ -56,7 +56,7 @@ When it does not end well:
 - **Failed** has SoundCloud's reason in words (a full account, a refused file, a lost sign-in). **Send again** sends the same file for up to a day, with the text as it is now, without rendering again.
 - **Cut off** means the connection was lost after the audio had begun to leave, or the job was stopped halfway, as by a deploy. The app cannot tell whether SoundCloud made the track, and it never posts a track twice by itself: look on SoundCloud first, then Send again if it is not there. When SoundCloud had already answered with the track before the job stopped, the upload ends done with its link, the cover left off, and there is nothing to send again.
 - A transfer that stops while the page is open (a lost connection, a lapsed sign-in) keeps the file: **Upload** carries on from the byte the server has, with the sharing it was started with. If the piece has changed since, or another file is picked, or the sharing is switched, the press is a new upload and the old one is given up.
-- A transfer that stops before the server has the whole piece and is not carried on (a closed tab) is over after two minutes, and Upload sends the piece again.
+- A transfer that stops before the server has the whole piece and is not carried on (a closed tab) is over after two minutes, and Upload sends the piece again. A page reloaded in the middle of one no longer has the file: it shows how far the transfer got, and Upload there starts over at once, in its place.
 
 The staged file lives under `storage/soundcloud/` on the server's volume, at most one per account and up to 500 MB, until SoundCloud has it or the next upload replaces it.
 

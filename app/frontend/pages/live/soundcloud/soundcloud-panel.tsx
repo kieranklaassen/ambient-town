@@ -407,6 +407,10 @@ const SHARINGS: readonly { sharing: Sharing; label: string; info: string }[] = [
   },
 ]
 
+/** Under a transfer this page is not the one sending. */
+const SENT_ELSEWHERE =
+  'Sent from another tab, or from this one before it was reloaded. Nothing more goes from here: Upload starts over and takes its place.'
+
 /** Why Upload cannot be pressed, or null when it can. */
 function heldBack(soundcloud: Soundcloud, soundOn: boolean): { note: string; info: string } | null {
   if (isRunning(soundcloud.stage)) {
@@ -489,6 +493,8 @@ function UploadControls({
   const isPublic = sharing === 'public'
   const held = heldBack(soundcloud, soundOn)
   const what = file ? `Puts ${file.name}` : 'Renders the piece as Export is set and puts it'
+  const elsewhere = stage.kind === 'sending' && stage.elsewhere === true
+  const after = `It is never offered for download there.${elsewhere ? ' The transfer shown below makes way for it.' : ''}`
 
   return (
     <>
@@ -521,8 +527,8 @@ function UploadControls({
             isPublic ? 'Upload publicly' : 'Upload',
             held?.info ??
               (isPublic
-                ? `${what} on SoundCloud for anyone to hear, with the cover and the text above. It is never offered for download there.`
-                : `${what} on SoundCloud as a private track, with the cover and the text above. It is never offered for download there.`),
+                ? `${what} on SoundCloud for anyone to hear, with the cover and the text above. ${after}`
+                : `${what} on SoundCloud as a private track, with the cover and the text above. ${after}`),
           )}
         >
           {isPublic ? 'Upload publicly' : 'Upload'}
@@ -548,6 +554,7 @@ function UploadControls({
           />
         )}
       </div>
+      {elsewhere && <PanelNote testId="soundcloud-elsewhere">{SENT_ELSEWHERE}</PanelNote>}
 
       {stage.kind === 'clipped' && (
         <>
