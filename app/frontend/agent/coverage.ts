@@ -91,7 +91,9 @@ export const COVERAGE: readonly CoverageGroup[] = [
     title: 'Making sounds, presets and chains',
     rows: [
       { action: 'Make a sound from instruments, notes and effects, or from another sound', where: 'Agent window (shows under Browser, Samples, Made)', tools: ['create_sound', 'list_devices', 'get_device'], note: 'New with the agent: there is no form for this by hand yet.' },
-      { action: 'Change a made sound', where: 'Agent window', tools: ['update_sound'] },
+      { action: 'Change a made sound', where: 'Agent window', tools: ['update_sound'], note: 'A generated sound changed this way is a sound made by hand from then on: it stops following the key.' },
+      { action: 'Generate a new sound in the key of the piece: a drone, a pad, a texture, a hit or a phrase, on any chord of the key or one chosen', where: 'Browser, Samples, Factory and Made: the row of kinds under the tabs, with the chord beside “New in”', tools: ['generate_sound'], note: 'A click draws a new seed. The agent can name the seed: the same seed, kind and chord in the same key is the same sound.' },
+      { action: 'Put another generated sound in the place of one', where: 'Made row of a generated sound, ↻', tools: ['generate_sound'], note: 'With soundId: the same kind on the same chord from another seed. The strokes painted with the old one play the new.' },
       { action: 'Delete a made sound', where: 'Made row, ×', tools: ['delete_sound'] },
       { action: 'Browse presets and chains', where: 'Browser, Presets and Chains', tools: ['list_patches', 'get_patch'] },
       { action: 'Search the presets and the chains, and narrow them to one kind', where: 'Browser, Presets and Chains: search field (Mod+F, Escape clears); kind cells under it', tools: ['list_patches'], note: 'The agent searches with query, type and category. What the field holds and which kind cell is lit are the person\'s view.' },
@@ -177,6 +179,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
     rows: [
       { action: 'Play notes', where: 'On-screen keys; computer keys', tools: ['note_on', 'note_off', 'play_notes'], note: 'The agent names MIDI notes outright, so the keyboard\'s octave shift (Z, X) has no use for it.' },
       { action: 'Latch; scale lock, key and scale', where: 'Keyboard bar', tools: ['set_play_tools'] },
+      { action: 'Set the key of the piece', where: 'Header, Key; the same two fields in the Play block of the bottom bar', tools: ['set_play_tools'], note: 'With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step.' },
       { action: 'Turn the computer keyboard on and off: its letters play notes, or are shortcuts', where: 'Chain, Keys, Play, Computer keys; M', tools: ['set_play_tools'], note: 'As in Ableton Live. The agent\'s notes are MIDI numbers and play either way.' },
       { action: 'Read the chord loop and what each place could take', where: 'Chords panel grid', tools: ['get_chords'] },
       { action: 'Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all', where: 'Chords panel', tools: ['set_chords'] },

@@ -6,7 +6,7 @@
 // module is data only, so anything may import it.
 
 import type { Patch, SoundKind } from '@kieranklaassen/live-mix'
-import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
+import type { FactoryKey, GeneratedKind, PhraseNote } from '@kieranklaassen/live-mix/dsp'
 
 /**
  * Sample ids from here are made sounds, counting up as they are made. Server
@@ -45,6 +45,26 @@ export interface MadeSound {
   fadeOutSec: number
   /** Peak level the render is brought to, in dBFS. */
   peakDb: number
+  /**
+   * For a sound that was generated (generated-sounds.ts): what it was made
+   * from, so it can be made again in another key. Gone once the recipe is
+   * changed by hand, since it is then no longer what the seed gives.
+   */
+  generated?: GeneratedFrom
+}
+
+/** What a generated sound was made from: the same four always give the same sound. */
+export interface GeneratedFrom {
+  seed: number
+  kind: GeneratedKind
+  /** The chord of the key it sits on, 0 (the key's own) to 6. */
+  degree: number
+  /** The key it is in now. */
+  key: FactoryKey
+  /** That chord, or note, by name: "Dm9", "F". */
+  chord: string
+  /** False for weather with no pitch in it: the key changes nothing about it. */
+  pitched: boolean
 }
 
 export function isMadeSampleId(sampleId: number): boolean {

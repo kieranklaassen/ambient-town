@@ -248,7 +248,7 @@ export const playingTools: AgentTool[] = [
   {
     name: 'set_play_tools',
     title: 'Latch and scale lock',
-    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, it is saved with the arrangement, and changing it is an undo step. computerKeys is the person's own switch (the M key, as in Ableton Live): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
+    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself, the key of the piece (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, generated sounds are made again in it and the factory sounds are rendered and named there a moment after (list_sounds then gives their new names; uploads and takes stay as they are), it is saved with the arrangement, and changing it is an undo step. computerKeys is the person's own switch (the M key, as in Ableton Live): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
     area: 'playing',
     input: object({
       latch: boolean('Hold notes after release.'),

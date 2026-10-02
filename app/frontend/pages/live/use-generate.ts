@@ -1,0 +1,135 @@
+// Generating sounds from the browser pane, and the key of the piece as the
+// one key its sounds are in: a generated sound is made again when the key
+// changes, and a factory sound is rendered and named where the key puts it.
+// The page's Generate row calls what the agent's generate_sound tool calls.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { chordName, keyChord } from '@kieranklaassen/live-mix/dsp'
+
+import type { AgentHost } from '@/agent/host'
+import { followKey, generateAndKeep, type GenerateArguments } from '@/agent/tools/generating'
+import { chordKeyName, keyMode } from '@/audio/chords'
+import { renderSound } from '@/audio/factory'
+import { factorySample } from '@/audio/factory-sounds'
+import { factoryShift, pieceKey, type GeneratedKind } from '@/audio/generated-sounds'
+import type { MadeSound } from '@/audio/made-sounds'
+import type { ScaleLock } from '@/audio/play-tools'
+
+import { factorySampleItems } from './factory-browser'
+import type { FactorySampleItem, GenerateControls } from './sample-browser'
+import type { SampleItem } from './sample-library'
+
+export interface Generate {
+  /** What the browser's Generate row and its generated rows need. */
+  controls: GenerateControls
+  /** The factory sounds as listed in the key of the piece. */
+  factoryItems: readonly FactorySampleItem[]
+  /** How far the factory sounds are moved now, for whoever renders one. */
+  shift: () => number
+  /** A factory sound was rendered at this shift: it is rendered again when the key moves on. */
+  noteFactoryRender: (sampleId: number, shift: number) => void
+}
+
+/**
+ * `host` gives the page as the agent's tools reach it: every read through it
+ * is of the page as it is at that moment, so a render that takes a while
+ * still acts on what is on screen when it is done.
+ */
+export function useGenerate(
+  scale: ScaleLock,
+  madeSounds: readonly MadeSound[],
+  host: () => AgentHost | null,
+): Generate {
+  const root = scale.root
+  const mode = keyMode(scale)
+  const shift = factoryShift(scale)
+  const shiftRef = useRef(shift)
+  shiftRef.current = shift
+
+  const [busy, setBusy] = useState<GeneratedKind | number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const run = useCallback(
+    async (mark: GeneratedKind | number, args: GenerateArguments) => {
+      const page = host()
+      if (!page) return
+      setBusy(mark)
+      setError(null)
+      try {
+        await generateAndKeep(page, args)
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : String(failure))
+      } finally {
+        setBusy(null)
+      }
+    },
+    [host],
+  )
+
+  // The sounds whose audio was rendered for a key: sample id, and the shift it was rendered at.
+  const factoryRenders = useRef(new Map<number, number>())
+  // One key change is followed at a time, in the order the changes came.
+  const following = useRef<Promise<void>>(Promise.resolve())
+  const follow = useCallback(() => {
+    following.current = following.current
+      .then(async () => {
+        const page = host()
+        if (!page) return
+        await followKey(page)
+        // Strokes painted with a factory sound go by its name in the key of the piece.
+        for (const item of factorySampleItems(shiftRef.current)) {
+          page.arrangement.soundRenamed(item.id, item.name)
+        }
+        for (const [sampleId, renderedAt] of [...factoryRenders.current]) {
+          const now = shiftRef.current
+          const engine = page.engine()
+          const sound = factorySample(sampleId)?.sound
+          if (renderedAt === now || !sound || !engine?.sample(sampleId)) continue
+          const audio = await renderSound(sound, page.renderContext(), now)
+          // The key moved on while this rendered: the next change in line renders it there.
+          if (shiftRef.current !== now) break
+          await page.adoptSample(sampleId, audio, true)
+          factoryRenders.current.set(sampleId, now)
+        }
+      })
+      // A render that fails leaves the sound as it was; the next key change tries again.
+      .catch(() => {})
+  }, [host])
+  useEffect(follow, [root, mode, follow])
+
+  const controls = useMemo<GenerateControls>(() => {
+    const key = pieceKey({ root, scale: scale.scale })
+    return {
+      keyName: chordKeyName({ root, scale: scale.scale }),
+      chords: Array.from({ length: 7 }, (_, degree) => chordName(keyChord(key, degree))),
+      busy,
+      error,
+      onGenerate: (kind, chord) =>
+        void run(kind, {
+          kind,
+          chord: chord === null ? undefined : chord + 1,
+          brush: true,
+          audition: true,
+        }),
+      generated: new Set(
+        madeSounds.filter((sound) => sound.generated).map((sound) => sound.sampleId),
+      ),
+      onAnother: (sample: SampleItem) => void run(sample.id, { soundId: sample.id, audition: true }),
+    }
+  }, [root, scale.scale, busy, error, run, madeSounds])
+
+  return {
+    controls,
+    factoryItems: useMemo(() => factorySampleItems(shift), [shift]),
+    shift: useCallback(() => shiftRef.current, []),
+    noteFactoryRender: useCallback(
+      (sampleId: number, renderedAt: number) => {
+        factoryRenders.current.set(sampleId, renderedAt)
+        // The key moved on while it rendered, and the change was followed before this sound was there to follow it.
+        if (renderedAt !== shiftRef.current) follow()
+      },
+      [follow],
+    ),
+  }
+}
