@@ -30,9 +30,13 @@ const descriptor = (deviceId: string) => STOCK_WASM_DEVICES.find((device) => dev
 
 const engines: LiveEngine[] = []
 
-/** An engine whose three tools, and a delay to stand among them, need no module. */
-async function audio() {
-  const made = await createAudioTestHost({ library: [RAIN] })
+/**
+ * An engine whose three tools, and a delay to stand among them, need no
+ * module. Its master starts bare, so a test adds the limiter itself, as on a
+ * piece it was taken off; `limited` is a piece as it starts.
+ */
+async function audio({ limited = false } = {}) {
+  const made = await createAudioTestHost({ library: [RAIN], bareMaster: !limited })
   engines.push(made.engine)
   const standIns: Record<string, StandIn[]> = {}
   for (const id of [...STRIP_TOOLS.map((tool) => tool.deviceId), 'tape-echo']) {
@@ -306,6 +310,28 @@ describe('setStripTools: several tools in one call', () => {
 })
 
 describe('setStripTool on the master', () => {
+  it('finds the limiter a piece starts with on, and switches that one off and on: never a second', async () => {
+    const { engine } = await audio({ limited: true })
+    expect(stripToolStates(engine, 'master')).toEqual({ eq: 'none', comp: 'none', limit: 'on' })
+    const limiter = findStripTool(engine.effectHost('master')!, stripTool('limit'))!
+    // Set as the cell would set it: the device's own Master, with nothing pushed into it.
+    const preset = patchDeviceParams(descriptor('ambient-limiter'), { deviceId: 'ambient-limiter', preset: 'Master' })
+    expect(engine.arbiter.score.master.inserts[0].params).toEqual(preset)
+    expect([limiter.getParam('gain'), limiter.getParam('ceiling')]).toEqual([0, -1])
+
+    expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: true })).toBe('unchanged')
+    expect(engine.document.canUndo).toBe(false)
+    expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: false })).toBe('changed')
+    expect(stripToolStates(engine, 'master').limit).toBe('off')
+    expect(limiter.bypass).toBe(true)
+    expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: true })).toBe('changed')
+    expect(limiter.bypass).toBe(false)
+    // The EQ and the compressor go in front of it.
+    await setStripTools(engine, { channel: 'master', tools: { comp: true, eq: true } })
+    expect(engine.effectIds('master')).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(findStripTool(engine.effectHost('master')!, stripTool('limit'))).toBe(limiter)
+  })
+
   it('keeps the limiter last and the plate first', async () => {
     const { engine } = await audio()
     const plate = engine.engine.master.inserts[0]

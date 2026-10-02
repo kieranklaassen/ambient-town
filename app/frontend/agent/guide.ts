@@ -34,7 +34,7 @@ Words the app uses, and you should use with the person:
 - Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument. "master" is everything, and ends in a plate reverb.
 - Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.
 - Preset: an instrument with its settings and effects, loaded onto the instrument channel. Chain: effects only, loaded onto any channel.
-- Mix: each painted sound has a strip with level, pan, mute and solo. Every strip has an EQ and a compressor one switch away, and the master a limiter (set_strip_tools): they are made for long, sustained sound, so reach for them before a general-purpose EQ or compressor.
+- Mix: each painted sound has a strip with level, pan, mute and solo. Every strip has an EQ and a compressor one switch away, and the master a limiter, on from the start (set_strip_tools): made for long, sustained sound, so reach for them before a plain EQ or compressor.
 - Take: a recording, of the live input or of what was just played (keep_played). Recording (set_recording) runs with the loop: each pass lands as a take with its own stroke. A layer fade (set_input_source) turns earlier layers down.
 - Chords: a loop of four chords of the key that plays the instrument (get_chords). Each place holds one of the key's seven chords; swap_chord changes one while the rest play on.
 - Chance (a stroke's, chord drift) repeats by seed (set_seed) and pass of the loop (set_pass).
