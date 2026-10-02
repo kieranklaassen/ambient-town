@@ -1,0 +1,180 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import type { PlanarAudio } from '@kieranklaassen/live-mix'
+
+import type { RenderJob } from './render-jobs'
+import { WorkerRenderPool, renderLanes, type RenderRunner, type RenderWorker } from './render-pool'
+import type { RenderAnswer, RenderAsk } from './render-worker'
+
+vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
+
+const job = (soundId: string): RenderJob => ({ kind: 'sound', soundId })
+const soundOf = (ask: RenderAsk) => (ask.job.kind === 'sound' ? ask.job.soundId : '')
+
+/** A worker the test answers by hand. */
+class FakeWorker implements RenderWorker {
+  onmessage: ((event: { data: RenderAnswer }) => void) | null = null
+  onerror: ((event: unknown) => void) | null = null
+  readonly asks: RenderAsk[] = []
+  terminated = false
+
+  postMessage(message: RenderAsk): void {
+    this.asks.push(message)
+  }
+
+  terminate(): void {
+    this.terminated = true
+  }
+
+  answer(value = 0.5): void {
+    const ask = this.asks.at(-1)!
+    this.onmessage?.({ data: { id: ask.id, ok: true, sampleRate: ask.sampleRate, channels: [Float32Array.of(value)] } })
+  }
+
+  refuse(error: string): void {
+    this.onmessage?.({ data: { id: this.asks.at(-1)!.id, ok: false, error } })
+  }
+}
+
+function pool(lanes: number) {
+  const workers: FakeWorker[] = []
+  const inline: RenderRunner = {
+    lanes: 1,
+    offThread: false,
+    run: vi.fn(async (): Promise<PlanarAudio> => ({ sampleRate: 1, channels: [Float32Array.of(9)] })),
+    dispose: () => {},
+  }
+  const renders = new WorkerRenderPool(
+    () => {
+      const worker = new FakeWorker()
+      workers.push(worker)
+      return worker
+    },
+    lanes,
+    inline,
+  )
+  return { renders, workers, inline }
+}
+
+describe('renderLanes', () => {
+  it('leaves a core free, and stops at six', () => {
+    expect(renderLanes(2)).toBe(1)
+    expect(renderLanes(4)).toBe(3)
+    expect(renderLanes(8)).toBe(6)
+    expect(renderLanes(16)).toBe(6)
+    // A browser that does not say is taken to have four.
+    expect(renderLanes(undefined)).toBe(3)
+    expect(renderLanes(1)).toBe(1)
+  })
+})
+
+describe('WorkerRenderPool', () => {
+  it('starts a worker only when a job needs one, and gives each one job at a time', async () => {
+    const { renders, workers } = pool(2)
+    expect(workers).toHaveLength(0)
+    const first = renders.run(job('a'), 44100)
+    const second = renders.run(job('b'), 44100)
+    const third = renders.run(job('c'), 44100)
+    expect(workers).toHaveLength(2)
+    expect(workers.map((worker) => worker.asks.map(soundOf))).toEqual([['a'], ['b']])
+
+    workers[0].answer(0.1)
+    expect((await first).channels[0][0]).toBeCloseTo(0.1)
+    expect((await first).sampleRate).toBe(44100)
+    // The worker that came free takes the job that waited.
+    expect(workers[0].asks.map(soundOf)).toEqual(['a', 'c'])
+    workers[1].answer(0.2)
+    workers[0].answer(0.3)
+    expect((await second).channels[0][0]).toBeCloseTo(0.2)
+    expect((await third).channels[0][0]).toBeCloseTo(0.3)
+  })
+
+  it('passes on a render that failed, and keeps the worker', async () => {
+    const { renders, workers, inline } = pool(1)
+    const broken = renders.run(job('a'), 48000)
+    workers[0].refuse('There is no factory sound "a".')
+    await expect(broken).rejects.toThrow('no factory sound')
+    const next = renders.run(job('b'), 48000)
+    workers[0].answer()
+    await next
+    expect(workers).toHaveLength(1)
+    expect(inline.run).not.toHaveBeenCalled()
+  })
+
+  it('renders on the calling thread from then on when no worker can be loaded', async () => {
+    const { renders, workers, inline } = pool(2)
+    expect([renders.lanes, renders.offThread]).toEqual([2, true])
+    const first = renders.run(job('a'), 48000)
+    const second = renders.run(job('b'), 48000)
+    // The script could not be fetched: the worker fails before it ever answers.
+    workers[0].onerror?.(new Event('error'))
+    expect((await first).channels[0][0]).toBe(9)
+    expect((await second).channels[0][0]).toBe(9)
+    expect(renders.inline).toBe(true)
+    // One at a time from here on, and on the caller's thread: whoever decides what to render is told.
+    expect([renders.lanes, renders.offThread]).toEqual([1, false])
+    expect(workers.every((worker) => worker.terminated)).toBe(true)
+    await renders.run(job('c'), 48000)
+    expect(inline.run).toHaveBeenCalledTimes(3)
+    expect(workers).toHaveLength(2)
+  })
+
+  it('renders a job here when the worker rendering it dies, and goes on with workers', async () => {
+    const { renders, workers, inline } = pool(1)
+    const proving = renders.run(job('a'), 48000)
+    workers[0].answer()
+    await proving
+    const lost = renders.run(job('b'), 48000)
+    workers[0].onerror?.(new Event('error'))
+    expect((await lost).channels[0][0]).toBe(9)
+    expect(inline.run).toHaveBeenCalledTimes(1)
+    expect(renders.inline).toBe(false)
+    const next = renders.run(job('c'), 48000)
+    expect(workers).toHaveLength(2)
+    workers[1].answer(0.4)
+    expect((await next).channels[0][0]).toBeCloseTo(0.4)
+  })
+
+  it('renders on the calling thread where a worker cannot even be made', async () => {
+    const inline: RenderRunner = {
+      lanes: 1,
+      offThread: false,
+      run: vi.fn(async (): Promise<PlanarAudio> => ({ sampleRate: 1, channels: [] })),
+      dispose: () => {},
+    }
+    const renders = new WorkerRenderPool(
+      () => {
+        throw new Error('SecurityError')
+      },
+      3,
+      inline,
+    )
+    await renders.run(job('a'), 48000)
+    expect(inline.run).toHaveBeenCalledTimes(1)
+    expect(renders.inline).toBe(true)
+  })
+
+  it('fails a job whose audio cannot be sent, without giving up on the worker', async () => {
+    const { renders, workers } = pool(1)
+    const proving = renders.run(job('a'), 48000)
+    workers[0].answer()
+    await proving
+    workers[0].postMessage = () => {
+      throw new Error('DataCloneError')
+    }
+    await expect(renders.run(job('b'), 48000)).rejects.toThrow('DataCloneError')
+    expect(renders.inline).toBe(false)
+  })
+
+  it('stops its workers and fails what was under way when it is closed', async () => {
+    const { renders, workers } = pool(1)
+    const running = renders.run(job('a'), 48000)
+    const waiting = renders.run(job('b'), 48000)
+    renders.dispose()
+    await expect(running).rejects.toThrow('closed')
+    await expect(waiting).rejects.toThrow('closed')
+    expect(workers[0].terminated).toBe(true)
+    await expect(renders.run(job('c'), 48000)).rejects.toThrow('closed')
+  })
+})

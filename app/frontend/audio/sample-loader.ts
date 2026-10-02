@@ -1,0 +1,336 @@
+// How a sound's audio gets into the engine: rendered (a factory sound, a
+// sound made in the app), read from where this browser keeps it (a take), or
+// fetched and decoded (a file). A sound is loaded once however many times it
+// is asked for, several sounds load side by side, and a sound can be loaded
+// before anybody asks for it: the page predicts what is wanted next
+// (pages/live/warm-intent.ts) and has it ready here, so the ask finds it
+// loaded.
+//
+// What was only predicted is held on trial. It stays in memory while there
+// is room (`budgetBytes`), and the one predicted longest ago is let go when
+// there is not, unless it has been asked for since or the piece uses it. A
+// sound that was let go has lost nothing but its place in memory: a rendered
+// one is read back from where renders are kept, in a few milliseconds.
+//
+// Boundary rule (plan KTD-8 / R16): this module imports nothing from
+// Inertia, pages, or server state.
+
+import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
+
+import { planarFromSample } from './factory'
+import { factorySoundFromUrl } from './factory-sounds'
+import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
+import { renderJobKey, type JobAudio, type RenderJob } from './render-jobs'
+import type { SoundLook } from './render-store'
+import { NotInBackground, type Renders } from './renders'
+import { takeSampleIdFromUrl } from './takes'
+import { moreUrgent, type Urgency } from './warmer'
+
+/** The part of the engine a load touches. */
+export interface SampleEngine {
+  readonly context: { sampleRate: number }
+  sample(sampleId: number): LoadedSample | undefined
+  adoptSample(sampleId: number, audio: PlanarAudio): Promise<LoadedSample>
+  loadSample(sampleId: number, encoded: ArrayBuffer): Promise<LoadedSample>
+  forgetSample(sampleId: number): void
+}
+
+export interface SampleLoaderHost {
+  /** The running engine, or null before audio has started. */
+  engine(): SampleEngine | null
+  /** The renders of that engine. */
+  renders(): Renders | null
+  /** True for a url the app may load (see `isAllowedSampleUrl`). */
+  allowed(url: string): boolean
+  /** The recipe of a made sound, while the app still has it. */
+  made(sampleId: number): MadeSound | undefined
+  /** Where a sound's audio comes from now, or null when it has no address. */
+  sampleUrl(sampleId: number): string | null
+  /** A recorded take's audio, or null when this browser no longer keeps it. */
+  takeAudio(sampleId: number): Promise<PlanarAudio | null>
+  /** Fetches a file's bytes; rejects when it cannot be had. */
+  fetch(url: string): Promise<ArrayBuffer>
+  /** A sound now has audio in the engine. `asked` is false for one loaded on a prediction alone. */
+  loaded(sampleId: number, sample: LoadedSample, asked: boolean): void
+  /** True while the piece or the brush uses the sound: it is then never let go. */
+  inUse(sampleId: number): boolean
+  /** Resolves when the page has a moment to spare: a predicted sound is taken in then, not in the middle of a gesture. */
+  spare(): Promise<void>
+}
+
+export interface SampleLoaderOptions {
+  /** Bytes of decoded audio held on prediction alone before the oldest is let go. */
+  budgetBytes: number
+}
+
+interface Loading {
+  promise: Promise<LoadedSample | null>
+  /** Somebody asked for it: it is no prediction any more. */
+  asked: boolean
+  urgency: Urgency
+  /** Raises how badly what is under way is wanted. */
+  raise: (urgency: Urgency) => void
+  /** Ends the wait for a spare moment: somebody is waiting now. */
+  hurry: (() => void) | null
+}
+
+/** How many sounds deep "made from" is followed when naming a sound's audio. */
+const MADE_FROM_DEPTH = 8
+const NO_AUDIO: PlanarAudio = { sampleRate: 0, channels: [] }
+
+/** What a predicted load is allowed to cost in memory on this machine: a quarter gigabyte where there is plenty, less elsewhere. */
+export function predictedBudgetBytes(deviceMemoryGb: number | undefined): number {
+  const megabyte = 1024 * 1024
+  if (deviceMemoryGb === undefined) return 192 * megabyte
+  if (deviceMemoryGb >= 8) return 256 * megabyte
+  if (deviceMemoryGb >= 4) return 128 * megabyte
+  return 64 * megabyte
+}
+
+export class SampleLoader {
+  private readonly host: SampleLoaderHost
+  private readonly budgetBytes: number
+  private readonly loading = new Map<number, Loading>()
+  /** Sounds in the engine on prediction alone, least recently predicted first, with their size. */
+  private readonly predicted = new Map<number, number>()
+  /** Predictions that failed, by sound and address: not tried again until the address changes. */
+  private readonly failed = new Set<string>()
+
+  constructor(host: SampleLoaderHost, options: SampleLoaderOptions) {
+    this.host = host
+    this.budgetBytes = options.budgetBytes
+  }
+
+  /**
+   * The sound's audio, loaded if it is not: what a play, a paint or a saved
+   * piece asks for. Resolves to null when there is no engine yet or the sound
+   * cannot be loaded from `url`; rejects when loading it failed.
+   */
+  load(sampleId: number, url: string): Promise<LoadedSample | null> {
+    return this.bring(sampleId, url, 'now', true)
+  }
+
+  /**
+   * Has the sound ready before it is asked for. With `near` it is taken into
+   * the engine; with `idle` it is, while there is room for predictions, and
+   * otherwise only rendered and kept where the next load reads it back.
+   */
+  preload(sampleId: number, url: string, urgency: Exclude<Urgency, 'now'> = 'near'): void {
+    const engine = this.host.engine()
+    if (!engine || engine.sample(sampleId)) {
+      if (engine && this.predicted.has(sampleId)) this.touch(sampleId)
+      return
+    }
+    if (this.failed.has(`${sampleId} ${url}`)) return
+    if (urgency === 'idle' && !this.loading.has(sampleId) && !this.hasRoom()) {
+      // No room to hold it: it is still rendered and kept, so a later load only has to read it.
+      const job = this.plainJob(sampleId, url)
+      if (job) void this.host.renders()?.keep(job, 'idle').catch(() => {})
+      return
+    }
+    this.bring(sampleId, url, urgency, false).catch((failure: unknown) => {
+      // Left unrendered on purpose: a pointer coming near it still has it made.
+      if (failure instanceof NotInBackground) return
+      this.failed.add(`${sampleId} ${url}`)
+    })
+  }
+
+  /** True while the sound is on its way into the engine. */
+  isLoading(sampleId: number): boolean {
+    return this.loading.has(sampleId)
+  }
+
+  /** Bytes of decoded audio held on prediction alone. */
+  get predictedBytes(): number {
+    const engine = this.host.engine()
+    let total = 0
+    for (const [sampleId, bytes] of this.predicted) {
+      if (engine?.sample(sampleId)) total += bytes
+    }
+    return total
+  }
+
+  /** The sounds held on prediction alone, the one predicted longest ago first. */
+  get predictedIds(): number[] {
+    return [...this.predicted.keys()]
+  }
+
+  /** A file may have changed or come back: predictions that failed are tried again. */
+  retryFailed(): void {
+    this.failed.clear()
+  }
+
+  /** What tells a sound's audio from any other, where that can be told from its recipe alone. */
+  audioKey(sampleId: number, depth = 0): string | null {
+    const url = this.host.sampleUrl(sampleId)
+    if (url === null || depth > MADE_FROM_DEPTH) return null
+    const sound = factorySoundFromUrl(url)
+    if (sound) return renderJobKey({ kind: 'sound', soundId: sound.id })
+    const recipe = this.recipeAt(sampleId, url)
+    if (!recipe) return null
+    if (recipe.source === null) return renderJobKey({ kind: 'made', recipe })
+    // A sound made from another is that other sound's audio through this recipe: named when the other is.
+    const source = { key: this.audioKey(recipe.source, depth + 1), audio: NO_AUDIO }
+    return renderJobKey({ kind: 'made', recipe, source })
+  }
+
+  private recipeAt(sampleId: number, url: string): MadeSound | undefined {
+    const madeId = madeSampleIdFromUrl(url)
+    const recipe = madeId === null ? undefined : this.host.made(madeId)
+    return recipe && recipe.sampleId === sampleId ? recipe : undefined
+  }
+
+  /** The render behind a sound that is rendered from a recipe alone: a factory sound, or a made sound that is not made from another. */
+  private plainJob(sampleId: number, url: string): RenderJob | null {
+    const sound = factorySoundFromUrl(url)
+    if (sound) return { kind: 'sound', soundId: sound.id }
+    const recipe = this.recipeAt(sampleId, url)
+    return recipe && recipe.source === null ? { kind: 'made', recipe } : null
+  }
+
+  private hasRoom(): boolean {
+    return this.predictedBytes < this.budgetBytes * 0.9
+  }
+
+  private touch(sampleId: number): void {
+    const bytes = this.predicted.get(sampleId)
+    if (bytes === undefined) return
+    this.predicted.delete(sampleId)
+    this.predicted.set(sampleId, bytes)
+  }
+
+  private async bring(
+    sampleId: number,
+    url: string,
+    urgency: Urgency,
+    asked: boolean,
+  ): Promise<LoadedSample | null> {
+    const engine = this.host.engine()
+    if (!engine) return null
+    if (!this.host.allowed(url)) return null
+
+    const ready = engine.sample(sampleId)
+    if (ready) {
+      // Asked for: it is here to stay. Predicted again: it is the newest prediction.
+      if (asked) this.predicted.delete(sampleId)
+      else this.touch(sampleId)
+      return ready
+    }
+
+    const under = this.loading.get(sampleId)
+    if (under) {
+      if (asked) under.asked = true
+      if (moreUrgent(urgency, under.urgency) !== under.urgency) {
+        under.urgency = urgency
+        under.raise(urgency)
+      }
+      if (asked) under.hurry?.()
+      return under.promise
+    }
+
+    const entry: Loading = { promise: Promise.resolve(null), asked, urgency, raise: () => {}, hurry: null }
+    entry.promise = this.work(engine, sampleId, url, entry).finally(() => {
+      if (this.loading.get(sampleId) === entry) this.loading.delete(sampleId)
+    })
+    this.loading.set(sampleId, entry)
+    return entry.promise
+  }
+
+  private async work(
+    engine: SampleEngine,
+    sampleId: number,
+    url: string,
+    entry: Loading,
+  ): Promise<LoadedSample | null> {
+    // Let the caller register this load before anything it starts can finish.
+    await Promise.resolve()
+    const renders = this.host.renders()
+    if (!renders) return null
+
+    // A made sound may be made from another sound: that one is loaded first.
+    const madeId = madeSampleIdFromUrl(url)
+    const recipe = madeId === null ? undefined : this.host.made(madeId)
+    if (madeId !== null && !recipe) return null
+    let source: JobAudio | undefined
+    if (recipe && recipe.source !== null) {
+      const sourceUrl = this.host.sampleUrl(recipe.source)
+      const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, entry.asked) : null
+      if (loaded) source = { key: this.audioKey(recipe.source), audio: planarFromSample(loaded.buffer) }
+    }
+
+    const job: RenderJob | null = recipe
+      ? { kind: 'made', recipe, ...(source ? { source } : {}) }
+      : this.plainJob(sampleId, url)
+    const takeId = takeSampleIdFromUrl(url)
+    let audio: PlanarAudio | null = null
+    let encoded: ArrayBuffer | null = null
+    if (job) {
+      entry.raise = (urgency) => void renders.audio(job, urgency).catch(() => {})
+      audio = await renders.audio(job, entry.urgency)
+    } else if (takeId !== null) {
+      audio = await this.host.takeAudio(takeId)
+      if (!audio) throw new Error('This take is no longer kept in this browser.')
+    } else {
+      const key = `fetch:${sampleId}:${url}`
+      const fetching = () => this.host.fetch(url)
+      entry.raise = (urgency) => void renders.warmer.ask(key, urgency, fetching).catch(() => {})
+      encoded = await renders.warmer.ask(key, entry.urgency, fetching)
+    }
+
+    // The audio is in hand: nothing is left to hurry but taking it in.
+    entry.raise = () => {}
+
+    // Taking a sound in reads all of it once, on the page's own thread: for a
+    // sound nobody waits for, that is left to a moment the page has to spare,
+    // unless somebody asks for it meanwhile.
+    if (!entry.asked) {
+      await Promise.race([
+        this.host.spare(),
+        new Promise<void>((resolve) => {
+          entry.hurry = resolve
+        }),
+      ])
+      entry.hurry = null
+    }
+    if (this.host.engine() !== engine) return null
+    const already = engine.sample(sampleId)
+    const loaded =
+      already ??
+      (audio ? await engine.adoptSample(sampleId, audio) : await engine.loadSample(sampleId, encoded!))
+
+    if (entry.asked) this.predicted.delete(sampleId)
+    else this.predicted.set(sampleId, loaded.bytes)
+    if (job && !renders.look(job)) renders.setLook(job, lookOf(loaded))
+    this.host.loaded(sampleId, loaded, entry.asked)
+    this.makeRoom(engine, sampleId)
+    return loaded
+  }
+
+  /** Lets go of predictions, oldest first, until what is held on prediction fits; never the one just loaded, nor one in use. */
+  private makeRoom(engine: SampleEngine, justLoaded: number): void {
+    let total = this.predictedBytes
+    for (const [sampleId, bytes] of [...this.predicted]) {
+      if (!engine.sample(sampleId)) {
+        // Forgotten elsewhere (its file was closed, its recipe changed).
+        this.predicted.delete(sampleId)
+        continue
+      }
+      if (total <= this.budgetBytes) break
+      if (sampleId === justLoaded) continue
+      if (this.host.inUse(sampleId)) {
+        // The piece took it up without asking here: it is no prediction any more.
+        this.predicted.delete(sampleId)
+        total -= bytes
+        continue
+      }
+      this.predicted.delete(sampleId)
+      engine.forgetSample(sampleId)
+      total -= bytes
+    }
+  }
+}
+
+/** What a list row and the field draw of a loaded sound. */
+export function lookOf(sample: Pick<LoadedSample, 'peaks' | 'analysis' | 'durationSec'>): SoundLook {
+  return { peaks: sample.peaks, analysis: sample.analysis, durationSec: sample.durationSec }
+}

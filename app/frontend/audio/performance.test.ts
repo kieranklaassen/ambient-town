@@ -10,6 +10,7 @@ import {
   formatBytes,
   formatShare,
   performanceNotes,
+  scriptBytes,
   shownMemoryBytes,
   watchBrowserPressure,
   type CpuPressure,
@@ -154,6 +155,10 @@ describe('PerformanceMonitor', () => {
     })
     // The same reading until the next one: a store React can read.
     expect(monitor.snapshot).toBe(now)
+    // A heap smaller than the sounds cannot hold them; one that does is told without them.
+    expect(scriptBytes(20 * MB, 40 * MB)).toBe(20 * MB)
+    expect(scriptBytes(155 * MB, 138 * MB)).toBe(17 * MB)
+    expect(scriptBytes(null, 138 * MB)).toBeNull()
 
     stop()
     expect(listeners.size).toBe(0)

@@ -27,8 +27,9 @@ import {
   type RenderPatchOptions,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { SINE_DESCRIPTOR } from './instrument'
-import { BUILT_IN_INSTRUMENT, INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './live-engine'
+import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 
 // The sine core ---------------------------------------------------------------
 
@@ -140,6 +141,8 @@ export interface FactoryRenderContext {
   signal?: AbortSignal
   /** How a device module is compiled; tests read the modules from disk. */
   compile?: RenderPatchOptions['compile']
+  /** Milliseconds rendered before the thread is handed back (the library's default on a page); 0 in a worker, which renders in one go. */
+  sliceMs?: number
 }
 
 /** The sine takes a note's gain as amplitude, so its phrase is played as softly as the keys play it. */
@@ -240,13 +243,19 @@ export function planarFromSample(buffer: AudioBuffer, seconds = Infinity): Plana
 }
 
 /**
- * Rendered previews, kept so a second Play is instant. Only the newest
- * `limit` stay: eight seconds of stereo is three megabytes.
+ * Rendered previews, kept so a second Play is instant, and so one readied
+ * while the pointer was on its row is there when Play is pressed. Only the
+ * newest `limit` stay: eight seconds of stereo is three megabytes.
  */
 export class PreviewCache {
   private readonly entries = new Map<string, PlanarAudio>()
 
-  constructor(private readonly limit = 12) {}
+  constructor(private readonly limit = 24) {}
+
+  /** True when the preview is held, without counting as a use of it. */
+  has(key: string): boolean {
+    return this.entries.has(key)
+  }
 
   get(key: string): PlanarAudio | undefined {
     const audio = this.entries.get(key)

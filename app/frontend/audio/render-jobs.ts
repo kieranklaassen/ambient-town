@@ -1,0 +1,114 @@
+// What the app renders offline, written down as data: a factory sound, a
+// preset or a chain to hear before it is loaded, a sound made in the app.
+// A job names everything its audio depends on, so it can be handed to a
+// worker (render-pool.ts), told apart from every other job by its key, and
+// its audio kept from one visit to the next (render-store.ts). Boundary rule
+// (plan KTD-8 / R16): this module imports nothing from Inertia, pages, or
+// server state, and nothing that needs a window: it also runs in a worker.
+
+import type { PlanarAudio } from '@kieranklaassen/live-mix'
+import { FACTORY_SOUNDS, type FactorySound } from '@kieranklaassen/live-mix/dsp'
+
+import {
+  patchStamp,
+  renderChain,
+  renderPreset,
+  renderSound,
+  type ChainPatch,
+  type FactoryRenderContext,
+  type PresetPatch,
+} from './factory'
+import { renderMadeSound } from './made-render'
+import type { MadeSound } from './made-sounds'
+
+/** Audio a job plays or processes, with the name it goes by in the job's key. */
+export interface JobAudio {
+  /** What tells this audio from any other, or null when nothing does: the job is then never kept. */
+  key: string | null
+  audio: PlanarAudio
+}
+
+export type RenderJob =
+  /** A factory sound in full. */
+  | { kind: 'sound'; soundId: string }
+  /** Eight seconds of a preset; `sample` is what a sample instrument plays. */
+  | { kind: 'preset'; patch: PresetPatch; sample?: JobAudio }
+  /** Eight seconds of a chain, on `input` or on the library's dry electric piano. */
+  | { kind: 'chain'; patch: ChainPatch; input?: JobAudio }
+  /** A sound made in the app; `source` is the sound it plays or processes. */
+  | { kind: 'made'; recipe: MadeSound; source?: JobAudio }
+
+const soundsById = new Map(FACTORY_SOUNDS.map((sound) => [sound.id, sound]))
+
+/** A short stamp of anything that can be written as JSON: two values with the same stamp are taken to be the same. */
+export function stampOf(value: unknown): string {
+  const text = JSON.stringify(value)
+  let hash = 5381
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0
+  }
+  return (hash >>> 0).toString(36)
+}
+
+/** A factory sound with the one it is made from, if any: a change to either is a different render. */
+function soundStamp(sound: FactorySound): string {
+  const source = sound.source === undefined ? undefined : soundsById.get(sound.source)
+  return stampOf([sound, source])
+}
+
+/**
+ * What tells a job's audio from every other job's: the same key is the same
+ * audio at a given sample rate. Null when the job runs on audio that has no
+ * name (a file from the person's own disk), which is then rendered each time.
+ */
+export function renderJobKey(job: RenderJob): string | null {
+  switch (job.kind) {
+    case 'sound': {
+      const sound = soundsById.get(job.soundId)
+      return sound ? `sound:${sound.id}:${soundStamp(sound)}` : null
+    }
+    case 'preset':
+      if (job.sample && job.sample.key === null) return null
+      return `preset:${patchStamp(job.patch)}:${job.sample?.key ?? 'none'}`
+    case 'chain':
+      if (job.input && job.input.key === null) return null
+      return `chain:${patchStamp(job.patch)}:${job.input?.key ?? 'piano'}`
+    case 'made':
+      if (job.source && job.source.key === null) return null
+      return `made:${job.recipe.sampleId}:${stampOf(job.recipe)}:${job.source?.key ?? 'none'}`
+  }
+}
+
+/** Renders a job, here: on the page's own thread, or inside a worker. */
+export function runRenderJob(job: RenderJob, context: FactoryRenderContext): Promise<PlanarAudio> {
+  switch (job.kind) {
+    case 'sound': {
+      const sound = soundsById.get(job.soundId)
+      if (!sound) return Promise.reject(new Error(`There is no factory sound "${job.soundId}".`))
+      return renderSound(sound, context)
+    }
+    case 'preset':
+      return renderPreset(job.patch, context, job.sample?.audio)
+    case 'chain':
+      return renderChain(job.patch, context, job.input?.audio)
+    case 'made':
+      return renderMadeSound(job.recipe, { ...context, source: job.source?.audio })
+  }
+}
+
+/** The buffers a rendered job hands over instead of copying, when it crosses to another thread. */
+export function audioTransfers(audio: PlanarAudio): ArrayBuffer[] {
+  const buffers = new Set<ArrayBuffer>()
+  for (const channel of audio.channels) {
+    // A view onto part of a larger buffer cannot give that buffer away.
+    if (channel.buffer instanceof ArrayBuffer && channel.byteLength === channel.buffer.byteLength) {
+      buffers.add(channel.buffer)
+    }
+  }
+  return [...buffers]
+}
+
+/** How much audio is held, in bytes: four per sample per channel. */
+export function audioBytes(audio: PlanarAudio): number {
+  return audio.channels.reduce((sum, channel) => sum + channel.byteLength, 0)
+}

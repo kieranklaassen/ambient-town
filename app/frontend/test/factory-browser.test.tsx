@@ -22,6 +22,7 @@ import PatchBrowser, { groupPatches, patchSearchable, type PatchRow } from '@/pa
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, chainKey, resetPickPrefs, sampleKey, soundKey } from '@/pages/live/pick-prefs'
 import { searchScore } from '@/pages/live/pick-search'
 import SampleBrowser, { formatLength, groupByKind } from '@/pages/live/sample-browser'
+import type { Renders } from '@/audio/renders'
 import { chainTargetKey, useFactory } from '@/pages/live/use-factory'
 import { useFactoryPreview, type FactoryPreview } from '@/pages/live/use-factory-preview'
 
@@ -1895,8 +1896,57 @@ describe('useFactoryPreview', () => {
     const hook = renderHook(() => useFactoryPreview({ engineRef }))
     const render = vi.fn(async () => audio)
     await act(() => hook.result.current.play({ id: 'warm', cacheKey: 'a', render }))
+    hook.result.current.warm?.({ id: 'warm', cacheKey: 'a', render }, 'near')
     expect(render).not.toHaveBeenCalled()
     expect(hook.result.current.previewingId).toBeNull()
+  })
+
+  it('has a preview ready while the pointer is on its row, so Play sounds at once', async () => {
+    const { engine, hook } = setup()
+    const render = vi.fn(async () => audio)
+    const request = { id: 'warm', cacheKey: 'preset:warm', render }
+    await act(async () => {
+      hook.result.current.warm?.(request, 'near')
+      // The pointer stays on the row: it is rendered once.
+      hook.result.current.warm?.(request, 'near')
+    })
+    expect(render).toHaveBeenCalledTimes(1)
+    expect(render.mock.calls[0][0]).toMatchObject({ sampleRate: 44100, urgency: 'near' })
+    // Readied, not played: nothing sounds and no row shows as rendering.
+    expect(engine.playPreview).not.toHaveBeenCalled()
+    expect(hook.result.current.renderingId).toBeNull()
+
+    await act(() => hook.result.current.play(request))
+    expect(render).toHaveBeenCalledTimes(1)
+    expect(engine.playPreview.mock.calls[0][0]).toBe(audio)
+    // Ready already: nothing more to do when the pointer comes back.
+    hook.result.current.warm?.(request, 'near')
+    expect(render).toHaveBeenCalledTimes(1)
+  })
+
+  it('only has a preview on screen rendered and kept, without holding its audio', async () => {
+    const { hook } = setup()
+    const render = vi.fn(async () => audio)
+    const keep = vi.fn(async () => {})
+    await act(async () => hook.result.current.warm?.({ id: 'warm', cacheKey: 'a', render, keep }, 'idle'))
+    expect(keep).toHaveBeenCalledWith('idle')
+    expect(render).not.toHaveBeenCalled()
+    // Play still asks for it: it is read back from where it was kept.
+    await act(() => hook.result.current.play({ id: 'warm', cacheKey: 'a', render, keep }))
+    expect(render).toHaveBeenCalledTimes(1)
+    expect(render.mock.calls[0][0].urgency).toBe('now')
+  })
+
+  it('keeps quiet about a preview that could not be readied until Play is pressed', async () => {
+    const { hook } = setup()
+    const render = vi.fn(async (): Promise<PlanarAudio> => {
+      throw new Error('No such device')
+    })
+    const request = { id: 'broken', cacheKey: 'b', render }
+    await act(async () => hook.result.current.warm?.(request, 'near'))
+    expect(hook.result.current.error).toBeNull()
+    await act(() => hook.result.current.play(request))
+    expect(hook.result.current.error).toBe('No such device')
   })
 })
 
@@ -1958,7 +2008,10 @@ describe('useFactory', () => {
     return engine
   }
 
-  function setup(initial: { channel?: DeviceChannel; sound?: ActiveSound | null } = {}) {
+  function setup(
+    initial: { channel?: DeviceChannel; sound?: ActiveSound | null } = {},
+    more: Partial<Parameters<typeof useFactory>[0]> = {},
+  ) {
     const engine = fakeEngine()
     const engineRef = { current: engine as unknown as LiveEngine }
     const instrumentLoaded = vi.fn()
@@ -1979,6 +2032,7 @@ describe('useFactory', () => {
           instrumentBusy: false,
           ...props,
           ...calls,
+          ...more,
         }),
       { initialProps: { channel: initial.channel ?? 'master', sound: initial.sound ?? null } },
     )
@@ -2073,6 +2127,29 @@ describe('useFactory', () => {
       hook.result.current.preview.stop()
     })
     expect(hook.result.current.error).toBeNull()
+  })
+
+  it('renders a preview as a job through the renders, and readies one ahead of Play the same way', async () => {
+    const rendered: PlanarAudio = { sampleRate: 48000, channels: [new Float32Array(8)] }
+    const renders = { audio: vi.fn(async () => rendered), keep: vi.fn(async () => {}) }
+    const { engine, hook } = setup({}, { renders: () => renders as unknown as Renders })
+
+    // The pointer is on a chain's row: rendered as a prediction, and held for Play.
+    await act(async () => hook.result.current.warmChain(chain, 'near'))
+    expect(renders.audio).toHaveBeenCalledTimes(1)
+    expect(renders.audio.mock.calls[0].slice(0, 2)).toEqual([{ kind: 'chain', patch: chain }, 'near'])
+    await act(async () => hook.result.current.previewChain(chain))
+    expect(renders.audio).toHaveBeenCalledTimes(1)
+    expect(engine.playPreview.mock.calls[0][0]).toBe(rendered)
+
+    // A preset on screen: rendered and kept in the background, not held here.
+    await act(async () => hook.result.current.warmPreset(preset, 'idle'))
+    expect(renders.keep).toHaveBeenCalledWith({ kind: 'preset', patch: preset }, 'idle')
+    expect(renders.audio).toHaveBeenCalledTimes(1)
+
+    // Play on a row nothing was readied for: asked for now.
+    await act(async () => hook.result.current.previewPreset(preset))
+    expect(renders.audio.mock.calls[1].slice(0, 2)).toEqual([{ kind: 'preset', patch: preset }, 'now'])
   })
 
   it('loads a preset, shows the Instrument channel, and unmarks it when the instrument changes', async () => {
