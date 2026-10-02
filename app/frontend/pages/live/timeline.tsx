@@ -905,166 +905,166 @@ export default function Timeline({
                 className="min-h-0 flex-1 overflow-hidden bg-al-panel"
                 data-testid="timeline-room"
               >
-              <PaintField
-                ref={laneRef}
-                columnPx={pxPerSec > 0 ? pxPerSec : undefined}
+                <PaintField
+                  ref={laneRef}
+                  columnPx={pxPerSec > 0 ? pxPerSec : undefined}
                   rowPx={rowPx}
-                majorColumns={MAJOR_SEC}
-                majorRows={2}
+                  majorColumns={MAJOR_SEC}
+                  majorRows={2}
                   className="touch-none border-b border-al-border select-none"
                   style={{ cursor: fieldCursor, height: fieldPx }}
                   data-rows={ROOM_ROWS}
                   data-row-px={rowPx}
-                onDragOver={(event) => {
-                  event.preventDefault()
-                  event.dataTransfer.dropEffect = 'copy'
-                }}
-                onDrop={handleDrop}
-                onPointerDown={handleFieldPointerDown}
-                onPointerMove={handleFieldPointerMove}
-                onPointerUp={handleFieldPointerUp}
-                onPointerCancel={handleFieldPointerUp}
-                onPointerLeave={() => {
-                  if (!gestureRef.current && !clipDrag.isDragging()) showHover(null)
-                }}
-                data-testid="timeline-surface"
-                {...infoProps(fieldEntry.title, fieldEntry.text)}
-              >
-                {regions.length === 0 && recording.length === 0 && (
-                  <p
-                    // Over the part of the loop that is in the pane, however far in it is zoomed.
-                    className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
-                    style={{ left: scrollPx, width: size.width / zoom }}
-                    data-testid="timeline-empty"
-                  >
-                    <span className="bg-al-sunken px-2">
-                      {brush
-                        ? 'Drag across the field to paint the brush onto the loop'
-                        : 'Pick a sample as your brush, or drag one here'}
-                    </span>
-                  </p>
-                )}
-                {pxPerSec > 0 &&
-                  regions.map((region) => (
-                    <TimelineClip
-                      key={region.id}
-                      clip={region}
-                      fades={clipFades.get(region.id) ?? region}
-                      crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
-                      peaks={sampleInfo.get(region.sampleId)?.peaks ?? null}
-                      analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
-                      brush={brushColours.get(region.sampleId) ?? 1}
-                      pxPerSec={pxPerSec}
-                        rowPx={rowPx}
-                      selected={region.id === selectedId}
-                      cursor={strokeCursor(
-                        tool,
-                        hoverPart(region.id),
-                        region.id === selectedId ? clipDrag.dragTarget : null,
-                      )}
-                      onPointerDown={handleStrokePointerDown}
-                      onPointerMove={handleStrokePointerMove}
-                      onPointerUp={clipDrag.onPointerUp}
-                      onDoubleClick={handleStrokeDoubleClick}
-                      {...strokeInfo(tool, hoverPart(region.id), {
-                        hasBrush: brush !== null,
-                        trimmable: isClipTrimmable(region),
-                      })}
-                    />
-                  ))}
-                {pxPerSec > 0 &&
-                  tool === 'select' &&
-                  regions
-                    .filter((region) => region.id === selectedId || region.id === hover?.clipId)
-                    .map((region) => {
-                      // A press selects the stroke it lands on, so a drag in flight is the selection's.
-                      const dragging = region.id === selectedId ? clipDrag.dragTarget : null
-                      return (
-                        <StrokeHandles
-                          key={region.id}
-                          clip={region}
-                          fades={clipFades.get(region.id) ?? region}
-                          pxPerSec={pxPerSec}
-                            rowPx={rowPx}
-                          hot={dragging ?? dragPart(hoverPart(region.id))}
-                          dragging={dragging}
-                        />
-                      )
-                    })}
-                {pxPerSec > 0 &&
-                  tool === 'automate' &&
-                  regions
-                    .filter((region) => region.automation.length === 0 || region.id === hover?.clipId)
-                    .map((region) => (
-                      <AutomationGuide
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    event.dataTransfer.dropEffect = 'copy'
+                  }}
+                  onDrop={handleDrop}
+                  onPointerDown={handleFieldPointerDown}
+                  onPointerMove={handleFieldPointerMove}
+                  onPointerUp={handleFieldPointerUp}
+                  onPointerCancel={handleFieldPointerUp}
+                  onPointerLeave={() => {
+                    if (!gestureRef.current && !clipDrag.isDragging()) showHover(null)
+                  }}
+                  data-testid="timeline-surface"
+                  {...infoProps(fieldEntry.title, fieldEntry.text)}
+                >
+                  {regions.length === 0 && recording.length === 0 && (
+                    <p
+                      // Over the part of the loop that is in the pane, however far in it is zoomed.
+                      className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
+                      style={{ left: scrollPx, width: size.width / zoom }}
+                      data-testid="timeline-empty"
+                    >
+                      <span className="bg-al-sunken px-2">
+                        {brush
+                          ? 'Drag across the field to paint the brush onto the loop'
+                          : 'Pick a sample as your brush, or drag one here'}
+                      </span>
+                    </p>
+                  )}
+                  {pxPerSec > 0 &&
+                    regions.map((region) => (
+                      <TimelineClip
                         key={region.id}
                         clip={region}
+                        fades={clipFades.get(region.id) ?? region}
+                        crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
+                        peaks={sampleInfo.get(region.sampleId)?.peaks ?? null}
+                        analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
+                        brush={brushColours.get(region.sampleId) ?? 1}
                         pxPerSec={pxPerSec}
-                          rowPx={rowPx}
-                        ghost={hover?.clipId === region.id ? hover.ghost : null}
-                        hotNode={hover?.clipId === region.id ? hover.node : -1}
+                        rowPx={rowPx}
+                        selected={region.id === selectedId}
+                        cursor={strokeCursor(
+                          tool,
+                          hoverPart(region.id),
+                          region.id === selectedId ? clipDrag.dragTarget : null,
+                        )}
+                        onPointerDown={handleStrokePointerDown}
+                        onPointerMove={handleStrokePointerMove}
+                        onPointerUp={clipDrag.onPointerUp}
+                        onDoubleClick={handleStrokeDoubleClick}
+                        {...strokeInfo(tool, hoverPart(region.id), {
+                          hasBrush: brush !== null,
+                          trimmable: isClipTrimmable(region),
+                        })}
                       />
                     ))}
-                {pxPerSec > 0 &&
-                  recording.map((take) => (
-                    <Stroke
-                      key={`${take.pass}-${take.sampleId}`}
-                      aria-hidden="true"
-                      className="al-recording-stroke"
+                  {pxPerSec > 0 &&
+                    tool === 'select' &&
+                    regions
+                      .filter((region) => region.id === selectedId || region.id === hover?.clipId)
+                      .map((region) => {
+                        // A press selects the stroke it lands on, so a drag in flight is the selection's.
+                        const dragging = region.id === selectedId ? clipDrag.dragTarget : null
+                        return (
+                          <StrokeHandles
+                            key={region.id}
+                            clip={region}
+                            fades={clipFades.get(region.id) ?? region}
+                            pxPerSec={pxPerSec}
+                            rowPx={rowPx}
+                            hot={dragging ?? dragPart(hoverPart(region.id))}
+                            dragging={dragging}
+                          />
+                        )
+                      })}
+                  {pxPerSec > 0 &&
+                    tool === 'automate' &&
+                    regions
+                      .filter((region) => region.automation.length === 0 || region.id === hover?.clipId)
+                      .map((region) => (
+                        <AutomationGuide
+                          key={region.id}
+                          clip={region}
+                          pxPerSec={pxPerSec}
+                          rowPx={rowPx}
+                          ghost={hover?.clipId === region.id ? hover.ghost : null}
+                          hotNode={hover?.clipId === region.id ? hover.node : -1}
+                        />
+                      ))}
+                  {pxPerSec > 0 &&
+                    recording.map((take) => (
+                      <Stroke
+                        key={`${take.pass}-${take.sampleId}`}
+                        aria-hidden="true"
+                        className="al-recording-stroke"
                         style={{ left: take.startSec * pxPerSec, top: take.row * rowPx }}
-                      // Never thinner than a hairline, so the first moment of a take shows.
-                      width={Math.max(take.durationSec * pxPerSec, 2)}
+                        // Never thinner than a hairline, so the first moment of a take shows.
+                        width={Math.max(take.durationSec * pxPerSec, 2)}
                         height={take.rows * rowPx}
-                      brush={take.colour}
-                      name={take.durationSec * pxPerSec >= 72 ? take.name : undefined}
-                      peaks={take.peaks}
-                      tags={take.landing ? undefined : RECORDING_TAGS}
-                      data-testid="recording-stroke"
-                      data-landing={take.landing}
-                      data-pass={take.pass}
-                      {...infoProps(
-                        'Take',
-                        take.landing
-                          ? 'A take that has been recorded and is on its way onto the field as a stroke.'
-                          : 'A take being recorded from the live input: it grows with the playhead, and lands as a stroke of its own sound when the loop comes round or recording stops.',
-                      )}
-                    />
-                  ))}
-                {eraseSpan && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute z-10 border-x border-al-danger bg-al-danger/20"
-                    style={{
-                      left: Math.min(eraseSpan.fromSec, eraseSpan.toSec) * pxPerSec,
-                      width: Math.abs(eraseSpan.toSec - eraseSpan.fromSec) * pxPerSec,
+                        brush={take.colour}
+                        name={take.durationSec * pxPerSec >= 72 ? take.name : undefined}
+                        peaks={take.peaks}
+                        tags={take.landing ? undefined : RECORDING_TAGS}
+                        data-testid="recording-stroke"
+                        data-landing={take.landing}
+                        data-pass={take.pass}
+                        {...infoProps(
+                          'Take',
+                          take.landing
+                            ? 'A take that has been recorded and is on its way onto the field as a stroke.'
+                            : 'A take being recorded from the live input: it grows with the playhead, and lands as a stroke of its own sound when the loop comes round or recording stops.',
+                        )}
+                      />
+                    ))}
+                  {eraseSpan && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute z-10 border-x border-al-danger bg-al-danger/20"
+                      style={{
+                        left: Math.min(eraseSpan.fromSec, eraseSpan.toSec) * pxPerSec,
+                        width: Math.abs(eraseSpan.toSec - eraseSpan.fromSec) * pxPerSec,
                         top: eraseSpan.row * rowPx,
                         height: rowPx,
-                    }}
-                    data-testid="erase-span"
-                    {...infoProps(
-                      'Erase span',
-                      'What the eraser takes when it is let go: the paint between the two lines, from every stroke on this row.',
-                    )}
-                  />
-                )}
-                {startMarked && (
+                      }}
+                      data-testid="erase-span"
+                      {...infoProps(
+                        'Erase span',
+                        'What the eraser takes when it is let go: the paint between the two lines, from every stroke on this row.',
+                      )}
+                    />
+                  )}
+                  {startMarked && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-al-muted/60"
+                      style={{ left: startPx }}
+                      {...START_MARKER_INFO}
+                    />
+                  )}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-al-muted/60"
-                    style={{ left: startPx }}
-                    {...START_MARKER_INFO}
+                    className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
+                    style={{ left: playheadPx }}
+                    data-testid="playhead"
+                    {...PLAYHEAD_INFO}
                   />
-                )}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
-                  style={{ left: playheadPx }}
-                  data-testid="playhead"
-                  {...PLAYHEAD_INFO}
-                />
-              </PaintField>
+                </PaintField>
+              </div>
             </div>
-          </div>
           </div>
           {zoom > 1 && size.width > 0 && (
             // Which part of the loop is in the pane: the whole width is the whole loop.
