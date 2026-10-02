@@ -4,7 +4,13 @@ import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { KeepBuffer, KeepGhost, KeptNote, KeptPhrase } from '@/audio/keep-buffer'
 import { KEEP_CROSS_SEC } from '@/audio/keep-plan'
-import { KEEP_SOURCES, type KeepSource, type LiveEngine, type LoadedSample } from '@/audio/live-engine'
+import {
+  KEEP_SOURCES,
+  type KeepChannel,
+  type KeepSource,
+  type LiveEngine,
+  type LoadedSample,
+} from '@/audio/live-engine'
 import { compactTake, type TakeSummary } from '@/audio/take-store'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import type { Arrangement } from './arrangement'
@@ -14,13 +20,14 @@ import { LOOP_LENGTH_SEC, ROOM_ROWS, createSampleRegion, type SampleRegion } fro
 import { worthKeeping } from './use-live-recording'
 import { createValueStore, type ReadableValue } from './value-store'
 
-export { KEEP_SOURCES, type KeepSource }
+export { KEEP_SOURCES, type KeepChannel, type KeepSource }
 
 /** Where Keep stands: `keeping` while a section that still rings is waited for, and while it lands. */
 export type KeepState = 'idle' | 'keeping'
 
-/** Each channel Keep can listen to, as the transport names it and as its takes are named. */
+/** Each thing Keep can listen to, as the transport names it and as its takes are named. */
 export const KEEP_SOURCE_LABELS: Record<KeepSource, string> = {
+  played: 'Played',
   keys: 'Keys',
   input: 'Input',
   strokes: 'Strokes',
@@ -29,14 +36,32 @@ export const KEEP_SOURCE_LABELS: Record<KeepSource, string> = {
 
 /** What each channel is, for the picker's hint. */
 export const KEEP_SOURCE_HINTS: Record<KeepSource, string> = {
+  played: 'Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own.',
   keys: 'What the keys, a MIDI keyboard and the chords play, after the instrument\'s effects. It shows on the field as it is played, notes and sound, and lands where it shows.',
   input: 'The live input, as takes are recorded. It shows on the field as it is played, and lands where it shows.',
   strokes: 'All painted sound, with every stroke\'s effects and room: the last pass becomes one new brush under Takes.',
   mix: 'Everything, as it leaves the master: the last pass becomes one new brush under Takes.',
 }
 
-/** Where the choice of channel is remembered. */
-export const KEEP_SOURCE_KEY = 'ambient-live.keep-source'
+/** What each choice is called in the middle of a sentence: "what … sounds", "3 s of …". */
+export const KEEP_SOURCE_SAID: Record<KeepSource, string> = {
+  played: 'your playing',
+  keys: 'Keys',
+  input: 'Input',
+  strokes: 'Strokes',
+  mix: 'Mix',
+}
+
+/**
+ * Where the choice is remembered. Not the name it had while Keep listened to
+ * one channel only: a choice made then does not hold the input out now.
+ */
+export const KEEP_SOURCE_KEY = 'ambient-live.keep-from'
+
+/** The channels a choice listens to: one, or the keys and the live input for everything played. */
+export function keepChannels(source: KeepSource): readonly KeepChannel[] {
+  return source === 'played' ? ['keys', 'input'] : [source]
+}
 
 /** How long the line that says what Keep did stays up. */
 export const KEEP_NOTE_MS = 6000
@@ -47,15 +72,15 @@ export const KEEP_NOTE_MS = 6000
  * from, so it becomes a brush instead.
  */
 export function keepLands(source: KeepSource): boolean {
-  return source === 'keys' || source === 'input'
+  return source === 'played' || source === 'keys' || source === 'input'
 }
 
 export function readKeepSource(storage: Pick<Storage, 'getItem'> | null): KeepSource {
   try {
     const stored = storage?.getItem(KEEP_SOURCE_KEY)
-    return (KEEP_SOURCES as readonly string[]).includes(stored ?? '') ? (stored as KeepSource) : 'keys'
+    return (KEEP_SOURCES as readonly string[]).includes(stored ?? '') ? (stored as KeepSource) : 'played'
   } catch {
-    return 'keys'
+    return 'played'
   }
 }
 
@@ -86,8 +111,10 @@ export const KEEP_MEET_SEC = KEEP_CROSS_SEC + 0.05
  */
 export interface KeepGhostStroke {
   key: string
-  /** Names its section: `keep(section)` keeps it. */
+  /** Names its section on its channel: `keep(section, from)` keeps it. */
   section: number
+  /** The channel it was played on. */
+  from: KeepChannel
   colour: number
   row: number
   rows: number
@@ -105,6 +132,8 @@ export interface KeepGhostStroke {
 
 /** A section as the agent is told of it. */
 export interface KeepSection {
+  /** The channel it was played on. */
+  from: KeepChannel
   startSec: number
   durationSec: number
   notes: number
@@ -119,10 +148,28 @@ interface Laid {
   rows: number
 }
 
+/** A stretch of what a buffer holds, with the channel it was played on. */
+export interface PlayedGhost extends KeepGhost {
+  from: KeepChannel
+}
+
+/** A section by name: the channel it was played on, and what its buffer calls it. */
+export interface SectionName {
+  from: KeepChannel
+  section: number
+}
+
+/** Two channels are heard on one audio clock: a section's number alone does not say which it is on. */
+function sectionId({ from, section }: SectionName): string {
+  return `${from}:${section}`
+}
+
 /** One section of what the buffer holds, and the line it takes. */
 interface PlacedSection {
+  from: KeepChannel
+  section: number
   row: number
-  pieces: KeepGhost[]
+  pieces: PlayedGhost[]
   /** The sections drawn before it, where they were laid: it is placed clear of them. */
   under: readonly Laid[]
 }
@@ -134,21 +181,22 @@ interface PlacedSection {
  * instead of sharing a line.
  */
 function keepSections(
-  ghosts: readonly KeepGhost[],
+  ghosts: readonly PlayedGhost[],
   strokes: readonly SampleRegion[],
-): Map<number, PlacedSection> {
-  const sections = new Map<number, KeepGhost[]>()
+): Map<string, PlacedSection> {
+  const sections = new Map<string, PlayedGhost[]>()
   for (const ghost of ghosts) {
-    const pieces = sections.get(ghost.section)
+    const pieces = sections.get(sectionId(ghost))
     if (pieces) pieces.push(ghost)
-    else sections.set(ghost.section, [ghost])
+    else sections.set(sectionId(ghost), [ghost])
   }
-  const placed = new Map<number, PlacedSection>()
+  const placed = new Map<string, PlacedSection>()
   const laid: Laid[] = []
-  for (const [section, pieces] of sections) {
+  for (const [id, pieces] of sections) {
     const under = [...laid]
     const row = phraseRow([...strokes, ...under], pieces, ROOM_ROWS, TAKE_ROWS, KEEP_MEET_SEC)
-    placed.set(section, { row, pieces, under })
+    const { from, section } = pieces[0]!
+    placed.set(id, { from, section, row, pieces, under })
     for (const piece of pieces) {
       laid.push({ startSec: piece.startSec, durationSec: piece.durationSec, row, rows: TAKE_ROWS })
     }
@@ -158,14 +206,15 @@ function keepSections(
 
 /** The ghosts of what the buffer holds, each section on the first line of the room that is free for it. */
 export function keepGhostStrokes(
-  ghosts: readonly KeepGhost[],
-  keeping: number | null,
+  ghosts: readonly PlayedGhost[],
+  keeping: readonly SectionName[],
   strokes: readonly SampleRegion[],
   colour: number,
 ): KeepGhostStroke[] {
   const drawn: KeepGhostStroke[] = []
+  const landing = new Set(keeping.map(sectionId))
   // Where it is drawn is where it lands: the same line `keep` picks.
-  for (const [section, { row, pieces }] of keepSections(ghosts, strokes)) {
+  for (const [id, { from, section, row, pieces }] of keepSections(ghosts, strokes)) {
     let low = Infinity
     let high = -Infinity
     for (const piece of pieces) {
@@ -176,8 +225,10 @@ export function keepGhostStrokes(
     }
     pieces.forEach((piece, index) => {
       drawn.push({
-        key: `${section}-${index}`,
+        // The keys' sections keep the plain name they always had.
+        key: from === 'input' ? `input-${section}-${index}` : `${section}-${index}`,
         section,
+        from,
         colour,
         row,
         rows: TAKE_ROWS,
@@ -187,18 +238,28 @@ export function keepGhostStrokes(
         notes: piece.notes,
         pitches: low <= high ? [low, high] : null,
         newest: piece.newest,
-        landing: keeping === section,
+        landing: landing.has(id),
       })
     })
   }
   return drawn
 }
 
-/** The section drawn at a time on the loop: the newest of them where two overlap. */
-export function sectionAt(ghosts: readonly KeepGhost[], atSec: number): number | null {
+/**
+ * The section drawn at a time on the loop: the newest of them where two
+ * overlap, of the channel `from` names when it names one.
+ */
+export function sectionAt(
+  ghosts: readonly PlayedGhost[],
+  atSec: number,
+  from?: KeepChannel,
+): SectionName | null {
   for (let index = ghosts.length - 1; index >= 0; index -= 1) {
     const ghost = ghosts[index]!
-    if (atSec >= ghost.startSec && atSec <= ghost.startSec + ghost.durationSec) return ghost.section
+    if (from !== undefined && ghost.from !== from) continue
+    if (atSec >= ghost.startSec && atSec <= ghost.startSec + ghost.durationSec) {
+      return { from: ghost.from, section: ghost.section }
+    }
   }
   return null
 }
@@ -227,13 +288,37 @@ export function keptStrokes(
   }))
 }
 
-/** What the buffer holds: its sections, and the one that is being kept. */
-interface Held {
+/** What one buffer last said it holds: its sections, and the one that is being kept. */
+interface Heard {
   ghosts: readonly KeepGhost[]
   keeping: number | null
 }
 
-const NOTHING_HELD: Held = { ghosts: [], keeping: null }
+const NOTHING_HEARD: Heard = { ghosts: [], keeping: null }
+
+/** What Keep holds: the sections of every channel it listens to, and the ones that are being kept. */
+interface Held {
+  ghosts: readonly PlayedGhost[]
+  keeping: readonly SectionName[]
+}
+
+const NOTHING_HELD: Held = { ghosts: [], keeping: [] }
+
+/**
+ * What Keep holds, from what its buffers last said: the first buffer's
+ * channel, and after it the live input's own while everything played is kept.
+ */
+function heldBy(source: KeepSource, first: Heard, input: Heard): Held {
+  const heard: [KeepChannel, Heard][] =
+    source === 'played' ? [['keys', first], ['input', input]] : [[source, first]]
+  const ghosts: PlayedGhost[] = []
+  const keeping: SectionName[] = []
+  for (const [from, { ghosts: sections, keeping: section }] of heard) {
+    for (const ghost of sections) ghosts.push({ ...ghost, from })
+    if (section !== null) keeping.push({ from, section })
+  }
+  return ghosts.length === 0 && keeping.length === 0 ? NOTHING_HELD : { ghosts, keeping }
+}
 
 interface UseKeepOptions {
   engineRef: RefObject<LiveEngine | null>
@@ -243,6 +328,10 @@ interface UseKeepOptions {
   storage: Pick<Storage, 'getItem' | 'setItem'> | null
   /** How far the live input's capture is moved earlier, as takes are. */
   inputLatencySec: () => number
+  /** The live input is on: with everything played kept, it gets a buffer of its own. */
+  inputOn?: boolean
+  /** A take is being recorded: the input is not offered to Keep as well, the take keeps it. */
+  recording?: boolean
   /** Every take id in use, and a promise that the stored ones are among them. */
   takeIds: RefObject<Set<number>>
   takesReady: () => Promise<void>
@@ -256,13 +345,13 @@ interface UseKeepOptions {
 }
 
 /**
- * Keep: what was just played becomes paint. One channel always runs into a
- * buffer that holds the last pass of the loop, with nothing armed, and what
- * it holds is drawn on the field as it is played: each section of the
- * playing as a ghost, its sound and its notes, where it would land. Pressing
- * a ghost keeps that section; the Keep button keeps everything that is
- * drawn. A kept section is a take with a stroke for each pass of the loop it
- * crossed.
+ * Keep: what was just played becomes paint. What is played always runs into
+ * a buffer that holds the last pass of the loop, with nothing armed: the
+ * keys into one and, while it is on, the live input into another. What they
+ * hold is drawn on the field as it is played: each section of the playing as
+ * a ghost, its sound and its notes, where it would land. Pressing a ghost
+ * keeps that section; the Keep button keeps everything that is drawn. A kept
+ * section is a take with a stroke for each pass of the loop it crossed.
  */
 export function useKeep(options: UseKeepOptions) {
   const optionsRef = useRef(options)
@@ -278,8 +367,15 @@ export function useKeep(options: UseKeepOptions) {
   const [held] = useState(() => createValueStore<Held>(NOTHING_HELD))
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null)
   const bufferRef = useRef<KeepBuffer | null>(null)
+  const inputBufferRef = useRef<KeepBuffer | null>(null)
+  // What each buffer last said it holds; the store is put together from the two.
+  const heardRef = useRef({ first: NOTHING_HEARD, input: NOTHING_HEARD })
   // Counts the sessions this page has held: a Keep begun in one does not land in the next.
   const sessionRef = useRef(0)
+
+  const say = useCallback(() => {
+    held.set(heldBy(sourceRef.current, heardRef.current.first, heardRef.current.input))
+  }, [held])
 
   /** The engine's buffer, made on first use; it starts listening as soon as it exists. */
   const buffer = useCallback(async (): Promise<KeepBuffer | null> => {
@@ -289,13 +385,33 @@ export function useKeep(options: UseKeepOptions) {
     engine.setKeepSource(sourceRef.current)
     const made = await engine.keepBuffer({
       inputLatencySec: () => optionsRef.current.inputLatencySec(),
-      onGhost: (ghosts, keeping) => held.set({ ghosts, keeping }),
+      onGhost: (ghosts, keeping) => {
+        heardRef.current.first = { ghosts, keeping }
+        say()
+      },
     })
     // The engine went away while the capture loaded.
     if (engineRef.current !== engine) return null
     bufferRef.current = made
     return made
-  }, [engineRef, held])
+  }, [engineRef, say])
+
+  /** The live input's own buffer, beside the keys' while everything played is kept. */
+  const inputBuffer = useCallback(async (): Promise<KeepBuffer | null> => {
+    const engine = engineRef.current
+    if (!engine) return null
+    if (inputBufferRef.current) return inputBufferRef.current
+    const made = await engine.keepInputBuffer({
+      inputLatencySec: () => optionsRef.current.inputLatencySec(),
+      onGhost: (ghosts, keeping) => {
+        heardRef.current.input = { ghosts, keeping }
+        say()
+      },
+    })
+    if (engineRef.current !== engine) return null
+    inputBufferRef.current = made
+    return made
+  }, [engineRef, say])
 
   // Nothing is armed: the buffer listens from the moment there is sound.
   useEffect(() => {
@@ -305,9 +421,26 @@ export function useKeep(options: UseKeepOptions) {
     })
     return () => {
       bufferRef.current = null
+      inputBufferRef.current = null
+      heardRef.current = { first: NOTHING_HEARD, input: NOTHING_HEARD }
       held.set(NOTHING_HELD)
     }
   }, [buffer, held, started])
+
+  // And the live input from the moment it is on, once it has been on at all.
+  const { inputOn = false, recording = false } = options
+  useEffect(() => {
+    if (!started || !inputOn || source !== 'played') return
+    void inputBuffer().catch(() => {
+      // Without it the keys are still kept.
+    })
+  }, [inputBuffer, inputOn, source, started])
+
+  // What a take is recording it keeps: Keep does not offer the same playing again.
+  useEffect(() => {
+    if (!started) return
+    engineRef.current?.holdKeepInput(recording)
+  }, [engineRef, recording, started])
 
   useEffect(() => {
     if (!note) return
@@ -320,13 +453,15 @@ export function useKeep(options: UseKeepOptions) {
       sourceRef.current = next
       setSourceState(next)
       engineRef.current?.setKeepSource(next)
+      // The engine has let go of what no longer belongs; what is shown follows what the buffers say next.
+      say()
       try {
         storage?.setItem(KEEP_SOURCE_KEY, next)
       } catch {
         // Full or blocked storage: the choice holds for this visit.
       }
     },
-    [engineRef, storage],
+    [engineRef, say, storage],
   )
 
   /**
@@ -337,23 +472,29 @@ export function useKeep(options: UseKeepOptions) {
   const clear = useCallback(() => {
     sessionRef.current += 1
     bufferRef.current?.clear()
+    inputBufferRef.current?.clear()
+    heardRef.current = { first: NOTHING_HEARD, input: NOTHING_HEARD }
     held.set(NOTHING_HELD)
     setNote(null)
   }, [held])
 
-  /** Keeps one section, the one a ghost names, or with none named everything the buffer holds. */
-  const keep = useCallback(async (section?: number): Promise<KeepOutcome> => {
+  /**
+   * Keeps one section, the one a ghost names (its number, and the channel it
+   * was played on), or with none named everything that is held.
+   */
+  const keep = useCallback(async (section?: number, from?: KeepChannel): Promise<KeepOutcome> => {
     const refuse = (reason: string, error = false): KeepOutcome => {
       setNote({ text: reason, error })
       return { kept: false, reason }
     }
-    // A button hands its click here: only a ghost names a section.
-    const named = typeof section === 'number' ? section : undefined
     if (stateRef.current !== 'idle') return { kept: false, reason: 'A section is already being kept.' }
     const engine = engineRef.current
     if (!engine) return refuse('Audio has not started yet.', true)
     const kept = sourceRef.current
-    const label = KEEP_SOURCE_LABELS[kept]
+    const [first] = keepChannels(kept) as [KeepChannel, ...KeepChannel[]]
+    // A button hands its click here: only a ghost names a section.
+    const named: SectionName | undefined =
+      typeof section === 'number' ? { section, from: typeof from === 'string' ? from : first } : undefined
     if (kept === 'input' && !engine.liveInputEnabled) {
       return refuse('The live input is off, so there is nothing of it to keep.')
     }
@@ -361,7 +502,7 @@ export function useKeep(options: UseKeepOptions) {
     const under: readonly Laid[] =
       named === undefined
         ? []
-        : (keepSections(held.get().ghosts, arrangement.strokes).get(named)?.under ?? [])
+        : (keepSections(held.get().ghosts, arrangement.strokes).get(sectionId(named))?.under ?? [])
     const session = sessionRef.current
     const left = (): KeepOutcome | null =>
       sessionRef.current === session ? null : { kept: false, reason: 'The session was replaced, so nothing was kept.' }
@@ -370,17 +511,34 @@ export function useKeep(options: UseKeepOptions) {
     try {
       const rolling = await buffer()
       if (!rolling) return refuse('Audio has not started yet.', true)
-      const cut = named === undefined ? await rolling.keepAll() : [await rolling.keep(named)]
+      // The live input's own buffer, once the input has been on while everything played is kept.
+      const beside = kept === 'played' ? inputBufferRef.current : null
+      let cut: { phrase: KeptPhrase | null; from: KeepChannel }[]
+      if (named === undefined) {
+        // Each channel waits for its own sound to die away, side by side.
+        const [keys, input] = await Promise.all([rolling.keepAll(), beside ? beside.keepAll() : []])
+        cut = [
+          ...keys.map((phrase) => ({ phrase, from: first })),
+          ...input.map((phrase) => ({ phrase, from: 'input' as const })),
+        ]
+      } else {
+        const holder = kept === 'played' && named.from === 'input' ? beside : rolling
+        cut = [{ phrase: holder ? await holder.keep(named.section) : null, from: named.from }]
+      }
       const gone = left()
       if (gone) return gone
       const phrases = cut.filter(
-        (phrase): phrase is KeptPhrase => phrase !== null && worthKeeping(phrase.durationSec, phrase.audio),
+        (one): one is { phrase: KeptPhrase; from: KeepChannel } =>
+          one.phrase !== null && worthKeeping(one.phrase.durationSec, one.phrase.audio),
       )
       if (phrases.length === 0) {
+        const window = Math.round(rolling.windowSec)
         return refuse(
-          named === undefined
-            ? `Nothing sounded on ${label} in the last ${Math.round(rolling.windowSec)} seconds.`
-            : 'That section is no longer in the buffer.',
+          named !== undefined
+            ? 'That section is no longer in the buffer.'
+            : kept === 'played'
+              ? `Nothing was played in the last ${window} seconds.`
+              : `Nothing sounded on ${KEEP_SOURCE_LABELS[kept]} in the last ${window} seconds.`,
         )
       }
       const { takeIds, takesReady, ensureSound, onTake, pickBrush } = optionsRef.current
@@ -389,10 +547,10 @@ export function useKeep(options: UseKeepOptions) {
       if (late) return late
       const takes: KeptTake[] = []
       const laid: SampleRegion[] = []
-      for (const phrase of phrases) {
+      for (const { phrase, from: channel } of phrases) {
         const sampleId = nextTakeSampleId(takeIds.current)
         takeIds.current.add(sampleId)
-        const name = `${label} ${takeNumber(sampleId) ?? ''}`.trim()
+        const name = `${KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
         const url = takeUrl(sampleId)
         const loaded = await engine.adoptSample(sampleId, phrase.audio)
         const swapped = left()
@@ -411,7 +569,7 @@ export function useKeep(options: UseKeepOptions) {
           loaded,
         )
         let strokes: SampleRegion[] = []
-        if (keepLands(kept)) {
+        if (keepLands(channel)) {
           ensureSound(sampleId, name, url)
           // The line its ghost was drawn on: laid against the field and the
           // sections before it, but over what it was finally cut to, which a
@@ -448,17 +606,20 @@ export function useKeep(options: UseKeepOptions) {
     }
   }, [arrangement, buffer, engineRef, held])
 
-  /** Keeps the section drawn at a time on the loop; everything that is drawn when no time is given. */
+  /**
+   * Keeps the section drawn at a time on the loop, of the channel `from`
+   * names when it names one; everything that is drawn when no time is given.
+   */
   const keepAt = useCallback(
-    async (atSec?: number): Promise<KeepOutcome> => {
+    async (atSec?: number, from?: KeepChannel): Promise<KeepOutcome> => {
       if (typeof atSec !== 'number') return keep()
-      const section = sectionAt(held.get().ghosts, atSec)
-      if (section === null) {
+      const named = sectionAt(held.get().ghosts, atSec, from)
+      if (named === null) {
         const reason = `No section of what was played is drawn at ${atSec.toFixed(1)} s.`
         setNote({ text: reason, error: false })
         return { kept: false, reason }
       }
-      return keep(section)
+      return keep(named.section, named.from)
     },
     [held, keep],
   )
@@ -499,6 +660,7 @@ export function useKeep(options: UseKeepOptions) {
   const sections = useCallback(
     (): readonly KeepSection[] =>
       held.get().ghosts.map((ghost) => ({
+        from: ghost.from,
         startSec: ghost.startSec,
         durationSec: ghost.durationSec,
         notes: ghost.notes.length,

@@ -210,7 +210,7 @@ import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
 import { useLiveInput } from './use-live-input'
-import { useKeep } from './use-keep'
+import { useKeep, type KeepChannel } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useSavedSessions } from './use-saved-sessions'
@@ -1308,6 +1308,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     arrangement,
     storage: browserStorage(),
     inputLatencySec: () => input.compensationRef.current.sec,
+    inputOn: input.capture.enabled,
+    recording: recording.state !== 'idle',
     takeIds: takes.ids,
     takesReady: takes.ready,
     nextColour: (brushColours.size % BRUSH_COLOURS) + 1,
@@ -1318,7 +1320,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const keepNow = keep.keep
   const midiKeep = useCallback(() => void keepNow(), [keepNow])
   // A ghost on the field was pressed: that section is the one to keep.
-  const keepGhost = useCallback((section: number) => void keepNow(section), [keepNow])
+  const keepGhost = useCallback((section: number, from: KeepChannel) => void keepNow(section, from), [keepNow])
 
   /** A take has just been recorded: list it, keep it, and show its waveform. */
   function keepTake(summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) {

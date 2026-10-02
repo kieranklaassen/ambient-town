@@ -169,6 +169,7 @@ import type { InstrumentMessage, InstrumentReply } from './messages'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { StrokeEdits } from './stroke-edits'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
+import { BEAT_SEC } from './tempo'
 import { VibeStage } from './vibe-stage'
 import {
   MEDIUM_DEVICE,
@@ -302,13 +303,16 @@ export type LoopRecordingHandlers = Pick<
 }
 
 /**
- * The channel the keep buffer listens to: what the keys play (after the
- * instrument's effects and level), the live input (as takes are recorded), all
- * painted sound (the clips group, with every stroke's effects and room), or
- * the whole mix as it leaves the master.
+ * What Keep listens to: everything that is played by hand (the keys and the
+ * live input, each in a buffer of its own), or one channel alone: what the
+ * keys play (after the instrument's effects and level), the live input (as
+ * takes are recorded), all painted sound (the clips group, with every
+ * stroke's effects and room), or the whole mix as it leaves the master.
  */
-export type KeepSource = 'keys' | 'input' | 'strokes' | 'mix'
-export const KEEP_SOURCES: readonly KeepSource[] = ['keys', 'input', 'strokes', 'mix']
+export type KeepSource = 'played' | 'keys' | 'input' | 'strokes' | 'mix'
+export const KEEP_SOURCES: readonly KeepSource[] = ['played', 'keys', 'input', 'strokes', 'mix']
+/** One channel a keep buffer listens to. */
+export type KeepChannel = Exclude<KeepSource, 'played'>
 
 /** What the page hands the keep buffer; the engine supplies the rest of `KeepBufferOptions`. */
 export type KeepHandlers = Pick<KeepBufferOptions, 'onGhost'> & {
@@ -437,7 +441,12 @@ export class LiveEngine {
   // The capture that is always on, the buffer it rolls into, and what they listen to.
   private keepRecorder: TakeRecorder | null = null
   private keepBufferValue: KeepBuffer | null = null
-  private keepSourceValue: KeepSource = 'keys'
+  private keepSourceValue: KeepSource = 'played'
+  // The second capture: the live input, while Keep listens to everything that is played.
+  private keepInputRecorder: TakeRecorder | null = null
+  private keepInputBufferValue: KeepBuffer | null = null
+  // A take is being recorded: the buffer that listens to the input hears nothing.
+  private keepInputHeld = false
   // True while the keep capture is one of the master's taps: the master hands out copies of its output itself.
   private keepTapped = false
   // Layers playing their first repetition in place of their strokes, by take;
@@ -809,14 +818,14 @@ export class LiveEngine {
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
     // What is played is remembered with its sound, so the field can show the
     // notes; a Keep waiting for the keys to ring out ends at the next one.
-    if (this.keepSourceValue === 'keys') {
+    if (this.keepChannel === 'keys') {
       this.keepBufferValue?.noteOn(noteId, 69 + 12 * Math.log2(frequency / 440), gain)
     }
     this.synth.noteOn(noteId, frequency, gain)
   }
 
   noteOff(noteId: number): void {
-    if (this.keepSourceValue === 'keys') this.keepBufferValue?.noteOff(noteId)
+    if (this.keepChannel === 'keys') this.keepBufferValue?.noteOff(noteId)
     this.synth.noteOff(noteId)
   }
 
@@ -1402,6 +1411,8 @@ export class LiveEngine {
       ...handlers,
       // A take is placed by the clock: no hand stays on the tape while one is recorded.
       steady: () => this.steadySpeed(),
+      // A layer cut by a change of tempo lands on its beat at the new one.
+      beatSec: () => BEAT_SEC,
       // Beside the strokes, so a stand-in takes the Clips level and pan as its
       // stroke will, and placed as that stroke's clip will be.
       bridgeOutput: (pass, startSec) =>
@@ -1437,34 +1448,103 @@ export class LiveEngine {
       recorder,
       // Sound made in the graph is heard as it is captured; the input arrives a round trip late.
       latencySec: () =>
-        this.keepSourceValue === 'input' ? (handlers.inputLatencySec?.() ?? 0) : 0,
+        this.keepChannel === 'input' ? (handlers.inputLatencySec?.() ?? 0) : 0,
       // A fold of the strokes or of the mix is one thing, however it paused.
       sectionGapSec: () =>
-        this.keepSourceValue === 'strokes' || this.keepSourceValue === 'mix' ? Infinity : KEEP_SECTION_GAP_SEC,
+        this.keepChannel === 'strokes' || this.keepChannel === 'mix' ? Infinity : KEEP_SECTION_GAP_SEC,
+      // The input brings its own hiss: silence on it is measured.
+      measured: () => this.keepChannel === 'input',
       ...(handlers.onGhost ? { onGhost: handlers.onGhost } : {}),
     })
     this.tapKeep()
+    this.holdKeep()
     return this.keepBufferValue
   }
 
-  /** The channel the keep buffer listens to. */
+  /**
+   * The buffer that holds the last pass of the live input while Keep listens
+   * to everything that is played (`played`): the keys run into the first
+   * buffer and the input into this one, so each is kept as a sound of its
+   * own, in its own time. Made on first use and kept, like the first.
+   */
+  async keepInputBuffer(
+    handlers: KeepHandlers = {},
+    devices: TakeRecorderOptions = {},
+  ): Promise<KeepBuffer> {
+    if (this.keepInputBufferValue) return this.keepInputBufferValue
+    const recorder = await TakeRecorder.create(this.context, devices)
+    // Another call got there while the worklet loaded.
+    if (this.keepInputBufferValue) {
+      recorder.dispose()
+      return this.keepInputBufferValue
+    }
+    this.keepInputRecorder = recorder
+    this.keepInputBufferValue = new KeepBuffer({
+      context: this.context,
+      transport: this.engine.transport,
+      recorder,
+      latencySec: () => handlers.inputLatencySec?.() ?? 0,
+      sectionGapSec: () => KEEP_SECTION_GAP_SEC,
+      measured: () => true,
+      ...(handlers.onGhost ? { onGhost: handlers.onGhost } : {}),
+    })
+    this.tapKeepInput()
+    this.holdKeep()
+    return this.keepInputBufferValue
+  }
+
+  /** What Keep listens to. */
   get keepSource(): KeepSource {
     return this.keepSourceValue
   }
 
-  /** Points the keep buffer at another channel; what it held of the last one is let go. */
+  /** The channel the first keep buffer listens to: the keys while everything played is kept. */
+  get keepChannel(): KeepChannel {
+    return this.keepSourceValue === 'played' ? 'keys' : this.keepSourceValue
+  }
+
+  /** Points Keep at something else; what a buffer held of a channel it no longer listens to is let go. */
   setKeepSource(source: KeepSource): void {
     if (source === this.keepSourceValue) return
+    const channel = this.keepChannel
+    const both = this.keepSourceValue === 'played'
     this.keepSourceValue = source
     this.tapKeep()
-    this.keepBufferValue?.reset()
+    if (this.keepChannel !== channel) this.keepBufferValue?.reset()
+    this.tapKeepInput()
+    if ((source === 'played') !== both) this.keepInputBufferValue?.reset()
+    this.holdKeep()
+  }
+
+  /**
+   * While a take is being recorded the input is not offered to Keep as well:
+   * the take keeps it. Whichever buffer listens to the input lets go of what
+   * it held and hears nothing until this is taken back.
+   */
+  holdKeepInput(on: boolean): void {
+    this.keepInputHeld = on
+    this.holdKeep()
+  }
+
+  private holdKeep(): void {
+    this.keepBufferValue?.hold(this.keepInputHeld && this.keepChannel === 'input')
+    this.keepInputBufferValue?.hold(this.keepInputHeld)
+  }
+
+  /** Points the input's own keep capture at the input, as takes hear it, or at nothing. */
+  private tapKeepInput(): void {
+    const recorder = this.keepInputRecorder
+    if (!recorder) return
+    const format = this.inputFormat
+    if (this.keepSourceValue !== 'played' || !format) recorder.disconnect()
+    else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
   }
 
   /** Points the keep capture at its channel, as that channel stands in the graph now. */
   private tapKeep(): void {
     const recorder = this.keepRecorder
     if (!recorder) return
-    const source = this.keepSourceValue
+    const source = this.keepChannel
     if (source === 'mix') {
       // After the plate and the master's own effects: the master hands out copies of that.
       recorder.disconnect()
@@ -1648,8 +1728,9 @@ export class LiveEngine {
 
   /** Points the take recorder at the live input: after its effects and level, or straight off the input format. */
   private tapInput(): void {
-    // The keep buffer hears the input the way takes do.
+    // The keep buffers hear the input the way takes do.
     if (this.keepSourceValue === 'input') this.tapKeep()
+    this.tapKeepInput()
     const recorder = this.takeRecorder
     if (!recorder) return
     const format = this.inputFormat
@@ -1804,6 +1885,8 @@ export class LiveEngine {
     this.loopRecorderValue?.dispose()
     this.takeRecorder?.dispose()
     this.keepBufferValue?.dispose()
+    this.keepInputBufferValue?.dispose()
+    this.keepInputRecorder?.dispose()
     if (this.keepTapped && this.keepRecorder) this.engine.master.removeTap(this.keepRecorder.node)
     this.keepRecorder?.dispose()
     for (const { bridge } of this.standIns.values()) bridge.stop()

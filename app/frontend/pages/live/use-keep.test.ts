@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { KeepGhost, KeptPhrase } from '@/audio/keep-buffer'
+import type { KeptPhrase } from '@/audio/keep-buffer'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 
 import { TAKE_ROWS } from './take-rows'
@@ -11,18 +11,21 @@ import {
   KEEP_SOURCE_KEY,
   KEEP_MEET_SEC,
   KEEP_SOURCE_LABELS,
+  KEEP_SOURCE_SAID,
+  keepChannels,
   keepGhostStrokes,
   keepLands,
   keptStrokes,
   readKeepSource,
   sectionAt,
+  type PlayedGhost,
 } from './use-keep'
 
 const peaks = { min: new Float32Array(2), max: new Float32Array(2) }
 const note = (pitch: number, startSec = 0, durationSec = 1) => ({ pitch, startSec, durationSec, gain: 0.5 })
 
-function ghost(section: number, startSec: number, durationSec: number, extra: Partial<KeepGhost> = {}): KeepGhost {
-  return { section, startSec, durationSec, peaks, notes: [], newest: false, ...extra }
+function ghost(section: number, startSec: number, durationSec: number, extra: Partial<PlayedGhost> = {}): PlayedGhost {
+  return { section, from: 'keys', startSec, durationSec, peaks, notes: [], newest: false, ...extra }
 }
 
 const painted = (row: number, startSec: number, durationSec: number) =>
@@ -33,26 +36,38 @@ describe('keep sources', () => {
     for (const source of KEEP_SOURCES) {
       expect(KEEP_SOURCE_LABELS[source]).toBeTruthy()
       expect(KEEP_SOURCE_HINTS[source]).toBeTruthy()
+      expect(KEEP_SOURCE_SAID[source]).toBeTruthy()
     }
   })
 
-  it('lays on the field what was played, and makes a brush of a fold', () => {
-    expect(KEEP_SOURCES.filter(keepLands)).toEqual(['keys', 'input'])
+  it('listens to the keys and the live input together for everything played, and to one channel otherwise', () => {
+    expect(KEEP_SOURCES[0]).toBe('played')
+    expect(keepChannels('played')).toEqual(['keys', 'input'])
+    for (const source of KEEP_SOURCES.slice(1)) expect(keepChannels(source)).toEqual([source])
   })
 
-  it('remembers the channel, and falls back to the keys', () => {
+  it('lays on the field what was played, and makes a brush of a fold', () => {
+    expect(KEEP_SOURCES.filter(keepLands)).toEqual(['played', 'keys', 'input'])
+  })
+
+  it('remembers the choice, and falls back to everything played', () => {
     const stored = (value: string | null) => ({ getItem: (key: string) => (key === KEEP_SOURCE_KEY ? value : null) })
     expect(readKeepSource(stored('mix'))).toBe('mix')
-    expect(readKeepSource(stored('tape'))).toBe('keys')
-    expect(readKeepSource(stored(null))).toBe('keys')
-    expect(readKeepSource(null)).toBe('keys')
+    expect(readKeepSource(stored('tape'))).toBe('played')
+    expect(readKeepSource(stored(null))).toBe('played')
+    expect(readKeepSource(null)).toBe('played')
     expect(
       readKeepSource({
         getItem: () => {
           throw new Error('blocked')
         },
       }),
-    ).toBe('keys')
+    ).toBe('played')
+  })
+
+  it('does not read a choice made while Keep listened to one channel only', () => {
+    expect(KEEP_SOURCE_KEY).not.toBe('ambient-live.keep-source')
+    expect(readKeepSource({ getItem: (key) => (key === 'ambient-live.keep-source' ? 'keys' : null) })).toBe('played')
   })
 })
 
@@ -105,7 +120,7 @@ describe('keptStrokes', () => {
 describe('keepGhostStrokes', () => {
   it('draws each section on the first line that is free for it, where it would land', () => {
     const strokes = [painted(0, 0, 8)]
-    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(900, 12, 2, { newest: true })], null, strokes, 3)
+    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(900, 12, 2, { newest: true })], [], strokes, 3)
     expect(drawn.map((stroke) => [stroke.section, stroke.row, stroke.startSec, stroke.newest])).toEqual([
       [100, 2, 2, false],
       [900, 0, 12, true],
@@ -120,7 +135,7 @@ describe('keepGhostStrokes', () => {
         ghost(500, 30, 2, { notes: [note(60)], newest: true }),
         ghost(500, 0, 1, { notes: [note(72)], newest: true }),
       ],
-      500,
+      [{ from: 'keys', section: 500 }],
       strokes,
       1,
     )
@@ -135,18 +150,18 @@ describe('keepGhostStrokes', () => {
   })
 
   it('draws sections of one playing on one line, where they fade across each other', () => {
-    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(700, 4.8, 4, { newest: true })], null, [], 1)
+    const drawn = keepGhostStrokes([ghost(100, 2, 3), ghost(700, 4.8, 4, { newest: true })], [], [], 1)
     expect(drawn.map((stroke) => stroke.row)).toEqual([0, 0])
     // And the second stays on it once the first is a stroke.
     const kept = [painted(0, 2, 3)]
-    expect(keepGhostStrokes([ghost(700, 4.8, 4, { newest: true })], null, kept, 1)[0]!.row).toBe(0)
+    expect(keepGhostStrokes([ghost(700, 4.8, 4, { newest: true })], [], kept, 1)[0]!.row).toBe(0)
     expect(KEEP_MEET_SEC).toBeGreaterThan(0.2)
   })
 
   it('stacks a section that wraps the loop under an earlier one it covers', () => {
     const drawn = keepGhostStrokes(
       [ghost(100, 1, 3), ghost(900, 30, 2, { newest: true }), ghost(900, 0, 2, { newest: true })],
-      null,
+      [],
       [],
       1,
     )
@@ -157,8 +172,24 @@ describe('keepGhostStrokes', () => {
     ])
   })
 
+  it('tells a section of the live input from one of the keys that began on the same frame', () => {
+    const drawn = keepGhostStrokes(
+      [ghost(100, 2, 3, { notes: [note(60)] }), ghost(100, 2.5, 4, { from: 'input', newest: true })],
+      [{ from: 'input', section: 100 }],
+      [],
+      1,
+    )
+    // Two sections, the second a line down: they cover the same stretch of the loop.
+    expect(drawn.map((stroke) => [stroke.from, stroke.section, stroke.row, stroke.landing])).toEqual([
+      ['keys', 100, 0, false],
+      ['input', 100, TAKE_ROWS, true],
+    ])
+    expect(new Set(drawn.map((stroke) => stroke.key)).size).toBe(2)
+    expect(drawn[0]!.key).toBe('100-0')
+  })
+
   it('has no scale for a section without notes', () => {
-    expect(keepGhostStrokes([ghost(1, 0, 1)], null, [], 1)[0]!.pitches).toBeNull()
+    expect(keepGhostStrokes([ghost(1, 0, 1)], [], [], 1)[0]!.pitches).toBeNull()
   })
 })
 
@@ -166,11 +197,19 @@ describe('sectionAt', () => {
   const ghosts = [ghost(100, 2, 3), ghost(900, 12, 2), ghost(900, 0, 1)]
 
   it('finds the section drawn at a time on the loop', () => {
-    expect(sectionAt(ghosts, 3)).toBe(100)
-    expect(sectionAt(ghosts, 13.5)).toBe(900)
-    expect(sectionAt(ghosts, 0.5)).toBe(900)
-    expect(sectionAt(ghosts, 2)).toBe(100)
-    expect(sectionAt(ghosts, 5)).toBe(100)
+    expect(sectionAt(ghosts, 3)).toEqual({ from: 'keys', section: 100 })
+    expect(sectionAt(ghosts, 13.5)?.section).toBe(900)
+    expect(sectionAt(ghosts, 0.5)?.section).toBe(900)
+    expect(sectionAt(ghosts, 2)?.section).toBe(100)
+    expect(sectionAt(ghosts, 5)?.section).toBe(100)
+  })
+
+  it('finds the one of a channel where the keys and the input both have a section', () => {
+    const both = [ghost(100, 2, 3), ghost(400, 3, 3, { from: 'input' })]
+    // The input's is listed after the keys': it is the one found when none is named.
+    expect(sectionAt(both, 4)).toEqual({ from: 'input', section: 400 })
+    expect(sectionAt(both, 4, 'keys')).toEqual({ from: 'keys', section: 100 })
+    expect(sectionAt(both, 2.5, 'input')).toBeNull()
   })
 
   it('finds none where nothing is drawn', () => {

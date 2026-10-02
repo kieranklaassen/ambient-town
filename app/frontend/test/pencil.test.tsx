@@ -100,6 +100,7 @@ function playedSection(): KeepGhostStroke {
   return {
     key: '3-0',
     section: 3,
+    from: 'keys',
     colour: 1,
     row: 3,
     rows: 2,
@@ -493,7 +494,7 @@ describe('The hand selects', () => {
     fireEvent.pointerDown(surface, { ...FINGER, clientX: 220, clientY: 70 })
     clock += 120
     fireEvent.pointerUp(surface, { ...FINGER, clientX: 220, clientY: 70 })
-    expect(spies.onKeepPlayed).toHaveBeenCalledWith(3)
+    expect(spies.onKeepPlayed).toHaveBeenCalledWith(3, 'keys')
     expect(spies.onSeek).not.toHaveBeenCalled()
     expect(spies.onClipAdd).not.toHaveBeenCalled()
   })

@@ -102,6 +102,11 @@ function fakeTransport(positionSec = 0, loop = { enabled: true, lengthSec: LOOP 
       }
       for (const listener of [...listeners]) listener({ reason })
     },
+    /** The playhead is put somewhere else and the transport plays on: a jump, a nudge, a change of the loop. */
+    move(reason: 'seek' | 'loop', contextTime: number, positionSec: number) {
+      transport.anchor = { contextTime, positionSec }
+      for (const listener of [...listeners]) listener({ reason })
+    },
   }
 }
 
@@ -113,12 +118,13 @@ async function build(
     positionSec?: number
     loop?: { enabled: boolean; lengthSec: number }
     steady?: (transport: ReturnType<typeof fakeTransport>['transport']) => void
+    beatSec?: () => number
   } = {},
 ) {
   const ctx = createMockContext({ sampleRate: RATE, currentTime: STARTED_AT })
   const recorder = await TakeRecorder.create(asAudioContext(ctx), { createNode })
   const pump = pumpFor(ctx, ctx.workletNodes[0]!)
-  const { transport, change } = fakeTransport(options.positionSec, options.loop)
+  const { transport, change, move } = fakeTransport(options.positionSec, options.loop)
   const ticks = new Set<() => void>()
   const output = ctx.createGain()
   const layers: RecordedLayer[] = []
@@ -142,6 +148,7 @@ async function build(
       return plain(ctx, output)
     },
     steady: options.steady && (() => options.steady!(transport)),
+    beatSec: options.beatSec,
     onLayer: (layer) => layers.push(layer),
     onProgress: (now) => progress.push(now),
     onEnd: (error) => ended.push(error),
@@ -159,7 +166,7 @@ async function build(
       await settle()
     }
   }
-  return { ctx, recorder, pump, transport, change, looper, layers, progress, ended, output, bridged, runTo }
+  return { ctx, recorder, pump, transport, change, move, looper, layers, progress, ended, output, bridged, runTo }
 }
 
 const frameOf = (contextTime: number) => Math.round((contextTime + LATENCY) * RATE)
@@ -351,6 +358,132 @@ describe('LoopRecorder', () => {
       expect(layers[0]!.bridge).toBeNull()
       expect(ctx.sources[0]!.stopCalls.count).toBe(1)
     }
+  })
+
+  it('carries on from where the playhead is when it is moved under a recording', async () => {
+    for (const reason of ['seek', 'loop'] as const) {
+      const { ctx, recorder, looper, layers, ended, progress, move, runTo } = await build()
+      await runTo(STARTED_AT + 1)
+      looper.start()
+      await runTo(STARTED_AT + 2)
+      // A jump to a marker, a nudge that keeps the field in step with Link, a change of tempo.
+      const movedAt = ctx.currentTime
+      move(reason, movedAt, 3)
+      await settle()
+      // The layer in hand ended where the playhead left, and it is not the last.
+      expect(layers).toHaveLength(1)
+      expect(layers[0]!.layer).toMatchObject({ pass: 0, wrapped: false })
+      expect(layers[0]!.layer.startSec).toBeCloseTo(1 - LATENCY, 4)
+      expect(layers[0]!.layer.durationSec).toBeCloseTo(1 + LATENCY, 4)
+      expect(layers[0]!.last).toBe(false)
+      expect(layers[0]!.bridge).toBeNull()
+      // Record is still on, the capture never stopped, and nobody was told it had ended.
+      expect(looper.state).toBe('recording')
+      expect(recorder.recording).toBe(true)
+      expect(ended).toEqual([])
+      // What was drawn of the first layer is let go of, and the next is drawn from where the playhead is.
+      expect(progress.at(-2)).toBeNull()
+      expect(progress.at(-1)).toMatchObject({ pass: 1, startSec: expect.closeTo(3, 4) })
+
+      await runTo(movedAt + 1)
+      await looper.stop()
+      expect(layers).toHaveLength(2)
+      // What was played from the move on lies where the playhead was put, under a pass number of its own.
+      expect(layers[1]!.layer.pass).toBe(1)
+      expect(layers[1]!.layer.startSec).toBeCloseTo(3, 4)
+      expect(layers[1]!.layer.durationSec).toBeCloseTo(1, 2)
+      expect(layers[1]!.last).toBe(true)
+      // Not a frame of what was played before the move is in it, and none that came in since is missing:
+      // it begins on the frame the first layer ended on.
+      expect(layers[1]!.audio.channels[0]![0]).toBe(frameOf(movedAt))
+      expect(layers[1]!.layer.fromFrame).toBe(layers[0]!.layer.toFrame)
+      expect(layers[0]!.audio.channels[0]!.at(-1)).toBe(frameOf(movedAt) - 1)
+      expect(ended).toEqual([null])
+      expect(looper.state).toBe('idle')
+      expect(recorder.recording).toBe(false)
+    }
+  })
+
+  it('hands a layer over on its beat when the tempo changed under it', async () => {
+    // 120 bpm, then 100: every second of the timeline is 1.2 of the new ones.
+    let beatSec = 0.5
+    const { ctx, looper, layers, transport, move, runTo } = await build({ beatSec: () => beatSec })
+    await runTo(STARTED_AT + 1)
+    looper.start()
+    await runTo(STARTED_AT + 2)
+    beatSec = 0.6
+    transport.loop = { enabled: true, lengthSec: LOOP * 1.2 }
+    const movedAt = ctx.currentTime
+    move('loop', movedAt, 2 * 1.2)
+    await settle()
+    expect(layers).toHaveLength(1)
+    // Played from beat 2 (less the round trip), which is now 1.2 s in. It is as long as it sounded.
+    expect(layers[0]!.layer.startSec).toBeCloseTo((1 - LATENCY) * 1.2, 4)
+    expect(layers[0]!.layer.durationSec).toBeCloseTo(1 + LATENCY, 4)
+    await runTo(movedAt + 1)
+    await looper.stop()
+    // The next was recorded at the new tempo and lies where the playhead was, as it is.
+    expect(layers).toHaveLength(2)
+    expect(layers[1]!.layer.startSec).toBeCloseTo(2.4, 4)
+    expect(layers[1]!.layer.durationSec).toBeCloseTo(1, 2)
+  })
+
+  it('leaves a layer where it was played when only the length of the loop changed', async () => {
+    const { ctx, looper, layers, transport, move, runTo } = await build({ beatSec: () => 0.5 })
+    await runTo(STARTED_AT + 1)
+    looper.start()
+    await runTo(STARTED_AT + 2)
+    transport.loop = { enabled: true, lengthSec: LOOP * 2 }
+    move('loop', ctx.currentTime, 2)
+    await settle()
+    expect(layers[0]!.layer.startSec).toBeCloseTo(1 - LATENCY, 4)
+  })
+
+  it('ends for good when Record is pressed while a layer the playhead was moved under is handed over', async () => {
+    const { ctx, recorder, looper, layers, ended, move, runTo } = await build()
+    looper.start()
+    await runTo(STARTED_AT + 1)
+    move('seek', ctx.currentTime, 3)
+    // Before that layer has arrived.
+    const stopped = looper.stop()
+    await settle()
+    await stopped
+    expect(layers).toHaveLength(1)
+    expect(layers[0]!.last).toBe(true)
+    expect(ended).toEqual([null])
+    expect(looper.state).toBe('idle')
+    expect(recorder.recording).toBe(false)
+  })
+
+  it('stops the capture when Record is pressed off as a moved layer\'s tail arrives', async () => {
+    const { ctx, recorder, looper, layers, ended, move, runTo } = await build()
+    looper.start()
+    await runTo(STARTED_AT + 1)
+    move('seek', ctx.currentTime, 3)
+    // The round trip has been waited out and the tail asked for: Record goes off before it answers.
+    await Promise.resolve()
+    await Promise.resolve()
+    const stopped = looper.stop()
+    await settle()
+    await stopped
+    expect(layers).toHaveLength(1)
+    expect(layers[0]!.last).toBe(true)
+    expect(ended).toEqual([null])
+    expect(looper.state).toBe('idle')
+    expect(recorder.recording).toBe(false)
+  })
+
+  it('counts passes on through every recording, so two layers never share a number', async () => {
+    const { looper, layers, runTo } = await build()
+    looper.start()
+    await runTo(STARTED_AT + 0.5)
+    await looper.stop()
+    looper.start()
+    await runTo(STARTED_AT + 1.5)
+    await looper.stop()
+    expect(layers.map(({ layer }) => layer.pass)).toEqual([0, 1])
+    // Both lie in the first pass of the loop.
+    expect(layers[1]!.layer.startSec).toBeCloseTo(0.5, 1)
   })
 
   it('a transport start does not end a recording', async () => {

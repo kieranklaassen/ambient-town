@@ -67,6 +67,7 @@ function piece(durationSec: number, notes = 2, more: Partial<KeepGhostStroke> = 
   return {
     key: '3-0',
     section: 3,
+    from: 'keys',
     colour: 2,
     row: 4,
     rows: 2,
@@ -169,7 +170,7 @@ describe('What was played, on the field', () => {
     act(() => played.set([piece(4)]))
     // 10 s into the loop on row 4: inside the section only since it grew.
     fireEvent.click(screen.getByTestId('keep-ghost'))
-    expect(onKeepPlayed).toHaveBeenCalledExactlyOnceWith(3)
+    expect(onKeepPlayed).toHaveBeenCalledExactlyOnceWith(3, 'keys')
   })
 
   it('says what is under a still pointer as it grows, with a tool that reaches the field through it', () => {

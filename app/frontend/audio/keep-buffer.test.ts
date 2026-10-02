@@ -7,7 +7,12 @@ import { describe, expect, it } from 'vitest'
 import {
   KEEP_CUT_OUT_FADE_SEC,
   KEEP_DECLICK_SEC,
+  KEEP_FLOOR_DOUBLES_SEC,
+  KEEP_FLOOR_GATE_MAX,
+  KEEP_FLOOR_MARGIN,
   KEEP_RING_MAX_SEC,
+  KEEP_SOFT_IN_SEC,
+  KEEP_SOFT_OUT_SEC,
   KeepBuffer,
   type KeepGhost,
   type KeepTransport,
@@ -29,12 +34,24 @@ interface RigOptions {
   positionSec?: number
   lengthSec?: number
   latencySec?: number
+  /** The channel comes in from outside: silence on it is measured. */
+  measured?: boolean
+  /** How loud the channel is where nothing sounds: its hiss. */
+  hiss?: number
 }
 
 function rig(options: RigOptions = {}) {
   const context = { currentTime: 0, sampleRate: RATE }
   const sounding: [number, number][] = []
-  const level = (frame: number) => (sounding.some(([from, to]) => frame >= f(from) && frame < f(to)) ? 0.5 : 0)
+  // The hiss from each moment on, the newest last.
+  const hisses: [number, number][] = [[0, options.hiss ?? 0]]
+  const hissAt = (frame: number) => {
+    let level = 0
+    for (const [from, value] of hisses) if (frame >= f(from)) level = value
+    return level
+  }
+  const level = (frame: number) =>
+    sounding.some(([from, to]) => frame >= f(from) && frame < f(to)) ? 0.5 : hissAt(frame)
 
   // The capture worklet: full chunks as the clock moves, the rest on a flush.
   let chunks: TakeChunk[] = []
@@ -112,6 +129,7 @@ function rig(options: RigOptions = {}) {
     transport: transport as unknown as KeepTransport,
     recorder: recorder as unknown as TakeRecorder,
     latencySec: () => options.latencySec ?? 0,
+    ...(options.measured ? { measured: () => true } : {}),
     onGhost: (ghosts, keeping) => shown.push({ ghosts, keeping }),
     // Waiting is the clock moving on.
     wait: async (ms) => {
@@ -127,6 +145,10 @@ function rig(options: RigOptions = {}) {
     /** Something sounds on the channel from `from` to `to`, in capture seconds. */
     sound(from: number, to: number) {
       sounding.push([from, to])
+    },
+    /** The channel's hiss is this loud from `from` on. */
+    hiss(from: number, value: number) {
+      hisses.push([from, value])
     },
     /** A key is held from `from` to `to`: the clock is moved to each as it is struck and let go. */
     play(id: number, pitch: number, from: number, to: number) {
@@ -707,6 +729,101 @@ describe('KeepBuffer', () => {
     const kept = await only(buffer)
     expect(kept).not.toBeNull()
     expect(kept!.layers[0]!.startSec).toBeCloseTo(1 - KEEP_LEAD_SEC, 9)
+  })
+
+  it('takes a microphone\'s own hiss for silence: what is played over it is a section, the hiss is not', async () => {
+    // −50 dB of hiss, ten times what a channel made in the graph may carry and still be silent.
+    const { buffer, advance, sound, ghosts } = rig({ measured: true, hiss: 0.003 })
+    advance(3)
+    expect(ghosts()).toEqual([])
+    sound(3, 4)
+    advance(3)
+    const [ghost] = ghosts()
+    expect(ghosts()).toHaveLength(1)
+    expect(ghost!.startSec).toBeLessThanOrEqual(3)
+    expect(ghost!.startSec).toBeGreaterThan(3 - KEEP_LEAD_SEC - CHUNK_SEC)
+    expect(ghost!.startSec + ghost!.durationSec).toBeLessThan(4 + KEEP_TAIL_SEC + CHUNK_SEC)
+    const kept = await only(buffer)
+    const [left] = kept!.audio.channels
+    // It begins and ends in the hiss, so both ends are faded, whatever came before and after.
+    expect(left![0]).toBe(0)
+    expect(Math.abs(left![left!.length - 1]!)).toBe(0)
+    expect(Math.abs(left![f(KEEP_SOFT_IN_SEC)]!)).toBeCloseTo(0.003, 6)
+    expect(Math.abs(left![left!.length - 1 - f(KEEP_SOFT_OUT_SEC)]!)).toBeCloseTo(0.003, 6)
+    // Its first sound is found to the frame over the hiss.
+    expect(left![LEAD]).toBe(0.5)
+    expect(left![LEAD - 1]).toBeCloseTo(0.003, 6)
+  })
+
+  it('still hears that hiss as sound on a channel made in the graph', () => {
+    const { advance, ghosts } = rig({ hiss: 0.003 })
+    advance(3)
+    expect(ghosts()).toHaveLength(1)
+  })
+
+  it('reads nothing into a measured channel that sends nothing at all', () => {
+    const { advance, sound, ghosts } = rig({ measured: true })
+    // Nothing plugged in, then a quiet sound: with no hiss measured, silence is where it always was.
+    advance(2)
+    sound(2, 3)
+    advance(2)
+    expect(ghosts()).toHaveLength(1)
+  })
+
+  it('never calls sound silence because the quietest moment was loud', () => {
+    // The input comes on in the middle of a loud passage that only falls to −26 dB between notes.
+    const { advance, sound, ghosts } = rig({ measured: true, hiss: 0.05 })
+    expect(0.05 * KEEP_FLOOR_MARGIN).toBeGreaterThan(KEEP_FLOOR_GATE_MAX)
+    sound(1, 2)
+    advance(3)
+    // Above −40 dB is sound, whatever the quietest moment was: the whole stretch is one section.
+    const [ghost] = ghosts()
+    expect(ghosts()).toHaveLength(1)
+    expect(ghost!.durationSec).toBeGreaterThan(2.5)
+  })
+
+  it('follows hiss that has risen, after a while', () => {
+    const { advance, hiss, ghosts } = rig({ measured: true, hiss: 0.001, lengthSec: 32 })
+    advance(2)
+    expect(ghosts()).toEqual([])
+    // The gain is turned up: four times the hiss, which at first is heard as sound.
+    hiss(2, 0.004)
+    advance(1)
+    expect(ghosts()).toHaveLength(1)
+    // What it takes for the quietest of late to rise that far, and the silence that ends a section.
+    advance(KEEP_FLOOR_DOUBLES_SEC * 2 + KEEP_SECTION_GAP_SEC + 1)
+    const [risen] = ghosts()
+    expect(ghosts()).toHaveLength(1)
+    expect(risen!.newest).toBe(true)
+    const ended = risen!.startSec + risen!.durationSec
+    advance(2)
+    // It has ended: the hiss is silence again, and the section grows no more.
+    expect(ghosts()[0]!.startSec + ghosts()[0]!.durationSec).toBeCloseTo(ended, 6)
+  })
+
+  it('hears nothing while it is held, holds nothing, and starts afresh when let go', async () => {
+    const { buffer, advance, sound, ghosts, heldChunks } = rig({ lengthSec: 32 })
+    sound(1, 2)
+    advance(3)
+    expect(ghosts()).toHaveLength(1)
+    // A take is being recorded from the channel.
+    buffer.hold(true)
+    expect(ghosts()).toEqual([])
+    sound(4, 6)
+    advance(4)
+    expect(ghosts()).toEqual([])
+    expect(await buffer.keepAll()).toEqual([])
+    // What it is not listening to does not pile up.
+    expect(heldChunks()).toBeLessThan(3)
+    // The take is done. What was recorded is not offered, nor what was played before it.
+    buffer.hold(false)
+    advance(1)
+    expect(ghosts()).toEqual([])
+    sound(9, 10)
+    advance(3)
+    const [fresh] = ghosts()
+    expect(ghosts()).toHaveLength(1)
+    expect(fresh!.startSec).toBeGreaterThan(8.9)
   })
 
   it('stops listening when it is disposed', () => {

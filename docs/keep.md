@@ -1,10 +1,10 @@
 # Keep: what was just played becomes paint
 
 Play the instrument, by the computer keys, a MIDI keyboard, a Push or the
-chords, and what is played shows on the paint field as it is played: the
-sound, with the notes drawn over it. Nothing is armed. If a section of it is
-worth having, press it and it is a stroke, in time with the loop, and it
-plays back from then on.
+chords, or play into the live input, and what is played shows on the paint
+field as it is played: the sound, with the notes drawn over it where there
+are notes. Nothing is armed. If a section of it is worth having, press it and
+it is a stroke, in time with the loop, and it plays back from then on.
 
 ## What is on the screen
 
@@ -21,8 +21,8 @@ last 32 seconds.
 **Pressing a section.** With the select tool, anywhere on the ghost. With any
 other tool, the small corner at its top left (the field under the rest of the
 ghost is still there to paint on). The section becomes a take, `Keys 1`,
-`Keys 2` and so on, with its stroke where the ghost was. The other ghosts
-stay.
+`Input 2` and so on after the channel it was played on, with its stroke where
+the ghost was. The other ghosts stay.
 
 **Keep.** The cell with four corners round a dot in the transport, the key
 left of **1** (`` ` ``), **Mod+Shift+C** (Capture MIDI in Ableton Live), and
@@ -30,17 +30,18 @@ the middle or left pedal of a MIDI keyboard (controllers 66 and 67). It keeps
 everything that is drawn, each section as a take of its own, in one undo
 step. The cell lights when there is something to keep.
 
-**Keep from.** The picker beside the cell says which channel runs into the
-buffer:
+**Keep from.** The picker beside the cell says what runs into the buffer:
 
 | | What is heard | What a Keep makes |
 |---|---|---|
+| Played | Everything played by hand: the Keys row and, while the live input is on, the Input row, each in a buffer of its own. The default | Strokes on the field, where they were played, a take for each section of either |
 | Keys | The instrument after its effects and level: keys, MIDI, Push, the chords, an agent's notes | Strokes on the field, where they were played |
 | Input | The live input, as takes are recorded (with or without its effects, as the Input tab says) | Strokes on the field, where they were played |
 | Strokes | All painted sound, with every stroke's place and effects | One take, made the brush. No stroke is laid: it would play over the strokes it was made from |
 | Mix | Everything, as it leaves the master | One take, made the brush |
 
-Changing it empties the buffer. The choice is kept for the next visit.
+Changing it lets go of what was held of a channel it no longer listens to.
+The choice is kept for the next visit.
 
 ## What a section is
 
@@ -61,6 +62,42 @@ its sound did and the second begins on its own first sound, with no fades.
 
 The chords' auto play has no pauses, so it is one section for as long as it
 runs.
+
+## The live input
+
+This is Capture for audio: play into the interface with nothing recording,
+and the last pass of the loop is there to keep.
+
+- **How far back it reaches.** One pass of the loop, as for the keys: 16 bars
+  unless the piece is longer or shorter. A phrase is taken away as the
+  playhead comes round to where it was played.
+- **When it listens.** Whenever the live input is on and Keep is set to Played
+  or Input. The monitor switch does not matter. With the input off there is
+  nothing to hear, and nothing asks for the microphone: Record and the Input
+  tab open it, Keep never does.
+- **What silence is.** An input is never silent: a microphone, a preamp and a
+  room all hiss and hum. So silence is measured, not fixed. The quietest
+  stretch heard lately is the floor, and anything less than 10 dB above it is
+  silence. The floor follows the room: it drops at once when a quieter
+  stretch comes, and doubles every five seconds when none does, so turning
+  the preamp up does not leave one endless section. It is never taken to be
+  above −40 dB, so quiet playing over a loud room is still playing; and a
+  cable that sends nothing at all (digital silence, before the interface has
+  woken up) is not taken for the room.
+- **Where a section begins and ends.** A fiftieth of a second before the first
+  sound above silence and a twentieth after the last, as for the keys. Two
+  seconds of silence end a section. Because it is cut out of sound that never
+  quite stops, each section fades in over a hundredth of a second and out
+  over three hundredths, so no hiss starts or stops with a click.
+- **In time.** A section is moved earlier by the input's round trip, exactly
+  as a recorded take is (`docs/live-input-latency.md`), so it lands where it
+  was heard against the loop and not where it reached the app.
+- **With or without effects.** As takes are: `Rec: with FX` or `Rec: dry` on
+  the Input tab.
+- **While a take is being recorded** the input is not held here as well: the
+  take has it, and the same playing is not offered twice. What Keep held of
+  the input is let go when Record goes on, and it listens again when Record
+  goes off. The keys are held throughout.
 
 ## Where a section lands
 
@@ -109,8 +146,17 @@ loop.
   transport, remembers the notes, cuts sections out and tells the page what
   to draw about eight times a second.
 - `LiveEngine.keepBuffer()` makes it on first use and taps it onto the
-  channel `setKeepSource` names. Notes reach it from `LiveEngine.noteOn` and
-  `noteOff`, which everything that plays the instrument goes through.
+  channel `setKeepSource` names (the keys, for Played). Notes reach it from
+  `LiveEngine.noteOn` and `noteOff`, which everything that plays the
+  instrument goes through.
+- `LiveEngine.keepInputBuffer()` makes a second one, with a recorder of its
+  own, for the live input beside the keys. `use-keep.ts` asks for it once the
+  input is on and Keep is set to Played, and merges what the two hold into
+  one list of ghosts, each with the channel it is from. `holdKeepInput` keeps
+  the input out of both while a take is recorded.
+- A buffer told its channel is `measured` (the input) reads silence off the
+  floor it keeps (`KeepBuffer.level` and `silencePeak`); the plan in
+  `keep-plan.ts` is the same for both.
 - `app/frontend/pages/live/use-keep.ts` turns a kept section into a take and
   its strokes, in one arrangement commit; `keep-ghost.tsx` draws a ghost.
 - A kept section is a take like a recorded one: audio in IndexedDB, a sound
@@ -126,10 +172,12 @@ earlier by its round trip, as takes are (`docs/live-input-latency.md`).
 ## For an agent
 
 `keep_played` keeps everything drawn, or with `at` (seconds on the loop) the
-section drawn there. `set_keep_source` picks the channel, and without
-arguments lists the sections drawn: where each would land, how long it is,
-how many notes are in it. `play_notes` followed by `keep_played` puts an
-agent's own playing on the timeline as audio.
+section drawn there; `from` (`keys` or `input`) says which, where both have
+one at that time. `set_keep_source` picks what is listened to, and without
+arguments lists the sections drawn: the channel each is from, where it would
+land, how long it is, how many notes are in it. `play_notes` followed by
+`keep_played` puts an agent's own playing on the timeline as audio. An agent
+cannot play into the live input; it can keep what a person played into it.
 
 ## What was checked, and what was not
 
@@ -148,16 +196,44 @@ project's files (67 checks):
   the keys, undo, a reload, New with a Keep waiting and a note ringing, and
   the tape pushed 6% for seven seconds between two phrases.
 
+That script was written while Keep listened to the keys alone: two of its
+checks still expect `keys` as the default and the old refusal text, and want
+`played` and "Nothing was played" now.
+
+The live input, with a stand-in microphone in the same headless Chromium
+(`/mnt/project-files/ambient-live/live-capture/check.mjs`, 48 checks with
+those for Record in `docs/live-looping.md`). The microphone played two
+phrases every 16 seconds, 2.0 and 1.5 s long, over a steady hiss at −54 dB,
+which is twice what counts as silence on a channel made in the page:
+
+- Each phrase was a section of its own, four over one pass of the loop, 2.11
+  and 1.60 s long (the phrase with its lead and tail). Without the measured
+  floor the hiss would have made them one section 32 s long.
+- A phrase on the keys between two of them was held beside them. Keep laid
+  all five down in one undo step: `Keys 1`, `Input 2` to `Input 5`.
+- One pass later, with the input off so only the strokes sounded, each stroke
+  played what had come in 966 frames earlier than one loop on, which is the
+  round trip takes are moved by there (21.9 ms, estimated), to the frame;
+  correlation 0.9989, the fades at both ends being the rest. Between two
+  phrases the output read 0: none of the hiss was kept.
+- One section's corner kept that one and left the others; `keep_played` with
+  `at` and `from: "input"` kept one by name.
+- While a take was recorded nothing of the input was held, and what had been
+  held was let go; with the recording over it was held again.
+
 Not checked:
 
 - Nothing was listened to.
 - No MIDI keyboard, pedal or Push was plugged in. The pedal's press is tested
   as a function; the keyboard and Push reach the instrument by the same path
   as the notes the check played.
-- Keep from Input was not run with sound coming in. It is cut by the same
-  rules and moved earlier by the same round trip as a recorded take
-  (`docs/live-looping.md`).
-- The ghost's look had no round on the design canvas.
+- No real interface played into it. The 10 dB margin, the −40 dB ceiling and
+  the five seconds the floor takes to double are choices tested against a
+  made-up hiss, not against a preamp's hum or a room with a fan in it. Hum
+  that is louder than quiet playing would make one long section; a noise
+  gate on the input's chain, with `Rec: with FX`, is the way round it.
+- The ghost's look had no round on the design canvas, and an input's ghost
+  looks like the keys' without the notes.
 
 ## Not built
 

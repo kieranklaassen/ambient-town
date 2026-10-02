@@ -106,7 +106,7 @@ import {
 } from './timeline-view'
 import { fingerHand, useClipDrag, type ClipDragTarget, type ClipHand } from './use-clip-drag'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from './use-length-drag'
-import type { KeepGhostStroke } from './use-keep'
+import type { KeepChannel, KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
 import { createValueStore, useValue, useValueSelector, type ReadableValue, type ValueStore } from './value-store'
 
@@ -460,7 +460,7 @@ interface TimelineProps {
    */
   played?: ReadableValue<readonly KeepGhostStroke[]>
   /** A section of what was played was pressed: keep it. */
-  onKeepPlayed?: (section: number) => void
+  onKeepPlayed?: (section: number, from: KeepChannel) => void
   /** Strokes an agent has proposed: drawn as ghosts, silent until one is kept. */
   proposals?: readonly Proposal[]
   /** The brush went over a ghost: it becomes a stroke. Called inside a gesture, so one drag is one edit. */
@@ -1538,7 +1538,7 @@ export default function Timeline({
       // takes the playhead.
       const ghost = playedRef.current.find((piece) => piece.key === gesture.playedKey)
       if (ghost) {
-        if (!ghost.landing) onKeepPlayed(ghost.section)
+        if (!ghost.landing) onKeepPlayed(ghost.section, ghost.from)
         return
       }
       const proposed = proposalsRef.current.find((proposal) => proposal.id === gesture.proposalId)
@@ -2180,7 +2180,7 @@ function PlayedGhosts({
   pxPerSec: number
   rowPx: number
   pressable: boolean
-  onKeep: (section: number) => void
+  onKeep: (section: number, from: KeepChannel) => void
 }) {
   return useValue(played).map((ghost) => (
     <KeepGhost key={ghost.key} ghost={ghost} pxPerSec={pxPerSec} rowPx={rowPx} pressable={pressable} onKeep={onKeep} />

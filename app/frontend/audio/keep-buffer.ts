@@ -65,6 +65,21 @@ export const KEEP_GHOST_EVERY_SEC = 0.12
 export const KEEP_SAME_START_SEC = 0.25
 /** The most notes the buffer remembers: a held chord loop strikes a few a second. */
 export const KEEP_MAX_NOTES = 4096
+/**
+ * A channel that comes in from outside (a microphone, an interface) is never
+ * silent: its own hiss and the room are always there. On such a channel what
+ * counts as silence is measured: this far above the quietest it has been.
+ */
+export const KEEP_FLOOR_MARGIN = 10 ** (10 / 20)
+/** The measured silence is never put above this (−40 dB), however loud the quietest stretch was. */
+export const KEEP_FLOOR_GATE_MAX = 0.01
+/** How long the quietest a channel has been takes to double when nothing as quiet comes again: its hiss may have risen. */
+export const KEEP_FLOOR_DOUBLES_SEC = 5
+/** Below this a block is no signal at all (nothing is plugged in), and says nothing about the hiss. */
+export const KEEP_NO_SIGNAL_PEAK = 1e-7
+/** A section of a measured channel begins and ends in its hiss: it is faded over these, in and out. */
+export const KEEP_SOFT_IN_SEC = 0.01
+export const KEEP_SOFT_OUT_SEC = 0.03
 
 /** The parts of the library's transport this reads. */
 export interface KeepTransport {
@@ -133,6 +148,12 @@ export interface KeepBufferOptions {
    */
   sectionGapSec?: () => number
   /**
+   * True for a channel that comes in from outside and has hiss of its own:
+   * what counts as silence on it is measured (`KEEP_FLOOR_MARGIN` above the
+   * quietest it has been) instead of being −60 dB.
+   */
+  measured?: () => boolean
+  /**
    * Called as what the buffer holds changes: one ghost per stroke a section
    * would lay, none when the buffer is silent. `keeping` names the section a
    * Keep is waiting on while its ring dies away, null otherwise.
@@ -188,6 +209,10 @@ export class KeepBuffer {
   private heardFrom = 0
   // What was let go still rings: nothing is heard until it has died away, a note is struck, or this frame.
   private ringsOutBy: number | null = null
+  // The quietest a measured channel has been of late; Infinity until it has sent anything.
+  private floor = Infinity
+  // Nothing is heard while the channel is held: it is being recorded as a take.
+  private held = false
   private readonly unsubscribe: (() => void)[]
 
   constructor(options: KeepBufferOptions) {
@@ -223,8 +248,21 @@ export class KeepBuffer {
     this.ghostAt = -Infinity
     this.heardFrom = Math.round(this.options.context.currentTime * this.sampleRate)
     this.ringsOutBy = null
+    this.floor = Infinity
     this.options.recorder.start()
     this.showGhost(true)
+  }
+
+  /**
+   * Holds the buffer, or lets it listen again. Held, it hears nothing and
+   * holds nothing: the channel is being recorded as a take, and what a take
+   * keeps is not offered a second time. Let go, it starts afresh, and what
+   * still rings of the take is not heard as new playing.
+   */
+  hold(on: boolean): void {
+    if (on === this.held) return
+    this.held = on
+    this.clear()
   }
 
   /**
@@ -297,7 +335,8 @@ export class KeepBuffer {
   }
 
   private async cut(section: number | null): Promise<KeptPhrase[]> {
-    if (this.keeping) return []
+    // Held, there is nothing in hand, and nothing on its way to wait for.
+    if (this.keeping || this.held) return []
     const { recorder } = this.options
     const pressFrame = this.frameNow()
     const keeping: Keeping = {
@@ -450,7 +489,11 @@ export class KeepBuffer {
         else if (value > max) max = value
       }
     }
-    const peak = Math.max(max, -min)
+    if (this.held) {
+      this.options.recorder.release(chunk.startFrame + frames)
+      return
+    }
+    const peak = this.level(Math.max(max, -min), frames)
     if (this.ringsOutBy !== null) {
       if (peak >= KEEP_SILENCE_PEAK && chunk.startFrame < this.ringsOutBy) {
         this.heardFrom = chunk.startFrame + frames
@@ -462,6 +505,26 @@ export class KeepBuffer {
     this.trim()
     this.keeping?.heard?.()
     this.showGhost(false)
+  }
+
+  /**
+   * How loud a block counts as: its peak, or nothing at all when a measured
+   * channel was no louder there than its own hiss. The hiss is taken to be
+   * the quietest the channel has been, which a quieter block lowers at once
+   * and which otherwise creeps up, in case the hiss itself has risen.
+   */
+  private level(peak: number, frames: number): number {
+    if (!this.options.measured?.()) return peak
+    if (peak <= KEEP_NO_SIGNAL_PEAK) return 0
+    const rise = 2 ** (frames / this.sampleRate / KEEP_FLOOR_DOUBLES_SEC)
+    this.floor = Math.min(peak, this.floor * rise)
+    return peak >= this.silencePeak() ? peak : 0
+  }
+
+  /** The level a sample has to reach to be sound and not silence. */
+  private silencePeak(): number {
+    if (!this.options.measured?.() || !Number.isFinite(this.floor)) return KEEP_SILENCE_PEAK
+    return Math.min(KEEP_FLOOR_GATE_MAX, Math.max(KEEP_SILENCE_PEAK, this.floor * KEEP_FLOOR_MARGIN))
   }
 
   /** Lets go of what has rolled out of the window; a Keep in hand holds its window still. */
@@ -601,9 +664,10 @@ export class KeepBuffer {
   private onset(from: number, to: number): number | null {
     const channels = this.options.recorder.slice(from, to)
     const frames = channels[0]?.length ?? 0
+    const silence = this.silencePeak()
     for (let index = 0; index < frames; index += 1) {
       for (const channel of channels) {
-        if (Math.abs(channel[index]!) >= KEEP_SILENCE_PEAK) return from + index
+        if (Math.abs(channel[index]!) >= silence) return from + index
       }
     }
     return null
@@ -673,13 +737,14 @@ export class KeepBuffer {
     const from = first.fromFrame
     const channels = this.options.recorder.slice(from, last.toFrame)
     const frames = channels[0]?.length ?? 0
-    const declick = Math.min(Math.round(KEEP_DECLICK_SEC * this.sampleRate), Math.floor(frames / 2))
+    // A measured channel is never silent where a section is cut: both its ends are in the hiss.
+    const soft = this.options.measured?.() === true
+    const fade = (sec: number) => Math.min(Math.round(sec * this.sampleRate), Math.floor(frames / 2))
+    const fadeIn = soft ? fade(KEEP_SOFT_IN_SEC) : phrase.cutIn ? fade(KEEP_DECLICK_SEC) : 0
+    const fadeOut = soft ? fade(KEEP_SOFT_OUT_SEC) : cut || phrase.crossOut ? fade(KEEP_DECLICK_SEC) : 0
     for (const channel of channels) {
-      for (let index = 0; index < declick; index += 1) {
-        const gain = index / declick
-        if (phrase.cutIn) channel[index]! *= gain
-        if (cut || phrase.crossOut) channel[frames - 1 - index]! *= gain
-      }
+      for (let index = 0; index < fadeIn; index += 1) channel[index]! *= index / fadeIn
+      for (let index = 0; index < fadeOut; index += 1) channel[frames - 1 - index]! *= index / fadeOut
     }
     return {
       audio: { sampleRate: this.sampleRate, channels },

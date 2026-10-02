@@ -1738,6 +1738,85 @@ describe('LiveEngine live input', () => {
   })
 })
 
+describe('LiveEngine keeping what was played', () => {
+  const takeDevices = { createNode: mockNodeFactory }
+  const captures = (ctx: MockAudioContext) =>
+    ctx.workletNodes.filter((node) => node.name === TAKE_RECORDER_PROCESSOR_NAME)
+
+  it('listens to everything played unless told otherwise: the keys in the first buffer', async () => {
+    const { ctx, live } = await build()
+    expect(live.keepSource).toBe('played')
+    expect(live.keepChannel).toBe('keys')
+    await live.keepBuffer({}, takeDevices)
+    const [keys] = captures(ctx)
+    expect((live.synth.strip.fader as unknown as MockAudioNode).isConnectedTo(keys!)).toBe(true)
+    // A tap: nothing it hears goes on to the mix through it.
+    expect(keys!.reaches(ctx.destination)).toBe(false)
+  })
+
+  it('gives the live input a buffer of its own, which hears it as takes do', async () => {
+    const { ctx, live } = await build()
+    const first = await live.keepBuffer({}, takeDevices)
+    const [second, again] = await Promise.all([
+      live.keepInputBuffer({}, takeDevices),
+      live.keepInputBuffer({}, takeDevices),
+    ])
+    expect(again).toBe(second)
+    expect(second).not.toBe(first)
+    const [keys, input] = captures(ctx)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    // Nothing to hear until the input is on.
+    expect(fader.isConnectedTo(input!)).toBe(false)
+    live.enableLiveInput(mockStream().stream)
+    expect(fader.isConnectedTo(input!)).toBe(true)
+    expect(fader.isConnectedTo(keys!)).toBe(false)
+    // Dry, it hears the input as it comes in, like the recorder.
+    live.setRecordWet(false)
+    expect(fader.isConnectedTo(input!)).toBe(false)
+    expect(ctx.streamSources[0].reaches(input!)).toBe(true)
+    live.disableLiveInput()
+    expect(ctx.streamSources[0].reaches(input!)).toBe(false)
+  })
+
+  it('leaves the input to one buffer when Keep listens to one channel', async () => {
+    const { ctx, live } = await build()
+    await live.keepBuffer({}, takeDevices)
+    await live.keepInputBuffer({}, takeDevices)
+    live.enableLiveInput(mockStream().stream)
+    const [first, second] = captures(ctx)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    live.setKeepSource('keys')
+    expect(live.keepChannel).toBe('keys')
+    expect(fader.isConnectedTo(second!)).toBe(false)
+    expect(fader.isConnectedTo(first!)).toBe(false)
+    live.setKeepSource('input')
+    expect(live.keepChannel).toBe('input')
+    expect(fader.isConnectedTo(first!)).toBe(true)
+    expect(fader.isConnectedTo(second!)).toBe(false)
+    live.setKeepSource('played')
+    expect(live.keepChannel).toBe('keys')
+    expect(fader.isConnectedTo(first!)).toBe(false)
+    expect(fader.isConnectedTo(second!)).toBe(true)
+  })
+
+  it('holds the buffer that listens to the input while a take is recorded, and no other', async () => {
+    const { live } = await build()
+    const first = await live.keepBuffer({}, takeDevices)
+    const second = await live.keepInputBuffer({}, takeDevices)
+    const held = (buffer: typeof first) => (buffer as unknown as { held: boolean }).held
+    live.holdKeepInput(true)
+    expect([held(first), held(second)]).toEqual([false, true])
+    // Only the input is listened to now, in the first buffer.
+    live.setKeepSource('input')
+    expect(held(first)).toBe(true)
+    live.setKeepSource('strokes')
+    expect(held(first)).toBe(false)
+    live.holdKeepInput(false)
+    expect([held(first), held(second)]).toEqual([false, false])
+    await live.close()
+  })
+})
+
 describe('LiveEngine recording the live input', () => {
   const handlers = { latencySec: () => 0.02, onLayer: () => {} }
   const takeDevices = { createNode: mockNodeFactory }
