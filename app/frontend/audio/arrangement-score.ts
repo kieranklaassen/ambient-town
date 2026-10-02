@@ -93,6 +93,11 @@ export const REALIGN_META = 'realign'
  * says what that does.
  */
 export const AGE_META = 'age'
+/**
+ * The entry that holds the timeline's markers: `{ list: [{ id, sec, name? }] }`.
+ * `pages/live/markers.ts` reads and writes it.
+ */
+export const MARKERS_META = 'markers'
 
 /** The entry that says the piece has been given its master limiter: `{ given: true }`. */
 export const MASTER_LIMITER_META = 'masterLimiter'
