@@ -64,7 +64,9 @@ function soundStamp(sound: FactorySound): string {
  */
 function recipeStamp(recipe: MadeSound): string {
   const { patch, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb } = recipe
-  return stampOf({ patch, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
+  // The patch's own name and id go along with the sound's, so only its devices count.
+  const devices = { instrument: patch.instrument, effects: patch.effects }
+  return stampOf({ devices, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
 }
 
 /**

@@ -105,7 +105,16 @@ describe('renderJobKey', () => {
     // What the render does not read changes nothing: a sound renamed or filed under another kind is the same audio,
     // and so is the same recipe kept as another sound.
     expect(plain).toBe(
-      renderJobKey({ kind: 'made', recipe: recipe({ name: 'Renamed', kind: 'drone', description: 'Said anew.' }) }),
+      renderJobKey({
+        kind: 'made',
+        // A rename writes the name onto the patch too (update_sound), and that is not the render either.
+        recipe: recipe({
+          name: 'Renamed',
+          kind: 'drone',
+          description: 'Said anew.',
+          patch: { ...PRESETS[0].patch, name: 'Renamed' },
+        }),
+      }),
     )
     expect(plain).toBe(renderJobKey({ kind: 'made', recipe: recipe({ sampleId: 2_000_000_002 }) }))
   })
