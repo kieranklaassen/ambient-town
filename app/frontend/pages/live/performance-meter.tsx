@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom'
 
 import {
   CPU_PRESSURES,
+  PRESSURE_WORDS,
   cpuCell,
   formatBytes,
   formatShare,
@@ -141,7 +142,7 @@ function PerformancePanel({
         <Row
           label="Computer"
           value={pressure ? `${CPU_PRESSURES.indexOf(pressure) + 1} of 4` : NONE}
-          detail={pressure ?? undefined}
+          detail={pressure ? PRESSURE_WORDS[pressure] : undefined}
           testId="performance-pressure"
         />
       )}

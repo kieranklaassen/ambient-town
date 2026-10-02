@@ -176,10 +176,14 @@ describe('PerformanceMeter', () => {
   })
 
   it('says what is missing on a page that cannot measure', () => {
-    setup({ ...UNMEASURED, pressure: 'fair' }, true)
+    const { show } = setup({ ...UNMEASURED, pressure: 'fair' }, true)
     expect(rowText('performance-load')).toBe('Load—')
     expect(rowText('performance-dropouts')).toBe('Dropoutsnot counted')
     expect(rowText('performance-pressure')).toBe('Computerfair2 of 4')
+    // In the cell's own words, not the browser's.
+    show({ ...UNMEASURED, pressure: 'nominal' })
+    expect(rowText('performance-pressure')).toBe('Computerlow1 of 4')
+    show({ ...UNMEASURED, pressure: 'fair' })
     // The devices are still listed with what they hold, without a load.
     expect(screen.getAllByTestId('performance-device')[0].textContent).toBe('zita-rev1 × 232 MB')
     expect(screen.getByTestId('performance-panel').textContent).toMatch(
