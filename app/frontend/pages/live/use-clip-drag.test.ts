@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   EDGE_ZONE_PX,
   FADE_HANDLE_PX,
+  FINGER_REACH_PX,
   LEVEL_DB_PER_PX,
   LEVEL_GRAB_PX,
   LEVEL_GRIP_HALF_PX,
@@ -11,6 +12,7 @@ import {
   applyClipDrag,
   clipHandles,
   clipShape,
+  fingerHand,
   levelLineY,
   resolveClipDragTarget,
   secondsPerPixel,
@@ -78,6 +80,59 @@ describe('resolveClipDragTarget', () => {
   it('only moves a clip whose source length is still unknown', () => {
     expect(resolveClipDragTarget(hit({ offsetXPx: 3, trimmable: false }))).toBe('move')
     expect(resolveClipDragTarget(hit({ offsetXPx: 3, offsetYPx: 4, trimmable: false }))).toBe('move')
+  })
+})
+
+describe('a finger on a stroke', () => {
+  const finger = fingerHand(true)
+
+  it('only moves a stroke that is not selected, wherever it lands on it', () => {
+    const unselected = fingerHand(false)
+    expect(resolveClipDragTarget(hit({ offsetXPx: 3, ...unselected }))).toBe('move')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 197, ...unselected }))).toBe('move')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 3, offsetYPx: 4, ...unselected }))).toBe('move')
+    expect(
+      resolveClipDragTarget(hit({ offsetXPx: 100, offsetYPx: 15, heightPx: 40, gainDb: 0, ...unselected })),
+    ).toBe('move')
+  })
+
+  it('reaches further than a mouse for the ends of the selected stroke', () => {
+    expect(finger).toEqual({ reachPx: FINGER_REACH_PX })
+    const inside = EDGE_ZONE_PX + FINGER_REACH_PX - 1
+    expect(resolveClipDragTarget(hit({ offsetXPx: inside }))).toBe('move')
+    expect(resolveClipDragTarget(hit({ offsetXPx: inside, ...finger }))).toBe('trim-start')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 200 - inside, ...finger }))).toBe('trim-end')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 100, ...finger }))).toBe('move')
+  })
+
+  it('reaches further for the fades and the level grip', () => {
+    const below = FADE_HANDLE_PX + FINGER_REACH_PX - 1
+    expect(resolveClipDragTarget(hit({ offsetXPx: 60, offsetYPx: below, fadeInPx: 60 }))).toBe('move')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 60, offsetYPx: below, fadeInPx: 60, ...finger }))).toBe('fade-in')
+    // The level line of a stroke 60 px tall, at 0 dB: the grip is in its middle.
+    const tall = { heightPx: 60, gainDb: 0 }
+    const { level } = clipHandles({ widthPx: 200, fadeInPx: 0, fadeOutPx: 0, ...tall })
+    const off = { offsetXPx: (level?.x ?? 0) + 12, offsetYPx: (level?.y ?? 0) + 10 }
+    expect(resolveClipDragTarget(hit({ ...off, ...tall }))).toBe('move')
+    expect(resolveClipDragTarget(hit({ ...off, ...tall, ...finger }))).toBe('gain')
+  })
+
+  it('takes the nearest of two handles it reaches', () => {
+    // A stroke two rows tall: the level line runs just under the band of the fades.
+    const low = { heightPx: 40, gainDb: 0, fadeInPx: 80 }
+    const { level, fadeInX } = clipHandles({ widthPx: 200, fadeOutPx: 0, ...low })
+    expect(level?.grip).toBe(true)
+    // Between the fade knob on the top edge and the grip: right under the knob it is the fade,
+    expect(resolveClipDragTarget(hit({ offsetXPx: fadeInX + 2, offsetYPx: 3, ...low, ...finger }))).toBe('fade-in')
+    // and down on the line beside the grip it is the level.
+    expect(
+      resolveClipDragTarget(hit({ offsetXPx: (level?.x ?? 0) - 4, offsetYPx: level?.y ?? 0, ...low, ...finger })),
+    ).toBe('gain')
+  })
+
+  it('leaves a third of a short stroke to move it by', () => {
+    expect(resolveClipDragTarget(hit({ offsetXPx: 15, widthPx: 30, ...finger }))).toBe('move')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 9, widthPx: 30, ...finger }))).toBe('trim-start')
   })
 })
 
