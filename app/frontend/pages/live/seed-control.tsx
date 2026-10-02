@@ -93,11 +93,13 @@ interface ExportPassesProps {
 /** How many passes of the loop the export holds; sits against the Export cell. */
 export function ExportPasses({ passes, onPassesChange, disabled = false }: ExportPassesProps) {
   const [draft, setDraft] = useState<string | null>(null)
+  // Whole seconds: at most tempos a pass is not a round number of them.
+  const seconds = Math.round(passes * LOOP_LENGTH_SEC)
   const minutes = Math.round((passes * LOOP_LENGTH_SEC) / 6) / 10
   return (
     <label
       className="flex shrink-0 items-center border-l border-al-border pl-1.5 text-[10px] text-al-muted"
-      title={`How many passes of the loop the export holds, 1 to ${MAX_EXPORT_PASSES}, from the piece's first: ${passes} ${passes === 1 ? 'pass is' : 'passes are'} ${passes * LOOP_LENGTH_SEC} s${passes > 1 ? ` (${minutes} min)` : ''} and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live, the same way every time for one seed.`}
+      title={`How many passes of the loop the export holds, 1 to ${MAX_EXPORT_PASSES}, from the piece's first: ${passes} ${passes === 1 ? 'pass is' : 'passes are'} ${seconds} s${passes > 1 ? ` (${minutes} min)` : ''} and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live, the same way every time for one seed.`}
     >
       <span className={`pr-1 whitespace-nowrap ${NARROW_HIDDEN}`}>Passes</span>
       <input
@@ -121,7 +123,7 @@ export function ExportPasses({ passes, onPassesChange, disabled = false }: Expor
           'Passes to export',
           disabled
             ? 'How many passes of the loop the export holds. Held while there is nothing to export or an export is running.'
-            : `How many passes of the loop Export writes, from the piece's first: ${passes} now, ${passes * LOOP_LENGTH_SEC} s and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live. 1 to ${MAX_EXPORT_PASSES}.`,
+            : `How many passes of the loop Export writes, from the piece's first: ${passes} now, ${seconds} s and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live. 1 to ${MAX_EXPORT_PASSES}.`,
         )}
       />
     </label>

@@ -34,15 +34,15 @@ const NODE_PX = 5
 export const HANDLE_INFO: Record<ClipDragTarget, InfoEntry> = {
   move: {
     title: 'Stroke',
-    text: 'A click selects the stroke and a drag moves it: along the loop, and up or down through the depth. Alt leaves the half-second grid.',
+    text: 'A click selects the stroke and a drag moves it: along the loop, and up or down through the depth. Alt leaves the beat grid.',
   },
   'trim-start': {
     title: 'Trim start',
-    text: 'Drag to trim the start: the stroke begins later on the loop and further into its sound, and its end stays where it is. Pulled back out, it stops where its sound begins.\nAlt leaves the half-second grid.',
+    text: 'Drag to trim the start: the stroke begins later on the loop and further into its sound, and its end stays where it is. Pulled back out, it stops where its sound begins.\nAlt leaves the beat grid.',
   },
   'trim-end': {
     title: 'Trim end',
-    text: 'Drag to set where the stroke ends; its start stays where it is. Pulled out past the end of its sound, the stroke repeats it, as far as the end of the loop.\nAlt leaves the half-second grid.',
+    text: 'Drag to set where the stroke ends; its start stays where it is. Pulled out past the end of its sound, the stroke repeats it, as far as the end of the loop.\nAlt leaves the beat grid.',
   },
   'fade-in': {
     title: 'Fade in',

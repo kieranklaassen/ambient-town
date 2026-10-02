@@ -2,7 +2,7 @@
 // Live's locators are. They are counted from the left, so "marker 3" is the
 // third from the start wherever it was set from.
 
-import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
 import {
   MARKER_MAX,
   MARKER_NAME_MAX,
@@ -49,13 +49,13 @@ function need(host: AgentHost, number: number): Marker {
 }
 
 const MARKER = integer('The marker, counted from the left from 1.', { minimum: 1, maximum: MARKER_MAX })
-const POSITION = number('Seconds from the start of the timeline.', { minimum: 0, maximum: LOOP_LENGTH_SEC })
+const POSITION = number('Seconds from the start of the timeline.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC })
 
 export const markerTools: AgentTool[] = [
   {
     name: 'set_marker',
     title: 'Set a marker',
-    description: `Markers are places on the timeline to send the playhead to, as locators are in Ableton Live: they stand in a lane under the ruler, are saved with the piece and are an undo step. They are counted from the left, so marker 3 is the third from the start, and a marker moved past another takes the number of where it lands. With no marker given, this sets one at positionSec, or where the playhead is (what the Set cell and Shift+M do; while it plays, on the nearest half second); a place that has a marker already keeps that one. With marker, it moves that marker to positionSec and, with name, names it (an empty name goes back to its number). Up to ${MARKER_MAX} markers, names up to ${MARKER_NAME_MAX} characters. The answer lists every marker.`,
+    description: `Markers are places on the timeline to send the playhead to, as locators are in Ableton Live: they stand in a lane under the ruler, are saved with the piece and are an undo step. They are counted from the left, so marker 3 is the third from the start, and a marker moved past another takes the number of where it lands. With no marker given, this sets one at positionSec, or where the playhead is (what the Set cell and Shift+M do; while it plays, on the nearest beat); a place that has a marker already keeps that one. With marker, it moves that marker to positionSec and, with name, names it (an empty name goes back to its number). Up to ${MARKER_MAX} markers, names up to ${MARKER_NAME_MAX} characters. The answer lists every marker.`,
     area: 'transport',
     input: object({
       marker: MARKER,
