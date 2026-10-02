@@ -308,7 +308,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_guide',
     title: 'Read the guide',
     description:
-      "How Ambient Live works and what its words mean (stroke, sound, brush, row, channel, preset, chain), the size of the field, every instrument and effect with a line on each, and every tool by area. The agent window's own agent already has it; an outside agent should read it once.",
+      "How Ambient Town works and what its words mean (stroke, sound, brush, row, channel, preset, chain), the size of the field, every instrument and effect with a line on each, and every tool by area. The agent window's own agent already has it; an outside agent should read it once.",
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,

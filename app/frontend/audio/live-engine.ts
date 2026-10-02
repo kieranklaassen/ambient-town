@@ -413,7 +413,7 @@ export class LiveEngine {
     this.stopFollowingPlugins = followNativeEdits(document, renderer, {
       label: (plugin, param) => `${plugin}: ${param}`,
       onStateError: (error) =>
-        console.warn('Ambient Live: a plug-in did not hand over its state', error),
+        console.warn('Ambient Town: a plug-in did not hand over its state', error),
     })
   }
 
@@ -487,7 +487,7 @@ export class LiveEngine {
     const renderer = loadScore(engine, document, {
       instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
       resolveSource: () => undefined,
-      onError: (error) => console.error('Ambient Live: the arrangement did not render', error),
+      onError: (error) => console.error('Ambient Town: the arrangement did not render', error),
     })
     await renderer.whenIdle()
 
@@ -1432,7 +1432,7 @@ export class LiveEngine {
   capturePluginState(): Promise<number> {
     return captureNativeState(this.document, this.renderer, {
       onError: (error) =>
-        console.warn('Ambient Live: a plug-in did not hand over its state', error),
+        console.warn('Ambient Town: a plug-in did not hand over its state', error),
     })
   }
 

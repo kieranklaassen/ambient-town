@@ -54,7 +54,7 @@ declare global {
 }
 
 const ABOUT =
-  'Ambient Live for agents. guide() says what the app is and how to work in it; tools() lists every tool with the JSON Schema of its arguments; await call(name, args) runs one and resolves to { ok: true, result } or { ok: false, error }; state() is the session now. Everything a person can do in the app is a tool. The same tools are registered with WebMCP (navigator.modelContext) where the browser has it.'
+  'Ambient Town for agents. guide() says what the app is and how to work in it; tools() lists every tool with the JSON Schema of its arguments; await call(name, args) runs one and resolves to { ok: true, result } or { ok: false, error }; state() is the session now. Everything a person can do in the app is a tool. The same tools are registered with WebMCP (navigator.modelContext) where the browser has it.'
 
 function modelContext(): ModelContext | null {
   const holder = (typeof document !== 'undefined' ? document : undefined) as { modelContext?: ModelContext } | undefined
@@ -92,7 +92,7 @@ function registerWithBrowser(host: () => AgentHost | null): () => void {
       registered.push(tool.name)
     } catch (error) {
       // One tool a browser will not take must not cost the rest.
-      console.warn(`Ambient Live: WebMCP did not take ${tool.name}`, error)
+      console.warn(`Ambient Town: WebMCP did not take ${tool.name}`, error)
     }
   }
   return () => {

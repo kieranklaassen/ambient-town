@@ -226,7 +226,7 @@ describe('BridgeLink', () => {
     const byId = Object.fromEntries(replies().map((reply) => [reply.id, reply]))
     expect(byId.r2).toMatchObject({ page: 'p1', ok: false })
     expect(byId.r2.error).toMatch(/no_such_tool/)
-    expect(byId.r3).toEqual({ page: 'p1', id: 'r3', ok: false, error: 'Ambient Live does not know the request "dance".' })
+    expect(byId.r3).toEqual({ page: 'p1', id: 'r3', ok: false, error: 'Ambient Town does not know the request "dance".' })
   })
 
   it('answers a call that comes before the page has rendered with a refusal, not silence', async () => {

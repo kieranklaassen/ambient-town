@@ -625,7 +625,7 @@ describe('export_wav', () => {
     const exportWav = host.exportWav
     host.exportWav = async (passes) => {
       await exportWav(passes)
-      host.page.exportNote = { kind: 'done', text: 'Saved ambient-live-2026-10-01-1454.wav (0:38)' }
+      host.page.exportNote = { kind: 'done', text: 'Saved ambient-town-2026-10-01-1454.wav (0:38)' }
     }
     return host
   }
@@ -646,7 +646,7 @@ describe('export_wav', () => {
     const host = hostThatExports()
     await paint(host)
     expect(await call(host, 'export_wav')).toEqual({
-      exported: 'Saved ambient-live-2026-10-01-1454.wav (0:38)',
+      exported: 'Saved ambient-town-2026-10-01-1454.wav (0:38)',
       passes: 1,
       seed: 1,
       where: "The person's downloads",

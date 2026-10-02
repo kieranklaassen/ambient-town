@@ -1,6 +1,6 @@
 // Slot-based sample playback for the workstation panel.
 //
-// Boundary rule borrowed from the Ambient Live engine (plan KTD-8): this module
+// Boundary rule borrowed from the Ambient Town engine (plan KTD-8): this module
 // owns the whole audio stack and knows nothing about React, rpc, or bb. The UI
 // calls methods; nothing here reads plugin state.
 //

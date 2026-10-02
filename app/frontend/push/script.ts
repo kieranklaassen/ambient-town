@@ -1,4 +1,4 @@
-// The Push script: what each pad, button and encoder does in Ambient Live,
+// The Push script: what each pad, button and encoder does in Ambient Town,
 // and what the LEDs and the display show. It follows how Push works with
 // Live where the app has the same thing (notes in key on the pads, eight
 // encoders on the device in view, the two rows of buttons round the display

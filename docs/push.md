@@ -1,6 +1,6 @@
 # Ableton Push 2 and Push 3
 
-An Ableton Push plugged in over USB plays and controls Ambient Live the way
+An Ableton Push plugged in over USB plays and controls Ambient Town the way
 it does Live: the pads play the instrument in the key of the arrangement and
 light the scale, the eight encoders turn whatever the display shows above
 them, the buttons around the display pick devices, channels and chords, and
