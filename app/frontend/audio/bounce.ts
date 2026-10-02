@@ -56,6 +56,7 @@ import {
 
 import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
 import { clampExportPasses, seedOf, strokeSounds } from './passes'
+import { lanePassesIn } from './realign'
 import {
   brushLaneId,
   brushTrackName,
@@ -109,6 +110,8 @@ export interface StripState {
 /** One sound's part of the mix: its strokes, its level lane, its mixer row and its effects. */
 export interface BrushState {
   sampleId: number
+  /** How long the sound's lane is when it loops at a length of its own (`audio/realign.ts`). Absent: the field's loop. */
+  laneSec?: number
   buffer: AudioBuffer | null
   clips: Clip[]
   automation: Breakpoint[]
@@ -250,6 +253,7 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
     },
     brushes: live.brushTracks().map(({ sampleId, track, automation }) => ({
       sampleId,
+      ...(track.loopLengthSec != null ? { laneSec: track.loopLengthSec } : {}),
       buffer: live.sample(sampleId)?.buffer ?? null,
       clips: track.clips.all().map((clip) => ({ ...clip })),
       automation: automation.breakpoints.map((point) => ({ ...point })),
@@ -301,6 +305,12 @@ function unrollLane(
  * The brushes with `passes` passes of the loop laid end to end: pass `n`
  * (from 0) has, `n` loops along, the strokes that sound on it with this
  * seed. No clip keeps a chance, so the render plays exactly what is laid out.
+ *
+ * A sound whose lane loops at a length of its own is laid out at that length
+ * for as long as the field's passes last, and its chances are drawn on its
+ * own passes, so the file has the lanes sliding apart as they do live. The
+ * file ends with the field's last pass: a lane's pass that begins before
+ * then is in it, with the strokes that start before then.
  */
 export function unrollPasses(
   brushes: readonly BrushState[],
@@ -308,20 +318,22 @@ export function unrollPasses(
   seed: number,
   passSec: number = LOOP_LENGTH_SEC,
 ): BrushState[] {
+  const totalSec = passes * passSec
   return brushes.map((brush) => {
+    const laneSec = brush.laneSec ?? passSec
+    const own = laneSec !== passSec
+    const lanePasses = own ? lanePassesIn(laneSec, totalSec) : passes
     const clips: Clip[] = []
-    for (let pass = 0; pass < passes; pass += 1) {
+    for (let pass = 0; pass < lanePasses; pass += 1) {
       for (const clip of brush.clips) {
+        const startSec = clip.startSec + pass * laneSec
+        if (own && startSec >= totalSec) continue
         if (!strokeSounds({ id: clip.id, chance: clip.chance ?? 1 }, pass, seed)) continue
         const { chance: _chance, ...played } = clip
-        clips.push({
-          ...played,
-          id: passClipId(clip.id, pass),
-          startSec: clip.startSec + pass * passSec,
-        })
+        clips.push({ ...played, id: passClipId(clip.id, pass), startSec })
       }
     }
-    return { ...brush, clips, automation: unrollLane(brush.automation, passes, passSec) }
+    return { ...brush, clips, automation: unrollLane(brush.automation, lanePasses, laneSec) }
   })
 }
 

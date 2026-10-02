@@ -25,11 +25,12 @@
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
 // stroke moved. So is how much a stroke's height on the field does to its
-// sound (the depth, `paint-depth.ts`), how fast strokes left alone sink
-// through the room and fade (`stroke-age.ts`), and the vibe of the piece
-// (`audio/vibes.ts`). The seed everything left to chance is drawn from is the
-// document's own `transport.seed`, and a stroke's chance of sounding on a pass
-// is its clip's `chance` (`audio/passes.ts`).
+// sound (the depth, `paint-depth.ts`), how long before the piece comes round
+// to the same place (the realign, `audio/realign.ts`), how fast strokes left
+// alone sink through the room and fade (`stroke-age.ts`), and the vibe of the
+// piece (`audio/vibes.ts`). The seed everything left to chance is drawn from
+// is the document's own `transport.seed`, and a stroke's chance of sounding
+// on a pass is its clip's `chance` (`audio/passes.ts`).
 //
 // Age is the one thing that changes strokes without anyone's hand on them,
 // so it is written as the app's own amendment: no undo step, and nothing an
@@ -55,7 +56,9 @@
 // part it repeats from the source length, and the level lane's breakpoints.
 // Every edit goes through `arrangementOps`, which diffs the strokes it is
 // given against the document and writes the derived parts along with the
-// change, so the document is always playable as it stands.
+// change, so the document is always playable as it stands. A sound's lane
+// length (its track's `loopLengthSec`) is derived too, from the realign and
+// the order the sounds were first used (`laneOps`).
 
 import {
   CLIP_PLACEMENT_KEYS,
@@ -77,6 +80,7 @@ import {
   CHORDS_META,
   DEPTH_META,
   KEY_META,
+  REALIGN_META,
   MARKERS_META,
   brushLaneId,
   brushTrackName,
@@ -92,7 +96,9 @@ import {
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
-import { DEFAULT_BPM, beatSecAt, clampBpm, roundBeat, setFieldTempo } from '@/audio/tempo'
+import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan } from '@/audio/realign'
+import { isTakeSampleId } from '@/audio/takes'
+import { DEFAULT_BPM, beatSecAt, clampBpm, loopLengthAt, roundBeat, setFieldTempo } from '@/audio/tempo'
 import {
   VIBE_META,
   clampVibeAmount,
@@ -306,10 +312,13 @@ export interface ArrangementSound {
   local: boolean
   durationSec: number | null
   strokes: number
+  /** How long the sound's lane is: the field's loop, or a length of its own under a realign. */
+  laneSec: number
 }
 
 /** Every sound that has a track, in the order they were first used. */
 export function soundsOf(score: Score): ArrangementSound[] {
+  const fieldSec = fieldSecOf(score)
   return brushTracksOf(score).map(({ sampleId, track }) => {
     const source = sourceOf(score, sampleId)
     const meta = soundMeta(source)
@@ -321,6 +330,7 @@ export function soundsOf(score: Score): ArrangementSound[] {
       local: meta.local === true,
       durationSec: source?.durationSec ?? null,
       strokes: track.clips.filter((clip) => !isGone(clip)).length,
+      laneSec: track.loopLengthSec ?? fieldSec,
     }
   })
 }
@@ -332,6 +342,83 @@ export function depthAmountOf(score: Score): number {
     return DEFAULT_DEPTH_AMOUNT
   }
   return typeof entry.amount === 'number' ? clampDepthAmount(entry.amount) : DEFAULT_DEPTH_AMOUNT
+}
+
+// Lanes ------------------------------------------------------------------------------
+
+/** How long before the piece comes round to the same place; every pass, until the user says otherwise. */
+export function realignOf(score: Score): Realign {
+  const entry = score.meta?.[REALIGN_META]
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return DEFAULT_REALIGN
+  return isRealign(entry.every) ? entry.every : DEFAULT_REALIGN
+}
+
+/**
+ * The sounds whose lanes take a length of their own, in the order they were
+ * first used. A recorded take is not one: it was played against the field's
+ * loop and stays on it, so a take always comes back where it was recorded.
+ */
+function laneSampleIds(score: Score): number[] {
+  return brushTracksOf(score)
+    .map(({ sampleId }) => sampleId)
+    .filter((sampleId) => !isTakeSampleId(sampleId))
+}
+
+/** The lengths the realign gives the document's lanes, with the sounds they go to. */
+function lanePlan(
+  score: Score,
+  realign: Realign,
+  loopSec: number,
+): { sampleIds: number[]; plan: RealignPlan } {
+  const sampleIds = laneSampleIds(score)
+  // With the loop off the timeline plays through once: there is nothing to come round.
+  const every = score.transport.loop.enabled ? realign : 'off'
+  return { sampleIds, plan: realignPlan(every, sampleIds.length, loopSec) }
+}
+
+/** The field's loop as the document has it: sixteen bars at its tempo. */
+function fieldSecOf(score: Score): number {
+  return loopLengthAt(tempoOf(score))
+}
+
+/**
+ * The operations that give every sound's track the lane length `realign`
+ * asks for. A lane as long as the field carries no length: it follows the
+ * transport's loop, as every track does with no realign.
+ */
+export function laneOps(
+  score: Score,
+  realign: Realign = realignOf(score),
+  loopSec: number = fieldSecOf(score),
+): Operation[] {
+  const { sampleIds, plan } = lanePlan(score, realign, loopSec)
+  const wanted = new Map(sampleIds.map((sampleId, index) => [sampleId, plan.lengthsSec[index]]))
+  const ops: Operation[] = []
+  for (const { sampleId, track } of brushTracksOf(score)) {
+    const lengthSec = wanted.get(sampleId) ?? loopSec
+    const next = lengthSec === loopSec ? null : lengthSec
+    if ((track.loopLengthSec ?? null) !== next) {
+      ops.push({ type: 'track.loop', id: track.id, lengthSec: next })
+    }
+  }
+  return ops
+}
+
+/**
+ * How long it takes the painted lanes to all be at their start together
+ * again: the field's loop with no realign, the horizon with one, and for
+ * "never" the product of the lengths in play.
+ */
+export function meetsEverySecOf(score: Score): number {
+  const { sampleIds, plan } = lanePlan(score, realignOf(score), fieldSecOf(score))
+  const painted = new Set(
+    brushTracksOf(score)
+      .filter(({ track }) => track.clips.some((clip) => !isGone(clip)))
+      .map(({ sampleId }) => sampleId),
+  )
+  return plan.meetsEverySec(
+    sampleIds.flatMap((sampleId, index) => (painted.has(sampleId) ? [index] : [])),
+  )
 }
 
 /** How many rows a stroke left alone sinks each time the loop comes round: none until the piece is told to age. */
@@ -596,6 +683,10 @@ export interface ArrangementSnapshot {
   chords: ChordSetup
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
+  /** How long before the piece comes round to the same place. */
+  realign: Realign
+  /** How long it takes the painted lanes to all be at their start together again, in seconds. */
+  meetsEverySec: number
   /** What every chance in the piece is drawn from: a stroke's passes, the chords' drift. */
   seed: number
   /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
@@ -667,7 +758,8 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
         sound.colour === other.colour &&
         sound.local === other.local &&
         sound.durationSec === other.durationSec &&
-        sound.strokes === other.strokes
+        sound.strokes === other.strokes &&
+        sound.laneSec === other.laneSec
       )
     })
   )
@@ -782,6 +874,8 @@ export class Arrangement {
       key: this.keyEntry.of(score),
       chords: this.chordsEntry.of(score),
       depth: depthAmountOf(score),
+      realign: realignOf(score),
+      meetsEverySec: meetsEverySecOf(score),
       seed: seedOf(score),
       age: ageRowsOf(score),
       markers: this.markersEntry.of(score),
@@ -799,6 +893,8 @@ export class Arrangement {
       previous.key === next.key &&
       previous.chords === next.chords &&
       previous.depth === next.depth &&
+      previous.realign === next.realign &&
+      previous.meetsEverySec === next.meetsEverySec &&
       previous.seed === next.seed &&
       previous.age === next.age &&
       previous.markers === next.markers &&
@@ -821,7 +917,7 @@ export class Arrangement {
    * undo step: the track stays once made, like the mixer row it backs.
    */
   ensureSound(sound: SoundSpec): void {
-    this.amend(soundOps(this.document.score, sound), 'Add sound')
+    this.addSound(soundOps(this.document.score, sound))
   }
 
   /** The mixer level of a sound's track (1 is unity), or null while the sound has no track. */
@@ -903,6 +999,8 @@ export class Arrangement {
   setLoopEnabled(enabled: boolean): void {
     if (this.document.score.transport.loop.enabled === enabled) return
     this.amend([{ type: 'transport.loop', enabled }], 'Loop')
+    // Played through once, the lanes have nothing to come round to.
+    this.amend(laneOps(this.document.score), 'Lane lengths')
   }
 
   /** The key of the scale bar, and with it of the chords: an undo step. */
@@ -981,11 +1079,33 @@ export class Arrangement {
     ]
     const markers = markersAtTempo(score, next)
     if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
+    // The lanes are lengths of the field: they stretch with it, so sounds that
+    // had slid apart stay as far apart, in beats, as they were.
+    ops.push(...laneOps(score, realignOf(score), loopLengthAt(next)))
     this.tempoEdits += 1
     // Before the document says it changed: whoever hears that reads the field at the new tempo.
     setFieldTempo(next)
     this.amend(ops, 'Change tempo')
     return next
+  }
+
+  /**
+   * How long before the piece comes round to the same place. Every sound's
+   * lane takes the length that choice gives it in the same step, so one undo
+   * puts the lanes back as they were.
+   */
+  setRealign(realign: Realign): void {
+    const score = this.document.score
+    if (realign === realignOf(score)) return
+    const ops: Operation[] = [
+      { type: 'score.setMeta', patch: { [REALIGN_META]: { every: realign } } },
+      ...laneOps(score, realign),
+    ]
+    const label = 'Change realign'
+    const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
+    this.document.endGesture()
+    this.document.apply(op, { label })
+    this.document.endGesture()
   }
 
   /**
@@ -1155,8 +1275,15 @@ export class Arrangement {
       if (source && durationSec != null && source.durationSec == null) {
         ops.push({ type: 'source.update', id: source.id, patch: { durationSec } })
       }
-      this.amend(ops, 'Add sound')
+      this.addSound(ops)
     }
+  }
+
+  /** Writes what a sound needs, and gives a sound that is new its lane length. */
+  private addSound(ops: Operation[]): void {
+    if (ops.length === 0) return
+    this.amend(ops, 'Add sound')
+    this.amend(laneOps(this.document.score), 'Lane lengths')
   }
 
   /**
@@ -1241,6 +1368,9 @@ export class Arrangement {
     const markers = markersAtTempo(score, tempoOf(score))
     if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
     this.amend(ops, 'Settle')
+    // A sound first used since the step undo went back to has a track that step
+    // knew nothing of; a document from before lanes had lengths has none at all.
+    this.amend(laneOps(this.document.score), 'Lane lengths')
   }
 
   private setMeta(entry: string, value: JsonObject, label: string): void {

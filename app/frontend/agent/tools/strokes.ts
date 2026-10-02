@@ -3,7 +3,7 @@
 // key press is.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
-import { clampChance, soundingPasses, strokeSounds } from '@/audio/passes'
+import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
 import { CLEAN_VIBE, VIBES, type VibeSetting } from '@/audio/vibes'
 import {
@@ -144,7 +144,11 @@ export function describeStroke(stroke: SampleRegion) {
   }
 }
 
-/** What a stroke left to chance does: on the pass that is playing, and on the first passes of the piece. */
+/**
+ * What a stroke left to chance does: on the pass that is playing, and on the
+ * first passes of the piece. `pass` is the pass its sound is on, which for a
+ * sound whose lane has a length of its own is that lane's.
+ */
 function describeChance(stroke: SampleRegion, pass: number, seed: number) {
   if (stroke.chance >= 1) return {}
   return {
@@ -162,12 +166,15 @@ function describeChance(stroke: SampleRegion, pass: number, seed: number) {
  * before it is gone if nobody touches it.
  */
 export function describeIn(host: AgentHost) {
-  const { depth, seed, age } = host.arrangement.snapshot
-  const pass = host.state().pass
+  const { depth, seed, age, sounds } = host.arrangement.snapshot
+  const { pass, elapsedSec } = host.state()
+  // A sound whose lane has a length of its own counts that lane's passes.
+  const passes = soundPasses(sounds, pass, elapsedSec)
   return (stroke: SampleRegion) => {
     const place = strokePlace(stroke, depth)
     const lasts = age > 0 ? { passesLeft: passesLeft(stroke, age) } : {}
-    const described = { ...describeStroke(stroke), ...describeChance(stroke, pass, seed), ...lasts }
+    const on = passes.get(stroke.sampleId) ?? pass
+    const described = { ...describeStroke(stroke), ...describeChance(stroke, on, seed), ...lasts }
     if (place.depth <= 0) return described
     return {
       ...described,
@@ -288,7 +295,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_strokes',
     title: 'List strokes',
     description:
-      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses). Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.`,
+      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses); for a sound whose lane has a length of its own (set_realign) both count that lane's passes. Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,

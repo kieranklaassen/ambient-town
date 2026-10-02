@@ -20,6 +20,10 @@
 //   meta   masterLimiter         that the piece has been given its limiter
 //   transport.seed               what everything left to chance is drawn from
 //   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
+//   meta   realign               how long before the piece comes round to the same place
+//
+// With a realign set, each sound's track has a loop length of its own
+// (`loopLengthSec`), worked out from that one choice (`audio/realign.ts`).
 //
 // A sound's source, track and lane are made together the first time the sound
 // is used and stay for good, so a mixer setting or an effect survives taking
@@ -82,6 +86,11 @@ export const CHORDS_META = 'chords'
  * `pages/live/paint-depth.ts` says what it does.
  */
 export const DEPTH_META = 'depth'
+/**
+ * The entry that holds how long before the piece comes round: `{ every }`,
+ * one of `audio/realign.ts`'s choices. Missing, the lanes all loop with the field.
+ */
+export const REALIGN_META = 'realign'
 /**
  * The entry that holds how fast strokes age: `{ rows }`, the rows a stroke
  * left alone sinks each time the loop comes round. `pages/live/stroke-age.ts`

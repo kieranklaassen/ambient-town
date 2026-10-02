@@ -7,7 +7,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { findInfo, resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1208,5 +1208,52 @@ describe('The field in the info view', () => {
     } finally {
       measure.mockRestore()
     }
+  })
+})
+
+describe('PaintToolbar Realign', () => {
+  it('sits with Depth and Age, and hands over the choice picked', () => {
+    const onChange = vi.fn()
+    toolbar({ realign: { value: '10m', onChange, loopEnabled: true, meetsInSec: 581.4, lanes: [] } })
+    const select = screen.getByTestId('realign') as HTMLSelectElement
+    expect(select.value).toBe('10m')
+    expect(screen.getByTestId('realign-meets').textContent).toBe('meets in9:41')
+    fireEvent.change(select, { target: { value: 'never' } })
+    expect(onChange).toHaveBeenCalledWith('never')
+    // After the age, before the Mix cell.
+    const order = (testId: string) => screen.getByTestId(testId).compareDocumentPosition(select)
+    expect(order('age-field') & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(order('mixer-toggle') & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('says in the info view what the choice does, as it stands', () => {
+    toolbar({
+      realign: {
+        value: '10m',
+        onChange: vi.fn(),
+        loopEnabled: true,
+        meetsInSec: 581.4,
+        lanes: [{ name: 'Glass', lengthSec: 38 }],
+      },
+    })
+    const choice = findInfo(screen.getByTestId('realign'), document.body)
+    expect(choice?.entry.title).toBe('Realign')
+    expect(choice?.entry.text).toContain('Set to 10 minutes')
+    expect(choice?.entry.text).toContain('Stop starts the sounds together again')
+    const meets = findInfo(screen.getByTestId('realign-meets'), document.body)
+    expect(meets?.entry.title).toBe('Meets in')
+    expect(meets?.entry.text).toContain('Glass 38 s')
+  })
+
+  it('says it is locked while the loop is off', () => {
+    toolbar({ realign: { value: 'off', onChange: vi.fn(), loopEnabled: false, meetsInSec: 0, lanes: [] } })
+    expect(findInfo(screen.getByTestId('realign'), document.body)?.entry.text).toContain('Locked while the loop is off')
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is left out where nothing sets it', () => {
+    toolbar()
+    expect(screen.queryByTestId('realign')).toBeNull()
   })
 })

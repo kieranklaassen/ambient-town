@@ -18,9 +18,11 @@ import {
   clampExportPasses,
   clampSeed,
   driftRandom,
+  passOfLane,
   pieceSeconds,
   readStoredExportPasses,
   seedOf,
+  soundPasses,
   soundingPasses,
   storeExportPasses,
   strokeSounds,
@@ -116,6 +118,45 @@ describe('where the piece is', () => {
     expect(pieceSeconds(0, 12.5)).toBe(12.5)
     expect(pieceSeconds(3, 12.5)).toBe(3 * LOOP_LENGTH_SEC + 12.5)
     expect(pieceSeconds(-1, 4)).toBe(4)
+  })
+})
+
+describe('the pass a sound is on', () => {
+  it('is the transport’s for a sound on the field’s loop, whatever the run says', () => {
+    expect(passOfLane(LOOP_LENGTH_SEC, 5, 5 * LOOP_LENGTH_SEC + 3)).toBe(5)
+    // Played through once with the loop off, the run is only the place: the pass is still the one counted.
+    expect(passOfLane(LOOP_LENGTH_SEC, 5, 3)).toBe(5)
+  })
+
+  it('is the lane’s own for a sound that loops at a length of its own', () => {
+    // 19 passes of the field are 16 of a 38 second lane.
+    expect(passOfLane(38, 19, 19 * LOOP_LENGTH_SEC)).toBe(16)
+    expect(passOfLane(38, 1, LOOP_LENGTH_SEC + 2)).toBe(0)
+    expect(passOfLane(38, 1, LOOP_LENGTH_SEC + 6)).toBe(1)
+  })
+
+  it('is told per sound', () => {
+    const sounds = [
+      { sampleId: 3, laneSec: LOOP_LENGTH_SEC },
+      { sampleId: 9, laneSec: 38 },
+    ]
+    expect([...soundPasses(sounds, 4, 4 * LOOP_LENGTH_SEC + 10)]).toEqual([
+      [3, 4],
+      [9, 3],
+    ])
+  })
+
+  it('draws a stroke on a lane as the library draws it: on the lane’s counted pass', () => {
+    const stroke = { id: 'maybe', chance: 0.5 }
+    const lane = 38
+    const drawn: boolean[] = []
+    for (let run = 0; run < 16 * lane; run += lane) {
+      const on = passOfLane(lane, Math.floor(run / LOOP_LENGTH_SEC), run + 1)
+      expect(strokeSounds(stroke, on, 7)).toBe(soundsOnPass(stroke, drawn.length, 7))
+      drawn.push(strokeSounds(stroke, on, 7))
+    }
+    expect(drawn.filter(Boolean).length).toBeGreaterThan(3)
+    expect(drawn.filter(Boolean).length).toBeLessThan(13)
   })
 })
 

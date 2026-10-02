@@ -1,11 +1,27 @@
 // The transport, the view of the timeline and the arrangement's history:
-// play, stop, seek, the tape's speed, loop, the counted pass and the piece's
-// seed, follow and zoom, undo.
+// play, stop, seek, the tape's speed, loop, realign, the counted pass and the
+// piece's seed, follow and zoom, undo.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
-import { SEED_MAX, SEED_MIN, anotherSeed, chanceLabel, strokeSounds } from '@/audio/passes'
+import {
+  SEED_MAX,
+  SEED_MIN,
+  anotherSeed,
+  chanceLabel,
+  soundPasses,
+  strokeSounds,
+} from '@/audio/passes'
+import {
+  LANE_STRETCH_MAX,
+  REALIGN_CHOICES,
+  formatSpan,
+  nextMeetSec,
+  realignHorizonSec,
+  type Realign,
+} from '@/audio/realign'
 import { TAPE_MAX_DRIFT, clampTapeSpeed, tapeCents } from '@/audio/tape'
-import { BEAT_SEC, MAX_BPM, MAX_LOOP_LENGTH_SEC, MIN_BPM } from '@/audio/tempo'
+import { lanePositionSec } from '@/pages/live/lane-playheads'
+import { BEAT_SEC, DEFAULT_BPM, MAX_BPM, MAX_LOOP_LENGTH_SEC, MIN_BPM, loopLengthAt } from '@/audio/tempo'
 import { ZOOM_MAX, ZOOM_MIN } from '@/pages/live/timeline-view'
 
 import {
@@ -38,20 +54,61 @@ function transportOf(host: AgentHost) {
 /** The most passes ahead a tool goes: far more than a sitting lasts (a pass is 32 s at 120 bpm). */
 const PASS_MAX = 9999
 
-/** The seed, the pass that is playing, and what the strokes left to chance do on it. */
+/**
+ * The seed, the pass that is playing, and what the strokes left to chance do
+ * on it. A stroke of a sound whose lane has a length of its own (realign) is
+ * drawn on the pass that lane is on, not the field's.
+ */
 export function chanceOf(host: AgentHost) {
-  const { seed, strokes } = host.arrangement.snapshot
-  const pass = host.state().pass
+  const { seed, strokes, sounds } = host.arrangement.snapshot
+  const { pass, elapsedSec } = host.state()
+  const passes = soundPasses(sounds, pass, elapsedSec)
   const chancy = strokes.filter((stroke) => stroke.chance < 1)
   return {
     seed,
     pass: pass + 1,
     strokesLeftToChance: chancy.length,
     sittingOutThisPass: chancy
-      .filter((stroke) => !strokeSounds(stroke, pass, seed))
+      .filter((stroke) => !strokeSounds(stroke, passes.get(stroke.sampleId) ?? pass, seed))
       .map((stroke) => ({ strokeId: stroke.id, name: stroke.name, chance: chanceLabel(stroke.chance) })),
   }
 }
+
+/**
+ * How long before the piece comes round, and where that stands: each painted
+ * sound's lane with its length and where it is in it, and when they next all
+ * meet. With realign off every lane is the field's loop.
+ */
+export function realignOf(host: AgentHost) {
+  const { realign, meetsEverySec, sounds, loopEnabled } = host.arrangement.snapshot
+  const { elapsedSec, pass } = host.state()
+  const passes = soundPasses(sounds, pass, elapsedSec)
+  const meetsInSec = nextMeetSec(meetsEverySec, elapsedSec)
+  return {
+    every: realign,
+    // Played through once, the lanes have nothing to come round to.
+    inForce: realign !== 'off' && loopEnabled,
+    ranSec: round(elapsedSec, 2),
+    meetsEverySec: round(meetsEverySec, 2),
+    meetsInSec: round(meetsInSec, 2),
+    meetsIn: formatSpan(meetsInSec),
+    lanes: sounds
+      .filter((sound) => sound.strokes > 0)
+      .map((sound) => ({
+        soundId: sound.sampleId,
+        name: sound.name,
+        lengthSec: round(sound.laneSec, 3),
+        positionSec: round(lanePositionSec(sound.laneSec, elapsedSec), 2),
+        pass: (passes.get(sound.sampleId) ?? pass) + 1,
+      })),
+  }
+}
+
+/** What the times come to at the tempo a new piece has: the field's length is the tempo's, so they move with it. */
+const DEFAULT_LOOP_SEC = loopLengthAt(DEFAULT_BPM)
+const HORIZONS = (['10m', '1h', '8h'] as const)
+  .map((every) => `"${every}" is ${formatSpan(realignHorizonSec(every, DEFAULT_LOOP_SEC) ?? 0)}`)
+  .join(', ')
 
 /** Ableton Link as the header's Link cell and the settings show it. */
 function linkOf(host: AgentHost) {
@@ -195,6 +252,21 @@ export const transportTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_realign',
+    title: 'Choose when the piece comes round',
+    description: `How long before the piece comes round to the same place. "off" (the default): every sound repeats with the field's sixteen bars, so every pass is the same. With a time, each painted sound's lane loops at a length of its own, between the field's and ${LANE_STRETCH_MAX} times it (${DEFAULT_LOOP_SEC} to ${DEFAULT_LOOP_SEC * LANE_STRETCH_MAX} seconds at ${DEFAULT_BPM} bpm), like tape loops of unequal length: the sounds start together, slide apart, and are all back at their start together only after that time, to the nearest whole pass of the field (at ${DEFAULT_BPM} bpm ${HORIZONS}). A tempo change stretches every lane with the field, so the sounds stay as far apart in beats as they had slid. "never" picks lengths that do not all meet again in any time worth waiting for. You do not set the lengths; they follow from this one choice and the order the sounds were first used. Nothing painted changes: a lane is never shorter than the field, so every stroke still plays whole once per pass of its lane, with silence after the field's end until the lane comes round. The first sound used keeps the field's length, so the main playhead is its playhead, and recorded takes stay on the field's loop too. The lanes start together at stop, and pause and seek keep them as far apart as they had slid. A stroke left to chance (its chance) is drawn on the passes of its own lane, so each lane also says the pass it is on. An export of several passes lays each lane end to end at its own length, as it plays. Needs the loop on. Undoable. Returns each lane's length, where it is and its pass, and when they next all meet (get_state has the same under realign).`,
+    area: 'transport',
+    input: object({ every: choice('When the piece comes round.', REALIGN_CHOICES) }, ['every']),
+    run: async (args: { every: Realign }, host) => {
+      if (args.every !== 'off' && !host.arrangement.snapshot.loopEnabled) {
+        fail('The loop is off, so the timeline plays through once and there is nothing to come round to. Turn it on with set_loop first.')
+      }
+      host.arrangement.setRealign(args.every)
+      await host.settle()
+      return realignOf(host)
+    },
+  },
+  {
     name: 'set_pass',
     title: 'Go to a pass',
     description: `The passes of the loop are counted from Stop: the first time round is pass 1, and the count goes up by one each time the loop comes round. A pause, a seek and a loop switch stay in the pass; Stop goes back to pass 1. This goes to any pass, where the playhead is: what the − and + beside the pass count do, and a click on the count (pass 1). It matters once something is left to chance: a stroke with a chance sounds on some passes and not others, and drifting chords move on round by round, both drawn from the piece's seed, so pass 14 is the same every time it is played or exported. The answer names the strokes that sit the pass out. Playing, the pass is heard at once.`,
@@ -265,7 +337,7 @@ export const transportTools: AgentTool[] = [
     name: 'undo',
     title: 'Undo',
     description:
-      'Takes back the last edit to the arrangement: strokes, their fades, levels and chance, the seed, the mixer of painted sounds, the instrument with its settings, and effects on the instrument, a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the live input and its effects, the master reverb, what was made or deleted in the library.',
+      'Takes back the last edit to the arrangement: strokes, their fades, levels and chance, the seed, when the piece comes round (realign), the mixer of painted sounds, the instrument with its settings, and effects on the instrument, a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the live input and its effects, the master reverb, what was made or deleted in the library.',
     area: 'transport',
     input: object({ steps: integer('How many edits to take back (default 1).', { minimum: 1, maximum: 50 }) }),
     run: async (args: { steps?: number }, host) => {

@@ -76,6 +76,21 @@ The vibe is `{ id, amount }` in the arrangement, so it is saved with the piece, 
 
 Only the loop's own end coming round to its start is a pass: nothing ages while the timeline is stopped, and moving the playhead is not a pass. Aging is written into the arrangement, so it is saved and in the export as the field then stands, but it makes no undo step: Undo takes back the last thing done by hand, and a stroke it puts back is put back where it was then. A stroke that has aged away is not brought back by Undo on its own; undoing an edit made to it before it went does bring it back. Strokes that come to rest on the back wall together crossfade where they overlap, like any two strokes on the same rows. An agent sets the speed with `set_age` and reads how many passes each stroke has left from `list_strokes` (`passesLeft`).
 
+### Realign: loops that never line up
+
+The field is sixteen bars wide (32 seconds at 120 bpm), and with **Realign**, beside Depth and Age above the ruler, that is all it is: the width of the view, not the period of the music. Each sound's lane loops at a length of its own, between the field's and a quarter longer (32 to 40 seconds at 120 bpm), the way tape loops of unequal length do. The sounds start together, slide apart, and are all back at their start together only after a long time.
+
+The player does not set the lengths. They set one thing, how long before the piece comes round to the same place: **Every pass** (off, the default), **10 minutes**, **1 hour**, **8 hours** or **Never**. The app picks lane lengths that reach it (`app/frontend/audio/realign.ts`), and the bar says when the lanes next meet. Painting stays as it is.
+
+- A time is rounded to whole passes of the field (10:08, 1:00:16 and 8:00:00 at 120 bpm). The lanes are planned over the field as the tempo makes it, and again when the tempo changes. Every lane makes a whole number of passes in it, and those numbers share no factor where that can be had, so no two sounds meet early.
+- **Never** gives lengths in whole milliseconds with no factor in common. Two sounds meet after about two weeks, three after more than a thousand years, and the bar says so.
+- A lane is never shorter than the field, so every stroke still plays whole once per pass of its lane; a longer lane is silent between the field's end and its own.
+- The first sound used keeps the field's 32 seconds, so the main playhead is its playhead. Every other painted sound has a playhead of its own on the field, a line in its colour: its strokes sound as that line crosses them. Recorded takes stay on the field's loop, where they were played.
+- **Stop** starts the lanes together again. Pause, and a click that moves the playhead, keep them as far apart as they had slid.
+- The choice is saved with the arrangement and is one undo step. Export is still one pass of the field as painted. With the loop off there is nothing to come round to, and the lanes follow the field.
+
+Each lane length is the `loopLengthSec` of the sound's track in the score document, derived from the choice and the order the sounds were first used (`laneOps` in `app/frontend/pages/live/arrangement.ts`); live-mix plays a track with one on a cycle of that length (`docs/concepts/time.md` there). An agent has it as `set_realign`, and `get_state` lists each lane's length, where it is, and when they next all meet.
+
 ### Chords
 
 The Chords device in front of the instrument plays a loop of four chords in the key set in the Play block. One bar across its top holds the actions: Play, Hold and Drift, the two ways to new chords, the arrows, and the key. Under it a grid has the loop's four places down the side, each with its number, its chord and the chord's notes, and the key's seven chords across with their numerals, in a ring of thirds, so the chords next to one another share two notes. A click on the grid puts that chord in that place, and the chord that sounds changes there and then; it is the row with a line filling along its foot. An empty cell has up to three pips, one for each note its chord shares with the one before its place. The settings are a row each at the right: Feel, Rhythm, Each chord (its length), Octave and Notes.

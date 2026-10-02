@@ -876,6 +876,52 @@ describe('unrollPasses', () => {
     expect(starts(7)).toEqual(starts(7))
   })
 
+  it('lays a sound whose lane has a length of its own out at that length, for as long as the field’s passes last', () => {
+    const lane = 38
+    const onLane: BrushState = { ...brushOf([clip('a', 7, 0), clip('late', 7, 30)]), laneSec: lane }
+    const onField = brushOf([clip('b', 7, 4)])
+    const [slid, field] = unrollPasses([onLane, onField], 3, 7)
+    // Three passes of the field are 96 s: the lane begins at 0, 38 and 76, and what would start past 96 is left out.
+    expect(laid([slid])).toEqual([
+      ['a', 0],
+      ['late', 30],
+      ['a@2', lane],
+      ['late@2', lane + 30],
+      ['a@3', 2 * lane],
+    ])
+    expect(laid([field])).toEqual([
+      ['b', 4],
+      ['b@2', LOOP_LENGTH_SEC + 4],
+      ['b@3', 2 * LOOP_LENGTH_SEC + 4],
+    ])
+    // One pass is the field as painted, lane or not.
+    expect(laid(unrollPasses([onLane], 1, 7))).toEqual([
+      ['a', 0],
+      ['late', 30],
+    ])
+    // At the meeting the lanes are back together: 19 passes of the field hold 16 of the lane, and no start of a 17th.
+    const [whole] = unrollPasses([{ ...brushOf([clip('a', 7, 0)]), laneSec: lane }], 19, 7)
+    expect(whole.clips).toHaveLength(16)
+    expect(whole.clips[15].startSec).toBe(15 * lane)
+  })
+
+  it('draws a chance on the passes of the sound’s own lane', () => {
+    const lane = 38
+    const maybe = clip('maybe', 7, 4, { chance: 0.5 })
+    const [brush] = unrollPasses([{ ...brushOf([maybe]), laneSec: lane }], 19, 7)
+    const expected = Array.from({ length: 16 }, (_, pass) => pass)
+      .filter((pass) => soundsOnPass(maybe, pass, 7))
+      .map((pass) => [passClipId('maybe', pass), pass * lane + 4])
+    expect(laid([brush])).toEqual(expected)
+    expect(expected.length).toBeGreaterThan(3)
+    expect(expected.length).toBeLessThan(13)
+  })
+
+  it('starts the level lane of such a sound over at the lane’s length', () => {
+    const [two] = unrollPasses([{ ...brushOf([clip('a', 7, 0)], level), laneSec: 38 }], 2, 7)
+    expect(two.automation.map((point) => point.timeSec)).toEqual([1, 3, 38, 39, 41])
+  })
+
   it('starts the level lane over each pass and holds its last value to the end of the pass', () => {
     const [two] = unrollPasses([brushOf([clip('a', 7, 0)], level)], 2, 7)
     expect(two.automation).toEqual([

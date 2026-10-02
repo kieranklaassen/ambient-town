@@ -36,6 +36,12 @@ interface UseClipTransportOptions {
  * marker: a click puts it there (`locate`), Play from there starts there
  * (`playFromStart`), and Stop comes back to it. Stop again goes to 0.
  *
+ * The transport also counts how long the timeline has run since Stop, every
+ * pass of the loop counted in (`elapsedSec`). That is what places a sound's
+ * lane when it loops at a length of its own (`audio/realign.ts`): pausing and
+ * moving the playhead keep the count, so the lanes stay as far apart as they
+ * had slid, and Stop puts it back to nothing, so they start together again.
+ *
  * The passes of the loop are counted (`audio/passes.ts`): `pass` is 0 the
  * first time through and one more each time the loop comes round. A pause
  * or a click on the timeline stays in the pass, Stop goes back to the first,
@@ -62,6 +68,8 @@ export function useClipTransport({
   // Where the playhead was last put: what Stop returns to and Space plays from.
   const [startSec, setStartSec] = useState(0)
   const startRef = useRef(0)
+  // How far the timeline had run when the pass the playhead is in began.
+  const [passStartSec, setPassStartSec] = useState(0)
 
   // Wall-clock transport for the pre-audio playhead; the engine's replaces it.
   // Last frame's drawn playhead, while it plays (see playhead-clock).
@@ -95,6 +103,7 @@ export function useClipTransport({
       if (change.reason === 'stop' || change.reason === 'seek' || change.reason === 'end') {
         setPlayheadSec(Math.round(change.position.positionSec * 100) / 100)
       }
+      setPassStartSec(passStartOf(target))
       setPassState(target.pass())
     }
     setPassState(target.pass())
@@ -118,7 +127,10 @@ export function useClipTransport({
     const tick = () => {
       if (transportRef.current !== 'playing') return
       const active = activeTransport()
-      const position = active.position()
+      const now = active.now()
+      const position = active.position(now)
+      const passStart = passStartOf(active, now)
+      setPassStartSec((previous) => (previous === passStart ? previous : passStart))
       const counted = active.pass()
       setPassState((previous) => (previous === counted ? previous : counted))
       const drawn = position.finished
@@ -151,7 +163,9 @@ export function useClipTransport({
   const adoptEngine = useCallback(
     (engine: LiveEngine) => {
       const wall = wallTransportRef.current as Transport
-      const position = wall.position()
+      // The whole run, not only the place in the pass: lanes of their own
+      // length are where they had slid to.
+      const elapsedSec = wall.elapsed()
       const counted = wall.pass()
       const wasPlaying = wall.state === 'playing'
       wall.stop()
@@ -160,7 +174,7 @@ export function useClipTransport({
       // A hand already on the tape stays on it.
       engine.setSpeed('tape', wall.rate)
       wall.setRate(1)
-      target.seek(position.positionSec)
+      target.seekElapsed(elapsedSec)
       target.setPass(counted)
       if (wasPlaying) target.start()
       else if (transportRef.current === 'paused') target.pause()
@@ -225,7 +239,15 @@ export function useClipTransport({
    */
   const retime = useCallback(
     (ratio: number) => {
-      if (!engineRef.current) (wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
+      if (engineRef.current) {
+        // The engine rescales its transport with the strokes, a render later:
+        // until that loop change says how far the timeline had run when the
+        // pass began, keep the run in the playhead's seconds.
+        setPassStartSec((previous) => Math.round(previous * ratio * 1000) / 1000)
+      } else {
+        // Heard at once, as a loop change: that says the run itself.
+        ;(wallTransportRef.current as Transport).rescale(ratio, LOOP_LENGTH_SEC)
+      }
       startRef.current *= ratio
       setStartSec(startRef.current)
       drawnRef.current = null
@@ -290,6 +312,8 @@ export function useClipTransport({
     transport,
     transportRef,
     playheadSec,
+    /** How long the timeline has run since Stop, every pass counted in. */
+    elapsedSec: passStartSec + playheadSec,
     pass,
     setPass,
     startSec,
@@ -301,4 +325,14 @@ export function useClipTransport({
     adoptEngine,
     retime,
   }
+}
+
+/**
+ * How far the timeline had run when the pass the transport is in began: what
+ * it has run in all, less where it is in the pass. To the millisecond, so it
+ * only changes when the loop comes round or the playhead is put elsewhere.
+ */
+function passStartOf(transport: Transport, contextTime = transport.now()): number {
+  const ranSec = transport.elapsed(contextTime) - transport.position(contextTime).positionSec
+  return Math.max(0, Math.round(ranSec * 1000) / 1000)
 }

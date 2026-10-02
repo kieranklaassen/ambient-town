@@ -33,6 +33,7 @@ import {
   findSound,
   listDevices,
 } from './shared'
+import { realignOf } from './transport'
 
 const MEGABYTE = 1024 * 1024
 const megabytes = (bytes: number): number => round(bytes / MEGABYTE, 1)
@@ -175,6 +176,7 @@ export function describeState(host: AgentHost) {
       // Places to send the playhead to, counted from the left (set_marker, go_to_marker).
       markers: describeMarkers(host),
     },
+    realign: realignOf(host),
     timeline: {
       strokes: strokes.length,
       strokesLeftToChance: strokes.filter((stroke) => stroke.chance < 1).length,
@@ -305,7 +307,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
