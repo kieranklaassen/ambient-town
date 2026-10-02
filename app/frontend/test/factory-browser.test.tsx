@@ -948,7 +948,8 @@ describe('PatchBrowser', () => {
     it('draws the first lot, counts what waits, and a press on the last row draws the next lot', () => {
       const { container } = setup({ rows: many(), categories: BROAD })
       expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
-      expect(groupsShown(container)).toEqual(['bank-pad'])
+      // Nothing of Pads waits, so the header of Keys is there already, with its rows still to come.
+      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys'])
       expect(screen.getByTestId('preset-rest').textContent).toContain('5 more below')
 
       fireEvent.click(screen.getByTestId('preset-rest'))
@@ -986,18 +987,36 @@ describe('PatchBrowser', () => {
         )
       again([...rows])
       expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
-      // Keys draws no rows of its own, so its header is there; the two bells still wait.
-      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys'])
+      // Keys draws no rows of its own, so its header is there, and so is the header of Bells; the two bells still wait.
+      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
       expect(screen.getByTestId('preset-rest').textContent).toContain('2 more below')
 
       fireEvent.click(screen.getByTestId('preset-rest'))
-      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME + 2)
       fireEvent.click(header(container, 'bank-bell'))
 
       // With both folded nothing waits, and neither header is lost.
       again([...rows])
       expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
       expect(screen.queryByTestId('preset-rest')).toBeNull()
+    })
+
+    it('keeps the header of a group unfolded right after the rows that are drawn', () => {
+      const { container } = setup({ rows: many(), categories: BROAD })
+      fireEvent.click(header(container, 'bank-keys'))
+      expect(header(container, 'bank-keys').getAttribute('aria-expanded')).toBe('false')
+      expect(screen.getByTestId('preset-rest').textContent).toContain('2 more below')
+
+      // Unfolded with no room left for its rows: the header that was pressed stays, and its rows wait.
+      fireEvent.click(header(container, 'bank-keys'))
+      expect(header(container, 'bank-keys').getAttribute('aria-expanded')).toBe('true')
+      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys'])
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
+      expect(screen.getByTestId('preset-rest').textContent).toContain('5 more below')
+
+      fireEvent.click(screen.getByTestId('preset-rest'))
+      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME + 5)
     })
 
     it('does not draw a row again when another row is picked', () => {
