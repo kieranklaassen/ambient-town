@@ -104,6 +104,21 @@ export function pluginHostProblem(): string | null {
   return typeof desktop?.pluginHostError === 'string' ? desktop.pluginHostError : null
 }
 
+/**
+ * Runs `listener` when the desktop app's window is about to close; the window
+ * waits for it, a few seconds at most. Nothing in a browser tab, where a
+ * closing page gets no time for anything that has to be waited for. Returns
+ * the function that stops listening.
+ */
+export function onDesktopClose(listener: () => Promise<void> | void): () => void {
+  const desktop = (
+    globalThis as {
+      ambientLiveDesktop?: { onBeforeClose?: (listener: () => Promise<void> | void) => () => void }
+    }
+  ).ambientLiveDesktop
+  return desktop?.onBeforeClose?.(listener) ?? (() => {})
+}
+
 const ABSENT: PluginHostState = {
   status: 'absent',
   info: null,

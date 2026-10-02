@@ -53,11 +53,11 @@ import {
   brushLaneId,
   brushTrackName,
   createArrangementScore,
+  instrumentOf,
   soundOps,
 } from './arrangement-score'
 import {
   BRUSH_PINNED_INSERTS,
-  BUILT_IN_INSTRUMENT,
   LIVE_ENGINE_OPTIONS,
   LOOP_LENGTH_SEC,
   LiveEngine,
@@ -341,41 +341,34 @@ function brushOf(offline: LiveEngine, sampleId: number): BrushTrack {
 }
 
 /**
- * Makes the captured registry instrument again on `offline`. A hosted plug-in
- * that played a moment ago can fail here (the host has gone, the plug-in does
- * not load a second time): the export stops and says so, as it does for an
- * effect, rather than failing on a bare id or rendering without the instrument.
+ * Whether the captured instrument can be made again for the file. One the
+ * registry no longer has, or a hosted plug-in that is not available, stops
+ * the export before anything is built: the offline arrangement would mend
+ * itself around it and render without a word.
  */
-async function applyRegistryInstrument(offline: LiveEngine, state: InstrumentState): Promise<void> {
-  const descriptor = offline.engine.devices.get(state.id)
-  const hosted = isNativeDeviceId(state.id)
-  if (!descriptor || descriptor.unavailable) {
-    throw new Error(
-      hosted
-        ? `The export stopped: the plug-in instrument ${descriptor?.name ?? nativePluginName(state.id)} is not available.`
-        : `The instrument "${state.id}" cannot be rendered to a file.`,
-    )
-  }
-  try {
-    await offline.setInstrument(state.id, state.params, state.state)
-  } catch (reason) {
-    if (!hosted) throw reason
-    const why = (reason instanceof Error ? reason.message : String(reason))
-      .replace(/^live-mix: /, '')
-      .replace(/\.$/, '')
-    throw new Error(`The export stopped: the plug-in instrument ${descriptor.name} did not load: ${why}.`)
-  }
+function checkInstrument(registry: DeviceRegistry, state: InstrumentState): void {
+  const descriptor = registry.get(state.id)
+  if (descriptor && !descriptor.unavailable) return
+  throw new Error(
+    isNativeDeviceId(state.id)
+      ? `The export stopped: the plug-in instrument ${descriptor?.name ?? nativePluginName(state.id)} is not available.`
+      : `The instrument "${state.id}" cannot be rendered to a file.`,
+  )
 }
 
 /**
- * Puts the captured instrument on `offline`'s keys with its effects and the
- * sound it plays. The sine core's settings go in when the engine is built.
+ * Gives the captured instrument, which the offline arrangement already
+ * names, its effects and the sound it plays. A hosted plug-in that played a
+ * moment ago can fail to load a second time (the host has gone): the export
+ * stops and says so, as it does for an effect, rather than rendering a
+ * silent stand-in.
  */
 async function applyInstrument(offline: LiveEngine, state: InstrumentState): Promise<void> {
   const { engine, context } = offline
-  if (state.id !== BUILT_IN_INSTRUMENT) await applyRegistryInstrument(offline, state)
-  for (const device of await createEffects(engine.devices, context, state.effects)) {
-    offline.synth.strip.addInsert(device)
+  const device = offline.synth.device
+  if (isMissingNativeDevice(device)) throw new Error(`The export stopped: ${device.notice}`)
+  for (const effect of await createEffects(engine.devices, context, state.effects)) {
+    offline.synth.strip.addInsert(effect)
   }
   if (state.sample) {
     await engine.samples.load(String(state.sample.id), state.sample.buffer)
@@ -577,11 +570,19 @@ export interface Bounce {
 /**
  * The document a render starts from. The engine takes its loop from the
  * score, so the one pass is declared there: no wrap, and no end for a stroke
- * that overhangs the loop to be cut at.
+ * that overhangs the loop to be cut at. With `instrument`, the keys play the
+ * captured one from the first frame: it is made on its settings and its
+ * state instead of gliding there from its defaults.
  */
-function onePassScore(): Score {
+function onePassScore(instrument?: InstrumentState): Score {
   const score = createArrangementScore()
   score.transport.loop = { enabled: false, lengthSec: null }
+  const device = instrumentOf(score)
+  if (instrument && device) {
+    device.deviceId = instrument.id
+    device.params = { ...instrument.params }
+    if (instrument.state !== undefined) device.state = instrument.state
+  }
   return score
 }
 
@@ -605,7 +606,6 @@ export async function bounce(live: LiveEngine, options: BounceOptions = {}): Pro
   const durationSec = passSec + (options.tailSec ?? BOUNCE_TAIL_MAX_SEC)
   const events = playing ? planNotes(notes, passSec, mix.instrument.keyGain) : []
   const devices = options.devices ?? {}
-  const sine = playing && mix.instrument.id === BUILT_IN_INSTRUMENT
 
   const built: { offline?: LiveEngine } = {}
   let failure: unknown = null
@@ -627,17 +627,15 @@ export async function bounce(live: LiveEngine, options: BounceOptions = {}): Pro
         devices: live.engine.devices,
       },
       build: async (engine: Engine): Promise<void> => {
+        if (playing) checkInstrument(engine.devices, mix.instrument)
         const offline = await LiveEngine.build(
           engine,
           {
             ...devices,
-            // Handed over at creation, so each starts on its values instead of gliding from its defaults.
-            instrument: sine
-              ? { ...devices.instrument, params: mix.instrument.params }
-              : devices.instrument,
+            // Handed over at creation, so it starts on its values instead of gliding from its defaults.
             plate: { ...devices.plate, params: mix.plate.params },
           },
-          new ScoreDocument(onePassScore()),
+          new ScoreDocument(onePassScore(playing ? mix.instrument : undefined)),
         )
         built.offline = offline
         await applyMix(offline, mix, playing)
@@ -658,7 +656,7 @@ export async function bounce(live: LiveEngine, options: BounceOptions = {}): Pro
       peak: peakOf(audio.channels),
     }
   } finally {
-    // Also on a failed build: a swapped instrument leaves a timer behind.
+    // Also on a failed build, so nothing it made is left behind.
     built.offline?.dispose()
   }
 }

@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 
+import type { Author } from '@kieranklaassen/live-mix'
 import { CHAIN_PREVIEW_INPUT_SECONDS, SAMPLE_DEVICE_IDS } from '@kieranklaassen/live-mix/dsp'
 
 import {
@@ -32,8 +33,8 @@ interface UseFactoryOptions {
   instrumentBusy: boolean
   /** The instrument a preset is loading, or null once it has landed or failed. */
   onInstrumentLoading: (deviceId: string | null) => void
-  /** A preset landed; `swapped` when it put another instrument on the track. */
-  onPresetLoaded: (swapped: boolean) => void
+  /** A preset landed. */
+  onPresetLoaded: () => void
   /** A preview is about to sound: the sample audition stops. */
   onPreviewStart: () => void
 }
@@ -49,12 +50,13 @@ export interface Factory {
   chainsOn: Readonly<Partial<Record<DeviceChannel, string>>>
   chainLoadingId: string | null
   error: string | null
-  loadPreset: (preset: PresetPatch) => Promise<void>
+  /** `author` is who loads it when that is not the person at the screen (an agent). */
+  loadPreset: (preset: PresetPatch, author?: Author) => Promise<void>
   /** Onto the channel shown, unless `target` names another (an agent loads onto a channel without showing it). */
-  loadChain: (chain: ChainPatch, target?: ChainTarget) => Promise<void>
+  loadChain: (chain: ChainPatch, target?: ChainTarget, author?: Author) => Promise<void>
   previewPreset: (preset: PresetPatch) => void
   previewChain: (chain: ChainPatch) => void
-  /** The instrument was changed by hand: no preset is the loaded one any more. */
+  /** The instrument was picked by hand: no preset is the loaded one any more. */
   clearPreset: () => void
 }
 
@@ -68,6 +70,8 @@ export interface ChainTarget {
 interface Loaded {
   id: string
   effects: string
+  /** A preset's instrument. */
+  instrument?: string
 }
 
 /** The channel a chain was loaded onto, for remembering which one it has. */
@@ -136,8 +140,11 @@ export function useFactory({
     input: useEffectIds(live, 'input', null),
     master: useEffectIds(live, 'master', null),
   }
+  // Read again each time the graph catches up: an undo puts the instrument back too.
+  useRenderCount(live)
+  const playing = live?.instrumentId ?? null
 
-  async function loadPreset(preset: PresetPatch) {
+  async function loadPreset(preset: PresetPatch, author?: Author) {
     const engine = engineRef.current
     if (!engine || instrumentBusy) return
     preview.stop()
@@ -145,10 +152,14 @@ export function useFactory({
     setPresetLoadingId(preset.id)
     onInstrumentLoading(preset.instrument.deviceId)
     try {
-      const landed = await engine.loadPreset(preset)
+      const landed = await engine.loadPreset(preset, author)
       if (landed === 'superseded') return
-      setPreset({ id: preset.id, effects: effectIdsOf(preset) })
-      onPresetLoaded(landed === 'swapped')
+      setPreset({
+        id: preset.id,
+        effects: effectIdsOf(preset),
+        instrument: preset.instrument.deviceId,
+      })
+      onPresetLoaded()
       // Show what just loaded.
       onChannelChange('instrument')
     } catch (failure) {
@@ -159,7 +170,11 @@ export function useFactory({
     }
   }
 
-  async function loadChain(chain: ChainPatch, target: ChainTarget = { channel, sound }) {
+  async function loadChain(
+    chain: ChainPatch,
+    target: ChainTarget = { channel, sound },
+    author?: Author,
+  ) {
     const engine = engineRef.current
     if (!engine || chainBusy.current || (target.channel === 'sound' && !target.sound)) return
     chainBusy.current = true
@@ -169,7 +184,7 @@ export function useFactory({
     try {
       // A brush not painted with yet has no track for its effects to sit on.
       if (target.channel === 'sound' && target.sound) onSoundNeeded(target.sound)
-      if (await engine.loadChain(target.channel, chain, target.sound?.sampleId ?? null)) {
+      if (await engine.loadChain(target.channel, chain, target.sound?.sampleId ?? null, author)) {
         const loaded = { id: chain.id, effects: effectIdsOf(chain) }
         setChains((previous) =>
           new Map(previous).set(chainTargetKey(target.channel, target.sound), loaded),
@@ -219,7 +234,8 @@ export function useFactory({
   const clearPreset = useCallback(() => setPreset(null), [])
 
   // A row stays marked only while what it loaded is still there: taking an
-  // effect out by hand, or undoing the load, unmarks it.
+  // effect out by hand, picking another instrument, or undoing the load,
+  // unmarks it.
   const chainsOn: Partial<Record<DeviceChannel, string>> = {}
   for (const id of Object.keys(effectsOn) as DeviceChannel[]) {
     const chain = chains.get(chainTargetKey(id, sound))
@@ -228,7 +244,10 @@ export function useFactory({
 
   return {
     preview,
-    presetId: preset && preset.effects === effectsOn.instrument ? preset.id : null,
+    presetId:
+      preset && preset.effects === effectsOn.instrument && preset.instrument === playing
+        ? preset.id
+        : null,
     presetLoadingId,
     chainId: chainsOn[channel] ?? null,
     chainsOn,

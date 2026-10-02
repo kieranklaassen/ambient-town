@@ -913,8 +913,20 @@ describe('DeviceStrip with audio', () => {
     })
     await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
     expect(screen.getByRole('heading', { name: 'Echo' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Echo' }))
-    expect(live.synth.strip.inserts).toEqual([])
+    // The effect is in the arrangement, beside the instrument it is on.
+    const saved = () => live.document.score.tracks.find((track) => track.id === 'synth')!.strip.inserts
+    expect(saved().map((device) => device.deviceId)).toEqual(['echo'])
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Echo' }))
+    })
+    await waitFor(() => expect(live.synth.strip.inserts).toEqual([]))
+    expect(saved()).toEqual([])
+    // And one undo puts it back.
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo'])
   })
 
   it('gives the active sound its own chain behind the stroke level trim', async () => {
@@ -937,7 +949,7 @@ describe('DeviceStrip with audio', () => {
     await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'echo']))
     expect((screen.getByRole('button', { name: 'Move echo earlier' }) as HTMLButtonElement).disabled).toBe(true)
     // The effect is in the arrangement, so it is saved and one undo takes it off again.
-    const saved = live.document.score.tracks[0]
+    const saved = live.document.score.tracks.find((item) => item.id === 'brush-7')!
     expect(saved.strip.inserts.map((device) => device.deviceId)).toEqual(['utility', 'echo'])
     await act(async () => {
       live.document.undo()
@@ -1670,9 +1682,10 @@ describe('The mix', () => {
       'false',
       'false',
     ])
-    // The two sounds' solos came off as one step of the arrangement's history.
+    // The sounds' solos and the keys' came off as one step of the arrangement's history.
     live.document.undo()
-    await waitFor(() => expect(screen.getByTestId('mix-soloed').textContent).toBe('2'))
+    await waitFor(() => expect(screen.getByTestId('mix-soloed').textContent).toBe('3'))
+    expect(live.synth.strip.solo).toBe(true)
   })
 
   it('moves a sound’s fader and pan on its track; a double-click is 0 dB', async () => {
@@ -1740,10 +1753,12 @@ describe('The mix', () => {
     expect(part('mic', 'mute').getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(part('mic', 'mute'))
     expect(calls.at(-1)).toBe('mic monitor false')
-    // The keys' mute and solo are the engine's own.
+    // The keys' mute and solo are the arrangement's, with the instrument's track.
     fireEvent.click(part('keys', 'mute'))
     await waitFor(() => expect(live.synth.strip.mute).toBe(true))
     expect(strip('keys').getAttribute('data-quiet')).toBe('true')
+    expect(live.document.score.tracks.find((track) => track.id === 'synth')!.strip.mute).toBe(true)
+    // The mic's solo is the engine's own.
     fireEvent.click(part('mic', 'solo'))
     await waitFor(() => expect(live.input.strip.solo).toBe(true))
 

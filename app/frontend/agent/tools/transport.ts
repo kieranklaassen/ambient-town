@@ -118,7 +118,7 @@ export const transportTools: AgentTool[] = [
     name: 'undo',
     title: 'Undo',
     description:
-      'Takes back the last edit to the arrangement: strokes, their fades and levels, the mixer of painted sounds, and effects on a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the instrument and its effects, the live input, what was made or deleted in the library.',
+      'Takes back the last edit to the arrangement: strokes, their fades and levels, the mixer of painted sounds, the instrument with its settings, and effects on the instrument, a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the live input and its effects, the master reverb, what was made or deleted in the library.',
     area: 'transport',
     input: object({ steps: integer('How many edits to take back (default 1).', { minimum: 1, maximum: 50 }) }),
     run: async (args: { steps?: number }, host) => {

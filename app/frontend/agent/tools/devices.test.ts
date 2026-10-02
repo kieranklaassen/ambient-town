@@ -1,7 +1,8 @@
 // The device tools: the instrument and its knobs, and the chain of effects on
 // each channel. The engine is the real one over stand-in devices (see
 // testing-engine.ts), so an edit goes the way it does in the page: through the
-// arrangement's document on a sound and the master, on the graph elsewhere.
+// arrangement's document for the instrument, a sound and the master, and on
+// the graph for the live input.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -105,7 +106,7 @@ describe('get_channel', () => {
       channel: 'instrument',
       instrument: { deviceId: 'sine', params: { gain: 1 } },
       effects: [],
-      undoable: false,
+      undoable: true,
     })
     expect(await ok(host, 'get_channel', { channel: 'input' })).toEqual({
       channel: 'input',
@@ -180,7 +181,7 @@ describe('before audio has started', () => {
 })
 
 describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('the effects on $title', ({ at }) => {
-  const undoable = at.channel === 'master' || at.channel === 'sound'
+  const undoable = at.channel !== 'input'
 
   it('add_effect puts an effect last, on its defaults, and returns the chain', async () => {
     const { host, engine } = await audioHost()
@@ -568,19 +569,40 @@ describe.each([MASTER, SOUND])('undoing effect edits on $title', ({ at }) => {
   })
 })
 
-describe.each([INSTRUMENT, INPUT])('effect edits on $title', ({ at }) => {
-  it('are not on the undo history', async () => {
+describe('effect edits on the instrument', () => {
+  const at = INSTRUMENT.at
+
+  it('are on the undo history, each one a step', async () => {
     const { host } = await audioHost()
     await fill(host, at, 'tape-echo', 'dattorro')
     await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })
     await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 })
     await ok(host, 'remove_effect', { ...at, index: 0 })
-    expect((await ok(host, 'get_channel', at)).undoable).toBe(false)
-    expect((await ok(host, 'get_state')).timeline).toMatchObject({ canUndo: false, canRedo: false })
-    expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
+    expect((await ok(host, 'get_channel', at)).undoable).toBe(true)
     expect(await chainOf(host, at)).toEqual(['tape-echo'])
+
+    await ok(host, 'undo')
+    expect(await chainOf(host, at)).toEqual(['dattorro', 'tape-echo'])
+    await ok(host, 'undo')
+    expect(await chainOf(host, at)).toEqual(['tape-echo', 'dattorro'])
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', at)).effects[0].params.mix).toBe(TAPE_ECHO_DEFAULTS.mix)
+    await ok(host, 'undo')
+    await ok(host, 'undo')
+    expect(await chainOf(host, at)).toEqual([])
+    expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
   })
 
+  it('are saved with the arrangement', async () => {
+    const { host, engine } = await audioHost()
+    await fill(host, at, 'tape-echo')
+    await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })
+    const track = engine.document.score.tracks.find((entry) => entry.id === 'synth')!
+    expect(track.strip.inserts.map((device) => [device.deviceId, device.params.mix])).toEqual([['tape-echo', 0.9]])
+  })
+})
+
+describe.each([INSTRUMENT, INPUT])('effect edits on $title', ({ at }) => {
   it('make one device for each effect and dispose it when it is removed', async () => {
     const { host, instances } = await audioHost()
     await fill(host, at, 'tape-echo', 'dattorro', 'tape-echo')
@@ -593,6 +615,22 @@ describe.each([INSTRUMENT, INPUT])('effect edits on $title', ({ at }) => {
     await ok(host, 'remove_effect', { ...at, index: 0 })
     expect(instances['tape-echo'].map((entry) => entry.disposed)).toEqual([false, true])
     expect(instances.dattorro[0].disposed).toBe(false)
+  })
+})
+
+describe('effect edits on the live input', () => {
+  const at = INPUT.at
+
+  it('are not on the undo history', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'tape-echo', 'dattorro')
+    await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.9 } })
+    await ok(host, 'move_effect', { ...at, index: 0, toIndex: 1 })
+    await ok(host, 'remove_effect', { ...at, index: 0 })
+    expect((await ok(host, 'get_channel', at)).undoable).toBe(false)
+    expect((await ok(host, 'get_state')).timeline).toMatchObject({ canUndo: false, canRedo: false })
+    expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
+    expect(await chainOf(host, at)).toEqual(['tape-echo'])
   })
 })
 
@@ -611,18 +649,22 @@ describe('effects across channels', () => {
     expect((await ok(host, 'get_mix')).sounds).toMatchObject([{ soundId: RAIN.id, effects: ['tape-echo'] }])
   })
 
-  it('an effect on a sound is undone without touching the master\'s, and the other way round', async () => {
+  it('an effect is undone without touching another channel\'s, newest first', async () => {
     const { host } = await audioHost()
     await fill(host, { channel: 'master' }, 'dattorro')
     await fill(host, { channel: 'sound', soundId: RAIN.id }, 'tape-echo')
     await fill(host, { channel: 'instrument' }, 'chorus')
+    await fill(host, { channel: 'input' }, 'stereo-widener')
+    await ok(host, 'undo')
+    expect(await chainOf(host, { channel: 'instrument' })).toEqual([])
+    expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual(['tape-echo'])
     await ok(host, 'undo')
     expect(await chainOf(host, { channel: 'sound', soundId: RAIN.id })).toEqual([])
     expect(await chainOf(host, { channel: 'master' })).toEqual(['dattorro'])
     await ok(host, 'undo')
     expect(await chainOf(host, { channel: 'master' })).toEqual([])
-    // The instrument's chain is not the arrangement's: undo leaves it.
-    expect(await chainOf(host, { channel: 'instrument' })).toEqual(['chorus'])
+    // The live input's chain is not the arrangement's: undo leaves it.
+    expect(await chainOf(host, { channel: 'input' })).toEqual(['stereo-widener'])
   })
 })
 
@@ -648,7 +690,41 @@ describe('set_instrument', () => {
       deviceId: 'string-machine',
       params: defaults,
     })
-    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+  })
+
+  it('is saved with the arrangement, and one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    const track = engine.document.score.tracks.find((entry) => entry.id === 'synth')!
+    expect(track.kind === 'instrument' && track.device.deviceId).toBe('string-machine')
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(true)
+
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument).toEqual({
+      deviceId: 'sine',
+      params: { gain: 1 },
+    })
+    expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
+    await ok(host, 'redo')
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument.deviceId).toBe('string-machine')
+  })
+
+  it('is refused while the person is holding the instrument, and never made later', async () => {
+    const { host, engine } = await audioHost()
+    const held = { kind: 'device', device: engine.arbiter.deviceIdFor(engine.synth.device)!, param: 'gain' } as const
+    engine.arbiter.touch(held, LOCAL_AUTHOR)
+    expect(await refused(host, 'set_instrument', { deviceId: 'string-machine' })).toBe(
+      `The instrument did not load: ${HELD}`,
+    )
+    expect(engine.arbiter.pending()).toEqual([])
+    engine.arbiter.clearHold(held)
+    engine.arbiter.tick()
+    await engine.whenRendered()
+    expect(engine.instrumentId).toBe('sine')
+    // And the same call goes through, knobs right after it too.
+    await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    const turned = await ok(host, 'set_instrument_params', { params: { attack: 2 } })
+    expect(turned.instrument).toMatchObject({ deviceId: 'string-machine', params: { attack: 2 } })
   })
 
   it('keeps the instrument channel\'s effects, and changes nothing when the instrument is already playing', async () => {
@@ -658,9 +734,12 @@ describe('set_instrument', () => {
     await ok(host, 'set_instrument_params', { params: { attack: 2 } })
     expect(await chainOf(host, { channel: 'instrument' })).toEqual(['tape-echo'])
 
+    const made = instances['string-machine'].length
     const again = await ok(host, 'set_instrument', { deviceId: 'string-machine' })
     expect(again.instrument).toMatchObject({ deviceId: 'string-machine', params: { attack: 2 } })
-    expect(instances['string-machine']).toHaveLength(1)
+    expect(instances['string-machine']).toHaveLength(made)
+    // The one that plays, and before it the one made to see that it loads.
+    expect(instances['string-machine'].map((entry) => entry.disposed)).toEqual([true, false])
 
     // Back on the sine, which is on its defaults again.
     expect(await ok(host, 'set_instrument', { deviceId: 'sine' })).toEqual({
@@ -688,12 +767,22 @@ describe('set_instrument', () => {
     expect(engine.instrumentId).toBe('sine')
   })
 
-  it('says why when the instrument did not load', async () => {
-    const { host } = await audioHost()
-    host.page.instrumentError = 'The module could not be fetched.'
-    expect(await refused(host, 'set_instrument', { deviceId: 'sine' })).toBe(
+  it('says why when the instrument did not load, and the one playing stays', async () => {
+    const { host, engine } = await audioHost()
+    engine.engine.devices.register(
+      {
+        ...engine.engine.devices.describe('string-machine'),
+        create: () => {
+          throw new Error('The module could not be fetched.')
+        },
+      },
+      { replace: true },
+    )
+    expect(await refused(host, 'set_instrument', { deviceId: 'string-machine' })).toBe(
       'The instrument did not load: The module could not be fetched.',
     )
+    expect(engine.instrumentId).toBe('sine')
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
   })
 })
 
@@ -712,7 +801,23 @@ describe('set_instrument_params', () => {
       instrument: { deviceId: 'string-machine', params: { ...before, attack: 2, volume: -20 } },
     })
     expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument).toEqual(turned.instrument)
-    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+  })
+
+  it('is saved with the arrangement, and each call one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_instrument', { deviceId: 'string-machine' })
+    const before = (await ok(host, 'get_channel', { channel: 'instrument' })).instrument.params
+    await ok(host, 'set_instrument_params', { params: { attack: 2, volume: -20 } })
+    const track = engine.document.score.tracks.find((entry) => entry.id === 'synth')!
+    expect(track.kind === 'instrument' && track.device.params).toMatchObject({ attack: 2, volume: -20 })
+
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument).toEqual({
+      deviceId: 'string-machine',
+      params: before,
+    })
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument.deviceId).toBe('sine')
   })
 
   it('applies a preset of the instrument in full, with the given values on top', async () => {
@@ -927,29 +1032,29 @@ describe('a device the engine cannot make', () => {
     )
   }
 
-  it('is not reported as added to the instrument channel, and the chain is as it was', async () => {
+  it('is not reported as added to the live input, and the chain is as it was', async () => {
     const { host, engine } = await audioHost()
-    await ok(host, 'add_effect', { channel: 'instrument', deviceId: 'tape-echo' })
+    await ok(host, 'add_effect', { channel: 'input', deviceId: 'tape-echo' })
     breakDevice(engine, 'chorus')
-    const error = await refused(host, 'add_effect', { channel: 'instrument', deviceId: 'chorus' })
+    const error = await refused(host, 'add_effect', { channel: 'input', deviceId: 'chorus' })
     expect(error).toContain('The module did not load.')
-    const { effects } = await ok(host, 'get_channel', { channel: 'instrument' })
+    const { effects } = await ok(host, 'get_channel', { channel: 'input' })
     expect(effects.map((effect: Result) => effect.deviceId)).toEqual(['tape-echo'])
   })
 
-  it('is not reported as added to the master, and undo takes it out of the arrangement', async () => {
+  it.each(['master', 'instrument'] as const)('is not reported as added to the %s, and undo takes it out of the arrangement', async (channel) => {
     const { host, engine } = await audioHost()
-    const before = (await ok(host, 'get_channel', { channel: 'master' })).effects.length
+    const before = (await ok(host, 'get_channel', { channel })).effects.length
     breakDevice(engine, 'chorus')
     // The engine says so on the console, and only there.
     const silenced = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn')].map((spy) =>
       spy.mockImplementation(() => {}),
     )
-    expect(await refused(host, 'add_effect', { channel: 'master', deviceId: 'chorus' })).toBe(
+    expect(await refused(host, 'add_effect', { channel, deviceId: 'chorus' })).toBe(
       '"chorus" could not be loaded here, so it makes no sound. It is written in the arrangement all the same: undo takes it out.',
     )
     for (const spy of silenced) spy.mockRestore()
-    expect((await ok(host, 'get_channel', { channel: 'master' })).effects).toHaveLength(before)
+    expect((await ok(host, 'get_channel', { channel })).effects).toHaveLength(before)
     await ok(host, 'undo')
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })

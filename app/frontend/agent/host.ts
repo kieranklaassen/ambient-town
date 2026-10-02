@@ -221,6 +221,7 @@ export interface AgentHost {
 
   // Devices -----------------------------------------------------------------------
   showChannel(channel: DeviceChannel): void
+  // These three are the agent's own edits of the arrangement: the page makes them in the agent's name.
   changeInstrument(deviceId: string): Promise<void>
   loadPreset(preset: PresetPatch): Promise<void>
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<void>

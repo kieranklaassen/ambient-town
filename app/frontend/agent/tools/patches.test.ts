@@ -573,17 +573,41 @@ describe('load_chain', () => {
     expect(await effectIds(host, 'sound', RAIN.id)).toEqual(['tape-echo', 'fdn-reverb'])
   })
 
-  it('puts a chain on the instrument and on the live input, which are not on the undo history', async () => {
+  it('puts a chain on the instrument, each load one undo step', async () => {
+    const { host, engine } = await audioHost('dattorro', 'tape-echo', 'fdn-reverb')
+    expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'instrument' })).toEqual({
+      loaded: 'Tape echo wash',
+      channel: 'instrument',
+      effects: ['tape-echo', 'fdn-reverb'],
+    })
+    expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'instrument' })).toMatchObject({
+      effects: ['dattorro'],
+    })
+    // Saved with the arrangement, beside the instrument it is on.
+    const track = engine.document.score.tracks.find((entry) => entry.id === 'synth')!
+    expect(track.strip.inserts.map((device) => device.deviceId)).toEqual(['dattorro'])
+    // The agent loaded it, so its next edit of the chain is not held up.
+    await ok(host, 'update_effect', { channel: 'instrument', index: 0, params: { mix: 0.2 } })
+    await ok(host, 'undo')
+
+    await ok(host, 'undo')
+    expect(await effectIds(host, 'instrument')).toEqual(['tape-echo', 'fdn-reverb'])
+    await ok(host, 'undo')
+    expect(await effectIds(host, 'instrument')).toEqual([])
+    expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
+  })
+
+  it('puts a chain on the live input, which is not on the undo history', async () => {
     const { host } = await audioHost('dattorro', 'tape-echo', 'fdn-reverb')
-    for (const channel of ['instrument', 'input']) {
-      expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel })).toEqual({
-        loaded: 'Tape echo wash',
-        channel,
-        effects: ['tape-echo', 'fdn-reverb'],
-      })
-      expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel })).toMatchObject({ effects: ['dattorro'] })
-      expect(await effectIds(host, channel)).toEqual(['dattorro'])
-    }
+    expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'input' })).toEqual({
+      loaded: 'Tape echo wash',
+      channel: 'input',
+      effects: ['tape-echo', 'fdn-reverb'],
+    })
+    expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'input' })).toMatchObject({
+      effects: ['dattorro'],
+    })
+    expect(await effectIds(host, 'input')).toEqual(['dattorro'])
     expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
     expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
   })
@@ -637,8 +661,15 @@ describe('load_preset', () => {
     expect(channel.effects[0].params).toMatchObject({ mix: 0.45, decay: 10 })
     expect(channel.effects[1].params).toEqual({ width: 0.8 })
     expect(engine.instrumentId).toBe('sine')
-    // Nothing of the arrangement changed.
-    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+    // The agent loaded it, so the knobs it turns next are not held up.
+    await ok(host, 'set_instrument_params', { params: { gain: 0.3 } })
+    await ok(host, 'undo')
+
+    // The whole preset is one undo step: the knobs and the effects it replaced come back.
+    await ok(host, 'undo')
+    const before = await ok(host, 'get_channel', { channel: 'instrument' })
+    expect(before.instrument).toEqual({ deviceId: 'sine', params: { gain: 1 } })
+    expect(before.effects.map((effect: Result) => effect.deviceId)).toEqual(['tape-echo'])
   })
 
   it('swaps the instrument when the preset is for another one', async () => {

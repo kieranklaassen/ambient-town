@@ -213,8 +213,50 @@ function createWindow() {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  holdCloseForPage(window)
   void window.loadURL(`${ORIGIN}/`)
   return window
+}
+
+/** How long a closing window waits for the page to read its plug-ins and save. */
+const FLUSH_TIMEOUT_MS = 3000
+
+/**
+ * What a plug-in holds besides its knobs is read from the plug-in host by the
+ * page, which takes a moment a closing window does not give it. So a window
+ * whose page has asked for it (`ambientLiveDesktop.onBeforeClose`) tells the
+ * page it is closing and waits for the answer, or for the timeout.
+ */
+function holdCloseForPage(window) {
+  const contents = window.webContents
+  let listening = false
+  let flushed = false
+  const onListening = (event, on) => {
+    if (event.sender === contents) listening = on === true
+  }
+  ipcMain.on('ambient-live:flushes', onListening)
+  // A reload starts a page that has not asked yet.
+  contents.on('did-navigate', () => {
+    listening = false
+  })
+  window.on('close', (event) => {
+    if (flushed || !listening || contents.isDestroyed() || contents.isCrashed()) return
+    event.preventDefault()
+    const finish = () => {
+      if (flushed) return
+      flushed = true
+      clearTimeout(timer)
+      ipcMain.removeListener('ambient-live:flushed', onFlushed)
+      if (!window.isDestroyed()) window.close()
+    }
+    const onFlushed = (answer) => {
+      if (answer.sender === contents) finish()
+    }
+    const timer = setTimeout(finish, FLUSH_TIMEOUT_MS)
+    ipcMain.on('ambient-live:flushed', onFlushed)
+    contents.send('ambient-live:flush')
+  })
+  window.on('closed', () => ipcMain.removeListener('ambient-live:flushes', onListening))
 }
 
 if (!app.requestSingleInstanceLock()) {
