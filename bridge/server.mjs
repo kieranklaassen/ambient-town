@@ -93,6 +93,8 @@ function json(response, status, value) {
  *   callTimeoutMs   how long the page has to answer a call
  *   pingMs          how often an open stream or a waiting answer is kept alive
  *   version         reported to the agent and the page
+ *   stdio           the stdio server's file, when it is not the one beside this file
+ *                   (a packaged app keeps it where `node` can read it)
  */
 export function startBridge(options = {}) {
   const {
@@ -103,12 +105,13 @@ export function startBridge(options = {}) {
     callTimeoutMs = 15 * 60_000,
     pingMs = 15_000,
     version = '1',
+    stdio = STDIO,
   } = options
 
   return new Promise((resolve, reject) => {
     const token = ensureToken(stateDir)
     const expected = Buffer.from(token)
-    const command = ['node', STDIO]
+    const command = ['node', stdio]
     // Set once the port is known.
     let url = ''
     let mcpUrl = ''

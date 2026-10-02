@@ -23,7 +23,8 @@
     "desktop:install": "npm --prefix desktop install",
     "desktop": "npm run standalone && npm --prefix desktop start",
     "desktop:test": "npm --prefix desktop test",
-    "bridge": "node bridge/cli.mjs"
+    "bridge": "node bridge/cli.mjs",
+    "desktop:package": "npm run standalone && npm --prefix desktop run package --"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
