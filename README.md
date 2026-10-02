@@ -93,7 +93,11 @@ A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Ele
 
 ### Hosting
 
-Nothing is deployed yet. `.github/workflows/pages.yml` builds the standalone site on every pull request and, on main, publishes it to GitHub Pages once Pages is switched on for the repository (Settings → Pages → Source: GitHub Actions); until then it publishes nothing. Pages serves it from a subpath with no COOP/COEP headers, which the build is made for: its asset paths are relative and the engine never needs `SharedArrayBuffer`. The Rails app, which adds the login and the uploaded library, has no host: `config/deploy.yml` is still the Kamal scaffold `rails new` wrote, and the stock `Dockerfile` has no Node for the Vite build.
+Nothing is deployed yet; both ways are ready and each waits on its owner's switch.
+
+The Rails app, which adds the login, the uploaded library and the agent's chat, deploys with Kamal to a server of your own, at `ambient.kieranklaassen.com`. [DEPLOYING.md](DEPLOYING.md) has the steps. No server, registry or password is in the repository: `config/deploy.yml` reads them from `.kamal/deploy.env` and `.kamal/secrets`, both ignored by Git. The page is the owner's alone, and the image refuses to start without `OWNER_PASSWORD`. CI builds that image on every pull request, boots it and signs in (`script/test-container`).
+
+The standalone site, with no login and no server behind it, goes to GitHub Pages. `.github/workflows/pages.yml` builds it on every pull request and, on main, publishes it once Pages is switched on for the repository (Settings → Pages → Source: GitHub Actions); until then it publishes nothing. The repository is private, which Pages serves only on a paid GitHub plan, and what it publishes is public. Pages serves the site from a subpath with no COOP/COEP headers, which the build is made for: its asset paths are relative and the engine never needs `SharedArrayBuffer`.
 
 ### The agent
 
