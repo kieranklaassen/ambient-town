@@ -1,0 +1,691 @@
+// The page's SoundCloud state, in one hook: who is connected, the text and
+// who wrote each field of it, the cover, and the upload with where it has got
+// to. The panel and the agent's tools read and change the same thing here.
+//
+// The text and the cover are made in the page from the piece, so they work
+// with no server. Everything else asks the Rails app (`server.ts`), which
+// holds the SoundCloud sign-in and sends the track.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { overFullScaleDb, type RenderedFile } from '../export-file'
+import { ServerError } from '../saved-sessions'
+import { coverJpeg, coverScene, paintCover, type CoverPalette, type CoverPiece, type CoverScene } from './cover-art'
+import {
+  WrongOffset,
+  type Sharing,
+  type SoundcloudConnection,
+  type SoundcloudServer,
+  type SoundcloudStatus,
+  type SoundcloudUpload,
+  type UploadStatus,
+} from './server'
+import {
+  COVER_SIZE,
+  MIN_SLICE_BYTES,
+  SLICE_BYTES,
+  pieceFacts,
+  textFromFacts,
+  type TextPiece,
+  type TrackText,
+} from './track-text'
+
+export type TextField = keyof TrackText
+
+/** Who wrote a field as it stands: the facts of the piece, the model's draft, or the owner. */
+export type TextAuthor = 'facts' | 'model' | 'owner'
+
+/** What the server has of SoundCloud, apart from the account and the upload. */
+export type SoundcloudService = Omit<SoundcloudStatus, 'connection' | 'upload'>
+
+/**
+ * Where an upload is, as the panel and the header say it. `rendering` and
+ * `clipped` are the page's own; `sending` is the audio on its way to Rails;
+ * `publishing` is Rails sending it on to SoundCloud; the last three are how
+ * it ended.
+ */
+export type UploadStage =
+  | { kind: 'idle' }
+  | { kind: 'rendering' }
+  /** The render is over full scale by `overDb`; nothing is sent until that is allowed. */
+  | { kind: 'clipped'; overDb: number }
+  | { kind: 'sending'; sentBytes: number; totalBytes: number }
+  | { kind: 'publishing' }
+  | { kind: 'done' }
+  | { kind: 'failed'; error: string }
+  /** Cut off after bytes left for SoundCloud: the track may or may not be there. */
+  | { kind: 'interrupted'; error: string }
+
+/** What each stage is called, wherever it is shown. */
+export const STAGE_WORDS: Record<UploadStage['kind'], string> = {
+  idle: '',
+  rendering: 'Rendering',
+  clipped: 'Clips',
+  sending: 'Sending',
+  publishing: 'Publishing on SoundCloud',
+  done: 'Uploaded',
+  failed: 'Failed',
+  interrupted: 'Cut off',
+}
+
+/** What the static build says where Upload would be. */
+export const NO_SERVER = 'Uploading needs the signed-in hosted app. The cover and the text work here.'
+
+const NOTHING_TO_RENDER =
+  'There is nothing to upload yet: start the sound, then paint a stroke, hold a note or play the chords.'
+/** Added to why a transfer stopped, when the render is kept and the next press sends the rest. */
+const CARRY_ON = 'Press Upload to carry on.'
+
+/** The channel the callback page says on that the account was connected, or was not. */
+const CHANNEL = 'ambient-soundcloud'
+/** How often an upload that is on its way to SoundCloud is read. */
+const POLL_MS = 2000
+
+const FIELDS: readonly TextField[] = ['title', 'description', 'tags']
+const IDLE: UploadStage = { kind: 'idle' }
+/** The stages in which pressing Upload again does nothing. */
+const RUNNING: ReadonlySet<UploadStage['kind']> = new Set(['rendering', 'sending', 'publishing'])
+const NO_TEXT: Partial<TrackText> = {}
+
+export interface UploadOptions {
+  /** In place of the panel's: the agent's tool passes `private` itself. */
+  sharing?: Sharing
+  /** Send a render that is over full scale: the panel's Upload anyway. */
+  allowClipping?: boolean
+}
+
+interface UseSoundcloudOptions {
+  /** The Rails app's SoundCloud endpoints; null in the static build. */
+  server: SoundcloudServer | null
+  /** Somebody is signed in to the Rails app. */
+  signedIn: boolean
+  /** A request was refused for want of a sign-in: the page is to show itself signed out. */
+  onSignedOut: () => void
+  /** Renders the piece as Export does. Throws what to tell the person when it cannot. */
+  render: () => Promise<RenderedFile>
+  /** There is something to render: what turns Export on. */
+  canRender: boolean
+  /** The piece as the text is written from it. */
+  piece: TextPiece
+  /** The piece as the cover is drawn from it. */
+  cover: CoverPiece
+  /** The theme's colours, for the cover. */
+  palette: CoverPalette
+}
+
+export interface Soundcloud {
+  /** There is a server to upload through. */
+  available: boolean
+  /** Why nothing can be uploaded from this build; null where there is a server. */
+  unavailable: string | null
+  signedIn: boolean
+  /** What the server said it has of SoundCloud; null until it has, and while signed out. */
+  service: SoundcloudService | null
+  /** The SoundCloud account the app is connected to. */
+  connection: SoundcloudConnection | null
+  /** Why the server's status could not be read. */
+  serviceError: string | null
+  /** Reads the status again. */
+  refresh: () => Promise<void>
+  /** Forgets the SoundCloud sign-in. Throws the server's sentence when it will not (an upload is running). */
+  disconnect: () => Promise<void>
+
+  /** The title, description and tags as they stand. */
+  text: TrackText
+  authors: Record<TextField, TextAuthor>
+  /** The owner's edit: each field given is theirs from now on, and a change of the piece leaves it alone. */
+  setText: (patch: Partial<TrackText>) => void
+  drafting: boolean
+  /** Why the last draft gave no text. */
+  draftError: string | null
+  /** Asks the model for the text. It replaces every field not typed in since this was called. */
+  draft: () => Promise<void>
+
+  /** Which cover of the piece this is: 0 is its first. */
+  variation: number
+  setVariation: (variation: number) => void
+  /** The next cover. */
+  another: () => void
+  /** The cover as it stands, with the Title on it, for a canvas to paint. */
+  scene: CoverScene
+  /** The cover as the file that goes up. Throws when this browser cannot draw it. */
+  coverJpeg: () => Promise<Blob>
+
+  /** What the next upload is sent as. It goes back to private once an upload is made. */
+  sharing: Sharing
+  setSharing: (sharing: Sharing) => void
+  canRender: boolean
+  stage: UploadStage
+  /** The account's latest upload, as Rails has it: its link once it is done, and what became of its cover. */
+  latest: SoundcloudUpload | null
+  /** The last render this page made to upload: its length, and how far over full scale it is (0 when it is not). */
+  rendered: { durationSec: number; overDb: number } | null
+  /** The upload that failed or was cut off can be sent again from the file Rails kept. */
+  canRetry: boolean
+  /**
+   * Renders the piece and sends it, with the text, the sharing and the cover
+   * as they are at the call. Resolves when the upload has ended, or stopped
+   * on a render that clips. Does nothing while one is running.
+   */
+  upload: (options?: UploadOptions) => Promise<void>
+  /** Sends the failed upload again with the text and the sharing as they are now, without rendering. */
+  retry: () => Promise<void>
+}
+
+/** A render waiting to go up, and how far it has got. */
+interface Kept {
+  bytes: Blob
+  type: string
+  durationSec: number
+  /** It is over full scale and waits for Upload anyway. */
+  clipped: boolean
+  /** The upload Rails made for it. */
+  transfer: Transfer | null
+}
+
+interface Transfer {
+  uid: string
+  /** What the upload was made as. */
+  sharing: Sharing
+  /** How many bytes Rails has. */
+  offset: number
+  /** The size of a slice: halved when one fails, and kept at that. */
+  sliceBytes: number
+}
+
+interface Poll {
+  uid: string
+  stopped: boolean
+  done: Promise<void>
+}
+
+const isActive = (status: UploadStatus): boolean =>
+  status === 'receiving' || status === 'queued' || status === 'sending'
+
+/** The sign-in has gone. */
+const lapsed = (error: unknown): boolean => error instanceof ServerError && error.status === 401
+
+/** The server was not reached, or fell over: nothing is wrong with what was sent, and it can be sent again. */
+const passing = (error: unknown): boolean =>
+  error instanceof ServerError && (error.status === 0 || error.status >= 500)
+
+const sentence = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** The stage an upload is in, from what Rails says of it. */
+function stageOf(upload: SoundcloudUpload): UploadStage {
+  switch (upload.status) {
+    case 'receiving':
+      return { kind: 'sending', sentBytes: upload.bytesReceived, totalBytes: upload.byteSize }
+    case 'queued':
+    case 'sending':
+      return { kind: 'publishing' }
+    case 'done':
+      return { kind: 'done' }
+    case 'failed':
+      return { kind: 'failed', error: upload.error ?? 'The upload failed.' }
+    case 'interrupted':
+      return { kind: 'interrupted', error: upload.error ?? 'The upload was cut off.' }
+  }
+}
+
+/** The fields of `text` that are set and that `wanted` says yes to. */
+function fieldsOf(text: Partial<TrackText>, wanted: (field: TextField) => boolean): Partial<TrackText> {
+  return {
+    ...(text.title !== undefined && wanted('title') ? { title: text.title } : {}),
+    ...(text.description !== undefined && wanted('description') ? { description: text.description } : {}),
+    ...(text.tags !== undefined && wanted('tags') ? { tags: [...text.tags] } : {}),
+  }
+}
+
+/** The scene as the file that goes up and is saved: painted off screen at full size. */
+async function coverFile(scene: CoverScene): Promise<Blob> {
+  const canvas = document.createElement('canvas')
+  canvas.width = COVER_SIZE
+  canvas.height = COVER_SIZE
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('This browser could not draw the cover.')
+  paintCover(context, scene, COVER_SIZE)
+  return coverJpeg(canvas)
+}
+
+/**
+ * Puts the bytes Rails does not have yet, a slice at a time. Rails says how
+ * many it has when a slice lands somewhere else, and the next one starts
+ * there. A slice that does not get through is sent again from the same
+ * offset at half the size: one request has thirty seconds, and a slow line
+ * needs smaller ones. `sent` hears of every slice that landed.
+ */
+async function sendSlices(
+  put: (uid: string, offset: number, bytes: Blob) => Promise<SoundcloudUpload>,
+  bytes: Blob,
+  transfer: Transfer,
+  sent: (upload: SoundcloudUpload | null) => void,
+): Promise<void> {
+  while (transfer.offset < bytes.size) {
+    const end = Math.min(bytes.size, transfer.offset + transfer.sliceBytes)
+    let landed: SoundcloudUpload | null = null
+    try {
+      landed = await put(transfer.uid, transfer.offset, bytes.slice(transfer.offset, end))
+      transfer.offset = end
+    } catch (error) {
+      if (error instanceof WrongOffset && error.bytesReceived !== transfer.offset) {
+        transfer.offset = error.bytesReceived
+      } else if (passing(error) && transfer.sliceBytes > MIN_SLICE_BYTES) {
+        transfer.sliceBytes = Math.max(MIN_SLICE_BYTES, Math.floor(transfer.sliceBytes / 2))
+      } else {
+        throw error
+      }
+    }
+    sent(landed)
+  }
+}
+
+/**
+ * The connection to SoundCloud, the text and the cover of the piece on the
+ * field, and its upload. The upload carries on when the panel is closed: it
+ * belongs to the page, not to the panel.
+ */
+export function useSoundcloud({
+  server,
+  signedIn,
+  onSignedOut,
+  render,
+  canRender,
+  piece,
+  cover,
+  palette,
+}: UseSoundcloudOptions): Soundcloud {
+  const [status, setStatus] = useState<SoundcloudStatus | null>(null)
+  const [serviceError, setServiceError] = useState<string | null>(null)
+  // What the owner typed, field by field, and the model's last draft with the facts it stands for.
+  const [typed, setTyped] = useState<Partial<TrackText>>(NO_TEXT)
+  const [drafted, setDrafted] = useState<{ facts: string; text: Partial<TrackText> } | null>(null)
+  const [drafting, setDrafting] = useState(false)
+  const [draftError, setDraftError] = useState<string | null>(null)
+  const [variation, setVariation] = useState(0)
+  const [sharing, setSharingState] = useState<Sharing>('private')
+  // The stage, and whether it is this page's own doing (a render, a question,
+  // a transfer) or what Rails says of the latest upload.
+  const [shown, setShown] = useState<{ stage: UploadStage; own: boolean }>({ stage: IDLE, own: false })
+  const [latest, setLatest] = useState<SoundcloudUpload | null>(null)
+  const [rendered, setRendered] = useState<{ durationSec: number; overDb: number } | null>(null)
+  // The audio is being rendered or is on its way to Rails: leaving the page would lose it.
+  const [transferring, setTransferring] = useState(false)
+
+  const onSignedOutRef = useRef(onSignedOut)
+  onSignedOutRef.current = onSignedOut
+  const renderRef = useRef(render)
+  renderRef.current = render
+  const canRenderRef = useRef(canRender)
+  canRenderRef.current = canRender
+  const sharingRef = useRef(sharing)
+  const shownRef = useRef(shown)
+  const latestRef = useRef(latest)
+  // The render the next press of Upload carries on with; null once Rails has all of it.
+  const keptRef = useRef<Kept | null>(null)
+  const pollRef = useRef<Poll | null>(null)
+  // Counts the status reads, so an answer that was overtaken is dropped.
+  const readsRef = useRef(0)
+  const draftingRef = useRef(false)
+  // The fields typed in since Draft was last pressed.
+  const typedSinceRef = useRef(new Set<TextField>())
+
+  // The text ------------------------------------------------------------------------
+
+  // The facts are plain data: the same piece on another render is the same facts.
+  const facts = pieceFacts(piece)
+  const factsKey = JSON.stringify(facts)
+  const factsRef = useRef({ key: factsKey, facts })
+  if (factsRef.current.key !== factsKey) factsRef.current = { key: factsKey, facts }
+  const fromFacts = useMemo(() => textFromFacts(factsRef.current.facts), [factsKey])
+  // The model's words stand for the piece they were drafted for: once the
+  // piece changes, the fields the owner has not typed in follow the facts again.
+  const fromModel = drafted !== null && drafted.facts === factsKey ? drafted.text : NO_TEXT
+  const text: TrackText = useMemo(
+    () => ({
+      title: typed.title ?? fromModel.title ?? fromFacts.title,
+      description: typed.description ?? fromModel.description ?? fromFacts.description,
+      tags: typed.tags ?? fromModel.tags ?? fromFacts.tags,
+    }),
+    [typed, fromModel, fromFacts],
+  )
+  const authors = useMemo(() => {
+    const author = (field: TextField): TextAuthor =>
+      typed[field] !== undefined ? 'owner' : fromModel[field] !== undefined ? 'model' : 'facts'
+    return { title: author('title'), description: author('description'), tags: author('tags') }
+  }, [typed, fromModel])
+  const textRef = useRef(text)
+  textRef.current = text
+
+  const setText = useCallback((patch: Partial<TrackText>) => {
+    const edit = fieldsOf(patch, () => true)
+    for (const field of FIELDS) if (edit[field] !== undefined) typedSinceRef.current.add(field)
+    setTyped((before) => ({ ...before, ...edit }))
+  }, [])
+
+  // The cover -----------------------------------------------------------------------
+
+  const scene = useMemo(
+    () => coverScene(cover, { title: text.title, variation, palette }),
+    [cover, text.title, variation, palette],
+  )
+  const sceneRef = useRef(scene)
+  sceneRef.current = scene
+  const another = useCallback(() => setVariation((current) => current + 1), [])
+  const coverJpegNow = useCallback(() => coverFile(sceneRef.current), [])
+
+  // What the server is asked ----------------------------------------------------------
+
+  /** A request the server refused for want of a sign-in means the sign-in has lapsed. */
+  const asking = useCallback(async <T>(ask: () => Promise<T>): Promise<T> => {
+    try {
+      return await ask()
+    } catch (error) {
+      if (lapsed(error)) onSignedOutRef.current()
+      throw error
+    }
+  }, [])
+
+  /** The one place the stage changes: state, and the ref the callbacks read at once. */
+  const show = useCallback((stage: UploadStage, own: boolean) => {
+    shownRef.current = { stage, own }
+    setShown(shownRef.current)
+  }, [])
+
+  const keep = useCallback((upload: SoundcloudUpload | null) => {
+    latestRef.current = upload
+    setLatest(upload)
+  }, [])
+
+  const setSharing = useCallback((next: Sharing) => {
+    sharingRef.current = next
+    setSharingState(next)
+  }, [])
+
+  const stopReading = useCallback(() => {
+    if (pollRef.current) pollRef.current.stopped = true
+  }, [])
+  useEffect(() => stopReading, [stopReading])
+
+  /** Reads an upload every so often until it is done, has failed or was cut off. */
+  const follow = useCallback(
+    (target: SoundcloudServer, uid: string): Promise<void> => {
+      const current = pollRef.current
+      if (current && !current.stopped && current.uid === uid) return current.done
+      stopReading()
+      const poll: Poll = { uid, stopped: false, done: Promise.resolve() }
+      pollRef.current = poll
+      poll.done = (async () => {
+        while (!poll.stopped) {
+          await wait(POLL_MS)
+          if (poll.stopped) return
+          try {
+            const upload = await asking(() => target.read(uid))
+            if (poll.stopped) return
+            keep(upload)
+            show(stageOf(upload), false)
+            if (!isActive(upload.status)) poll.stopped = true
+          } catch (error) {
+            // The server is away for a moment: the next look says how it went.
+            if (poll.stopped || passing(error)) continue
+            poll.stopped = true
+            show({ kind: 'failed', error: sentence(error) }, false)
+          }
+        }
+      })()
+      return poll.done
+    },
+    [asking, keep, show, stopReading],
+  )
+
+  /** Takes in what the server says. The latest upload is shown unless this page has one of its own in hand. */
+  const adopt = useCallback(
+    (answer: SoundcloudStatus, target: SoundcloudServer) => {
+      setStatus(answer)
+      setServiceError(null)
+      if (shownRef.current.own) return
+      keep(answer.upload)
+      show(answer.upload ? stageOf(answer.upload) : IDLE, false)
+      // One that is still on its way, sent from another tab or before a reload, is read to its end.
+      if (answer.upload && isActive(answer.upload.status)) void follow(target, answer.upload.uid)
+      else stopReading()
+    },
+    [follow, keep, show, stopReading],
+  )
+
+  const refresh = useCallback(async () => {
+    if (!server || !signedIn) return
+    const turn = ++readsRef.current
+    try {
+      const answer = await asking(() => server.status())
+      if (turn === readsRef.current) adopt(answer, server)
+    } catch (error) {
+      if (turn === readsRef.current && !lapsed(error)) setServiceError(sentence(error))
+    }
+  }, [server, signedIn, asking, adopt])
+
+  // The status is read when there is somebody to read it for, and again when
+  // it may have changed: the tab has the focus back, or the callback page, in
+  // the tab SoundCloud's consent opened, says the account was connected.
+  useEffect(() => {
+    if (!server || !signedIn) {
+      // An answer still on its way is for nobody now.
+      readsRef.current += 1
+      setStatus(null)
+      setServiceError(null)
+      if (!shownRef.current.own && (shownRef.current.stage !== IDLE || latestRef.current)) {
+        stopReading()
+        keep(null)
+        show(IDLE, false)
+      }
+      return
+    }
+    const read = () => void refresh()
+    read()
+    window.addEventListener('focus', read)
+    const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL)
+    channel?.addEventListener('message', read)
+    return () => {
+      window.removeEventListener('focus', read)
+      channel?.close()
+    }
+  }, [server, signedIn, refresh, keep, show, stopReading])
+
+  const disconnect = useCallback(async () => {
+    if (!server) throw new Error(NO_SERVER)
+    const answer = await asking(() => server.disconnect())
+    // A status read still on its way is older than this.
+    readsRef.current += 1
+    adopt(answer, server)
+  }, [server, asking, adopt])
+
+  const draft = useCallback(async () => {
+    if (!server || draftingRef.current) return
+    draftingRef.current = true
+    const typedSince = new Set<TextField>()
+    typedSinceRef.current = typedSince
+    setDrafting(true)
+    setDraftError(null)
+    try {
+      const answer = await asking(() => server.draft(factsRef.current.facts, textRef.current))
+      // Pressing Draft is what may replace typed text: only what was typed after the press stays.
+      setTyped((before) => fieldsOf(before, (field) => typedSince.has(field)))
+      setDrafted({ facts: factsRef.current.key, text: fieldsOf(answer, (field) => !typedSince.has(field)) })
+    } catch (error) {
+      if (!lapsed(error)) setDraftError(sentence(error))
+    } finally {
+      draftingRef.current = false
+      setDrafting(false)
+    }
+  }, [server, asking])
+
+  // Uploading -------------------------------------------------------------------------
+
+  const upload = useCallback(
+    async (options: UploadOptions = {}) => {
+      if (!server || RUNNING.has(shownRef.current.stage.kind)) return
+      // What goes up is what the panel shows at this press, whatever it shows by the time the render is done.
+      const chosen = options.sharing ?? sharingRef.current
+      const words: TrackText = { ...textRef.current, tags: [...textRef.current.tags] }
+      const picture = sceneRef.current
+
+      let kept = keptRef.current
+      // A render that clips waits for Upload anyway. A plain press renders again: the fix is the master fader.
+      if (kept?.clipped && !options.allowClipping) kept = null
+      // An upload Rails has keeps the sharing it was made with, so a press that says otherwise is another upload.
+      if (kept?.transfer && kept.transfer.sharing !== chosen) kept = null
+      keptRef.current = kept
+
+      stopReading()
+      setTransferring(true)
+      try {
+        if (kept) {
+          show({ kind: 'sending', sentBytes: kept.transfer?.offset ?? 0, totalBytes: kept.bytes.size }, true)
+        } else {
+          if (!canRenderRef.current) throw new Error(NOTHING_TO_RENDER)
+          show({ kind: 'rendering' }, true)
+          const file = await renderRef.current()
+          const overDb = overFullScaleDb(file.peak)
+          kept = {
+            bytes: new Blob([file.bytes], { type: file.type }),
+            type: file.type,
+            durationSec: file.durationSec,
+            clipped: overDb > 0 && !options.allowClipping,
+            transfer: null,
+          }
+          keptRef.current = kept
+          setRendered({ durationSec: file.durationSec, overDb })
+          if (kept.clipped) {
+            show({ kind: 'clipped', overDb }, true)
+            return
+          }
+          show({ kind: 'sending', sentBytes: 0, totalBytes: kept.bytes.size }, true)
+        }
+        const { bytes, type, durationSec } = kept
+        kept.clipped = false
+
+        if (!kept.transfer) {
+          // The piece goes up without a cover where this browser cannot make one.
+          const jpeg = await coverFile(picture).catch(() => null)
+          const made = await asking(() =>
+            server.create({
+              uid: crypto.randomUUID(),
+              ...words,
+              sharing: chosen,
+              byteSize: bytes.size,
+              contentType: type,
+              durationSec,
+              cover: jpeg,
+            }),
+          )
+          kept.transfer = { uid: made.uid, sharing: chosen, offset: made.bytesReceived, sliceBytes: SLICE_BYTES }
+          keep(made)
+          // Each public upload is a fresh choice.
+          setSharing('private')
+        }
+        const { transfer } = kept
+
+        await sendSlices(
+          (uid, offset, slice) => asking(() => server.sendSlice(uid, offset, slice)),
+          bytes,
+          transfer,
+          (landed) => {
+            if (landed) keep(landed)
+            show({ kind: 'sending', sentBytes: transfer.offset, totalBytes: bytes.size }, true)
+          },
+        )
+
+        // Rails has all of it: the render is let go, and what happens next is Rails' to say.
+        keptRef.current = null
+        setTransferring(false)
+        show({ kind: 'publishing' }, false)
+        await follow(server, transfer.uid)
+      } catch (error) {
+        // A sign-in that lapsed or a server that was not reached says nothing against the render: it is kept.
+        const carriesOn = keptRef.current !== null && (lapsed(error) || passing(error))
+        if (!carriesOn) keptRef.current = null
+        const why = carriesOn && passing(error) ? `${sentence(error)} ${CARRY_ON}` : sentence(error)
+        show({ kind: 'failed', error: why }, true)
+      } finally {
+        setTransferring(false)
+      }
+    },
+    [server, asking, follow, keep, setSharing, show, stopReading],
+  )
+
+  const canRetry =
+    !shown.own &&
+    latest !== null &&
+    latest.canRetry &&
+    (shown.stage.kind === 'failed' || shown.stage.kind === 'interrupted')
+  const canRetryRef = useRef(canRetry)
+  canRetryRef.current = canRetry
+
+  const retry = useCallback(async () => {
+    const failed = latestRef.current
+    if (!server || !failed || !canRetryRef.current || RUNNING.has(shownRef.current.stage.kind)) return
+    stopReading()
+    show({ kind: 'publishing' }, true)
+    try {
+      const again = await asking(() => server.retry(failed.uid, textRef.current, sharingRef.current))
+      keep(again)
+      setSharing('private')
+      show(stageOf(again), false)
+      if (isActive(again.status)) await follow(server, again.uid)
+    } catch (error) {
+      show({ kind: 'failed', error: sentence(error) }, false)
+    }
+  }, [server, asking, follow, keep, setSharing, show, stopReading])
+
+  // Leaving the page while the audio is rendered or on its way to Rails loses
+  // it. Once Rails has it, the upload goes on without the page.
+  useEffect(() => {
+    if (!transferring) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      // Older browsers ask only when this is set.
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [transferring])
+
+  const service = useMemo(() => {
+    if (!status) return null
+    const { connection: _connection, upload: _upload, ...rest } = status
+    return rest
+  }, [status])
+
+  return {
+    available: server !== null,
+    unavailable: server === null ? NO_SERVER : null,
+    signedIn,
+    service,
+    connection: status?.connection ?? null,
+    serviceError,
+    refresh,
+    disconnect,
+    text,
+    authors,
+    setText,
+    drafting,
+    draftError,
+    draft,
+    variation,
+    setVariation,
+    another,
+    scene,
+    coverJpeg: coverJpegNow,
+    sharing,
+    setSharing,
+    canRender,
+    stage: shown.stage,
+    latest,
+    rendered,
+    canRetry,
+    upload,
+    retry,
+  }
+}

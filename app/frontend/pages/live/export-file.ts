@@ -3,6 +3,17 @@
 
 import type { Bounce } from '@/audio/bounce'
 
+/** The piece rendered to a file. Export saves it and Upload sends it: there is one way of rendering. */
+export interface RenderedFile {
+  bytes: ArrayBuffer
+  name: string
+  /** Its media type, `audio/wav`. */
+  type: string
+  durationSec: number
+  /** Highest sample in the file, linear; above 1 the file clips. */
+  peak: number
+}
+
 /** What the header shows after an export: the file that was written, or why none was. */
 export interface ExportNote {
   kind: 'done' | 'error'

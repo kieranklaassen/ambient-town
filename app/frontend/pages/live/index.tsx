@@ -18,12 +18,13 @@ import {
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
-import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
+import { LiveMixProvider, Meter, themes } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
 import { bounce } from '@/audio/bounce'
 import { timelineSeconds } from '@/audio/chord-player'
+import { chordNames } from '@/audio/chords'
 import {
   anotherSeed,
   clampChance,
@@ -32,7 +33,7 @@ import {
   storeExportPasses,
   strokeSounds,
 } from '@/audio/passes'
-import { describeFactoryDevice, planarFromSample, renderSound } from '@/audio/factory'
+import { describeFactoryDevice, planarFromSample, presetById, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import {
   clampLiveControl,
@@ -67,7 +68,7 @@ import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeSampleIdFromUrl } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound, type DeviceChannel } from './device-strip'
 import ExportButton from './export-button'
-import { bounceFileName, exportDoneNote, saveFile, type ExportNote } from './export-file'
+import { bounceFileName, exportDoneNote, saveFile, type ExportNote, type RenderedFile } from './export-file'
 import { ChainBrowser, FACTORY_SAMPLE_ITEMS, PresetBrowser } from './factory-browser'
 import {
   chordPickDegree,
@@ -96,6 +97,8 @@ import SessionControls, { SignInCell, type SessionPanel } from './session-contro
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
+import { railsSoundcloudServer } from './soundcloud/server'
+import { useSoundcloud } from './soundcloud/use-soundcloud'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
@@ -204,6 +207,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const engineRef = useRef<LiveEngine | null>(null)
   // The Rails app is behind the page: there is somewhere to sign in and save. The static build has none.
   const [sessionServer] = useState(() => (agentServer !== undefined ? railsSessionServer() : null))
+  // It also holds the SoundCloud sign-in and sends a piece there.
+  const [soundcloudServer] = useState(() => (agentServer !== undefined ? railsSoundcloudServer() : null))
   // One surface for the page's life: it holds the stored mapping table (U27's
   // format-1 table included) before audio starts and binds to the engine once
   // there is one; every edit saves.
@@ -763,25 +768,37 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   /**
-   * Renders the field to a WAV file and hands it to the browser as a
-   * download: `passes` times round the loop, or as many as the Passes field says.
+   * Renders the field to a WAV file: `passes` times round the loop, or as
+   * many as the Passes field says. Export saves the file and Upload sends it.
    */
-  async function exportWav(passes?: number) {
+  async function renderPiece(passes?: number): Promise<RenderedFile> {
     const engine = engineRef.current
-    if (!engine || exporting) return
+    if (!engine) throw new Error('The sound is off: start it to render the piece.')
+    const result = await bounce(engine, {
+      passes: passes ?? exportPasses,
+      notes: {
+        held: noteRouter.latchedNotes,
+        chords: chords.playingPlan,
+      },
+    })
+    return {
+      bytes: result.wav,
+      name: bounceFileName(new Date()),
+      type: 'audio/wav',
+      durationSec: result.durationSec,
+      peak: result.peak,
+    }
+  }
+
+  /** Renders the field and hands the file to the browser as a download. */
+  async function exportWav(passes?: number) {
+    if (!engineRef.current || exporting) return
     setExporting(true)
     setExportNote(null)
     try {
-      const result = await bounce(engine, {
-        passes: passes ?? exportPasses,
-        notes: {
-          held: noteRouter.latchedNotes,
-          chords: chords.playingPlan,
-        },
-      })
-      const name = bounceFileName(new Date())
-      saveFile(result.wav, name, 'audio/wav')
-      setExportNote(exportDoneNote(name, result))
+      const file = await renderPiece(passes)
+      saveFile(file.bytes, file.name, file.type)
+      setExportNote(exportDoneNote(file.name, file))
     } catch (error) {
       setExportNote({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
     } finally {
@@ -1370,6 +1387,64 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Audio is running and there is something to render: a stroke, a held note or the chords.
   const canExport =
     started && (regions.some((region) => !region.muted) || latched.length > 0 || chords.tools.playing)
+
+  // SoundCloud: the connection, the text and the cover of the piece on the
+  // field, and its upload, in one place for the panel and the agent's tools.
+  // The chords are the piece's own, not where Drift has taken them this round.
+  const chordLabels = useMemo(
+    () => (chords.tools.playing ? chordNames(chordSetup, scale).map((name) => name.label) : []),
+    [chords.tools.playing, chordSetup, scale],
+  )
+  const coverPiece = useMemo(
+    () => ({
+      strokes: regions.map(({ sampleId, startSec, durationSec, row, rows, gainDb, muted }) => ({
+        startSec,
+        durationSec,
+        row,
+        rows,
+        gainDb,
+        muted,
+        brush: brushColours.get(sampleId) ?? 1,
+      })),
+      chords: chordLabels,
+      seed,
+    }),
+    [regions, brushColours, chordLabels, seed],
+  )
+  const coverPalette = useMemo(() => {
+    const theme = themes[scheme]
+    const brushes = ['brush-1', 'brush-2', 'brush-3', 'brush-4', 'brush-5', 'brush-6'] as const
+    // The ground is the paint field's own.
+    return { background: theme.sunken, ink: theme.text, brushes: brushes.map((brush) => theme[brush]) }
+  }, [scheme])
+  const loadedPreset = factory.presetId
+  useSoundcloud({
+    server: soundcloudServer,
+    signedIn,
+    // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
+    onSignedOut: () => void saved.refresh().catch(() => {}),
+    render: () => renderPiece(),
+    canRender: canExport,
+    piece: {
+      sessionName: saved.current?.name ?? null,
+      key: scale,
+      chords: chordLabels,
+      instrument: deviceName(instrumentId),
+      preset:
+        loadedPreset === null
+          ? null
+          : (presetById(loadedPreset)?.name ??
+            madeLibrary.presets.find((preset) => preset.id === loadedPreset)?.name ??
+            null),
+      sounds,
+      loopLengthSec: LOOP_LENGTH_SEC,
+      passes: exportPasses,
+      seed,
+      date: new Date(),
+    },
+    cover: coverPiece,
+    palette: coverPalette,
+  })
 
   /**
    * A press on the field takes the keys with it. The field keeps a press from
