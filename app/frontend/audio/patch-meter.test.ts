@@ -291,3 +291,28 @@ describe('renderTrial', () => {
     expect(Math.abs(given.channels[0][6 * RATE - 3])).toBeGreaterThan(0.01)
   })
 })
+
+describe('a chain fed a sound that was cut before it got here', () => {
+  it('fades the sound where it ends, whoever cut it', async () => {
+    // The agent's tool hands over six seconds of a longer sound, already cut: the cut is softened all the same.
+    const cut = tone(CHAIN_PREVIEW_INPUT_SECONDS, 0.25)
+    const dry = await renderTrial(DRY_CHAIN, context, { input: cut })
+    const end = CHAIN_PREVIEW_INPUT_SECONDS * RATE
+    const loudest = (from: number, to: number) => dry.channels[0].subarray(from, to).reduce((most, value) => Math.max(most, Math.abs(value)), 0)
+    expect(loudest(end - RATE, end - RATE / 2)).toBeCloseTo(0.25, 2)
+    // The last few milliseconds are all but gone, and nothing jumps to silence from full level.
+    expect(loudest(end - 48, end)).toBeLessThan(0.01)
+    expect(loudest(end, end + RATE)).toBe(0)
+    // The sound handed over is left as it was.
+    expect(Math.abs(cut.channels[0][end - 30])).toBeGreaterThan(0.01)
+  })
+
+  it('fades a sound shorter than six seconds where it ends, too', async () => {
+    const short = tone(2, 0.25)
+    const dry = await renderTrial(DRY_CHAIN, context, { input: short })
+    const end = 2 * RATE
+    const loudest = (from: number, to: number) => dry.channels[0].subarray(from, to).reduce((most, value) => Math.max(most, Math.abs(value)), 0)
+    expect(loudest(end - RATE, end - RATE / 2)).toBeCloseTo(0.25, 2)
+    expect(loudest(end - 48, end)).toBeLessThan(0.01)
+  })
+})
