@@ -82,8 +82,6 @@ interface UseLiveRecordingOptions {
   layerFadeDb: () => number
   transportRef: RefObject<TransportState>
   changeTransport: (next: TransportState) => void
-  /** How many rows the paint field shows. */
-  fieldRows: () => number
   /** Every take id in use, and a promise that the stored ones are among them. */
   takeIds: RefObject<Set<number>>
   takesReady: () => Promise<void>
@@ -125,7 +123,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
 
   /** Gives a pass its take: the next number, a colour, and the first free rows for the rest of the loop. */
   const begin = useCallback((pass: number, startSec: number): RecordingStroke => {
-    const { arrangement, takeIds, colourSample, fieldRows } = optionsRef.current
+    const { arrangement, takeIds, colourSample } = optionsRef.current
     const sampleId = nextTakeSampleId(takeIds.current)
     takeIds.current.add(sampleId)
     // Layers on their way to the field hold their rows too.
@@ -135,7 +133,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       sampleId,
       name: takeName(sampleId),
       colour: colourSample(sampleId),
-      row: takeRow(taken, startSec, LOOP_LENGTH_SEC - startSec, fieldRows()),
+      row: takeRow(taken, startSec, LOOP_LENGTH_SEC - startSec),
       rows: TAKE_ROWS,
       startSec,
       durationSec: 0,

@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_STROKE_ROWS,
   MAX_STROKE_ROWS,
+  ROOM_ROWS,
   SNAP_SEC,
   STROKE_GAIN_MAX_DB,
   STROKE_GAIN_MIN_DB,
@@ -166,23 +167,22 @@ function checkedAutomation(points: [number, number][]): AutomationPoint[] {
   return points.map(([t, value]): AutomationPoint => [t, value])
 }
 
-export function rowLimit(host: AgentHost, rows: number): number {
-  const fieldRows = host.state().fieldRows
-  return fieldRows === null ? Infinity : Math.max(0, fieldRows - rows)
+/** The lowest top row a stroke `rows` tall can have and still be whole inside the room. */
+export function rowLimit(rows: number): number {
+  return Math.max(0, ROOM_ROWS - rows)
 }
 
 /** The first row where a stroke of this span overlaps nothing; the top when the field is full there. */
 export function freeRow(strokes: readonly SampleRegion[], startSec: number, endSec: number, rows: number, limit: number): number {
   const busy = strokes.filter((stroke) => stroke.startSec < endSec && clipEndSec(stroke) > startSec)
-  const last = Number.isFinite(limit) ? limit : 64
-  for (let row = 0; row <= last; row += 1) {
+  for (let row = 0; row <= limit; row += 1) {
     if (busy.every((stroke) => stroke.row + stroke.rows <= row || stroke.row >= row + rows)) return row
   }
   return 0
 }
 
 /** Applies what a call gave to a stroke, through the same limits the handles on the field keep. */
-export function withFields(host: AgentHost, stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
+export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
   let next = stroke
   if (fields.durationSec !== undefined) {
     const durationSec = snap ? Math.max(SNAP_SEC, snapSec(fields.durationSec)) : fields.durationSec
@@ -198,7 +198,7 @@ export function withFields(host: AgentHost, stroke: SampleRegion, fields: Stroke
   }
   if (fields.rows !== undefined) next = { ...next, rows: clampRows(fields.rows) }
   if (fields.row !== undefined || fields.rows !== undefined) {
-    next = { ...next, row: Math.min(fields.row ?? next.row, rowLimit(host, next.rows)) }
+    next = { ...next, row: Math.min(fields.row ?? next.row, rowLimit(next.rows)) }
   }
   if (fields.reversed !== undefined && fields.reversed !== next.reversed) next = reverseClip(next)
   if (fields.offsetSec !== undefined) {
@@ -241,7 +241,7 @@ function fieldOf(host: AgentHost) {
   return {
     loopLengthSec: LOOP_LENGTH_SEC,
     snapSec: SNAP_SEC,
-    fieldRows: host.state().fieldRows,
+    fieldRows: ROOM_ROWS,
     depth: host.arrangement.snapshot.depth,
   }
 }
@@ -302,7 +302,7 @@ export const strokeTools: AgentTool[] = [
           sourceDurationSec: await sourceDuration(host, sound),
           rows: fields.rows,
         })
-        let stroke = withFields(host, base, { ...fields, row: undefined }, snap)
+        let stroke = withFields(base, { ...fields, row: undefined }, snap)
         const row =
           fields.row ??
           freeRow(
@@ -310,9 +310,9 @@ export const strokeTools: AgentTool[] = [
             stroke.startSec,
             clipEndSec(stroke),
             stroke.rows,
-            rowLimit(host, stroke.rows),
+            rowLimit(stroke.rows),
           )
-        stroke = { ...stroke, row: Math.min(row, rowLimit(host, stroke.rows)) }
+        stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
         sounds.set(sound.id, sound)
         painted.push(stroke)
       }
@@ -353,7 +353,7 @@ export const strokeTools: AgentTool[] = [
       const changed = new Map<string, SampleRegion>()
       for (const { strokeId, ...fields } of args.updates) {
         const stroke = changed.get(strokeId) ?? findStroke(host, strokeId)
-        changed.set(strokeId, withFields(host, stroke, fields, snap))
+        changed.set(strokeId, withFields(stroke, fields, snap))
       }
       host.arrangement.commit(
         host.arrangement.strokes.map((stroke) => changed.get(stroke.id) ?? stroke),

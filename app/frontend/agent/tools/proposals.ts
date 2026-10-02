@@ -115,7 +115,7 @@ export const proposalTools: AgentTool[] = [
           sourceDurationSec: await sourceDuration(host, sound),
           rows: fields.rows,
         })
-        let stroke = withFields(host, base, { ...fields, row: undefined }, snap)
+        let stroke = withFields(base, { ...fields, row: undefined }, snap)
         // Clear of what is painted and of what is already proposed, so ghosts do not pile up.
         const taken = [
           ...host.arrangement.strokes,
@@ -123,8 +123,8 @@ export const proposalTools: AgentTool[] = [
           ...proposed.map((entry) => entry.stroke),
         ]
         const row =
-          fields.row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(host, stroke.rows))
-        stroke = { ...stroke, row: Math.min(row, rowLimit(host, stroke.rows)) }
+          fields.row ?? freeRow(taken, stroke.startSec, clipEndSec(stroke), stroke.rows, rowLimit(stroke.rows))
+        stroke = { ...stroke, row: Math.min(row, rowLimit(stroke.rows)) }
         proposed.push({ stroke, note: (note ?? args.note)?.trim() || null })
       }
       const added = host.proposals.propose(proposed, agentName(context))

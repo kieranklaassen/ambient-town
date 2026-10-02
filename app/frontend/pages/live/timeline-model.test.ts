@@ -4,14 +4,19 @@ import {
   DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
   MAX_STROKE_ROWS,
+  MIN_ROW_PX,
   PLACEHOLDER_DURATION_SEC,
+  ROOM_ROWS,
+  ROW_PX,
   SNAP_SEC,
   STROKE_GAIN_MAX_DB,
   STROKE_GAIN_MIN_DB,
   advancePlayhead,
+  clampRow,
   clampRows,
   clampStrokeGainDb,
   createSampleRegion,
+  rowPxFor,
   snapSec,
   timeToX,
   xToTime,
@@ -91,6 +96,43 @@ describe('createSampleRegion', () => {
     expect(at(3.6, 2).row).toBe(4)
     expect(at(0, 9).rows).toBe(MAX_STROKE_ROWS)
     expect(at(0, 0).rows).toBe(1)
+  })
+
+  it('keeps a stroke whole inside the room', () => {
+    const at = (row: number, rows: number) =>
+      createSampleRegion({ sampleId: 1, name: 'p', url: '/u', startSec: 0, row, rows })
+    expect(at(99, 2).row).toBe(ROOM_ROWS - 2)
+    expect(at(ROOM_ROWS - 1, 4).row).toBe(ROOM_ROWS - 4)
+    expect(at(ROOM_ROWS - 1, 1).row).toBe(ROOM_ROWS - 1)
+  })
+})
+
+describe('clampRow', () => {
+  it('keeps the top row where the stroke still fits above the back wall', () => {
+    expect(clampRow(0, 2)).toBe(0)
+    expect(clampRow(-4, 2)).toBe(0)
+    expect(clampRow(ROOM_ROWS, 1)).toBe(ROOM_ROWS - 1)
+    expect(clampRow(ROOM_ROWS, 4)).toBe(ROOM_ROWS - 4)
+    expect(clampRow(7.4, 2)).toBe(7)
+    expect(clampRow(Number.NaN, 2)).toBe(0)
+  })
+})
+
+describe('rowPxFor', () => {
+  it('fits every row of the room into the pane, in whole pixels', () => {
+    expect(rowPxFor(ROOM_ROWS * 20)).toBe(20)
+    expect(rowPxFor(ROOM_ROWS * 20 + 23)).toBe(20)
+    expect(rowPxFor(340)).toBe(14)
+    expect(rowPxFor(900)).toBe(37)
+    for (const height of [200, 333, 480, 777]) {
+      expect(ROOM_ROWS * rowPxFor(height)).toBeLessThanOrEqual(height)
+      expect(height - ROOM_ROWS * rowPxFor(height)).toBeLessThan(ROOM_ROWS)
+    }
+  })
+
+  it('never draws a row too thin to take hold of, and has a height before the pane is measured', () => {
+    expect(rowPxFor(40)).toBe(MIN_ROW_PX)
+    expect(rowPxFor(0)).toBe(ROW_PX)
   })
 })
 

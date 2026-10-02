@@ -6,7 +6,6 @@ import { Stroke } from '@kieranklaassen/live-mix/react'
 import type { Proposal } from './proposals'
 import { strokeSize } from './timeline-clip'
 import { clipRepeats, levelWaveScale, passLengthSec, passSourceStartSec } from './timeline-clips'
-import { ROW_PX } from './timeline-model'
 
 /** What a ghost says on itself, after the sound's name. */
 const PROPOSED_TAGS = ['proposed'] as const
@@ -18,6 +17,8 @@ interface ProposedStrokeProps {
   /** Brush colour of the sound, 1 … 6. */
   brush: number
   pxPerSec: number
+  /** The height of one row of the room, which follows the pane. */
+  rowPx: number
   /** The pointer is over it: the toolbar's hint line is about this one. */
   hot: boolean
 }
@@ -27,9 +28,9 @@ interface ProposedStrokeProps {
  * ghost. It takes no pointer of its own; the field answers presses on it by
  * where they land, so a ghost never comes between the pointer and the tool.
  */
-export default function ProposedStroke({ proposal, peaks, analysis, brush, pxPerSec, hot }: ProposedStrokeProps) {
+export default function ProposedStroke({ proposal, peaks, analysis, brush, pxPerSec, rowPx, hot }: ProposedStrokeProps) {
   const { stroke } = proposal
-  const { width, height } = strokeSize(stroke, pxPerSec)
+  const { width, height } = strokeSize(stroke, pxPerSec, rowPx)
   const pass = passLengthSec(stroke)
   const from = passSourceStartSec(stroke) ?? stroke.offsetSec
 
@@ -44,7 +45,7 @@ export default function ProposedStroke({ proposal, peaks, analysis, brush, pxPer
     <Stroke
       aria-hidden="true"
       className="al-proposed-stroke"
-      style={{ left: stroke.startSec * pxPerSec, top: stroke.row * ROW_PX }}
+      style={{ left: stroke.startSec * pxPerSec, top: stroke.row * rowPx }}
       width={width}
       height={height}
       brush={brush}

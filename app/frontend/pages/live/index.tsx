@@ -126,7 +126,6 @@ import { useLiveShortcuts } from './use-live-shortcuts'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
 import { useTakes } from './use-takes'
-import { DEFAULT_FIELD_ROWS } from './take-rows'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
 
@@ -226,7 +225,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
-  const [fieldRows, setFieldRows] = useState<number | null>(null)
   const agent = useAgent({ server: agentServer ?? null, storage: browserStorage() })
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
@@ -731,10 +729,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
 
   // Recording the live input ---------------------------------------------------
 
-  // How many rows the field shows; a take is laid on the first free ones.
-  const fieldRowsRef = useRef(DEFAULT_FIELD_ROWS)
-  fieldRowsRef.current = fieldRows ?? DEFAULT_FIELD_ROWS
-
   const recording = useLiveRecording({
     engineRef,
     arrangement,
@@ -748,7 +742,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     layerFadeDb: input.layerFadeNow,
     transportRef,
     changeTransport,
-    fieldRows: () => fieldRowsRef.current,
     takeIds: takes.ids,
     takesReady: takes.ready,
     colourSample,
@@ -1425,7 +1418,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     startSec,
     zoom,
     follow: followState,
-    fieldRows,
     saveState,
     unplayable: unplayableNote,
     tool,
@@ -1850,7 +1842,6 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
-          onFieldRows={setFieldRows}
           recording={recording.strokes}
           proposals={proposed}
           onProposalKeep={(id) => keepProposals([id])}

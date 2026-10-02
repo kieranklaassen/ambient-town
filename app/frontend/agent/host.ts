@@ -84,8 +84,6 @@ export interface AgentPageState {
   zoom: number
   /** Whether the timeline keeps the playhead in view; `held` is on but waiting after a scroll or an edit. */
   follow: FollowState
-  /** How many rows the paint field shows; null until it has been laid out. */
-  fieldRows: number | null
   saveState: SaveState
   /** Set when the saved arrangement could not be played here and the engine started on an empty one. */
   unplayable: string | null

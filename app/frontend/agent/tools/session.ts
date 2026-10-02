@@ -5,7 +5,7 @@ import { chordNames } from '@/audio/chords'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { SCHEMES } from '@/pages/live/scheme-switch'
-import { SNAP_SEC } from '@/pages/live/timeline-model'
+import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
 import { agentGuide } from '../guide'
 import type { AgentHost } from '../host'
@@ -79,7 +79,7 @@ export function describeState(host: AgentHost) {
     timeline: {
       strokes: strokes.length,
       proposals: proposed,
-      fieldRows: state.fieldRows,
+      fieldRows: ROOM_ROWS,
       depth,
       sounds: sounds.map((sound) => ({ soundId: sound.sampleId, name: sound.name, strokes: sound.strokes })),
       canUndo,
