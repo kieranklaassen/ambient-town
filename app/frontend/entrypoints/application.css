@@ -308,6 +308,40 @@
   height: auto;
 }
 
+/*
+  A plate's presets, move and remove cells show while it is pointed at, has
+  the focus or is open. A finger points at nothing, and a press on a knob
+  gives it no focus in Safari, so on a touch screen they are always there.
+*/
+@media (hover: none) {
+  .workstation-shell .lm-plate .lm-plate__tools {
+    display: flex;
+  }
+}
+
+/*
+  Under a finger a strip's fader and its pan line take a press that lands
+  just beside them: the track is 14px or 8px across, and a finger is not that
+  exact. The room is the track's own, so the press is the track's and the
+  value is still read against the track itself. The pan line gets the rest of
+  its own row and no more: the row under it is Mute and Solo.
+*/
+@media (pointer: coarse) {
+  .al-strip .lm-fader--vertical .lm-fader__track::after,
+  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after {
+    position: absolute;
+    content: '';
+  }
+
+  .al-strip .lm-fader--vertical .lm-fader__track::after {
+    inset: 0 -8px;
+  }
+
+  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after {
+    inset: -6px 0;
+  }
+}
+
 @layer base {
   html,
   body,

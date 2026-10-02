@@ -709,13 +709,13 @@ function AddEffect({
             )
           })}
         </ChipRow>
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 @max-[479px]:flex-col">
           <div
             id={`${panelId}-list`}
             role="listbox"
             aria-label="Effects"
-            // On a panel too narrow for both, the list has the width and the detail waits for a wider screen.
-            className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:border-r-0"
+            // On a panel too narrow for both, the list has the width, and the detail is its name and its action under the list.
+            className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:shrink @max-[479px]:border-r-0"
             data-testid="pick-list"
             data-warm-list=""
             {...infoProps(
@@ -842,7 +842,8 @@ function AddEffect({
             )}
           </div>
           <div
-            className="flex min-w-0 flex-1 flex-col overflow-hidden @max-[479px]:hidden"
+            // Under the list on a narrow panel: the picked effect's name and the cell that adds it, which a finger has no return key for.
+            className="flex min-w-0 flex-1 flex-col overflow-hidden @max-[479px]:flex-none @max-[479px]:border-t @max-[479px]:border-al-border @max-[479px]:[&>:not(:first-child):not(:last-child)]:hidden"
             data-testid="pick-detail"
             {...infoProps(
               'About the effect',
@@ -958,7 +959,7 @@ function AddEffect({
                 {action}
               </ActionCell>
               <p
-                className="flex h-5 items-center gap-[5px] px-1.5 text-[9px] text-al-dim"
+                className="flex h-5 items-center gap-[5px] px-1.5 text-[9px] text-al-dim @max-[479px]:hidden"
                 {...infoProps(
                   'Add and keep open',
                   infoText(
