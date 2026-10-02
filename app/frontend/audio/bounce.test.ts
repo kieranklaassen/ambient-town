@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  DEFAULT_SPACE,
   ScoreDocument,
   decodeWav,
   holdRenderAt,
@@ -84,6 +85,7 @@ import {
   type LiveEngineDeviceOptions,
 } from './live-engine'
 import { midiToFrequency } from './midi'
+import { MEDIUM_DEVICE, NO_VIBE, VIBE_META, vibeMedium, vibeRoom, type VibeSetting } from './vibes'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -712,6 +714,107 @@ const allPosted = (node: { port: { posted: { calls: unknown[][] } } }) =>
 /** The notes a node was sent, without the `sync` that follows each group and the `dispose` that ends the render. */
 const posted = (node: { port: { posted: { calls: unknown[][] } } }) =>
   allPosted(node).filter((message) => message.type !== 'sync' && message.type !== 'dispose')
+
+describe('bounce with a vibe', () => {
+  const made: { context: BaseAudioContext; params: Readonly<Record<string, number>> }[] = []
+  /** The engine's own devices plus a medium that records where and how it was made. */
+  const withMedium = (): LiveEngineDeviceOptions => ({
+    ...devices,
+    register: (registry) => {
+      registry.register(
+        {
+          id: MEDIUM_DEVICE,
+          name: 'Patina',
+          kind: 'wasm',
+          category: 'texture',
+          version: 1,
+          params: { drive: { id: 1, name: 'Drive', min: 0, max: 1, default: 0, taper: 'linear', unit: '' } },
+          create: async (context, { params = {} }) => {
+            made.push({ context, params })
+            const node = context.createGain()
+            const values: Record<string, number> = { ...params }
+            return {
+              id: MEDIUM_DEVICE,
+              input: node,
+              output: node,
+              params: {},
+              setParam: (name: string, value: number) => {
+                values[name] = value
+              },
+              getParam: (name: string) => values[name] ?? 0,
+              bypass: false,
+              latencySec: 0,
+              dispose: () => {},
+            }
+          },
+        },
+        { replace: true },
+      )
+    },
+  })
+
+  async function buildIn(vibe: VibeSetting) {
+    made.length = 0
+    const { LiveEngine } = await import('./live-engine')
+    const ctx = createMockContext({ sampleRate: SAMPLE_RATE })
+    const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, withMedium())
+    await live.loadSample(7, new ArrayBuffer(4))
+    // A stroke far enough back to be sent into the room.
+    await paint(live, clip('a', 7, 0, { spaceDb: -6 }))
+    await edit(live, { type: 'score.setMeta', patch: { [VIBE_META]: { ...vibe } } })
+    await live.whenVibeSettled()
+    return { ctx, live }
+  }
+
+  it('captures the vibe with the mix', async () => {
+    const { live } = await buildIn({ id: 'tape', amount: 0.5 })
+    expect(captureMix(live).vibe).toEqual({ id: 'tape', amount: 0.5 })
+    expect(captureMix((await build()).live).vibe).toEqual(NO_VIBE)
+  })
+
+  it('puts the file on the vibe’s medium, set as the vibe says from the first frame', async () => {
+    const vibe = { id: 'tape', amount: 0.5 }
+    const { live } = await buildIn(vibe)
+    // One for the engine that is playing.
+    expect(made).toHaveLength(1)
+    await bounce(live, { devices: withMedium(), createContext })
+    const [rendered] = offline
+    expect(made).toHaveLength(2)
+    expect(made[1].context).toBe(rendered)
+    expect(made[1].params).toEqual(vibeMedium(vibe))
+  })
+
+  it('sends the strokes of the file into the vibe’s room', async () => {
+    const fog = { id: 'fog', amount: 1 }
+    const { live } = await buildIn(fog)
+    await bounce(live, { devices: withMedium(), createContext })
+    const [inFog] = offline
+    expect(inFog.convolvers).toHaveLength(1)
+    const room = { ...DEFAULT_SPACE, ...vibeRoom(fog) }
+    expect(inFog.convolvers[0].buffer?.duration).toBeGreaterThan(room.decaySec)
+    // Fog is a room alone: nothing drives what goes into it, and no medium is made for the file.
+    expect(inFog.shapers).toHaveLength(0)
+    expect(made).toHaveLength(0)
+
+    offline = []
+    const grit = await buildIn({ id: 'grit', amount: 1 })
+    await bounce(grit.live, { devices: withMedium(), createContext })
+    const [inGrit] = offline
+    // Grit drives what goes into the room, which is as long as the stock one.
+    expect(inGrit.shapers).toHaveLength(1)
+    expect(inGrit.convolvers[0].buffer?.duration).toBeLessThan(inFog.convolvers[0].buffer!.duration)
+  })
+
+  it('renders a clean piece with no medium and the stock room', async () => {
+    const { live } = await buildIn(NO_VIBE)
+    await bounce(live, { devices: withMedium(), createContext })
+    const [rendered] = offline
+    expect(made).toHaveLength(0)
+    expect(rendered.shapers).toHaveLength(0)
+    expect(rendered.delays).toHaveLength(0)
+    expect(rendered.convolvers).toHaveLength(1)
+  })
+})
 
 describe('unrollPasses', () => {
   const strip = { inputGain: 1, level: 1, pan: 0, mute: false, solo: false }

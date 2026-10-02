@@ -126,7 +126,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
-import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
+import { droppedStroke, isAllowedSampleUrl, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { railsSoundcloudServer } from './soundcloud/server'
@@ -150,7 +150,6 @@ import SettingsMenu from './settings-menu'
 import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
-  applySourceDuration,
   duplicateClip,
   effectiveFades,
   eraseSpan,
@@ -166,7 +165,6 @@ import {
   SNAP_SEC,
   clampRow,
   clampRows,
-  createSampleRegion,
   snapSec,
   type SampleRegion,
 } from './timeline-model'
@@ -305,6 +303,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     age,
     markers,
     bpm,
+    vibe,
     canUndo,
     canRedo,
     saveState,
@@ -521,6 +520,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   const {
     shellRef,
+    barRef,
     layout,
     stripView,
     setStripView,
@@ -2016,23 +2016,62 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     takeKey: mapping.takeKey,
   })
 
-  function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
-    const info = sampleInfo.get(sample.sampleId)
-    const region = createSampleRegion({
-      sampleId: sample.sampleId,
+  // A sample being dragged out of the browser: the field draws it as the stroke it will be.
+  const [sampleDrag, setSampleDrag] = useState<DraggedSample | null>(null)
+
+  /** A browser row was pressed: its sound is read now, so a drag that follows carries its waveform. */
+  function grabSample(sample: SampleItem) {
+    void ensureSampleLoaded(sample.id, sample.url).catch(() => {
+      // Unreachable sample: it can still be dragged, at the length known for it.
+    })
+  }
+
+  function changeSampleDrag(dragged: { sample: SampleItem; durationSec: number | null } | null) {
+    if (!dragged) {
+      setSampleDrag(null)
+      return
+    }
+    const { sample, durationSec } = dragged
+    grabSample(sample)
+    setSampleDrag({
+      sampleId: sample.id,
       name: sample.name,
       url: sample.url,
-      startSec,
-      row,
+      durationSec,
       rows: brushRows,
+      // The colour is the sound's from here on, as when it is picked as the brush.
+      colour: colourSample(sample.id),
     })
-    ensureSound(sample.sampleId, sample.name, sample.url)
-    // A sample decoded earlier lands at its real length straight away.
-    arrangement.commit(
-      [...arrangement.strokes, info ? applySourceDuration(region, info.durationSec) : region],
-      'Drop sample',
+  }
+
+  // A drag can end where the row that started it never hears of it (the list
+  // changed under it, the drop landed in another window): the page's own end.
+  useEffect(() => {
+    if (!sampleDrag) return
+    const end = () => setSampleDrag(null)
+    window.addEventListener('dragend', end)
+    window.addEventListener('drop', end)
+    return () => {
+      window.removeEventListener('dragend', end)
+      window.removeEventListener('drop', end)
+    }
+  }, [sampleDrag])
+
+  function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
+    // A sample decoded earlier lands at its real length straight away, and one
+    // whose length is known from its recipe or its recording at that length.
+    const region = droppedStroke(
+      sample,
+      { startSec, row, rows: sampleDrag?.sampleId === sample.sampleId ? sampleDrag.rows : brushRows },
+      {
+        decodedSec: sampleInfo.get(sample.sampleId)?.durationSec ?? null,
+        knownSec: soundEntries.find((entry) => entry.id === sample.sampleId)?.durationSec ?? null,
+      },
     )
+    ensureSound(sample.sampleId, sample.name, sample.url)
+    arrangement.commit([...arrangement.strokes, region], 'Drop sample')
     setSelectedId(region.id)
+    setSampleDrag(null)
   }
 
   // The ref does not re-render; `started` flips once the engine exists.
@@ -2309,16 +2348,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           />
         </AgentWindow>
         <header
-          className="workstation-region al-bar sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-stretch border-b border-al-rule bg-al-panel text-[11px]"
+          className="workstation-region sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
+          data-rows={layout.headerRows}
+          data-testid="top-bar"
           {...infoProps(
             'Top bar',
-            'Playing and recording on the left, then undo and redo. On the right: export, upload, the output level, the info view, the agent and the settings. Notes about the audio, exports and uploads show in between.',
+            'Playing and recording on the left, then the key, undo and redo, and saving. On the right: the seed, export, upload, the output level, the mapping modes, the info view, the agent and the settings. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
           )}
         >
-          {/* Under 1840 px the bar is full: the name gives its place to Link and the tempo, and the light stays. */}
+         {/* The cells wrap where the window is too narrow for one row; the bar takes the rows they need. */}
+         <div ref={barRef} className="al-bar al-topbar">
           <div
-            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1 max-[1840px]:w-auto"
+            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1"
             {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
           >
             <span
@@ -2328,7 +2370,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
             <h1
-              className="truncate text-[11px] font-normal text-al-text max-[1840px]:hidden"
+              className="truncate text-[11px] font-normal text-al-text"
               {...infoProps(
                 'Ambient Town',
                 'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
@@ -2381,7 +2423,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPanelChange={setSessionPanel}
             onSave={saveSession}
           />
-          <div className="flex min-w-0 flex-1 items-center justify-end">
+          <div className="al-topbar__notes">
             {audioStatus === 'held' && (
               <p
                 className="truncate px-1.5 text-[10px] text-al-muted"
@@ -2516,6 +2558,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               Retry
             </button>
           )}
+          {/* The right half stays together: it goes onto the next row as one. */}
+          <div className="al-topbar__end">
           <SeedControl
             seed={seed}
             onSeedChange={(next) => arrangement.setSeed(next)}
@@ -2648,6 +2692,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 : undefined
             }
           />
+          </div>
+         </div>
         </header>
 
         <SampleBrowser
@@ -2717,6 +2763,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onStop={stopSample}
           brushSampleId={brushSample?.id ?? null}
           onPickBrush={pickBrush}
+          onGrab={grabSample}
+          onDragChange={changeSampleDrag}
           brushColours={brushColours}
           inPiece={samplesInPiece}
           sampleInfo={sampleInfo}
@@ -2784,6 +2832,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           playing={transport === 'playing'}
           onFollowHold={holdFollow}
           onDropSample={handleDropSample}
+          dragged={sampleDrag}
           onClipAdd={addClip}
           onClipChange={changeClip}
           onClipRemove={removeClip}
@@ -2872,6 +2921,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               age={age}
               onAgeChange={(rows) => arrangement.setAge(rows)}
+              vibe={vibe}
+              onVibeChange={(change) => arrangement.setVibe(change)}
               mixShown={stripView === 'mix'}
               onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
               proposed={proposed.length}

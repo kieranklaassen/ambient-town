@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-149 things a person can do: 143 an agent can do too, through 113 tools, and 6 only a person can.
+150 things a person can do: 144 an agent can do too, through 114 tools, and 6 only a person can.
 
 <!-- summary:end -->
 
@@ -261,6 +261,7 @@ A new control needs its tool and its row:
 | Select a stroke | Timeline click | `select_stroke` |  |
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
+| Pick the vibe of the piece and how much of it there is | Paint toolbar, Vibe | `set_vibe` | get_state reports the vibe. |
 | Set how fast strokes left alone sink through the room and fade | Paint toolbar, Age | `set_age` | Ageing happens as the loop plays, for a person and an agent alike; list_strokes says how many passes each stroke has left. |
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
 | Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
@@ -304,7 +305,7 @@ A new control needs its tool and its row:
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, pick its preset, bypass it | Effect panel | `update_effect` |  |
-| Reorder effects | Effect panel ◂ ▸; drag | `move_effect` |  |
+| Reorder effects | Effect panel ◂ ▸; drag its title bar | `move_effect` |  |
 | Remove an effect | Effect panel × | `remove_effect` |  |
 
 ### Plug-ins (desktop app)
@@ -461,6 +462,7 @@ A new control needs its tool and its row:
 | `clear_strokes` | Clear the field |  |
 | `set_depth` | Set the depth of the field |  |
 | `set_age` | Set how fast strokes age |  |
+| `set_vibe` | Set the vibe of the piece |  |
 | `select_stroke` | Select a stroke |  |
 | `set_paint_tool` | Pick the paint tool |  |
 | `set_brush` | Pick the brush |  |

@@ -14,12 +14,6 @@ interface SeedControlProps {
   onNewSeed: () => void
 }
 
-/**
- * Under this width the header keeps the fields and drops the words beside them, so nothing is pushed off its end.
- * Narrower still, Reseed goes too: the field and undo are left.
- */
-const NARROW_HIDDEN = 'max-[1269px]:hidden'
-
 // No spinner, as the toolbar's number fields have none: it would take half the cell. The arrow keys still step.
 const NUMBER_FIELD =
   'al-field [appearance:textfield] px-1 font-mono text-[10px] tabular-nums [&::-webkit-inner-spin-button]:appearance-none'
@@ -38,7 +32,7 @@ export function SeedControl({ seed, onSeedChange, onNewSeed }: SeedControlProps)
         className="flex shrink-0 items-center pl-1.5 text-[10px] text-al-muted"
         title={`The seed of this piece, ${SEED_MIN} to ${SEED_MAX}: what everything left to chance is drawn from. One seed always plays the same passes; another is another take of the same piece. Saved with the piece.`}
       >
-        <span className={`pr-1 whitespace-nowrap ${NARROW_HIDDEN}`}>Seed</span>
+        <span className="pr-1 whitespace-nowrap">Seed</span>
         <input
           type="number"
           min={SEED_MIN}
@@ -67,7 +61,7 @@ export function SeedControl({ seed, onSeedChange, onNewSeed }: SeedControlProps)
           setDraft(null)
           onNewSeed()
         }}
-        className="al-cell w-11 border-l border-r-0 max-[1159px]:hidden"
+        className="al-cell w-11 border-l border-r-0"
         data-testid="seed-new"
         {...infoProps(
           'Reseed',
@@ -101,7 +95,7 @@ export function ExportPasses({ passes, onPassesChange, disabled = false }: Expor
       className="flex shrink-0 items-center border-l border-al-border pl-1.5 text-[10px] text-al-muted"
       title={`How many passes of the loop the export holds, 1 to ${MAX_EXPORT_PASSES}, from the piece's first: ${passes} ${passes === 1 ? 'pass is' : 'passes are'} ${seconds} s${passes > 1 ? ` (${minutes} min)` : ''} and the tail. Strokes left to chance and drifting chords change from pass to pass as they do live, the same way every time for one seed.`}
     >
-      <span className={`pr-1 whitespace-nowrap ${NARROW_HIDDEN}`}>Passes</span>
+      <span className="pr-1 whitespace-nowrap">Passes</span>
       <input
         type="number"
         min={1}

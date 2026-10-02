@@ -27,6 +27,8 @@ export interface WorkstationPaneIntent {
   agentCols?: number
   /** Whether the info view shows in the bottom left corner; absent means it does not. */
   infoView?: boolean
+  /** The rows the top bar's cells wrap onto at this width; absent means one. */
+  headerRows?: number
 }
 
 export interface WorkstationLayout {
@@ -68,6 +70,8 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
 
 /** The header is one row of the module. */
 export const HEADER_ROWS = 1
+/** The most rows the top bar takes from the field, however narrow the window. */
+export const MAX_HEADER_ROWS = 4
 /** Six columns of the module: room for a sample's swatch, icon, name and length. */
 export const DEFAULT_BROWSER_COLS = 12
 /** A one-row title bar over six rows of controls: two rows of knobs, three cells each. */
@@ -215,7 +219,12 @@ export function layoutWorkstation(
 
   const colCount = Math.max(MIN_BROWSER_COLS + MIN_TIMELINE_COLS, Math.floor(size.widthPx / cellPx))
   const rowCount = Math.floor(size.heightPx / cellPx)
-  const headerRows = HEADER_ROWS
+  // The top bar is as many rows as its cells wrap onto, while the field keeps its least under it.
+  const headerRows = clamp(
+    Math.round(intent.headerRows ?? HEADER_ROWS),
+    HEADER_ROWS,
+    Math.max(HEADER_ROWS, Math.min(MAX_HEADER_ROWS, rowCount - MIN_TIMELINE_ROWS - MIN_DEVICE_ROWS)),
+  )
   const minBodyRows = MIN_TIMELINE_ROWS + MIN_DEVICE_ROWS
   if (rowCount < headerRows + minBodyRows) return fallbackLayout(intent)
 

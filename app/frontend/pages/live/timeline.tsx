@@ -42,7 +42,8 @@ import {
 import { KeepGhost, keepGhostInfo } from './keep-ghost'
 import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
-import { readSampleDragData, type SampleDragPayload } from './sample-drag'
+import { readSampleDragData, type DraggedSample, type SampleDragPayload } from './sample-drag'
+import { DraggedStroke, FloatingStroke, useSampleDragGhost } from './sample-drag-ghost'
 import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
 import TimelineClip from './timeline-clip'
 import {
@@ -57,6 +58,7 @@ import {
   type ClipFades,
 } from './timeline-clips'
 import {
+  DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
   ROOM_ROWS,
   dragSnapSec,
@@ -316,6 +318,8 @@ interface TimelineProps {
   /** The view was scrolled by hand, or a stroke was taken hold of: following waits. */
   onFollowHold: (reason: 'scroll' | 'edit') => void
   onDropSample: (sample: SampleDragPayload, startSec: number, row: number) => void
+  /** A sample on its way here from the browser: it is drawn as the stroke it will be, where it would land. */
+  dragged?: DraggedSample | null
   onClipAdd: (clip: SampleRegion) => void
   onClipChange: (clip: SampleRegion) => void
   onClipRemove: (clipId: string) => void
@@ -377,6 +381,7 @@ export default function Timeline({
   playing,
   onFollowHold,
   onDropSample,
+  dragged = null,
   onClipAdd,
   onClipChange,
   onClipRemove,
@@ -675,12 +680,23 @@ export default function Timeline({
     }
   }
 
+  // A sample being dragged in from the browser: where it would land, and the stroke it would be.
+  const carried = useSampleDragGhost({
+    dragged,
+    decodedSec: dragged ? (sampleInfo.get(dragged.sampleId)?.durationSec ?? null) : null,
+    laneRef,
+    viewRef,
+    rowPx,
+  })
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
     const payload = readSampleDragData(event.dataTransfer)
     const at = locate(event)
     if (!payload || !at) return
-    onDropSample(payload, snapSec(at.sec), paintRow(at.y, brush?.rows ?? 2, rowPx))
+    // The stroke shown during the drag is the size the drop makes it.
+    const rows = dragged?.sampleId === payload.sampleId ? dragged.rows : (brush?.rows ?? DEFAULT_STROKE_ROWS)
+    onDropSample(payload, snapSec(at.sec), paintRow(at.y, rows, rowPx))
   }
 
   function handleFieldPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -1115,7 +1131,7 @@ export default function Timeline({
                   data-testid="timeline-surface"
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
-                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && (
+                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && !carried.place && (
                     <p
                       // Over the part of the loop that is in the pane, however far in it is zoomed.
                       className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
@@ -1242,6 +1258,16 @@ export default function Timeline({
                         hot={proposal.id === hotProposal}
                       />
                     ))}
+                  {pxPerSec > 0 && dragged && carried.stroke && carried.place && (
+                    <DraggedStroke
+                      stroke={carried.stroke}
+                      peaks={sampleInfo.get(dragged.sampleId)?.peaks ?? null}
+                      analysis={sampleInfo.get(dragged.sampleId)?.analysis ?? null}
+                      brush={dragged.colour}
+                      pxPerSec={pxPerSec}
+                      rowPx={rowPx}
+                    />
+                  )}
                   {eraseSpan && (
                     <div
                       aria-hidden="true"
@@ -1310,6 +1336,21 @@ export default function Timeline({
           )}
         </div>
       </div>
+      {pxPerSec > 0 && dragged && carried.stroke && !carried.place && (
+        // Not over the field yet: the stroke hangs from the pointer, over every pane.
+        <FloatingStroke host={carried.host}>
+          <DraggedStroke
+            stroke={carried.stroke}
+            peaks={sampleInfo.get(dragged.sampleId)?.peaks ?? null}
+            analysis={sampleInfo.get(dragged.sampleId)?.analysis ?? null}
+            brush={dragged.colour}
+            pxPerSec={pxPerSec}
+            rowPx={rowPx}
+            floating
+            strokeRef={carried.floatRef}
+          />
+        </FloatingStroke>
+      )}
     </section>
   )
 }

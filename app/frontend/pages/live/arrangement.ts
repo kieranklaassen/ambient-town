@@ -25,10 +25,11 @@
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
 // stroke moved. So is how much a stroke's height on the field does to its
-// sound (the depth, `paint-depth.ts`), and how fast strokes left alone sink
-// through the room and fade (`stroke-age.ts`). The seed everything left to
-// chance is drawn from is the document's own `transport.seed`, and a stroke's
-// chance of sounding on a pass is its clip's `chance` (`audio/passes.ts`).
+// sound (the depth, `paint-depth.ts`), how fast strokes left alone sink
+// through the room and fade (`stroke-age.ts`), and the vibe of the piece
+// (`audio/vibes.ts`). The seed everything left to chance is drawn from is the
+// document's own `transport.seed`, and a stroke's chance of sounding on a pass
+// is its clip's `chance` (`audio/passes.ts`).
 //
 // Age is the one thing that changes strokes without anyone's hand on them,
 // so it is written as the app's own amendment: no undo step, and nothing an
@@ -92,6 +93,14 @@ import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_BPM, beatSecAt, clampBpm, roundBeat, setFieldTempo } from '@/audio/tempo'
+import {
+  VIBE_META,
+  clampVibeAmount,
+  isVibeId,
+  readVibe,
+  sameVibe,
+  type VibeSetting,
+} from '@/audio/vibes'
 import { markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
@@ -595,6 +604,8 @@ export interface ArrangementSnapshot {
   markers: readonly Marker[]
   /** The field's tempo, in beats a minute: the loop is sixteen bars of it. */
   bpm: number
+  /** The vibe of the piece: which one, and how much of it. */
+  vibe: VibeSetting
   canUndo: boolean
   canRedo: boolean
 }
@@ -667,6 +678,8 @@ const TEMPO_EDITS_PER_SEQ = 2 ** 20
 
 /** The gesture depth changes share when no other one is open. */
 const DEPTH_GESTURE = 'depth'
+/** The gesture changes of the vibe's amount share when no other one is open. */
+const VIBE_AMOUNT_GESTURE = 'vibe-amount'
 
 /** True when nothing a person can change on a stroke differs between the two. */
 function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
@@ -725,6 +738,7 @@ export class Arrangement {
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
+  private readonly vibeEntry = new MetaEntry(VIBE_META, readVibe)
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
 
@@ -772,6 +786,7 @@ export class Arrangement {
       age: ageRowsOf(score),
       markers: this.markersEntry.of(score),
       bpm: tempoOf(score),
+      vibe: this.vibeEntry.of(score),
       canUndo,
       canRedo,
     }
@@ -788,6 +803,7 @@ export class Arrangement {
       previous.age === next.age &&
       previous.markers === next.markers &&
       previous.bpm === next.bpm &&
+      previous.vibe === next.vibe &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
     this.snapshotValue = unchanged ? previous : next
@@ -992,6 +1008,31 @@ export class Arrangement {
     if (sameJson(markersToJson(this.markersEntry.of(score)), next)) return
     // With the tempo their seconds are at: a change of tempo keeps them on their beats.
     this.setMeta(MARKERS_META, { ...next, bpm: tempoOf(score) }, label)
+  }
+
+  /**
+   * The vibe of the piece (`audio/vibes.ts`): the room strokes further back
+   * are sent into and the medium the mix is put on. Picking another vibe is
+   * an undo step. Changes of the amount that follow one another with no
+   * other edit between them undo together, like the depth: stepping it to
+   * where it sounds right is one undo. A vibe the app does not know is
+   * refused, and nothing changes.
+   */
+  setVibe(change: Partial<VibeSetting>): void {
+    const current = this.vibeEntry.of(this.document.score)
+    if (change.id !== undefined && !isVibeId(change.id)) return
+    const next: VibeSetting = {
+      id: change.id ?? current.id,
+      amount: change.amount === undefined ? current.amount : clampVibeAmount(change.amount),
+    }
+    if (sameVibe(next, current)) return
+    if (next.id !== current.id) {
+      this.setMeta(VIBE_META, { ...next }, 'Change vibe')
+      return
+    }
+    const label = 'Change vibe amount'
+    const op: Operation = { type: 'score.setMeta', patch: { [VIBE_META]: { ...next } } }
+    this.document.apply(op, { gesture: this.gesture ?? VIBE_AMOUNT_GESTURE, label })
   }
 
   /**

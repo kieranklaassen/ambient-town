@@ -27,9 +27,11 @@ What is painted lives in one live-mix score document (`app/frontend/pages/live/a
 
 With the select tool a stroke shows what can be taken hold of (`app/frontend/pages/live/use-clip-drag.ts` says where each is): a knob on each top corner for the fades, a grip at each end for the trims, and a line across it for its own level, with a grip on the line beside the stroke's name (in the middle of a stroke that shows none). Dragging that grip down turns the one stroke down, half a dB a pixel from +6 dB to −36 dB, with the value beside it while it is held, and the stroke's waveform is drawn smaller with it (half its height every 10 dB), so a quieter stroke looks quieter. A double-click on the grip puts it back at 0 dB, and **Level** in the toolbar is the same number. The dB a stroke shows after its name is its brush size and its level together. The level adds to what the brush size and the stroke's place in the depth give, and it is saved, undone and in the export like them (the clip's `gainDb`); the mixer strip still sets the whole sound. On a stroke too short for the grip to sit clear of the fade knobs and the trim grips it is left off, and **Level** still sets it.
 
-The paint toolbar is two rows (`app/frontend/pages/live/paint-toolbar.tsx`): the tools, the brush, what the tool does, **Depth** and **Mix** on the first, and the picked stroke on the second, with its name, fades, level and actions. The second row stays when nothing is picked, so the field does not move, and nothing is pushed off the end when the agent pane makes the field narrow.
+The paint toolbar is two rows (`app/frontend/pages/live/paint-toolbar.tsx`): the tools, the brush, what the tool does, **Vibe**, **Depth** and **Mix** on the first, and the picked stroke on the second, with its name, fades, level and actions. The second row stays when nothing is picked, so the field does not move, and nothing is pushed off the end when the agent pane makes the field narrow.
 
 ### Sessions: new, saved, opened again
+
+The header is one row of the grid where the window is wide enough for all its cells (about 1,940px). In a narrower window its right half, from **Seed** to **Settings**, goes onto a second row, and a third in a very narrow one, and the field gives up those rows: no control is hidden or cut off at any width (`.al-topbar` in `application.css`, the row count in `use-workstation-panes.ts`).
 
 The header has **New**, and on the Rails app **Open** and **Save** beside it (`app/frontend/pages/live/session-controls.tsx`). **New** asks first, then clears the field, its sounds, the instrument and the effects; it cannot be undone, and it works everywhere, signed in or not, the standalone site included. The sounds in the browser pane, made sounds and takes stay.
 
@@ -44,6 +46,29 @@ In Chain, effects are added and instruments chosen from two pickers that open up
 ### Depth: where a stroke sits is how near it sounds
 
 The field has depth from top to bottom (`app/frontend/pages/live/paint-depth.ts`). It is a room of 24 rows, and the pane always shows all of them: the rows are drawn as tall as the pane allows, so no stroke is ever under its bottom edge. A stroke on the top row is in front: at its own level, bright, dry and in the middle. Each row down moves it back: about half a dB quieter, a little duller, further into a long dark room, and off to one side or the other (right, middle, left, middle, every eight rows, wider the further back). Against the back wall it is fully back: 12 dB quieter, its top end at 2.4 kHz, and more room than stroke. So one sound painted in two places is heard in two places at once. The ruler down the left of the field shows the level in dB and the line the pan follows, with a dot for the selected stroke; **Depth** in the toolbar scales the whole effect, and 0 makes every row sound the same. The place is written onto each stroke's clip (`pan`, `lowpassHz`, `spaceDb`, and the level in `gainDb`), so it is saved, undone and in the export; the room is live-mix's per-track space, ahead of the sound's own effects and fader. An agent sets the amount with `set_depth` and reads each stroke's place from `list_strokes`.
+
+### Vibe: what the piece is made on, and the room behind it
+
+**Vibe** in the paint toolbar is the sound of the whole piece (`app/frontend/audio/vibes.ts`): one choice, and beside it how much of it in percent. A vibe sets two things at once.
+
+- **The room** the depth sends strokes into. How long it rings, how bright or dark it is, whether it is smooth or grainy, whether what goes into it is driven, and whether its tail drifts in pitch. So a vibe changes what the back of the field sounds like and leaves the front row alone, and Depth still says how much of a stroke goes there.
+- **The medium** the whole mix is put on after the master's reverb and ahead of the master's own effects: reel tape, cassette, a record, a radio, an early sampler or a hot valve preamp, with its saturation, wobble, narrowed band and its own noise (live-mix's Patina device, which is also in the effect list for any one channel).
+
+| Vibe | The room | The medium |
+|---|---|---|
+| **Clean** | the stock room | none: the piece as it was before there were vibes |
+| **Tape** | warm, a little driven, drifting | reel tape: soft saturation, slow wow, hiss |
+| **Cassette** | short, dark, driven, unsteady | a worn four-track: squashed, dull, wow and flutter, dropouts, hiss |
+| **Dust** | a little grainy, turning slowly | an old record: crackle, pops, the turn of the platter |
+| **Radio** | small, boxy, driven | a far station: a narrow band, static, hum, fading |
+| **Crunch** | bright and grainy | an early sampler: few bits and a low rate |
+| **Grit** | what goes in is distorted | a valve preamp driven hard |
+| **Fog** | long, dark, slow to swell, louder | none |
+| **Glass** | long, bright, thin | none |
+
+The amount fades all of it in from nothing: at 0 any vibe is the clean piece, and a medium's drive, wobble, wear and noise grow from zero with it, so there is no step when a vibe is switched on. The medium takes a change at once; the room is made anew once the amount has rested for a moment, and takes over while the old room rings out, so nothing is cut off. A medium makes its noise only while there is sound and for a few seconds after, so a stopped piece is silent and an export ends. With a medium on, everything heard is later by the few milliseconds the medium needs; Clean, Fog and Glass add none.
+
+The vibe is `{ id, amount }` in the arrangement, so it is saved with the piece, picking one is an undo step (stepping the amount to where it sounds right is one step), and the export is rendered in the same room on the same medium. The master's reverb is not touched by a vibe. An agent sets it with `set_vibe` and reads it from `get_state`.
 
 ### Age: strokes left alone sink through the room
 
@@ -137,7 +162,7 @@ npm run desktop           # build the page and open it in its own window
 npm run desktop:package   # the app to hand on, with the page and the host inside (desktop/build/dist)
 ```
 
-A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Electron window on the standalone page, with live-mix's plug-in host (a JUCE program) running beside it. There the device strip has a **Plug-ins** tab, scanned plug-ins are in the Add effect picker and the instrument picker, each with a chip that shows them alone, each has an **Edit** button for its own window, and Export renders through them. A plug-in on the instrument, a sound or the master is saved with the arrangement, with its parameters and its own internal state (the sample it loaded, the program it is on); opened where the plug-in is missing, the arrangement keeps its place and settings, passes the sound through, and as an instrument plays nothing. [desktop/README.md](desktop/README.md) has the steps, the limits and what has and has not been checked on a Mac.
+A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Electron window on the standalone page, with live-mix's plug-in host (a JUCE program) running beside it. There the Mix in the bottom bar has a **Plug-ins** row that opens the list of what the host found (in a chain it is the last entry of the channel list), scanned plug-ins are in the Add effect picker and the instrument picker, each with a chip that shows them alone, each has an **Edit** button for its own window, and Export renders through them. A plug-in on the instrument, a sound or the master is saved with the arrangement, with its parameters and its own internal state (the sample it loaded, the program it is on); opened where the plug-in is missing, the arrangement keeps its place and settings, passes the sound through, and as an instrument plays nothing. [desktop/README.md](desktop/README.md) has the steps, the limits and what has and has not been checked on a Mac.
 
 ### Hosting
 

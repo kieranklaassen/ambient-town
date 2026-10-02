@@ -6,6 +6,7 @@ import { brushLaneId, createArrangementScore, soundOps, tempoOf } from '@/audio/
 import { DEFAULT_BPM, LOOP_LENGTH_SEC, MAX_BPM, MIN_BPM, SNAP_SEC, setFieldTempo } from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
+import { DEFAULT_VIBE_AMOUNT, NO_VIBE, VIBE_META } from '@/audio/vibes'
 import {
   Arrangement,
   arrangementOps,
@@ -1186,6 +1187,109 @@ describe('Arrangement', () => {
     ])
     arrangement.ensureSound({ sampleId: 7, name: 'Rain' })
     expect(soundOps(arrangement.score, { sampleId: 7, name: 'Rain' })).toEqual([])
+  })
+})
+
+describe('the vibe', () => {
+  it('is clean in a new piece and in one saved before there were vibes', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.vibe).toEqual(NO_VIBE)
+    expect(arrangement.score.meta ?? {}).not.toHaveProperty(VIBE_META)
+    arrangement.commit([stroke()], 'Paint')
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.vibe).toEqual(NO_VIBE)
+  })
+
+  it('keeps the vibe in the document, saved with the piece', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape' })
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: DEFAULT_VIBE_AMOUNT })
+    expect(arrangement.score.meta).toMatchObject({ vibe: { id: 'tape', amount: DEFAULT_VIBE_AMOUNT } })
+    arrangement.setVibe({ amount: 0.4 })
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.snapshot.vibe).toEqual({ id: 'tape', amount: 0.4 })
+    expect(reopened.snapshot.canUndo).toBe(false)
+  })
+
+  it('leaves the strokes as they are: the vibe is the room and the medium, not their place', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ row: 12 })], 'Paint')
+    const before = track(arrangement.score, 7).clips
+    arrangement.setVibe({ id: 'fog', amount: 1 })
+    expect(track(arrangement.score, 7).clips).toEqual(before)
+    expect(arrangement.strokes).toHaveLength(1)
+  })
+
+  it('picking another vibe is an undo step of its own each time', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape' })
+    arrangement.setVibe({ id: 'dust' })
+    arrangement.setVibe({ id: 'grit' })
+    arrangement.undo()
+    expect(arrangement.snapshot.vibe.id).toBe('dust')
+    arrangement.undo()
+    expect(arrangement.snapshot.vibe.id).toBe('tape')
+    arrangement.undo()
+    expect(arrangement.snapshot.vibe).toEqual(NO_VIBE)
+    arrangement.redo()
+    expect(arrangement.snapshot.vibe.id).toBe('tape')
+  })
+
+  it('changes of the amount that follow one another are one undo step, until another edit comes between', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape' })
+    arrangement.setVibe({ amount: 0.6 })
+    arrangement.setVibe({ amount: 0.5 })
+    arrangement.setVibe({ amount: 0.4 })
+    arrangement.undo()
+    // Back to the vibe as it was picked, not to no vibe.
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: DEFAULT_VIBE_AMOUNT })
+    arrangement.redo()
+    expect(arrangement.snapshot.vibe.amount).toBe(0.4)
+
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setVibe({ amount: 0.3 })
+    arrangement.undo()
+    expect(arrangement.snapshot.vibe.amount).toBe(0.4)
+    expect(arrangement.strokes).toHaveLength(1)
+  })
+
+  it('keeps the amount when the vibe changes, and takes both at once', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape', amount: 0.25 })
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: 0.25 })
+    arrangement.setVibe({ id: 'cassette' })
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'cassette', amount: 0.25 })
+  })
+
+  it('keeps the amount between none and all in whole percents', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape', amount: 7 })
+    expect(arrangement.snapshot.vibe.amount).toBe(1)
+    arrangement.setVibe({ amount: -2 })
+    expect(arrangement.snapshot.vibe.amount).toBe(0)
+    arrangement.setVibe({ amount: 0.333 })
+    expect(arrangement.snapshot.vibe.amount).toBe(0.33)
+  })
+
+  it('writes nothing for what it already is, and refuses a vibe it does not know', () => {
+    const arrangement = new Arrangement()
+    arrangement.setVibe({ id: 'tape', amount: 0.5 })
+    const { score } = arrangement
+    arrangement.setVibe({ id: 'tape' })
+    arrangement.setVibe({ amount: 0.5 })
+    arrangement.setVibe({})
+    arrangement.setVibe({ id: 'vaporwave', amount: 1 })
+    expect(arrangement.score).toBe(score)
+    expect(arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: 0.5 })
+  })
+
+  it('tells whoever follows the arrangement', () => {
+    const arrangement = new Arrangement()
+    const heard = vi.fn()
+    arrangement.onChange(heard)
+    arrangement.setVibe({ id: 'glass' })
+    expect(heard).toHaveBeenCalled()
+    expect(arrangement.snapshot.vibe.id).toBe('glass')
   })
 })
 
