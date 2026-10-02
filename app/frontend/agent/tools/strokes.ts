@@ -22,6 +22,7 @@ import {
   eraseSpan,
   isClipLooping,
   moveClip,
+  moveClipRows,
   reverseClip,
   setClipGain,
   setFadeIn,
@@ -441,7 +442,7 @@ export const strokeTools: AgentTool[] = [
     name: 'duplicate_strokes',
     title: 'Duplicate strokes',
     description:
-      'Copies strokes: each copy lands right after its original (or at the start of its rows when there is no room), as Duplicate does; with shiftSec every copy is placed that many seconds after its original instead. One undo step.',
+      'Copies strokes, each with its level, fades and everything else it has; a copy plays through the same effects, which belong to the sound. Each copy lands right after its original (or at the start of its rows when there is no room), as Duplicate does. With shiftSec, shiftRows or both, every copy is placed that far from its original instead and the original stays where it is: what dragging a stroke with Option held (Ctrl off a Mac) does. One undo step.',
     area: 'strokes',
     input: object(
       {
@@ -450,16 +451,21 @@ export const strokeTools: AgentTool[] = [
           minimum: -MAX_LOOP_LENGTH_SEC,
           maximum: MAX_LOOP_LENGTH_SEC,
         }),
+        shiftRows: integer('Place each copy this many rows further down the field (or, negative, up): nearer or further away in the depth.', {
+          minimum: -ROOM_ROWS,
+          maximum: ROOM_ROWS,
+        }),
       },
       ['strokeIds'],
     ),
-    run: async (args: { strokeIds: string[]; shiftSec?: number }, host) => {
+    run: async (args: { strokeIds: string[]; shiftSec?: number; shiftRows?: number }, host) => {
       withinLoop('shiftSec', args.shiftSec)
+      const placed = args.shiftSec !== undefined || args.shiftRows !== undefined
       const copies = args.strokeIds.map((id) => {
         const stroke = findStroke(host, id)
-        return args.shiftSec === undefined
-          ? duplicateClip(stroke)
-          : moveClip({ ...stroke, id: createRegionId() }, args.shiftSec)
+        return placed
+          ? moveClipRows(moveClip({ ...stroke, id: createRegionId() }, args.shiftSec ?? 0), args.shiftRows ?? 0)
+          : duplicateClip(stroke)
       })
       host.arrangement.commit(
         [...host.arrangement.strokes, ...copies],

@@ -71,7 +71,7 @@ export function DraggedStroke({ stroke, peaks, analysis, brush, pxPerSec, rowPx,
 }
 
 interface SampleDragGhost {
-  /** Where the sample would land, while the pointer is over the field. */
+  /** Where the sample would land, while the pointer is over the field or just beside it. */
   place: DropPlace | null
   /** The stroke to draw: on the field at `place`, else hanging from the pointer. Null when nothing is dragged. */
   stroke: SampleRegion | null
@@ -82,9 +82,10 @@ interface SampleDragGhost {
 }
 
 /**
- * Follows a sample being dragged: over the part of the field that shows, the
- * place it would land; anywhere else, the pointer, which the hanging stroke
- * is moved to without a render.
+ * Follows a sample being dragged: over the part of the field that shows, and
+ * just beside it, the place it would land; anywhere else, the pointer, which
+ * the hanging stroke is moved to without a render. Let go beside the field,
+ * it is handed to `onDropBeside`: the field takes a drop on itself.
  */
 export function useSampleDragGhost({
   dragged,
@@ -92,6 +93,7 @@ export function useSampleDragGhost({
   laneRef,
   viewRef,
   rowPx,
+  onDropBeside,
 }: {
   dragged: DraggedSample | null
   /** The sample's length once it has been read; null until then. */
@@ -99,6 +101,8 @@ export function useSampleDragGhost({
   laneRef: RefObject<HTMLElement | null>
   viewRef: RefObject<HTMLElement | null>
   rowPx: number
+  /** The sample was let go beside the field, near enough to land: at this place, the nearest on the field. */
+  onDropBeside?: (event: DragEvent, place: DropPlace) => void
 }): SampleDragGhost {
   const [place, setPlace] = useState<DropPlace | null>(null)
   const float = useRef<HTMLElement | null>(null)
@@ -107,6 +111,8 @@ export function useSampleDragGhost({
   const rows = dragged?.rows ?? 0
   const rowPxRef = useRef(rowPx)
   rowPxRef.current = rowPx
+  const onDropBesideRef = useRef(onDropBeside)
+  onDropBesideRef.current = onDropBeside
 
   /** Hangs the stroke from the pointer: its start at the pointer, its rows around it, as it lands. */
   const hang = useCallback(() => {
@@ -125,11 +131,22 @@ export function useSampleDragGhost({
   const active = dragged !== null
   useEffect(() => {
     if (!active) return
-    const onDragOver = (event: DragEvent) => {
-      pointer.current = { x: event.clientX, y: event.clientY }
+    /** Where a drop at this point lands: on the field, or beside it within reach, unless something else there takes drops. */
+    const placeAt = (event: DragEvent): DropPlace | null => {
       const lane = laneRef.current?.getBoundingClientRect()
       const view = viewRef.current?.getBoundingClientRect()
-      const next = lane && view ? dropPlace(event, lane, view, rows, rowPxRef.current) : null
+      if (!lane || !view) return null
+      const elsewhere = event.defaultPrevented && !laneRef.current?.contains(event.target as Node | null)
+      return elsewhere ? null : dropPlace(event, lane, view, rows, rowPxRef.current)
+    }
+    const onDragOver = (event: DragEvent) => {
+      pointer.current = { x: event.clientX, y: event.clientY }
+      const next = placeAt(event)
+      // Beside the field nothing takes a drop by itself: this says the sample lands, so the drop is made.
+      if (next && !event.defaultPrevented) {
+        event.preventDefault()
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+      }
       setPlace((previous) =>
         previous?.startSec === next?.startSec && previous?.row === next?.row ? previous : next,
       )
@@ -142,11 +159,21 @@ export function useSampleDragGhost({
       setPlace(null)
       hang()
     }
+    // Let go beside the field: the field never hears of it, so it is laid from here, where the stroke was shown.
+    const onDrop = (event: DragEvent) => {
+      if (event.defaultPrevented) return
+      const at = placeAt(event)
+      if (!at) return
+      event.preventDefault()
+      onDropBesideRef.current?.(event, at)
+    }
     document.addEventListener('dragover', onDragOver)
     document.addEventListener('dragleave', onDragLeave)
+    document.addEventListener('drop', onDrop)
     return () => {
       document.removeEventListener('dragover', onDragOver)
       document.removeEventListener('dragleave', onDragLeave)
+      document.removeEventListener('drop', onDrop)
       pointer.current = null
       setPlace(null)
     }

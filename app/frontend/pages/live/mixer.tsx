@@ -444,13 +444,14 @@ function Strip({
           aria-pressed={selected}
           title={`${name}: pick this sound`}
           onClick={onSelect}
+          onDoubleClick={onOpenChain}
           className="al-strip__row al-strip__name"
           data-testid={`${testId}-name`}
           {...infoProps(
             'Sound',
             selected
-              ? 'The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool.'
-              : 'Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one.',
+              ? 'The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool. A double-click opens its chain.'
+              : 'Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one. A double-click opens its chain.',
           )}
         >
           {icon}

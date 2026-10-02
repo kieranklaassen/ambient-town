@@ -197,6 +197,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   /** The sample the paint tool lays down; clicking a row picks it and, with Preview on, plays it. */
   brushSampleId: number | null
   onPickBrush: (sample: SampleItem) => void
+  /** A row was double-clicked: the effects of that sound are asked for. It is the brush by then. */
+  onOpenChain?: (sample: SampleItem) => void
   /** A row was pressed and may be dragged next: its sound is read now, if it has not been. */
   onGrab?: (sample: SampleItem) => void
   /**
@@ -253,7 +255,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -419,6 +421,8 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         onDragStart={(event) => onDragStart(event, sample)}
         onDragEnd={() => onDragChange?.(null)}
         onClick={() => { prefs.noteRecent(sampleKey(sample.id, sample.name)); onPickBrush(sample); if (previewMode && enabled) onPlay(sample) }}
+        // On the row itself, not on one of its buttons: the click before it made the sound the brush.
+        onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) onOpenChain?.(sample) }}
         aria-current={isBrush ? 'true' : undefined}
         title={fault ?? (factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field')}
         className={`group relative flex h-5 cursor-pointer items-stretch border-b border-al-line text-[11px] text-al-text ${isBrush ? LOADED_ROW : 'hover:bg-al-raised'}`}
@@ -428,7 +432,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         data-unreadable={fault ? '' : undefined}
         {...(fault
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
-          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it.`, marks && `On the row: ${marks}.`)))}
+          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
         <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : 'Plays this sound once without making it the brush. Anything else being auditioned stops.'} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">

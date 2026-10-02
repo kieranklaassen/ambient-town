@@ -204,6 +204,7 @@ function Strip({
   plugins = null,
   channel,
   onChannelChange,
+  chainAsked,
   view,
   onViewChange,
   own = false,
@@ -229,6 +230,8 @@ function Strip({
   /** The channel the page keeps, when it does; left out, the strip keeps its own. */
   channel?: DeviceChannel
   onChannelChange?: (channel: DeviceChannel) => void
+  /** How many times the page has asked for a chain itself. */
+  chainAsked?: number
   /** The view the page keeps, when it does; left out, a page that starts in the chain, which most of these tests are about. */
   view?: StripView
   /** Leaves the view to the strip itself, which starts in the Mix. */
@@ -360,6 +363,7 @@ function Strip({
         plugins={plugins}
         channel={channel}
         onChannelChange={onChannelChange}
+        chainAsked={chainAsked}
         view={own ? undefined : (view ?? pageView)}
         onViewChange={(next) => {
           setPageView(next)
@@ -548,6 +552,21 @@ describe('Plug-ins in the desktop app', () => {
     fireEvent.click(screen.getByTestId('strip-view-mix'))
     expect(screen.getByTestId('mixer')).toBeTruthy()
     expect(screen.getByTestId('mix-open-plugins')).toBeTruthy()
+  })
+
+  it('leaves the plug-ins for a chain the page asks for, the one it showed before them too', () => {
+    const { plugins } = hostProps()
+    const { rerender } = render(<Strip plugins={plugins} channel="sound" chainAsked={0} />)
+    openChain('plugins')
+    expect(shownChain()).toBe('plugins')
+    // The page's channel has not changed: it only asked again, as a stroke double-clicked does.
+    rerender(<Strip plugins={plugins} channel="sound" chainAsked={1} />)
+    expect(shownChain()).toBe('sound')
+    expect(screen.queryByTestId('plugin-host-status')).toBeNull()
+    // Anything else the page renders the strip for leaves the plug-ins where they are.
+    openChain('plugins')
+    rerender(<Strip plugins={plugins} channel="sound" chainAsked={1} rows={DEFAULT_DEVICE_ROWS + 1} />)
+    expect(shownChain()).toBe('plugins')
   })
 
   it('adds a Plug-ins tab after the channels, listing what the host found', () => {
@@ -2694,6 +2713,27 @@ describe('The mix', () => {
     expect(picked).toEqual([9])
     expect(shown).toEqual(['sound', 'instrument', 'input', 'master'])
     expect(views).toEqual(['mix', 'chain', 'mix', 'chain', 'mix', 'chain', 'mix', 'chain'])
+  })
+
+  it('opens a sound’s chain from a double-click on its name, too', async () => {
+    const { live, channels } = await mixOf(RAIN, CHOIR)
+    const picked: number[] = []
+    const { container } = render(
+      <Strip
+        live={live}
+        mix={{ channels, onSelect: (id) => picked.push(id) }}
+        sound={{ sampleId: 9, name: 'Choir pad', colour: 3 }}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    const name = screen.getByTestId('mixer-strip-9-name')
+    expect(findInfo(name, document.body)?.entry.text).toContain('A double-click opens its chain.')
+    fireEvent.doubleClick(name)
+    expect(picked).toEqual([9])
+    expect(screen.queryByTestId('mixer')).toBeNull()
+    expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('sound')
+    expect(screen.getByTestId('device-sound').textContent).toContain('Choir pad')
+    expect(undescribedControls(container)).toEqual([])
   })
 
   it('says beside the strips how many sounds there are, and what the strips do while there is room', async () => {

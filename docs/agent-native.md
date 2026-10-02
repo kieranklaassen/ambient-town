@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-185 things a person can do: 176 an agent can do too, through 127 tools, and 9 only a person can.
+187 things a person can do: 178 an agent can do too, through 127 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -308,7 +308,7 @@ A new control needs its tool and its row:
 | Pick the brush and its size | Sample row; mixer strip name; toolbar size | `set_brush` |  |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Select a stroke | Timeline click | `select_stroke` |  |
-| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
+| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Cmd+drag on a Mac and Alt+drag elsewhere leave the grid; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
 | Pick the vibe of the piece and how much of it there is | Paint toolbar, Vibe | `set_vibe` | get_state reports the vibe. |
 | Set how fast strokes left alone sink through the room and fade | Paint toolbar, Age | `set_age` | Ageing happens as the loop plays, for a person and an agent alike; list_strokes says how many passes each stroke has left. |
@@ -318,6 +318,7 @@ A new control needs its tool and its row:
 | Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | Toolbar, Sounds | `update_strokes`, `add_strokes` | Which passes is drawn from the seed. A stroke sitting the pass out is drawn faint; list_strokes says the same in soundsThisPass, and which of the first passes it sounds on. |
 | Draw, move and clear level automation | Automate tool; toolbar Automate and Clear; a pen draws it as it paints, by how hard it presses | `update_strokes`, `add_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
+| Drag a copy of a stroke somewhere else, and leave the stroke where it is | A stroke dragged with the select tool and Option held on a Mac, Ctrl elsewhere | `duplicate_strokes` | With shiftSec and shiftRows: how far along the loop and how many rows away the copy lands. |
 | Cut, copy and paste a stroke | Mod+X, Mod+C and Mod+V with a stroke selected; it is pasted at the playhead, on the rows it came from | `duplicate_strokes`, `remove_strokes` | The agent has no clipboard and needs none: duplicate_strokes with shiftSec puts a copy where it is wanted, and remove_strokes takes the original off for a cut. |
 | Delete | Toolbar; Delete | `remove_strokes` |  |
 | Erase part of a stroke | Erase tool; a pen scratched back and forth over the paint; the eraser end of a pen that has one | `erase_span` |  |
@@ -345,6 +346,7 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Switch the device strip between channels | Device strip tabs; the effects row of a mixer strip | `show_channel` |  |
+| Open the effects of the sound a stroke or a sample plays | Double-click a stroke on the field with the select or the paint tool, a sample row of the browser, or the name of a mixer strip | `show_channel` | With channel "sound" and the soundId. It also opens the bottom bar when it is folded. |
 | Read a channel's instrument and effects | Device strip | `get_channel` |  |
 | Choose the instrument | Instrument block, its name; an instrument row of the picker | `set_instrument` |  |
 | Pick one of the instrument's own presets; step to the next one and the one before | Instrument block, the preset's name and ‹ ›; a preset row of the picker | `set_instrument_params` | The agent names the preset; get_device lists them in the order the cells step through. |

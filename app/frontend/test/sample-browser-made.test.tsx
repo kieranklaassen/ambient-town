@@ -140,6 +140,29 @@ describe('SampleBrowser Made tab', () => {
     expect(row('Glass pad').textContent).toContain(formatLength(24))
   })
 
+  it('asks for a sound’s effects on a double-click on its row, and not on one of the row’s buttons', () => {
+    const onOpenChain = vi.fn<NonNullable<Props['onOpenChain']>>()
+    const { container } = show({ onOpenChain })
+    fireEvent.click(tab('made'))
+    fireEvent.doubleClick(row('Glass pad'))
+    expect(onOpenChain).toHaveBeenCalledTimes(1)
+    expect(onOpenChain).toHaveBeenCalledWith(GLASS)
+    fireEvent.doubleClick(within(row('Glass pad')).getByLabelText('Play'))
+    fireEvent.doubleClick(within(row('Glass pad')).getByTestId('made-delete'))
+    expect(onOpenChain).toHaveBeenCalledTimes(1)
+    expect(findInfo(row('Glass pad'), document.body)?.entry.text).toContain(
+      'A double-click opens its effects in the bottom bar.',
+    )
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('says nothing of a double-click where the page gives it nothing to open', () => {
+    show()
+    fireEvent.click(tab('made'))
+    fireEvent.doubleClick(row('Glass pad'))
+    expect(findInfo(row('Glass pad'), document.body)?.entry.text).not.toContain('double-click')
+  })
+
   it('paints with a made sound on a click and plays it on Play, like any other', () => {
     const { props } = show({ brushSampleId: RAIN.id, playingSampleId: BELL.id })
     fireEvent.click(tab('made'))

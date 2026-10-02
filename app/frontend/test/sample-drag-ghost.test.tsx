@@ -13,7 +13,7 @@ import { useRef, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import SampleBrowser, { type FactorySampleItem } from '@/pages/live/sample-browser'
-import { type DraggedSample } from '@/pages/live/sample-drag'
+import { DROP_REACH_PX, type DraggedSample, type DropPlace } from '@/pages/live/sample-drag'
 import { DraggedStroke, FloatingStroke, useSampleDragGhost } from '@/pages/live/sample-drag-ghost'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
@@ -138,10 +138,18 @@ const DRAGGED: DraggedSample = {
 
 const PEAKS = { min: new Float32Array([-0.5, -0.25, -0.5, -0.25]), max: new Float32Array([0.5, 0.25, 0.5, 0.25]) }
 
-function Field({ dragged, decodedSec = null }: { dragged: DraggedSample | null; decodedSec?: number | null }) {
+function Field({
+  dragged,
+  decodedSec = null,
+  onDropBeside,
+}: {
+  dragged: DraggedSample | null
+  decodedSec?: number | null
+  onDropBeside?: (event: DragEvent, place: DropPlace) => void
+}) {
   const laneRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<HTMLDivElement>(null)
-  const carried = useSampleDragGhost({ dragged, decodedSec, laneRef, viewRef, rowPx: ROW_PX })
+  const carried = useSampleDragGhost({ dragged, decodedSec, laneRef, viewRef, rowPx: ROW_PX, onDropBeside })
   const stroke = carried.stroke
   return (
     <div className="workstation-shell" data-testid="shell">
@@ -180,6 +188,13 @@ const dragTo = (clientX: number, clientY: number) =>
   act(() => void document.body.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientX, clientY })))
 const dragOut = (relatedTarget: Element | null) =>
   act(() => void document.body.dispatchEvent(new MouseEvent('dragleave', { bubbles: true, relatedTarget })))
+/** A dragover or a drop sent from an element, as the browser sends one: whether the page said it takes it is what comes back. */
+function send(type: 'dragover' | 'drop', from: Element, clientX: number, clientY: number) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY })
+  Object.defineProperty(event, 'dataTransfer', { value: { dropEffect: 'none' } })
+  act(() => void from.dispatchEvent(event))
+  return event
+}
 const onField = () => screen.queryByTestId('dragged-stroke')
 const hanging = () => screen.queryByTestId('dragged-stroke-floating')
 
@@ -199,9 +214,9 @@ describe('the stroke a dragged sample is drawn as', () => {
     expect(stroke.style.width).toBe('320px')
     expect(stroke.style.height).toBe('40px')
 
-    dragTo(40, 300)
+    dragTo(20, 300)
     // Its start is at the pointer and the pointer is in its top row, as it lands.
-    expect(stroke.style.transform).toBe('translate(40px, 290px)')
+    expect(stroke.style.transform).toBe('translate(20px, 290px)')
     expect(stroke.style.visibility).toBe('visible')
     expect(onField()).toBeNull()
   })
@@ -210,13 +225,13 @@ describe('the stroke a dragged sample is drawn as', () => {
     // As on the page: the field is there before anything is dragged.
     const view = showField({ dragged: null })
     view.rerender(<Field dragged={DRAGGED} />)
-    dragTo(40, 300)
+    dragTo(20, 300)
     expect(hanging()!.parentElement).toBe(screen.getByTestId('shell'))
   })
 
   it('stands on the grid where it would land once the pointer is over the field', () => {
     showField({ dragged: DRAGGED })
-    dragTo(40, 300)
+    dragTo(20, 300)
     // 166 px into the field is 8.3 s: the half second after 8. 205 px down is row 10.
     dragTo(266, 255)
     expect(hanging()).toBeNull()
@@ -231,9 +246,28 @@ describe('the stroke a dragged sample is drawn as', () => {
     dragTo(306, 95)
     expect(onField()!.dataset.start).toBe('10.5')
     expect(onField()!.dataset.row).toBe('2')
-    dragTo(60, 95)
+    dragTo(20, 95)
     expect(onField()).toBeNull()
-    expect(hanging()!.style.transform).toBe('translate(60px, 85px)')
+    expect(hanging()!.style.transform).toBe('translate(20px, 85px)')
+  })
+
+  it('stays on the field just beside it, at the nearest place: left of the start is the start', () => {
+    showField({ dragged: DRAGGED })
+    // 30 px left of the field, in what lies between the browser and it.
+    dragTo(70, 255)
+    expect(hanging()).toBeNull()
+    expect(onField()!.dataset.start).toBe('0')
+    expect(onField()!.dataset.row).toBe('10')
+    // Above it, on the ruler: the top row, at the beat under the pointer.
+    dragTo(306, 20)
+    expect(onField()!.dataset.start).toBe('10.5')
+    expect(onField()!.dataset.row).toBe('0')
+    // As far out as the reach goes and no further.
+    dragTo(100 - DROP_REACH_PX, 255)
+    expect(onField()!.dataset.start).toBe('0')
+    dragTo(100 - DROP_REACH_PX - 1, 255)
+    expect(onField()).toBeNull()
+    expect(hanging()).not.toBeNull()
   })
 
   it('says it is being read until its sound has been, and then shows it', () => {
@@ -258,7 +292,7 @@ describe('the stroke a dragged sample is drawn as', () => {
     expect(onField()).toBeNull()
     expect(hanging()!.style.visibility).toBe('hidden')
     // Passing from one element to the next inside the window is not leaving it.
-    dragTo(40, 300)
+    dragTo(20, 300)
     dragOut(screen.getByTestId('lane'))
     expect(hanging()!.style.visibility).toBe('visible')
   })
@@ -284,5 +318,61 @@ describe('the stroke a dragged sample is drawn as', () => {
     const stroke = onField()!
     expect(stroke.getAttribute('aria-hidden')).toBe('true')
     expect(stroke.classList.contains('al-dragged-stroke')).toBe(true)
+  })
+})
+
+describe('a sample let go beside the field', () => {
+  it('lands at the nearest place on it, where the stroke was shown', () => {
+    const onDropBeside = vi.fn<(event: DragEvent, place: DropPlace) => void>()
+    showField({ dragged: DRAGGED, onDropBeside })
+    // Beside the field nothing else takes a drop, so the page says here that it does: without that no drop is made.
+    const over = send('dragover', document.body, 70, 255)
+    expect(over.defaultPrevented).toBe(true)
+    expect((over as unknown as DragEvent).dataTransfer!.dropEffect).toBe('copy')
+    const drop = send('drop', document.body, 70, 255)
+    expect(drop.defaultPrevented).toBe(true)
+    expect(onDropBeside).toHaveBeenCalledExactlyOnceWith(drop, { startSec: 0, row: 10 })
+  })
+
+  it('lands nowhere further off: that is a drag called off', () => {
+    const onDropBeside = vi.fn<(event: DragEvent, place: DropPlace) => void>()
+    showField({ dragged: DRAGGED, onDropBeside })
+    const over = send('dragover', document.body, 100 - DROP_REACH_PX - 1, 255)
+    expect(over.defaultPrevented).toBe(false)
+    const drop = send('drop', document.body, 100 - DROP_REACH_PX - 1, 255)
+    expect(drop.defaultPrevented).toBe(false)
+    expect(onDropBeside).not.toHaveBeenCalled()
+  })
+
+  it('is left to the field when the field took it', () => {
+    const onDropBeside = vi.fn<(event: DragEvent, place: DropPlace) => void>()
+    showField({ dragged: DRAGGED, onDropBeside })
+    const lane = screen.getByTestId('lane')
+    lane.addEventListener('drop', (event) => event.preventDefault())
+    send('drop', lane, 266, 255)
+    expect(onDropBeside).not.toHaveBeenCalled()
+  })
+
+  it('is left to anything else there that takes drops, and the stroke does not stand on the field over it', () => {
+    const onDropBeside = vi.fn<(event: DragEvent, place: DropPlace) => void>()
+    showField({ dragged: DRAGGED, onDropBeside })
+    const other = document.createElement('div')
+    other.addEventListener('dragover', (event) => event.preventDefault())
+    other.addEventListener('drop', (event) => event.preventDefault())
+    document.body.append(other)
+    send('dragover', other, 70, 255)
+    expect(onField()).toBeNull()
+    send('drop', other, 70, 255)
+    expect(onDropBeside).not.toHaveBeenCalled()
+    other.remove()
+  })
+
+  it('is nothing once the drag is over', () => {
+    const onDropBeside = vi.fn<(event: DragEvent, place: DropPlace) => void>()
+    const view = showField({ dragged: DRAGGED, onDropBeside })
+    view.rerender(<Field dragged={null} onDropBeside={onDropBeside} />)
+    expect(send('dragover', document.body, 70, 255).defaultPrevented).toBe(false)
+    send('drop', document.body, 70, 255)
+    expect(onDropBeside).not.toHaveBeenCalled()
   })
 })

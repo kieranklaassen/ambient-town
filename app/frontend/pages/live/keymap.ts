@@ -184,6 +184,8 @@ export interface KeyEventDescriptor {
 
 export interface ShortcutHelpEntry {
   keys: string
+  /** The keys on a Mac, where Live has another modifier there and not only another name for the same one. */
+  macKeys?: string
   description: string
   /** The app's own key: Live has none for this. */
   own?: boolean
@@ -338,7 +340,16 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         keys: '← / →',
         description: 'Nudge the selected stroke or marker one grid step; with none selected, the playhead',
       },
-      { keys: 'Alt+drag', description: 'Move or trim a stroke off the beat grid' },
+      {
+        keys: 'Mod+drag',
+        macKeys: 'Alt+drag',
+        description: 'Drag a copy of a stroke: the stroke stays where it stood, and the copy lands on the beat',
+      },
+      {
+        keys: 'Double-click a stroke',
+        description: 'Open the effects of its sound in the bottom bar',
+      },
+      { keys: 'Alt+drag', macKeys: 'Mod+drag', description: 'Move or trim a stroke off the beat grid' },
       {
         keys: 'Mod+Z',
         description:
@@ -437,6 +448,49 @@ export function isMacPlatform(
   userAgent: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
 ): boolean {
   return /Mac|iPhone|iPad|iPod/i.test(userAgent)
+}
+
+/** An entry's keys as this platform has them, before `formatShortcutKeys` names the modifiers. */
+export function entryKeys(entry: ShortcutHelpEntry, isMac: boolean): string {
+  return isMac ? (entry.macKeys ?? entry.keys) : entry.keys
+}
+
+/** The modifiers a drag on the field reads off its pointer. */
+export interface DragKeys {
+  altKey: boolean
+  metaKey?: boolean
+  ctrlKey?: boolean
+}
+
+/**
+ * The modifier that makes a drag of a stroke carry a copy and leave the
+ * stroke where it stood, as in Live: Option on a Mac, Ctrl elsewhere.
+ */
+export const DRAG_COPY_KEYS = { mac: 'Alt', other: 'Mod' } as const
+/** And the one that lets a drag go of the grid, as in Live: Cmd on a Mac, Alt elsewhere. */
+export const DRAG_FREE_KEYS = { mac: 'Mod', other: 'Alt' } as const
+
+/** A drag of a stroke by its body carries a copy while this is held. */
+export function dragCopies(event: DragKeys, isMac: boolean = isMacPlatform()): boolean {
+  return isMac ? event.altKey : event.ctrlKey === true
+}
+
+/**
+ * The same drag lets go of the grid. On a Mac, Option is taken by the copy,
+ * so only Cmd does; elsewhere Alt does, as for every other drag on the field.
+ */
+export function dragMovesFree(event: DragKeys, isMac: boolean = isMacPlatform()): boolean {
+  return event.metaKey === true || (!isMac && event.altKey)
+}
+
+/** The copy modifier as this platform prints it: "⌥" on a Mac, "Ctrl" elsewhere. */
+export function dragCopyLabel(isMac: boolean = isMacPlatform()): string {
+  return formatShortcutKeys(isMac ? DRAG_COPY_KEYS.mac : DRAG_COPY_KEYS.other, isMac)
+}
+
+/** The modifier that frees a move of the grid as this platform prints it: "⌘" on a Mac, "Alt" elsewhere. */
+export function dragFreeLabel(isMac: boolean = isMacPlatform()): string {
+  return formatShortcutKeys(isMac ? DRAG_FREE_KEYS.mac : DRAG_FREE_KEYS.other, isMac)
 }
 
 /** Platform modifier glyph/label for cheat-sheet display. */

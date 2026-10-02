@@ -146,6 +146,12 @@ interface DeviceStripProps {
   channel?: DeviceChannel
   onChannelChange?: (channel: DeviceChannel) => void
   /**
+   * Counts the times the page itself asked for a channel's chain (a stroke
+   * double-clicked, an agent's show_channel). The Plug-ins tab is the strip's
+   * own and the page cannot see it: at each one it gives way to the channel.
+   */
+  chainAsked?: number
+  /**
    * What the bar shows: one channel as a signal chain, or every channel as a
    * mixer strip. The page keeps it (and a height for each); left out, the
    * strip keeps its own.
@@ -295,6 +301,7 @@ export default function DeviceStrip({
   onSoundNeeded,
   channel: shownChannel,
   onChannelChange,
+  chainAsked = 0,
   view: shownView,
   onViewChange,
   mix,
@@ -316,6 +323,7 @@ export default function DeviceStrip({
   // The Plug-ins tab is the strip's own: the page's channel stays the one a
   // chain from the browser loads onto.
   const [pluginsShown, setPluginsShown] = useState(false)
+  useEffect(() => setPluginsShown(false), [chainAsked])
   const shown = plugins && pluginsShown ? PLUGINS_TAB.id : channel
   const tabs = plugins ? [...DEVICE_CHANNELS, PLUGINS_TAB] : DEVICE_CHANNELS
   const show = (id: (typeof tabs)[number]['id']) => {

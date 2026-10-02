@@ -966,6 +966,39 @@ describe('duplicate_strokes', () => {
     expect(earlier.copies[0]).toMatchObject({ startSec: 2, durationSec: 4 })
   })
 
+  it('places each copy shiftRows away as well, and leaves the original where it is: a drag with the copy key', async () => {
+    const { host, long } = await setup()
+    const [original] = await paint(host, [
+      { soundId: long.soundId, startSec: 8, durationSec: 4, row: 3, rows: 2, fadeOutSec: 1, gainDb: -6 },
+    ])
+    const { copies } = await call(host, 'duplicate_strokes', {
+      strokeIds: [original.strokeId],
+      shiftSec: 4,
+      shiftRows: 5,
+    })
+    expect(stored(host, copies[0].strokeId)).toMatchObject({
+      sampleId: long.soundId,
+      startSec: 12,
+      durationSec: 4,
+      row: 8,
+      rows: 2,
+      fadeOutSec: 1,
+      gainDb: -6,
+    })
+    expect(stored(host, original.strokeId)).toMatchObject({ startSec: 8, row: 3 })
+
+    // Rows alone: the same time, nearer or further away, and never off the field.
+    const up = await call(host, 'duplicate_strokes', { strokeIds: [original.strokeId], shiftRows: -2 })
+    expect(stored(host, up.copies[0].strokeId)).toMatchObject({ startSec: 8, row: 1 })
+    const off = await call(host, 'duplicate_strokes', { strokeIds: [original.strokeId], shiftRows: -20 })
+    expect(stored(host, off.copies[0].strokeId)).toMatchObject({ startSec: 8, row: 0 })
+
+    await call(host, 'undo')
+    await call(host, 'undo')
+    await call(host, 'undo')
+    expect(storedIds(host)).toEqual([original.strokeId])
+  })
+
   it('keeps a shifted copy whole and inside the loop', async () => {
     const { host, long } = await setup()
     const [original] = await paint(host, [{ soundId: long.soundId, startSec: 8, durationSec: 4 }])

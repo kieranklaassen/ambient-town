@@ -3,6 +3,7 @@
 
 import { automationPositions } from '@kieranklaassen/live-mix/react'
 
+import { dragCopyLabel } from './keymap'
 import {
   LOOP_LENGTH_SEC,
   ROW_PX,
@@ -64,7 +65,7 @@ export const PENCIL_HINT =
 
 // Short, and the verb first: with a stroke selected the line has little room.
 const SELECT_HOVER_HINTS: Record<ClipDragTarget, string> = {
-  move: 'Drag to move. Alt leaves the grid.',
+  move: `Drag to move, or with ${dragCopyLabel()} to copy.`,
   'trim-start': 'Drag to trim the start.',
   'trim-end': 'Drag to trim. Pull out to loop.',
   'fade-in': 'Drag to fade in. Double-click resets.',

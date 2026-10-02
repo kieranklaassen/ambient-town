@@ -1,0 +1,562 @@
+// @vitest-environment jsdom
+//
+// Two things a stroke on the paint field does as a clip does in Ableton Live.
+// Dragged with the copy key held (Option on a Mac, Ctrl elsewhere) the stroke
+// stays where it stood and the drag carries a copy, which lands on the beat
+// and is one undo step. Double-clicked, it asks for the effects of its sound,
+// with the select tool and with the brush, which lays nothing then.
+//
+// The field here stands on a real arrangement, wired as the page wires it, so
+// what a drag leaves on the undo history is what the page would have.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page.
+
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useEffect, useRef, useState } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { Arrangement } from '@/pages/live/arrangement'
+import type { PaintTool } from '@/pages/live/paint-tools'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
+import Timeline from '@/pages/live/timeline'
+import { ROW_PX, SNAP_SEC, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+
+import { undescribedControls } from './info-coverage'
+
+// The field is 800 px wide for a loop of 32 s (sixteen bars at 120): 25 px a
+// second, and 24 rows of 20 px.
+const FIELD = { width: 800, height: 24 * ROW_PX }
+const PX_PER_SEC = 25
+const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'
+
+/** The clock the field reads: a double-click is a matter of when. */
+let clock = 0
+/** The strokes on the field, for the rectangles jsdom does not lay out. */
+let onField: readonly SampleRegion[] = []
+
+beforeEach(() => {
+  clock = 10_000
+  onField = []
+  vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  // jsdom holds no pointers: nothing is ever captured.
+  Object.assign(HTMLElement.prototype, {
+    setPointerCapture: () => {},
+    releasePointerCapture: () => {},
+    hasPointerCapture: () => false,
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(FIELD.width)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(FIELD.height)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const stroke = onField.find((region) => region.id === this.dataset.region)
+    const box =
+      this.dataset.testid === 'timeline-view' || this.dataset.testid === 'timeline-surface'
+        ? { left: 0, top: 0, ...FIELD }
+        : stroke
+          ? {
+              left: stroke.startSec * PX_PER_SEC,
+              top: stroke.row * ROW_PX,
+              width: stroke.durationSec * PX_PER_SEC,
+              height: stroke.rows * ROW_PX,
+            }
+          : { left: 0, top: 0, width: 0, height: 0 }
+    return { ...box, right: box.left + box.width, bottom: box.top + box.height } as DOMRect
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+/** A stroke from 4 s to 12 s on rows 3 and 4: 100 to 300 px along, 60 to 100 px down. */
+function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
+  return {
+    ...createSampleRegion({ sampleId: 1, name: 'pad', url: '/u', startSec: 4, row: 3 }),
+    id: 'a',
+    durationSec: 8,
+    sourceDurationSec: 8,
+    ...overrides,
+  }
+}
+
+interface Spies {
+  onOpenChain: ReturnType<typeof vi.fn>
+  onSeek: ReturnType<typeof vi.fn>
+}
+
+/** The field on an arrangement, with the page's own wiring between them. */
+function Field({
+  arrangement,
+  tool,
+  brush,
+  spies,
+}: {
+  arrangement: Arrangement
+  tool: PaintTool
+  brush: boolean
+  spies: Spies
+}) {
+  const [regions, setRegions] = useState(arrangement.strokes)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [playhead] = useState(() => createPlayheadStore(0))
+  useEffect(() => arrangement.onChange(() => setRegions(arrangement.strokes)), [arrangement])
+  const lastPaint = useRef<{ clipId: string; before: readonly number[] } | null>(null)
+  onField = regions
+  const remove = (id: string) =>
+    arrangement.commit(
+      arrangement.strokes.filter((item) => item.id !== id),
+      'Delete stroke',
+    )
+  return (
+    <>
+      <Timeline
+        regions={regions}
+        clipFades={new Map()}
+        sampleInfo={new Map([[1, { peaks: null, analysis: null, durationSec: 8 }]])}
+        brushColours={new Map()}
+        tool={tool}
+        brush={brush ? { sampleId: 1, name: 'pad', url: '/u', rows: 2 } : null}
+        selectedId={selectedId}
+        depth={1}
+        playhead={playhead}
+        startSec={0}
+        zoom={1}
+        onZoomChange={() => {}}
+        follow={false}
+        playing={false}
+        onFollowHold={() => {}}
+        onDropSample={() => {}}
+        onSeek={spies.onSeek}
+        onSelect={setSelectedId}
+        onClipAdd={(clip) => {
+          lastPaint.current = { clipId: clip.id, before: arrangement.undoSteps }
+          arrangement.commit([...arrangement.strokes, clip], 'Paint stroke')
+        }}
+        onClipChange={(clip) =>
+          arrangement.commit(
+            arrangement.strokes.map((item) => (item.id === clip.id ? clip : item)),
+            'Edit stroke',
+          )
+        }
+        onClipRemove={remove}
+        onClipCopy={(copy, of) => {
+          arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')
+          arrangement.hold(of.id)
+        }}
+        onOpenChain={spies.onOpenChain}
+        onPaintTakeBack={(id) => {
+          if (lastPaint.current?.clipId === id) arrangement.undoSince(lastPaint.current.before)
+          if (arrangement.strokes.some((item) => item.id === id)) remove(id)
+        }}
+        onErase={() => {}}
+        onGestureStart={() => arrangement.beginGesture()}
+        onGestureEnd={() => arrangement.endGesture()}
+        onPaintStart={() => {}}
+        onPaintEnd={() => {}}
+      />
+      <output data-testid="selected">{selectedId ?? ''}</output>
+    </>
+  )
+}
+
+function field({
+  strokes = [stroke()],
+  tool = 'select',
+  brush = true,
+}: { strokes?: readonly SampleRegion[]; tool?: PaintTool; brush?: boolean } = {}) {
+  const arrangement = new Arrangement()
+  arrangement.commit(strokes, 'Paint')
+  const spies: Spies = { onOpenChain: vi.fn(), onSeek: vi.fn() }
+  const view = render(<Field arrangement={arrangement} tool={tool} brush={brush} spies={spies} />)
+  return { arrangement, spies, view }
+}
+
+const MOUSE = { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1 }
+/** A place on the body of the stroke at 4 s: clear of its ends, its fade handles and its level grip. */
+const BODY = { clientX: 180, clientY: 85 }
+const CTRL = { ctrlKey: true }
+const ALT = { altKey: true }
+const CMD = { metaKey: true }
+
+function drawn(id: string): HTMLElement {
+  const element = screen.getAllByTestId('timeline-clip').find((clip) => clip.dataset.region === id)
+  if (!element) throw new Error(`no stroke ${id} on the field`)
+  return element
+}
+
+const selected = () => screen.getByTestId('selected').textContent
+const places = (arrangement: Arrangement) =>
+  arrangement.strokes.map((item) => ({ id: item.id, startSec: item.startSec, row: item.row }))
+/** The stroke on the field that is not `a`. */
+const copyOf = (arrangement: Arrangement) => arrangement.strokes.find((item) => item.id !== 'a')!
+
+/** A press on the body of `a`, held: 110 px along is 4.4 s, 40 px down two rows. */
+function press(keys: object = {}) {
+  fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY, ...keys })
+}
+function moveBy(dx: number, dy: number, keys: object = {}) {
+  fireEvent.pointerMove(drawn('a'), { ...MOUSE, clientX: BODY.clientX + dx, clientY: BODY.clientY + dy, ...keys })
+}
+function letGo(dx: number, dy: number, keys: object = {}) {
+  fireEvent.pointerUp(drawn('a'), {
+    ...MOUSE,
+    buttons: 0,
+    clientX: BODY.clientX + dx,
+    clientY: BODY.clientY + dy,
+    ...keys,
+  })
+}
+
+describe('A stroke dragged with the copy key held', () => {
+  it('stays where it stood while the drag carries a copy, which lands on the beat and is selected', () => {
+    const { arrangement } = field({
+      strokes: [stroke({ fadeOutSec: 1, gainDb: -6, reversed: true, automation: [[0.5, 0.4]] })],
+    })
+    press(CTRL)
+    expect(selected()).toBe('a')
+    moveBy(110, 40, CTRL)
+    expect(arrangement.strokes).toHaveLength(2)
+    const copy = copyOf(arrangement)
+    // 4 s and 4.4 s on is 8.4 s: the nearest beat is 8.5 s.
+    expect(SNAP_SEC).toBe(0.5)
+    expect(copy).toMatchObject({ startSec: 8.5, row: 5 })
+    // Everything else of it is the stroke's: its sound, so its effects, and what was set on the stroke itself.
+    expect({ ...copy, id: 'a', startSec: 4, row: 3 }).toEqual(arrangement.strokes.find((item) => item.id === 'a'))
+    expect(places(arrangement)).toContainEqual({ id: 'a', startSec: 4, row: 3 })
+    expect(selected()).toBe(copy.id)
+    // The stroke that holds the pointer and the copy under it both say what is going on.
+    expect(drawn('a').style.cursor).toBe('copy')
+    expect(drawn(copy.id).style.cursor).toBe('copy')
+
+    // It follows the pointer on, the same copy.
+    moveBy(210, -20, CTRL)
+    expect(arrangement.strokes).toHaveLength(2)
+    expect(copyOf(arrangement)).toMatchObject({ id: copy.id, startSec: 12.5, row: 2 })
+    letGo(210, -20, CTRL)
+    expect(places(arrangement)).toEqual([
+      { id: 'a', startSec: 4, row: 3 },
+      { id: copy.id, startSec: 12.5, row: 2 },
+    ])
+    expect(selected()).toBe(copy.id)
+    expect(drawn('a').style.cursor).toBe('grab')
+  })
+
+  it('is one undo step, however far the copy was carried', () => {
+    const { arrangement } = field()
+    const before = arrangement.undoSteps
+    press(CTRL)
+    moveBy(60, 0, CTRL)
+    moveBy(110, 40, CTRL)
+    moveBy(210, 60, CTRL)
+    letGo(210, 60, CTRL)
+    expect(arrangement.strokes).toHaveLength(2)
+    expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+    arrangement.undo()
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+    expect(arrangement.undoSteps).toEqual(before)
+    arrangement.redo()
+    expect(arrangement.strokes).toHaveLength(2)
+    expect(copyOf(arrangement)).toMatchObject({ startSec: 12.5, row: 6 })
+  })
+
+  it('carries the stroke itself again once the key is let go mid-drag, and a copy again when it is pressed', () => {
+    const { arrangement } = field()
+    press()
+    moveBy(110, 0)
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 8.5, row: 3 }])
+    // The key comes down on the way: the stroke goes back, and a copy is where it had got to.
+    moveBy(112, 0, CTRL)
+    const copy = copyOf(arrangement)
+    expect(places(arrangement)).toEqual([
+      { id: 'a', startSec: 4, row: 3 },
+      { id: copy.id, startSec: 8.5, row: 3 },
+    ])
+    expect(selected()).toBe(copy.id)
+    // And is let go again: the copy is gone, and the stroke is the one carried.
+    moveBy(160, 20)
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 10.5, row: 4 }])
+    expect(selected()).toBe('a')
+    // Pressed once more, it is the same copy that comes back.
+    moveBy(160, 20, CTRL)
+    expect(copyOf(arrangement).id).toBe(copy.id)
+    letGo(160, 20, CTRL)
+    expect(arrangement.strokes).toHaveLength(2)
+  })
+
+  it('goes by the key as it is held on letting go', () => {
+    // Let go of before the button: it was a move after all.
+    const moved = field()
+    const before = moved.arrangement.undoSteps
+    press(CTRL)
+    moveBy(110, 40, CTRL)
+    expect(moved.arrangement.strokes).toHaveLength(2)
+    letGo(110, 40)
+    expect(places(moved.arrangement)).toEqual([{ id: 'a', startSec: 8.5, row: 5 }])
+    expect(selected()).toBe('a')
+    expect(moved.arrangement.undoSteps).toHaveLength(before.length + 1)
+    moved.view.unmount()
+
+    // Pressed only at the end: the stroke is back where it stood, and a copy is where it was dropped.
+    const copied = field()
+    press()
+    moveBy(110, 40)
+    expect(copied.arrangement.strokes).toHaveLength(1)
+    letGo(110, 40, CTRL)
+    expect(copied.arrangement.strokes).toHaveLength(2)
+    expect(places(copied.arrangement)).toContainEqual({ id: 'a', startSec: 4, row: 3 })
+    expect(copyOf(copied.arrangement)).toMatchObject({ startSec: 8.5, row: 5 })
+    expect(selected()).toBe(copyOf(copied.arrangement).id)
+  })
+
+  it('lays no copy right over the stroke: a drag that goes nowhere changes nothing', () => {
+    const { arrangement } = field()
+    const before = arrangement.undoSteps
+    press(CTRL)
+    // Less than half a beat along and half a row down: still where it stood.
+    moveBy(5, 6, CTRL)
+    expect(arrangement.strokes).toHaveLength(1)
+    // Out, and back onto itself: the copy it had goes again.
+    moveBy(110, 0, CTRL)
+    expect(arrangement.strokes).toHaveLength(2)
+    moveBy(3, 0, CTRL)
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+    letGo(3, 0, CTRL)
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+    expect(selected()).toBe('a')
+    // What it leaves on the history is what a stroke moved out and back leaves: a step that changes nothing.
+    expect(arrangement.undoSteps.length - before.length).toBe(1)
+    arrangement.undo()
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+  })
+
+  it('leaves the history as a plain move out and back does', () => {
+    const { arrangement } = field()
+    const before = arrangement.undoSteps
+    press()
+    moveBy(110, 0)
+    moveBy(3, 0)
+    letGo(3, 0)
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+    expect(arrangement.undoSteps.length - before.length).toBe(1)
+  })
+
+  it('takes the copy back with the drag when the system takes the pointer', () => {
+    const { arrangement } = field()
+    const before = arrangement.undoSteps
+    press(CTRL)
+    moveBy(110, 40, CTRL)
+    expect(arrangement.strokes).toHaveLength(2)
+    fireEvent.pointerCancel(drawn('a'), { ...MOUSE })
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+    expect(selected()).toBe('a')
+    // One step at most, and it holds no copy.
+    expect(arrangement.undoSteps.length - before.length).toBeLessThanOrEqual(1)
+    arrangement.undo()
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+  })
+
+  it('copies nothing from a handle: an end is trimmed as it always was', () => {
+    const { arrangement } = field()
+    // The strip at the stroke's start.
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, clientX: 103, clientY: 85, ...CTRL })
+    fireEvent.pointerMove(drawn('a'), { ...MOUSE, clientX: 153, clientY: 85, ...CTRL })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, clientX: 153, clientY: 85, ...CTRL })
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.strokes[0]).toMatchObject({ id: 'a', startSec: 6, durationSec: 6 })
+  })
+
+  it('still moves a stroke off the grid with Alt off a Mac, where Alt is not the copy', () => {
+    const { arrangement } = field()
+    press(ALT)
+    moveBy(110, 0, ALT)
+    letGo(110, 0, ALT)
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.strokes[0].startSec).toBeCloseTo(8.4, 5)
+  })
+
+  it('carries the copy off the grid with the key that lets go of it held as well', () => {
+    const { arrangement } = field()
+    press({ ...CTRL, ...ALT })
+    moveBy(110, 0, { ...CTRL, ...ALT })
+    letGo(110, 0, { ...CTRL, ...ALT })
+    expect(arrangement.strokes).toHaveLength(2)
+    expect(copyOf(arrangement).startSec).toBeCloseTo(8.4, 5)
+  })
+})
+
+describe('On a Mac', () => {
+  beforeEach(() => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(MAC)
+  })
+
+  it('copies with Option, on the beat, and leaves Ctrl a plain move', () => {
+    const { arrangement, view } = field()
+    press(ALT)
+    moveBy(110, 40, ALT)
+    letGo(110, 40, ALT)
+    expect(arrangement.strokes).toHaveLength(2)
+    expect(places(arrangement)).toContainEqual({ id: 'a', startSec: 4, row: 3 })
+    // Option no longer lets go of the grid on a move: the copy lands on the beat.
+    expect(copyOf(arrangement)).toMatchObject({ startSec: 8.5, row: 5 })
+    view.unmount()
+
+    const plain = field()
+    press(CTRL)
+    moveBy(110, 0, CTRL)
+    letGo(110, 0, CTRL)
+    expect(places(plain.arrangement)).toEqual([{ id: 'a', startSec: 8.5, row: 3 }])
+  })
+
+  it('lets go of the grid with Cmd, for a move and for a copy', () => {
+    const { arrangement, view } = field()
+    press(CMD)
+    moveBy(110, 0, CMD)
+    letGo(110, 0, CMD)
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.strokes[0].startSec).toBeCloseTo(8.4, 5)
+    view.unmount()
+
+    const both = field()
+    press({ ...ALT, ...CMD })
+    moveBy(110, 0, { ...ALT, ...CMD })
+    letGo(110, 0, { ...ALT, ...CMD })
+    expect(both.arrangement.strokes).toHaveLength(2)
+    expect(copyOf(both.arrangement).startSec).toBeCloseTo(8.4, 5)
+  })
+
+  it('still trims off the grid with Option, which copies only what is dragged by its body', () => {
+    const { arrangement } = field()
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, clientX: 103, clientY: 85, ...ALT })
+    fireEvent.pointerMove(drawn('a'), { ...MOUSE, clientX: 113, clientY: 85, ...ALT })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, clientX: 113, clientY: 85, ...ALT })
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.strokes[0].startSec).toBeCloseTo(4.4, 5)
+  })
+})
+
+describe('A stroke double-clicked', () => {
+  /** Two presses in the same place, and the double-click the browser makes of them. */
+  function doubleClick(id: string, at: { clientX: number; clientY: number } = BODY) {
+    for (let press = 0; press < 2; press += 1) {
+      fireEvent.pointerDown(drawn(id), { ...MOUSE, ...at })
+      fireEvent.pointerUp(drawn(id), { ...MOUSE, buttons: 0, ...at })
+      clock += 120
+    }
+    fireEvent.doubleClick(drawn(id), at)
+  }
+
+  it('asks for the effects of its sound with the select tool, and is the stroke selected', () => {
+    const other = stroke({ id: 'b', startSec: 16, row: 8 })
+    const { arrangement, spies, view } = field({ strokes: [stroke(), other] })
+    const before = arrangement.undoSteps
+    doubleClick('b', { clientX: 480, clientY: 185 })
+    expect(spies.onOpenChain).toHaveBeenCalledTimes(1)
+    expect(spies.onOpenChain).toHaveBeenCalledWith('b')
+    expect(selected()).toBe('b')
+    // Nothing was edited, and the playhead stays where it was.
+    expect(arrangement.undoSteps).toEqual(before)
+    expect(spies.onSeek).not.toHaveBeenCalled()
+    expect(undescribedControls(view.container)).toEqual([])
+  })
+
+  it('does so from its ends as well, where a double-click had nothing to do', () => {
+    const { spies } = field()
+    doubleClick('a', { clientX: 103, clientY: 85 })
+    expect(spies.onOpenChain).toHaveBeenCalledWith('a')
+  })
+
+  it('still resets a fade from its handle and the level from its grip, and opens nothing there', () => {
+    const { arrangement, spies } = field({ strokes: [stroke({ fadeInSec: 2, gainDb: -6 })] })
+    // The fade-in handle, 2 s in on the top edge.
+    doubleClick('a', { clientX: 150, clientY: 62 })
+    expect(arrangement.strokes[0].fadeInSec).toBe(0)
+    expect(spies.onOpenChain).not.toHaveBeenCalled()
+  })
+
+  it('opens them with the brush too: what the first click laid goes again, and leaves no undo step', () => {
+    const { arrangement, spies } = field({ tool: 'paint' })
+    const before = arrangement.undoSteps
+    // The first click paints over the stroke, as the brush does.
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...BODY })
+    expect(arrangement.strokes).toHaveLength(2)
+    const laid = copyOf(arrangement)
+    expect(selected()).toBe(laid.id)
+    expect(spies.onOpenChain).not.toHaveBeenCalled()
+    // The second, straight after and in the same place, lands on what the first laid.
+    clock += 180
+    fireEvent.pointerDown(drawn(laid.id), { ...MOUSE, clientX: BODY.clientX + 1, clientY: BODY.clientY })
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4, row: 3 }])
+    expect(spies.onOpenChain).toHaveBeenCalledTimes(1)
+    expect(spies.onOpenChain).toHaveBeenCalledWith('a')
+    expect(selected()).toBe('a')
+    expect(arrangement.undoSteps).toEqual(before)
+    // Letting go lays nothing either, and the browser's own double-click is not heard twice.
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...BODY })
+    fireEvent.doubleClick(drawn('a'), BODY)
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(spies.onOpenChain).toHaveBeenCalledTimes(1)
+    // Nor is there anything to redo: the stroke does not come back.
+    expect(arrangement.snapshot.canRedo).toBe(false)
+    expect(arrangement.redo()).toBe(false)
+    expect(arrangement.strokes).toHaveLength(1)
+  })
+
+  it('is two clicks of the brush when the second comes late, or somewhere else', () => {
+    const late = field({ tool: 'paint' })
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...BODY })
+    clock += 900
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...BODY })
+    expect(late.arrangement.strokes).toHaveLength(3)
+    expect(late.spies.onOpenChain).not.toHaveBeenCalled()
+    late.view.unmount()
+
+    const apart = field({ tool: 'paint' })
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...BODY })
+    clock += 150
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, clientX: BODY.clientX + 40, clientY: BODY.clientY })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, clientX: BODY.clientX + 40, clientY: BODY.clientY })
+    expect(apart.arrangement.strokes).toHaveLength(3)
+    expect(apart.spies.onOpenChain).not.toHaveBeenCalled()
+  })
+
+  it('is no double-click on a stroke when the brush was dragged, or clicked the open field', () => {
+    const dragged = field({ tool: 'paint' })
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    fireEvent.pointerMove(drawn('a'), { ...MOUSE, clientX: BODY.clientX + 50, clientY: BODY.clientY })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, clientX: BODY.clientX + 50, clientY: BODY.clientY })
+    clock += 150
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...BODY })
+    expect(dragged.arrangement.strokes).toHaveLength(3)
+    expect(dragged.spies.onOpenChain).not.toHaveBeenCalled()
+    dragged.view.unmount()
+
+    const open = field({ tool: 'paint' })
+    const surface = screen.getByTestId('timeline-surface')
+    for (let click = 0; click < 2; click += 1) {
+      fireEvent.pointerDown(surface, { ...MOUSE, clientX: 600, clientY: 300 })
+      fireEvent.pointerUp(surface, { ...MOUSE, buttons: 0, clientX: 600, clientY: 300 })
+      clock += 150
+    }
+    expect(open.arrangement.strokes).toHaveLength(3)
+    expect(open.spies.onOpenChain).not.toHaveBeenCalled()
+  })
+
+  it('opens them with the paint tool and no brush, which lays nothing to take back', () => {
+    const { arrangement, spies } = field({ tool: 'paint', brush: false })
+    const before = arrangement.undoSteps
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    fireEvent.pointerUp(drawn('a'), { ...MOUSE, buttons: 0, ...BODY })
+    clock += 150
+    fireEvent.pointerDown(drawn('a'), { ...MOUSE, ...BODY })
+    expect(spies.onOpenChain).toHaveBeenCalledWith('a')
+    expect(selected()).toBe('a')
+    expect(arrangement.strokes).toHaveLength(1)
+    expect(arrangement.undoSteps).toEqual(before)
+  })
+})
