@@ -2152,6 +2152,35 @@ describe('useFactory', () => {
     expect(renders.audio.mock.calls[1].slice(0, 2)).toEqual([{ kind: 'preset', patch: preset }, 'now'])
   })
 
+  it('holds a preview under what its sound is now: the sound made again in another key is another preview', async () => {
+    const renders = {
+      audio: vi.fn(async (): Promise<PlanarAudio> => ({ sampleRate: 48000, channels: [new Float32Array(8)] })),
+      keep: vi.fn(async () => {}),
+    }
+    // The name the sound's audio goes by: it changes when the sound is rendered again for another key.
+    let audioName = 'sound:rain:0'
+    const { engine, hook } = setup(
+      { channel: 'sound', sound: RAIN },
+      { renders: () => renders as unknown as Renders, audioKey: () => audioName },
+    )
+    const buffer = { length: 8, sampleRate: 48000, numberOfChannels: 1, getChannelData: () => new Float32Array(8) }
+    ;(engine as { sample: unknown }).sample = () => ({ buffer })
+
+    await act(async () => hook.result.current.warmChain(chain, 'near'))
+    await act(async () => hook.result.current.warmChain(chain, 'near'))
+    expect(renders.audio).toHaveBeenCalledTimes(1)
+    await act(async () => hook.result.current.previewChain(chain))
+    expect(renders.audio).toHaveBeenCalledTimes(1)
+
+    // The key moved and the sound was rendered again under the same id: the preview held is of the old audio.
+    audioName = 'sound:rain:4'
+    await act(async () => hook.result.current.previewChain(chain))
+    expect(renders.audio).toHaveBeenCalledTimes(2)
+    expect((renders.audio.mock.calls[1] as unknown as [{ input: { key: string } }])[0].input.key).toBe('sound:rain:4')
+    await act(async () => hook.result.current.warmChain(chain, 'near'))
+    expect(renders.audio).toHaveBeenCalledTimes(2)
+  })
+
   it('loads a preset, shows the Instrument channel, and unmarks it when the instrument changes', async () => {
     const { engine, hook, onChannelChange, onInstrumentLoading, instrumentLoaded, onPresetLoaded } = setup()
     await act(() => hook.result.current.loadPreset(preset))

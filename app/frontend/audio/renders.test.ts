@@ -157,42 +157,136 @@ describe('Renders', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it('passes the signal of whoever waits to the render', async () => {
-    const { renders, run } = setup()
-    const controller = new AbortController()
-    await renders.audio(job(pad.id), 'now', controller.signal)
-    expect(run.mock.calls[0][2]).toBe(controller.signal)
-    expect(renders.lanes).toBe(3)
-  })
-
-  it('renders its own rather than joining a render whoever asked for it gave up on', async () => {
+  /** Renders the test lands by hand, on workers or on the page's own thread. */
+  function held(offThread: boolean, lanes = 3) {
     const lands: Array<() => void> = []
     const run = vi.fn(
       (_job: RenderJob, rate: number, signal?: AbortSignal) =>
         new Promise<PlanarAudio>((resolve, reject) => {
           lands.push(() => resolve({ sampleRate: rate, channels: [new Float32Array(8)] }))
-          signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+          // The page's own thread can stop a render; a worker cannot be told to.
+          if (!offThread) signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
         }),
     )
-    const runner: RenderRunner = { lanes: 3, offThread: true, run, dispose: () => {} }
+    const runner: RenderRunner = { lanes, offThread, run, dispose: () => {} }
     const renders = new Renders({
       runner,
       store: Promise.resolve(new MemoryRenderStore()),
-      warmer: new Warmer({ lanes: 3 }),
+      warmer: new Warmer({ lanes }),
       sampleRate: 48000,
     })
+    return { renders, run, lands }
+  }
 
+  it('stops the wait of whoever leaves at once, and refuses an ask that has already left', async () => {
+    const { renders, run } = held(true)
+    const leaver = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', leaver.signal)
+    await tick()
+    leaver.abort()
+    await expect(given).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(renders.audio(job(bell.id), 'now', leaver.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('joins a render a worker is still on after whoever asked for it left: it is made once', async () => {
+    const { renders, run, lands } = held(true)
+    const first = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', first.signal)
+    await tick()
+    // Stop, then Play again on the same row, before the worker has finished.
+    first.abort()
+    await expect(given).rejects.toThrow()
+    const asked = renders.audio(job(pad.id), 'now', new AbortController().signal)
+    await tick()
+    expect(run).toHaveBeenCalledTimes(1)
+    lands[0]()
+    expect((await asked).channels[0]).toHaveLength(8)
+    // Finished with nobody waiting, it would still have been kept.
+    await tick()
+    expect(renders.kept(job(pad.id))).toBe(true)
+  })
+
+  it('goes on for the others when one of several who asked leaves', async () => {
+    const { renders, run, lands } = held(false)
+    const first = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', first.signal)
+    const other = renders.audio(job(pad.id), 'now', new AbortController().signal)
+    const guess = renders.audio(job(pad.id), 'near')
+    await tick()
+    first.abort()
+    await expect(given).rejects.toThrow()
+    lands[0]()
+    expect((await other).channels[0]).toHaveLength(8)
+    expect(await guess).toBe(await other)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not make a render everybody left while it waited its turn', async () => {
+    const { renders, run, lands } = held(true, 1)
+    const busy = renders.audio(job(pad.id), 'now')
+    const leaver = new AbortController()
+    const given = renders.audio(job(bell.id), 'now', leaver.signal)
+    await tick()
+    leaver.abort()
+    await expect(given).rejects.toThrow()
+    lands[0]()
+    await busy
+    await renders.warmer.settled()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(renders.kept(job(bell.id))).toBe(false)
+    // Asked for again later, it is made as if for the first time.
+    const again = renders.audio(job(bell.id), 'now')
+    await tick()
+    lands[1]()
+    expect((await again).channels[0]).toHaveLength(8)
+  })
+
+  it('makes a render that was left and asked for again before its turn came', async () => {
+    const { renders, run, lands } = held(true, 1)
+    const busy = renders.audio(job(pad.id), 'now')
+    const leaver = new AbortController()
+    const given = renders.audio(job(bell.id), 'now', leaver.signal)
+    await tick()
+    leaver.abort()
+    await expect(given).rejects.toThrow()
+    const asked = renders.audio(job(bell.id), 'now', new AbortController().signal)
+    lands[0]()
+    await busy
+    await tick()
+    lands[1]()
+    expect((await asked).channels[0]).toHaveLength(8)
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops a render on the page\u2019s own thread once nobody waits, and makes its own for whoever asks next', async () => {
+    const { renders, run, lands } = held(false)
     const first = new AbortController()
     const given = renders.audio(job(pad.id), 'now', first.signal)
     await tick()
     expect(run).toHaveBeenCalledTimes(1)
     // Stopped, and asked for again before the render it was for has settled.
     first.abort()
+    expect(run.mock.calls[0][2]?.aborted).toBe(true)
     const asked = renders.audio(job(pad.id), 'now', new AbortController().signal)
     await expect(given).rejects.toThrow()
     await tick()
     expect(run).toHaveBeenCalledTimes(2)
     lands[1]()
     expect((await asked).channels[0]).toHaveLength(8)
+  })
+
+  it('never stops a render somebody asked for who will not leave', async () => {
+    const { renders, run, lands } = held(false)
+    const first = new AbortController()
+    const given = renders.audio(job(pad.id), 'now', first.signal)
+    const loaded = renders.audio(job(pad.id), 'now')
+    await tick()
+    first.abort()
+    await expect(given).rejects.toThrow()
+    expect(run.mock.calls[0][2]?.aborted).toBe(false)
+    lands[0]()
+    expect((await loaded).channels[0]).toHaveLength(8)
+    expect(renders.lanes).toBe(3)
   })
 })

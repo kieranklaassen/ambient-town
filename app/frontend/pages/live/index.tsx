@@ -361,9 +361,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
   const sampleLoadingRef = useRef<SampleLoading | null>(null)
-  const generate = useGenerate(scale, madeLibrary.sounds, agent.host, (sound, shift) =>
+  const generate = useGenerate(scale, madeLibrary.sounds, agent.host, (sound, shift, signal) =>
     // A factory sound that follows the key is rendered where every other is: off the page's thread, and kept.
-    sampleLoadingRef.current?.renders()?.audio({ kind: 'sound', soundId: sound.id, transpose: shift }, 'now'),
+    sampleLoadingRef.current
+      ?.renders()
+      ?.audio({ kind: 'sound', soundId: sound.id, transpose: shift }, 'now', signal),
   )
   const factoryItems = generate.factoryItems
   // An agent that is not in the app at all comes in over the local bridge.

@@ -42,6 +42,8 @@ export interface Generate {
 export type FactoryRenderer = (
   sound: FactorySound,
   shift: number,
+  /** Aborted once the key has moved on: a render for the key before that has not started is then not made. */
+  signal: AbortSignal,
 ) => Promise<PlanarAudio> | null | undefined
 
 /**
@@ -87,6 +89,8 @@ export function useGenerate(
   const factoryRenders = useRef(new Map<number, number>())
   // One key change is followed at a time, in the order the changes came.
   const following = useRef<Promise<void>>(Promise.resolve())
+  // What stops the wait for the renders of the key being followed now.
+  const followed = useRef<AbortController | null>(null)
   const follow = useCallback(() => {
     following.current = following.current
       .then(async () => {
@@ -97,36 +101,49 @@ export function useGenerate(
         for (const item of factorySampleItems(shiftRef.current)) {
           page.arrangement.soundRenamed(item.id, item.name)
         }
-        // Where there are render workers, every sound that has to follow starts rendering now, side by side.
-        const ahead = new Map<number, Promise<PlanarAudio>>()
-        const started = shiftRef.current
-        for (const [sampleId, renderedAt] of factoryRenders.current) {
-          const sound = factorySample(sampleId)?.sound
-          if (renderedAt === started || !sound || !page.engine()?.sample(sampleId)) continue
-          const rendering = renderFactoryRef.current?.(sound, started)
-          if (!rendering) continue
-          // One that is given up on below (the key moved again) fails or lands unheard.
-          rendering.catch(() => {})
-          ahead.set(sampleId, rendering)
-        }
-        for (const [sampleId, renderedAt] of [...factoryRenders.current]) {
-          const now = shiftRef.current
-          const engine = page.engine()
-          const sound = factorySample(sampleId)?.sound
-          if (renderedAt === now || !sound || !engine?.sample(sampleId)) continue
-          const audio = await ((now === started ? ahead.get(sampleId) : undefined) ??
-            renderFactoryRef.current?.(sound, now) ??
-            renderSound(sound, page.renderContext(), now))
-          // The key moved on while this rendered: the next change in line renders it there.
-          if (shiftRef.current !== now) break
-          await page.adoptSample(sampleId, audio, true)
-          factoryRenders.current.set(sampleId, now)
+        // Renders for this key are no longer waited for once the key moves on: the next change in line asks for its own.
+        const key = new AbortController()
+        followed.current = key
+        try {
+          // Where there are render workers, every sound that has to follow starts rendering now, side by side.
+          const ahead = new Map<number, Promise<PlanarAudio>>()
+          const started = shiftRef.current
+          for (const [sampleId, renderedAt] of factoryRenders.current) {
+            const sound = factorySample(sampleId)?.sound
+            if (renderedAt === started || !sound || !page.engine()?.sample(sampleId)) continue
+            const rendering = renderFactoryRef.current?.(sound, started, key.signal)
+            if (!rendering) continue
+            // One that is given up on below (the key moved again) fails or lands unheard.
+            rendering.catch(() => {})
+            ahead.set(sampleId, rendering)
+          }
+          for (const [sampleId, renderedAt] of [...factoryRenders.current]) {
+            const now = shiftRef.current
+            // The key moved on between two sounds: the next change in line renders the rest there.
+            if (now !== started) break
+            const engine = page.engine()
+            const sound = factorySample(sampleId)?.sound
+            if (renderedAt === now || !sound || !engine?.sample(sampleId)) continue
+            const audio = await (ahead.get(sampleId) ??
+              renderFactoryRef.current?.(sound, now, key.signal) ??
+              renderSound(sound, page.renderContext(), now))
+            // The key moved on while this rendered: the next change in line renders it there.
+            if (shiftRef.current !== now) break
+            await page.adoptSample(sampleId, audio, true)
+            factoryRenders.current.set(sampleId, now)
+          }
+        } finally {
+          key.abort()
         }
       })
       // A render that fails leaves the sound as it was; the next key change tries again.
       .catch(() => {})
   }, [host])
-  useEffect(follow, [root, mode, follow])
+  useEffect(() => {
+    // The key moved: whatever is still rendering for the key before is not waited for.
+    followed.current?.abort()
+    follow()
+  }, [root, mode, follow])
 
   const controls = useMemo<GenerateControls>(() => {
     const key = pieceKey({ root, scale: scale.scale })

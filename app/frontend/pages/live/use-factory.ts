@@ -5,7 +5,7 @@ import { CHAIN_PREVIEW_INPUT_SECONDS, SAMPLE_DEVICE_IDS } from '@kieranklaassen/
 
 import { patchStamp, planarFromSample, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
-import { runRenderJob, type JobAudio, type RenderJob } from '@/audio/render-jobs'
+import { renderJobKey, runRenderJob, type JobAudio, type RenderJob } from '@/audio/render-jobs'
 import type { Renders } from '@/audio/renders'
 import type { Urgency } from '@/audio/warmer'
 import type { ActiveSound, DeviceChannel } from './device-strip'
@@ -204,11 +204,18 @@ export function useFactory({
     }
   }
 
-  /** A preview as a job: rendered by a worker and kept between visits where there are renders, on the page otherwise. */
-  function request(id: string, cacheKey: string, job: RenderJob): PreviewRequest {
+  /**
+   * A preview as a job: rendered by a worker and kept between visits where
+   * there are renders, on the page otherwise. It is held under the name of
+   * its render, which names the audio it plays or processes as that is now:
+   * a sound made again (in another key, from a changed recipe) under the
+   * same id is another preview. `unnamed` is for a job with no name, one on
+   * a file from the person's own disk.
+   */
+  function request(id: string, unnamed: string, job: RenderJob): PreviewRequest {
     return {
       id,
-      cacheKey,
+      cacheKey: renderJobKey(job) ?? unnamed,
       render: ({ urgency, signal, sampleRate }) =>
         renders?.()?.audio(job, urgency, signal) ?? runRenderJob(job, { sampleRate, signal }),
       keep: async (urgency) => {

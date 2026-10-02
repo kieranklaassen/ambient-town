@@ -373,6 +373,47 @@ describe('useGenerate', () => {
     }
   })
 
+  it('stops waiting for the renders of a key the piece has already left', async () => {
+    const { host, engine } = await createAudioTestHost()
+    try {
+      const asks: Array<{ shift: number; signal: AbortSignal; land: () => void }> = []
+      const renderer: FactoryRenderer = (_sound, shift, signal) =>
+        new Promise((resolve, reject) => {
+          asks.push({
+            shift,
+            signal,
+            land: () => resolve({ sampleRate: 48_000, channels: [new Float32Array(2400).fill(0.2)] }),
+          })
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      const hook = renderHook(({ lock }) => useGenerate(lock, host.made.snapshot.sounds, () => host, renderer), {
+        initialProps: { lock: C_MAJOR },
+      })
+      await engine.adoptSample(LOW_DRONE.id, { sampleRate: 48_000, channels: [new Float32Array(4800).fill(0.1)] })
+      act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+
+      act(() => host.arrangement.setKey(E_MINOR))
+      hook.rerender({ lock: E_MINOR })
+      await waitFor(() => expect(asks).toHaveLength(1))
+      const inE = asks[0].shift
+      expect(asks[0].signal.aborted).toBe(false)
+
+      // The key moves again while that one renders: it is left at once, and the new key asked for.
+      const D_MAJOR: ScaleLock = { root: 2, scale: 'major' }
+      act(() => host.arrangement.setKey(D_MAJOR))
+      hook.rerender({ lock: D_MAJOR })
+      expect(asks[0].signal.aborted).toBe(true)
+      await waitFor(() => expect(asks).toHaveLength(2))
+      expect(asks[1].shift).not.toBe(inE)
+      expect(asks[1].shift).toBe(hook.result.current.shift())
+      asks[1].land()
+      await waitFor(() => expect(hook.result.current.renderedShift(LOW_DRONE.id)).toBe(asks[1].shift))
+      expect(engine.sample(LOW_DRONE.id)?.durationSec).toBe(0.05)
+    } finally {
+      await engine.close()
+    }
+  })
+
   it('brings the generated sounds and the names of factory strokes along when the key changes', async () => {
     const { host, hook, setKey } = mount()
     act(() => hook.result.current.controls.onGenerate('oneshot', 0))
