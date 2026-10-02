@@ -100,7 +100,7 @@ const SCALE_BETWEEN = [3, -3, -9, -18, -36, -60].map(position)
 /** How long the number at the foot of a strip keeps the highest peak, in ms. */
 const PEAK_HOLD_MS = 2000
 /** From this peak up the number takes the meter's hot colour: the channel is close to clipping. */
-const PEAK_HOT_DB = -3
+const PEAK_HOT_DB = -6
 const PAN_TICKS = [0.5] as const
 /** The one mark of a fader laid on its side: 0 dB. */
 const UNITY_TICK = [position(0)] as const
@@ -198,7 +198,7 @@ interface StripInfo {
 /** Added to a control that waits for the engine. */
 const NEEDS_AUDIO = 'Works once audio has started.'
 /** How a strip's one peak bar is read; the Master says its own two. */
-const PEAK_BAR = 'The bar is the peak, with a mark that holds the highest one for a moment. Above −6 dB it changes colour.'
+const PEAK_BAR = 'The bar is the peak, with a mark that holds the highest one for a moment. It is lit in segments: warm from −12 dB, hot from −6, and the lamp over it stays lit after a clip until the meter is clicked.'
 
 interface StripProps {
   /** What the strip is called in test ids: a sample id, or keys, mic, master. */
@@ -650,7 +650,7 @@ function PeakNumber({ db, testId }: { db: number; testId: string }) {
       data-testid={testId}
       {...infoProps(
         'Peak',
-        'The highest peak this channel reached in the last two seconds, in dBFS: the number the mark on the meter holds. It turns to the hot colour from −3, where the channel is close to clipping.',
+        'The highest peak this channel reached in the last two seconds, in dBFS: the number the mark on the meter holds. It turns to the hot colour from −6, as the meter does.',
       )}
     >
       {readingText(db)}
