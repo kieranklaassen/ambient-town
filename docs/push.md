@@ -155,9 +155,9 @@ Checked, without a Push:
 - The built page in headless Chromium with the stand-in in place of the
   browser's MIDI and USB, as a Push 2 and as a Push 3: connect, take the
   display, play pads into the real engine (sound at the output), turn
-  encoders, switch pages, start the chords, play and stop, disconnect. The
-  pictures the stand-in decoded from the display frames are how the screen
-  layout was looked at.
+  encoders, switch pages, start the chords, play and stop, disconnect; and a
+  stand-in MIDI keyboard beside it, with its pedal. The pictures the stand-in
+  decoded from the display frames are how the screen layout was looked at.
 
 Not checked:
 
@@ -170,4 +170,9 @@ Not checked:
 - How the encoders feel (280 steps for a full turn of a parameter, 16 a step
   for a choice) and pad sensitivity.
 - The desktop app's USB pick, beyond its test that the page has WebUSB there.
+- The Push and the MIDI block side by side on a real browser. Each asks for
+  MIDI by itself and counts on getting port objects of its own, as the Web
+  MIDI specification says a request does. If a browser shared them, the MIDI
+  block letting go of the Push's ports would cut the Push off: pads dead
+  right after **Connect Push** with MIDI connected would be that.
 - Windows, and Linux outside a test.
