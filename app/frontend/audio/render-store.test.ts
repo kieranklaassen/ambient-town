@@ -59,6 +59,9 @@ describe('MemoryRenderStore', () => {
     // Rendered again, a sound keeps what was known of it.
     await store.put('a', audioOf(10))
     expect(store.look('a')).toEqual(look)
+    // Kept with its look, it has it from the start.
+    await store.put('d', audioOf(1), { ...look, durationSec: 9 })
+    expect(store.look('d')?.durationSec).toBe(9)
   })
 })
 
@@ -95,6 +98,11 @@ describe('IndexedDbRenderStore', () => {
     const audio = await second.audio('sound:pad')
     expect(audio?.sampleRate).toBe(48000)
     expect([...audio!.channels[0]]).toEqual(new Array(8).fill(0.5))
+    // Kept with its look in one go, as a render from a worker is.
+    const peaks = { min: Float32Array.of(-0.5, -0.25), max: Float32Array.of(0.5, 0.25) }
+    await second.put('sound:bell', audioOf(4), { peaks, analysis: null, durationSec: 1 })
+    const third = await open(factory)
+    expect(third.look('sound:bell')).toEqual({ peaks, analysis: null, durationSec: 1 })
   })
 
   it('keeps what is said of a render while its audio is still being written', async () => {

@@ -103,7 +103,7 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
       name: 'Made',
       kind: 'pad',
       description: '',
-      patch: PRESETS[0].patch,
+      patch: PRESETS[0],
       notes: [],
       source,
       durationSec: 2,
@@ -332,7 +332,7 @@ describe('SampleLoader', () => {
     expect(job.source?.audio.channels[0]).toHaveLength(FRAMES)
     // Made from a factory sound, it has a name: it is kept between visits.
     expect(job.source?.key).toBe(loader.audioKey(pad.id))
-    expect(loader.audioKey(madeId)).toMatch(/^made:2000000001:/)
+    expect(loader.audioKey(madeId)).toMatch(new RegExp(`^made:[^:]+:${loader.audioKey(pad.id)}$`))
   })
 
   it('names a made sound only when what it is made from has a name', () => {
@@ -484,8 +484,8 @@ describe('SampleLoader', () => {
       )
       const loading = loader.load(GENERATED, madeSoundUrl(GENERATED))
       await settle()
-      // The key moved: the sound's recipe was made again there.
-      const moved: MadeSound = { ...first, name: 'Made in D' }
+      // The key moved: the sound's recipe was made again there, with other notes.
+      const moved: MadeSound = { ...first, name: 'Made in D', notes: [{ atSec: 0, durSec: 1, note: 62 }] }
       made.set(GENERATED, moved)
       release()
       await loading
