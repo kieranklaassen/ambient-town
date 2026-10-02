@@ -1482,10 +1482,11 @@ export class LiveEngine {
   }
 
   /**
-   * The buffer that holds the last pass of the live input while Keep listens
-   * to everything that is played (`played`): the keys run into the first
-   * buffer and the input into this one, so each is kept as a sound of its
-   * own, in its own time. Made on first use and kept, like the first.
+   * The buffer that holds the last pass of the live input, in both the
+   * choices that listen to it (`played` and `input`): beside the keys, which
+   * run into the first buffer, each is kept as a sound of its own, in its own
+   * time; and what it has heard is still there when Keep is pointed from the
+   * one choice to the other. Made on first use and kept, like the first.
    */
   async keepInputBuffer(
     handlers: KeepHandlers = {},
@@ -1523,23 +1524,29 @@ export class LiveEngine {
     return this.keepSourceValue === 'played' ? 'keys' : this.keepSourceValue
   }
 
+  /** Whether Keep listens to the live input: it has a buffer of its own in both choices that do. */
+  private get hearsInput(): boolean {
+    return this.keepSourceValue === 'played' || this.keepSourceValue === 'input'
+  }
+
   /** Points Keep at something else; what a buffer held of a channel it no longer listens to is let go. */
   setKeepSource(source: KeepSource): void {
     if (source === this.keepSourceValue) return
     const channel = this.keepChannel
-    const both = this.keepSourceValue === 'played'
     this.keepSourceValue = source
     this.tapKeep()
     if (this.keepChannel !== channel) this.keepBufferValue?.reset()
     this.tapKeepInput()
-    if ((source === 'played') !== both) this.keepInputBufferValue?.reset()
+    // The input stays in the same buffer whether it is kept beside the keys
+    // or on its own, so Played and Input hand what it has heard to each other.
+    if (!this.hearsInput) this.keepInputBufferValue?.reset()
     this.holdKeep()
   }
 
   /**
    * While a take is being recorded the input is not offered to Keep as well:
-   * the take keeps it. Whichever buffer listens to the input lets go of what
-   * it held and hears nothing until this is taken back.
+   * the take keeps it. The input's buffer lets go of what it held and hears
+   * nothing until this is taken back.
    */
   holdKeepInput(on: boolean): void {
     this.keepInputHeld = on
@@ -1547,7 +1554,6 @@ export class LiveEngine {
   }
 
   private holdKeep(): void {
-    this.keepBufferValue?.hold(this.keepInputHeld && this.keepChannel === 'input')
     this.keepInputBufferValue?.hold(this.keepInputHeld)
   }
 
@@ -1556,7 +1562,7 @@ export class LiveEngine {
     const recorder = this.keepInputRecorder
     if (!recorder) return
     const format = this.inputFormat
-    if (this.keepSourceValue !== 'played' || !format) recorder.disconnect()
+    if (!this.hearsInput || !format) recorder.disconnect()
     else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
   }
 
@@ -1574,16 +1580,13 @@ export class LiveEngine {
     }
     if (this.keepTapped) this.engine.master.removeTap(recorder.node)
     this.keepTapped = false
+    // The input is heard by its own buffer, in both the choices that listen to it.
     const node =
       source === 'keys'
         ? this.synth.strip.fader
         : source === 'strokes'
           ? this.clips.strip.fader
-          : !this.inputFormat
-            ? null
-            : this.recordWetValue
-              ? this.input.strip.fader
-              : this.inputFormat.output
+          : null
     if (node) recorder.connect(node)
     else recorder.disconnect()
   }
@@ -1748,8 +1751,7 @@ export class LiveEngine {
 
   /** Points the take recorder at the live input: after its effects and level, or straight off the input format. */
   private tapInput(): void {
-    // The keep buffers hear the input the way takes do.
-    if (this.keepSourceValue === 'input') this.tapKeep()
+    // The input's keep buffer hears it the way takes do.
     this.tapKeepInput()
     const recorder = this.takeRecorder
     if (!recorder) return

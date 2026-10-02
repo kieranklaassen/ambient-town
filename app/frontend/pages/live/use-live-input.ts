@@ -203,6 +203,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   )
   const captureRef = useRef(capture)
   captureRef.current = capture
+  // Why the input last could not be opened, there the moment `enable` answers: the state is a render behind.
+  const refusalRef = useRef<string | null>(null)
   // The browser's inputs as today and, after them, one entry for each Link channel.
   const devices = useMemo(
     () => (linkChannels.length === 0 ? hardware : [...hardware, ...linkChannels.map(linkInputDevice)]),
@@ -320,7 +322,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
         // Nothing to wait for: the input is off, and says what to do about it.
         linkWantedRef.current = null
         setLinkWanted(null)
-        setCapture({ ...IDLE_CAPTURE, kind: 'link', error: LINK_INPUT_REFUSALS.unsupported })
+        refusalRef.current = LINK_INPUT_REFUSALS.unsupported
+        setCapture({ ...IDLE_CAPTURE, kind: 'link', error: refusalRef.current })
         settled(false)
         return
       }
@@ -376,7 +379,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       engine.disableLiveInput()
       setMeasurement(null)
       if (!hosted) {
-        setCapture({ ...IDLE_CAPTURE, kind: 'link', error: LINK_INPUT_REFUSALS.browser })
+        refusalRef.current = LINK_INPUT_REFUSALS.browser
+        setCapture({ ...IDLE_CAPTURE, kind: 'link', error: refusalRef.current })
         return Promise.resolve(false)
       }
       setCapture(IDLE_CAPTURE)
@@ -403,12 +407,14 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
     async (deviceId: string | null = settingsRef.current.deviceId): Promise<boolean> => {
       const engine = engineRef.current
       if (!engine) return false
+      refusalRef.current = null
       const channel = parseLinkInputId(deviceId)
       if (channel) return enableLink(engine, channel)
       if (busyRef.current) return false
       leaveLink()
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCapture({ ...IDLE_CAPTURE, error: 'No audio input in this browser.' })
+        refusalRef.current = 'No audio input in this browser.'
+        setCapture({ ...IDLE_CAPTURE, error: refusalRef.current })
         return false
       }
       busyRef.current = true
@@ -458,9 +464,10 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
         void refreshDevices()
         return true
       } catch (error) {
+        refusalRef.current = microphoneRefusal(error)
         setCapture({
           ...IDLE_CAPTURE,
-          error: microphoneRefusal(error),
+          error: refusalRef.current,
         })
         return false
       } finally {
@@ -619,6 +626,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
     compensation,
     compensationRef,
     captureRef,
+    /** Why the last `enable` could not open the input; null when it did, or gave no reason. */
+    refusal: () => refusalRef.current,
     /** Reads the list of inputs again: their names show once the microphone has been allowed. */
     refreshDevices,
     enable,
