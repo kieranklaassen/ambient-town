@@ -62,12 +62,12 @@ export function sessionFileName(name: string): string {
   return `${stem || 'Untitled'}.${SESSION_FILE_EXTENSION}`
 }
 
-/** `Rain study`: what a session opened from `Rain study.ambient` is called. */
+/** `Rain study`: what a session opened from `Rain study.ambient` is called, or from the zip a host wrapped that in. */
 export function sessionNameOfFile(fileName: string): string {
-  const base = fileName.split(/[\\/]/).pop() ?? fileName
-  const stem = base.toLowerCase().endsWith(`.${SESSION_FILE_EXTENSION}`)
-    ? base.slice(0, -SESSION_FILE_EXTENSION.length - 1)
-    : base
+  let stem = fileName.split(/[\\/]/).pop() ?? fileName
+  for (const suffix of ['.zip', `.${SESSION_FILE_EXTENSION}`]) {
+    if (stem.toLowerCase().endsWith(suffix)) stem = stem.slice(0, -suffix.length)
+  }
   return stem.trim() || 'Untitled'
 }
 
@@ -112,8 +112,21 @@ export async function packSessionFile(
 
 const NOT_A_SESSION = 'This file is not an Ambient Town session.'
 
-/** Reads a session file. Throws a `SessionFileError` saying what is wrong with one that cannot be opened. */
+/**
+ * Reads a session file. Throws a `SessionFileError` saying what is wrong with
+ * one that cannot be opened.
+ *
+ * A page shown inside another page may not hand over a `.ambient` file as it
+ * is: its host takes a short list of kinds, so the file arrives inside a zip
+ * (`standalone/hosted-downloads.ts`). A zip that holds one session file and
+ * no session of its own is read as that file, so what was saved there opens
+ * again as it came.
+ */
 export async function readSessionFile(bytes: Uint8Array): Promise<SessionFromFile> {
+  return read(bytes, true)
+}
+
+async function read(bytes: Uint8Array, mayBeWrapped: boolean): Promise<SessionFromFile> {
   let entries: Map<string, Uint8Array>
   try {
     entries = await unzip(bytes)
@@ -121,7 +134,15 @@ export async function readSessionFile(bytes: Uint8Array): Promise<SessionFromFil
     throw new SessionFileError(error instanceof ZipError ? `${NOT_A_SESSION} ${error.message}` : NOT_A_SESSION)
   }
   const text = entries.get(MANIFEST)
-  if (!text) throw new SessionFileError(NOT_A_SESSION)
+  if (!text) {
+    const inside = [...entries].filter(([name]) => name.toLowerCase().endsWith(`.${SESSION_FILE_EXTENSION}`))
+    if (mayBeWrapped && inside.length === 1) return read(inside[0][1], false)
+    throw new SessionFileError(
+      inside.length > 1
+        ? 'This zip holds more than one session. Unzip it and open the one you want.'
+        : NOT_A_SESSION,
+    )
+  }
   let manifest: unknown
   try {
     manifest = JSON.parse(new TextDecoder().decode(text))

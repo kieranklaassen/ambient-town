@@ -73,6 +73,15 @@ describe('installHostedDownloads', () => {
     expect(saved).toEqual([{ filename: 'piece.json', data: blob }])
   })
 
+  it('hands a session over as the zip it already is', async () => {
+    const saved: Saved[] = []
+    host(async (request) => void saved.push(request))
+    download('Rain study.ambient', new Blob(['PK\u0003\u0004session']))
+    await settle()
+    expect(saved.map((request) => request.filename)).toEqual(['Rain study.zip'])
+    expect(await saved[0].data.text()).toBe('PK\u0003\u0004session')
+  })
+
   it('puts files asked for together into one zip under one prompt', async () => {
     const saved: Saved[] = []
     host(async (request) => void saved.push(request))

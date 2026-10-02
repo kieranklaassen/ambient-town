@@ -659,7 +659,7 @@ export const sessionTools: AgentTool[] = [
     name: 'new_session',
     title: 'Start a new session',
     description:
-      'Clears the session and starts an empty one: every stroke and sound comes off the field, the instrument goes back to the built-in one, the effects, the key and the chords to how a session starts. The New cell in the top bar, which asks the person first; so ask them before calling this. It cannot be undone, and undo does not reach back past it. A session saved to the account or to a file stays there as it was last saved; changes since are lost (get_state says whether there are any, as session.unsavedChanges). The sounds in the browser, made sounds and takes are all kept.',
+      'Clears the session and starts an empty one: every stroke and sound comes off the field, the instrument goes back to the built-in one, the effects, the key and the chords to how a session starts. New session under File in the top bar (the New cell where there is an account), which asks the person first; so ask them before calling this. It cannot be undone, and undo does not reach back past it. A session saved to the account or to a file stays there as it was last saved; changes since are lost (get_state says whether there are any, as session.unsavedChanges). The sounds in the browser, made sounds and takes are all kept.',
     area: 'session',
     input: NO_ARGUMENTS,
     consequential: true,
@@ -749,7 +749,7 @@ export const sessionTools: AgentTool[] = [
     name: 'save_session_file',
     title: 'Save the session to a file',
     description:
-      'Writes the whole session to one .ambient file on disk: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds and the audio of any recorded takes. Factory, generated and made sounds are made again where the file is opened, so the file is small unless something was recorded. In the desktop app a session stays on its file: with one already this saves over it at once, and with none, or with saveAs, the system\'s Save dialog opens for the person to pick the place and the name (you cannot pick them: say that the dialog is open). In a browser every call hands the person a copy to keep and the session stays where it was. The Save cell in the top bar, Mod+S, and Mod+Shift+S for saveAs. Answers cancelled when the person closes the dialog.',
+      'Writes the whole session to one .ambient file on disk: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds and the audio of any recorded takes. Factory, generated and made sounds are made again where the file is opened, so the file is small unless something was recorded. In the desktop app a session stays on its file: with one already this saves over it at once, and with none, or with saveAs, the system\'s Save dialog opens for the person to pick the place and the name (you cannot pick them: say that the dialog is open). In a browser every call hands the person a copy to keep and the session stays where it was. Save and Save As under File in the top bar (a row of the Save panel where there is an account), Mod+S, and Mod+Shift+S for saveAs. Answers cancelled when the person closes the dialog.',
     area: 'session',
     input: object({
       saveAs: boolean('Ask where even when the session has a file. The session is on the new file from then on.'),
@@ -765,7 +765,7 @@ export const sessionTools: AgentTool[] = [
     name: 'open_session_file',
     title: 'Open a session file',
     description:
-      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser. Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. The Open cell in the top bar, and Mod+O. Answers cancelled when the person closes the dialog.',
+      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser. Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. Open under File in the top bar (a row of the Open panel where there is an account), and Mod+O. Answers cancelled when the person closes the dialog.',
     area: 'session',
     input: object({ path: string('A file from session.recentFiles in get_state. The desktop app only.') }),
     consequential: true,

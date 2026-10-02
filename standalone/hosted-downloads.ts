@@ -8,6 +8,7 @@
 // export) go into one zip under one prompt, and what is asked for meanwhile
 // waits its turn. Anywhere else (a plain static host, the local preview)
 // nothing changes.
+import { SESSION_FILE_EXTENSION } from '@/pages/live/session-file'
 import { zipFiles } from '@/pages/live/zip'
 
 interface HostedDownloads {
@@ -20,6 +21,9 @@ interface ClaudeHost {
 
 /** Extensions the host saves as they are; anything else travels inside a zip. */
 const SAVED_AS_IS = /\.(gif|png|jpe?g|webp|mp4|webm|txt|json|md|docx|pptx|epub|csv|ttf|html|svg|pdf|xlsx|zip)$/i
+
+/** A session file, which the host does not take by that name and is a zip already. */
+const isSessionFile = (name: string): boolean => name.toLowerCase().endsWith(`.${SESSION_FILE_EXTENSION}`)
 
 export function installHostedDownloads(): void {
   const host = (window as unknown as { claude?: ClaudeHost }).claude
@@ -84,8 +88,18 @@ export function archiveName(names: readonly string[]): string {
 
 async function offer(downloads: HostedDownloads, files: readonly Download[]): Promise<void> {
   try {
-    if (files.length === 1 && SAVED_AS_IS.test(files[0].name)) {
-      await downloads.save({ filename: files[0].name, data: files[0].blob })
+    const only = files.length === 1 ? files[0] : null
+    if (only && SAVED_AS_IS.test(only.name)) {
+      await downloads.save({ filename: only.name, data: only.blob })
+      return
+    }
+    // A session is a zip of its own: it goes over under the name of one, since
+    // inside another zip Open would not find the session in it.
+    if (only && isSessionFile(only.name)) {
+      await downloads.save({
+        filename: archiveName([only.name]),
+        data: new Blob([only.blob], { type: 'application/zip' }),
+      })
       return
     }
     const entries = await Promise.all(

@@ -80,7 +80,10 @@ describe('a session file’s name', () => {
     expect(sessionNameOfFile('Rain study.ambient')).toBe('Rain study')
     expect(sessionNameOfFile('/Users/k/Music/Rain study.AMBIENT')).toBe('Rain study')
     expect(sessionNameOfFile('C:\\Music\\Rain.ambient')).toBe('Rain')
-    expect(sessionNameOfFile('notes.zip')).toBe('notes.zip')
+    expect(sessionNameOfFile('notes.txt')).toBe('notes.txt')
+    // A page shown inside another page hands the file over in a zip.
+    expect(sessionNameOfFile('Rain study.zip')).toBe('Rain study')
+    expect(sessionNameOfFile('Rain study.ambient.zip')).toBe('Rain study')
     expect(sessionNameOfFile('.ambient')).toBe('Untitled')
   })
 })
@@ -156,6 +159,36 @@ describe('reading a session file', () => {
     expect(new Uint8Array(file.audio('a')!)).toEqual(wav)
     expect(new Uint8Array(file.audio('b')!)).toEqual(wav)
     expect(file).toMatchObject({ name: '', savedAt: '', made: [] })
+  })
+
+  it('reads a session that came wrapped in a zip, as a page inside another page hands it over', async () => {
+    const wav = encodeWav(tone(0.5, 0.25), { bitDepth: 32 })
+    const session = await packSessionFile(
+      { name: 'Rain study', score: { tracks: [] }, made: [], takes: [take('uid-1')] },
+      new Map([['uid-1', new Blob([wav])]]),
+    )
+    const wrap = async (entries: { name: string; bytes: Uint8Array }[]) =>
+      new Uint8Array(await zipFiles(entries).arrayBuffer())
+
+    const file = await readSessionFile(await wrap([{ name: 'Untitled.ambient', bytes: session }]))
+    expect(file).toMatchObject({ name: 'Rain study', score: { tracks: [] } })
+    expect(new Uint8Array(file.audio('uid-1')!)).toEqual(new Uint8Array(wav))
+
+    // One wrapping, not any number: what is in it has to be the session itself.
+    const twice = await wrap([{ name: 'Untitled.ambient', bytes: await wrap([{ name: 'Untitled.ambient', bytes: session }]) }])
+    await expect(readSessionFile(twice)).rejects.toThrow(/^This file is not an Ambient Town session\./)
+    // Two sessions in one zip: which is meant is the person's to say.
+    const two = await wrap([
+      { name: 'One.ambient', bytes: session },
+      { name: 'Two.ambient', bytes: session },
+    ])
+    await expect(readSessionFile(two)).rejects.toThrow('This zip holds more than one session. Unzip it and open the one you want.')
+    // A session's own entries win over anything else that is in it.
+    const direct = await wrap([
+      { name: 'session.json', bytes: new TextEncoder().encode(JSON.stringify({ format: SESSION_FILE_FORMAT, version: 1, name: 'Outer', score: {} })) },
+      { name: 'Inner.ambient', bytes: session },
+    ])
+    expect((await readSessionFile(direct)).name).toBe('Outer')
   })
 
   it('says what is wrong with a file that is not a session', async () => {

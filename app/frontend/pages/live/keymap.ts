@@ -353,7 +353,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       {
         keys: 'Mod+N',
-        description: 'Start a new session, after asking (a browser tab keeps this key: use New in the top bar)',
+        description: 'Start a new session, after asking (a browser tab keeps this key: use File in the top bar)',
       },
       { keys: 'Mod+O', description: 'Open a session: from a file, or one saved to your account' },
       {

@@ -203,6 +203,10 @@ describe('opening', () => {
     assert.equal(files.allow(undefined), false)
     assert.equal(files.allow(path), true)
     assert.deepEqual(new Uint8Array((await files.open(path)).bytes), BYTES)
+    // The same place written another way, as a launch argument may hand it over.
+    const roundabout = join(documents, '..', 'Documents', '.', 'Rain.ambient')
+    assert.deepEqual(new Uint8Array((await files.open(roundabout)).bytes), BYTES)
+    assert.deepEqual(files.places, [path])
     assert.equal(shown.length, 0)
   })
 
