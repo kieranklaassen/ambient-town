@@ -646,8 +646,10 @@ export default function Timeline({
 
   // A piece made shorter zooms in less far: the zoom comes back to what it
   // allows. The scale stands still while the end of the brace is held, as it
-  // does under a wheel, so the zoom waits there for the end to be let go.
-  useEffect(() => {
+  // does under a wheel, so the zoom waits there for the end to be let go, and
+  // comes back in the layout pass that lets go of it: the loop is laid out once
+  // at the zoom the shorter piece allows, never a frame at the drag's.
+  useLayoutEffect(() => {
     if (lengthDragging) return
     const most = zoomMax(bars)
     if (zoom > most) onZoomChangeRef.current(most)
