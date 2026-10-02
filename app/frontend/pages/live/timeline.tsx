@@ -10,6 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { flushSync } from 'react-dom'
 
 import type { SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
 import {
@@ -93,6 +94,7 @@ import {
   barLabel,
   gridColumnBeats,
   heldInPane,
+  pinchZoom,
   rulerStepBeats,
   scrollForAnchor,
   wheelZoom,
@@ -101,7 +103,7 @@ import {
   type Following,
   type ZoomAnchor,
 } from './timeline-view'
-import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
+import { fingerHand, useClipDrag, type ClipDragTarget, type ClipHand } from './use-clip-drag'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from './use-length-drag'
 import type { KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
@@ -122,6 +124,10 @@ const CLICK_SLOP_PX = 3
 const TAP_SLOP_PX = 10
 /** and is over within this long. A hand resting on the field is no tap. */
 const TAP_MS = 600
+/** Two fingers take the view once either has moved this far: a hand laid on the field is no pinch. */
+const PINCH_SLOP_PX = 8
+/** Two fingers that land within this long of each other are a pinch: what the first had begun is taken back. */
+const PINCH_LAND_MS = 250
 /** How far apart the pen's pressure is kept along a stroke as it is painted, in px. */
 const PRESSURE_STEP_PX = 6
 /** How often at most a stroke being painted is given the level its pressure has drawn so far. */
@@ -163,7 +169,7 @@ type Gesture =
     }
   /** The pen went back and forth: it rubs out what it covers, and paints nothing. */
   | { kind: 'scratch'; pointerId: number; scratch: Scratch }
-  /** A finger on the open field with the pencil on: heard when it lifts, if it was a tap. */
+  /** A finger on the open field: heard when it lifts, if it was a tap. Dragged while zoomed in, it moves the view. */
   | {
       kind: 'tap'
       pointerId: number
@@ -172,7 +178,11 @@ type Gesture =
       at: number
       sec: number
       proposalId: string | null
+      /** The piece of what was played that the press landed on, which a press keeps. */
+      playedKey: string | null
     }
+  /** A finger dragging the open field while zoomed in: the loop moves along under it. */
+  | { kind: 'pan'; pointerId: number; lastX: number }
   /** The brush over a proposed stroke: every ghost the pointer passes is kept. */
   | { kind: 'keep'; pointerId: number }
   | {
@@ -189,6 +199,8 @@ type Gesture =
       kind: 'automate'
       pointerId: number
       clipId: string
+      /** The stroke as it stood before the press, which may have added the point. */
+      before: SampleRegion
       index: number
       bounds: DOMRect
       /** The point as it stood when the press took hold of it, and what the pointer stood for then. */
@@ -198,6 +210,35 @@ type Gesture =
       originY: number
       moved: boolean
     }
+
+/** A finger on the field: where it landed, where it is, and whether it has gone to holding the view. */
+interface Finger {
+  startX: number
+  startY: number
+  x: number
+  y: number
+  at: number
+  /** It took part in a pinch: it does nothing else until it lifts. */
+  spent: boolean
+  /** The pen came down while it held the view: it was the hand that holds the pen, and makes no pinch again. */
+  palm?: boolean
+}
+
+/** Two fingers holding the view: how they landed and what the view was then. */
+interface Pinch {
+  a: number
+  b: number
+  startGapPx: number
+  /** The middle between them when they landed, in px from the pane's left edge, and the second of the loop under it. */
+  startMidPx: number
+  anchorSec: number
+  startZoom: number
+  startScroll: number
+  /** They have moved far enough to mean it. */
+  begun: boolean
+  /** They have moved the view along, so following waits. */
+  held: boolean
+}
 
 /** What the pointer is over: a stroke and the part of it a press would take hold of. */
 interface Hover {
@@ -583,6 +624,11 @@ export default function Timeline({
   // What the last press came from: a double-click does not say.
   const lastKindRef = useRef<PointerKind>('mouse')
 
+  /** How a pointer takes hold of a stroke: a finger takes the handles of the selected stroke only, and reaches further for them. */
+  function handOn(kind: PointerKind, clipId: string): ClipHand {
+    return kind === 'touch' ? fingerHand(selectedIdRef.current === clipId) : {}
+  }
+
   /** The tool a pointer works with: the one that is picked, unless the pencil is on or an eraser end is down. */
   function toolOf(event: { pointerType?: string; buttons?: number; button?: number }): PaintTool {
     return pointerTool(tool, pointerKind(event), {
@@ -618,8 +664,13 @@ export default function Timeline({
    * hold of was a palm resting there, so it goes back as it was.
    */
   function penTakesOver() {
+    undoPinch()
+    // Whatever held the view, or was left over from holding it, is the pen's own hand from here.
+    for (const finger of fingersRef.current.values()) {
+      if (finger.spent) finger.palm = true
+    }
     const gesture = gestureRef.current
-    if (gesture?.kind === 'tap') {
+    if (gesture?.kind === 'tap' || gesture?.kind === 'pan') {
       palmsRef.current.add(gesture.pointerId)
       gestureRef.current = null
     }
@@ -630,6 +681,228 @@ export default function Timeline({
     clipDrag.cancel()
     onSelect(hand.selectedBefore)
   }
+
+  // Fingers on the field, by pointer, and the two of them that hold the view.
+  const fingersRef = useRef(new Map<number, Finger>())
+  const pinchRef = useRef<Pinch | null>(null)
+
+  /** The field lets go of the pointer that held it. */
+  function letGoOfField(pointerId: number) {
+    gestureRef.current = null
+    const lane = laneRef.current
+    try {
+      if (lane?.hasPointerCapture(pointerId)) lane.releasePointerCapture(pointerId)
+    } catch {
+      // It was not held, or the pointer is gone already.
+    }
+  }
+
+  /** A gesture that ends without being let go: what it had begun is undone, and what only happens on letting go does not. */
+  function takeBackGesture(gesture: Gesture) {
+    if (gesture.kind === 'scratch') {
+      setEraseSpan(null)
+      onGestureEnd()
+    } else if (gesture.kind === 'paint') {
+      // The stroke it had laid goes with it.
+      onPaintEnd()
+      onClipRemove(gesture.id)
+      onGestureEnd()
+    } else if (gesture.kind === 'automate') {
+      // The point it added or moved: the stroke's line is as it was before the press.
+      if (regionsRef.current.some((region) => region.id === gesture.clipId)) onClipChange(gesture.before)
+      onGestureEnd()
+    } else if (gesture.kind === 'keep') {
+      onGestureEnd()
+    } else if (gesture.kind === 'erase') {
+      // The eraser takes its paint on letting go, and this was not let go.
+      setEraseSpan(null)
+    }
+  }
+
+  /** What a finger had begun goes back as it was: a second finger has joined it, and the two hold the view. */
+  function takeBack(pointerId: number) {
+    const gesture = gestureRef.current
+    if (gesture?.pointerId === pointerId) {
+      letGoOfField(pointerId)
+      takeBackGesture(gesture)
+    }
+    if (clipDrag.pointerId() !== pointerId) return
+    const hand = handDragRef.current
+    handDragRef.current = null
+    clipDrag.cancel()
+    if (hand?.pointerId === pointerId) onSelect(hand.selectedBefore)
+  }
+
+  /** Two fingers as they hold the view from here, or null where there is no view to hold. */
+  function pinchOf(a: number, b: number): Pinch | null {
+    const first = fingersRef.current.get(a)
+    const second = fingersRef.current.get(b)
+    const view = viewRef.current
+    const contentPx = roomRef.current?.clientWidth ?? 0
+    if (!first || !second || !view || contentPx <= 0) return null
+    const bounds = view.getBoundingClientRect()
+    const startMidPx = Math.min(bounds.width, Math.max(0, (first.x + second.x) / 2 - bounds.left))
+    return {
+      a,
+      b,
+      startGapPx: Math.hypot(first.x - second.x, first.y - second.y),
+      startMidPx,
+      anchorSec: ((view.scrollLeft + startMidPx) / contentPx) * LOOP_LENGTH_SEC,
+      startZoom: zoomRef.current,
+      startScroll: view.scrollLeft,
+      begun: false,
+      held: false,
+    }
+  }
+
+  /**
+   * Two fingers moved: as much further apart as they are, the loop is zoomed
+   * in, and the place that was between them when they landed stays between
+   * them, so moving both moves the loop along.
+   */
+  function followPinch(pinch: Pinch) {
+    const first = fingersRef.current.get(pinch.a)
+    const second = fingersRef.current.get(pinch.b)
+    const view = viewRef.current
+    // The scale stands still while the end of the brace is dragged.
+    if (!first || !second || !view || lengthDraggingRef.current) return
+    const bounds = view.getBoundingClientRect()
+    const gapPx = Math.hypot(first.x - second.x, first.y - second.y)
+    const midPx = Math.min(bounds.width, Math.max(0, (first.x + second.x) / 2 - bounds.left))
+    const moved = Math.abs(midPx - pinch.startMidPx) > PINCH_SLOP_PX
+    if (!pinch.begun) {
+      if (!moved && Math.abs(gapPx - pinch.startGapPx) <= PINCH_SLOP_PX) return
+      pinch.begun = true
+    }
+    const next = pinchZoom(pinch.startZoom, pinch.startGapPx, gapPx, zoomMax(bars))
+    if (moved && !pinch.held && next > ZOOM_MIN) {
+      // Moved along by hand: following waits there, as after a scroll.
+      pinch.held = true
+      onFollowHold('scroll')
+    }
+    // While the view runs along with the playhead a pinch on the spot zooms around the playhead, as the wheel does.
+    const anchor = centringRef.current && !pinch.held ? null : { sec: pinch.anchorSec, viewPx: midPx }
+    if (next !== zoomRef.current) {
+      anchorRef.current = anchor
+      zoomRef.current = next
+      onZoomChange(next)
+      return
+    }
+    if (!anchor) return
+    // A zoom not yet laid out takes the newer place with it; otherwise the loop only moves along.
+    if (viewZoomRef.current !== next) {
+      anchorRef.current = anchor
+      return
+    }
+    const contentPx = roomRef.current?.clientWidth ?? 0
+    scrollViewTo(scrollForAnchor(anchor, contentPx / LOOP_LENGTH_SEC, view.clientWidth, contentPx))
+  }
+
+  /** The pen came down on two touches that held the view: they were the hand that holds it, and the view goes back. */
+  function undoPinch() {
+    const pinch = pinchRef.current
+    pinchRef.current = null
+    if (!pinch?.begun) return
+    if (zoomRef.current === pinch.startZoom) {
+      scrollViewTo(pinch.startScroll)
+      return
+    }
+    anchorRef.current = { sec: pinch.anchorSec, viewPx: pinch.startMidPx }
+    zoomRef.current = pinch.startZoom
+    // Laid out before the pen is asked where it is: its stroke begins on the loop as it will be drawn.
+    flushSync(() => onZoomChange(pinch.startZoom))
+  }
+
+  // The room hears every finger before the field and its strokes do: a second
+  // one landing with the first makes the two a pinch.
+  function handleRoomPointerDownCapture(event: ReactPointerEvent<HTMLDivElement>) {
+    if (pointerKind(event) !== 'touch') return
+    // With the pen at work every touch is its hand: the field's handlers keep those out.
+    if (pencil && penWatch.seen && penWatch.atWork()) return
+    const fingers = fingersRef.current
+    const now = performance.now()
+    // A palm the pen took the view from is still on the screen, and is no finger to pinch with.
+    const others = [...fingers.entries()].filter(([id, other]) => id !== event.pointerId && !other.palm)
+    const finger: Finger = {
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+      at: now,
+      spent: false,
+    }
+    fingers.set(event.pointerId, finger)
+    if (pinchRef.current) {
+      // A third finger has nothing to hold.
+      finger.spent = true
+      event.stopPropagation()
+      return
+    }
+    if (others.length !== 1) return
+    const [firstId, first] = others[0]
+    if (palmsRef.current.has(firstId)) return
+    // Two fingers pinch when they land together. One that has been down a
+    // while keeps what it is doing, or is a hand at rest: the second is no pinch.
+    if (!first.spent && now - first.at > PINCH_LAND_MS) return
+    const pinch = pinchOf(firstId, event.pointerId)
+    if (!pinch) return
+    takeBack(firstId)
+    pinchRef.current = pinch
+    first.spent = true
+    finger.spent = true
+    event.stopPropagation()
+    for (const id of [firstId, event.pointerId]) {
+      try {
+        event.currentTarget.setPointerCapture(id)
+      } catch {
+        // No capture for this pointer; the pinch still follows it over the room.
+      }
+    }
+  }
+
+  function handleRoomPointerMoveCapture(event: ReactPointerEvent<HTMLDivElement>) {
+    const finger = pointerKind(event) === 'touch' ? fingersRef.current.get(event.pointerId) : undefined
+    if (!finger) return
+    finger.x = event.clientX
+    finger.y = event.clientY
+    if (!finger.spent) return
+    event.stopPropagation()
+    const pinch = pinchRef.current
+    if (pinch && (pinch.a === event.pointerId || pinch.b === event.pointerId)) followPinch(pinch)
+  }
+
+  /** A finger lifted, or was taken back: a pinch it was half of is over, and the other finger waits to lift. */
+  function handleRoomPointerEndCapture(event: ReactPointerEvent<HTMLDivElement>) {
+    const finger = pointerKind(event) === 'touch' ? fingersRef.current.get(event.pointerId) : undefined
+    if (!finger) return
+    fingersRef.current.delete(event.pointerId)
+    const pinch = pinchRef.current
+    if (pinch && (pinch.a === event.pointerId || pinch.b === event.pointerId)) pinchRef.current = null
+    if (finger.spent) event.stopPropagation()
+  }
+
+  // A finger that lifts where the room does not hear it (the stroke under it
+  // went, say) is still gone: forgotten once the room's own handlers have had it.
+  useEffect(() => {
+    const lifted = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return
+      const id = event.pointerId
+      const finger = fingersRef.current.get(id)
+      if (!finger) return
+      window.setTimeout(() => {
+        if (fingersRef.current.get(id) !== finger) return
+        fingersRef.current.delete(id)
+        const pinch = pinchRef.current
+        if (pinch && (pinch.a === id || pinch.b === id)) pinchRef.current = null
+      })
+    }
+    window.addEventListener('pointerup', lifted, true)
+    window.addEventListener('pointercancel', lifted, true)
+    return () => {
+      window.removeEventListener('pointerup', lifted, true)
+      window.removeEventListener('pointercancel', lifted, true)
+    }
+  }, [])
   const loopPxRef = useRef(0)
   // Where in the pane the end of the brace was let go, until the loop is laid out again.
   const heldEndRef = useRef<number | null>(null)
@@ -745,8 +1018,9 @@ export default function Timeline({
     scrollViewTo(scrollForAnchor(anchor, scale, viewPx, contentPx))
     // Zooming in on a place pointed at is looking there by hand: where
     // following would leave it for the playhead, following waits, as after a scroll.
+    // (The playhead on its whole pixel, as following sees it: at the pane's very edge the two agree.)
     const leaves = followScroll({
-      playheadPx: playheadRef.current * scale,
+      playheadPx: Math.round(playheadRef.current * scale),
       scrollLeft: view.scrollLeft,
       viewPx,
       contentPx,
@@ -787,6 +1061,20 @@ export default function Timeline({
     }
     view.addEventListener('wheel', onWheel, { passive: false })
     return () => view.removeEventListener('wheel', onWheel)
+  }, [])
+
+  // Safari offers a pinch to the page as gesture events of its own, besides
+  // the pointers: on the field the pinch is the field's, and the page stays as it is.
+  useEffect(() => {
+    const room = roomRef.current
+    if (!room) return
+    const keep = (event: Event) => event.preventDefault()
+    room.addEventListener('gesturestart', keep)
+    room.addEventListener('gesturechange', keep)
+    return () => {
+      room.removeEventListener('gesturestart', keep)
+      room.removeEventListener('gesturechange', keep)
+    }
   }, [])
 
   const pxPerSec = loopPx > 0 ? loopPx / LOOP_LENGTH_SEC : 0
@@ -1010,6 +1298,7 @@ export default function Timeline({
         kind: 'automate',
         pointerId: event.pointerId,
         clipId: clip.id,
+        before: clip,
         index,
         bounds,
         origin,
@@ -1070,10 +1359,10 @@ export default function Timeline({
       return
     }
 
-    // With the pencil on, a hand rests on the field as often as it means
-    // something by it: a finger on the open field is heard when it lifts, if
-    // it was a tap, and not at all once the pen has come down.
-    if (kind === 'touch' && penAndHand) {
+    // A finger on the open field is heard when it lifts, if it was a tap: it
+    // may be the first of two that pinch, or about to drag the loop along, and
+    // with the pencil on a hand rests here as often as it means something.
+    if (kind === 'touch') {
       gestureRef.current = {
         kind: 'tap',
         pointerId: event.pointerId,
@@ -1082,6 +1371,7 @@ export default function Timeline({
         at: performance.now(),
         sec: at.sec,
         proposalId: proposed?.id ?? null,
+        playedKey: playedAt(playedRef.current, at.sec, at.row),
       }
       return
     }
@@ -1120,7 +1410,21 @@ export default function Timeline({
       return
     }
 
-    if (gesture.kind === 'tap') return
+    if (gesture.kind === 'tap') {
+      // Zoomed in, a finger that drags the open field moves the loop along under it.
+      if (zoomRef.current <= ZOOM_MIN || Math.abs(event.clientX - gesture.originX) <= TAP_SLOP_PX) return
+      onFollowHold('scroll')
+      capture(event)
+      gestureRef.current = { kind: 'pan', pointerId: gesture.pointerId, lastX: event.clientX }
+      return
+    }
+
+    if (gesture.kind === 'pan') {
+      const view = viewRef.current
+      if (view) scrollViewTo(view.scrollLeft - (event.clientX - gesture.lastX))
+      gesture.lastX = event.clientX
+      return
+    }
 
     if (gesture.kind === 'scratch') {
       followScratch(gesture.scratch, event.clientX, at.sec, at.y, performance.now())
@@ -1202,13 +1506,24 @@ export default function Timeline({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
+    if (cancelled) {
+      takeBackGesture(gesture)
+      return
+    }
+    if (gesture.kind === 'pan') return
 
     if (gesture.kind === 'tap') {
       const wandered =
         Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) > TAP_SLOP_PX
-      if (cancelled || wandered || performance.now() - gesture.at > TAP_MS) return
-      // What a press with the select tool does: a ghost is listened to, and the
-      // open field lets go of the selection and takes the playhead.
+      if (wandered || performance.now() - gesture.at > TAP_MS) return
+      // What a press with the select tool does: a section played is kept, a
+      // ghost is listened to, and the open field lets go of the selection and
+      // takes the playhead.
+      const ghost = playedRef.current.find((piece) => piece.key === gesture.playedKey)
+      if (ghost) {
+        if (!ghost.landing) onKeepPlayed(ghost.section)
+        return
+      }
       const proposed = proposalsRef.current.find((proposal) => proposal.id === gesture.proposalId)
       if (proposed) {
         onProposalPress?.(proposed)
@@ -1221,27 +1536,25 @@ export default function Timeline({
 
     if (gesture.kind === 'scratch') {
       setEraseSpan(null)
-      if (!cancelled) {
-        const span = scratchedSpan(gesture.scratch, rowPx, ROOM_ROWS, dragSnapSec(event), LOOP_LENGTH_SEC)
-        // A ghost has no paint to rub a gap in: a scratch across it drops it whole.
-        for (const proposal of proposalsUnderErase(
-          proposalsRef.current,
-          span.row,
-          span.fromSec,
-          span.toSec,
-          span.rows,
-        )) {
-          onProposalDrop?.(proposal.id)
-        }
-        for (const region of strokesUnderErase(
-          regionsRef.current,
-          span.row,
-          span.fromSec,
-          span.toSec,
-          span.rows,
-        )) {
-          onErase(region.id, span.fromSec, span.toSec)
-        }
+      const span = scratchedSpan(gesture.scratch, rowPx, ROOM_ROWS, dragSnapSec(event), LOOP_LENGTH_SEC)
+      // A ghost has no paint to rub a gap in: a scratch across it drops it whole.
+      for (const proposal of proposalsUnderErase(
+        proposalsRef.current,
+        span.row,
+        span.fromSec,
+        span.toSec,
+        span.rows,
+      )) {
+        onProposalDrop?.(proposal.id)
+      }
+      for (const region of strokesUnderErase(
+        regionsRef.current,
+        span.row,
+        span.fromSec,
+        span.toSec,
+        span.rows,
+      )) {
+        onErase(region.id, span.fromSec, span.toSec)
       }
       // The edit the stroke began: the paint laid and taken back, and what was rubbed out, are one step.
       onGestureEnd()
@@ -1250,12 +1563,6 @@ export default function Timeline({
 
     if (gesture.kind === 'paint') {
       onPaintEnd()
-      if (cancelled) {
-        // Taken back before it was let go: the stroke it had laid goes with it.
-        onClipRemove(gesture.id)
-        onGestureEnd()
-        return
-      }
       const painted = regionsRef.current.find((region) => region.id === gesture.id)
       // A stroke drawn with a pen keeps the level its pressure drew, to its last moment.
       if (gesture.pen && gesture.moved && painted) {
@@ -1283,8 +1590,6 @@ export default function Timeline({
 
     if (gesture.kind === 'erase') {
       setEraseSpan(null)
-      // The eraser takes its paint on letting go, and this was not let go.
-      if (cancelled) return
       const at = locate(event)
       const dragged = Math.abs(event.clientX - gesture.originX) > CLICK_SLOP_PX
       if (!dragged || !at) {
@@ -1317,13 +1622,15 @@ export default function Timeline({
     // Paint, erase and automate work on the stroke through the field's handler.
     if (event.button !== 0 || toolOf(event) !== 'select') return
     if (unheard(event)) return
-    // A finger with the pencil on: should the pen come down, this was a palm.
-    if (pointerKind(event) === 'touch' && pencil && penWatch.seen) {
+    // A finger: should the pen come down or a second finger join it, the stroke goes back as it was.
+    if (pointerKind(event) === 'touch') {
       handDragRef.current = { pointerId: event.pointerId, selectedBefore: selectedIdRef.current }
     }
     onFollowHold('edit')
+    // How it takes hold is read before the press selects the stroke.
+    const hand = handOn(pointerKind(event), clip.id)
     onSelect(clip.id)
-    clipDrag.onPointerDown(event, clip, fades)
+    clipDrag.onPointerDown(event, clip, fades, hand)
   }
 
   function handleStrokePointerUp(event: ReactPointerEvent<HTMLElement>) {
@@ -1354,7 +1661,7 @@ export default function Timeline({
     if (clipDrag.isDragging() || gestureRef.current || palmsRef.current.has(event.pointerId)) return
     const tool = toolOf(event)
     if (tool === 'select') {
-      const part = clipDrag.targetAt(event, clip, fades)
+      const part = clipDrag.targetAt(event, clip, fades, handOn(pointerKind(event), clip.id))
       showHover(part ? { clipId: clip.id, part, node: -1, ghost: null } : null)
       return
     }
@@ -1384,7 +1691,7 @@ export default function Timeline({
   ) {
     // A double-click does not say what made it: the press before it did.
     if (pointerTool(tool, lastKindRef.current, { pencil: pencil && penWatch.seen }) !== 'select') return
-    const part = clipDrag.targetAt(event, clip, fades)
+    const part = clipDrag.targetAt(event, clip, fades, handOn(lastKindRef.current, clip.id))
     if (part === 'fade-in') onClipChange(setFadeIn(clip, 0))
     if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
     if (part === 'gain') onClipChange(setClipGain(clip, 0))
@@ -1472,6 +1779,7 @@ export default function Timeline({
                     `The bars of the loop, 1 to ${bars}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
                     'The brace along the top is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
+                    'On a touch screen two fingers on the field pinch to zoom and, moved together, carry the loop along; zoomed in, one finger dragged across the open field does the same.',
                     startMarked && 'The triangle left behind marks where the playhead was last put.',
                   ),
                 )}
@@ -1554,6 +1862,10 @@ export default function Timeline({
                 // What the rows do not fill (under a row's worth each) stays empty under the back of the room.
                 className="min-h-0 flex-1 overflow-hidden bg-al-panel"
                 data-testid="timeline-room"
+                onPointerDownCapture={handleRoomPointerDownCapture}
+                onPointerMoveCapture={handleRoomPointerMoveCapture}
+                onPointerUpCapture={handleRoomPointerEndCapture}
+                onPointerCancelCapture={handleRoomPointerEndCapture}
               >
                 <PaintField
                   ref={laneRef}
