@@ -165,7 +165,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Open a picker, search it and narrow it with its chips', where: 'Add effect cell; Instrument block', tools: ['list_devices', 'get_device', 'get_channel'], note: 'A picker is the person\'s view. The agent searches with query and category, reads a device\'s controls and presets with get_device, and what is already in the piece with get_channel.' },
       { action: 'Star an effect, an instrument or a preset; see what is starred and what was picked lately', where: 'Pickers, the star of a row; Starred and Recent chips', tools: ['set_starred', 'get_picks'], note: 'Stars and recent picks are the person\'s own, kept in the browser, not in the arrangement.' },
       { action: 'Turn an effect\'s knobs, pick its preset, bypass it', where: 'Effect panel', tools: ['update_effect'] },
-      { action: 'Reorder effects', where: 'Effect panel ◂ ▸; drag', tools: ['move_effect'] },
+      { action: 'Reorder effects', where: 'Effect panel ◂ ▸; drag its title bar', tools: ['move_effect'] },
       { action: 'Remove an effect', where: 'Effect panel ×', tools: ['remove_effect'] },
     ],
   },

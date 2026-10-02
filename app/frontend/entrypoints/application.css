@@ -170,7 +170,7 @@
 }
 
 .al-flow,
-.al-chain .lm-chain > * + *::before {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before {
   box-sizing: border-box;
   inline-size: 20px;
   border-inline-end: 1px solid var(--lm-grid-line-strong);
@@ -192,7 +192,7 @@
 
 .al-arrow,
 .al-flow::after,
-.al-chain .lm-chain > * + *::after {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
   inline-size: 19px;
   block-size: 19px;
   background: currentColor;
@@ -218,24 +218,24 @@
   mask-image: var(--al-arrow-notes);
 }
 
-.al-chain .lm-chain > * + * {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item {
   position: relative;
   margin-inline-start: 20px;
 }
 
-.al-chain .lm-chain > * + *::before,
-.al-chain .lm-chain > * + *::after {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before,
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
   content: '';
   position: absolute;
   inset-block-start: 0;
   inset-inline-start: -20px;
 }
 
-.al-chain .lm-chain > * + *::before {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before {
   inset-block-end: 0;
 }
 
-.al-chain .lm-chain > * + *::after {
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
   background: var(--lm-accent);
 }
 
@@ -582,6 +582,16 @@
     animation: al-progress linear 1;
   }
 
+  @keyframes al-reading {
+    from {
+      background-position: 100% 0;
+    }
+
+    to {
+      background-position: 0 0;
+    }
+  }
+
   @keyframes al-progress {
     from {
       transform: scaleX(0);
@@ -782,6 +792,39 @@
     outline: 1px solid var(--lm-danger);
     outline-offset: 1px;
     border-radius: 999px;
+  }
+
+  /* A sample on its way from the browser to the field: the stroke it will be,
+     in place on the grid or hanging from the pointer, lifted off the field by
+     an outline. It takes no pointer, so the drag goes on through it. */
+  .al-dragged-stroke {
+    pointer-events: none;
+    z-index: 4;
+    outline: 1px solid var(--lm-accent);
+    outline-offset: 1px;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.3);
+  }
+
+  .al-dragged-stroke--floating {
+    z-index: 60;
+    opacity: 0.92;
+    will-change: transform;
+  }
+
+  /* Its sound is still being read: a light passes along it until the waveform is there. */
+  .al-dragged-stroke[data-reading='true']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(100deg, transparent 35%, rgb(255 255 255 / 0.22) 50%, transparent 65%) 0 0 / 300% 100%;
+    animation: al-reading 1.1s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .al-dragged-stroke[data-reading='true']::after {
+      animation: none;
+    }
   }
 
   /* What was just played, still only in the keep buffer: a section's sound
