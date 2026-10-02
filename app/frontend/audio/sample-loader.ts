@@ -120,8 +120,9 @@ export class SampleLoader {
 
   /**
    * Has the sound ready before it is asked for. With `near` it is taken into
-   * the engine; with `idle` it is, while there is room for predictions, and
-   * otherwise only rendered and kept where the next load reads it back.
+   * the engine; with `idle` it is, while there is room for predictions or the
+   * piece uses it, and otherwise only rendered and kept where the next load
+   * reads it back.
    */
   preload(sampleId: number, url: string, urgency: Exclude<Urgency, 'now'> = 'near'): void {
     const engine = this.host.engine()
