@@ -1,0 +1,235 @@
+// The connection against a stand-in Push: found among the MIDI ports, opened,
+// lit and drawn from the page, its display taken over USB, let go of when the
+// cable is pulled and taken up again when it is back. No real Push ran this.
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { memoryStorage } from '@/agent/testing'
+
+import { NO_PUSH_FOUND, PUSH_STORAGE_KEY } from './connection'
+import { createConnectionRig, type ConnectionRig } from './testing'
+
+const open: ConnectionRig[] = []
+
+async function rig(options: Parameters<typeof createConnectionRig>[0] = {}): Promise<ConnectionRig> {
+  const made = await createConnectionRig(options)
+  open.push(made)
+  return made
+}
+
+/** Lets what was started by an event (a release, a reconnect) run to its end. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 60))
+
+afterEach(async () => {
+  for (const made of open.splice(0)) {
+    await made.connection.dispose()
+    expect(made.push.errors).toEqual([])
+    await made.engine.close()
+  }
+})
+
+describe('connecting a Push', () => {
+  it('finds it among the MIDI ports, opens it and lights it from the page', async () => {
+    const { connection, push, asked, storage } = await rig()
+    expect(connection.status()).toMatchObject({ midi: 'off', model: null, midiSupported: true, usbSupported: true })
+    await connection.connect()
+    expect(asked).toEqual([{ sysex: true }])
+    expect(connection.status()).toMatchObject({ midi: 'on', model: 3, port: 'live', ownColors: true, error: null })
+    // The bottom-left pad is the root of the key, lit; the Play button is lit too.
+    expect(push.pad(0, 0).color).not.toBe(0)
+    expect(push.button('play').color).not.toBe(0)
+    expect(connection.screen?.title).toContain('Keys')
+    expect(JSON.parse(storage.data.get(PUSH_STORAGE_KEY)!)).toMatchObject({ wanted: true })
+  })
+
+  it('says so when there is no Push, and takes it up when it is plugged in', async () => {
+    const { connection, push } = await rig({ plugged: false })
+    await connection.connect()
+    expect(connection.status()).toMatchObject({ midi: 'off', error: NO_PUSH_FOUND })
+    push.plug()
+    await settle()
+    expect(connection.status()).toMatchObject({ midi: 'on', model: 3, error: null })
+  })
+
+  it('plays without sysex when the browser refuses it, in the device\'s own colours', async () => {
+    const { connection, asked, host, push } = await rig({ refuseSysex: true, push: { sysex: false } })
+    await connection.connect()
+    expect(asked).toEqual([{ sysex: true }, { sysex: false }])
+    expect(connection.status()).toMatchObject({ midi: 'on', ownColors: false })
+    // The pads play all the same: with the latch on, a tap stays.
+    host.noteRouter.latch = true
+    push.tapPad(0, 0)
+    expect(host.noteRouter.latched).toEqual([36])
+  })
+
+  it('lets go when the cable is pulled and comes back with it', async () => {
+    const { connection, push } = await rig()
+    await connection.connect()
+    push.unplug()
+    await settle()
+    expect(connection.status().midi).toBe('off')
+    expect(connection.status().error).toMatch(/unplugged/)
+    expect(connection.screen).toBeNull()
+    push.plug()
+    await settle()
+    expect(connection.status()).toMatchObject({ midi: 'on', error: null })
+    expect(push.pad(0, 0).color).not.toBe(0)
+  })
+
+  it('lets go of a Push that failed while it was taken up, so the next try has it to itself', async () => {
+    const { connection, push, host } = await rig()
+    const state = host.state
+    host.state = () => {
+      throw new Error('the page is not ready')
+    }
+    await connection.connect()
+    expect(connection.status()).toMatchObject({ midi: 'off', model: null })
+    expect(connection.status().error).toMatch(/did not connect: the page is not ready/)
+    expect(connection.screen).toBeNull()
+    // Closed like any other: the device has its own pressure mode back.
+    expect(push.aftertouchMode).toBe('channel')
+    host.state = state
+    await connection.connect()
+    expect(connection.status()).toMatchObject({ midi: 'on', error: null })
+    expect(push.aftertouchMode).toBe('poly')
+    expect(push.pad(0, 0).color).not.toBe(0)
+  })
+
+  it('darkens the device and stays away once disconnected', async () => {
+    const { connection, push, storage } = await rig()
+    await connection.connect()
+    await connection.disconnect()
+    expect(connection.status()).toMatchObject({ midi: 'off', model: null, error: null })
+    expect(push.pad(0, 0).color).toBe(0)
+    expect(JSON.parse(storage.data.get(PUSH_STORAGE_KEY)!)).toMatchObject({ wanted: false })
+    push.unplug()
+    push.plug()
+    await settle()
+    expect(connection.status().midi).toBe('off')
+  })
+})
+
+describe('coming back to the page', () => {
+  it('takes the Push up again when the browser still allows MIDI', async () => {
+    const storage = memoryStorage()
+    const first = await rig({ storage })
+    await first.connection.connect()
+    first.connection.set({ pads: 'chords', page: 'chords', octave: 4 })
+    await first.connection.dispose()
+
+    const second = await rig({ storage })
+    expect(second.connection.status().settings).toMatchObject({ pads: 'chords', page: 'chords', octave: 4 })
+    await second.connection.resume()
+    expect(second.connection.status().midi).toBe('on')
+    expect(second.connection.screen?.title).toContain('Chords')
+  })
+
+  it('does not ask for MIDI by itself', async () => {
+    const storage = memoryStorage()
+    const first = await rig({ storage })
+    await first.connection.connect()
+    await first.connection.dispose()
+
+    const second = await rig({ storage, allowed: false })
+    await second.connection.resume()
+    expect(second.asked).toEqual([])
+    expect(second.connection.status().midi).toBe('off')
+  })
+
+  it('leaves a Push alone that was never connected or was disconnected', async () => {
+    const { connection, asked } = await rig()
+    await connection.resume()
+    expect(asked).toEqual([])
+  })
+})
+
+describe('the display', () => {
+  it('is taken by a click and gets a picture, then only pictures that changed', async () => {
+    const { connection, push, tick, texts, host } = await rig()
+    await connection.connect()
+    // Not allowed yet: nothing is taken without the person.
+    expect(connection.status().screen).toBe('off')
+    await connection.connectScreen(true)
+    expect(connection.status()).toMatchObject({ screen: 'on', screenError: null })
+    tick()
+    await settle()
+    expect(push.frames).toBe(1)
+    expect(texts().some((text) => text.startsWith('C Major'))).toBe(true)
+    tick()
+    tick()
+    await settle()
+    expect(push.frames).toBe(1)
+    host.setScale({ ...host.arrangement.snapshot.key, root: 2 })
+    tick()
+    await settle()
+    expect(push.frames).toBe(2)
+  })
+
+  it('comes by itself once the browser knows the device', async () => {
+    const storage = memoryStorage()
+    const first = await rig({ storage })
+    await first.connection.connect()
+    await first.connection.connectScreen(true)
+    await first.connection.disconnect()
+    expect(first.connection.status().screen).toBe('off')
+    await first.connection.connect()
+    expect(first.connection.status().screen).toBe('on')
+  })
+
+  it('says who holds it when Live does', async () => {
+    const { connection } = await rig({ push: { displayBusy: true } })
+    await connection.connect()
+    await connection.connectScreen(true)
+    expect(connection.status().screen).toBe('off')
+    expect(connection.status().screenError).toMatch(/Quit Ableton Live/)
+  })
+
+  it('is left out where there is no WebUSB', async () => {
+    const { connection } = await rig({ usb: false })
+    await connection.connect()
+    expect(connection.status()).toMatchObject({ midi: 'on', usbSupported: false, screen: 'off' })
+    await connection.connectScreen(true)
+    expect(connection.status().screen).toBe('off')
+  })
+})
+
+describe('settings', () => {
+  it('are kept without a Push and reach the script when one connects', async () => {
+    const { connection, push, storage } = await rig()
+    connection.set({ layout: 'chromatic', octave: 99 })
+    expect(connection.status().settings).toMatchObject({ layout: 'chromatic', octave: 7 })
+    expect(JSON.parse(storage.data.get(PUSH_STORAGE_KEY)!).settings).toMatchObject({ layout: 'chromatic' })
+    await connection.connect()
+    push.tap('layout')
+    expect(connection.status().settings.layout).toBe('in-key')
+  })
+})
+
+describe('leaving the page', () => {
+  it('gives the device back its colours before anything is waited for', async () => {
+    const { connection, push } = await rig()
+    await connection.connect()
+    await connection.connectScreen(true)
+    expect(push.pad(0, 0).color).not.toBe(0)
+    // Not awaited: a closing tab runs no more than this.
+    void connection.dispose()
+    expect(push.pad(0, 0).color).toBe(0)
+    expect(push.aftertouchMode).toBe('channel')
+    expect(connection.status().midi).toBe('off')
+  })
+
+  it('works before audio has started: the device is lit and the pads wait', async () => {
+    const { connection, push, host } = await rig()
+    // The page as it is while the engine is still being built.
+    const engine = host.engine
+    host.engine = () => null
+    await connection.connect()
+    expect(connection.status().midi).toBe('on')
+    expect(connection.screen?.title).toBeTruthy()
+    push.tapPad(0, 0)
+    push.turn('track1', 8)
+    push.tap('mix')
+    push.tap('device')
+    host.engine = engine
+  })
+})
