@@ -225,6 +225,8 @@ export default function Timeline({
   playheadRef.current = playheadSec
   const onZoomChangeRef = useRef(onZoomChange)
   onZoomChangeRef.current = onZoomChange
+  const onFollowHoldRef = useRef(onFollowHold)
+  onFollowHoldRef.current = onFollowHold
   const gestureRef = useRef<Gesture | null>(null)
   const regionsRef = useRef(regions)
   regionsRef.current = regions
@@ -329,6 +331,9 @@ export default function Timeline({
         const viewPx = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left))
         const pxPerSec = (lane?.clientWidth ?? 0) / LOOP_LENGTH_SEC
         anchorRef.current = pxPerSec > 0 ? { sec: (view.scrollLeft + viewPx) / pxPerSec, viewPx } : null
+        // A zoom around the pointer moves the view as a scroll by hand does:
+        // following waits, instead of paging back to the playhead at once.
+        onFollowHoldRef.current('scroll')
         // Several wheel steps can land before the next render: each builds on the last.
         zoomRef.current = next
         onZoomChangeRef.current(next)
