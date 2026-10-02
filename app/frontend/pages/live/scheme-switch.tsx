@@ -6,6 +6,12 @@ export const SCHEMES = [
   { scheme: 'graphite', label: 'Graphite' },
   { scheme: 'paper', label: 'Paper' },
   { scheme: 'water', label: 'Water' },
+  { scheme: 'dusk', label: 'Dusk' },
+  { scheme: 'night', label: 'Night' },
+  { scheme: 'sand', label: 'Sand' },
+  { scheme: 'groovebox', label: 'Groovebox' },
+  { scheme: 'chalk', label: 'Chalk' },
+  { scheme: 'mist', label: 'Mist' },
 ] as const
 
 export type Scheme = (typeof SCHEMES)[number]['scheme']
@@ -17,6 +23,12 @@ const SCHEME_INFO: Record<Scheme, string> = {
   graphite: 'Draws the whole page dark, in neutral greys.',
   paper: 'Draws the whole page light: dark ink on off-white, for a bright room.',
   water: 'Draws the whole page dark, in deep sea greens.',
+  dusk: 'Draws the whole page dark, in indigo greys with a peach accent, like the sky after sunset.',
+  night: 'Draws the whole page near black with a dim amber accent, for a dark room late at night.',
+  sand: 'Draws the whole page light and warm: brown ink on oat, with a terracotta accent.',
+  groovebox: 'Draws the whole page like a hardware groovebox: a warm grey body, black ink and an orange accent.',
+  chalk: 'Draws the whole page white, with black ink and one blue accent.',
+  mist: 'Draws the whole page light and cool: slate ink on off-white, with a lavender accent.',
 }
 export const SCHEME_STORAGE_KEY = 'ambient-live.scheme'
 
@@ -47,14 +59,14 @@ interface SchemeSwitchProps {
   className?: string
 }
 
-/** The schemes as one row of three cells; it sits in the settings panel. */
+/** The schemes as rows of three cells, each cell one row high; it sits in the settings panel. */
 export default function SchemeSwitch({ scheme, onSchemeChange, className = '' }: SchemeSwitchProps) {
   return (
     <div
-      className={`flex ${className}`}
+      className={`grid grid-cols-[repeat(3,60px)] ${className}`}
       role="radiogroup"
       aria-label="Colour scheme"
-      {...infoProps('Colour scheme', 'Three sets of colours for the whole page. The lit one is in use.')}
+      {...infoProps('Colour scheme', 'Nine sets of colours for the whole page, four dark and five light. The lit one is in use.')}
     >
       {SCHEMES.map((entry) => (
         <button
@@ -63,7 +75,7 @@ export default function SchemeSwitch({ scheme, onSchemeChange, className = '' }:
           role="radio"
           aria-checked={scheme === entry.scheme}
           onClick={() => onSchemeChange(entry.scheme)}
-          className={`al-cell w-[60px] last:border-r-0 ${scheme === entry.scheme ? 'al-cell--on' : ''}`}
+          className={`al-cell h-5 w-[60px] border-b border-al-border nth-[3n]:border-r-0 ${scheme === entry.scheme ? 'al-cell--on' : ''}`}
           data-testid={`scheme-${entry.scheme}`}
           {...infoProps(
             entry.label,

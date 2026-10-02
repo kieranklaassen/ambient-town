@@ -75,7 +75,7 @@ describe('runTool', () => {
     expect(outcome.ok).toBe(false)
     if (outcome.ok) return
     expect(outcome.error).toContain('do not fit set_theme')
-    for (const scheme of ['graphite', 'paper', 'water', 'pink']) expect(outcome.error).toContain(scheme)
+    for (const scheme of ['graphite', 'paper', 'water', 'dusk', 'mist', 'pink']) expect(outcome.error).toContain(scheme)
     expect(host.page.scheme).toBe('graphite')
   })
 
