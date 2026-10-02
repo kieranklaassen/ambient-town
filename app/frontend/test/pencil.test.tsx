@@ -806,6 +806,29 @@ describe('Two fingers', () => {
     expect(zoomed()).toBe(1)
   })
 
+  it('are still the palm once the pen has lifted: the one left down makes no pinch with the next finger', () => {
+    const clip = stroke()
+    const { spies, surface } = field({ tool: 'select', initial: [clip] })
+    act(penSeen)
+    land(surface, 500, 700, 400)
+    spread(surface, 400, 800, 400)
+    expect(zoomed()).toBe(2)
+    draw(surface, [500, 550, 600], 300)
+    expect(zoomed()).toBe(1)
+    // One part of the hand lifts, the other stays where it rests.
+    fireEvent.pointerUp(surface, { ...PALM, clientX: 800, clientY: 400 })
+    clock += PALM_AFTER_PEN_MS + 500
+    // The other hand taps a stroke: it is selected, and not swallowed as half of a pinch.
+    const tap = { pointerType: 'touch', pointerId: 31, button: 0, buttons: 1 }
+    fireEvent.pointerDown(drawn(clip.id), { ...tap, clientX: 200, clientY: 90 })
+    fireEvent.pointerUp(drawn(clip.id), { ...tap, clientX: 200, clientY: 90 })
+    expect(spies.onSelect).toHaveBeenLastCalledWith(clip.id)
+    // And the palm, moving where it rests, still moves nothing.
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 300, clientY: 400 })
+    expect(zoomed()).toBe(1)
+    expect(scrolled()).toBe(0)
+  })
+
   it('are the palm, and no pinch, while the pen is on the screen', () => {
     const { surface } = field({ tool: 'select' })
     act(penSeen)

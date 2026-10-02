@@ -220,6 +220,8 @@ interface Finger {
   at: number
   /** It took part in a pinch: it does nothing else until it lifts. */
   spent: boolean
+  /** The pen came down while it held the view: it was the hand that holds the pen, and makes no pinch again. */
+  palm?: boolean
 }
 
 /** Two fingers holding the view: how they landed and what the view was then. */
@@ -663,6 +665,10 @@ export default function Timeline({
    */
   function penTakesOver() {
     undoPinch()
+    // Whatever held the view, or was left over from holding it, is the pen's own hand from here.
+    for (const finger of fingersRef.current.values()) {
+      if (finger.spent) finger.palm = true
+    }
     const gesture = gestureRef.current
     if (gesture?.kind === 'tap' || gesture?.kind === 'pan') {
       palmsRef.current.add(gesture.pointerId)
@@ -815,7 +821,8 @@ export default function Timeline({
     if (pencil && penWatch.seen && penWatch.atWork()) return
     const fingers = fingersRef.current
     const now = performance.now()
-    const others = [...fingers.entries()].filter(([id]) => id !== event.pointerId)
+    // A palm the pen took the view from is still on the screen, and is no finger to pinch with.
+    const others = [...fingers.entries()].filter(([id, other]) => id !== event.pointerId && !other.palm)
     const finger: Finger = {
       startX: event.clientX,
       startY: event.clientY,
