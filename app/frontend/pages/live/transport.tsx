@@ -372,7 +372,7 @@ export default function Transport({
         onPointerUp={tape?.onPointerUp}
         onPointerCancel={tape?.onPointerUp}
         onLostPointerCapture={tape?.onPointerUp}
-        className={`al-cell relative w-10 ${playing ? 'al-cell--on' : ''} ${tape ? 'touch-none' : ''} ${tape?.held ? 'cursor-ew-resize' : ''}`}
+        className={`al-cell relative w-10 in-data-menu:w-[30px] ${playing ? 'al-cell--on' : ''} ${tape ? 'touch-none' : ''} ${tape?.held ? 'cursor-ew-resize' : ''}`}
         data-testid="transport-play-pause"
         data-lead=""
         data-tape={
@@ -417,7 +417,7 @@ export default function Transport({
       <button
         type="button"
         onClick={() => onTransportChange('stopped')}
-        className="al-cell w-10"
+        className="al-cell w-10 in-data-menu:w-[30px]"
         data-testid="transport-stop"
         data-lead=""
         aria-label="Stop"
@@ -441,7 +441,7 @@ export default function Transport({
           type="button"
           onClick={onRecordToggle}
           disabled={!recordEnabled || recording === 'arming' || recording === 'finishing'}
-          className={`al-cell al-record w-10 ${takingPlace ? 'al-record--on' : ''}`}
+          className={`al-cell al-record w-10 in-data-menu:w-[30px] ${takingPlace ? 'al-record--on' : ''}`}
           aria-pressed={takingPlace}
           aria-label="Record"
           data-testid="transport-record"
@@ -752,7 +752,7 @@ function KeepButton({ keep: shown, enabled, onKeep }: { keep: KeepShown; enabled
       type="button"
       onClick={onKeep}
       disabled={!enabled || keep.state === 'keeping'}
-      className={`al-cell w-10 disabled:opacity-100 ${
+      className={`al-cell w-10 in-data-menu:w-[30px] disabled:opacity-100 ${
         keep.state === 'keeping' ? 'al-cell--on' : keep.heldSec > 0 ? 'al-cell--target' : ''
       }`}
       aria-label="Keep what was just played"

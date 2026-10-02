@@ -121,8 +121,11 @@ export interface AgentPageState {
   browserShown: boolean
   /** Whether the bottom bar is open; folded, it is one row. */
   barOpen: boolean
-  /** How large the page is drawn, in percent, and whether that can be changed here: only on a touch screen, in a page that is the whole tab. */
-  displaySize: { size: DisplaySize; applies: boolean }
+  /**
+   * How large the page is drawn, in percent, and whether that can be changed here: only on a touch screen, in a page
+   * that is the whole tab or one the static build scales itself. `restarts`: a size above 100 starts the page again.
+   */
+  displaySize: { size: DisplaySize; applies: boolean; restarts?: boolean }
   shortcutsOpen: boolean
   browser: BrowserView
   transport: TransportState

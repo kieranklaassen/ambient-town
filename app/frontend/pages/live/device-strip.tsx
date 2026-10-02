@@ -581,10 +581,11 @@ export default function DeviceStrip({
             <DeviceFrame
               title="Keyboard"
               info={infoText(
-                'A note source of the Keys channel: an octave of keys to press with the pointer, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
+                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
                 keysLine('Z / X'),
               )}
-              className="w-60 shrink-0"
+              // Under a finger the keys are a piano: nine white keys, and half a black one past the last.
+              className="w-60 shrink-0 pointer-coarse:w-[310px]"
               data-testid="device-keyboard"
             >
               <Keyboard

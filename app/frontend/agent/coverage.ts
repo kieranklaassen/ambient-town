@@ -44,7 +44,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does', where: 'Header, Info; ? key; the box\'s own close cell', tools: ['set_layout'], note: 'What a control does is the agent\'s through get_guide and each tool\'s own description.' },
       { action: 'Show the browser and put it away; on a narrow screen it is a drawer over the field', where: 'Top bar, Browser; Mod+Alt+B', tools: ['set_layout'] },
       { action: 'Fold the bottom bar down to one row, and open it again', where: 'Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot', tools: ['set_layout'] },
-      { action: 'Draw the whole page larger on a touch screen, for a finger', where: 'Settings menu, Size (on a touch screen, where the page is the whole tab)', tools: ['set_layout'] },
+      { action: 'Draw the whole page larger on a touch screen, for a finger', where: 'Settings menu, Size (on a touch screen)', tools: ['set_layout'] },
       { action: 'Open the keyboard-shortcut sheet', where: 'Mod+/ key; Settings menu', tools: ['set_layout'], note: 'The keys are Ableton Live\'s where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table.' },
       { action: 'Have this browser keep the session', where: 'By itself, a moment after every change', tools: ['save_now'] },
       { action: 'Start a new session: clear the field, the instrument and the effects', where: 'Header, New, which asks first; Mod+N in the desktop app', tools: ['new_session'], note: 'Cannot be undone; the agent is told to ask first. Works signed out and in the static build.' },

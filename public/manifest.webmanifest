@@ -1,0 +1,14 @@
+{
+  "name": "Ambient Town",
+  "short_name": "Ambient Town",
+  "description": "A workstation for ambient music.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#232826",
+  "theme_color": "#232826",
+  "icons": [
+    { "src": "/icon.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "/icon-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

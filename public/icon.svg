@@ -1,3 +1,10 @@
-<svg width="512" height="512" xmlns="http://www.w3.org/2000/svg">
-  <circle cx="256" cy="256" r="256" fill="red"/>
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- Ambient Town: three strokes painted on the field, and the playhead crossing them. Graphite ground, the accent of the graphite scheme. -->
+  <rect width="512" height="512" rx="112" fill="#232826"/>
+  <g fill="#7fd0bd">
+    <rect x="88" y="150" width="252" height="60" rx="30"/>
+    <rect x="196" y="226" width="228" height="60" rx="30" opacity="0.62"/>
+    <rect x="128" y="302" width="164" height="60" rx="30" opacity="0.36"/>
+  </g>
+  <rect x="253" y="104" width="6" height="304" fill="#e2e7e4"/>
 </svg>
