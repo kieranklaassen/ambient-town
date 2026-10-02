@@ -20,7 +20,7 @@ function Shell({ onHide = () => {} }: { onHide?: () => void }) {
   const shell = useRef<HTMLElement>(null)
   return (
     <main ref={shell}>
-      <button type="button" data-testid="loop" {...infoProps('Loop', `Plays the field again when it ends.\n${keyLine('L')}`)}>
+      <button type="button" data-testid="loop" {...infoProps('Loop', `Plays the field again when it ends.\n${keyLine('transport.home')}`)}>
         Loop
       </button>
       <button type="button" data-testid="bare" title="Old tooltip">
@@ -48,7 +48,7 @@ describe('the info pane', () => {
     render(<Shell />)
     fireEvent.pointerOver(screen.getByTestId('loop'))
     expect(title()).toBe('Loop')
-    expect(paragraphs()).toEqual(['Plays the field again when it ends.', 'Key: L.'])
+    expect(paragraphs()).toEqual(['Plays the field again when it ends.', 'Key: Home.'])
   })
 
   it('falls back on a control’s tooltip where no entry was written', () => {

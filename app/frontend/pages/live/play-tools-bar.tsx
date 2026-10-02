@@ -2,6 +2,9 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 
+import { keyLine } from './info-keys'
+import { shortcutLabel } from './keymap'
+
 /** The playing tools' state, as the page holds it and the strip's Play block shows it. */
 export interface PlayTools {
   latch: boolean
@@ -13,6 +16,9 @@ export interface PlayTools {
   onScaleChange: (scale: ScaleLock) => void
   /** The notes the latch is holding. */
   latched: readonly number[]
+  /** The computer's keys play notes; off, its letters are shortcuts, as in Live. */
+  computerKeys: boolean
+  onComputerKeysChange: (on: boolean) => void
 }
 
 const ROW = 'al-bar flex h-5 shrink-0 items-stretch border-b border-al-border'
@@ -29,6 +35,8 @@ export default function PlayToolsBar({
   onScaleOnChange,
   scale,
   onScaleChange,
+  computerKeys,
+  onComputerKeysChange,
 }: PlayTools) {
   return (
     <div className="flex h-full flex-col overflow-y-auto text-[11px]" data-testid="play-tools">
@@ -67,6 +75,31 @@ export default function PlayToolsBar({
           )}
         >
           Scale
+        </button>
+      </div>
+      <div className={ROW}>
+        <button
+          type="button"
+          aria-pressed={computerKeys}
+          title={
+            computerKeys
+              ? `The computer keyboard plays notes: A to L and the row above, Z and X for the octave (${shortcutLabel('keyboard.toggle')}). Off, those letters are shortcuts.`
+              : `The computer keyboard is off: A is the automate tool, S solos the picked sound, W shows the whole loop (${shortcutLabel('keyboard.toggle')}). On, the letters play notes.`
+          }
+          onClick={() => onComputerKeysChange(!computerKeys)}
+          className={`al-cell min-w-0 flex-1 border-r-0 ${computerKeys ? 'al-cell--on' : ''}`}
+          data-testid="computer-keys-toggle"
+          {...infoProps(
+            'Computer keys',
+            infoText(
+              computerKeys
+                ? 'On: the letters A to L and the row above them play the instrument, and Z and X move the octave. Turn it off and those letters are shortcuts: A the automate tool, S solo, W the whole loop.'
+                : 'Off: the letters are shortcuts (A the automate tool, S solo, W the whole loop) and play no notes. Turn it on to play the instrument from the computer keyboard, as in Ableton Live.',
+              keyLine('keyboard.toggle'),
+            ),
+          )}
+        >
+          Computer keys
         </button>
       </div>
       <div className={ROW}>

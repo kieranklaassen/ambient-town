@@ -16,7 +16,7 @@ import {
   type ChordSetup,
 } from '@/audio/chords'
 import type { ScaleLock } from '@/audio/play-tools'
-import { keyLine } from './info-keys'
+import { keyLine, keysLine } from './info-keys'
 import { LIST_FRAME } from './instrument-rack'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 
@@ -314,7 +314,7 @@ export default function ChordsPanel({
               'Step left',
               infoText(
                 `Moves chord ${target + 1} one column to the left on the grid: to its nearest relative, the gentlest change there is. From the first column it goes round to the last.`,
-                keyLine('['),
+                keyLine('chord.nudgeDown'),
               ),
             )}
           >
@@ -331,7 +331,7 @@ export default function ChordsPanel({
               'Step right',
               infoText(
                 `Moves chord ${target + 1} one column to the right on the grid: to its nearest relative on that side. From the last column it goes round to the first.`,
-                keyLine(']'),
+                keyLine('chord.nudgeUp'),
               ),
             )}
           >
@@ -465,7 +465,7 @@ export default function ChordsPanel({
                         choice.shared !== null &&
                           !choice.current &&
                           `The pips: it shares ${plural(choice.shared, 'note')} with ${before}.`,
-                        slot === target && keyLine(`Shift+${choice.degree + 1}`),
+                        slot === target && keysLine(`Shift+${choice.degree + 1}`),
                       ),
                     )}
                   >

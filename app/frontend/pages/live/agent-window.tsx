@@ -15,7 +15,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import type { ToolActivity, ToolCaller } from '@/agent/run'
 import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
 
-import { keyLine } from './info-keys'
+import { keysLine } from './info-keys'
 import type { AgentProgress, AgentWindowModel, TranscriptEntry } from './use-agent'
 import { WORKSTATION_CELL } from './workstation-layout'
 
@@ -749,7 +749,7 @@ export default function AgentWindow({
                 ? 'The agent is working. Sending waits until it has finished or been stopped.'
                 : infoText(
                     'Sends what is written to the agent. With nothing written, it puts the cursor in the message box.',
-                    keyLine('Enter'),
+                    keysLine('Enter'),
                   ),
           )}
         >

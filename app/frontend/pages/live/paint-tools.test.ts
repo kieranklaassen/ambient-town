@@ -53,9 +53,33 @@ describe('PAINT_TOOLS', () => {
         repeat: false,
         typing: false,
         overlayOpen: false,
+        computerKeys: true,
+        arrowsTaken: false,
       }
       expect(resolveShortcutAction(pressed), tool).toBe(`tool.${tool}`)
     }
+  })
+
+  it('names the letter Ableton Live has for the two modes it shares', () => {
+    const liveKey = (tool: string) => PAINT_TOOLS.find((entry) => entry.tool === tool)?.liveKey
+    expect(liveKey('paint')).toBe('B')
+    expect(liveKey('automate')).toContain('A')
+    expect(liveKey('select')).toBeUndefined()
+    expect(liveKey('erase')).toBeUndefined()
+    const pressed = {
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      repeat: false,
+      typing: false,
+      overlayOpen: false,
+      arrowsTaken: false,
+    }
+    expect(resolveShortcutAction({ ...pressed, key: 'b', code: 'KeyB', computerKeys: true })).toBe('tool.drawMode')
+    expect(resolveShortcutAction({ ...pressed, key: 'a', code: 'KeyA', computerKeys: false })).toBe(
+      'tool.automationMode',
+    )
   })
 })
 

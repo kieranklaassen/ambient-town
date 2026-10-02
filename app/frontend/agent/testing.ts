@@ -103,6 +103,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
     previewMode: true,
+    computerKeys: true,
     panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
     stripView: 'chain',
     agentPane: 'docked',
@@ -222,6 +223,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setPreviewMode: (on) => {
       page.previewMode = on
+    },
+    setComputerKeys: (on) => {
+      page.computerKeys = on
     },
     setPanes: ({ agentCols, ...panes }) => {
       page.panes = { ...page.panes, ...panes }

@@ -104,6 +104,7 @@ function describePlayTools(host: AgentHost) {
       rootName: NOTE_NAMES[state.scale.root],
       scale: state.scale.scale,
     },
+    computerKeys: state.computerKeys,
   }
 }
 
@@ -247,22 +248,27 @@ export const playingTools: AgentTool[] = [
   {
     name: 'set_play_tools',
     title: 'Latch and scale lock',
-    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, it is saved with the arrangement, and changing it is an undo step.`,
+    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, it is saved with the arrangement, and changing it is an undo step. computerKeys is the person's own switch (the M key, as in Ableton Live): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
     area: 'playing',
     input: object({
       latch: boolean('Hold notes after release.'),
       scaleLock: boolean('Snap played notes to the scale.'),
+      computerKeys: boolean('The person\'s computer keyboard plays notes (true) or its letters are shortcuts (false).'),
       root: integer('The key: 0 (C) to 11 (B).', { minimum: 0, maximum: 11 }),
       scale: choice('The scale.', SCALES.map((scale) => scale.id)),
     }),
-    run: async (args: { latch?: boolean; scaleLock?: boolean; root?: number; scale?: ScaleId }, host) => {
-      if (Object.keys(args).length === 0) fail('Give latch, scaleLock, root or scale.')
+    run: async (
+      args: { latch?: boolean; scaleLock?: boolean; computerKeys?: boolean; root?: number; scale?: ScaleId },
+      host,
+    ) => {
+      if (Object.keys(args).length === 0) fail('Give latch, scaleLock, computerKeys, root or scale.')
       const state = host.state()
       if (args.root !== undefined || args.scale !== undefined) {
         host.setScale({ root: args.root ?? state.scale.root, scale: args.scale ?? state.scale.scale })
       }
       if (args.scaleLock !== undefined) host.setScaleOn(args.scaleLock)
       if (args.latch !== undefined) host.setLatch(args.latch)
+      if (args.computerKeys !== undefined) host.setComputerKeys(args.computerKeys)
       await host.settle()
       return describePlayTools(host)
     },

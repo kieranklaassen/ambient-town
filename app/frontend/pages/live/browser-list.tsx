@@ -164,7 +164,7 @@ export function FilterRow({ value, onChange, count, label, testId, countTestId, 
         className="al-field min-w-0 flex-1"
         aria-label={label}
         data-testid={testId}
-        {...infoProps('Filter', infoText(info, keyLine('Mod+F')))}
+        {...infoProps('Filter', infoText(info, keyLine('browser.focusFilter')))}
       />
       <span
         className="flex shrink-0 items-center px-1.5 font-mono text-[9px] text-al-dim"

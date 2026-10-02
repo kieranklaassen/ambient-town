@@ -8,7 +8,8 @@ import {
   infoText,
 } from "@kieranklaassen/live-mix/react";
 
-import { keyLine } from "./info-keys";
+import { keyLine, keysLine } from "./info-keys";
+import { shortcutLabel } from "./keymap";
 import { DEPTH_LEVEL_DB } from "./paint-depth";
 import {
   PAINT_TOOLS,
@@ -276,7 +277,7 @@ export default function PaintToolbar({
               type="button"
               role="radio"
               aria-checked={tool === entry.tool}
-              title={`${entry.hint} (${entry.key})`}
+              title={`${entry.hint} (${entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key})`}
               onClick={() => onToolChange(entry.tool)}
               className={`al-cell w-[60px] ${tool === entry.tool ? "al-cell--on" : ""}`}
               data-testid={`tool-${entry.tool}`}
@@ -287,7 +288,7 @@ export default function PaintToolbar({
                   entry.tool === "paint" &&
                     !brushName &&
                     toolHint("paint", null, { hasBrush: false }),
-                  keyLine(entry.key),
+                  keysLine(entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key),
                 ),
               )}
             >
@@ -441,7 +442,7 @@ export default function PaintToolbar({
                     tool === "automate"
                       ? "The Automate tool is on, with this stroke still selected: points on the stroke shape its level along its length. Another tool in the row above leaves it."
                       : "Switches to the Automate tool with this stroke still selected, to draw how its level rises and falls along its length.",
-                    keyLine("4"),
+                    keyLine("tool.automate"),
                   ),
                 )}
               >
@@ -459,7 +460,7 @@ export default function PaintToolbar({
                     selected.muted
                       ? "The selected stroke is muted: it stays on the field and is left out of playback. Turning this off plays it again."
                       : "Silences the selected stroke: it stays on the field and is left out of playback until this is turned off.",
-                    keyLine("0"),
+                    keyLine("stroke.mute"),
                   ),
                 )}
               >
@@ -469,7 +470,7 @@ export default function PaintToolbar({
                 type="button"
                 aria-pressed={selected.reversed}
                 onClick={onReverseSelected}
-                title="Play the selected stroke backwards (9)"
+                title="Play the selected stroke backwards (R)"
                 className={`al-cell w-[52px] ${selected.reversed ? "al-cell--on" : ""}`}
                 data-testid="reverse-stroke"
                 {...infoProps(
@@ -478,7 +479,7 @@ export default function PaintToolbar({
                     selected.reversed
                       ? "The selected stroke plays backwards. Turning this off plays it forwards again."
                       : "Plays the selected stroke backwards. Its place and its length on the field stay as they are.",
-                    keyLine("9"),
+                    keyLine("stroke.reverse"),
                   ),
                 )}
               >
@@ -487,13 +488,13 @@ export default function PaintToolbar({
               <button
                 type="button"
                 onClick={onDuplicateSelected}
-                title="Duplicate the selected stroke"
+                title={`Duplicate the selected stroke (${shortcutLabel("stroke.duplicate")})`}
                 className="al-cell w-[60px]"
                 {...infoProps(
                   "Duplicate",
                   infoText(
                     "Puts a copy of the selected stroke right after it on the same rows, or at the start of the loop when there is no room after it. The copy becomes the selected stroke.",
-                    keyLine("Mod+D"),
+                    keyLine("stroke.duplicate"),
                   ),
                 )}
               >
@@ -522,7 +523,7 @@ export default function PaintToolbar({
                   "Delete",
                   infoText(
                     "Removes the selected stroke from the field. Undo brings it back.",
-                    keyLine("Delete"),
+                    keyLine("stroke.delete"),
                   ),
                 )}
               >

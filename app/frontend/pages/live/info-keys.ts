@@ -1,9 +1,15 @@
-import { formatShortcutKeys, isMacPlatform } from './keymap'
+import { formatShortcutKeys, isMacPlatform, shortcutKeys, type ShortcutAction } from './keymap'
 
 /**
- * The last line of a control's info text: the key that does the same thing,
- * written as the cheat sheet writes it (`Mod` becomes ⌘ or Ctrl).
+ * The last paragraph of a control's entry in the info view: the keys that do
+ * what the control does, as this platform prints them. The keys are given as
+ * the keymap writes them ("Mod+Z").
  */
-export function keyLine(keys: string): string {
-  return `Key: ${formatShortcutKeys(keys, isMacPlatform())}.`
+export function keysLine(keys: string): string {
+  return keys ? `Key: ${formatShortcutKeys(keys, isMacPlatform())}.` : ''
+}
+
+/** The same for an action of the keymap, so the line follows the map when a key moves. */
+export function keyLine(action: ShortcutAction): string {
+  return keysLine(shortcutKeys(action))
 }

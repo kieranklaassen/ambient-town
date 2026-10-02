@@ -1,7 +1,7 @@
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
-import { formatShortcutKeys, isMacPlatform } from './keymap'
+import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
 import type { RecordingState } from './use-live-recording'
@@ -29,9 +29,9 @@ interface TransportProps {
 
 /** What the record button says it will do, by where the recording stands. */
 export const RECORD_TITLES: Record<RecordingState, string> = {
-  idle: 'Record the live input onto the field (R)',
+  idle: `Record the live input onto the field (${shortcutKeys('transport.record')})`,
   arming: 'Opening the input…',
-  recording: 'Stop recording; the loop plays on (R)',
+  recording: `Stop recording; the loop plays on (${shortcutKeys('transport.record')})`,
   finishing: 'Finishing the take…',
 }
 
@@ -43,7 +43,7 @@ const RECORD_INFO: Record<RecordingState, string> = {
   finishing: 'The last of the take is arriving. It lands on the field as a stroke in a moment.',
 }
 
-const FOLLOW_KEYS = 'Mod+Shift+F'
+const FOLLOW_KEYS = shortcutKeys('view.follow')
 
 /** What the info view says about following, by where it stands. */
 const FOLLOW_INFO: Record<FollowState, string> = {
@@ -57,7 +57,7 @@ export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform(
   const keys = formatShortcutKeys(FOLLOW_KEYS, isMac)
   switch (follow) {
     case 'on':
-      return `Follow is on: the timeline moves with the playhead (${keys})`
+      return `Follow is on: the timeline scrolls with the playhead in the middle (${keys})`
     case 'held':
       return 'Follow is waiting, because you scrolled or edited. Click to follow again; it also comes back on the next Play'
     case 'off':
@@ -96,16 +96,16 @@ export default function Transport({
           playing
             ? infoText(
                 'Stops the sound and leaves the playhead where it is, so Play carries on from there.',
-                keyLine('Shift+Space'),
+                keyLine('transport.continue'),
               )
             : transport === 'paused'
               ? infoText(
                   'Carries on from where it was paused. Space starts from where the playhead was last put instead.',
-                  keyLine('Shift+Space'),
+                  keyLine('transport.continue'),
                 )
               : infoText(
                   'Plays the field from the playhead. To start somewhere else, click the ruler or the open field first.',
-                  keyLine('Space'),
+                  keyLine('transport.spaceStop'),
                 ),
         )}
       >
@@ -130,10 +130,10 @@ export default function Transport({
         {...infoProps(
           'Stop',
           transport === 'stopped'
-            ? infoText('Stopped already: a press now sends the playhead back to the start of the loop.', keyLine('Home'))
+            ? infoText('Stopped already: a press now sends the playhead back to the start of the loop.', keyLine('transport.home'))
             : infoText(
                 'Stops playing and puts the playhead back where it was last put on the ruler or the field. A second Stop sends it to the start.',
-                playing && keyLine('Space'),
+                playing && keyLine('transport.spaceStop'),
               ),
         )}
       >
@@ -158,7 +158,7 @@ export default function Transport({
               recordEnabled
                 ? RECORD_INFO[recording]
                 : 'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.',
-              recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('R'),
+              recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('transport.record'),
             ),
           )}
         >
@@ -174,12 +174,12 @@ export default function Transport({
         aria-pressed={loopEnabled}
         aria-label="Loop"
         data-testid="transport-loop"
-        title="Loop (L)"
+        title={`Loop (${shortcutLabel('loop.toggle')})`}
         {...infoProps(
           'Loop',
           infoText(
             `Starts the field over each time playing reaches the end of its ${LOOP_LENGTH_SEC} seconds. Off, the field plays once and stops there.`,
-            keyLine('L'),
+            keyLine('loop.toggle'),
           ),
         )}
       >
@@ -198,7 +198,7 @@ export default function Transport({
           data-testid="transport-follow"
           data-follow={follow}
           title={followTitle(follow)}
-          {...infoProps('Follow', infoText(FOLLOW_INFO[follow], keyLine(FOLLOW_KEYS)))}
+          {...infoProps('Follow', infoText(FOLLOW_INFO[follow], keyLine('view.follow')))}
         >
           <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
             <path d="M1 5 H7 M4.5 2.5 L7 5 L4.5 7.5" />
@@ -234,7 +234,7 @@ export default function Transport({
                 zoom <= ZOOM_MIN
                   ? 'The whole loop is in view already, so there is no further out to go.'
                   : 'Zooms the timeline out one step, to half the size, until the whole loop is in view at 1×.',
-                keyLine('-'),
+                keyLine('view.zoomOut'),
               ),
             )}
           >
@@ -274,7 +274,7 @@ export default function Transport({
                 zoom >= ZOOM_MAX
                   ? `Zoomed in as far as it goes, ${ZOOM_MAX}×.`
                   : `Zooms the timeline in one step, to twice the size, up to ${ZOOM_MAX}×. With Follow on, the view keeps the playhead in sight.`,
-                keyLine('+'),
+                keyLine('view.zoomIn'),
               ),
             )}
           >

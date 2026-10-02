@@ -1,6 +1,8 @@
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 
-import { InfoView, infoProps, type InfoEntry } from '@kieranklaassen/live-mix/react'
+import { InfoView, infoProps, infoText, type InfoEntry } from '@kieranklaassen/live-mix/react'
+
+import { keyLine } from './info-keys'
 
 interface InfoPaneProps {
   /** The shell: everything inside it is described. */
@@ -15,7 +17,11 @@ interface InfoPaneProps {
 /** What the box says about itself, and while the pointer is over nothing that has an entry. */
 export const INFO_ABOUT: InfoEntry = {
   title: 'Info',
-  text: 'Point at a button, a knob or anything on the field, and this box says what it is and what it does.\nI hides the box and shows it again, as does Info in the top bar.',
+  text: infoText(
+    'Point at a button, a knob or anything on the field, and this box says what it is and what it does.',
+    'Info in the top bar hides the box and shows it again.',
+    keyLine('view.info'),
+  ),
 }
 
 /**
@@ -49,7 +55,10 @@ export default function InfoPane({ root, onHide, className = '', style, children
             data-testid="info-hide"
             {...infoProps(
               'Hide info',
-              'Hides this box and gives its room to the bottom bar. I or Info in the top bar shows it again.',
+              infoText(
+                'Hides this box and gives its room to the bottom bar. Info in the top bar shows it again.',
+                keyLine('view.info'),
+              ),
             )}
           >
             ×

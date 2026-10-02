@@ -12,7 +12,7 @@ import {
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
-import { keyLine } from './info-keys'
+import { keysLine } from './info-keys'
 import InstrumentRack, { LIST_FRAME, STRIP_KNOB_SIZE, instrumentChoices } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
@@ -474,7 +474,7 @@ export default function DeviceStrip({
               title="Keyboard"
               info={infoText(
                 'A note source of the Keys channel: an octave of keys to press with the pointer, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
-                keyLine('Z / X'),
+                keysLine('Z / X'),
               )}
               className="w-60 shrink-0"
               data-testid="device-keyboard"
@@ -484,6 +484,7 @@ export default function DeviceStrip({
                 onNoteOn={onNoteOn}
                 onNoteOff={onNoteOff}
                 compact
+                computerKeys={play.computerKeys}
                 lock={play.scaleOn ? play.scale : null}
                 latched={play.latched}
               />

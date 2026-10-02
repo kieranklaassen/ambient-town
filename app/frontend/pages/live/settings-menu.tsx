@@ -160,7 +160,7 @@ export default function SettingsMenu({
         {...infoProps(
           'Settings',
           open
-            ? infoText('Closes the settings panel. A press anywhere outside it does the same.', keyLine('Esc'))
+            ? infoText('Closes the settings panel. A press anywhere outside it does the same.', keyLine('overlay.dismiss'))
             : 'Opens a panel with the colour scheme, the list of keyboard shortcuts, Clear field and Sign out.',
         )}
       >
@@ -203,7 +203,7 @@ export default function SettingsMenu({
               data-testid="settings-shortcuts"
               {...infoProps(
                 'Keyboard shortcuts',
-                infoText('Opens the list of every key the page answers to, with what each one does.', keyLine('?')),
+                infoText('Opens the list of every key the page answers to, with what each one does.', keyLine('overlay.shortcuts')),
               )}
             >
               Keyboard shortcuts

@@ -136,8 +136,9 @@ describe('PaintToolbar hint', () => {
     toolbar({ tool: 'paint' })
     expect(undescribedControls(document.body)).toEqual([])
     // A tool's entry is its hint, under its name, with its key last.
-    for (const { tool, label, key } of PAINT_TOOLS) {
-      expect(infoOf(`tool-${tool}`)).toEqual({ title: label, text: `${TOOL_HINTS[tool]}\nKey: ${key}.` })
+    for (const { tool, label, key, liveKey } of PAINT_TOOLS) {
+      const keys = liveKey ? `${key}, or ${liveKey}` : key
+      expect(infoOf(`tool-${tool}`)).toEqual({ title: label, text: `${TOOL_HINTS[tool]}\nKey: ${keys}.` })
     }
     expect(infoOf('brush-readout')?.text).toMatch(/^The sample the Paint tool lays down/)
     expect(infoOf('tool-hint')?.title).toBe('Hint')
@@ -145,7 +146,7 @@ describe('PaintToolbar hint', () => {
     toolbar({ tool: 'paint', brushName: null, brushColour: null })
     expect(undescribedControls(document.body)).toEqual([])
     expect(infoOf('tool-paint')?.text).toBe(
-      `${TOOL_HINTS.paint}\n${toolHint('paint', null, { hasBrush: false })}\nKey: 2.`,
+      `${TOOL_HINTS.paint}\n${toolHint('paint', null, { hasBrush: false })}\nKey: 2, or B.`,
     )
     expect(infoOf('brush-readout')?.text).toMatch(/^No sample is picked as the brush/)
   })
@@ -331,7 +332,7 @@ describe('PaintToolbar selection', () => {
     const text = (name: string) => resolveInfo(screen.getByRole('button', { name }), document.body)?.text
     toolbar({ selected: stroke() })
     expect(text('Mute')).toMatch(/^Silences the selected stroke.*\nKey: 0\.$/)
-    expect(text('Reverse')).toMatch(/^Plays the selected stroke backwards.*\nKey: 9\.$/)
+    expect(text('Reverse')).toMatch(/^Plays the selected stroke backwards.*\nKey: R\.$/)
     expect(text('Automate')).toMatch(/^Switches to the Automate tool.*\nKey: 4\.$/)
     expect(text('Delete')).toMatch(/\nKey: Delete\.$/)
     cleanup()

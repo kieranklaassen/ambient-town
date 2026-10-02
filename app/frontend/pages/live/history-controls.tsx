@@ -37,7 +37,7 @@ export default function HistoryControls({
             canUndo
               ? 'Takes back the last change to the arrangement, whether to a stroke, to the mix or to an effect chain. Press again to go further back.'
               : 'There is nothing to take back. Undo works once the arrangement has been changed.',
-            keyLine('Mod+Z'),
+            keyLine('history.undo'),
           ),
         )}
       >
@@ -66,7 +66,7 @@ export default function HistoryControls({
             canRedo
               ? 'Brings back the change that Undo last took away.'
               : 'There is nothing to bring back right now. Redo works after an Undo.',
-            keyLine('Mod+Shift+Z'),
+            keyLine('history.redo'),
           ),
         )}
       >
@@ -98,7 +98,7 @@ export default function HistoryControls({
             saveState === 'failed'
               ? 'The browser would not store the arrangement, so it will be lost when the page is reloaded. Its storage may be full or blocked.'
               : 'The arrangement is kept in this browser and comes back when the page is opened again. It saves by itself a moment after every change.',
-            keyLine('Mod+S'),
+            keyLine('session.save'),
           ),
         )}
       >
