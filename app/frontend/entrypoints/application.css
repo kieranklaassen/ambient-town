@@ -1395,19 +1395,30 @@
   /* The plates of a strip's effects, as squares in their colours: what the chain holds, read from the Mix. */
   .al-strip__plates {
     display: flex;
-    flex: 0 1 auto;
+    flex: 1 1 0;
     align-items: center;
-    gap: 1px;
+    gap: 2px;
     min-inline-size: 0;
     overflow: hidden;
   }
 
+  /* One with no look of its own wears the plain plate's ground. */
   .al-strip__plates > i {
     box-sizing: border-box;
     flex: 0 0 auto;
-    inline-size: 4px;
-    block-size: 8px;
+    inline-size: 8px;
+    block-size: 10px;
     border: 1px solid var(--lm-hairline);
+    background: var(--lm-raised);
+  }
+
+  .al-strip__chain-word {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .al-strip__count {
@@ -2010,15 +2021,16 @@
   }
 
   /* The star that leads a row: an outline until the row is starred. */
-  /* An effect's plate colour on its row, so the list shows what the chain will. One without a look of its own keeps an empty square; the line round each keeps a dark plate in sight on a dark pane. */
+  /* An effect's plate colour on its row, so the list shows what the chain will. One without a look of its own wears the plain plate's ground; the line round each keeps a dark plate in sight on a dark pane. */
   .al-pick__plate {
     box-sizing: border-box;
     flex: 0 0 auto;
     align-self: center;
-    inline-size: 8px;
-    block-size: 8px;
-    margin-inline-start: 6px;
+    inline-size: 10px;
+    block-size: 10px;
+    margin-inline-start: 5px;
     border: 1px solid var(--lm-hairline);
+    background: var(--lm-raised);
   }
 
   .al-pick-star {

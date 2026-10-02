@@ -62,15 +62,15 @@ interface Surface {
 
 /** Each theme's surface. Night is nearly bare, so its black stays black. */
 export const SURFACES: Record<Scheme, Surface> = {
-  graphite: { sheet: { image: COAT_TILE, size: 320, strength: 0.3 }, grain: 0.3 },
-  paper: { sheet: { image: PAPER_TILE, size: 320, strength: 0.5 }, grain: 0.16 },
-  water: { sheet: { image: tile(480, WASH_LIGHT), size: 480, strength: 0.4 }, grain: 0.2 },
-  dusk: { sheet: { image: COAT_TILE, size: 320, strength: 0.3 }, grain: 0.3 },
-  night: { grain: 0.18 },
-  sand: { sheet: { image: PAPER_TILE, size: 400, strength: 0.62 }, grain: 0.24 },
-  groovebox: { sheet: { image: PAPER_TILE, size: 320, strength: 0.36 }, grain: 0.38 },
-  chalk: { sheet: { image: PAPER_TILE, size: 320, strength: 0.34 }, grain: 0.11 },
-  mist: { sheet: { image: tile(480, WASH_SHADE), size: 480, strength: 0.4 }, grain: 0.13 },
+  graphite: { sheet: { image: COAT_TILE, size: 320, strength: 0.05 }, grain: 0.06 },
+  paper: { sheet: { image: PAPER_TILE, size: 320, strength: 0.09 }, grain: 0.04 },
+  water: { sheet: { image: tile(480, WASH_LIGHT), size: 480, strength: 0.06 }, grain: 0.05 },
+  dusk: { sheet: { image: COAT_TILE, size: 320, strength: 0.05 }, grain: 0.06 },
+  night: { grain: 0.04 },
+  sand: { sheet: { image: PAPER_TILE, size: 400, strength: 0.11 }, grain: 0.06 },
+  groovebox: { sheet: { image: PAPER_TILE, size: 320, strength: 0.07 }, grain: 0.09 },
+  chalk: { sheet: { image: PAPER_TILE, size: 320, strength: 0.06 }, grain: 0.03 },
+  mist: { sheet: { image: tile(480, WASH_SHADE), size: 480, strength: 0.07 }, grain: 0.035 },
 }
 
 /** The grit of a theme, over everything in the shell and under no pointer. */

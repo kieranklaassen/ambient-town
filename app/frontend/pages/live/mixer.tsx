@@ -522,14 +522,14 @@ function Strip({
             ? 'The door into the chain of this channel: where its sound starts, each effect, and where it goes, from left to right. Its effects are counted once audio has started.'
             : infoText(
                 effects > 0
-                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order. Mix, in the first row there, comes back here.'
+                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order; a plain one is an effect with no look of its own. Mix, in the first row there, comes back here.'
                   : 'The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, in the first row there, comes back here.',
                 info.chain,
               ),
         )}
       >
-        {/* Beside plates the word keeps its room: on a narrow strip it is the row of squares that is cut. */}
-        <span className={plates?.some(Boolean) ? 'flex-1 shrink-0' : 'min-w-0 flex-1 truncate'}>Chain</span>
+        {/* Where there are plates they are the row: the squares stand for the word, which the door keeps as its name. */}
+        <span className={plates?.some(Boolean) ? 'al-strip__chain-word' : 'min-w-0 flex-1 truncate'}>Chain</span>
         {plates && plates.some(Boolean) && (
           <span className="al-strip__plates" aria-hidden="true" data-testid={`${testId}-plates`}>
             {plates.slice(0, MOST_PLATES).map((plate, index) => (
