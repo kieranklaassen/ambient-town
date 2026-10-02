@@ -196,7 +196,7 @@ export const playingTools: AgentTool[] = [
   {
     name: 'play_notes',
     title: 'Play a phrase',
-    description: `Plays a phrase on the instrument in real time: each note starts atSec seconds from now and is held for durSec. Returns at once, while the phrase plays; note_off stops it. Up to ${PHRASE_MAX_SEC} seconds. It is a live performance: heard now, in an export only if still held, and not on the timeline. To keep a phrase, make it a sound with create_sound and paint it.`,
+    description: `Plays a phrase on the instrument in real time: each note starts atSec seconds from now and is held for durSec. Returns at once, while the phrase plays; note_off stops it. Up to ${PHRASE_MAX_SEC} seconds. It is a live performance: heard now, in an export only if still held, and not on the timeline until it is kept. keep_played, called once the phrase has ended, lays what was just played on the timeline as audio; create_sound makes a phrase a sound from its notes instead.`,
     area: 'playing',
     input: object(
       {

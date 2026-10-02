@@ -36,6 +36,7 @@ import {
   type PaintTool,
   type StrokeHover,
 } from './paint-tools'
+import { KeepGhost, keepGhostInfo } from './keep-ghost'
 import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type SampleDragPayload } from './sample-drag'
@@ -73,6 +74,7 @@ import {
   type ZoomAnchor,
 } from './timeline-view'
 import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
+import type { KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
 
 export type { TransportState } from './transport'
@@ -200,6 +202,17 @@ export function fieldInfo(
   }
 }
 
+/** The key of the piece of what was played that lies under a point of the field, the newest first. */
+export function playedAt(played: readonly KeepGhostStroke[], sec: number, row: number): string | null {
+  for (let index = played.length - 1; index >= 0; index -= 1) {
+    const piece = played[index]
+    if (sec < piece.startSec || sec > piece.startSec + piece.durationSec) continue
+    if (row < piece.row || row >= piece.row + piece.rows) continue
+    return piece.key
+  }
+  return null
+}
+
 /**
  * A ghost's entry in the info view. A ghost takes no pointer, so the field
  * and any stroke under it speak for it while the pointer is over it: what a
@@ -311,6 +324,10 @@ interface TimelineProps {
   onPaintEnd: () => void
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
+  /** What was just played and is still only in the keep buffer: drawn where it would land. */
+  played?: readonly KeepGhostStroke[]
+  /** A section of what was played was pressed: keep it. */
+  onKeepPlayed?: (section: number) => void
   /** Strokes an agent has proposed: drawn as ghosts, silent until one is kept. */
   proposals?: readonly Proposal[]
   /** The brush went over a ghost: it becomes a stroke. Called inside a gesture, so one drag is one edit. */
@@ -329,6 +346,8 @@ interface TimelineProps {
 
 const NO_RECORDING: readonly RecordingStroke[] = []
 const NO_PROPOSALS: readonly Proposal[] = []
+const NO_PLAYED: readonly KeepGhostStroke[] = []
+const NO_KEEP = () => {}
 
 export default function Timeline({
   regions,
@@ -360,6 +379,8 @@ export default function Timeline({
   onPaintStart,
   onPaintEnd,
   recording = NO_RECORDING,
+  played = NO_PLAYED,
+  onKeepPlayed = NO_KEEP,
   proposals = NO_PROPOSALS,
   onProposalKeep,
   onProposalDrop,
@@ -409,6 +430,18 @@ export default function Timeline({
     hotProposalRef.current = id
     setHotProposal(id)
     onProposalHover?.(next)
+  }
+
+  // What was played and lies under the pointer, by key: with most tools it takes no pointer, so the field speaks for it.
+  const playedRef = useRef(played)
+  playedRef.current = played
+  const [hotPlayed, setHotPlayed] = useState<string | null>(null)
+  const hotPlayedRef = useRef<string | null>(null)
+
+  function showPlayed(key: string | null) {
+    if (hotPlayedRef.current === key) return
+    hotPlayedRef.current = key
+    setHotPlayed(key)
   }
 
   // A ghost answered under a still pointer takes its hint with it.
@@ -773,6 +806,10 @@ export default function Timeline({
       const over = locate(event)
       showProposal(over ? proposalAt(proposalsRef.current, over.sec, over.row) : null)
     }
+    if (!gesture && !clipDrag.isDragging() && (playedRef.current.length > 0 || hotPlayedRef.current !== null)) {
+      const over = locate(event)
+      showPlayed(over ? playedAt(playedRef.current, over.sec, over.row) : null)
+    }
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const at = locate(event)
     if (!at) return
@@ -944,7 +981,11 @@ export default function Timeline({
   // A ghost takes no pointer of its own, so what is under it says what it is.
   const ghost = hotProposal === null ? null : (proposals.find((proposal) => proposal.id === hotProposal) ?? null)
   const ghostEntry = ghost && proposalInfo(tool, ghost)
-  const fieldEntry = ghostEntry ?? fieldInfo(tool, { hasBrush: brush !== null, depth })
+  // The same for what was played and not kept, which only the select tool can press.
+  const heard = hotPlayed === null ? null : (played.find((piece) => piece.key === hotPlayed) ?? null)
+  const heardEntry = heard && keepGhostInfo(heard, tool === 'select')
+  const overEntry = ghostEntry ?? heardEntry
+  const fieldEntry = overEntry ?? fieldInfo(tool, { hasBrush: brush !== null, depth })
 
   return (
     <section
@@ -1046,11 +1087,12 @@ export default function Timeline({
                     if (gestureRef.current || clipDrag.isDragging()) return
                     showHover(null)
                     showProposal(null)
+                    showPlayed(null)
                   }}
                   data-testid="timeline-surface"
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
-                  {regions.length === 0 && recording.length === 0 && proposals.length === 0 && (
+                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && (
                     <p
                       // Over the part of the loop that is in the pane, however far in it is zoomed.
                       className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
@@ -1087,8 +1129,8 @@ export default function Timeline({
                         onPointerMove={handleStrokePointerMove}
                         onPointerUp={clipDrag.onPointerUp}
                         onDoubleClick={handleStrokeDoubleClick}
-                        {...(ghostEntry
-                          ? { info: ghostEntry.text, infoTitle: ghostEntry.title }
+                        {...(overEntry
+                          ? { info: overEntry.text, infoTitle: overEntry.title }
                           : strokeInfo(tool, hoverPart(region.id), {
                               hasBrush: brush !== null,
                               trimmable: isClipTrimmable(region),
@@ -1151,6 +1193,17 @@ export default function Timeline({
                             ? 'A take that has been recorded and is on its way onto the field as a stroke.'
                             : 'A take being recorded from the live input: it grows with the playhead, and lands as a stroke of its own sound when the loop comes round or recording stops.',
                         )}
+                      />
+                    ))}
+                  {pxPerSec > 0 &&
+                    played.map((ghost) => (
+                      <KeepGhost
+                        key={ghost.key}
+                        ghost={ghost}
+                        pxPerSec={pxPerSec}
+                        rowPx={rowPx}
+                        pressable={tool === 'select'}
+                        onKeep={onKeepPlayed}
                       />
                     ))}
                   {pxPerSec > 0 &&

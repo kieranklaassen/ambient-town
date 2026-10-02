@@ -25,6 +25,11 @@ interface MidiControlsProps {
   /** The sustain pedal (controller 64) went down or came up; one mapped to a control is that control instead. */
   onSustain?: (down: boolean) => void
   /**
+   * The middle or the left pedal (controllers 66 and 67) was pressed: Keep,
+   * under the foot. One mapped to a control is that control instead.
+   */
+  onKeep?: () => void
+  /**
    * Where the choice is kept: with it, MIDI comes back by itself on the next
    * visit, once the browser no longer has to ask.
    */
@@ -58,16 +63,35 @@ interface AttachedPort {
   detach: () => void
 }
 
-/** What one port holds: the keys that are down on it, and whether its pedal is. */
+/** What one port holds: the keys that are down on it, and which of its pedals are. */
 interface PortHolds {
   notes: Set<number>
   pedal: boolean
+  /** The pedals that keep (controllers 66 and 67) that are down, so one press keeps once. */
+  keeping: Set<number>
 }
 
 /** The picker's choice for every connected input at once: whatever is plugged in plays. */
 export const ALL_INPUTS = '*'
 /** The sustain pedal's controller number. */
 const SUSTAIN_CONTROLLER = 64
+/** The sostenuto and the soft pedal: the instruments here do nothing with them, so a press of either is Keep. */
+export const KEEP_CONTROLLERS: readonly number[] = [66, 67]
+
+/**
+ * Whether a message from a pedal that keeps is a press of it. Going down is
+ * the press; a pedal that sends its travel says so many times, and counts
+ * once until it has come up. `down` holds the pedals that are down.
+ */
+export function keepPedalPressed(down: Set<number>, controller: number, value: number): boolean {
+  if (value < 64) {
+    down.delete(controller)
+    return false
+  }
+  if (down.has(controller)) return false
+  down.add(controller)
+  return true
+}
 
 export const MIDI_STORAGE_KEY = 'ambient-live:midi'
 
@@ -133,6 +157,7 @@ export default function MidiControls({
   onNoteOn,
   onNoteOff,
   onSustain,
+  onKeep,
   storage = null,
   hidePort,
   children,
@@ -151,6 +176,7 @@ export default function MidiControls({
   const onNoteOnRef = useRef(onNoteOn)
   const onNoteOffRef = useRef(onNoteOff)
   const onSustainRef = useRef(onSustain)
+  const onKeepRef = useRef(onKeep)
   /** The choice as the handlers below read it; `selectedId` is the same value for the picker. */
   const selectionRef = useRef('')
   /** The picked port's name, and the name of one that was picked and went away, to take it up when it is back. */
@@ -164,7 +190,8 @@ export default function MidiControls({
     onNoteOnRef.current = onNoteOn
     onNoteOffRef.current = onNoteOff
     onSustainRef.current = onSustain
-  }, [surface, onNoteOn, onNoteOff, onSustain])
+    onKeepRef.current = onKeep
+  }, [surface, onNoteOn, onNoteOff, onSustain, onKeep])
 
   const pedalDown = useCallback(() => [...holdsRef.current.values()].some((held) => held.pedal), [])
 
@@ -207,7 +234,7 @@ export default function MidiControls({
       const holds = (): PortHolds => {
         let held = holdsRef.current.get(id)
         if (!held) {
-          held = { notes: new Set(), pedal: false }
+          held = { notes: new Set(), pedal: false, keeping: new Set() }
           holdsRef.current.set(id, held)
         }
         return held
@@ -237,13 +264,18 @@ export default function MidiControls({
           if (holdsRef.current.get(id)?.notes.delete(message.note)) onNoteOffRef.current(message.note)
           return
         case 'cc': {
-          if (message.controller !== SUSTAIN_CONTROLLER) return
+          const keeps = KEEP_CONTROLLERS.includes(message.controller)
+          if (message.controller !== SUSTAIN_CONTROLLER && !keeps) return
           // A pedal mapped to a control, or about to be, is that control and not the sustain.
           const current = surfaceRef.current
           const taken =
             current.learning !== null ||
             controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
           if (taken) return
+          if (keeps) {
+            if (keepPedalPressed(holds().keeping, message.controller, message.value)) onKeepRef.current?.()
+            return
+          }
           // The sustain is down while any keyboard's pedal is.
           const was = pedalDown()
           holds().pedal = message.value >= 64

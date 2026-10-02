@@ -21,6 +21,7 @@ export type ShortcutAction =
   | 'transport.continue'
   | 'transport.home'
   | 'transport.record'
+  | 'transport.keep'
   | 'loop.toggle'
   | 'view.follow'
   | 'view.zoomIn'
@@ -176,6 +177,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'transport.continue': 'Shift+Space',
   'transport.home': 'Home',
   'transport.record': 'F9',
+  'transport.keep': 'Mod+Shift+C',
   'loop.toggle': 'Mod+L',
   'view.follow': 'Mod+Shift+F',
   'view.zoomIn': '+',
@@ -235,6 +237,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Shift+Space', description: 'Continue play / pause at current playhead' },
       { keys: 'Home', description: 'Put the playhead at the start (Fn+← on a Mac laptop)' },
       { keys: 'F9', description: 'Record the live input onto the field / stop recording' },
+      {
+        keys: 'Mod+Shift+C',
+        description: 'Keep what was just played as a stroke, with nothing armed (Live\'s Capture MIDI)',
+      },
+      { keys: '`', description: 'Keep, on one key: the key left of 1', own: true },
       { keys: 'Mod+L', description: 'Toggle arrangement loop' },
       {
         keys: 'Click the ruler or the open field',
@@ -473,6 +480,9 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
     return 'view.zoomOut'
   }
 
+  // Keep on one key: the key left of 1, by place, which Live leaves free.
+  if (bareKey(event) && !event.shiftKey && event.code === 'Backquote') return 'transport.keep'
+
   // The tools Live has no key for sit on the digits, which no note key uses;
   // 0 is Live's own, the activator of what is selected.
   if (bareKey(event) && !event.shiftKey) {
@@ -518,6 +528,8 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
       if (letter === 'z') return 'history.redo'
       // Export Audio/Video.
       if (letter === 'r') return 'session.export'
+      // Capture MIDI: what was just played is kept, with nothing armed.
+      if (letter === 'c') return 'transport.keep'
       return null
     }
     switch (letter) {
@@ -607,6 +619,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'transport.continue':
     case 'transport.home':
     case 'transport.record':
+    case 'transport.keep':
     case 'loop.toggle':
     case 'view.follow':
     case 'view.mixer':

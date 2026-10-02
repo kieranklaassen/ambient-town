@@ -7,6 +7,14 @@ import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
+import {
+  KEEP_SOURCES,
+  KEEP_SOURCE_HINTS,
+  KEEP_SOURCE_LABELS,
+  keepLands,
+  type KeepSource,
+  type KeepState,
+} from './use-keep'
 import type { RecordingState } from './use-live-recording'
 import type { TapeHold } from './use-tape'
 
@@ -23,6 +31,12 @@ interface TransportProps {
   /** Audio has started, so there is something to record with. */
   recordEnabled?: boolean
   onRecordToggle?: () => void
+  /** Keeping what was just played; left out, the bar has no keep button. */
+  keep?: KeepStatus
+  /** Audio has started, so the buffer Keep cuts from is listening. */
+  keepEnabled?: boolean
+  onKeep?: () => void
+  onKeepSourceChange?: (source: KeepSource) => void
   /** Whether the timeline keeps the playhead in view; left out, the bar has no follow button. */
   follow?: FollowState
   onFollowToggle?: () => void
@@ -73,6 +87,59 @@ const RECORD_INFO: Record<RecordingState, string> = {
   finishing: 'The last of the take is arriving. It lands on the field as a stroke in a moment.',
 }
 
+/** Where Keep stands, as the bar shows it. */
+export interface KeepStatus {
+  state: KeepState
+  /** The channel the buffer listens to. */
+  source: KeepSource
+  /** Seconds of what Keep would keep right now; 0 when nothing has sounded in the last pass. */
+  heldSec: number
+}
+
+/** What the keep button says it will do. */
+export function keepTitle(keep: KeepStatus, isMac: boolean = isMacPlatform()): string {
+  const keys = `${formatShortcutKeys(shortcutKeys('transport.keep'), isMac)}, or \``
+  const channel = KEEP_SOURCE_LABELS[keep.source]
+  if (keep.state === 'keeping') return 'Keeping: waiting for the sound to die away, or for the next note'
+  const lands = keepLands(keep.source)
+  if (keep.heldSec <= 0) {
+    return lands
+      ? `Keep: nothing is armed. Play, and what ${channel} sounds shows on the field; press this to keep all of it as strokes, or press one section there (${keys})`
+      : `Keep: nothing is armed. Press this to keep what ${channel} sounded in the last pass as a new brush under Takes (${keys})`
+  }
+  const seconds = Math.max(1, Math.round(keep.heldSec))
+  return lands
+    ? `Keep everything drawn on the field, ${seconds} s of ${channel}, as strokes where it was played (${keys})`
+    : `Keep the last ${seconds} s of ${channel} as a new brush under Takes (${keys})`
+}
+
+/** What the info view says the keep button does, by what there is to keep. */
+export function keepInfo(keep: KeepStatus, enabled: boolean): string {
+  const channel = KEEP_SOURCE_LABELS[keep.source]
+  const keys = infoText(keyLine('transport.keep'), 'The key left of 1 and the middle or left pedal of a MIDI keyboard keep too.')
+  if (!enabled) {
+    return infoText(
+      'Keeps what was just played, with nothing armed beforehand. It listens once the sound is on: press Play or a key first.',
+      keys,
+    )
+  }
+  if (keep.state === 'keeping') {
+    return 'Keeping: it waits for the sound to die away, or for the next note, so the tail is not cut off. The section then lands as a stroke.'
+  }
+  const lands = keepLands(keep.source)
+  const seconds = Math.max(1, Math.round(keep.heldSec))
+  return infoText(
+    lands
+      ? keep.heldSec > 0
+        ? `Keeps everything drawn on the field as played, ${seconds} s of ${channel}, as strokes where it shows. Press one section on the field to keep only that one.`
+        : `Nothing to keep yet. Play, and what ${channel} sounds shows on the field as you go; this keeps all of it as strokes, with nothing armed beforehand.`
+      : keep.heldSec > 0
+        ? `Keeps the last ${seconds} s of ${channel} as a new brush under Takes.`
+        : `Nothing to keep yet. It keeps what ${channel} sounded in the last pass of the loop as a new brush under Takes.`,
+    keys,
+  )
+}
+
 const FOLLOW_KEYS = shortcutKeys('view.follow')
 
 /** What the info view says about following, by where it stands. */
@@ -105,6 +172,10 @@ export default function Transport({
   recording,
   recordEnabled = false,
   onRecordToggle,
+  keep,
+  keepEnabled = false,
+  onKeep,
+  onKeepSourceChange,
   follow,
   onFollowToggle,
   zoom,
@@ -217,6 +288,52 @@ export default function Transport({
             <circle cx="5" cy="5" r="3.5" fill="currentColor" />
           </svg>
         </button>
+      )}
+      {keep !== undefined && (
+        <>
+          <button
+            type="button"
+            onClick={onKeep}
+            disabled={!keepEnabled || keep.state === 'keeping'}
+            className={`al-cell w-10 disabled:opacity-100 ${
+              keep.state === 'keeping' ? 'al-cell--on' : keep.heldSec > 0 ? 'al-cell--target' : ''
+            }`}
+            aria-label="Keep what was just played"
+            data-testid="transport-keep"
+            data-keep={keep.state}
+            data-held={keep.heldSec > 0}
+            title={keepTitle(keep)}
+            {...infoProps('Keep', keepInfo(keep, keepEnabled))}
+          >
+            {/* Corners round a dot: what just sounded, taken hold of. */}
+            <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
+              <path d="M1 3.5 V1 H3.5 M8.5 1 H11 V3.5 M11 6.5 V9 H8.5 M3.5 9 H1 V6.5" />
+              <circle cx="6" cy="5" r="1.5" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          <select
+            aria-label="Keep from"
+            value={keep.source}
+            disabled={!onKeepSourceChange || keep.state === 'keeping'}
+            onChange={(event) => onKeepSourceChange?.(event.target.value as KeepSource)}
+            className="al-field al-keep-source"
+            data-testid="transport-keep-source"
+            title={`What Keep listens to. ${KEEP_SOURCE_HINTS[keep.source]}`}
+            {...infoProps(
+              'Keep from',
+              infoText(
+                `What Keep listens to, ${KEEP_SOURCE_LABELS[keep.source]} now. ${KEEP_SOURCE_HINTS[keep.source]}`,
+                keep.state === 'keeping' && 'Held while a section is being kept.',
+              ),
+            )}
+          >
+            {KEEP_SOURCES.map((source) => (
+              <option key={source} value={source} title={KEEP_SOURCE_HINTS[source]}>
+                {KEEP_SOURCE_LABELS[source]}
+              </option>
+            ))}
+          </select>
+        </>
       )}
       <button
         type="button"

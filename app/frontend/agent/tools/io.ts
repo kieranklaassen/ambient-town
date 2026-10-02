@@ -13,6 +13,7 @@ import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { MAX_EXPORT_PASSES } from '@/audio/passes'
 import { LIVE_CONTROLS, liveControl, liveControlFor, type LiveControlId } from '@/audio/live-controls'
 import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
+import { KEEP_SOURCES, keepLands, type KeepSource } from '@/pages/live/use-keep'
 
 import type { AgentHost } from '../host'
 import {
@@ -21,12 +22,14 @@ import {
   choice,
   fail,
   integer,
+  number,
   object,
   round,
   string,
   type AgentTool,
 } from '../tool'
 import { SOUND_ID, findSound, needEngine } from './shared'
+import { describeStroke } from './strokes'
 
 const CONTROL_ID = choice(
   'One of the fixed controls (see get_mix).',
@@ -83,6 +86,23 @@ function describeRecording(host: AgentHost) {
     playheadSec: round(state.playheadSec, 2),
     takes: describeTakes(host),
     ...(state.takesPersistent ? {} : { note: 'This browser is not keeping takes: they last until the page closes.' }),
+  }
+}
+
+function describeKeep(host: AgentHost) {
+  const { keep } = host.state()
+  return {
+    from: keep.source,
+    keeping: keep.state === 'keeping',
+    heldSec: round(keep.heldSec, 2),
+    // What the field shows of the buffer: each section of the playing, where it would land.
+    sections: keep.sections.map((section) => ({
+      startSec: round(section.startSec, 2),
+      durationSec: round(section.durationSec, 2),
+      notes: section.notes,
+      ...(section.newest ? { newest: true } : {}),
+    })),
+    becomes: keepLands(keep.source) ? 'a take with its strokes on the timeline, where it was played' : 'a take that is made the brush',
   }
 }
 
@@ -177,6 +197,47 @@ export const ioTools: AgentTool[] = [
         fail(`Recording did not start: ${state.recording.error ?? state.input.error ?? 'the live input is not on'}`)
       }
       return describeRecording(host)
+    },
+  },
+  {
+    name: 'keep_played',
+    title: 'Keep what was just played',
+    description:
+      'Keeps what just sounded as strokes, after the fact: the Keep button (Mod+Shift+C, Capture MIDI in Ableton Live), or a press on a section drawn on the timeline. Nothing has to be armed: one channel always runs into a buffer that holds the last pass of the loop (32 seconds), by default what the keys play, your note_on and play_notes and the chords included, after the instrument\'s effects. What it holds is drawn on the timeline as it is played, the sound and the notes, cut into sections wherever the playing paused: no key down for 2 seconds, or 2 seconds of silence (sections in set_keep_source and here). Without at this keeps everything that is drawn, each section as a take of its own (source "take" in list_sounds); with at (a time on the loop in seconds) only the section drawn there. While the loop runs a take\'s strokes land where the playhead was as each note sounded, two strokes when the section ran past the end of the loop; with the loop stopped only the newest section is held and it lands at the playhead. Sections whose sound runs into each other overlap by a fifth of a second and fade across, so kept together they play what was played. Sound that is still ringing is waited for, up to 8 seconds, until it dies away or the next note is struck, so call this after the notes have ended. From "strokes" or "mix" (set_keep_source) the last pass becomes one take that is made the brush, and no stroke is laid: it would play over the strokes it was made from. It is audio, so it cannot be re-voiced afterwards; create_sound keeps notes as a recipe instead. Fails when nothing sounded on the channel in the last pass, or no section is drawn at that time.',
+    area: 'input',
+    input: object({
+      at: number('A time on the loop, in seconds: keeps only the section drawn there. Left out, every section.', { minimum: 0 }),
+    }),
+    needsAudio: true,
+    run: async (args: { at?: number }, host) => {
+      needEngine(host)
+      const outcome = await host.keepPlayed(args.at)
+      await host.settle()
+      if (!outcome.kept) fail(outcome.reason)
+      return {
+        kept: outcome.takes.map((take) => ({
+          soundId: take.soundId,
+          name: take.name,
+          durationSec: round(take.durationSec, 2),
+          notes: take.notes,
+          strokes: take.strokes.map((stroke) => describeStroke(stroke)),
+        })),
+        ...describeKeep(host),
+        ...(host.state().takesPersistent ? {} : { note: 'This browser is not keeping takes: they last until the page closes.' }),
+      }
+    },
+  },
+  {
+    name: 'set_keep_source',
+    title: 'Choose what Keep listens to',
+    description:
+      'Points the keep buffer at a channel: the picker beside the Keep button. keys is what the keys, a MIDI keyboard, the chords and your own notes play, after the instrument\'s effects and level (the default); input is the live input, as takes are recorded; strokes is all painted sound with every stroke\'s effects and room, so the last pass can be folded into one new brush (solo sounds first to fold only those); mix is everything as it leaves the master. Changing it empties the buffer, since what it held was another channel\'s. Without from it only reports: the channel, how many seconds keep_played would keep right now (heldSec, 0 when nothing has sounded in the last pass), the sections drawn on the timeline (where each would land, how long it is, how many notes are in it; a section that runs past the end of the loop is two entries), and what a kept section becomes.',
+    area: 'input',
+    input: object({ from: choice('The channel Keep listens to.', KEEP_SOURCES) }),
+    run: async (args: { from?: KeepSource }, host) => {
+      if (args.from !== undefined) host.setKeepSource(args.from)
+      await host.settle()
+      return describeKeep(host)
     },
   },
   {

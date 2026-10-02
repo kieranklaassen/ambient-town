@@ -31,7 +31,7 @@ import { keyLine } from './info-keys'
 
 An entry on a pane is what its empty space says; each control inside still needs its own.
 
-Something drawn on the field that takes no pointer of its own cannot carry an entry the view would find. What lies under it speaks for it instead: while the pointer is over a ghost stroke, the field and any stroke under the ghost carry the ghost's entry (`proposalInfo` in `timeline.tsx`), and take their own back when it moves off.
+Something drawn on the field that takes no pointer of its own cannot carry an entry the view would find. What lies under it speaks for it instead: while the pointer is over a ghost stroke, the field and any stroke under the ghost carry the ghost's entry (`proposalInfo` in `timeline.tsx`), and take their own back when it moves off. The same holds for a section that was played and is not kept yet (`keepGhostInfo` in `keep-ghost.tsx`): only the Select tool can press it, so with any other tool the field says what it is, and its corner, which always takes a press, has its own entry.
 
 ## The rule, and the test that holds it
 
