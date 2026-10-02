@@ -73,8 +73,9 @@ import { warmTarget } from './warm-intent'
 
 `data-warm-list` goes on the element that holds the rows: its rows are each
 other's neighbours, and a row scrolled out of it is not on screen. For the
-arrow keys the row the list is on must carry `aria-current="true"`,
-`aria-selected="true"` or `data-picked`.
+arrow keys the row the list is on must carry `data-picked`,
+`aria-current="true"` or `aria-selected="true"`; where a list marks both a
+cursor and what is loaded, `data-picked` (the cursor) is the one followed.
 
 The kinds there are, and who prepares them (`pages/live/index.tsx`, at
 `useWarmIntent`):
@@ -124,6 +125,22 @@ the store when it is wanted. The 34 factory sounds are 138 MB decoded at
 The store keeps up to 512 MB of rendered audio (`RENDER_STORE_BUDGET_BYTES`)
 and drops what was used longest ago.
 
+## The key of the piece
+
+Factory sounds are rendered in the key of the piece, so the key is part of a
+factory sound's render (`transpose` on the job, the last part of its key in
+the store). Every key is its own set of 34 renders, about 140 MB: the store
+holds the three or so keys used last, and going back to one of them reads
+its sounds back instead of rendering them.
+
+When the key changes, a factory sound the piece or the brush uses is
+rendered again at once, by the workers, all of them side by side
+(`use-generate.ts`), and swapped under its strokes. One that was only held
+ready is let go and made ready again in the new key in the background
+(`SampleLoader.keyMoved`). A sound whose render the key change overtook is
+rendered again before it is taken in. Generated sounds follow the key
+through their recipe, which is part of their render's key already.
+
 ## When a kept render is thrown away
 
 Every key starts with `v<RENDER_VERSION>:<live-mix commit>:<sample rate>:`.
@@ -162,6 +179,9 @@ build, and with `indexedDB` made to throw.
   that waits for a moment the page has to spare; it is still the page's
   thread. The worker could do it, and the kept look could be reused, with a
   change to live-mix's `SampleStore.load`.
+- A generated sound that is loaded when the key changes is made again on
+  the page's thread (`agent/tools/generating.ts`, `followKey`), not by the
+  workers. A piece with many of them takes a few seconds to follow.
 - Library and Local files are fetched and decoded on prediction, but their
   bytes are not kept between visits.
 - A saved session's sounds are loaded when it opens, not before.

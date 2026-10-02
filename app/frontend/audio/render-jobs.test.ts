@@ -68,6 +68,16 @@ describe('renderJobKey', () => {
     expect(renderJobKey({ kind: 'sound', soundId: 'no-such-sound' })).toBeNull()
   })
 
+  it('names a factory sound apart in every key, and the same with no key as in its own', () => {
+    const soundId = FACTORY_SOUNDS[0].id
+    const home = renderJobKey({ kind: 'sound', soundId })
+    expect(renderJobKey({ kind: 'sound', soundId, transpose: 0 })).toBe(home)
+    expect(renderJobKey({ kind: 'sound', soundId, transpose: 3 })).not.toBe(home)
+    expect(renderJobKey({ kind: 'sound', soundId, transpose: -3 })).not.toBe(
+      renderJobKey({ kind: 'sound', soundId, transpose: 3 }),
+    )
+  })
+
   it('names a preset by its patch and by what its sample instrument plays', () => {
     const [first, second] = PRESETS
     const plain = renderJobKey({ kind: 'preset', patch: first })

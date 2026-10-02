@@ -10,6 +10,7 @@ import {
 import { isNativeDeviceDescriptor } from '@kieranklaassen/live-mix/native'
 import {
   DeviceChainView,
+  deviceSkin,
   freshDeviceId,
   groupDevices,
   infoProps,
@@ -1017,6 +1018,7 @@ export default function EffectChain({
         onRemove={onRemove}
         onAdd={onAdd}
         panelProps={panelProps}
+        skin={deviceSkin}
         showAdd={false}
         className="shrink-0"
         data-testid={testId}

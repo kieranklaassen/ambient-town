@@ -33,6 +33,12 @@ interface UseSampleLoaderOptions {
   setSampleInfo: Dispatch<SetStateAction<ReadonlyMap<number, SampleInfo>>>
   /** Strokes of a sound were skipped while it had no audio: queue them now. */
   onAudio: () => void
+  /** How far the factory sounds are moved to sit in the key of the piece, in semitones (generated-sounds.ts). */
+  factoryShift: number
+  /** The shift the factory sound now in the engine was rendered at, where that was noted (use-generate.ts). */
+  factoryShiftOf: (sampleId: number) => number | undefined
+  /** A factory sound rendered at this shift is in the engine now. */
+  factoryRendered: (sampleId: number, shift: number) => void
 }
 
 export interface SampleLoading {
@@ -66,7 +72,8 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
  * is loaded once however often it is wanted, several load side by side, and
  * a factory sound rendered on an earlier visit is read back instead of
  * rendered again. The factory sounds are all made ready in the background
- * once audio runs, while the machine is calm.
+ * once audio runs, while the machine is calm, in the key of the piece, and
+ * again when that key moves.
  */
 export function useSampleLoader({
   engineRef,
@@ -77,9 +84,12 @@ export function useSampleLoader({
   inUse,
   setSampleInfo,
   onAudio,
+  factoryShift,
+  factoryShiftOf,
+  factoryRendered,
 }: UseSampleLoaderOptions): SampleLoading {
-  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio })
-  host.current = { made, sampleUrl, takeAudio, inUse, onAudio }
+  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered })
+  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered }
 
   // One set of render workers for the page; the renders around them belong to an engine, since they are at its rate.
   const runnerRef = useRef<RenderRunner | null>(null)
@@ -139,6 +149,9 @@ export function useSampleLoader({
           fetch: fetchBytes,
           inUse: (sampleId) => host.current.inUse(sampleId),
           spare: spareMoment,
+          factoryShift: () => host.current.factoryShift,
+          factoryShiftOf: (sampleId) => host.current.factoryShiftOf(sampleId),
+          factoryRendered: (sampleId, shift) => host.current.factoryRendered(sampleId, shift),
           loaded: (sampleId, sample, asked) => {
             pendingLooks.current.set(sampleId, lookOf(sample))
             if (asked || host.current.inUse(sampleId)) {
@@ -179,7 +192,11 @@ export function useSampleLoader({
       if (gone) return
       const known = new Map<number, SampleInfo>()
       for (const sample of FACTORY_SAMPLES) {
-        const look = renders.look({ kind: 'sound', soundId: sample.sound.id })
+        const look = renders.look({
+          kind: 'sound',
+          soundId: sample.sound.id,
+          transpose: host.current.factoryShift,
+        })
         if (look) known.set(sample.id, look)
       }
       if (known.size > 0) {
@@ -196,6 +213,14 @@ export function useSampleLoader({
       gone = true
     }
   }, [started, rendersOf, loader, setSampleInfo])
+
+  // The key of the piece moved: what was made ready for the old key is made ready again for the new.
+  const shiftBefore = useRef(factoryShift)
+  useEffect(() => {
+    if (shiftBefore.current === factoryShift) return
+    shiftBefore.current = factoryShift
+    loader.keyMoved()
+  }, [factoryShift, loader])
 
   const ensureSampleLoaded = useCallback(
     (sampleId: number, url: string) => loader.load(sampleId, url),

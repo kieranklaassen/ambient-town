@@ -117,6 +117,7 @@ import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
 import { keyLine } from './info-keys'
 import InfoPane from './info-pane'
+import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
@@ -175,6 +176,7 @@ import { devicePresetPatch } from './instrument-presets'
 import { useSampleLoader, type SampleLoading } from './use-sample-loader'
 import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
+import { useGenerate } from './use-generate'
 import { useLiveInput } from './use-live-input'
 import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
@@ -351,6 +353,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [agentServer, signedIn],
   )
   const agent = useAgent({ server: agentAccess, storage: browserStorage() })
+  // New sounds from the browser's Generate row, and the key of the piece as
+  // the key its generated and factory sounds are in.
+  // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
+  const sampleLoadingRef = useRef<SampleLoading | null>(null)
+  const generate = useGenerate(scale, madeLibrary.sounds, agent.host, (sound, shift) =>
+    // A factory sound that follows the key is rendered where every other is: off the page's thread, and kept.
+    sampleLoadingRef.current?.renders()?.audio({ kind: 'sound', soundId: sound.id, transpose: shift }, 'now'),
+  )
+  const factoryItems = generate.factoryItems
   // An agent that is not in the app at all comes in over the local bridge.
   const outsideAgent = useOutsideAgent({ host: agent.host, storage: browserStorage() })
   // The engine starts with the page; `started` flips once it exists.
@@ -389,7 +400,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [tool, setTool] = useState<PaintTool>('select')
   // What the pointer is over on the field, for the toolbar's hint line.
   const [strokeHover, setStrokeHover] = useState<StrokeHover | null>(null)
-  const [brushSample, setBrushSample] = useState<SampleItem | null>(null)
+  // Every sound there is to paint with, by id, as it is listed now.
+  const library = useMemo(
+    () =>
+      new Map(
+        [...factoryItems, ...madeSamples, ...samples, ...localSamples, ...takes.takes].map((sample) => [
+          sample.id,
+          sample,
+        ]),
+      ),
+    [factoryItems, madeSamples, samples, localSamples, takes.takes],
+  )
+  const [brushPick, setBrushSample] = useState<SampleItem | null>(null)
+  // The brush as its sound is now: one that was made again in another key goes by its new name.
+  const brushSample = useMemo(
+    () => (brushPick ? (library.get(brushPick.id) ?? brushPick) : null),
+    [brushPick, library],
+  )
   const [brushRows, setBrushRows] = useState(DEFAULT_STROKE_ROWS)
   // A sound keeps the colour it was first given: the arrangement remembers
   // the ones it uses, and a brush picked but not yet painted holds its own here.
@@ -555,7 +582,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }
 
-  const sampleLoadingRef = useRef<SampleLoading | null>(null)
   // Presets and chains from the browser: loaded onto the engine, or heard first beside it.
   const factory = useFactory({
     engineRef,
@@ -581,16 +607,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Where a sound's audio comes from now: the library as it is today, else
   // where it was first fetched from. A local file has no address until its
   // folder is opened again.
-  const library = useMemo(
-    () =>
-      new Map(
-        [...FACTORY_SAMPLE_ITEMS, ...madeSamples, ...samples, ...localSamples, ...takes.takes].map((sample) => [
-          sample.id,
-          sample,
-        ]),
-      ),
-    [madeSamples, samples, localSamples, takes.takes],
-  )
   const sampleUrl = useCallback(
     (sampleId: number): string | null =>
       library.get(sampleId)?.url ||
@@ -1126,6 +1142,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSampleInfo,
     // Strokes of a sound were skipped while it had no audio; queue them now.
     onAudio: resetSchedule,
+    // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
+    factoryShift: generate.shift(),
+    factoryShiftOf: generate.renderedShift,
+    factoryRendered: generate.noteFactoryRender,
   })
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
@@ -1156,7 +1176,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       device: (key) => warmDevice(key),
     },
     // Said again when there is something new to prepare with or for.
-    `${started} ${brushSample?.id ?? ''} ${localFolderName ?? ''} ${samples.length} ${madeSamples.length}`,
+    `${started} ${brushSample?.id ?? ''} ${localFolderName ?? ''} ${samples.length} ${madeSamples.length} ${scale.root} ${scale.scale}`,
   )
 
   // Every device's module is fetched and compiled once audio runs, while the page has nothing else to do: picking an instrument or adding an effect then only has to start it.
@@ -1827,13 +1847,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   const soundEntries: readonly SoundEntry[] = useMemo(
     () => [
-      ...FACTORY_SAMPLE_ITEMS.map((sample) => ({ ...sample, source: 'factory' as const })),
+      ...factoryItems.map((sample) => ({ ...sample, source: 'factory' as const })),
       ...madeSamples.map((sample) => ({ ...sample, source: 'made' as const })),
       ...samples.map((sample) => ({ ...sample, source: 'library' as const })),
       ...localSamples.map((sample) => ({ ...sample, source: 'local' as const })),
       ...takes.takes.map((sample) => ({ ...sample, source: 'take' as const })),
     ],
-    [madeSamples, samples, localSamples, takes.takes],
+    [factoryItems, madeSamples, samples, localSamples, takes.takes],
   )
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
@@ -2133,6 +2153,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               onNext: () => stepMarker(1),
             }}
           />
+          <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           <HistoryControls
             canUndo={canUndo}
             canRedo={canRedo}
@@ -2404,8 +2425,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             rows: layout.contentRows,
           })}
           samples={samples}
-          factorySamples={FACTORY_SAMPLE_ITEMS}
+          factorySamples={factoryItems}
           madeSamples={madeSamples}
+          generate={generate.controls}
           madeInUse={madeInUse}
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}

@@ -29,8 +29,8 @@ export interface JobAudio {
 }
 
 export type RenderJob =
-  /** A factory sound in full. */
-  | { kind: 'sound'; soundId: string }
+  /** A factory sound in full, `transpose` semitones from the bank's own key (the key of the piece; 0 when left out). */
+  | { kind: 'sound'; soundId: string; transpose?: number }
   /** Eight seconds of a preset; `sample` is what a sample instrument plays. */
   | { kind: 'preset'; patch: PresetPatch; sample?: JobAudio }
   /** Eight seconds of a chain, on `input` or on the library's dry electric piano. */
@@ -65,7 +65,7 @@ export function renderJobKey(job: RenderJob): string | null {
   switch (job.kind) {
     case 'sound': {
       const sound = soundsById.get(job.soundId)
-      return sound ? `sound:${sound.id}:${soundStamp(sound)}` : null
+      return sound ? `sound:${sound.id}:${soundStamp(sound)}:${job.transpose ?? 0}` : null
     }
     case 'preset':
       if (job.sample && job.sample.key === null) return null
@@ -85,7 +85,7 @@ export function runRenderJob(job: RenderJob, context: FactoryRenderContext): Pro
     case 'sound': {
       const sound = soundsById.get(job.soundId)
       if (!sound) return Promise.reject(new Error(`There is no factory sound "${job.soundId}".`))
-      return renderSound(sound, context)
+      return renderSound(sound, context, job.transpose ?? 0)
     }
     case 'preset':
       return renderPreset(job.patch, context, job.sample?.audio)

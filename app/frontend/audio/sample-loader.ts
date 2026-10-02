@@ -56,6 +56,12 @@ export interface SampleLoaderHost {
   inUse(sampleId: number): boolean
   /** Resolves when the page has a moment to spare: a predicted sound is taken in then, not in the middle of a gesture. */
   spare(): Promise<void>
+  /** How far the factory sounds are moved from their own key to sit in the key of the piece, in semitones. */
+  factoryShift(): number
+  /** The shift the factory sound now in the engine was rendered at, where that was noted. */
+  factoryShiftOf(sampleId: number): number | undefined
+  /** A factory sound rendered at this shift is in the engine now. */
+  factoryRendered(sampleId: number, shift: number): void
 }
 
 export interface SampleLoaderOptions {
@@ -162,12 +168,35 @@ export class SampleLoader {
     this.failed.clear()
   }
 
+  /**
+   * The key of the piece moved, and the factory sounds with it. One held on
+   * prediction alone was rendered for the old key: it is let go and made
+   * ready again where the key is now, in the background. One the piece or the
+   * brush uses, and every generated sound, is left to whoever swaps its audio
+   * under its strokes (use-generate.ts).
+   */
+  keyMoved(): void {
+    const engine = this.host.engine()
+    if (!engine) return
+    for (const sampleId of [...this.predicted.keys()]) {
+      const url = this.host.sampleUrl(sampleId)
+      if (url === null || !factorySoundFromUrl(url) || this.host.inUse(sampleId)) continue
+      this.predicted.delete(sampleId)
+      engine.forgetSample(sampleId)
+      this.preload(sampleId, url, 'idle')
+    }
+  }
+
   /** What tells a sound's audio from any other, where that can be told from its recipe alone. */
   audioKey(sampleId: number, depth = 0): string | null {
     const url = this.host.sampleUrl(sampleId)
     if (url === null || depth > MADE_FROM_DEPTH) return null
     const sound = factorySoundFromUrl(url)
-    if (sound) return renderJobKey({ kind: 'sound', soundId: sound.id })
+    if (sound) {
+      // The audio in the engine may still be the one for the key before: it is named by what it is.
+      const transpose = this.host.factoryShiftOf(sampleId) ?? this.host.factoryShift()
+      return renderJobKey({ kind: 'sound', soundId: sound.id, transpose })
+    }
     const recipe = this.recipeAt(sampleId, url)
     if (!recipe) return null
     if (recipe.source === null) return renderJobKey({ kind: 'made', recipe })
@@ -185,7 +214,7 @@ export class SampleLoader {
   /** The render behind a sound that is rendered from a recipe alone: a factory sound, or a made sound that is not made from another. */
   private plainJob(sampleId: number, url: string): RenderJob | null {
     const sound = factorySoundFromUrl(url)
-    if (sound) return { kind: 'sound', soundId: sound.id }
+    if (sound) return { kind: 'sound', soundId: sound.id, transpose: this.host.factoryShift() }
     const recipe = this.recipeAt(sampleId, url)
     return recipe && recipe.source === null ? { kind: 'made', recipe } : null
   }
@@ -268,15 +297,28 @@ export class SampleLoader {
       if (loaded) source = { key: this.audioKey(recipe.source), audio: planarFromSample(loaded.buffer) }
     }
 
-    const job: RenderJob | null = recipe
-      ? { kind: 'made', recipe, ...(source ? { source } : {}) }
-      : this.plainJob(sampleId, url)
+    // The render behind the sound as it is at this moment. A factory sound is
+    // rendered where the key of the piece puts it, and a generated sound
+    // follows the key through its recipe: either can move while it renders.
+    const jobNow = (): RenderJob | null => {
+      if (!recipe) return this.plainJob(sampleId, url)
+      const latest = recipe.generated ? (this.host.made(recipe.sampleId) ?? recipe) : recipe
+      return { kind: 'made', recipe: latest, ...(source ? { source } : {}) }
+    }
+    let job = jobNow()
     const takeId = takeSampleIdFromUrl(url)
     let audio: PlanarAudio | null = null
     let encoded: ArrayBuffer | null = null
     if (job) {
-      entry.raise = (urgency) => void renders.audio(job, urgency).catch(() => {})
+      entry.raise = (urgency) => {
+        if (job) void renders.audio(job, urgency).catch(() => {})
+      }
       audio = await renders.audio(job, entry.urgency)
+      // The key moved on while it rendered: it is rendered again where the key is now.
+      for (let now = jobNow(); now && !sameRender(now, job); now = jobNow()) {
+        job = now
+        audio = await renders.audio(job, entry.urgency)
+      }
     } else if (takeId !== null) {
       audio = await this.host.takeAudio(takeId)
       if (!audio) throw new Error('This take is no longer kept in this browser.')
@@ -315,7 +357,10 @@ export class SampleLoader {
 
     if (entry.asked) this.predicted.delete(sampleId)
     else this.predicted.set(sampleId, loaded.bytes)
-    if (job && !renders.look(job)) renders.setLook(job, lookOf(loaded))
+    // What was already there may be another render of it (another key): only what was rendered here is described.
+    if (!already && job && !renders.look(job)) renders.setLook(job, lookOf(loaded))
+    // Rendered here, not found there: whoever follows the key is told which key this audio is in.
+    if (!already && job?.kind === 'sound') this.host.factoryRendered(sampleId, job.transpose ?? 0)
     this.host.loaded(sampleId, loaded, entry.asked)
     this.makeRoom(engine, sampleId)
     return loaded
@@ -343,6 +388,13 @@ export class SampleLoader {
       total -= bytes
     }
   }
+}
+
+/** True when two renders of one sound are the same render: the same key for a factory sound, the same recipe for a made one. */
+function sameRender(a: RenderJob, b: RenderJob): boolean {
+  if (a.kind === 'sound' && b.kind === 'sound') return (a.transpose ?? 0) === (b.transpose ?? 0)
+  if (a.kind === 'made' && b.kind === 'made') return a.recipe === b.recipe
+  return a.kind === b.kind
 }
 
 /** What a list row and the field draw of a loaded sound. */
