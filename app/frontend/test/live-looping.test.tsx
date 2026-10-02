@@ -513,6 +513,21 @@ describe('useLiveRecording', () => {
     ])
   })
 
+  it('never gives a new take the number of one the field names with nothing behind it', async () => {
+    const { hook, arrangement, takeIds, layer, land } = setup()
+    // A session opened here names Take 2, whose audio this browser never got:
+    // its strokes are silent, and the take store knows only Take 1.
+    takeIds.current.add(takeSampleId(1))
+    const silent = { sampleId: takeSampleId(2), name: 'Take 2', startSec: 0, durationSec: 4, row: 8, rows: TAKE_ROWS }
+    arrangement.strokes = [silent as unknown as SampleRegion]
+
+    await act(() => hook.result.current.start())
+    await land(layer(0, 8, 24))
+
+    expect(arrangement.strokes.map((stroke) => stroke.sampleId)).toEqual([takeSampleId(2), takeSampleId(3)])
+    expect(arrangement.strokes[1].name).toBe('Take 3')
+  })
+
   it('lets the earlier layers of a recording sink back as each new one lands', async () => {
     const { hook, arrangement, layer, land, fade } = setup({ layerFadeDb: 3 })
     await act(() => hook.result.current.start())

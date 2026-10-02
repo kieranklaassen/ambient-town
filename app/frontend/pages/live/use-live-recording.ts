@@ -124,7 +124,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
   /** Gives a pass its take: the next number, a colour, and the first free rows for the rest of the loop. */
   const begin = useCallback((pass: number, startSec: number): RecordingStroke => {
     const { arrangement, takeIds, colourSample } = optionsRef.current
-    const sampleId = nextTakeSampleId(takeIds.current)
+    // A take the field names is in use even with nothing behind it (a session
+    // opened here without its audio): its strokes stay silent, they do not
+    // start playing what is recorded now.
+    const named = arrangement.strokes.map((stroke) => stroke.sampleId)
+    const sampleId = nextTakeSampleId([...takeIds.current, ...named])
     takeIds.current.add(sampleId)
     // Layers on their way to the field hold their rows too.
     const taken = [...arrangement.strokes, ...passesRef.current.values()]
