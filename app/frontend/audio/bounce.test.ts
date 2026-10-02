@@ -68,6 +68,7 @@ import {
   keepLoop,
   leadClipId,
   loopComesRound,
+  loopLeadPasses,
   passClipId,
   passOrder,
   renderBounce,
@@ -1069,6 +1070,60 @@ describe('a loop of sounds on lanes of their own (Realign)', () => {
     expect(new Set(brush.clips.map((placed) => placed.id)).size).toBe(brush.clips.length)
   })
 
+  it('reaches back for a stroke that started before the last pass and still sounds in it', () => {
+    // Three passes are 96 s and the last starts at 64 s. On its second pass the lane plays `drone` from 38 s to 74 s.
+    const drone = clip('drone', 7, 0, { durationSec: 36 })
+    const brushes = [brushOf([drone], lane), brushOf([clip('b', 7, 4)])]
+    expect(loopLeadPasses(brushes, 3, 7, LOOP_LENGTH_SEC)).toBe(2)
+    const [slid, field] = unrollPasses(brushes, 3, 7, LOOP_LENGTH_SEC, 'loop')
+    // The lead-in is the piece from 32 s on: the drone is in it whole at 38 s, and again at 76 s.
+    expect(laid(slid)).toEqual([
+      [leadClipId('drone'), 6],
+      [leadClipId('drone', 1), 44],
+      ['drone', 2 * LOOP_LENGTH_SEC],
+      ['drone@2', 2 * LOOP_LENGTH_SEC + lane],
+      ['drone@3', 2 * LOOP_LENGTH_SEC + 2 * lane],
+    ])
+    // The field's own lane is led in with its last two passes.
+    expect(laid(field)).toEqual([
+      [leadClipId('b'), 4],
+      [leadClipId('b', 1), LOOP_LENGTH_SEC + 4],
+      ['b', 2 * LOOP_LENGTH_SEC + 4],
+      ['b@2', 3 * LOOP_LENGTH_SEC + 4],
+      ['b@3', 4 * LOOP_LENGTH_SEC + 4],
+    ])
+    expect(passOrder(3, 'loop', 2)).toEqual([1, 2, 0, 1, 2])
+  })
+
+  it('is led in with one pass when nothing from before the last pass sounds in it', () => {
+    // The lane's second pass plays `short` from 38 s to 62 s: over before the last pass starts at 64 s.
+    const short = clip('short', 7, 0, { durationSec: 24 })
+    expect(loopLeadPasses([brushOf([short], lane)], 3, 7, LOOP_LENGTH_SEC)).toBe(1)
+    // A muted stroke, and one that sits the pass out, are not reached back for.
+    const muted = clip('muted', 7, 0, { durationSec: 36, muted: true })
+    expect(loopLeadPasses([brushOf([muted], lane)], 3, 7, LOOP_LENGTH_SEC)).toBe(1)
+    const never = clip('never', 7, 0, { durationSec: 36, chance: 0 })
+    expect(loopLeadPasses([brushOf([never], lane)], 3, 7, LOOP_LENGTH_SEC)).toBe(1)
+    // Lanes of the field's length, and a loop of one pass, have nothing before the last pass to reach for.
+    expect(loopLeadPasses([brushOf([clip('b', 7, 4, { durationSec: 28 })])], 3, 7, LOOP_LENGTH_SEC)).toBe(1)
+    expect(loopLeadPasses([brushOf([clip('d', 7, 0, { durationSec: 36 })], lane)], 1, 7, LOOP_LENGTH_SEC)).toBe(1)
+  })
+
+  it('reaches no further back than the piece is long', () => {
+    // Two passes are 64 s. A stroke from 2 s to 40 s sounds in the last pass and starts in the first.
+    const long = clip('long', 7, 2, { durationSec: 38 })
+    const brushes = [brushOf([long], 40)]
+    expect(loopLeadPasses(brushes, 2, 7, LOOP_LENGTH_SEC)).toBe(2)
+    const [brush] = unrollPasses(brushes, 2, 7, LOOP_LENGTH_SEC, 'loop')
+    // The lead-in is the whole piece: the stroke at 2 s and at 42 s, then the piece itself.
+    expect(laid(brush)).toEqual([
+      [leadClipId('long'), 2],
+      [leadClipId('long', 1), 42],
+      ['long', 2 * LOOP_LENGTH_SEC + 2],
+      ['long@2', 2 * LOOP_LENGTH_SEC + 42],
+    ])
+  })
+
   it('draws the lead-in’s chances on the lane’s own passes', () => {
     const maybe = clip('maybe', 7, 30, { chance: 0.5 })
     // The lane's sixteenth pass (15) starts at 570 s: its stroke at 600 s is in the last 32 s of 19 passes.
@@ -1186,6 +1241,25 @@ describe('a bounce as a loop', () => {
     expect(startsOf(offline[0])).toHaveLength(12)
     // A render is not a file yet.
     expect('wav' in result).toBe(false)
+  })
+
+  it('is led in with a pass more when a stroke from before the last pass still sounds in it', async () => {
+    const { live } = await build()
+    await live.loadSample(7, new ArrayBuffer(4))
+    // On a lane 38 s long the stroke plays from 38 s to 74 s: across the start of the last of three passes.
+    await paint(live, clip('drone', 7, 0, { durationSec: 36 }))
+    await edit(live, { type: 'track.loop', id: brushTrackName(7), lengthSec: 38 })
+    render = ramp
+    const result = await renderBounce(live, { devices, createContext, shape: 'loop', passes: 3 })
+    const [ctx] = offline
+    // Two passes of lead-in and the three of the file.
+    expect(ctx.length).toBe(5 * LOOP_LENGTH_SEC * SAMPLE_RATE)
+    expect(startsOf(ctx)).toEqual([6, 44, 64, 102, 140])
+    const [left] = result.audio.channels
+    expect(left).toHaveLength(3 * LOOP_LENGTH_SEC * SAMPLE_RATE)
+    // The file starts where the lead-in ends and runs to the render's last frame.
+    expect(left[0]).toBeCloseTo(0.1 + 0.8 * 0.4, 6)
+    expect(left[left.length - 1]).toBeCloseTo(0.1 + (0.8 * (ctx.length - 1)) / ctx.length, 6)
   })
 
   it('keeps the silence a loop ends on, and has no file for a silent mix', async () => {
