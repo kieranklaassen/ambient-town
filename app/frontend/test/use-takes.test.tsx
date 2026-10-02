@@ -12,8 +12,8 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { TakeSummary } from '@/audio/take-store'
-import { takeSampleId, takeUrl } from '@/audio/takes'
-import { useTakes } from '@/pages/live/use-takes'
+import { nextTakeSampleId, takeSampleId, takeUrl } from '@/audio/takes'
+import { takesNamed, useTakes } from '@/pages/live/use-takes'
 
 import { tone } from './take-shelf'
 
@@ -117,5 +117,45 @@ describe('a take from another browser', () => {
     expect(id).toBe(takeSampleId(4))
     // The one put aside has nothing behind it.
     expect(await result.current.audio(aside)).toBeNull()
+  })
+})
+
+describe('a take that is named here without its audio', () => {
+  const MADE = 2_000_000_000
+
+  it('is found on the piece and behind the made sounds', () => {
+    const sounds = [{ sampleId: 7 }, { sampleId: takeSampleId(2) }, { sampleId: MADE }, { sampleId: takeSampleId(2) }]
+    const made = [{ source: null }, { source: takeSampleId(5) }, { source: MADE + 1 }, { source: 7 }]
+    expect(takesNamed(sounds, made)).toEqual([takeSampleId(2), takeSampleId(5)])
+    expect(takesNamed([], [])).toEqual([])
+  })
+
+  it('keeps its number: what is recorded, kept or opened next gets another', async () => {
+    // The piece has strokes of Take 2 and a made sound is made from Take 4;
+    // this browser has the audio of neither, only its own Take 1.
+    const named = [takeSampleId(2), takeSampleId(4)]
+    const hook = renderHook(({ named }) => useTakes(named), { initialProps: { named } })
+    await act(async () => {
+      await hook.result.current.ready()
+      await hook.result.current.add(summary(1), tone(0.1))
+    })
+    const { result } = hook
+
+    // What recording and Keep pick from.
+    expect(nextTakeSampleId(result.current.ids.current)).toBe(takeSampleId(5))
+    // What opening a session picks.
+    expect(await result.current.reserve()).toBe(takeSampleId(5))
+    let adopted = 0
+    await act(async () => {
+      adopted = await result.current.adopt({ name: 'Theirs', durationSec: 1, channelCount: 1, sampleRate: 48_000, createdAt: 9, uid: 'uid-theirs' }, tone(0.7))
+    })
+    expect(adopted).toBe(takeSampleId(6))
+    // They are held, not listed: there is nothing to play.
+    expect(result.current.takes.map((take) => take.id)).toEqual([takeSampleId(1), takeSampleId(6)])
+    expect(await result.current.audio(takeSampleId(2))).toBeNull()
+
+    // One named later (a made sound made now, a piece changed) is held from then on.
+    hook.rerender({ named: [...named, takeSampleId(9)] })
+    expect(await result.current.reserve()).toBe(takeSampleId(10))
   })
 })

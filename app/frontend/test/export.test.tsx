@@ -14,6 +14,8 @@ import {
   saveFile,
 } from '@/pages/live/export-file'
 
+import { undescribedControls } from './info-coverage'
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -47,6 +49,19 @@ describe('ExportButton', () => {
     expect(button.textContent).toBe('Exporting…')
     expect(button.getAttribute('aria-busy')).toBe('true')
     expect(button).toHaveProperty('disabled', true)
+  })
+
+  it('says in the info view what every control does', () => {
+    const states = [
+      { enabled: true, exporting: false },
+      { enabled: false, exporting: false },
+      { enabled: true, exporting: true },
+    ]
+    for (const state of states) {
+      const { container, unmount } = render(<ExportButton {...state} onExport={vi.fn()} />)
+      expect(undescribedControls(container), JSON.stringify(state)).toEqual([])
+      unmount()
+    }
   })
 })
 

@@ -10,9 +10,11 @@ import {
   agentPaneFits,
   layoutWorkstation,
   readStoredAgentPane,
+  readStoredInfoView,
   readStoredStripView,
   snapCount,
   storeAgentPane,
+  storeInfoView,
   storeStripView,
   type AgentPane,
   type StripView,
@@ -43,6 +45,9 @@ export interface WorkstationPanes {
   setAgentPane: (pane: AgentPane) => void
   /** The shell is wide enough for the agent pane beside the browser and the field. */
   agentFits: boolean
+  /** Whether the info view shows in the bottom left corner. */
+  infoView: boolean
+  setInfoView: (shown: boolean) => void
   dragging: boolean
   startBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
   moveBrowserDrag: (event: PointerEvent<HTMLButtonElement>) => void
@@ -105,6 +110,14 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
     },
     [storage],
   )
+  const [infoView, setInfoViewState] = useState(() => readStoredInfoView(storage))
+  const setInfoView = useCallback(
+    (shown: boolean) => {
+      setInfoViewState(shown)
+      storeInfoView(storage, shown)
+    },
+    [storage],
+  )
   const [dragging, setDragging] = useState(false)
 
   const measure = useCallback(() => {
@@ -126,7 +139,12 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
 
   const layout = layoutWorkstation(
     { widthPx: shellSize.widthPx, heightPx: shellSize.heightPx, cellPx },
-    { browserCols, deviceRows, agentCols: agentOpen && agentPane === 'docked' ? agentCols : 0 },
+    {
+      browserCols,
+      deviceRows,
+      agentCols: agentOpen && agentPane === 'docked' ? agentCols : 0,
+      infoView,
+    },
   )
 
   const beginDrag = useCallback((event: PointerEvent<HTMLButtonElement>, pane: DragState['pane']) => {
@@ -213,6 +231,8 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
     agentCols: layout.agentCols || agentCols,
     setAgentPane,
     agentFits: agentPaneFits(layout.colCount),
+    infoView,
+    setInfoView,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,

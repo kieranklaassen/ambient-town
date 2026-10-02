@@ -25,6 +25,8 @@ export interface WorkstationPaneIntent {
   deviceRows: number
   /** The width asked for the agent pane while it is docked and open; absent or 0 when it is not. */
   agentCols?: number
+  /** Whether the info view shows in the bottom left corner; absent means it does not. */
+  infoView?: boolean
 }
 
 export interface WorkstationLayout {
@@ -39,6 +41,11 @@ export interface WorkstationLayout {
   contentRows: number
   deviceStart: number
   deviceRows: number
+  /**
+   * The info view's width: it sits under the browser, at the left of the
+   * bottom bar, which starts right after it. 0 while it is hidden.
+   */
+  infoCols: number
   colCount: number
   rowCount: number
 }
@@ -54,6 +61,7 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   contentRows: 22,
   deviceStart: 24,
   deviceRows: 7,
+  infoCols: 0,
   colCount: 48,
   rowCount: 30,
 }
@@ -72,7 +80,7 @@ export const DEFAULT_DEVICE_ROWS = 7
 export const STRIP_VIEWS = ['chain', 'mix'] as const
 export type StripView = (typeof STRIP_VIEWS)[number]
 
-export const DEFAULT_STRIP_VIEW: StripView = 'chain'
+export const DEFAULT_STRIP_VIEW: StripView = 'mix'
 /** Seven one-row lines of a mixer strip around a fader six rows long. */
 export const DEFAULT_MIX_ROWS = 13
 /** The bar's height in rows for each view, until its divider is dragged. */
@@ -100,6 +108,33 @@ export function storeStripView(storage: StorageLike | null, view: StripView): vo
     storage?.setItem(STRIP_VIEW_STORAGE_KEY, view)
   } catch {
     // Storage full or blocked: the view holds for this visit only.
+  }
+}
+
+/**
+ * The info view is as wide as the browser above it, so the browser's edge
+ * runs on down to the foot of the page, up to this: a browser dragged wide
+ * does not take the bottom bar with it. 280px is a line of about fifty
+ * characters.
+ */
+export const MAX_INFO_COLS = 14
+
+export const INFO_VIEW_STORAGE_KEY = 'ambient-live.info-view'
+
+/** The info view shows until it is hidden: `'off'` is the only value that hides it. */
+export function readStoredInfoView(storage: StorageLike | null): boolean {
+  try {
+    return storage?.getItem(INFO_VIEW_STORAGE_KEY) !== 'off'
+  } catch {
+    return true
+  }
+}
+
+export function storeInfoView(storage: StorageLike | null, shown: boolean): void {
+  try {
+    storage?.setItem(INFO_VIEW_STORAGE_KEY, shown ? 'on' : 'off')
+  } catch {
+    // Storage full or blocked: the choice holds for this visit only.
   }
 }
 
@@ -157,9 +192,13 @@ function clamp(value: number, min: number, max: number): number {
  * render, not a window that turns into one.
  */
 function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
-  if ((intent.agentCols ?? 0) <= 0) return FALLBACK_LAYOUT
-  const agentCols = clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, FALLBACK_LAYOUT.timelineCols - MIN_TIMELINE_COLS)
-  return { ...FALLBACK_LAYOUT, agentCols, timelineCols: FALLBACK_LAYOUT.timelineCols - agentCols }
+  const fallback = {
+    ...FALLBACK_LAYOUT,
+    infoCols: intent.infoView ? Math.min(FALLBACK_LAYOUT.browserCols, MAX_INFO_COLS) : 0,
+  }
+  if ((intent.agentCols ?? 0) <= 0) return fallback
+  const agentCols = clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, fallback.timelineCols - MIN_TIMELINE_COLS)
+  return { ...fallback, agentCols, timelineCols: fallback.timelineCols - agentCols }
 }
 
 /**
@@ -205,6 +244,7 @@ export function layoutWorkstation(
     contentRows,
     deviceStart,
     deviceRows,
+    infoCols: intent.infoView ? Math.min(browserCols, MAX_INFO_COLS) : 0,
     colCount,
     rowCount,
   }

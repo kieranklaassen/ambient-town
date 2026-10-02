@@ -374,6 +374,106 @@
     color: var(--lm-bg);
   }
 
+  /*
+    A marker in the lane under the ruler: a stem at its place on the
+    timeline, a flag, and its number or name. It is as tall as the lane, so
+    the whole of it can be pressed.
+  */
+  .al-marker {
+    position: absolute;
+    inset-block: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-inline-size: 96px;
+    padding: 0 3px 0 0;
+    border: 0;
+    border-inline-start: 1px solid currentColor;
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .al-marker:hover {
+    color: var(--lm-text);
+  }
+
+  .al-marker--selected,
+  .al-marker--selected:hover {
+    background: var(--lm-accent-soft);
+    color: var(--lm-accent);
+  }
+
+  .al-marker-name {
+    position: absolute;
+    inset-block: 0;
+    inline-size: 96px;
+    padding: 0 3px;
+    border: 1px solid var(--lm-accent);
+    border-radius: 0;
+    background: var(--lm-bg);
+    color: var(--lm-text);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    line-height: 1;
+  }
+
+  .al-marker-name:focus {
+    outline: none;
+    box-shadow: none;
+  }
+
+  /*
+    Key Map and MIDI Map: a box over every control that can be given a key
+    or a controller. The layer is only drawn (it takes no press); a mapped
+    control's box says what it has, and the picked one is ringed.
+  */
+  .al-map-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .al-map-box {
+    position: fixed;
+    box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, var(--lm-accent) 45%, transparent);
+    background: color-mix(in srgb, var(--lm-accent) 8%, transparent);
+  }
+
+  .al-map-box--mapped {
+    background: color-mix(in srgb, var(--lm-accent) 26%, transparent);
+  }
+
+  .al-map-box--selected {
+    border: 2px solid var(--lm-accent);
+    background: color-mix(in srgb, var(--lm-accent) 38%, transparent);
+  }
+
+  .al-map-box__source {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    max-inline-size: 100%;
+    overflow: hidden;
+    padding: 0 2px;
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    line-height: 11px;
+    white-space: nowrap;
+  }
+
   /* The pane the loop is seen through. Zoomed in it scrolls sideways, with a
      wheel, a trackpad or by following the playhead; a bar under the field
      would take a row from it, so the ruler's top edge shows the place instead. */
@@ -599,6 +699,100 @@
     outline: 1px solid var(--lm-danger);
     outline-offset: 1px;
     border-radius: 999px;
+  }
+
+  /* What was just played, still only in the keep buffer: a section's sound
+     drawn faint and dashed where it would land, its notes over it. The select
+     tool presses it anywhere; other tools reach the field through it and keep
+     it by its corner. Pressed, it firms up while its ring dies away. */
+  .al-keep-ghost {
+    position: absolute;
+    z-index: 2;
+    border-radius: 999px;
+    outline: 1px dashed var(--lm-muted);
+    outline-offset: 1px;
+    pointer-events: none;
+  }
+
+  .al-keep-ghost[data-newest='true'] {
+    outline-color: var(--lm-text);
+  }
+
+  .al-keep-ghost[data-pressable='true'] {
+    pointer-events: auto;
+    cursor: pointer;
+  }
+
+  .al-keep-ghost[data-pressable='true']:hover,
+  .al-keep-ghost[data-landing='true'] {
+    outline-style: solid;
+    outline-color: var(--lm-accent);
+  }
+
+  .al-keep-ghost__sound {
+    position: absolute;
+    inset: 0;
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  .al-keep-ghost[data-pressable='true']:hover .al-keep-ghost__sound,
+  .al-keep-ghost[data-landing='true'] .al-keep-ghost__sound {
+    opacity: 0.8;
+  }
+
+  .al-keep-ghost__notes {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  /* The corner that keeps the section, whatever the tool. */
+  .al-keep-ghost__keep {
+    position: absolute;
+    inset-block-start: -1px;
+    inset-inline-start: -1px;
+    display: grid;
+    place-items: center;
+    inline-size: 16px;
+    block-size: 14px;
+    padding: 0;
+    border: 1px solid var(--lm-border);
+    border-radius: 2px;
+    background-color: var(--lm-panel);
+    color: var(--lm-muted);
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .al-keep-ghost__keep:hover:not(:disabled),
+  .al-keep-ghost[data-pressable='true']:hover .al-keep-ghost__keep {
+    border-color: var(--lm-accent);
+    color: var(--lm-accent);
+  }
+
+  .al-keep-ghost__keep:disabled {
+    cursor: default;
+    color: var(--lm-accent);
+  }
+
+  /* The channel Keep listens to: a field one cell high beside its button. */
+  .al-keep-source {
+    inline-size: 4.25rem;
+    padding-inline: 4px 14px;
+    border-inline-end: 1px solid var(--lm-border);
+    background-color: transparent;
+    background-position: right 0 center;
+    background-size: 14px 14px;
+    color: var(--lm-muted);
+    cursor: pointer;
+  }
+
+  .al-keep-source:hover:not(:disabled) {
+    background-color: var(--lm-raised);
+    color: var(--lm-text);
   }
 
   /* A stroke an agent has proposed: the stroke it would be, as a ghost. A
@@ -854,6 +1048,133 @@
 
   .al-strip__chain > .al-arrow {
     color: var(--lm-accent);
+  }
+
+  .al-strip__count {
+    margin-inline-start: 4px;
+    color: var(--lm-control-value);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /*
+    A strip on its side, beside the chain it belongs to: the same rows as in
+    the Mix, as wide as the column, with the fader and the meter each laid
+    along a row of their own.
+  */
+  .al-strip--side {
+    flex: 0 0 auto;
+    inline-size: 100%;
+    border-inline-end: 0;
+    background: transparent;
+  }
+
+  .al-strip__side-meter {
+    gap: 6px;
+  }
+
+  .al-strip__side-meter .lm-meter--horizontal {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    block-size: 6px;
+  }
+
+  .al-strip__value {
+    flex: 0 0 auto;
+    color: var(--lm-control-value);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /*
+    The first rows of the bottom bar's left column say where you are. In the
+    Mix: its name, lit. In a chain: the way back to the Mix, then the channel
+    the chain belongs to, lit, as a list that opens another.
+  */
+  .al-back,
+  .al-here {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-inline-size: 0;
+    block-size: 20px;
+    margin: 0;
+    padding: 0 6px;
+    border: 0;
+    border-block-end: 1px solid var(--lm-border);
+    border-radius: 0;
+    font: inherit;
+    font-size: var(--lm-font-size);
+    font-weight: inherit;
+    line-height: 1;
+    text-align: start;
+    white-space: nowrap;
+  }
+
+  .al-back {
+    padding-inline-start: 0;
+    gap: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-back:hover {
+    background: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
+  .al-back > .al-arrow {
+    color: var(--lm-accent);
+  }
+
+  .al-arrow--back {
+    transform: scaleX(-1);
+  }
+
+  .al-here {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
+  .al-here > select {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    block-size: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  .al-here > select {
+    appearance: none;
+  }
+
+  /* The list's mark: a small caret at the row's right edge. */
+  .al-here:has(> select)::after {
+    content: '';
+    flex: 0 0 auto;
+    inline-size: 0;
+    block-size: 0;
+    border-inline: 3px solid transparent;
+    border-block-start: 4px solid currentColor;
+    pointer-events: none;
+  }
+
+  .al-here > select > option {
+    background: var(--lm-panel);
+    color: var(--lm-text);
   }
 
   /* The fader between its scale and its meter; all three as tall as the strip leaves. */

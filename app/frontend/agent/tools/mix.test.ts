@@ -43,8 +43,12 @@ const HELD = 'The person is holding that control right now, so the change was no
 
 const engines: LiveEngine[] = []
 
-async function audioHost() {
-  const made = await createAudioTestHost({ library: [RAIN, SEA] })
+/**
+ * The master starts bare, so a test switches every tool itself; `limited` is
+ * a piece as it starts, with the limiter there and on.
+ */
+async function audioHost({ limited = false } = {}) {
+  const made = await createAudioTestHost({ library: [RAIN, SEA], bareMaster: !limited })
   engines.push(made.engine)
   standIn(made.engine, made.context, 'tape-echo')
   // The strips' own tools, which need a module no test loads.
@@ -108,12 +112,13 @@ describe('get_mix', () => {
     expect(await refused(createTestHost(), 'get_mix')).toBe(AUDIO_OFF)
   })
 
-  it('reads an empty mixer: no sound rows, every fixed control on its default, a silent meter', async () => {
-    const { host } = await audioHost()
+  it('reads an empty mixer: no sound rows, the master limited, every fixed control on its default, a silent meter', async () => {
+    const { host } = await audioHost({ limited: true })
     expect(await ok(host, 'get_mix')).toEqual({
       sounds: [],
       channels: FIXED_STRIPS,
-      master: NO_MASTER_TOOLS,
+      // The one tool a piece starts with.
+      master: { tools: { ...NO_TOOLS, limit: 'on' } },
       controls: CONTROL_ROWS,
       outputPeak: 0,
     })
@@ -427,6 +432,34 @@ describe('set_strip_tools', () => {
       'ambient-eq',
       'ambient-limiter',
     ])
+  })
+
+  it('switches the limiter a piece starts with off and on again, each one undo step, and never adds a second', async () => {
+    const { host, engine } = await audioHost({ limited: true })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    // On already: nothing to do, and nothing to undo.
+    expect(await ok(host, 'set_strip_tools', { channel: 'master', limit: true })).toMatchObject({
+      tools: { eq: 'none', comp: 'none', limit: 'on' },
+      effects: ['ambient-limiter'],
+    })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    expect(await ok(host, 'set_strip_tools', { channel: 'master', limit: false })).toMatchObject({
+      tools: { limit: 'off' },
+      effects: ['ambient-limiter'],
+    })
+    expect(engine.arbiter.score.master.inserts).toEqual([
+      {
+        id: 'ambient-limiter-1',
+        deviceId: 'ambient-limiter',
+        params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 },
+        bypass: true,
+      },
+    ])
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_mix')).master).toEqual({ tools: { ...NO_TOOLS, limit: 'on' } })
+    // The EQ and the compressor go in front of it.
+    await ok(host, 'set_strip_tools', { channel: 'master', comp: true, eq: true })
+    expect(engine.effectIds('master')).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
   })
 
   it('is one undo step on the keys and the master, and none on the mic', async () => {

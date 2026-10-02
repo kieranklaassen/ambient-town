@@ -7,7 +7,7 @@ import { queryWords, searchRows } from './pick-search'
 import { setSampleDragData } from './sample-drag'
 import { usePickPrefs } from './use-pick-prefs'
 import type { SoundKind } from '@kieranklaassen/live-mix'
-import { SOUND_KIND_LABELS, SoundIcon } from '@kieranklaassen/live-mix/react'
+import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import type { SampleItem } from './sample-library'
 import type { SampleInfo } from './timeline'
@@ -48,6 +48,49 @@ export const EMPTY_LIST_HINTS: Record<BrowserTab, string> = {
   library: 'No samples yet. Upload one above, or open a folder under Local.',
   local: 'Open a folder of audio files to browse them here.',
   takes: 'Nothing recorded yet. Turn the live input on and press Record (F9): what you play lands on the field and is kept here.',
+}
+
+/** What the info view says of each of the three lists: on its tab, and on the pane's open space while it shows. */
+const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
+  samples: {
+    tab: 'Shows the sounds you paint onto the field: the factory bank, what was made here, your library, a local folder and your takes.',
+    pane: 'Sounds to paint with, by where they come from. A click on a row makes it the brush; dragging a row onto the field lays one stroke there.',
+  },
+  presets: {
+    tab: 'Shows the instrument presets. A preset puts an instrument, with its settings and its effects, on Keys.',
+    pane: 'Instrument presets, by category. Pick a row to read what it is, hear it first, then load it onto Keys.',
+  },
+  chains: {
+    tab: 'Shows the effect chains. A chain replaces the effects of one channel: Keys, Strokes, Mic or Master.',
+    pane: 'Effect chains, by category. Pick a row to read what it is, hear it first, then load it onto the channel lit in Onto.',
+  },
+}
+
+/** What the info view says of each source of samples, on its tab. */
+const TAB_INFO: Record<BrowserTab, string> = {
+  factory: 'Lists the sounds that ship with the app, under their kind. Each is rendered in the page the first time it is used.',
+  made: 'Lists the sounds the agent made in the app, kept in this browser. They are painted with, played and deleted like any other.',
+  library: 'Lists the samples uploaded to your library on the server. The row under the tabs uploads an audio file.',
+  local: 'Lists audio files from a folder on this computer, read where they are and not uploaded. Open the folder again on a later visit to get them back.',
+  takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
+}
+
+/** What a row is called in the info view, by the list it is in. */
+const ROW_TITLES: Record<BrowserTab, string> = {
+  factory: 'Factory sound',
+  made: 'Made sound',
+  library: 'Sample',
+  local: 'Local file',
+  takes: 'Take',
+}
+
+/** What the info view says of an empty list, by which list it is. */
+const EMPTY_LIST_INFO: Record<BrowserTab, string> = {
+  factory: 'There are no factory sounds in this build. Sounds of your own go under Library or Local.',
+  made: 'No sound has been made here yet. Ask the agent for one, such as a slow glassy pad in D, and it is listed here to paint with.',
+  library: 'Your library is empty. Upload an audio file with the row above, or open a folder of files under Local.',
+  local: 'No folder is open. Open one with the button above and its audio files are listed here, without being uploaded.',
+  takes: 'Nothing is recorded yet. Turn the live input on and press Record (R): what you play lands on the field as strokes, and each take is kept here.',
 }
 
 interface SampleBrowserProps extends PreviewModeProps {
@@ -275,6 +318,12 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
     const colour = isBrush || !inPiece || inPiece.has(sample.id) ? brushColours.get(sample.id) : undefined
     const { described: factory, take, kind, bpm, durationSec } = describe(sample)
     const takeInUse = take !== undefined && takesInUse.has(sample.id)
+    // What the row shows beside the name, in the order it shows it.
+    const marks = [kind && `its kind (${SOUND_KIND_LABELS[kind]})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
+    const heard = previewMode && enabled
+    const click = isBrush
+      ? `The brush now, marked by the bar at its left: the strokes you paint play it, and so does a granular synth or sampler on Keys.${heard ? ' With Preview on, a click plays it.' : ''}`
+      : `Makes this sound the brush and switches to the paint tool, so the strokes you paint play it.${heard ? ' With Preview on, the click plays it too.' : ''}`
     return (
       <li
         key={`${tab}-${sample.id}`}
@@ -286,8 +335,9 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         className={`group relative flex h-5 cursor-pointer items-stretch border-b border-al-line text-[11px] text-al-text ${isBrush ? LOADED_ROW : 'hover:bg-al-raised'}`}
         data-testid="sample-row"
         data-row-key={sample.id}
+        {...infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there.`, marks && `On the row: ${marks}.`))}
       >
-        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" />
+        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : 'Plays this sound once without making it the brush. Anything else being auditioned stops.'} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
           <span className="min-w-0 flex-1 truncate"><Matched text={sample.name} query={filter} /></span>
@@ -304,16 +354,16 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         <span className="al-bar flex h-full shrink-0">
           <StarCell on={starred.has(sampleKey(sample.id, sample.name))} onToggle={() => prefs.toggleStar(sampleKey(sample.id, sample.name))} name={sample.name} testId="sample-star" />
           {tab === 'made' && onDeleteMade && (
-            <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); onDeleteMade(sample) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="made-delete">×</button>
+            <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); onDeleteMade(sample) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="made-delete" {...infoProps('Delete sound', madeInUse?.has(sample.id) ? 'Held while this sound is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : 'Deletes this made sound and its recipe for good. Undo does not bring it back.')}>×</button>
           )}
           {tab === 'library' && (
-            <button type="button" onClick={(event) => { event.stopPropagation(); router.delete(`/samples/${sample.id}`) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger">×</button>
+            <button type="button" onClick={(event) => { event.stopPropagation(); router.delete(`/samples/${sample.id}`) }} aria-label={`Delete ${sample.name}`} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" {...infoProps('Delete sample', 'Deletes this sample from your library on the server for good. Strokes painted with it stay on the field and fall silent.')}>×</button>
           )}
           {take && onSaveTake && (
-            <button type="button" onClick={(event) => { event.stopPropagation(); onSaveTake(sample) }} aria-label={`Save ${sample.name} as a WAV file`} title="Save this take as a WAV file" className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" data-testid="take-save">↓</button>
+            <button type="button" onClick={(event) => { event.stopPropagation(); onSaveTake(sample) }} aria-label={`Save ${sample.name} as a WAV file`} title="Save this take as a WAV file" className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" data-testid="take-save" {...infoProps('Save take', 'Saves this take as a WAV file in your downloads, as it was recorded. Takes live in this browser only, so a file is how one leaves it.')}>↓</button>
           )}
           {take && onDeleteTake && (
-            <button type="button" disabled={takeInUse} onClick={(event) => { event.stopPropagation(); onDeleteTake(sample) }} aria-label={`Delete ${sample.name}`} title={takeInUse ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this take'} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="take-delete">×</button>
+            <button type="button" disabled={takeInUse} onClick={(event) => { event.stopPropagation(); onDeleteTake(sample) }} aria-label={`Delete ${sample.name}`} title={takeInUse ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this take'} className="al-cell w-5 border-l border-r-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-al-danger" data-testid="take-delete" {...infoProps('Delete take', takeInUse ? 'Held while this take is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : 'Deletes this take from this browser for good. Save it as a WAV file first to keep a copy.')}>×</button>
           )}
         </span>
         {playing && <ProgressLine durationSec={durationSec} />}
@@ -324,11 +374,11 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
   const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
 
   return (
-    <aside className={`workstation-region flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser">
+    <aside className={`workstation-region flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
       {(presets || chains) && (
         <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Browser">
           {BROWSER_MODES.map(({ id, label }, index) => (
-            <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)} className={`${tabClass(mode === id)} ${index === BROWSER_MODES.length - 1 ? 'border-r-0' : ''}`} data-testid={`browser-mode-${id}`}>{label}</button>
+            <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)} className={`${tabClass(mode === id)} ${index === BROWSER_MODES.length - 1 ? 'border-r-0' : ''}`} data-testid={`browser-mode-${id}`} {...infoProps(label, MODE_INFO[id].tab)}>{label}</button>
           ))}
         </div>
       )}
@@ -337,63 +387,63 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       {mode === 'samples' && (<>
       <div className="al-bar flex h-5 shrink-0 border-b border-al-border" role="tablist" aria-label="Browser source">
         {factorySamples.length > 0 && (
-          <button type="button" role="tab" aria-selected={tab === 'factory'} onClick={() => setTab('factory')} className={tabClass(tab === 'factory')} data-testid="browser-tab-factory">Factory</button>
+          <button type="button" role="tab" aria-selected={tab === 'factory'} onClick={() => setTab('factory')} className={tabClass(tab === 'factory')} data-testid="browser-tab-factory" {...infoProps('Factory', TAB_INFO.factory)}>Factory</button>
         )}
         {madeSamples && (
-          <button type="button" role="tab" aria-selected={tab === 'made'} onClick={() => setTab('made')} className={tabClass(tab === 'made')} data-testid="browser-tab-made">Made</button>
+          <button type="button" role="tab" aria-selected={tab === 'made'} onClick={() => setTab('made')} className={tabClass(tab === 'made')} data-testid="browser-tab-made" {...infoProps('Made', TAB_INFO.made)}>Made</button>
         )}
-        <button type="button" role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')} className={tabClass(tab === 'library')} data-testid="browser-tab-library">Library</button>
-        <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`${tabClass(tab === 'local')} ${takes ? '' : 'border-r-0'}`} data-testid="browser-tab-local">Local</button>
+        <button type="button" role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')} className={tabClass(tab === 'library')} data-testid="browser-tab-library" {...infoProps('Library', TAB_INFO.library)}>Library</button>
+        <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`${tabClass(tab === 'local')} ${takes ? '' : 'border-r-0'}`} data-testid="browser-tab-local" {...infoProps('Local', TAB_INFO.local)}>Local</button>
         {takes && (
-          <button type="button" role="tab" aria-selected={tab === 'takes'} onClick={() => setTab('takes')} className={`${tabClass(tab === 'takes')} border-r-0`} data-testid="browser-tab-takes" title="What you recorded from the live input">Takes{takes.length > 0 ? ` ${takes.length}` : ''}</button>
+          <button type="button" role="tab" aria-selected={tab === 'takes'} onClick={() => setTab('takes')} className={`${tabClass(tab === 'takes')} border-r-0`} data-testid="browser-tab-takes" title="What you recorded from the live input" {...infoProps('Takes', `${TAB_INFO.takes}${takes.length > 0 ? ' The number counts them.' : ''}`)}>Takes{takes.length > 0 ? ` ${takes.length}` : ''}</button>
         )}
       </div>
       {tab === 'factory' || tab === 'made' ? null : tab === 'takes' ? (
         takesPersistent ? null : (
-          <p className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger" data-testid="takes-not-kept">This browser is not keeping takes: they last until the page closes.</p>
+          <p className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-danger" data-testid="takes-not-kept" {...infoProps('Takes not kept', 'The browser has refused the page its storage, or it is full, so takes are gone once the page closes. Save the ones you want as WAV files with the arrow on their rows.')}>This browser is not keeping takes: they last until the page closes.</p>
         )
       ) : tab === 'library' ? (
-        <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form">
+        <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form" {...infoProps('Upload', 'Adds an audio file from this computer to your library: name it, choose the file, then press Upload. A red line under the row says why an upload was refused.')}>
           <div className="al-bar flex h-5">
-            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" />
-            <label className="al-cell w-10 cursor-pointer" title={data.audio_file?.name ?? 'Choose an audio file'}>
+            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" {...infoProps('Sample name', 'What the uploaded sample is called in your library. Left empty, it takes the name of the file.')} />
+            <label className="al-cell w-10 cursor-pointer" title={data.audio_file?.name ?? 'Choose an audio file'} {...infoProps('File', data.audio_file ? `Chosen for upload: ${data.audio_file.name}. A click chooses another file.` : 'Chooses the audio file to upload: WAV, MP3, M4A, FLAC, OGG or AIFF, up to 50 MB.')}>
               <span className="truncate">{data.audio_file ? data.audio_file.name : 'File'}</span>
               <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => setData('audio_file', e.target.files?.[0] ?? null)} className="sr-only" />
             </label>
-            <button type="submit" disabled={processing || !data.audio_file} className={`al-cell w-[60px] border-r-0 ${data.audio_file ? 'al-cell--on' : ''}`}>Upload</button>
+            <button type="submit" disabled={processing || !data.audio_file} className={`al-cell w-[60px] border-r-0 ${data.audio_file ? 'al-cell--on' : ''}`} {...infoProps('Upload', processing ? 'Sending the file to your library now.' : data.audio_file ? 'Sends the chosen file to your library on the server. It is then listed below, ready to paint with.' : 'Waits for a file: choose one with File, and Upload sends it to your library on the server.')}>Upload</button>
           </div>
           {errors.audio_file && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{errors.audio_file}</p>}
         </form>
       ) : (
-        <div className="shrink-0 border-b border-al-border" data-testid="local-folder-controls">
+        <div className="shrink-0 border-b border-al-border" data-testid="local-folder-controls" {...infoProps('Local folder', 'Lists audio files straight from this computer, without uploading them. A red line under the row says what went wrong when a folder could not be read.')}>
           <div className="al-bar flex h-5">
-            <button type="button" onClick={() => void openLocalFolder()} disabled={loadingLocal} className="al-cell w-20" data-testid="open-local-folder">
+            <button type="button" onClick={() => void openLocalFolder()} disabled={loadingLocal} className="al-cell w-20" data-testid="open-local-folder" {...infoProps(folderMode === 'directory-picker' ? 'Open folder' : 'Open files', loadingLocal ? 'Reading the folder you chose. Its audio files are listed when that is done.' : `${folderMode === 'directory-picker' ? 'Lists every audio file in a folder you choose, its subfolders included, in place of what is listed now.' : 'Lists the audio files of the folder or files you choose on this computer, in place of what is listed now.'} Strokes painted earlier with a file of the same name sound again.`)}>
               {loadingLocal ? 'Loading…' : folderMode === 'directory-picker' ? 'Open folder' : 'Open files'}
             </button>
-            <span className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted">{localFolderName ?? ''}</span>
+            <span className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted" {...infoProps('Folder', localFolderName ? 'Name of the folder whose audio files are listed below.' : 'No folder is open. Its name shows here once one is.')}>{localFolderName ?? ''}</span>
             {localFolderName && (
-              <button type="button" onClick={clearLocal} className="al-cell w-10 border-l border-r-0" data-testid="clear-local-folder">Clear</button>
+              <button type="button" onClick={clearLocal} className="al-cell w-10 border-l border-r-0" data-testid="clear-local-folder" {...infoProps('Clear', 'Closes the folder and empties this list. Strokes painted with its files stay on the field and fall silent until the folder is opened again.')}>Clear</button>
             )}
           </div>
-          <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { onLocalFilesSelected(e.target.files); e.target.value = '' }} />
+          <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...infoProps('Open files', 'The file picker of this computer, which the button above opens.')} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { onLocalFilesSelected(e.target.files); e.target.value = '' }} />
           {localError && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{localError}</p>}
         </div>
       )}
-      <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
+      <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
       <ScopeChips chips={chips} value={scope} onChange={setChosen} label="Which samples show" testId="sample-scope" />
       {kinds && kinds.length > 1 && (
         <KindCells kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))} value={narrowed} onChange={(key) => setKind(key as SoundKind | null)} label="Kinds of samples" testId="sample-kinds" cellTestId={(key) => `sample-kind-${key}`} />
       )}
-      <div ref={list} {...listKeys} aria-label="The samples: up and down pick, Space plays and stops" className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys">
+      <div ref={list} {...listKeys} aria-label="The samples: up and down pick, Space plays and stops" className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" {...infoProps('Samples', 'The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it.')}>
         {visible.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim">{activeList.length === 0 ? EMPTY_LIST_HINTS[tab] : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
+          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? EMPTY_LIST_HINTS[tab] : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
           <div data-testid="sample-list">
             {groups ? groups.map((group) => {
               const open = !folded.has(group.kind)
               return (
                 <section key={group.kind} aria-label={group.label} data-group={group.kind}>
-                  <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={() => toggle(group.kind)} testId="sample-group" />
+                  <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={() => toggle(group.kind)} testId="sample-group" info={`The factory sounds of one kind: ${group.label}.`} />
                   {open && <ul role="list">{group.rows.map(row)}</ul>}
                 </section>
               )
@@ -406,7 +456,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         const { kind, durationSec, described } = describe(brush)
         const meta = [kind && SOUND_KIND_LABELS[kind], durationSec != null && formatLength(durationSec)].filter(Boolean).join(' · ')
         return (
-          <ListFooter testId="sample-footer">
+          <ListFooter testId="sample-footer" infoTitle="Brush" info="The sound you paint with: its name, its kind and its length. A factory or made sound adds a line on how it sounds.">
             <FooterTitle name={brush.name} meta={meta} />
             {described?.description && <FooterNote>{described.description}</FooterNote>}
           </ListFooter>

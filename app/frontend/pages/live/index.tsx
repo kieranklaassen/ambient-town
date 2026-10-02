@@ -11,14 +11,16 @@ import {
 
 import {
   AGENT_AUTHOR,
+  controlTargetKey,
   encodeWav,
   type Author,
+  type ControlSurfaceChange,
   type PlanarAudio,
   type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
-import { LiveMixProvider, Meter, themes } from '@kieranklaassen/live-mix/react'
+import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
@@ -36,6 +38,7 @@ import {
 import { describeFactoryDevice, planarFromSample, presetById, renderSound } from '@/audio/factory'
 import { factorySoundFromUrl } from '@/audio/factory-sounds'
 import {
+  KEY_MAP_STORAGE_KEY,
   clampLiveControl,
   createLiveControlSurface,
   defaultLiveControls,
@@ -75,11 +78,36 @@ import {
   isChordPick,
   isMixerMute,
   mixerMuteIndex,
+  shortcutLabel,
   type ShortcutAction,
 } from './keymap'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
+import MapOverlay from './map-overlay'
+import MapPanel from './map-panel'
+import {
+  MAP_SKIP,
+  MARKER_NEXT_ACTION,
+  MARKER_PREVIOUS_ACTION,
+  MARKER_SET_ACTION,
+  findMapSpots,
+  markerJumpNumber,
+  markerMapTargets,
+  uiAction,
+} from './map-targets'
+import {
+  addMarker,
+  markerAt,
+  markerByNumber,
+  markerPlaceFor,
+  moveMarker,
+  nextMarker,
+  previousMarker,
+  removeMarker,
+  renameMarker,
+  type Marker,
+} from './markers'
 import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import { pickPrefs } from './pick-prefs'
@@ -91,6 +119,8 @@ import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
+import { keyLine } from './info-keys'
+import InfoPane from './info-pane'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
@@ -148,14 +178,16 @@ import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
+import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
+import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
 import { useStrokeAge } from './use-stroke-age'
-import { useTakes } from './use-takes'
+import { takesNamed, useTakes } from './use-takes'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
 
@@ -184,8 +216,20 @@ const AUDIO_STATUS_TITLES: Record<AudioStatus, string> = {
   failed: 'Audio off',
 }
 
+/** What the info view says about the status square, by where the audio stands. */
+const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
+  starting: 'The audio engine is starting. The square before the name lights up once the page can sound.',
+  held: 'Waiting: the audio engine is built, but the browser holds sound back until the page is used. A click or a key anywhere starts it.',
+  live: 'The square before the name is lit: the audio engine runs and the page can sound.',
+  failed: 'The audio engine did not start, so nothing can sound. The reason is further along this bar, with Retry to start it again.',
+}
+
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
 const BRUSH_COLOURS = 6
+
+/** What the info view says the header's meter measures. */
+const OUTPUT_LEVEL_INFO =
+  'The peak level of the master output: everything you hear, after the master fader. It stays empty until the audio has started.'
 
 /** Master peak off the provided engine; an empty bar until audio has started. */
 function OutputMeter({ live }: { live: boolean }) {
@@ -194,10 +238,11 @@ function OutputMeter({ live }: { live: boolean }) {
     bars: ['peak'],
     showReadout: false,
     label: 'Output level',
+    info: OUTPUT_LEVEL_INFO,
     'data-testid': 'output-meter',
   } as const
   return (
-    <div className="w-20 px-1.5">
+    <div className="w-20 px-1.5" {...infoProps('Output level', OUTPUT_LEVEL_INFO)}>
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
@@ -212,8 +257,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // One surface for the page's life: it holds the stored mapping table (U27's
   // format-1 table included) before audio starts and binds to the engine once
   // there is one; every edit saves.
+  // What a mapped key or pad does when it is an action of the page (a marker
+  // to jump to, a button to press): set on every render, so it acts on the
+  // page as it is now.
+  const mapActionRef = useRef<(id: string) => (() => void) | undefined>(() => undefined)
   const [surface] = useState(() =>
-    createLiveControlSurface(() => engineRef.current, { storage: browserStorage() }),
+    createLiveControlSurface(() => engineRef.current, {
+      storage: browserStorage(),
+      action: (id) => mapActionRef.current(id),
+    }),
+  )
+  // The computer's keys have a table of their own, as in Live: a control can
+  // have a key and a controller both.
+  const [keySurface] = useState(() =>
+    createLiveControlSurface(() => engineRef.current, {
+      storage: browserStorage(),
+      key: KEY_MAP_STORAGE_KEY,
+      action: (id) => mapActionRef.current(id),
+    }),
   )
   // Set when the saved arrangement could not be played and the engine started on an empty one.
   const [unplayableNote, setUnplayableNote] = useState<string | null>(null)
@@ -237,6 +298,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     depth,
     seed,
     age,
+    markers,
     canUndo,
     canRedo,
     saveState,
@@ -262,8 +324,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
-  // What has been recorded from the live input, kept in this browser.
-  const takes = useTakes()
+  // What has been recorded from the live input, kept in this browser. The
+  // takes the piece and the made sounds name hold their numbers, audio or not.
+  const namedTakes = useMemo(() => takesNamed(sounds, madeLibrary.sounds), [sounds, madeLibrary.sounds])
+  const takes = useTakes(namedTakes)
   // Signing in, and the sessions saved to the account: the one on the field
   // is still kept in this browser, as it is with nobody signed in.
   const saved = useSavedSessions({
@@ -342,6 +406,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const brushColoursRef = useRef(brushColours)
   brushColoursRef.current = brushColours
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // The marker picked in its lane: the arrows, Delete and Rename are about it while it is.
+  const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
+  const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
   // How far the timeline is zoomed in, and whether it follows the playhead.
   const [zoom, setZoom] = useState(() => readStoredZoom(browserStorage()))
@@ -436,6 +503,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     agentCols,
     setAgentPane,
     agentFits,
+    infoView,
+    setInfoView,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,
@@ -447,6 +516,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   } = useWorkstationPanes(browserStorage(), agent.window.open)
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
+  // A marker an undo took away is no longer the one selected.
+  const selectedMarker = useMemo(
+    () => markers.find((marker) => marker.id === pickedMarkerId) ?? null,
+    [markers, pickedMarkerId],
+  )
+  // One thing is selected at a time: picking a stroke lets go of the marker.
+  useEffect(() => {
+    if (selectedId !== null) setPickedMarkerId(null)
+  }, [selectedId])
   const selected = useMemo(
     () => regions.find((region) => region.id === selectedId) ?? null,
     [regions, selectedId],
@@ -568,6 +646,72 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     [locate],
   )
+
+  // Markers ---------------------------------------------------------------------
+
+  /** Picks a marker, or none; the keys go to the field with it, as with a stroke. */
+  const selectMarker = useCallback((markerId: string | null) => {
+    setPickedMarkerId(markerId)
+    if (markerId === null) return
+    setSelectedId(null)
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
+  }, [])
+
+  /** Sets a marker at a place and picks it; where one stands already, that one is picked. */
+  const setMarkerAt = useCallback(
+    (sec: number, name?: string): Marker | null => {
+      const edit = addMarker(arrangement.snapshot.markers, sec, name === undefined ? {} : { name })
+      if (!edit.marker) return null
+      arrangement.setMarkers(edit.markers, 'Set marker')
+      selectMarker(edit.marker.id)
+      return edit.marker
+    },
+    [arrangement, selectMarker],
+  )
+
+  const removeMarkerById = useCallback(
+    (markerId: string) => {
+      arrangement.setMarkers(removeMarker(arrangement.snapshot.markers, markerId), 'Remove marker')
+      setPickedMarkerId((picked) => (picked === markerId ? null : picked))
+      setRenamingMarkerId((renaming) => (renaming === markerId ? null : renaming))
+    },
+    [arrangement],
+  )
+
+  // Stopped, the playhead can stand on a marker; playing, it only passes them.
+  const markerAtPlayhead = useMemo(
+    () => (transport === 'playing' ? null : markerAt(markers, playheadSec)),
+    [markers, playheadSec, transport],
+  )
+
+  /** Set, as in Live: a marker where the playhead is, or the one it stands on taken away. */
+  function toggleMarkerAtPlayhead() {
+    const playing = transportRef.current === 'playing'
+    const there = playing ? null : markerAt(arrangement.snapshot.markers, playheadSec)
+    if (there) removeMarkerById(there.id)
+    else setMarkerAt(markerPlaceFor(playheadSec, playing))
+  }
+
+  const jumpToMarker = useCallback((marker: Marker) => placePlayhead(marker.sec), [placePlayhead])
+
+  /** The marker before the playhead, or the next one. Before the first one is the start, as in Live. */
+  function stepMarker(direction: 1 | -1) {
+    const list = arrangement.snapshot.markers
+    if (direction > 0) {
+      const next = nextMarker(list, playheadSec)
+      if (next) placePlayhead(next.sec)
+      return
+    }
+    const previous = previousMarker(list, playheadSec, transportRef.current === 'playing')
+    placePlayhead(previous?.sec ?? 0)
+  }
+
+  /** Marker `number`, counted from the left from 1: what a key or a pad mapped to it does. */
+  function jumpToMarkerNumber(number: number) {
+    const marker = markerByNumber(arrangement.snapshot.markers, number)
+    if (marker) placePlayhead(marker.sec)
+  }
 
   const changeExportPasses = useCallback((next: number) => {
     const kept = clampExportPasses(next)
@@ -851,21 +995,25 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     changeControl(REVERB_SETTING_TARGETS[field], value)
   }
 
-  // A controller writes to the engine through the surface; the knobs follow.
-  useEffect(
-    () =>
-      surface.onChange((change) => {
-        if (change.type !== 'applied' || change.unit === null) return
-        const spec = liveControlFor(change.change.target)
-        if (!spec) return
-        controlsRef.current = {
-          ...controlsRef.current,
-          [spec.id]: liveControlFromUnit(spec, change.unit),
-        }
-        setControls(controlsRef.current)
-      }),
-    [surface],
-  )
+  // A controller or a mapped key writes to the engine through its surface; the knobs follow.
+  useEffect(() => {
+    const follow = (change: ControlSurfaceChange) => {
+      if (change.type !== 'applied' || change.unit === null) return
+      const spec = liveControlFor(change.change.target)
+      if (!spec) return
+      controlsRef.current = {
+        ...controlsRef.current,
+        [spec.id]: liveControlFromUnit(spec, change.unit),
+      }
+      setControls(controlsRef.current)
+    }
+    const offMidi = surface.onChange(follow)
+    const offKeys = keySurface.onChange(follow)
+    return () => {
+      offMidi()
+      offKeys()
+    }
+  }, [surface, keySurface])
 
   // Live input -----------------------------------------------------------------
 
@@ -904,6 +1052,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ensureSound,
     onTake: keepTake,
   })
+
+  // Keep: what the keys just played, cut out of a buffer that is always
+  // listening, and laid on the field where it was played.
+  const keep = useKeep({
+    engineRef,
+    started,
+    arrangement,
+    storage: browserStorage(),
+    inputLatencySec: () => input.compensationRef.current.sec,
+    takeIds: takes.ids,
+    takesReady: takes.ready,
+    nextColour: (brushColours.size % BRUSH_COLOURS) + 1,
+    ensureSound,
+    onTake: keepTake,
+    pickBrush,
+  })
+  const keepNow = keep.keep
+  const midiKeep = useCallback(() => void keepNow(), [keepNow])
+  // A ghost on the field was pressed: that section is the one to keep.
+  const keepGhost = useCallback((section: number) => void keepNow(section), [keepNow])
 
   /** A take has just been recorded: list it, keep it, and show its waveform. */
   function keepTake(summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) {
@@ -1361,7 +1529,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       'dropped',
       'person',
     )
+    // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
+    keep.clear()
     setSelectedId(null)
+    setPickedMarkerId(null)
+    setRenamingMarkerId(null)
     setUnplayableNote(null)
     setExportNote(null)
     setSessionError(null)
@@ -1453,6 +1625,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    */
   const selectOnField = useCallback((clipId: string | null) => {
     setSelectedId(clipId)
+    setPickedMarkerId(null)
     const focused = document.activeElement
     if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
   }, [])
@@ -1462,6 +1635,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   /** The arrow keys, as in Live: the selected stroke moves a grid step, and with none selected the playhead does. */
   function nudge(direction: 1 | -1) {
+    if (selectedMarker) {
+      arrangement.setMarkers(
+        moveMarker(markers, selectedMarker.id, snapSec(selectedMarker.sec + direction * SNAP_SEC)),
+        'Move marker',
+      )
+      return
+    }
     if (selected) {
       const moved = moveClip(selected, snapSec(selected.startSec + direction * SNAP_SEC) - selected.startSec)
       if (moved !== selected) changeClip(moved)
@@ -1492,12 +1672,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (engine && strip) toggleStrip(engine, strip, 'solo')
   }
 
-  /** Mod+M: the MIDI map, in the Keys chain where it lives, opened or closed. */
-  function toggleMidiMap() {
-    setDeviceChannel('instrument')
-    setStripView('chain')
-    const map = document.querySelector<HTMLDetailsElement>('[data-testid="midi-map"]')
-    if (map) map.open = !map.open
+  // Key Map and MIDI Map: in either mode a click picks a control, and the
+  // next key or controller move is given to it.
+  const mapping = useMapping({
+    keys: keySurface,
+    midi: surface,
+    storage: browserStorage(),
+    blocked: shortcutsOpen || settingsOpen || sessionPanel !== null,
+  })
+  mapActionRef.current = (id) => {
+    const marker = markerJumpNumber(id)
+    if (marker !== null) return () => jumpToMarkerNumber(marker)
+    switch (id) {
+      case MARKER_SET_ACTION:
+        return toggleMarkerAtPlayhead
+      case MARKER_PREVIOUS_ACTION:
+        return () => stepMarker(-1)
+      case MARKER_NEXT_ACTION:
+        return () => stepMarker(1)
+    }
+    return uiAction(id)
   }
 
   function handleShortcut(action: ShortcutAction) {
@@ -1544,10 +1738,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         setSettingsOpen(true)
         return
       case 'view.midiMap':
-        toggleMidiMap()
+        mapping.toggle('midi')
+        return
+      case 'view.keyMap':
+        mapping.toggle('key')
+        return
+      case 'view.info':
+        setInfoView(!infoView)
         return
       case 'transport.record':
         recording.toggle()
+        return
+      case 'transport.keep':
+        void keep.keep()
         return
       case 'loop.toggle':
         arrangement.setLoopEnabled(!loopEnabled)
@@ -1608,7 +1811,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         setTool(tool === 'automate' ? 'select' : 'automate')
         return
       case 'stroke.delete':
-        if (selected) removeClip(selected.id)
+        // What is selected goes: a marker, or a stroke.
+        if (selectedMarker) removeMarkerById(selectedMarker.id)
+        else if (selected) removeClip(selected.id)
+        return
+      case 'marker.set':
+        toggleMarkerAtPlayhead()
+        return
+      case 'marker.previous':
+        stepMarker(-1)
+        return
+      case 'marker.next':
+        stepMarker(1)
+        return
+      case 'marker.rename':
+        if (selectedMarker) setRenamingMarkerId(selectedMarker.id)
         return
       case 'stroke.mute':
         if (selected) changeClip({ ...selected, muted: !selected.muted })
@@ -1666,6 +1883,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onAction: handleShortcut,
     overlayOpen: shortcutsOpen || settingsOpen || sessionPanel !== null,
     computerKeys,
+    markerSelected: selectedMarker !== null,
+    takeKey: mapping.takeKey,
   })
 
   function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
@@ -1716,6 +1935,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     agentPane,
     agentCols,
     agentOpen: agent.window.open,
+    infoView,
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -1737,6 +1957,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     brush: brushSample,
     brushRows,
     selectedId,
+    selectedMarkerId: selectedMarker?.id ?? null,
+    map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
     activeSound,
     instrumentId,
@@ -1768,6 +1990,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       takeLatency: input.compensation,
     },
     recording: { state: recording.state, error: recording.error },
+    keep: { state: keep.state, source: keep.source, heldSec: keep.heldSec, sections: keep.sections },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -1797,6 +2020,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     made,
     proposals,
     surface,
+    keySurface,
     noteRouter,
     plugins: pluginHost,
     picks: pickPrefs(),
@@ -1813,6 +2037,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setPanes,
     setStripView,
     setAgentPane,
+    setInfoView,
     setShortcutsOpen,
     setOutsideAgent: outsideAgent.setOn,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
@@ -1841,6 +2066,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setBrushRows: (rows) => setBrushRows(clampRows(rows)),
     setTool,
     select: setSelectedId,
+    selectMarker,
     ensureSound,
     keepProposals,
     dropProposals,
@@ -1856,6 +2082,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     previewChain: factory.previewChain,
     stopPreview: factory.preview.stop,
     setControl: changeControl,
+    setMapMode: (mode) => (mode === null ? mapping.leave() : mapping.enter(mode)),
+    pickMapTarget: mapping.select,
+    mapTargets: () => {
+      const onPage = findMapSpots(shellRef.current ?? document, engineRef.current)
+      const there = new Set(onPage.map((spot) => spot.key))
+      return [
+        ...onPage.map(({ target, label }) => ({ target, label })),
+        ...markerMapTargets().filter((item) => !there.has(controlTargetKey(item.target))),
+      ]
+    },
+    mapLabel: mapping.labelFor,
+    mapControl: mapping.map,
+    unmapControl: mapping.unmap,
+    clearMap: mapping.clear,
     setLatch,
     setScaleOn,
     setScale: (next) => arrangement.setKey(next),
@@ -1873,6 +2113,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setLayerFade: input.setLayerFadeDb,
     startRecording: recording.start,
     stopRecording: recording.stop,
+    keepPlayed: keep.keepAt,
+    setKeepSource: keep.setSource,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -1920,6 +2162,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             orientation="vertical"
             edge="left"
             label="Resize agent"
+            info="Drag left or right to set how wide the agent pane is. The field takes the room that is left."
             testId="pane-splitter-agent"
             onPointerDown={startAgentDrag}
             onPointerMove={moveAgentDrag}
@@ -1929,15 +2172,30 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         <header
           className="workstation-region al-bar sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-stretch border-b border-al-rule bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
+          {...infoProps(
+            'Top bar',
+            'Playing and recording on the left, then undo and redo. On the right: export, the output level, the info view, the agent and the settings. Notes about the audio and about exports show in between.',
+          )}
         >
-          <div className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5">
+          <div
+            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1"
+            {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
+          >
             <span
               className={`size-1.5 shrink-0 ${audioStatus === 'live' ? 'bg-al-accent' : 'bg-al-dim'}`}
               data-testid={audioStatus === 'live' ? 'audio-started' : undefined}
               data-audio-status={audioStatus}
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
-            <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Town</h1>
+            <h1
+              className="truncate text-[11px] font-normal text-al-text"
+              {...infoProps(
+                'Ambient Town',
+                'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
+              )}
+            >
+              Ambient Town
+            </h1>
           </div>
           <Transport
             transport={transport}
@@ -1948,6 +2206,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             recording={recording.state}
             recordEnabled={started}
             onRecordToggle={recording.toggle}
+            keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
+            keepEnabled={started}
+            onKeep={() => void keep.keep()}
+            onKeepSourceChange={keep.setSource}
             follow={followState}
             onFollowToggle={toggleFollow}
             zoom={zoom}
@@ -1955,6 +2217,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             pass={pass}
             onPassChange={setPass}
             tape={tape}
+            markers={{
+              count: markers.length,
+              onPrevious: () => stepMarker(-1),
+              onNext: () => stepMarker(1),
+            }}
           />
           <HistoryControls
             canUndo={canUndo}
@@ -1971,7 +2238,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           />
           <div className="flex min-w-0 flex-1 items-center justify-end">
             {audioStatus === 'held' && (
-              <p className="truncate px-1.5 text-[10px] text-al-muted" role="status" data-testid="audio-held">
+              <p
+                className="truncate px-1.5 text-[10px] text-al-muted"
+                role="status"
+                data-testid="audio-held"
+                {...infoProps(
+                  'Sound is waiting',
+                  'Browsers do not let a page sound before it is used. A click anywhere, or any key, turns the sound on, and this note goes away.',
+                )}
+              >
                 Click anywhere to turn sound on
               </p>
             )}
@@ -1981,6 +2256,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={startError}
                 role="alert"
                 data-testid="audio-error"
+                {...infoProps(
+                  'Audio error',
+                  'Why the audio engine did not start. Retry, to the right of this note, tries again.',
+                )}
               >
                 Audio did not start: {startError}
               </p>
@@ -1991,12 +2270,42 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={recording.error}
                 role="alert"
                 data-testid="record-error"
+                {...infoProps(
+                  'Recording error',
+                  'Why the last recording did not start or was cut short. The next recording clears it.',
+                )}
               >
                 {recording.error}
               </p>
             )}
+            {keep.note && (
+              <p
+                className={`truncate px-1.5 text-[10px] ${keep.note.error ? 'text-al-danger' : 'text-al-muted'}`}
+                title={keep.note.text}
+                role="status"
+                data-testid="keep-note"
+                {...infoProps(
+                  'Keep',
+                  infoText(
+                    keep.note.text,
+                    keep.note.error
+                      ? 'Keep could not take what was played. Nothing on the field changed.'
+                      : 'What Keep last did, or why it kept nothing. The line goes after a moment.',
+                  ),
+                )}
+              >
+                {keep.note.text}
+              </p>
+            )}
             {unplayableNote && (
-              <p className="truncate px-1.5 text-[10px] text-al-danger" title={unplayableNote}>
+              <p
+                className="truncate px-1.5 text-[10px] text-al-danger"
+                title={unplayableNote}
+                {...infoProps(
+                  'Arrangement set aside',
+                  'The arrangement saved in this browser could not be played by this version of the page, so the page started on an empty one. A copy of the saved one is kept in the browser.',
+                )}
+              >
                 {unplayableNote}
               </p>
             )}
@@ -2007,6 +2316,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={outsideAgent.note}
                 role="status"
                 data-testid="outside-agent-note"
+                {...infoProps(
+                  'Outside agent',
+                  'What an agent outside the app did a moment ago, by its name: it has no window of its own to say it in. The line goes after a few seconds; the step stays in the agent window.',
+                )}
               >
                 {outsideAgent.note}
               </p>
@@ -2017,6 +2330,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={sessionError}
                 role="alert"
                 data-testid="session-error"
+                {...infoProps(
+                  'Account',
+                  'What went wrong saving the session to your account, or signing out. This browser still has the session, and the same press tries again.',
+                )}
               >
                 {sessionError}
               </p>
@@ -2027,6 +2344,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={exportNote.text}
                 role="status"
                 data-testid="export-note"
+                {...infoProps(
+                  'Export',
+                  exportNote.kind === 'error'
+                    ? 'Why the last export stopped. No file was written.'
+                    : 'The file the last export wrote, and how long it is. If it says the file clips, lower the master and export again.',
+                )}
               >
                 {exportNote.text}
               </p>
@@ -2039,6 +2362,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               className="al-cell w-10 border-l border-r-0"
               data-testid="audio-retry"
               title="Try starting the audio engine again"
+              {...infoProps(
+                'Retry',
+                'Tries to start the audio engine again after it failed. The note beside it says what went wrong.',
+              )}
             >
               Retry
             </button>
@@ -2063,6 +2390,66 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onOpenChange={setPerformanceOpen}
             deviceName={deviceName}
           />
+          <div className="flex items-stretch border-l border-al-border" role="group" aria-label="Mapping" {...{ [MAP_SKIP]: '' }}>
+            <button
+              type="button"
+              onClick={() => mapping.toggle('key')}
+              aria-pressed={mapping.mode === 'key'}
+              title={`Key Map: give a control or a marker a key of the computer keyboard (${shortcutLabel('view.keyMap')})`}
+              className={`al-cell w-[30px] px-0 ${mapping.mode === 'key' ? 'al-cell--on' : ''}`}
+              data-testid="key-map-toggle"
+              data-mappings={mapping.keyTable.length}
+              {...infoProps(
+                'Key Map',
+                infoText(
+                  mapping.mode === 'key'
+                    ? 'Key Map is on: click a boxed control or a marker, then press the key it should have. Press again, or Esc, to leave.'
+                    : 'Gives keys of the computer keyboard to buttons, markers and knobs, as in Ableton Live: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
+                  keyLine('view.keyMap'),
+                ),
+              )}
+            >
+              Key
+            </button>
+            <button
+              type="button"
+              onClick={() => mapping.toggle('midi')}
+              aria-pressed={mapping.mode === 'midi'}
+              title={`MIDI Map: give a control or a marker a knob, fader or pad of a controller (${shortcutLabel('view.midiMap')})`}
+              className={`al-cell w-[30px] border-r-0 px-0 ${mapping.mode === 'midi' ? 'al-cell--on' : ''}`}
+              data-testid="midi-map-toggle"
+              data-mappings={mapping.midiTable.length}
+              {...infoProps(
+                'MIDI Map',
+                infoText(
+                  mapping.mode === 'midi'
+                    ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
+                    : 'Gives the knobs, faders and pads of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
+                  keyLine('view.midiMap'),
+                ),
+              )}
+            >
+              MIDI
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setInfoView(!infoView)}
+            aria-pressed={infoView}
+            className={`al-cell w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
+            data-testid="info-toggle"
+            {...infoProps(
+              'Info',
+              infoText(
+                infoView
+                  ? 'Hides the box in the bottom left corner that says what the control under the pointer does. The bottom bar takes its room.'
+                  : 'Shows a box in the bottom left corner that says what the control under the pointer does, as the Info View of Ableton Live does.',
+                keyLine('view.info'),
+              ),
+            )}
+          >
+            Info
+          </button>
           <button
             type="button"
             onClick={() => agent.window.setOpen(!agent.window.open)}
@@ -2070,6 +2457,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             title="The agent: ask for sounds and changes in words"
             className={`al-cell w-[60px] border-l ${agent.window.open ? 'al-cell--on' : ''}`}
             data-testid="agent-toggle"
+            {...infoProps(
+              'Agent',
+              agent.window.open
+                ? 'Hides the agent. Its conversation is kept, and work in hand carries on.'
+                : 'Opens the agent: ask in words for sounds and changes, and it makes them with the same controls you use.',
+            )}
           >
             Agent
           </button>
@@ -2167,12 +2560,37 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           <PaneSplitter
             orientation="vertical"
             label="Resize browser"
+            info="Drag left or right to set how wide the browser is. The field takes the room that is left."
             testId="pane-splitter-browser"
             onPointerDown={startBrowserDrag}
             onPointerMove={moveBrowserDrag}
             onPointerUp={endDrag}
           />
         </SampleBrowser>
+        {mapping.mode !== null && (
+          <>
+            {/* In the browser's place, over it: the browser keeps its list and its search underneath. */}
+            <MapPanel
+              model={mapping}
+              kind={mapping.mode}
+              className="relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1"
+              style={paneVars({
+                col: 1,
+                span: layout.browserCols,
+                row: layout.contentStart,
+                rows: layout.contentRows,
+              })}
+            />
+            <MapOverlay
+              kind={mapping.mode}
+              table={mapping.table(mapping.mode)}
+              selectedKey={mapping.selected?.key ?? null}
+              waiting={mapping.waiting}
+              live={live}
+              onSelect={mapping.select}
+            />
+          </>
+        )}
         <Timeline
           className={`sg-col-1 ${layout.agentCols > 0 ? 'sg-span-1' : 'sg-span-edge'} sg-row-1 sg-rows-1`}
           style={paneVars({
@@ -2211,11 +2629,40 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
           recording={recording.strokes}
+          played={keep.ghosts}
+          onKeepPlayed={keepGhost}
           proposals={proposed}
           onProposalKeep={(id) => keepProposals([id])}
           onProposalDrop={(id) => dropProposals([id])}
           onProposalPress={hearProposal}
           onProposalHover={setProposalHover}
+          markers={{
+            list: markers,
+            selectedId: selectedMarker?.id ?? null,
+            renamingId: renamingMarkerId,
+            atPlayhead: markerAtPlayhead,
+            onToggleAtPlayhead: toggleMarkerAtPlayhead,
+            onAdd: (sec) => void setMarkerAt(sec),
+            onJump: jumpToMarker,
+            onPlay: (marker) => {
+              placePlayhead(marker.sec)
+              if (transportRef.current !== 'playing') changeTransport('playing')
+            },
+            onSelect: selectMarker,
+            onMove: (markerId, sec) =>
+              arrangement.setMarkers(moveMarker(arrangement.snapshot.markers, markerId, sec), 'Move marker'),
+            onMoveStart: beginGesture,
+            onMoveEnd: endGesture,
+            onRename: (markerId, name) => {
+              setRenamingMarkerId(null)
+              if (name !== null) {
+                arrangement.setMarkers(
+                  renameMarker(arrangement.snapshot.markers, markerId, name),
+                  'Name marker',
+                )
+              }
+            },
+          }}
           toolbar={
             <PaintToolbar
               tool={tool}
@@ -2267,9 +2714,34 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             />
           }
         />
+        {layout.infoCols > 0 && (
+          <InfoPane
+            root={shellRef}
+            onHide={() => setInfoView(false)}
+            className="sg-col-1 sg-span-1 sg-row-1 sg-rows-1"
+            style={paneVars({
+              col: 1,
+              span: layout.infoCols,
+              row: layout.deviceStart,
+              rows: layout.deviceRows,
+            })}
+          >
+            <PaneSplitter
+              orientation="horizontal"
+              label="Resize devices"
+              info="Drag up or down to set how tall the info view and the bottom bar beside it are. The field takes the room that is left."
+              testId="pane-splitter-info"
+              onPointerDown={startDeviceDrag}
+              onPointerMove={moveDeviceDrag}
+              onPointerUp={endDrag}
+            />
+          </InfoPane>
+        )}
         <DeviceStrip
           className="relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
           style={paneVars({
+            // After the info view while it shows; from the shell's left edge otherwise.
+            col: layout.infoCols + 1,
             row: layout.deviceStart,
             rows: layout.deviceRows,
           })}
@@ -2323,6 +2795,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onNoteOff={noteOff}
           onMidiNoteOff={midiNoteOff}
           onMidiSustain={midiSustain}
+          onMidiKeep={midiKeep}
           storage={browserStorage()}
           play={{
             latch,
@@ -2337,6 +2810,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           }}
           chords={chords.tools}
           surface={surface}
+          midiMap={{ count: mapping.midiTable.length, on: mapping.mode === 'midi', onToggle: () => mapping.toggle('midi') }}
           push={push}
           liveInput={{
             input: liveInput,
@@ -2371,6 +2845,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           <PaneSplitter
             orientation="horizontal"
             label="Resize devices"
+            info="Drag up or down to set how tall the bottom bar is. Chain and mix each keep their own height, and the field takes the room that is left."
             testId="pane-splitter-devices"
             onPointerDown={startDeviceDrag}
             onPointerMove={moveDeviceDrag}

@@ -9,13 +9,17 @@ import {
   ControlSurface,
   DEFAULT_LEVEL_MAX,
   ambientLiveMidiMapMigration,
+  arbitratedControlWriter,
   controlTargetKey,
+  isActionTarget,
   isBooleanTarget,
   loadMappingTable,
   resolveStripHost,
   saveMappingTable,
   type ControlSource,
   type ControlTarget,
+  type ControlWriteHook,
+  type Device,
   type MappingMode,
   type MappingRange,
   type MappingTable,
@@ -64,6 +68,18 @@ export const STRIP_LEVEL_MAX = DEFAULT_LEVEL_MAX
 export const REVERB_DEVICE_ID = 'reverb'
 /** Where U27 stored its table; the surface keeps the key and migrates format 1. */
 export const MIDI_MAP_STORAGE_KEY = 'ambient-live:midi-map'
+/** Where the keys of the computer keyboard that were given a control are kept. */
+export const KEY_MAP_STORAGE_KEY = 'ambient-live:key-map'
+/**
+ * How a device the arrangement does not hold is named on the surface: by the
+ * strip it sits on and its place in that strip's chain.
+ */
+const PLACED_DEVICE = /^@(.+)#(\d+)$/
+
+/** The surface's id for a device on a strip that the arrangement does not hold (the input's effects). */
+export function placedDeviceId(strip: string, index: number): string {
+  return `@${strip}#${index}`
+}
 
 /** Dattorro decay and damping stop short of 1 (an endless tail); the plate's own spec allows it. */
 const PLATE_FEEDBACK_MAX = 0.99
@@ -208,6 +224,13 @@ export function liveControlMode(spec: LiveControlSpec, source: ControlSource): M
   return source.kind === 'note' && isBooleanTarget(spec.target) ? 'toggle' : 'set'
 }
 
+/** A press has two positions: a pad or a key onto a switch flips it, and a key onto a knob goes between its ends. */
+function pressMode(target: ControlTarget, source: ControlSource): MappingMode | null {
+  if (isActionTarget(target)) return null
+  if (source.kind === 'key') return 'toggle'
+  return source.kind === 'note' && isBooleanTarget(target) ? 'toggle' : null
+}
+
 /**
  * Give every mapping onto a workstation control the workstation's semantics:
  * the knob's range as its span (decay stops at 0.99, monitor on is mute off)
@@ -220,9 +243,15 @@ export function withLiveControlSemantics(table: MappingTable): MappingTable {
   let changed = false
   const next = table.map((mapping) => {
     const spec = liveControlFor(mapping.target)
-    if (!spec) return mapping
+    if (!spec) {
+      // Any other control of the page: only how a press reads is the workstation's to say.
+      const pressed = pressMode(mapping.target, mapping.source)
+      if (pressed === null || mapping.mode === pressed) return mapping
+      changed = true
+      return { ...mapping, mode: pressed }
+    }
     const output = liveControlOutput(spec)
-    const mode = liveControlMode(spec, mapping.source)
+    const mode = mapping.source.kind === 'key' ? 'toggle' : liveControlMode(spec, mapping.source)
     if (
       mapping.mode === mode &&
       mapping.output.min === output.min &&
@@ -240,6 +269,47 @@ export interface LiveControlSurfaceOptions {
   /** Where the table lives between sessions (`localStorage`); null keeps it for the session. */
   storage?: StorageLike | null
   key?: string
+  /** What the page does for an action id (a marker to jump to, a button to press); read at every press. */
+  action?: (id: string) => (() => void) | undefined
+}
+
+/** The device behind a surface id: the plate, one the arrangement holds, or one named by its place on a strip. */
+function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
+  if (!engine) return undefined
+  if (id === REVERB_DEVICE_ID) return engine.plate
+  const placed = PLACED_DEVICE.exec(id)
+  if (placed) {
+    const [, strip, index] = placed
+    const master = engine.engine.master
+    const inserts = master.name === strip ? master.inserts : resolveStripHost(engine.engine, strip)?.strip.inserts
+    return inserts?.[Number(index)]
+  }
+  try {
+    return engine.renderer.device(id)
+  } catch {
+    // The arrangement has no such device (any more): the mapping waits for it.
+    return undefined
+  }
+}
+
+/**
+ * What a controller writes to a control the arrangement holds (a painted
+ * sound's strip, an effect's knob) is an edit of the arrangement, as the same
+ * move on screen is: saved with it and shown by the knob. The workstation's
+ * own controls are the engine's and go straight to it.
+ */
+function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
+  const writers = new WeakMap<LiveEngine, ControlWriteHook>()
+  return (write) => {
+    const engine = live()
+    if (!engine || liveControlFor(write.target)) return false
+    let writer = writers.get(engine)
+    if (!writer) {
+      writer = arbitratedControlWriter(engine.arbiter)
+      writers.set(engine, writer)
+    }
+    return writer(write)
+  }
 }
 
 /**
@@ -255,7 +325,7 @@ export interface LiveControlSurfaceOptions {
  */
 export function createLiveControlSurface(
   live: () => LiveEngine | null,
-  { storage = null, key = MIDI_MAP_STORAGE_KEY }: LiveControlSurfaceOptions = {},
+  { storage = null, key = MIDI_MAP_STORAGE_KEY, action }: LiveControlSurfaceOptions = {},
 ): ControlSurface {
   const migrations = [liveMidiMapMigration]
   const surface = new ControlSurface({
@@ -265,8 +335,10 @@ export function createLiveControlSurface(
         return engine ? resolveStripHost(engine, track)?.strip : undefined
       },
       master: () => live()?.engine.master,
-      device: (id) => (id === REVERB_DEVICE_ID ? live()?.plate : undefined),
+      device: (id) => deviceFor(live(), id),
+      ...(action ? { action } : {}),
     },
+    write: arrangementWriter(live),
     now: () => live()?.currentTime ?? 0,
     migrations,
   })

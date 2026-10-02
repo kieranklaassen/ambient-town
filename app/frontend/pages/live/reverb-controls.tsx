@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 
-import { DeviceFrame, Fader, Knob, type ControlUnit } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, Fader, Knob, infoText, type ControlUnit } from '@kieranklaassen/live-mix/react'
 
 import { liveControl, type LiveControlId, type LiveControlValues } from '@/audio/live-controls'
 
@@ -45,9 +45,10 @@ const reverbKnob = (
   field: Exclude<keyof ReverbSettings, 'masterGain'>,
   step: number,
   unit: ControlUnit,
+  info: string,
 ) => {
   const spec = liveControl(REVERB_SETTING_TARGETS[field])
-  return { field, label: spec.label, min: spec.min, max: spec.max, step, unit }
+  return { field, label: spec.label, min: spec.min, max: spec.max, step, unit, info }
 }
 
 const REVERB_KNOBS: {
@@ -57,11 +58,33 @@ const REVERB_KNOBS: {
   max: number
   step: number
   unit: ControlUnit
+  /** What the knob does, for the info view. */
+  info: string
 }[] = [
-  reverbKnob('mix', 0.01, 'ratio'),
-  reverbKnob('decay', 0.01, 'ratio'),
-  reverbKnob('damping', 0.01, 'ratio'),
-  reverbKnob('predelayMs', 1, 'ms'),
+  reverbKnob(
+    'mix',
+    0.01,
+    'ratio',
+    'The balance between the dry mix and the reverb: at 0 only the dry mix is heard, at 1 only the reverb.',
+  ),
+  reverbKnob(
+    'decay',
+    0.01,
+    'ratio',
+    'How long the tail rings on after a sound has stopped. It stops a little short of 1, where the tail would never end.',
+  ),
+  reverbKnob(
+    'damping',
+    0.01,
+    'ratio',
+    'How quickly the top of the tail dies away: low is a bright room, high a dark one.',
+  ),
+  reverbKnob(
+    'predelayMs',
+    1,
+    'ms',
+    'The gap before the reverb answers. A longer one keeps the start of a sound clear of its own tail.',
+  ),
 ]
 
 interface DeviceControlsProps {
@@ -93,10 +116,15 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
       powered={powered}
       disabled={!enabled}
       onPowerChange={handlePowerChange}
+      info="The plate reverb on the Master: every channel runs into it, so it is the room the whole mix sits in. It comes after the master fader and before the other effects on the Master."
+      powerInfo={infoText(
+        'Takes the reverb out of the mix and puts it back. Off, the mix passes dry and the knobs are locked; switched on again, Mix returns to where it was.',
+        !enabled && 'Works once audio has started.',
+      )}
       data-testid="device-reverb"
     >
       <div className="flex pt-1.5">
-        {REVERB_KNOBS.map(({ field, label, min, max, step, unit }) => (
+        {REVERB_KNOBS.map(({ field, label, min, max, step, unit, info }) => (
           <Knob
             key={field}
             label={label}
@@ -108,6 +136,10 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
             unit={unit}
             size={28}
             disabled={!enabled || !powered}
+            info={infoText(
+              info,
+              !enabled ? 'Works once audio has started.' : !powered && 'Locked while the reverb is switched off.',
+            )}
             onChange={(value) => onChange(field, value)}
             data-testid={`reverb-${field}`}
           />
@@ -119,7 +151,11 @@ export default function ReverbControls({ enabled, settings, onChange }: DeviceCo
 
 export function MasterControls({ enabled, settings, onChange }: DeviceControlsProps) {
   return (
-    <DeviceFrame title="Master" data-testid="device-master">
+    <DeviceFrame
+      title="Master"
+      info="The level of the whole mix: one fader that everything passes on its way into the master reverb and the other effects on the Master."
+      data-testid="device-master"
+    >
       <div className="p-1.5">
       <Fader
         label={MASTER_GAIN.label}
@@ -130,6 +166,10 @@ export function MasterControls({ enabled, settings, onChange }: DeviceControlsPr
         step={0.01}
         defaultValue={DEFAULT_REVERB_SETTINGS.masterGain}
         disabled={!enabled}
+        info={infoText(
+          'How loud everything is once the channels are added up: the fader of the Master strip in the mix. The master reverb and the other effects on the Master come after it, so it also sets how hard they are driven.',
+          !enabled && 'Works once audio has started.',
+        )}
         onChange={(value) => onChange('masterGain', value)}
         data-testid="master-gain"
       />

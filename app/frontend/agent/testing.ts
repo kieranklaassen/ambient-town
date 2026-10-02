@@ -8,15 +8,22 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { AGENT_AUTHOR, type StorageLike } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaassen/live-mix'
 import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { clampTapeSpeed } from '@/audio/tape'
+import { fallbackTargetLabel, markerMapTargets } from '@/pages/live/map-targets'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
-import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
+import {
+  KEY_MAP_STORAGE_KEY,
+  LIVE_CONTROLS,
+  createLiveControlSurface,
+  defaultLiveControls,
+} from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import { createPickPrefs } from '@/pages/live/pick-prefs'
@@ -127,6 +134,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     agentPane: 'docked',
     agentCols: DEFAULT_AGENT_COLS,
     agentOpen: false,
+    infoView: true,
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
@@ -157,6 +165,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     brush: null,
     brushRows: DEFAULT_STROKE_ROWS,
     selectedId: null,
+    selectedMarkerId: null,
+    map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
     activeSound: null,
     instrumentId: BUILT_IN_INSTRUMENT,
@@ -197,6 +207,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       takeLatency: { sec: 0.05, source: 'estimated' },
     },
     recording: { state: 'idle', error: null },
+    keep: { state: 'idle', source: 'keys', heldSec: 0, sections: [] },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
       const isTake = (sampleId: number | null) => takes.some((take) => take.id === sampleId)
@@ -249,6 +260,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     page.latched = noteRouter.latched
   })
 
+  // What a mapped key or pad does when it is an action: a test reads the log.
+  const action = (id: string) => () => void log.push(`action ${id}`)
+  const storage = options.storage ?? null
+  const surface = createLiveControlSurface(() => engine, { storage, action })
+  const keySurface = createLiveControlSurface(() => engine, { storage, key: KEY_MAP_STORAGE_KEY, action })
+  const mapLabels = new Map<string, string>()
+
   const host: TestHost = {
     page,
     log,
@@ -256,7 +274,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     arrangement,
     made,
     proposals,
-    surface: createLiveControlSurface(() => engine),
+    surface,
+    keySurface,
     noteRouter,
     plugins: null,
     picks: createPickPrefs(null),
@@ -293,6 +312,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setStripView: showView,
     setAgentPane: (pane) => {
       page.agentPane = pane
+    },
+    setInfoView: (shown) => {
+      page.infoView = shown
     },
     setShortcutsOpen: (open) => {
       page.shortcutsOpen = open
@@ -430,6 +452,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     select: (strokeId) => {
       page.selectedId = strokeId
+      if (strokeId !== null) page.selectedMarkerId = null
+    },
+    selectMarker: (markerId) => {
+      page.selectedMarkerId = markerId
+      if (markerId !== null) page.selectedId = null
     },
     ensureSound: (sampleId, name, url) =>
       arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),
@@ -487,6 +514,33 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setControl: (id, value) => {
       page.controls = { ...page.controls, [id]: value }
     },
+    setMapMode: (mode) => {
+      surface.cancelLearn()
+      page.map = { mode, picked: null, waiting: false }
+    },
+    pickMapTarget: (target) => {
+      const midi = page.map.mode === 'midi'
+      if (midi && target) surface.beginLearn(target.target, { inferMode: true })
+      else surface.cancelLearn()
+      page.map = {
+        ...page.map,
+        picked: target ? controlTargetKey(target.target) : null,
+        waiting: midi && target !== null,
+      }
+      if (target) mapLabels.set(controlTargetKey(target.target), target.label)
+    },
+    // A test host has no page of buttons: the workstation's fixed controls and the markers.
+    mapTargets: () => [
+      ...LIVE_CONTROLS.map((spec) => ({ target: spec.target, label: `${spec.group} ${spec.label}` })),
+      ...markerMapTargets(),
+    ],
+    mapLabel: (target) => mapLabels.get(controlTargetKey(target)) ?? fallbackTargetLabel(target),
+    mapControl: (kind, source, target) => {
+      mapLabels.set(controlTargetKey(target.target), target.label)
+      ;(kind === 'key' ? keySurface : surface).map({ source, target: target.target })
+    },
+    unmapControl: (kind, target) => (kind === 'key' ? keySurface : surface).unmap(target),
+    clearMap: (kind) => (kind === 'key' ? keySurface : surface).clear(),
     setLatch: (on) => {
       page.latch = on
       noteRouter.latch = on
@@ -547,6 +601,37 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     stopRecording: async () => {
       log.push('stop recording')
       page.recording = { state: 'idle', error: null }
+    },
+    // The keep button without a buffer behind it: it keeps as many seconds
+    // as the page says it holds, as a take, and says so when it holds none.
+    keepPlayed: async (atSec) => {
+      log.push(atSec === undefined ? 'keep' : `keep at ${atSec}`)
+      const { sections } = page.keep
+      const at = sections.filter(
+        (held) => atSec === undefined || (atSec >= held.startSec && atSec <= held.startSec + held.durationSec),
+      )
+      if (atSec !== undefined && at.length === 0) {
+        return { kept: false, reason: `No section of what was played is drawn at ${atSec.toFixed(1)} s.` }
+      }
+      // With no sections told of, it keeps as many seconds as the page says it holds.
+      const cut = at.length > 0 ? at : page.keep.heldSec > 0 ? [{ durationSec: page.keep.heldSec, notes: 0 }] : []
+      if (cut.length === 0) return { kept: false, reason: 'Nothing sounded on Keys in the last 32 seconds.' }
+      const kept = cut.map((section) => {
+        const soundId = nextTakeSampleId(takes.map((take) => take.id))
+        const name = `Keys ${takeNumber(soundId)}`
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: section.durationSec })
+        return { soundId, name, durationSec: section.durationSec, strokes: [], notes: section.notes }
+      })
+      const left = sections.filter((held) => !at.includes(held))
+      page.keep = {
+        ...page.keep,
+        heldSec: left.reduce((total, held) => total + held.durationSec, 0),
+        sections: left,
+      }
+      return { kept: true, takes: kept }
+    },
+    setKeepSource: (source) => {
+      page.keep = { state: 'idle', source, heldSec: 0, sections: [] }
     },
     deleteTake: (sampleId) => {
       const at = takes.findIndex((take) => take.id === sampleId)

@@ -17,6 +17,7 @@ import {
   DEFAULT_AGENT_COLS,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
+  INFO_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
   STRIP_VIEW_STORAGE_KEY,
 } from '@/pages/live/workstation-layout'
@@ -124,23 +125,24 @@ function mount(storage: ReturnType<typeof memoryStorage> | null = null, agentOpe
 }
 
 describe('the bottom bar’s view and its height', () => {
-  it('starts on the chain at the chain’s height', () => {
+  it('starts on the mix at the mix’s height', () => {
     const shell = mount()
-    expect(shell.panes.stripView).toBe('chain')
-    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
-  })
-
-  it('gives the mix its own, taller height, and the chain keeps the one it had', () => {
-    const shell = mount()
-    act(() => shell.panes.setStripView('mix'))
     expect(shell.panes.stripView).toBe('mix')
     expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
+  })
+
+  it('gives the chain its own, lower height, and the mix keeps the one it had', () => {
+    const shell = mount()
     act(() => shell.panes.setStripView('chain'))
+    expect(shell.panes.stripView).toBe('chain')
     expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+    act(() => shell.panes.setStripView('mix'))
+    expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
   })
 
   it('remembers what each view was dragged to', () => {
     const shell = mount()
+    act(() => shell.panes.setStripView('chain'))
     shell.dragTo(9)
     expect(shell.rows).toBe(9)
     act(() => shell.panes.setStripView('mix'))
@@ -181,15 +183,15 @@ describe('the bottom bar’s view and its height', () => {
     const storage = memoryStorage()
     const first = mount(storage)
     expect(storage.items.has(STRIP_VIEW_STORAGE_KEY)).toBe(false)
-    act(() => first.panes.setStripView('mix'))
-    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
+    act(() => first.panes.setStripView('chain'))
+    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('chain')
     cleanup()
 
     const next = mount(storage)
-    expect(next.panes.stripView).toBe('mix')
-    expect(next.rows).toBe(DEFAULT_MIX_ROWS)
-    act(() => next.panes.setStripView('chain'))
-    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('chain')
+    expect(next.panes.stripView).toBe('chain')
+    expect(next.rows).toBe(DEFAULT_DEVICE_ROWS)
+    act(() => next.panes.setStripView('mix'))
+    expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
   })
 })
 
@@ -254,5 +256,33 @@ describe('the agent pane', () => {
     const next = mount(storage, true)
     expect(next.panes.agentPane).toBe('floating')
     expect(next.panes.layout.agentCols).toBe(0)
+  })
+})
+
+describe('the info view', () => {
+  it('has the corner under the browser until it is hidden, and the bottom bar takes the corner then', () => {
+    const shell = mount()
+    expect(shell.panes.infoView).toBe(true)
+    expect(shell.panes.layout.infoCols).toBe(shell.panes.layout.browserCols)
+    act(() => shell.panes.setInfoView(false))
+    expect(shell.panes.infoView).toBe(false)
+    expect(shell.panes.layout.infoCols).toBe(0)
+  })
+
+  it('is as wide as the browser, and no wider than its text reads well at', () => {
+    const shell = mount()
+    act(() => shell.panes.setPanes({ browserCols: 10 }))
+    expect(shell.panes.layout.infoCols).toBe(10)
+    act(() => shell.panes.setPanes({ browserCols: 30 }))
+    expect(shell.panes.layout.infoCols).toBe(14)
+  })
+
+  it('stays hidden on the next visit once it was hidden', () => {
+    const storage = memoryStorage()
+    const first = mount(storage)
+    act(() => first.panes.setInfoView(false))
+    expect(storage.items.get(INFO_VIEW_STORAGE_KEY)).toBe('off')
+    cleanup()
+    expect(mount(storage).panes.infoView).toBe(false)
   })
 })

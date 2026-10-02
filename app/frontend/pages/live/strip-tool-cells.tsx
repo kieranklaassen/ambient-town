@@ -1,7 +1,14 @@
 import { useCallback, useState } from 'react'
 
 import type { Device, SoundKind } from '@kieranklaassen/live-mix'
-import { shallowEqual, useDevice, useDeviceMeter, useExternalSnapshot } from '@kieranklaassen/live-mix/react'
+import {
+  infoProps,
+  infoText,
+  shallowEqual,
+  useDevice,
+  useDeviceMeter,
+  useExternalSnapshot,
+} from '@kieranklaassen/live-mix/react'
 
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import {
@@ -10,6 +17,7 @@ import {
   stripToolPreset,
   stripToolsFor,
   type StripTool,
+  type StripToolId,
 } from '@/audio/strip-tools'
 
 /** The reading that fills a cell's bar: this many dB taken off, and anything past it. */
@@ -18,6 +26,21 @@ export const TOOL_BAR_DB = 12
 const TOOL_AT_REST_DB = 0.1
 /** A reading is a slow thing here: the tools move over seconds. */
 const TOOL_FPS = 12
+
+/** What each tool is, as the info view says it. */
+const TOOL_INFO: Record<StripToolId, string> = {
+  eq: 'An EQ made for ambient sound: broad tone controls, and Clear, which turns down whatever rings on above the rest as layers and reverbs build up.',
+  comp: 'A compressor made for ambient sound: a slow hand on the fader that rides swells over seconds, is not driven by sub rumble and leaves a dying tail to die away.',
+  limit:
+    'A true-peak ceiling on the whole mix, on from the start in every piece and set soft: it leaves quiet music as it is. It turns a sustained swell down smoothly first, so a drone leaning on it stays clean.',
+}
+
+/** What the bar along the foot of a cell measures. */
+const TOOL_BAR_INFO: Record<StripToolId, string> = {
+  eq: 'how much Clear is cutting',
+  comp: 'how far it is turning the channel down',
+  limit: 'how far it is holding the mix down',
+}
 
 /** A tool's reading as its tooltip says it: "3.2 dB". */
 export function reductionText(db: number): string {
@@ -97,6 +120,14 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
             className={`al-cell al-tool flex-1 ${shared.last ? 'border-r-0' : ''}`}
             data-state="none"
             data-testid={shared.testId}
+            {...infoProps(
+              tool.name,
+              infoText(
+                TOOL_INFO[tool.id],
+                `Not on this channel yet. Adds it after the other effects of the channel, starting from its ${stripToolPreset(tool.id, channel, kind)} preset, and switches it on.`,
+                !live && 'Works once audio has started.',
+              ),
+            )}
           >
             {tool.label}
           </button>
@@ -143,6 +174,15 @@ function ToolCell({
       data-state={on ? 'on' : 'off'}
       data-reduction={working ? reduction.toFixed(1) : undefined}
       data-testid={testId}
+      {...infoProps(
+        tool.name,
+        infoText(
+          TOOL_INFO[tool.id],
+          on
+            ? `On. The bar along the foot of the cell shows ${TOOL_BAR_INFO[tool.id]} right now: it is full at ${TOOL_BAR_DB} dB, and with no bar the sound is left alone. Switches it off, with its settings kept; its knobs are in the chain of this channel.`
+            : 'Switched off, with its settings kept. Switches it back on.',
+        ),
+      )}
     >
       {tool.label}
       {working && (

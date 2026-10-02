@@ -518,6 +518,119 @@ describe('set_recording', () => {
   })
 })
 
+describe('keep_played', () => {
+  const holding = (heldSec: number) => {
+    const host = createTestHost({ engine })
+    host.page.keep = {
+      ...host.page.keep,
+      heldSec,
+      sections: heldSec > 0 ? [{ startSec: 4, durationSec: heldSec, notes: 3, newest: true }] : [],
+    }
+    return host
+  }
+
+  it('is refused until audio has started, and asks the page for nothing', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'keep_played')).toBe(AUDIO_OFF)
+    expect(host.log).toEqual([])
+  })
+
+  it('keeps what is held as a take, and says what the buffer holds afterwards', async () => {
+    const host = holding(3.456)
+    const result = await call(host, 'keep_played')
+    expect(result.kept).toEqual([{ soundId: TAKE, name: 'Keys 1', durationSec: 3.46, notes: 3, strokes: [] }])
+    expect(result).toMatchObject({ from: 'keys', keeping: false, heldSec: 0, sections: [] })
+    expect(host.log).toEqual(['keep'])
+    expect((await call(host, 'list_sounds', { source: 'take' })).total).toBe(1)
+  })
+
+  it('keeps every section that is drawn, each as a take of its own', async () => {
+    const host = createTestHost({ engine })
+    host.page.keep = {
+      ...host.page.keep,
+      heldSec: 5,
+      sections: [
+        { startSec: 4, durationSec: 3, notes: 5, newest: false },
+        { startSec: 12, durationSec: 2, notes: 1, newest: true },
+      ],
+    }
+    const result = await call(host, 'keep_played')
+    expect(result.kept.map((take: Row) => [take.name, take.durationSec, take.notes])).toEqual([
+      ['Keys 1', 3, 5],
+      ['Keys 2', 2, 1],
+    ])
+    expect(result).toMatchObject({ heldSec: 0, sections: [] })
+  })
+
+  it('keeps the section drawn at a time on the loop, and leaves the others', async () => {
+    const host = createTestHost({ engine })
+    host.page.keep = {
+      ...host.page.keep,
+      heldSec: 5,
+      sections: [
+        { startSec: 4, durationSec: 3, notes: 5, newest: false },
+        { startSec: 12, durationSec: 2, notes: 1, newest: true },
+      ],
+    }
+    const result = await call(host, 'keep_played', { at: 5 })
+    expect(result.kept).toHaveLength(1)
+    expect(result.kept[0]).toMatchObject({ durationSec: 3, notes: 5 })
+    expect(result.sections).toEqual([{ startSec: 12, durationSec: 2, notes: 1, newest: true }])
+    expect(result.heldSec).toBe(2)
+    expect(host.log).toEqual(['keep at 5'])
+  })
+
+  it('fails when no section is drawn at that time', async () => {
+    const host = holding(2)
+    expect(await refusal(host, 'keep_played', { at: 20 })).toBe('No section of what was played is drawn at 20.0 s.')
+    expect(await refusal(host, 'keep_played', { at: -1 })).toContain('at')
+  })
+
+  it('fails with the reason when nothing sounded', async () => {
+    expect(await refusal(holding(0), 'keep_played')).toBe('Nothing sounded on Keys in the last 32 seconds.')
+  })
+
+  it('says when this browser keeps takes only until the page closes', async () => {
+    const host = holding(1)
+    host.page.takesPersistent = false
+    expect((await call(host, 'keep_played')).note).toContain('until the page closes')
+  })
+})
+
+describe('set_keep_source', () => {
+  it('reports the channel, what is held and what a kept section becomes', async () => {
+    const host = createTestHost()
+    host.page.keep = {
+      ...host.page.keep,
+      heldSec: 1.234,
+      sections: [{ startSec: 4.004, durationSec: 1.234, notes: 2, newest: true }],
+    }
+    expect(await call(host, 'set_keep_source')).toEqual({
+      from: 'keys',
+      keeping: false,
+      heldSec: 1.23,
+      sections: [{ startSec: 4, durationSec: 1.23, notes: 2, newest: true }],
+      becomes: 'a take with its strokes on the timeline, where it was played',
+    })
+  })
+
+  it('points the buffer at another channel, which empties it', async () => {
+    const host = createTestHost()
+    host.page.keep = { ...host.page.keep, heldSec: 4 }
+    expect(await call(host, 'set_keep_source', { from: 'mix' })).toEqual({
+      from: 'mix',
+      keeping: false,
+      heldSec: 0,
+      sections: [],
+      becomes: 'a take that is made the brush',
+    })
+  })
+
+  it('takes only a channel there is', async () => {
+    expect(await refusal(createTestHost(), 'set_keep_source', { from: 'tape' })).toContain('from')
+  })
+})
+
 describe('takes', () => {
   const twoTakes = () => createTestHost({ takes: [take(TAKE, 'Take 1'), take(OTHER_TAKE, 'Take 2', 12.345)] })
 

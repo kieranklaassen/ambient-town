@@ -756,7 +756,8 @@ describe('Arrangement', () => {
 
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
-    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 } })
+    // Beside the mark every piece carries: that it was given its master limiter.
+    expect(arrangement.score.meta).toEqual({ depth: { amount: 0.5 }, masterLimiter: { given: true } })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
     expect(clip()).toMatchObject({
       gainDb: half.levelDb,
@@ -904,7 +905,8 @@ describe('Arrangement', () => {
     const arrangement = new Arrangement()
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
-    expect('meta' in arrangement.score).toBe(false)
+    // Neither is written until it is set: a new piece's meta says only that it has its master limiter.
+    expect(arrangement.score.meta).toEqual({ masterLimiter: { given: true } })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
     arrangement.commit([stroke()], 'Paint')
@@ -1249,6 +1251,28 @@ describe('strokes that age', () => {
       ['a', 4],
       ['b', 10],
       ['c', 2],
+    ])
+  })
+
+  it('counts a change of a stroke’s chance as work on it: it sits the pass out, and so does its undo', () => {
+    const arrangement = aging()
+    arrangement.age()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, chance: 0.5 } : item)),
+      'Sounds',
+    )
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 8],
+    ])
+    // Taking the chance back is work on the stroke too.
+    arrangement.undo()
+    expect(arrangement.strokes.map((item) => item.chance)).toEqual([1, 1])
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 10],
     ])
   })
 
@@ -1612,5 +1636,58 @@ describe('strokes that age', () => {
     arrangement.commit([stroke({ muted: true })], 'Paint')
     arrangement.age(3)
     expect(arrangement.strokes[0]).toMatchObject({ row: 2, muted: true })
+  })
+})
+
+describe('markers in the arrangement', () => {
+  const INTRO = { id: 'm1', sec: 4, name: 'Intro' }
+  const LATER = { id: 'm2', sec: 12, name: '' }
+
+  it('keeps the markers in the document, in order, and brings them back with it', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.snapshot.markers).toEqual([])
+    arrangement.setMarkers([LATER, INTRO], 'Set marker')
+    expect(arrangement.snapshot.markers).toEqual([INTRO, LATER])
+    expect(arrangement.score.meta).toMatchObject({
+      markers: { list: [{ id: 'm1', sec: 4, name: 'Intro' }, { id: 'm2', sec: 12 }] },
+    })
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.markers).toEqual([INTRO, LATER])
+  })
+
+  it('makes each change to them an undo step, and none of a change that changes nothing', () => {
+    const arrangement = new Arrangement()
+    arrangement.setMarkers([INTRO], 'Set marker')
+    arrangement.setMarkers([INTRO, LATER], 'Set marker')
+    arrangement.setMarkers([INTRO, LATER], 'Set marker')
+    arrangement.undo()
+    expect(arrangement.snapshot.markers).toEqual([INTRO])
+    arrangement.undo()
+    expect(arrangement.snapshot.markers).toEqual([])
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(arrangement.snapshot.markers).toEqual([INTRO])
+  })
+
+  it('makes one step of a marker dragged along the lane', () => {
+    const arrangement = new Arrangement()
+    arrangement.setMarkers([INTRO], 'Set marker')
+    arrangement.beginGesture()
+    for (const sec of [5, 6, 7]) arrangement.setMarkers([{ ...INTRO, sec }], 'Move marker')
+    arrangement.endGesture()
+    expect(arrangement.snapshot.markers[0].sec).toBe(7)
+    arrangement.undo()
+    expect(arrangement.snapshot.markers).toEqual([INTRO])
+  })
+
+  it('leaves the strokes as they were, and the markers alone when a stroke is painted', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    const before = arrangement.snapshot
+    arrangement.setMarkers([INTRO], 'Set marker')
+    expect(arrangement.snapshot.strokes).toBe(before.strokes)
+    const marked = arrangement.snapshot.markers
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 9 })], 'Paint')
+    expect(arrangement.snapshot.markers).toBe(marked)
+    expect(arrangement.snapshot.strokes).toHaveLength(2)
   })
 })

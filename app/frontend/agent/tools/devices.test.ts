@@ -42,9 +42,13 @@ type StandInId = (typeof STAND_INS)[number]
 
 const engines: LiveEngine[] = []
 
-/** A host whose audio runs, with stand-ins for the devices these tests put on a channel. */
-async function audioHost() {
-  const made = await createAudioTestHost({ library: [RAIN, SEA] })
+/**
+ * A host whose audio runs, with stand-ins for the devices these tests put on
+ * a channel. The master starts bare, like the other chains, unless a test is
+ * about the limiter a piece starts with (`limited`).
+ */
+async function audioHost({ limited = false } = {}) {
+  const made = await createAudioTestHost({ library: [RAIN, SEA], bareMaster: !limited })
   engines.push(made.engine)
   const instances = {} as Record<StandInId, StandIn[]>
   for (const deviceId of STAND_INS) instances[deviceId] = standIn(made.engine, made.context, deviceId)
@@ -95,11 +99,19 @@ async function fill(host: AgentHost, at: Place['at'], ...ids: string[]): Promise
 }
 
 describe('get_channel', () => {
-  it('reads each channel as the app starts it: no effects, and the sine under the keys', async () => {
-    const { host } = await audioHost()
+  it('reads each channel as the app starts it: the limiter on the master, no other effects, and the sine under the keys', async () => {
+    const { host } = await audioHost({ limited: true })
     expect(await ok(host, 'get_channel', { channel: 'master' })).toEqual({
       channel: 'master',
-      effects: [],
+      effects: [
+        {
+          index: 0,
+          deviceId: 'ambient-limiter',
+          name: 'Ambient Limiter',
+          bypass: false,
+          params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 },
+        },
+      ],
       undoable: true,
     })
     expect(await ok(host, 'get_channel', { channel: 'instrument' })).toEqual({
@@ -177,6 +189,45 @@ describe('before audio has started', () => {
     ['open_device_window', { channel: 'instrument' }],
   ])('%s says the engine is not there yet', async (name, args) => {
     expect(await refused(createTestHost(), name, args)).toBe(AUDIO_OFF)
+  })
+})
+
+describe('the limiter a piece starts with on the master', () => {
+  it('stays last: add_effect with no index goes in front of it, and an index is taken at its word', async () => {
+    const { host, engine } = await audioHost({ limited: true })
+    const echoed = await ok(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo' })
+    expect(deviceIds(echoed)).toEqual(['tape-echo', 'ambient-limiter'])
+    const widened = await ok(host, 'add_effect', { channel: 'master', deviceId: 'stereo-widener' })
+    expect(deviceIds(widened)).toEqual(['tape-echo', 'stereo-widener', 'ambient-limiter'])
+    expect(engine.effectIds('master')).toEqual(['tape-echo', 'stereo-widener', 'ambient-limiter'])
+    // One undo takes the last one off, and the limiter was never part of the step.
+    await ok(host, 'undo')
+    expect(await chainOf(host, { channel: 'master' })).toEqual(['tape-echo', 'ambient-limiter'])
+
+    // Asked for a place after the limiter, it goes there; and then the end is the end again.
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'chorus', index: 2 })
+    expect(await chainOf(host, { channel: 'master' })).toEqual(['tape-echo', 'ambient-limiter', 'chorus'])
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'stereo-widener' })
+    expect(await chainOf(host, { channel: 'master' })).toEqual([
+      'tape-echo',
+      'ambient-limiter',
+      'chorus',
+      'stereo-widener',
+    ])
+  })
+
+  it('is an effect like any other: switched off, turned and taken away, each kept', async () => {
+    const { host, engine } = await audioHost({ limited: true })
+    const off = await ok(host, 'update_effect', { channel: 'master', index: 0, bypass: true, params: { ceiling: -3 } })
+    expect(off.effects[0]).toMatchObject({ deviceId: 'ambient-limiter', bypass: true })
+    expect(off.effects[0].params.ceiling).toBe(-3)
+    // Bypassed it is still the last thing there, so an effect goes in front of it.
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo' })
+    expect(await chainOf(host, { channel: 'master' })).toEqual(['tape-echo', 'ambient-limiter'])
+    await ok(host, 'remove_effect', { channel: 'master', index: 1 })
+    expect(engine.effectIds('master')).toEqual(['tape-echo'])
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'chorus' })
+    expect(engine.effectIds('master')).toEqual(['tape-echo', 'chorus'])
   })
 })
 

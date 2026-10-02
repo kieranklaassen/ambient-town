@@ -7,7 +7,14 @@
 // screen now. A tool that changes something waits for `settle()` before it
 // reads the state back.
 
-import type { ControlSurface, LoadedSample, PlanarAudio, SoundKind } from '@kieranklaassen/live-mix'
+import type {
+  ControlSource,
+  ControlSurface,
+  ControlTarget,
+  LoadedSample,
+  PlanarAudio,
+  SoundKind,
+} from '@kieranklaassen/live-mix'
 
 import type { ChordSetup } from '@/audio/chords'
 import type { ChainPatch, FactoryRenderContext, PresetPatch } from '@/audio/factory'
@@ -26,6 +33,7 @@ import type { ExportNote } from '@/pages/live/export-file'
 import type { LayerFadeDb } from '@/pages/live/layer-fade'
 import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
+import type { MapKind, MapTarget } from '@/pages/live/map-targets'
 import type { PaintTool } from '@/pages/live/paint-tools'
 import type { PickPrefs } from '@/pages/live/pick-prefs'
 import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
@@ -40,6 +48,7 @@ import type { AgentPane, StripView } from '@/pages/live/workstation-layout'
 import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
+import type { KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 
 import type { BridgeState } from './bridge'
@@ -77,6 +86,8 @@ export interface AgentPageState {
   agentCols: number
   /** Whether the agent shows at all; opening and closing it is the person's. */
   agentOpen: boolean
+  /** Whether the info view shows in the bottom left corner: what the control under the pointer does. */
+  infoView: boolean
   shortcutsOpen: boolean
   browser: BrowserView
   transport: TransportState
@@ -109,6 +120,10 @@ export interface AgentPageState {
   brush: SampleItem | null
   brushRows: number
   selectedId: string | null
+  /** The marker picked in its lane, by id; picking a stroke lets go of it. */
+  selectedMarkerId: string | null
+  /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
+  map: { mode: MapKind | null; picked: string | null; waiting: boolean }
   /** The channel the device strip shows, and the sound its Sound channel edits. */
   deviceChannel: DeviceChannel
   activeSound: ActiveSound | null
@@ -152,6 +167,12 @@ export interface AgentPageState {
   }
   /** Recording the live input onto the field: where it stands, and what last went wrong. */
   recording: { state: RecordingState; error: string | null }
+  /**
+   * Keep: the channel its buffer listens to, whether a section is being kept,
+   * how many seconds the Keep button would keep now, and the sections drawn
+   * on the field (one entry per stroke each would lay).
+   */
+  keep: { state: KeepState; source: KeepSource; heldSec: number; sections: readonly KeepSection[] }
   /** Takes with strokes on the field, or that a made sound is made from: those cannot be deleted. */
   takesInUse: ReadonlySet<number>
   /** False when this browser keeps takes only until the page closes. */
@@ -192,6 +213,8 @@ export interface AgentHost {
   readonly proposals: Proposals
   /** Where MIDI control events land; its table is the MIDI map. */
   readonly surface: ControlSurface
+  /** Where the computer's mapped keys land; its table is the key map. */
+  readonly keySurface: ControlSurface
   /** Every key and MIDI note reaches the instrument through this, and so does the agent's. */
   readonly noteRouter: NoteRouter
   /** The desktop app's plug-in host; null in a browser tab. */
@@ -219,6 +242,7 @@ export interface AgentHost {
   setPanes(panes: { browserCols?: number; deviceRows?: number; agentCols?: number }): void
   setStripView(view: StripView): void
   setAgentPane(pane: AgentPane): void
+  setInfoView(shown: boolean): void
   setShortcutsOpen(open: boolean): void
   /** Looks for the local bridge an outside agent comes in over, or stops looking. */
   setOutsideAgent(on: boolean): void
@@ -271,6 +295,8 @@ export interface AgentHost {
   setBrushRows(rows: number): void
   setTool(tool: PaintTool): void
   select(strokeId: string | null): void
+  /** Picks a marker in its lane, or none. */
+  selectMarker(markerId: string | null): void
   /** Gives a sound its track in the arrangement, so strokes and effects have somewhere to go. */
   ensureSound(sampleId: number, name: string, url: string): void
   /** Makes proposed strokes strokes, in one undo step: what painting over the ghosts does. */
@@ -288,6 +314,20 @@ export interface AgentHost {
   previewChain(chain: ChainPatch): void
   stopPreview(): void
   setControl(id: LiveControlId, value: number): void
+
+  // Key Map and MIDI Map ----------------------------------------------------------
+  /** Into Key Map or MIDI Map mode, or out of it (null). */
+  setMapMode(mode: MapKind | null): void
+  /** Picks a control in the mode that is on: the next key or controller move is given to it. */
+  pickMapTarget(target: MapTarget | null): void
+  /** Everything that can be mapped now: what is on the page, and the markers. */
+  mapTargets(): readonly MapTarget[]
+  /** What a mapped control is called in the list. */
+  mapLabel(target: ControlTarget): string
+  /** Gives a key or a controller message to a control outright. */
+  mapControl(kind: MapKind, source: ControlSource, target: MapTarget): void
+  unmapControl(kind: MapKind, target: ControlTarget): void
+  clearMap(kind: MapKind): void
 
   // Playing -----------------------------------------------------------------------
   setLatch(on: boolean): void
@@ -320,6 +360,14 @@ export interface AgentHost {
   startRecording(): Promise<void>
   /** Ends the take where the playhead is; the loop plays on. */
   stopRecording(): Promise<void>
+  /**
+   * Keep: cuts a section of what was just played out of the buffer and lays
+   * it on the field, or makes it a brush. The newest section, or the one
+   * drawn at `atSec` on the loop: what pressing its ghost does.
+   */
+  keepPlayed(atSec?: number): Promise<KeepOutcome>
+  /** Points the keep buffer at another channel; what it held of the last one is let go. */
+  setKeepSource(source: KeepSource): void
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */
   deleteTake(sampleId: number): void
   /** Hands a take to the person's browser as a WAV file; false when its audio is gone. */

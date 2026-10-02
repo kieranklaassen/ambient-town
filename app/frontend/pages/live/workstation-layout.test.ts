@@ -11,6 +11,8 @@ import {
   DEFAULT_VIEW_ROWS,
   FALLBACK_LAYOUT,
   HEADER_ROWS,
+  INFO_VIEW_STORAGE_KEY,
+  MAX_INFO_COLS,
   STRIP_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
   WORKSTATION_CELL,
@@ -19,9 +21,11 @@ import {
   isStripView,
   layoutWorkstation,
   readStoredAgentPane,
+  readStoredInfoView,
   readStoredStripView,
   snapCount,
   storeAgentPane,
+  storeInfoView,
   storeStripView,
 } from './workstation-layout'
 
@@ -52,8 +56,8 @@ describe('defaults', () => {
 })
 
 describe('the bottom bar\'s view', () => {
-  it('starts on the chain at its height, and gives the mix room for a long fader', () => {
-    expect(DEFAULT_STRIP_VIEW).toBe('chain')
+  it('starts on the mix with room for a long fader, and keeps the chain at its height', () => {
+    expect(DEFAULT_STRIP_VIEW).toBe('mix')
     expect(DEFAULT_VIEW_ROWS).toEqual({ chain: DEFAULT_DEVICE_ROWS, mix: DEFAULT_MIX_ROWS })
     expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(260)
   })
@@ -65,18 +69,18 @@ describe('the bottom bar\'s view', () => {
 
   it('is kept in the browser\'s storage and read back on the next visit', () => {
     const kept = storage()
-    expect(readStoredStripView(kept)).toBe('chain')
-    storeStripView(kept, 'mix')
-    expect(kept.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
     expect(readStoredStripView(kept)).toBe('mix')
     storeStripView(kept, 'chain')
+    expect(kept.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('chain')
     expect(readStoredStripView(kept)).toBe('chain')
+    storeStripView(kept, 'mix')
+    expect(readStoredStripView(kept)).toBe('mix')
   })
 
-  it('falls back to the chain on a value it does not know, and without storage', () => {
-    expect(readStoredStripView(storage({ [STRIP_VIEW_STORAGE_KEY]: 'grid' }))).toBe('chain')
-    expect(readStoredStripView(null)).toBe('chain')
-    expect(readStoredStripView(storage({ [STRIP_VIEW_STORAGE_KEY]: 'mix' }, true))).toBe('chain')
+  it('falls back to the mix on a value it does not know, and without storage', () => {
+    expect(readStoredStripView(storage({ [STRIP_VIEW_STORAGE_KEY]: 'grid' }))).toBe('mix')
+    expect(readStoredStripView(null)).toBe('mix')
+    expect(readStoredStripView(storage({ [STRIP_VIEW_STORAGE_KEY]: 'chain' }, true))).toBe('mix')
     expect(() => storeStripView(storage({}, true), 'mix')).not.toThrow()
     expect(() => storeStripView(null, 'mix')).not.toThrow()
   })
@@ -111,6 +115,25 @@ describe('the agent\'s place', () => {
   it('fits a shell that leaves the browser and the field their least beside it', () => {
     expect(agentPaneFits(30)).toBe(true)
     expect(agentPaneFits(29)).toBe(false)
+  })
+})
+
+describe('the info view', () => {
+  it('is shown until it is hidden, and that is kept for the next visit', () => {
+    const store = storage()
+    expect(readStoredInfoView(store)).toBe(true)
+    storeInfoView(store, false)
+    expect(store.items.get(INFO_VIEW_STORAGE_KEY)).toBe('off')
+    expect(readStoredInfoView(store)).toBe(false)
+    storeInfoView(store, true)
+    expect(readStoredInfoView(store)).toBe(true)
+  })
+
+  it('is shown on a value it does not know, and without storage', () => {
+    expect(readStoredInfoView(storage({ [INFO_VIEW_STORAGE_KEY]: 'sideways' }))).toBe(true)
+    expect(readStoredInfoView(storage({}, true))).toBe(true)
+    expect(readStoredInfoView(null)).toBe(true)
+    expect(() => storeInfoView(storage({}, true), false)).not.toThrow()
   })
 })
 
@@ -170,6 +193,20 @@ describe('layoutWorkstation', () => {
     expect(layout.timelineCols).toBe(17)
   })
 
+  it('gives the info view the corner under the browser, as wide as the browser up to its most', () => {
+    const size = { widthPx: 1440, heightPx: 900, cellPx: 20 }
+    // Hidden unless asked for: the bottom bar starts at the shell's edge.
+    expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }).infoCols).toBe(0)
+    const shown = layoutWorkstation(size, { browserCols: 12, deviceRows: 6, infoView: true })
+    expect(shown.infoCols).toBe(12)
+    // Nothing else moves: the corner is taken from the bottom bar alone.
+    expect({ ...shown, infoCols: 0 }).toEqual(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }))
+    expect(layoutWorkstation(size, { browserCols: 30, deviceRows: 6, infoView: true }).infoCols).toBe(MAX_INFO_COLS)
+    // A browser clamped by a narrow shell takes the info view with it.
+    const narrow = layoutWorkstation({ widthPx: 600, heightPx: 800, cellPx: 20 }, { browserCols: 8, deviceRows: 6, infoView: true })
+    expect(narrow.infoCols).toBe(narrow.browserCols)
+  })
+
   it('clamps the browser so the timeline keeps a minimum span', () => {
     const layout = layoutWorkstation(
       { widthPx: 600, heightPx: 800, cellPx: 20 },
@@ -193,6 +230,15 @@ describe('layoutWorkstation', () => {
     expect(layoutWorkstation({ widthPx: 0, heightPx: 0, cellPx: 20 }, { browserCols: 12, deviceRows: 6 })).toEqual(
       FALLBACK_LAYOUT,
     )
+  })
+
+  it('keeps the info view in the fallback, so the first render already has it', () => {
+    const unmeasured = { widthPx: 0, heightPx: 0, cellPx: 20 }
+    expect(layoutWorkstation(unmeasured, { browserCols: 12, deviceRows: 6, infoView: true })).toEqual({
+      ...FALLBACK_LAYOUT,
+      infoCols: 12,
+    })
+    expect(FALLBACK_LAYOUT.infoCols).toBe(0)
   })
 
   it('keeps a docked agent pane in the fallback, so the first render already has it', () => {

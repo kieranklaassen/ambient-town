@@ -16,6 +16,8 @@ import type { Scheme } from '@/pages/live/scheme-switch'
 import SettingsMenu, { outsideAgentStatus } from '@/pages/live/settings-menu'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 
+import { undescribedControls } from './info-coverage'
+
 afterEach(cleanup)
 
 /** A browser tab on its first visit: the bridge is not looked for. */
@@ -235,6 +237,32 @@ describe('SettingsMenu', () => {
       expect(screen.queryByTestId('settings-panel'), testId).toBeNull()
     }
   })
+
+  it('says in the info view what every control does', () => {
+    // The shell's two other buttons are this file's own, there to be pressed outside the menu.
+    const own = ['[data-testid="elsewhere"]', '[data-testid="close-from-page"]']
+    const bridge = { on: true, status: 'connected', commands: COMMANDS } as const
+    for (const state of [
+      {},
+      { initiallyOpen: true },
+      { initiallyOpen: true, canClear: false },
+      // The outside agent's rows in each state the bridge can be in.
+      { initiallyOpen: true, outsideAgent: { on: true, status: 'looking' } as const },
+      { initiallyOpen: true, outsideAgent: { on: true, status: 'looking', desktop: true } as const },
+      { initiallyOpen: true, outsideAgent: bridge },
+      { initiallyOpen: true, outsideAgent: { ...bridge, agents: ['Claude Code'] } },
+    ]) {
+      setup(state)
+      expect(screen.queryByTestId('settings-panel') !== null, JSON.stringify(state)).toBe(state.initiallyOpen === true)
+      const missing = undescribedControls(screen.getByTestId('shell')).filter((name) => !own.includes(name))
+      expect(missing, JSON.stringify(state)).toEqual([])
+      // The line under the switch is no control, and says at more length what it reports.
+      if (state.initiallyOpen) {
+        expect(screen.getByTestId('outside-agent-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+      }
+      cleanup()
+    }
+  })
 })
 
 describe('SettingsMenu, outside agent', () => {
@@ -313,5 +341,15 @@ describe('HistoryControls', () => {
     expect((screen.getByTestId('redo') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByTestId('save-state')).toBeNull()
     expect(screen.queryByTestId('clear-field')).toBeNull()
+  })
+
+  it('says in the info view what every control does', () => {
+    for (const canRedo of [false, true]) {
+      const { container, unmount } = render(
+        <HistoryControls canUndo canRedo={canRedo} onUndo={vi.fn()} onRedo={vi.fn()} />,
+      )
+      expect(undescribedControls(container), String(canRedo)).toEqual([])
+      unmount()
+    }
   })
 })

@@ -7,26 +7,34 @@ import {
   devices as libraryDevices,
   findTrack,
   parseScore,
+  patchDeviceParams,
   serializeScore,
   validateScore,
   type DeviceDescriptor,
 } from '@kieranklaassen/live-mix'
+import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import {
   BUILT_IN_INSTRUMENT,
   CLIPS_GROUP,
   LOOP_LENGTH_SEC,
+  MASTER_LIMITER,
+  MASTER_LIMITER_META,
+  MASTER_LIMITER_PARAMS,
   SYNTH_TRACK,
+  addedEffectIndex,
   brushLaneId,
   brushSampleId,
   brushTrackName,
   brushTracksOf,
   brushTrimId,
+  chainOps,
   createArrangementScore,
   freshDeviceId,
   instrumentOf,
   isArrangementScore,
   isRenderable,
+  masterLimiterOf,
   repairOps,
   soundMeta,
   soundOps,
@@ -46,8 +54,30 @@ function instrument(id: string): DeviceDescriptor {
   }
 }
 
-// What the engine's registry holds: the library's devices and the app's sine core.
-const devices = new DeviceRegistry([...libraryDevices.list(), instrument(BUILT_IN_INSTRUMENT)])
+const limiterDescriptor = STOCK_WASM_DEVICES.find((device) => device.id === MASTER_LIMITER)!
+
+// What the engine's registry holds: the library's devices, the master's limiter among its WASM ones, and the app's sine core.
+const devices = new DeviceRegistry([
+  ...libraryDevices.list(),
+  limiterDescriptor,
+  instrument(BUILT_IN_INSTRUMENT),
+])
+
+/** The limiter as a piece starts with it. */
+const LIMITER = {
+  id: 'ambient-limiter-1',
+  deviceId: MASTER_LIMITER,
+  params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 },
+  bypass: false,
+}
+
+/** A piece as a build before the master's limiter saved it. */
+function savedBeforeTheLimiter(sampleId = 7) {
+  const old = parseScore(serializeScore(withSound(sampleId).score))
+  old.master.inserts = []
+  delete old.meta
+  return new ScoreDocument(old)
+}
 
 function withSound(sampleId: number, name = 'Rain') {
   const document = new ScoreDocument(createArrangementScore())
@@ -83,6 +113,123 @@ describe('arrangement score', () => {
     // The track is no sound's: the field and the mixer do not list it.
     expect(brushTracksOf(score)).toEqual([])
     expect(upgradeOps(score)).toEqual([])
+  })
+
+  it('starts with a limiter on the master, on and very soft: nothing pushed into it, a ceiling at -1 dB', () => {
+    const score = createArrangementScore()
+    expect(score.master.inserts).toEqual([LIMITER])
+    expect(masterLimiterOf(score)).toEqual(LIMITER)
+    expect(score.meta).toEqual({ [MASTER_LIMITER_META]: { given: true } })
+    // What the Limit cell of the Master strip sets it to: the device's own "Master".
+    expect(MASTER_LIMITER_PARAMS).toEqual(
+      patchDeviceParams(limiterDescriptor, { deviceId: MASTER_LIMITER, preset: 'Master' }),
+    )
+    expect(MASTER_LIMITER_PARAMS.gain).toBe(0)
+    expect(upgradeOps(score)).toEqual([])
+    expect(repairOps(score, devices)).toEqual([])
+  })
+
+  it('gives a piece saved before the limiter one, after what its master has', () => {
+    const document = savedBeforeTheLimiter()
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+    })
+    expect(masterLimiterOf(document.score)).toBeNull()
+    for (const op of upgradeOps(document.score)) document.apply(op)
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'ambient-limiter-1'])
+    expect(masterLimiterOf(document.score)).toEqual(LIMITER)
+    expect(validateScore(document.score, { devices })).toEqual([])
+    expect(upgradeOps(document.score)).toEqual([])
+  })
+
+  it('leaves a limiter a saved piece has as it is, switched off or turned', () => {
+    const document = savedBeforeTheLimiter()
+    const own = { ...LIMITER, id: 'ambient-limiter-4', params: { ...LIMITER.params, gain: 6 }, bypass: true }
+    document.apply({ type: 'device.add', owner: 'master', device: own })
+    for (const op of upgradeOps(document.score)) document.apply(op)
+    expect(document.score.master.inserts).toEqual([own])
+    expect(upgradeOps(document.score)).toEqual([])
+  })
+
+  it('gives the limiter once: taken off the master, it stays off when the piece is opened again', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'device.remove', id: LIMITER.id })
+    const opened = parseScore(serializeScore(document.score))
+    expect(opened.master.inserts).toEqual([])
+    expect(upgradeOps(opened)).toEqual([])
+    // So does one that was switched off.
+    const off = new ScoreDocument(createArrangementScore())
+    off.apply({ type: 'device.bypass', device: LIMITER.id, bypass: true })
+    expect(upgradeOps(parseScore(serializeScore(off.score)))).toEqual([])
+    expect(off.score.master.inserts).toEqual([{ ...LIMITER, bypass: true }])
+  })
+
+  it('adds an effect to the master in front of the limiter while that is last, and anywhere else at the end', () => {
+    const document = withSound(7)
+    expect(addedEffectIndex(document.score, 'master')).toBe(0)
+    expect(addedEffectIndex(document.score, SYNTH_TRACK)).toBeUndefined()
+    expect(addedEffectIndex(document.score, 'brush-7')).toBeUndefined()
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+      index: addedEffectIndex(document.score, 'master'),
+    })
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', LIMITER.id])
+    expect(addedEffectIndex(document.score, 'master')).toBe(1)
+    // Moved in front by hand, or taken off: an effect goes at the end like anywhere else.
+    document.apply({ type: 'device.move', id: LIMITER.id, index: 0 })
+    expect(addedEffectIndex(document.score, 'master')).toBeUndefined()
+    document.apply({ type: 'device.remove', id: LIMITER.id })
+    expect(addedEffectIndex(document.score, 'master')).toBeUndefined()
+  })
+
+  it('loads a chain on the master in front of the limiter, which stays as it is', () => {
+    const document = withSound(7)
+    document.apply({ type: 'device.bypass', device: LIMITER.id, bypass: true })
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+      index: 0,
+    })
+    const chain = { effects: [{ deviceId: 'utility', params: { pan: 0.5 } }, { deviceId: 'utility' }] }
+    document.apply({ type: 'batch', ops: chainOps(document.score, 'master', chain), label: 'Load' })
+    expect(document.score.master.inserts).toEqual([
+      { id: 'utility-1', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
+      { id: 'utility-2', deviceId: 'utility', params: {}, bypass: false },
+      { ...LIMITER, bypass: true },
+    ])
+    // One undo puts back what was there.
+    document.undo()
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', LIMITER.id])
+  })
+
+  it('lets a chain with a limiter of its own take the place of the master\'s, and replaces any other chain whole', () => {
+    const document = withSound(7)
+    const chain = { effects: [{ deviceId: 'utility' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }] }
+    document.apply({ type: 'batch', ops: chainOps(document.score, 'master', chain), label: 'Load' })
+    expect(document.score.master.inserts).toEqual([
+      { id: 'utility-1', deviceId: 'utility', params: {}, bypass: false },
+      { id: 'ambient-limiter-2', deviceId: MASTER_LIMITER, params: { ceiling: -2 }, bypass: false },
+    ])
+    // A sound's chain goes after its trim, and nothing of it stays.
+    document.apply({
+      type: 'device.add',
+      owner: 'brush-7',
+      device: { id: 'old', deviceId: 'utility', params: {}, bypass: false },
+    })
+    document.apply({
+      type: 'batch',
+      ops: chainOps(document.score, 'brush-7', { effects: [{ deviceId: 'utility' }] }, 1),
+      label: 'Load',
+    })
+    expect(findTrack(document.score, 'brush-7')?.strip.inserts.map((device) => device.id)).toEqual([
+      'brush-7-trim',
+      'utility-2',
+    ])
   })
 
   it('starts on seed 1, and gives an arrangement saved before there was a seed the same one', () => {
@@ -197,8 +344,18 @@ describe('arrangement score', () => {
       'brush-7-trim',
     ])
     expect(document.score.master.inserts).toEqual([
+      LIMITER,
       { id: 'trim', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
     ])
+  })
+
+  it('takes the limiter out for a build that has none, and plays the rest', () => {
+    const without = new DeviceRegistry([...libraryDevices.list(), instrument(BUILT_IN_INSTRUMENT)])
+    const document = withSound(7)
+    expect(isRenderable(document.score, without)).toBe(false)
+    for (const op of repairOps(document.score, without)) document.apply(op)
+    expect(document.score.master.inserts).toEqual([])
+    expect(isRenderable(document.score, without)).toBe(true)
   })
 
   it('puts the sine core back under the keys when the instrument is one this build lacks', () => {
@@ -230,6 +387,7 @@ describe('arrangement score', () => {
     // A hosted plug-in: its descriptor has no parameter table to check against.
     const registry = new DeviceRegistry()
     registry.register(devices.describe('utility'))
+    registry.register(devices.describe(MASTER_LIMITER))
     registry.register(devices.describe(BUILT_IN_INSTRUMENT))
     registry.register({
       id: 'native:VST3-Verb-1-2',

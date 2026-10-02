@@ -12,10 +12,20 @@ import {
 } from 'react'
 
 import type { SoundAnalysis, WaveformPeaks } from '@kieranklaassen/live-mix'
-import { PaintField, Stroke, automationPositions } from '@kieranklaassen/live-mix/react'
+import {
+  PaintField,
+  Stroke,
+  automationPositions,
+  infoProps,
+  infoText,
+  type InfoEntry,
+} from '@kieranklaassen/live-mix/react'
 
 import DepthRuler from './depth-ruler'
+import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
+import { formatShortcutKeys, isMacPlatform } from './keymap'
 import {
+  PAINT_TOOLS,
   automationAt,
   automationNodeAt,
   dragAutomationPoint,
@@ -23,17 +33,20 @@ import {
   paintedSpan,
   strokeCursor,
   strokesUnderErase,
+  toolHint,
   type PaintTool,
   type StrokeHover,
 } from './paint-tools'
+import { KeepGhost, keepGhostInfo } from './keep-ghost'
 import ProposedStroke from './proposed-stroke'
-import { proposalAt, proposalsUnderErase, type Proposal } from './proposals'
+import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type SampleDragPayload } from './sample-drag'
-import StrokeHandles, { AutomationGuide } from './stroke-handles'
+import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
 import TimelineClip from './timeline-clip'
 import {
   addAutomationPoint,
   crossfadedEdges,
+  isClipTrimmable,
   moveAutomationPoint,
   removeAutomationPoint,
   setClipGain,
@@ -62,6 +75,7 @@ import {
   type ZoomAnchor,
 } from './timeline-view'
 import { useClipDrag, type ClipDragTarget } from './use-clip-drag'
+import type { KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
 
 export type { TransportState } from './transport'
@@ -144,6 +158,127 @@ function dragPart(part: StrokeHover | null): ClipDragTarget | null {
   return part === 'point' || part === 'level' ? null : part
 }
 
+// The info view --------------------------------------------------------------
+
+/** What a press on the open field does with each tool: what its hint, written for strokes, leaves out. */
+const OPEN_FIELD_INFO: Record<PaintTool, string> = {
+  select: 'A click on the open field lets go of the selection and puts the playhead there.',
+  paint:
+    'A click lays the whole sound down from that point, as far as the loop has room. Alt leaves the half-second grid. While the loop is not playing, the brush sounds for as long as it is held.',
+  erase:
+    'A drag takes paint from every stroke on the row it starts on, and a click on the open field takes nothing. Alt leaves the half-second grid.',
+  automate: 'A press on the open field does nothing: the points go on strokes.',
+}
+const NO_BRUSH_FIELD_INFO = 'Until then a click puts the playhead there and lets go of the selection.'
+const DEPTH_INFO =
+  'Height is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.'
+const FLAT_DEPTH_INFO = 'Depth is at 0, so a stroke sounds the same on every row.'
+// The playhead and the place it was last put are each drawn twice: on the ruler and down the field.
+const PLAYHEAD_INFO = infoProps('Playhead', 'The place in the loop that is playing now, or that Play starts from.')
+const START_MARKER_INFO = infoProps(
+  'Start marker',
+  'Where the playhead was last put: Space plays from here and Stop returns to it.',
+)
+
+/**
+ * The field's entry in the info view, over no stroke: the tool in hand, its
+ * hint as the toolbar words it, what a press on the open field does, and what
+ * a stroke's height means where the hint has not said.
+ */
+export function fieldInfo(
+  tool: PaintTool,
+  { hasBrush, depth }: { hasBrush: boolean; depth: number },
+): InfoEntry {
+  const painting = tool === 'paint' && hasBrush
+  const placing = tool === 'select' || tool === 'paint'
+  return {
+    title: PAINT_TOOLS.find((entry) => entry.tool === tool)?.label ?? 'Paint field',
+    text: infoText(
+      toolHint(tool, null, { hasBrush }),
+      tool === 'paint' && !hasBrush ? NO_BRUSH_FIELD_INFO : OPEN_FIELD_INFO[tool],
+      // Depth is where a stroke is put: the tools that place one say it, and
+      // the paint tool's own hint already says that lower is further away.
+      placing && (depth <= 0 ? FLAT_DEPTH_INFO : !painting && DEPTH_INFO),
+    ),
+  }
+}
+
+/** The key of the piece of what was played that lies under a point of the field, the newest first. */
+export function playedAt(played: readonly KeepGhostStroke[], sec: number, row: number): string | null {
+  for (let index = played.length - 1; index >= 0; index -= 1) {
+    const piece = played[index]
+    if (sec < piece.startSec || sec > piece.startSec + piece.durationSec) continue
+    if (row < piece.row || row >= piece.row + piece.rows) continue
+    return piece.key
+  }
+  return null
+}
+
+/**
+ * A ghost's entry in the info view. A ghost takes no pointer, so the field
+ * and any stroke under it speak for it while the pointer is over it: what a
+ * ghost is, then who proposed it, why, and what the tool in hand does to it.
+ */
+export function proposalInfo(tool: PaintTool, proposal: Proposal): InfoEntry {
+  return {
+    title: 'Proposed stroke',
+    text: infoText(
+      `${proposal.stroke.name}, proposed: a ghost that does not sound and is not saved until you keep it.`,
+      proposalHint(proposal, tool),
+    ),
+  }
+}
+
+/** What a press does to a whole stroke with each tool: a click, a drag, a double-click and Alt. */
+const WHOLE_STROKE_INFO: Record<PaintTool, string> = {
+  select: infoText(
+    HANDLE_INFO.move.text,
+    'Its ends trim or loop it, the knobs on its top edge fade it and the grip on its line sets its level. A double-click on a knob or the grip resets it.',
+  ),
+  paint: infoText(
+    'The brush paints over what is there: a drag lays a new stroke across this one, and a click lays the whole sound from that point. A stroke that runs on past another on the same rows crossfades with it.',
+    'Alt leaves the half-second grid. Every press is a new stroke, so a double-click lays two.',
+  ),
+  erase: infoText(
+    'A click removes the stroke. A drag cuts a gap instead, from where the press began to where it is let go, out of every stroke on that row; what is left on either side stays.',
+    'Alt leaves the half-second grid. A double-click also removes a stroke that lies under this one.',
+  ),
+  automate: infoText(
+    "A click adds a level point where the pointer is and selects the stroke; a drag from there moves the point into place. The stroke's level runs through its points: the top is its full level, the bottom silence.",
+    'Alt-click on a point removes it. There is no double-click: every press adds a point or takes hold of the one under it.',
+  ),
+}
+/** Until its sound has decoded, the select tool can only move a stroke. */
+const LOADING_STROKE_INFO = infoText(
+  HANDLE_INFO.move.text,
+  'Its sound is still loading: until it has, the stroke can only be moved.',
+)
+/** Without a brush the paint tool lays nothing down, on a stroke as on the open field. */
+const NO_BRUSH_STROKE_INFO = `No brush is picked, so the Paint tool has nothing to lay down: a click puts the playhead there and lets go of the selection. ${toolHint('paint', null, { hasBrush: false })}`
+
+/**
+ * A stroke's entry in the info view, as the props `TimelineClip` takes: what
+ * a click, a drag, a double-click and Alt do to it with the tool in hand, or
+ * to the part of it under the pointer. Without a title it is about the whole
+ * stroke.
+ */
+export function strokeInfo(
+  tool: PaintTool,
+  part: StrokeHover | null,
+  { hasBrush, trimmable }: { hasBrush: boolean; trimmable: boolean },
+): { info: string; infoTitle?: string } {
+  if (tool === 'select' && !trimmable) return { info: LOADING_STROKE_INFO }
+  if (tool === 'select') {
+    const handle = dragPart(part) ?? 'move'
+    if (handle !== 'move') return { info: HANDLE_INFO[handle].text, infoTitle: HANDLE_INFO[handle].title }
+  }
+  if (tool === 'automate' && part === 'point') {
+    return { info: LEVEL_POINT_INFO.text, infoTitle: LEVEL_POINT_INFO.title }
+  }
+  if (tool === 'paint' && !hasBrush) return { info: NO_BRUSH_STROKE_INFO }
+  return { info: WHOLE_STROKE_INFO[tool] }
+}
+
 interface TimelineProps {
   regions: readonly SampleRegion[]
   /** Fades after overlap crossfades, keyed by clip id. */
@@ -190,6 +325,10 @@ interface TimelineProps {
   onPaintEnd: () => void
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
+  /** What was just played and is still only in the keep buffer: drawn where it would land. */
+  played?: readonly KeepGhostStroke[]
+  /** A section of what was played was pressed: keep it. */
+  onKeepPlayed?: (section: number) => void
   /** Strokes an agent has proposed: drawn as ghosts, silent until one is kept. */
   proposals?: readonly Proposal[]
   /** The brush went over a ghost: it becomes a stroke. Called inside a gesture, so one drag is one edit. */
@@ -202,12 +341,16 @@ interface TimelineProps {
   onProposalHover?: (proposal: Proposal | null) => void
   /** The tool row above the ruler. */
   toolbar?: ReactNode
+  /** The markers, in their lane under the ruler; left out, the timeline has no lane. */
+  markers?: TimelineMarkers
   className?: string
   style?: CSSProperties
 }
 
 const NO_RECORDING: readonly RecordingStroke[] = []
 const NO_PROPOSALS: readonly Proposal[] = []
+const NO_PLAYED: readonly KeepGhostStroke[] = []
+const NO_KEEP = () => {}
 
 export default function Timeline({
   regions,
@@ -239,12 +382,15 @@ export default function Timeline({
   onPaintStart,
   onPaintEnd,
   recording = NO_RECORDING,
+  played = NO_PLAYED,
+  onKeepPlayed = NO_KEEP,
   proposals = NO_PROPOSALS,
   onProposalKeep,
   onProposalDrop,
   onProposalPress,
   onProposalHover,
   toolbar,
+  markers,
   className = '',
   style,
 }: TimelineProps) {
@@ -288,6 +434,18 @@ export default function Timeline({
     hotProposalRef.current = id
     setHotProposal(id)
     onProposalHover?.(next)
+  }
+
+  // What was played and lies under the pointer, by key: with most tools it takes no pointer, so the field speaks for it.
+  const playedRef = useRef(played)
+  playedRef.current = played
+  const [hotPlayed, setHotPlayed] = useState<string | null>(null)
+  const hotPlayedRef = useRef<string | null>(null)
+
+  function showPlayed(key: string | null) {
+    if (hotPlayedRef.current === key) return
+    hotPlayedRef.current = key
+    setHotPlayed(key)
   }
 
   // A ghost answered under a still pointer takes its hint with it.
@@ -652,6 +810,10 @@ export default function Timeline({
       const over = locate(event)
       showProposal(over ? proposalAt(proposalsRef.current, over.sec, over.row) : null)
     }
+    if (!gesture && !clipDrag.isDragging() && (playedRef.current.length > 0 || hotPlayedRef.current !== null)) {
+      const over = locate(event)
+      showPlayed(over ? playedAt(playedRef.current, over.sec, over.row) : null)
+    }
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const at = locate(event)
     if (!at) return
@@ -820,6 +982,14 @@ export default function Timeline({
           : tool === 'select' && hotProposal !== null
             ? 'pointer'
             : 'default'
+  // A ghost takes no pointer of its own, so what is under it says what it is.
+  const ghost = hotProposal === null ? null : (proposals.find((proposal) => proposal.id === hotProposal) ?? null)
+  const ghostEntry = ghost && proposalInfo(tool, ghost)
+  // The same for what was played and not kept, which only the select tool can press.
+  const heard = hotPlayed === null ? null : (played.find((piece) => piece.key === hotPlayed) ?? null)
+  const heardEntry = heard && keepGhostInfo(heard, tool === 'select')
+  const overEntry = ghostEntry ?? heardEntry
+  const fieldEntry = overEntry ?? fieldInfo(tool, { hasBrush: brush !== null, depth })
 
   return (
     <section
@@ -827,6 +997,10 @@ export default function Timeline({
       style={style}
       data-testid="paint-timeline"
       aria-label="Paint field"
+      {...infoProps(
+        'Paint field',
+        `The loop as a field to paint on: ${LOOP_LENGTH_SEC} seconds from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
+      )}
     >
       {toolbar}
       <div className="flex min-h-0 flex-1">
@@ -835,6 +1009,14 @@ export default function Timeline({
           heightPx={size.height > 0 ? fieldPx : 0}
           rowPx={rowPx}
           marked={regions.find((region) => region.id === selectedId) ?? null}
+          corner={
+            markers && (
+              <MarkerCorner
+                atPlayhead={markers.atPlayhead}
+                onToggleAtPlayhead={markers.onToggleAtPlayhead}
+              />
+            )
+          }
         />
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div
@@ -854,6 +1036,14 @@ export default function Timeline({
                 }}
                 data-testid="timeline-ruler"
                 aria-hidden="true"
+                {...infoProps(
+                  'Time ruler',
+                  infoText(
+                    `The seconds of the loop, 0 to ${LOOP_LENGTH_SEC}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
+                    `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
+                    startMarked && 'The triangle left behind marks where the playhead was last put.',
+                  ),
+                )}
               >
                 {rulerMarks.map((sec) => (
                   <span
@@ -871,13 +1061,16 @@ export default function Timeline({
                     className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-muted"
                     style={{ left: startPx }}
                     data-testid="start-marker"
+                    {...START_MARKER_INFO}
                   />
                 )}
                 <div
                   className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
                   style={{ left: playheadPx }}
+                  {...PLAYHEAD_INFO}
                 />
               </div>
+              {markers && <MarkerLane {...markers} />}
               <div
                 ref={roomRef}
                 // What the rows do not fill (under a row's worth each) stays empty under the back of the room.
@@ -907,10 +1100,12 @@ export default function Timeline({
                     if (gestureRef.current || clipDrag.isDragging()) return
                     showHover(null)
                     showProposal(null)
+                    showPlayed(null)
                   }}
                   data-testid="timeline-surface"
+                  {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
-                  {regions.length === 0 && recording.length === 0 && proposals.length === 0 && (
+                  {regions.length === 0 && recording.length === 0 && played.length === 0 && proposals.length === 0 && (
                     <p
                       // Over the part of the loop that is in the pane, however far in it is zoomed.
                       className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[11px] text-al-dim"
@@ -947,6 +1142,12 @@ export default function Timeline({
                         onPointerMove={handleStrokePointerMove}
                         onPointerUp={clipDrag.onPointerUp}
                         onDoubleClick={handleStrokeDoubleClick}
+                        {...(overEntry
+                          ? { info: overEntry.text, infoTitle: overEntry.title }
+                          : strokeInfo(tool, hoverPart(region.id), {
+                              hasBrush: brush !== null,
+                              trimmable: isClipTrimmable(region),
+                            }))}
                       />
                     ))}
                   {pxPerSec > 0 &&
@@ -999,6 +1200,23 @@ export default function Timeline({
                         data-testid="recording-stroke"
                         data-landing={take.landing}
                         data-pass={take.pass}
+                        {...infoProps(
+                          'Take',
+                          take.landing
+                            ? 'A take that has been recorded and is on its way onto the field as a stroke.'
+                            : 'A take being recorded from the live input: it grows with the playhead, and lands as a stroke of its own sound when the loop comes round or recording stops.',
+                        )}
+                      />
+                    ))}
+                  {pxPerSec > 0 &&
+                    played.map((ghost) => (
+                      <KeepGhost
+                        key={ghost.key}
+                        ghost={ghost}
+                        pxPerSec={pxPerSec}
+                        rowPx={rowPx}
+                        pressable={tool === 'select'}
+                        onKeep={onKeepPlayed}
                       />
                     ))}
                   {pxPerSec > 0 &&
@@ -1025,13 +1243,31 @@ export default function Timeline({
                         height: rowPx,
                       }}
                       data-testid="erase-span"
+                      {...infoProps(
+                        'Erase span',
+                        'What the eraser takes when it is let go: the paint between the two lines, from every stroke on this row.',
+                      )}
                     />
                   )}
+                  {pxPerSec > 0 &&
+                    markers?.list.map((marker) => (
+                      // Where a marker stands, down the field: faint, under the strokes.
+                      <div
+                        key={marker.id}
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-y-0 border-l ${
+                          marker.id === markers.selectedId ? 'border-al-accent/60' : 'border-al-muted/25'
+                        }`}
+                        style={{ left: Math.round(marker.sec * pxPerSec) }}
+                        data-testid="marker-line"
+                      />
+                    ))}
                   {startMarked && (
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-y-0 z-10 border-l border-dashed border-al-muted/60"
                       style={{ left: startPx }}
+                      {...START_MARKER_INFO}
                     />
                   )}
                   <div
@@ -1039,6 +1275,7 @@ export default function Timeline({
                     className="pointer-events-none absolute inset-y-0 z-10 w-px bg-al-playhead"
                     style={{ left: playheadPx }}
                     data-testid="playhead"
+                    {...PLAYHEAD_INFO}
                   />
                 </PaintField>
               </div>
@@ -1050,6 +1287,10 @@ export default function Timeline({
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 h-0.5"
               data-testid="timeline-window"
+              {...infoProps(
+                'View',
+                'The part of the loop that is in view while zoomed in: the whole width stands for the whole loop.',
+              )}
             >
               <div
                 className="absolute inset-y-0 bg-al-muted"
