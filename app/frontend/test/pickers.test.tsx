@@ -160,7 +160,7 @@ function Chain({ live, channel }: { live: LiveEngine; channel: keyof typeof CHAI
 /** The engine with three effects of its own kinds, one of them with presets and a description. */
 async function withEffects() {
   const made = await buildEngine()
-  registerFake(made.live, made.ctx, 'echo', 'Echo', 'delay', {
+  registerFake(made.live, made.ctx, 'repeat', 'Repeat', 'delay', {
     description: 'Repeats what it is given.',
     presets: { Slap: { amount: 0.2 }, Dub: { amount: 0.8 } },
   })
@@ -245,11 +245,11 @@ describe('The Add effect picker', () => {
     expect(groupRows('rest').sort()).toEqual(all.filter((d) => !fits.has(d.category)).map((d) => d.id).sort())
     // The dynamics suit a master, the delay does not: both are listed.
     expect(groupRows('fits')).toContain('qwert')
-    expect(groupRows('rest')).toContain('echo')
+    expect(groupRows('rest')).toContain('repeat')
     // Off, the effects are under their kinds.
     fireEvent.click(chip)
     expect(screen.queryByTestId('pick-group-fits')).toBeNull()
-    expect(groupRows('kind:Delay')).toContain('echo')
+    expect(groupRows('kind:Delay')).toContain('repeat')
     expect(rows()).toHaveLength(all.length)
   })
 
@@ -257,9 +257,9 @@ describe('The Add effect picker', () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="master" />)
     fireEvent.click(screen.getByTestId('master-chain-add'))
-    type(search(), 'echo')
+    type(search(), 'repeat')
     const detail = screen.getByTestId('pick-detail')
-    expect(detail.textContent).toContain('Echo')
+    expect(detail.textContent).toContain('Repeat')
     expect(detail.textContent).toContain('Delay · built in')
     expect(detail.textContent).toContain('Repeats what it is given.')
     expect(detail.textContent).toContain('ControlsAmount')
@@ -312,14 +312,14 @@ describe('The Add effect picker', () => {
     await press(search(), 'ArrowUp')
     expect(cursorRow()).toBe(`pick-row-${order[0]}`)
 
-    type(search(), 'echo')
+    type(search(), 'repeat')
     await press(search(), 'Enter')
     expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
     expect(document.activeElement).toBe(cell)
-    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
     // In the arrangement, so saved, and one undo takes it off.
     const saved = () => live.document.score.tracks.find((track) => track.id === 'synth')!.strip.inserts
-    expect(saved().map((device) => device.deviceId)).toEqual(['echo'])
+    expect(saved().map((device) => device.deviceId)).toEqual(['repeat'])
     await act(async () => {
       live.document.undo()
       await live.whenRendered()
@@ -331,15 +331,15 @@ describe('The Add effect picker', () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="instrument" />)
     fireEvent.click(screen.getByTestId('instrument-chain-add'))
-    type(search(), 'echo')
+    type(search(), 'repeat')
     await press(search(), 'Enter', true)
     expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
-    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
     // The action now names the effect that was just added.
     type(search(), 'fuzz')
-    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Keys, after Echo')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Keys, after Repeat')
     await press(search(), 'Enter', true)
-    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo', 'fuzz']))
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat', 'fuzz']))
     expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
   })
 
@@ -355,13 +355,13 @@ describe('The Add effect picker', () => {
     // The mic's chain is not in the arrangement: the device is made and inserted here.
     await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert']))
     fireEvent.click(screen.getByTestId('input-chain-add'))
-    fireEvent.click(screen.getByTestId('pick-row-echo'))
-    expect(cursorRow()).toBe('pick-row-echo')
+    fireEvent.click(screen.getByTestId('pick-row-repeat'))
+    expect(cursorRow()).toBe('pick-row-repeat')
     expect(live.input.strip.inserts).toHaveLength(1)
     await act(async () => {
       fireEvent.click(screen.getByTestId('pick-action'))
     })
-    await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert', 'echo']))
+    await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert', 'repeat']))
   })
 
   it('says so when an effect cannot be made, and leaves the chain as it was', async () => {
@@ -432,22 +432,22 @@ describe('The Add effect picker', () => {
     const { live } = await withEffects()
     const { unmount } = render(<Chain live={live} channel="instrument" />)
     fireEvent.click(screen.getByTestId('instrument-chain-add'))
-    const star = () => screen.getByTestId('pick-star-echo')
+    const star = () => screen.getByTestId('pick-star-repeat')
     expect(star().getAttribute('aria-pressed')).toBe('false')
-    expect(star().getAttribute('title')).toContain('Star Echo')
+    expect(star().getAttribute('title')).toContain('Star Repeat')
     fireEvent.click(star())
     expect(star().getAttribute('aria-pressed')).toBe('true')
     // The star did not add the effect or close the panel.
     expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
     expect(live.synth.strip.inserts).toEqual([])
-    expect(JSON.parse(window.localStorage.getItem(STARRED_STORAGE_KEY)!)).toEqual(['device:echo'])
+    expect(JSON.parse(window.localStorage.getItem(STARRED_STORAGE_KEY)!)).toEqual(['device:repeat'])
 
     const starred = screen.getByTestId('instrument-chain-add-context-starred')
     expect(starred.textContent).toBe('Starred1')
     fireEvent.click(starred)
     expect(starred.getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('instrument-chain-add-context-all').getAttribute('aria-pressed')).toBe('false')
-    expect(rows()).toEqual(['echo'])
+    expect(rows()).toEqual(['repeat'])
     expect(screen.getByTestId('pick-search-count').textContent).toBe(`1 of ${insertable(live).length}`)
     // The star in the detail is the same star: off there, the row leaves Starred.
     fireEvent.click(screen.getByTestId('pick-detail-star'))
@@ -474,21 +474,21 @@ describe('The Add effect picker', () => {
     // The limiter on the master is in every piece from the start.
     expect(piece().textContent).toBe('In this piece1')
     expect(screen.getByTestId('instrument-chain-add-context-recent').textContent).toBe('Recent')
-    type(search(), 'echo')
+    type(search(), 'repeat')
     await press(search(), 'Enter')
-    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
-    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:echo'])
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:repeat'])
 
     fireEvent.click(screen.getByTestId('instrument-chain-add'))
     expect(piece().textContent).toBe('In this piece2')
     fireEvent.click(piece())
-    expect(rows()).toEqual(['echo', 'ambient-limiter'])
+    expect(rows()).toEqual(['repeat', 'ambient-limiter'])
     const recent = screen.getByTestId('instrument-chain-add-context-recent')
     expect(recent.textContent).toBe('Recent1')
     fireEvent.click(recent)
     // One filter at a time.
     expect(piece().getAttribute('aria-pressed')).toBe('false')
-    expect(rows()).toEqual(['echo'])
+    expect(rows()).toEqual(['repeat'])
   })
 
   it('offers the built-in ones and the plug-ins apart once a plug-in is registered', async () => {
@@ -856,12 +856,12 @@ describe('The pickers in the info view', () => {
     fireEvent.click(screen.getByTestId('instrument-chain-add'))
     expect(missing()).toEqual([])
     expect(said('pick-search')).not.toBe('')
-    expect(said('pick-row-echo')).not.toBe('')
+    expect(said('pick-row-repeat')).not.toBe('')
     expect(said('pick-action')).toMatch(/Key: Enter\./)
 
     // A row starred, the Starred chip on, and a search that finds nothing.
-    fireEvent.click(screen.getByTestId('pick-star-echo'))
-    expect(said('pick-star-echo')).toMatch(/starred/i)
+    fireEvent.click(screen.getByTestId('pick-star-repeat'))
+    expect(said('pick-star-repeat')).toMatch(/starred/i)
     fireEvent.click(screen.getByTestId('instrument-chain-add-context-starred'))
     expect(missing()).toEqual([])
     type(search(), 'no effect is called this')
@@ -869,7 +869,7 @@ describe('The pickers in the info view', () => {
     expect(missing()).toEqual([])
     expect(said('pick-empty')).not.toBe('')
     fireEvent.click(screen.getByTestId('instrument-chain-add-context-all'))
-    type(search(), 'echo')
+    type(search(), 'repeat')
     expect(missing()).toEqual([])
   })
 
