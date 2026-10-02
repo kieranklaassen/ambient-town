@@ -13,6 +13,7 @@ import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 
 import { agentGuide } from '../guide'
 import { describeMarkers } from './markers'
+import type { KeySource } from '../desktop'
 import type { AgentHost } from '../host'
 import {
   NO_ARGUMENTS,
@@ -109,6 +110,37 @@ export function describeOutsideAgent(host: AgentHost) {
     ...(on && status !== 'connected' && !desktop
       ? { note: 'No bridge is running: the person starts it with "npm run bridge" in the ambient-live folder.' }
       : {}),
+  }
+}
+
+/** Where a key was found, in the words the settings panel uses. */
+const KEY_FOUND: Record<KeySource, string> = {
+  given: 'the person gave it to the app (Use key on clipboard)',
+  environment: 'ANTHROPIC_API_KEY, set where the app was started',
+  shell: 'ANTHROPIC_API_KEY, as the person\'s login shell sets it',
+  'claude-code': 'ANTHROPIC_API_KEY in the env of Claude Code\'s settings',
+}
+
+const NO_KEY_HERE =
+  'This is not the desktop app, so the app holds no key: in the Rails app the model\'s key is the server\'s (ANTHROPIC_API_KEY), and the static build in a browser has no chat.'
+
+/** The agent window's key in the desktop app as the settings panel shows it. Never the key: where it came from and how it ends. */
+export function describeAgentKey(host: AgentHost) {
+  const key = host.state().agentKey
+  if (key === null) return { desktop: false, note: NO_KEY_HERE }
+  if (key === 'looking') return { desktop: true, looking: true }
+  return {
+    desktop: true,
+    available: key.available,
+    automatic: key.automatic,
+    ...(key.source ? { source: key.source, found: KEY_FOUND[key.source], hint: key.hint } : {}),
+    passed: key.passed,
+    model: key.model,
+    ...(key.available
+      ? {}
+      : {
+          note: 'The agent window cannot talk until the app has an API key. Being signed in to Claude Code does not count: Anthropic keeps that login for Claude Code. The person creates a key in the Claude Console, copies it and presses Use key on clipboard under Agent key in Settings; or sets ANTHROPIC_API_KEY in their shell, after which lookAgain finds it.',
+        }),
   }
 }
 
@@ -506,6 +538,25 @@ export const sessionTools: AgentTool[] = [
       if (args.on !== undefined) host.setOutsideAgent(args.on)
       await host.settle()
       return describeOutsideAgent(host)
+    },
+  },
+  {
+    name: 'set_agent_key',
+    title: 'Find the agent window\'s key',
+    description:
+      'The API key the agent window of the desktop app asks its model with: Agent key in the settings panel. The app looks for one on the person\'s computer so that nothing has to be set up: ANTHROPIC_API_KEY where the app was started and in their login shell, then the env of Claude Code\'s settings; a key the person gave the app comes first. automatic switches that looking on (true) or off (false); lookAgain looks once more, for after the person has set a key somewhere. With neither, the answer only reports: whether there is a key (available), where it came from (source, found), how it ends (hint: its last four characters and never more), the model it asks, and what was seen and left alone (passed: "login" is a Claude Code login, which is for Claude Code only and is never used; "gateway" a key for a gateway; "admin" an admin key). No tool reads the key or is handed one: giving the app a key from the clipboard, and having it forget that key, are the person\'s own presses in Settings. Anywhere but the desktop app this changes nothing and says where the key is instead.',
+    area: 'session',
+    input: object({
+      automatic: boolean('Have the app look for a key on this computer (true), or look nowhere and use only a key the person gave it (false).'),
+      lookAgain: boolean('Look once more where a key can be.'),
+    }),
+    run: async (args: { automatic?: boolean; lookAgain?: boolean }, host) => {
+      if (args.automatic !== undefined || args.lookAgain) {
+        if (host.state().agentKey === null) fail(`${NO_KEY_HERE} Nothing was changed.`)
+        await host.lookForAgentKey(args.automatic)
+      }
+      await host.settle()
+      return describeAgentKey(host)
     },
   },
   {

@@ -372,7 +372,7 @@ export default function PerformanceMeter({
             data-testid="performance-panel"
             {...infoProps(
               'Processor and memory',
-              'The figures behind the cell: the load of the audio engine now and at its busiest, what each kind of device takes of it, the dropouts counted, and memory. A figure that cannot be measured where the app runs is shown as missing; none is estimated.',
+              'The figures behind the cell: the load of the audio engine now and at its busiest, what each kind of device takes of it, the dropouts counted, and memory. Dropouts with load to spare ask for a larger buffer: Settings, Audio. A figure that cannot be measured here is shown as missing; none is estimated.',
             )}
           >
             <PerformancePanel reading={reading} deviceName={deviceName} />

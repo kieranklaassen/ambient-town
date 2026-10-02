@@ -48,7 +48,7 @@ export interface TakeSampleItem extends SampleItem {
 /** What an empty list says, by which list it is. */
 export const EMPTY_LIST_HINTS: Record<BrowserTab, string> = {
   factory: 'No factory sounds.',
-  made: 'Nothing made yet. Press a kind above for a new sound in the key of the piece, or ask the agent for one: “a slow glassy pad in D”.',
+  made: 'Nothing made yet. Say what you want in Make, above, or press a kind for a new sound in the key of the piece.',
   library: 'No samples yet. Upload one above, or open a folder under Local.',
   local: 'Open a folder of audio files to browse them here.',
   takes: 'Nothing recorded yet. Turn the live input on and press Record (F9): what you play lands on the field and is kept here.',
@@ -73,7 +73,7 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 /** What the info view says of each source of samples, on its tab. */
 const TAB_INFO: Record<BrowserTab, string> = {
   factory: 'Lists the sounds that ship with the app, under their kind. Each is rendered in the page the first time it is used.',
-  made: 'Lists the sounds made in the app, kept in this browser: the ones generated with the row under the tabs, and the ones the agent made. They are painted with, played and deleted like any other.',
+  made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from Make or its own pane, and the ones generated with the row of kinds. They are painted with, played and deleted like any other.',
   library: 'Lists the samples uploaded to your library on the server. The row under the tabs uploads an audio file.',
   local: 'Lists audio files from a folder on this computer, read where they are and not uploaded. Open the folder again on a later visit to get them back.',
   takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
@@ -91,7 +91,7 @@ const ROW_TITLES: Record<BrowserTab, string> = {
 /** What the info view says of an empty list, by which list it is. */
 const EMPTY_LIST_INFO: Record<BrowserTab, string> = {
   factory: 'There are no factory sounds in this build. Sounds of your own go under Library or Local.',
-  made: 'No sound has been made here yet. Press a kind in the row above for a new one in the key of the piece, or ask the agent for one, such as a slow glassy pad in D. It is listed here to paint with.',
+  made: 'No sound has been made here yet. Say what you want in Make, above, such as a slow glassy pad in D, or press a kind for a new one in the key of the piece. It is listed here to paint with.',
   library: 'Your library is empty. Upload an audio file with the row above, or open a folder of files under Local.',
   local: 'No folder is open. Open one with the button above and its audio files are listed here, without being uploaded.',
   takes: 'Nothing is recorded yet. Turn the live input on and press Record (R): what you play lands on the field as strokes, and each take is kept here.',
@@ -132,6 +132,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   madeSamples?: readonly FactorySampleItem[]
   /** Left out, nothing is generated from the pane. */
   generate?: GenerateControls
+  /** The Make row: it heads the Made tab, and the preset and chain lists, where what it makes is kept. */
+  make?: ReactNode
   /** Deletes a made sound: the × on its row. */
   onDeleteMade?: (sample: SampleItem) => void
   /** Made sounds that cannot be deleted now: on the timeline, or the source of another made sound. */
@@ -218,7 +220,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onGrab, onDragChange, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onGrab, onDragChange, brushColours, inPiece, sampleInfo, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const localFileInput = useRef<HTMLInputElement>(null)
@@ -437,6 +439,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           ))}
         </div>
       )}
+      {mode !== 'samples' && make}
       {mode === 'presets' && presets}
       {mode === 'chains' && chains}
       {mode === 'samples' && (<>
@@ -453,6 +456,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
           <button type="button" role="tab" aria-selected={tab === 'takes'} onClick={() => setTab('takes')} className={`${tabClass(tab === 'takes')} border-r-0`} data-testid="browser-tab-takes" title="What you recorded from the live input" {...infoProps('Takes', `${TAB_INFO.takes}${takes.length > 0 ? ' The number counts them.' : ''}`)}>Takes{takes.length > 0 ? ` ${takes.length}` : ''}</button>
         )}
       </div>
+      {tab === 'made' && make}
       {tab === 'factory' || tab === 'made' ? (
         generate && (
           <div className="shrink-0 border-b border-al-border" data-testid="generate" {...infoProps('Generate', 'Makes a new sound in the key of the piece: press a kind. Each press draws a new seed, so each is another sound; it is kept under Made and becomes the brush.')}>

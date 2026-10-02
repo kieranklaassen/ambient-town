@@ -8,6 +8,7 @@ import {
   parseControlSource,
 } from '@kieranklaassen/live-mix'
 
+import { BUFFER_CHOICES, bufferFrames, outputTrouble, type BufferChoice } from '@/audio/audio-output'
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { MP3_BITRATE_KBPS } from '@/audio/mp3'
 import { MAX_EXPORT_PASSES, MAX_EXPORT_SEC, maxExportPasses } from '@/audio/passes'
@@ -63,6 +64,59 @@ function describeInput(host: AgentHost) {
           measuredRoundTripMs: round3(state.measurement?.roundTripSec),
         }
       : null,
+  }
+}
+
+/** The system's own output, as a device id an agent can name. */
+const SYSTEM_OUTPUT = 'system'
+
+/** A buffer as the tool names it: a schema's choices are all of one type, so the numbers go as text. */
+const BUFFER_NAMES = BUFFER_CHOICES.map(String)
+
+function bufferChoice(name: string): BufferChoice {
+  const found = BUFFER_CHOICES.find((buffer) => String(buffer) === name)
+  if (found === undefined) fail(`There is no buffer "${name}". The choices are ${BUFFER_NAMES.join(', ')}.`)
+  return found
+}
+
+function describeOutput(host: AgentHost) {
+  const { output, latency } = host.state()
+  const ms = (seconds: number) => round(seconds * 1000, 1)
+  const trouble = outputTrouble({ label: output.activeLabel, sampleRate: latency?.sampleRate ?? null })
+  const notes = [
+    !output.supported && 'This browser plays to the system output and cannot choose another.',
+    output.error,
+    output.missing && 'The chosen output is not connected: the sound goes to the system output until it is back.',
+    trouble === 'call-mode' &&
+      'The output runs at call quality: a Bluetooth headset drops to that while its own microphone is in use. Another input or output, then a new start of the app, brings the full rate back.',
+    trouble === 'bluetooth' && 'A Bluetooth output adds a delay of its own, a tenth to a quarter of a second, that these figures cannot see.',
+    output.resampledFromHz !== null &&
+      latency &&
+      `The output runs at ${output.resampledFromHz} Hz and the app at ${latency.sampleRate} Hz, converted on the way out, until the app starts again.`,
+    output.buffer !== output.runningBuffer &&
+      `Buffer ${output.buffer} is taken when the app starts again; the person starts it again in Settings, Audio.`,
+    output.supported && output.devices.length === 0 && 'The browser lists no outputs by name until the person has allowed the microphone.',
+  ].filter((note): note is string => typeof note === 'string')
+  return {
+    deviceId: output.deviceId ?? SYSTEM_OUTPUT,
+    playingOn: output.activeLabel ?? (output.activeId === null ? 'the system output' : output.activeId),
+    devices: [
+      { deviceId: SYSTEM_OUTPUT, name: output.systemLabel ? `System: ${output.systemLabel}` : 'System output' },
+      ...output.devices.map(({ id, label }) => ({ deviceId: id, name: label })),
+    ],
+    buffer: String(output.buffer),
+    runningOn: latency
+      ? {
+          buffer: String(output.runningBuffer),
+          sampleRate: latency.sampleRate,
+          bufferFrames: bufferFrames(latency),
+          bufferMs: ms(latency.baseLatencySec),
+          // What the browser reports from the buffer to the device; 0 where it does not say.
+          deviceMs: ms(latency.outputLatencySec),
+          outMs: ms(latency.baseLatencySec + latency.outputLatencySec),
+        }
+      : null,
+    ...(notes.length > 0 ? { notes } : {}),
   }
 }
 
@@ -178,6 +232,44 @@ export const ioTools: AgentTool[] = [
       if (args.layerFadeDb !== undefined) host.setLayerFade(args.layerFadeDb)
       await host.settle()
       return describeInput(host)
+    },
+  },
+  {
+    name: 'get_audio_output',
+    title: 'Read the audio output',
+    description:
+      'Where the sound goes out and how fast, as Settings, Audio shows it: the output device chosen and the ones there are, the buffer asked for (min is the smallest the device gives, 128 frames where it can; the numbers are frames at 48 kHz), and what audio is running on now: sample rate, the buffer the device gave, and the milliseconds from the app to the device. notes says what stands in the way, such as a Bluetooth headset in call mode. These belong to the person\'s machine, not the piece: they are not saved with it and undo does not touch them.',
+    area: 'input',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: (_args, host) => describeOutput(host),
+  },
+  {
+    name: 'set_audio_output',
+    title: 'Choose the output device and the buffer',
+    description:
+      'Sets where the sound goes out and the buffer the device is asked for; give only what should change. deviceId picks the output (from get_audio_output; "system" follows whatever the computer plays to) and what is playing moves at once. buffer: "min" for the shortest wait between a key and its sound, a larger one ("256" to "2048") when a heavy piece crackles (get_performance counts the dropouts). A buffer is fixed when audio starts, so it is kept and taken when the app next starts; starting it again is the person\'s, in Settings, Audio, since it would end this conversation.',
+    area: 'input',
+    input: object({
+      deviceId: string('A deviceId from get_audio_output, or "system".'),
+      buffer: choice('The buffer to ask the output for: "min", or frames at 48 kHz.', BUFFER_NAMES),
+    }),
+    run: async (args: { deviceId?: string; buffer?: string }, host) => {
+      const buffer = args.buffer === undefined ? undefined : bufferChoice(args.buffer)
+      if (args.deviceId !== undefined) {
+        const { output } = host.state()
+        const system = args.deviceId === SYSTEM_OUTPUT
+        if (!system && !output.supported) fail('This browser plays to the system output and cannot choose another.')
+        if (!system && !output.devices.some((device) => device.id === args.deviceId)) {
+          fail(`There is no output device "${args.deviceId}". get_audio_output lists the ones there are; "system" always works.`)
+        }
+        const moved = await host.setOutputDevice(system ? null : args.deviceId)
+        await host.settle()
+        if (!moved) fail(`The output did not move: ${host.state().output.error ?? 'the browser refused the device'}.`)
+      }
+      if (buffer !== undefined) host.setOutputBuffer(buffer)
+      await host.settle()
+      return describeOutput(host)
     },
   },
   {

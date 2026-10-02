@@ -19,8 +19,11 @@ export interface InputSettings {
   recordWet: boolean
   /** How many dB the earlier layers of a recording drop each time the loop lays down a new one. */
   layerFadeDb: LayerFadeDb
-  /** A measured round trip, and the device it was measured on. */
-  roundTrip: { deviceId: string | null; sec: number } | null
+  /**
+   * A measured round trip, the input it was measured on and the way out it
+   * went by (`outputPath`): it holds only while both are the same.
+   */
+  roundTrip: { deviceId: string | null; sec: number; output?: string } | null
 }
 
 export const DEFAULT_INPUT_SETTINGS: InputSettings = {
@@ -36,11 +39,25 @@ const MAX_ROUND_TRIP_SEC = 1
 
 function roundTripFrom(value: unknown): InputSettings['roundTrip'] {
   if (!value || typeof value !== 'object') return null
-  const { deviceId, sec } = value as Record<string, unknown>
+  const { deviceId, sec, output } = value as Record<string, unknown>
   if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0 || sec > MAX_ROUND_TRIP_SEC) {
     return null
   }
-  return { deviceId: typeof deviceId === 'string' ? deviceId : null, sec }
+  return {
+    deviceId: typeof deviceId === 'string' ? deviceId : null,
+    sec,
+    ...(typeof output === 'string' ? { output } : {}),
+  }
+}
+
+/**
+ * The way out a round trip was timed through: the output device, its rate and
+ * the buffer it gave. Another device or another buffer is another round trip.
+ */
+export function outputPath(outputId: string | null, context: ContextLatency | null): string | null {
+  if (!context) return null
+  const frames = Math.round(context.baseLatencySec * context.sampleRate)
+  return `${outputId ?? 'system'}@${context.sampleRate}/${frames}`
 }
 
 export function readInputSettings(storage: StorageLike | null): InputSettings {

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-165 things a person can do: 157 an agent can do too, through 116 tools, and 8 only a person can.
+170 things a person can do: 161 an agent can do too, through 120 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -67,11 +67,11 @@ sentence that says what to do instead.
 |---|---|---|---|
 | The Rails app (`bin/dev`) | Yes, once a key is set | Yes, with `npm run bridge` | Yes |
 | The static build (`npm run standalone`, GitHub Pages) | No: there is no server to reach a model through. The window says so. | Yes, with `npm run bridge` (and `--origin` for a copy not served from this machine) | Yes |
-| The desktop app (`npm run desktop`) | No: it shows the static build | Yes: the app runs the bridge | Yes, plug-in tools included |
+| The desktop app (`npm run desktop`) | Yes, once the app has a key: it looks for one on the machine | Yes: the app runs the bridge | Yes, plug-in tools included |
 
 ## Setting up the model
 
-The agent window talks to a model through the Rails app, with
+In the Rails app the agent window talks to a model through the server, with
 [RubyLLM](https://rubyllm.com). The key is server configuration and is never
 committed.
 
@@ -85,6 +85,54 @@ Without a key the app works as before, the window says which variable to set,
 and `POST /agent/turns` answers 503. The README has the same table and a
 stand-in provider (`test/support/fake_anthropic.rb`) for trying the window
 with no key.
+
+### A key that is already on the machine
+
+Nobody should have to set anything up to try the agent on their own computer,
+so the app looks for an Anthropic API key there and uses the first it finds.
+
+The desktop app has no server, so its shell asks the model itself
+(`desktop/agent-turn.mjs`, Anthropic's API through its own SDK, the same
+request and answer the page exchanges with `POST /agent/turns`). It looks, in
+this order (`desktop/agent-key.mjs`):
+
+| Source | Where |
+|---|---|
+| given | A key the person gave the app: **Settings**, **Agent key**, **Use key on clipboard**. Kept in `~/.ambient-live/agent.json`, which only their user can read. |
+| environment | `ANTHROPIC_API_KEY` where the app was started. |
+| shell | `ANTHROPIC_API_KEY` as a login shell sets it (`~/.zshrc`, say). An app opened from the Finder never sees that, so the shell is asked once. |
+| claude-code | `ANTHROPIC_API_KEY` in the `env` of Claude Code's settings, `~/.claude/settings.json`. |
+
+**Settings**, **Agent key** says which of these the key came from and how it
+ends, and **Off** stops the app looking: then only a given key is used. The
+`set_agent_key` tool does the same for an agent, and reports; no tool reads a
+key or is handed one.
+
+The Rails app in development (`bin/dev`) reads the first and the last of these
+when it has no key of its own (`Agent::LocalKey`); what the shell exports is
+in its environment already. Nowhere else: a deployed server has the key it was
+given.
+
+**A Claude Code login is not a key.** Signing in to Claude Code with a Claude
+subscription leaves a login token (in the Keychain on a Mac; `claude
+setup-token` prints a long-lived one). Anthropic keeps those for Claude Code
+and its own apps, and asks other programs to use an API key from the Claude
+Console ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance),
+"Authentication and credential use"). So the app never opens Claude Code's
+credentials, a login token found where a key should be is passed over, and
+the window says so. What it takes once: create an API key at
+[platform.claude.com](https://platform.claude.com), copy it, and press **Use
+key on clipboard**. Giving it to the app this way, rather than exporting
+`ANTHROPIC_API_KEY` in the shell, also leaves Claude Code on its subscription:
+with that variable set, Claude Code asks to use the key in place of the
+subscription.
+
+The key stays in the shell's process. It goes to Anthropic in the request's
+header and nowhere else: the page is told the source and the last four
+characters, so the key is in no saved session, no browser storage and no log.
+`ANTHROPIC_API_BASE`, set where the app is started, names another host that
+speaks Anthropic's API and is sent the key instead; the tests point it at a
+stand-in on the same machine.
 
 ## How it is built
 
@@ -166,6 +214,8 @@ A new control needs its tool and its row:
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Header, CPU and RAM cell; a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings menu, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
+| Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | Settings menu, Agent key (desktop app) | `set_agent_key` | The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only. |
+| Give the desktop app an API key of your own from the clipboard, and have it forget that key | Settings menu, Agent key: Use key on clipboard, Forget given key | Person only | A key is a credential, the person's to give and to take away, as a login is. No tool is handed a key or reads one. |
 | Sign in and out | Header, Sign in (and under Open, Save and Upload while signed out); Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
 | Open and close the agent pane, the settings menu, and on a small screen the top bar's menu and the paint toolbar's Piece cells | Header, Agent; header, gear; Mod+, opens the settings; top bar, Menu; paint toolbar, Piece | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
@@ -213,7 +263,8 @@ A new control needs its tool and its row:
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Make a sound from instruments, notes and effects, or from another sound | Agent window (shows under Browser, Samples, Made) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
+| Ask in words for a new sample, a new instrument preset or a new effect preset | Browser, Make: at the head of Samples Made, of Presets and of Chains. Pick Sample, Instrument or Effect, write what it should be, press Make or Enter; Stop halts it | `create_sound`, `save_preset`, `save_chain`, `measure_patch` | The row hands the words to the agent with a brief for the kind picked, and says what was made. An agent from outside is the one asked, so it calls the same tools itself. Needs the agent's model, so not in the static build. |
+| Make a sound from instruments, notes and effects, or from another sound | Agent window; Browser, Make with Sample picked (shows under Browser, Samples, Made) | `create_sound`, `list_devices`, `get_device` | New with the agent: there is no form for this by hand yet. |
 | Change a made sound | Agent window | `update_sound` | A generated sound changed this way is a sound made by hand from then on: it stops following the key. |
 | Generate a new sound in the key of the piece: a drone, a pad, a texture, a hit or a phrase, on any chord of the key or one chosen | Browser, Samples, Factory and Made: the row of kinds under the tabs, with the chord beside “New in” | `generate_sound` | A click draws a new seed. The agent can name the seed: the same seed, kind and chord in the same key is the same sound. |
 | Put another generated sound in the place of one | Made row of a generated sound, ↻ | `generate_sound` | With soundId: the same kind on the same chord from another seed. The strokes painted with the old one play the new. |
@@ -223,10 +274,10 @@ A new control needs its tool and its row:
 | Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | Browser, Presets and Chains: chips under the search | `list_patches`, `get_state`, `get_picks` | Which chip is lit is the person's view. get_state names the instrument on Keys; the groups that lead for a channel are CHAIN_GROUPS_FOR. |
 | Star a preset or a chain, and take the star off | Preset or chain row, the star at its end | `set_starred` | Keys are sound:<id> and chain:<id>. |
 | Walk the list with the keys: pick the row above or below, play or stop it, load it | Browser, Presets and Chains, with the list focused: Up, Down, Space, Return | `audition_patch`, `stop_audition`, `load_preset`, `load_chain` | The keys are the person's way through the list; the agent names the preset or chain it means. |
-| Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition` |  |
+| Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition`, `measure_patch` | The agent cannot hear; measure_patch reads level, attack, ring, brightness and width instead, of one in the lists or of one not saved yet. |
 | Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
 | Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
-| Save an instrument preset or an effect chain | Agent window (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. |
+| Save an instrument preset or an effect chain | Agent window; Browser, Make with Instrument or Effect picked (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. A save comes back measured, with where it is outside what the factory patches keep to; one nothing comes out of is refused. |
 | Delete a made preset or chain | Made row, × | `delete_patch` |  |
 
 ### Painting
@@ -320,7 +371,9 @@ A new control needs its tool and its row:
 | Turn the live input on and off | Device strip, Input | `set_live_input`, `get_live_input` | The first time, the browser asks the person for the microphone. |
 | Monitor, level and pan of the input | Device strip, Input | `set_control` | Saved with the piece, as the input's effects are, and undone with the rest. |
 | Measure round-trip latency | Device strip, Input, Measure | `measure_latency` |  |
-| Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
+| Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input; the device also in the Settings menu, Audio | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
+| Pick the output device the sound goes to | Settings menu, Audio, Out | `set_audio_output`, `get_audio_output` | Where the browser can choose an output (Chrome and the desktop app). Device names show once the person has allowed the microphone, which Show device names asks for. Kept in the browser, not in the piece. |
+| Pick the buffer the output device is asked for, from the smallest to 2048 frames | Settings menu, Audio, Buf | `set_audio_output`, `get_audio_output` | A buffer is fixed when audio starts. A person's click starts the app again at once; the agent's choice waits for the next start (Start again, in the same rows), since starting again would end its conversation. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
 | Record the live input onto the field, in time with the loop | Header transport, record; F9 | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. |
 | Keep everything that was just played as strokes, with nothing armed | Header transport, Keep; Mod+Shift+C or `; the middle or left pedal | `keep_played` | The buffer hears the agent's own notes too, so play_notes then keep_played puts them on the field as audio. |
@@ -374,6 +427,7 @@ A new control needs its tool and its row:
 | `get_picks` | Read what is starred and what was picked lately | reads only |
 | `set_starred` | Star something, or take its star off |  |
 | `set_outside_agent` | Let an outside agent in |  |
+| `set_agent_key` | Find the agent window's key |  |
 | `save_now` | Save now |  |
 | `get_performance` | Processor and memory | reads only |
 | `new_session` | Start a new session | cannot be undone |
@@ -435,6 +489,7 @@ A new control needs its tool and its row:
 | `load_preset` | Load a preset | needs audio |
 | `load_chain` | Load a chain | needs audio |
 | `audition_patch` | Preview a preset or chain | needs audio |
+| `measure_patch` | Measure a preset or chain | reads only |
 | `save_preset` | Save an instrument preset |  |
 | `save_chain` | Save an effect chain |  |
 | `delete_patch` | Delete a made preset or chain | cannot be undone |
@@ -508,6 +563,8 @@ A new control needs its tool and its row:
 | `set_live_input` | Live input on or off | needs audio |
 | `get_live_input` | Read the live input | reads only |
 | `set_input_source` | Choose the input device and how takes are recorded |  |
+| `get_audio_output` | Read the audio output | reads only |
+| `set_audio_output` | Choose the output device and the buffer |  |
 | `set_recording` | Record the live input | needs audio |
 | `keep_played` | Keep what was just played | needs audio |
 | `set_keep_source` | Choose what Keep listens to |  |

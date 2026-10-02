@@ -191,6 +191,85 @@ describe('useAgent: the agent window', () => {
     )
   })
 
+  it('tells a control that asked and waits how it ended, with the last thing the agent said', async () => {
+    const host = createTestHost()
+    const { send, requests } = fakeSend(
+      { message: { role: 'assistant', content: 'Looking.', tool_calls: [call('call_1', 'set_theme', { theme: 'paper' })] } },
+      says('It is paper now.'),
+    )
+    const page = setup({ page: host, send })
+    let asked!: ReturnType<Agent['window']['ask']>
+    act(() => {
+      asked = page.model.ask('  Make it light  ', 'This came from a row of the page.')
+    })
+    expect(page.model.busy).toBe(true)
+    await waitFor(() => expect(page.model.busy).toBe(false))
+    expect(await asked).toEqual({ outcome: 'answered', said: 'It is paper now.' })
+    // It is a message of the conversation like any other: the same rows, with only the words shown.
+    expect(rows(page.model.entries)).toEqual([
+      { kind: 'person', text: 'Make it light' },
+      { kind: 'agent', text: 'Looking.' },
+      { kind: 'tool', tool: 'set_theme', caller: 'window', ok: true },
+      { kind: 'agent', text: 'It is paper now.' },
+    ])
+    // What the control added went to the model with the words, and is not in the row.
+    expect(
+      (requests[0].messages[0] as { content: string }).content.startsWith(
+        'Make it light\n\n<from-the-page>\nThis came from a row of the page.\n</from-the-page>\n\n<session>\n',
+      ),
+    ).toBe(true)
+  })
+
+  it('tells it of a message that was not sent, one that failed, and one that was stopped', async () => {
+    const { send } = fakeSend(
+      () => {
+        throw new ChatError('The agent has no key on this server.')
+      },
+      hangs,
+    )
+    const page = setup({ send })
+    // Nothing written: held, and nothing is added or sent.
+    let nothing!: ReturnType<Agent['window']['ask']>
+    act(() => {
+      nothing = page.model.ask('   ')
+    })
+    expect(await nothing).toEqual({ outcome: 'held' })
+    expect(send).not.toHaveBeenCalled()
+
+    let failed!: ReturnType<Agent['window']['ask']>
+    act(() => {
+      failed = page.model.ask('Make a pad')
+    })
+    await waitFor(() => expect(page.model.busy).toBe(false))
+    expect(await failed).toEqual({ outcome: 'failed', error: 'The agent has no key on this server.', said: null })
+
+    let stopped!: ReturnType<Agent['window']['ask']>
+    let second!: ReturnType<Agent['window']['ask']>
+    act(() => {
+      stopped = page.model.ask('Make a bell')
+    })
+    // While it works, another is held.
+    act(() => {
+      second = page.model.ask('And a pad')
+    })
+    expect(await second).toEqual({ outcome: 'held' })
+    act(() => page.model.stop())
+    await waitFor(() => expect(page.model.busy).toBe(false))
+    expect(await stopped).toEqual({ outcome: 'stopped', said: null })
+  })
+
+  it('tells it the work was stopped when New was pressed meanwhile', async () => {
+    const { send } = fakeSend(hangs)
+    const page = setup({ send })
+    let asked!: ReturnType<Agent['window']['ask']>
+    act(() => {
+      asked = page.model.ask('Make a pad')
+    })
+    act(() => page.model.clear())
+    expect(await asked).toEqual({ outcome: 'stopped', said: null })
+    expect(page.model.entries).toEqual([])
+  })
+
   it('carries the conversation on from one message to the next', async () => {
     const { send, requests } = fakeSend(says('A pad.'), says('A bell.'))
     const page = setup({ page: null, send })

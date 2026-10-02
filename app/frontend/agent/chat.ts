@@ -139,10 +139,15 @@ function resultText(outcome: Awaited<ReturnType<typeof runTool>>): string {
   return `${text.slice(0, MAX_RESULT_CHARS)}\n[The result was cut here: it was ${text.length} characters. Ask for less at a time: filter, or name what you need.]`
 }
 
-/** What the person said, with the session as it stood when they said it. */
-function userMessage(text: string, host: AgentHost | null): string {
-  if (!host) return text
-  return `${text}\n\n<session>\n${JSON.stringify(describeState(host))}\n</session>`
+/**
+ * What the person said, with the session as it stood when they said it.
+ * `brief` is what the control they said it through adds: a message from the
+ * browser's Make row is a few words, and the row says what is wanted of them.
+ */
+function userMessage(text: string, host: AgentHost | null, brief?: string): string {
+  const said = brief ? `${text}\n\n<from-the-page>\n${brief}\n</from-the-page>` : text
+  if (!host) return said
+  return `${said}\n\n<session>\n${JSON.stringify(describeState(host))}\n</session>`
 }
 
 export class AgentChat {
@@ -175,9 +180,18 @@ export class AgentChat {
     this.conversation += 1
   }
 
-  /** Sends what the person said and works until the model has answered. Rejects with what went wrong. */
-  ask(text: string, signal: AbortSignal, onEvent: (event: ChatEvent) => void): Promise<AskOutcome> {
-    this.history.push({ role: 'user', content: userMessage(text, this.host()) })
+  /**
+   * Sends what the person said and works until the model has answered.
+   * Rejects with what went wrong. `brief` goes to the model with the words
+   * and is not the person's: what the control they wrote in asks for.
+   */
+  ask(
+    text: string,
+    signal: AbortSignal,
+    onEvent: (event: ChatEvent) => void,
+    brief?: string,
+  ): Promise<AskOutcome> {
+    this.history.push({ role: 'user', content: userMessage(text, this.host(), brief) })
     return this.run(signal, onEvent)
   }
 

@@ -8,6 +8,7 @@ import { FACTORY_SOUNDS, peakOf, type RenderPatchOptions } from '@kieranklaassen
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { CHAINS, PRESETS, renderSound } from './factory'
 import type { MadeSound } from './made-sounds'
+import { DRY_CHAIN, TRIAL_SECONDS, renderTrial } from './patch-meter'
 import {
   audioBytes,
   audioTransfers,
@@ -116,14 +117,36 @@ describe('renderJobKey', () => {
     expect(plain).not.toBe(renderJobKey({ kind: 'made', recipe: recipe({ patch: echoed }) }))
   })
 
+  it('names a trial by the devices of its patch, the category its phrase goes by, and what it is fed', () => {
+    const [first, second] = PRESETS
+    const plain = renderJobKey({ kind: 'trial', patch: first })
+    expect(plain).toMatch(/^trial:.*:none$/)
+    expect(plain).toBe(renderJobKey({ kind: 'trial', patch: first }))
+    expect(plain).not.toBe(renderJobKey({ kind: 'trial', patch: second }))
+    // A trial is not the preview of the same patch: it is longer, and at the level the patch leaves at.
+    expect(plain).not.toBe(renderJobKey({ kind: 'preset', patch: first }))
+    // What the trial does not read changes nothing: a patch tried and then saved under a name is the same audio.
+    expect(plain).toBe(renderJobKey({ kind: 'trial', patch: { ...first, id: 'made-x', name: 'Mine', description: 'Said anew.' } }))
+    // Its category decides the phrase it plays, and its devices what plays it.
+    const other = first.category === 'keys' ? 'pad' : 'keys'
+    expect(plain).not.toBe(renderJobKey({ kind: 'trial', patch: { ...first, category: other } }))
+    expect(plain).not.toBe(
+      renderJobKey({ kind: 'trial', patch: { ...first, effects: [...first.effects, { deviceId: 'tape-echo' }] } }),
+    )
+    const onPad = renderJobKey({ kind: 'trial', patch: CHAINS[0], feed: { key: 'sound:pad:1', audio: silence } })
+    expect(onPad).not.toBe(renderJobKey({ kind: 'trial', patch: CHAINS[0] }))
+    expect(onPad).not.toBe(renderJobKey({ kind: 'trial', patch: CHAINS[0], feed: { key: 'sound:bell:1', audio: silence } }))
+  })
+
   it('gives no name to a job on audio that has none: it is rendered each time', () => {
     const unnamed = { key: null, audio: silence }
     const jobs: RenderJob[] = [
       { kind: 'preset', patch: PRESETS[0], sample: unnamed },
       { kind: 'chain', patch: CHAINS[0], input: unnamed },
       { kind: 'made', recipe: recipe({ source: 7 }), source: unnamed },
+      { kind: 'trial', patch: CHAINS[0], feed: unnamed },
     ]
-    expect(jobs.map(renderJobKey)).toEqual([null, null, null])
+    expect(jobs.map(renderJobKey)).toEqual([null, null, null, null])
   })
 })
 
@@ -141,6 +164,26 @@ describe('runRenderJob', () => {
     expect(job.channels).toHaveLength(direct.channels.length)
     expect(peakOf(job.channels)).toBeGreaterThan(0.05)
     expect(job.channels[0]).toEqual(direct.channels[0])
+  })
+
+  it('renders a trial as the meter does: twelve seconds, as the patch leaves it', async () => {
+    const context = { sampleRate: 48000, compile }
+    const patch = PRESETS.find((preset) => preset.instrument.deviceId === BUILT_IN_INSTRUMENT)!
+    const viaJob = await runRenderJob({ kind: 'trial', patch }, context)
+    const direct = await renderTrial(patch, context)
+    expect(viaJob.channels[0].length).toBe(TRIAL_SECONDS * 48000)
+    expect(peakOf(viaJob.channels)).toBeGreaterThan(0)
+    expect(viaJob.channels[0]).toEqual(direct.channels[0])
+
+    // A chain's trial is fed what the job carries, and the chain with nothing in it gives that back.
+    const fed = Float32Array.from({ length: 48000 }, (_, i) => 0.25 * Math.sin((2 * Math.PI * 220 * i) / 48000))
+    const dry = await runRenderJob(
+      { kind: 'trial', patch: DRY_CHAIN, feed: { key: 'sound:tone:1', audio: { sampleRate: 48000, channels: [fed] } } },
+      context,
+    )
+    expect(dry.channels[0].length).toBe(TRIAL_SECONDS * 48000)
+    expect(dry.channels[0][12345]).toBeCloseTo(fed[12345], 5)
+    expect(dry.channels[0][48000 + 12345]).toBe(0)
   })
 
   it('fails for a sound the library does not have', async () => {
@@ -182,18 +225,28 @@ describe('compactAudio and compactJob', () => {
       { kind: 'preset', patch: PRESETS[0], sample: held },
       { kind: 'chain', patch: CHAINS[0], input: held },
       { kind: 'made', recipe: recipe({ source: 7 }), source: held },
+      { kind: 'trial', patch: CHAINS[0], feed: held },
     ]
     for (const job of jobs) {
       const compact = compactJob(job)
       expect(renderJobKey(compact)).toBe(renderJobKey(job))
       const audio =
-        compact.kind === 'preset' ? compact.sample : compact.kind === 'chain' ? compact.input : compact.kind === 'made' ? compact.source : undefined
+        compact.kind === 'preset'
+          ? compact.sample
+          : compact.kind === 'chain'
+            ? compact.input
+            : compact.kind === 'made'
+              ? compact.source
+              : compact.kind === 'trial'
+                ? compact.feed
+                : undefined
       expect(audio?.audio.channels[0].buffer.byteLength).toBe(40)
     }
     const plain: RenderJob[] = [
       { kind: 'sound', soundId: FACTORY_SOUNDS[0].id },
       { kind: 'preset', patch: PRESETS[0] },
       { kind: 'chain', patch: CHAINS[0], input: { key: null, audio: silence } },
+      { kind: 'trial', patch: PRESETS[0] },
     ]
     for (const job of plain) expect(compactJob(job)).toBe(job)
   })

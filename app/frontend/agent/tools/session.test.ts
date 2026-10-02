@@ -594,6 +594,82 @@ describe('get_picks and set_starred', () => {
   })
 })
 
+describe('set_agent_key', () => {
+  // The desktop app on a machine with no key anywhere it looks. No key is ever in the page, so none is here.
+  const none = { available: false, source: null, hint: null, automatic: true, passed: [], model: 'claude-test' } as const
+
+  it('says in a browser that the key is not the app’s, and changes nothing', async () => {
+    const host = createTestHost()
+    const report = await call(host, 'set_agent_key')
+    expect(report.desktop).toBe(false)
+    expect(report.note).toMatch(/^This is not the desktop app/)
+    expect(await refusal(host, 'set_agent_key', { automatic: false })).toMatch(
+      /^This is not the desktop app.* Nothing was changed\.$/,
+    )
+    expect(await refusal(host, 'set_agent_key', { lookAgain: true })).toMatch(/Nothing was changed\.$/)
+    expect(host.page.agentKey).toBeNull()
+  })
+
+  it('reports where the key came from and how it ends, and never the key', async () => {
+    const host = createTestHost()
+    host.page.agentKey = { ...none, available: true, source: 'shell', hint: '…0001' }
+    expect(await call(host, 'set_agent_key')).toEqual({
+      desktop: true,
+      available: true,
+      automatic: true,
+      source: 'shell',
+      found: "ANTHROPIC_API_KEY, as the person's login shell sets it",
+      hint: '…0001',
+      passed: [],
+      model: 'claude-test',
+    })
+  })
+
+  it('says what to do when there is no key, and what was left alone', async () => {
+    const host = createTestHost()
+    host.page.agentKey = { ...none, passed: ['login'] }
+    const report = await call(host, 'set_agent_key')
+    expect(report).toMatchObject({ desktop: true, available: false, automatic: true, passed: ['login'] })
+    expect(report.source).toBeUndefined()
+    expect(report.note).toContain('Being signed in to Claude Code does not count')
+    expect(report.note).toContain('Use key on clipboard')
+  })
+
+  it('says so while the app is still looking', async () => {
+    const host = createTestHost()
+    host.page.agentKey = 'looking'
+    expect(await call(host, 'set_agent_key')).toEqual({ desktop: true, looking: true })
+  })
+
+  it('switches the looking off and on, and looks again', async () => {
+    const host = createTestHost()
+    host.page.agentKey = none
+    const look = vi.spyOn(host, 'lookForAgentKey')
+
+    expect((await call(host, 'set_agent_key', { automatic: false })).automatic).toBe(false)
+    expect(look).toHaveBeenLastCalledWith(false)
+    expect((await call(host, 'set_agent_key', { automatic: true })).automatic).toBe(true)
+    expect(look).toHaveBeenLastCalledWith(true)
+
+    await call(host, 'set_agent_key', { lookAgain: true })
+    expect(look).toHaveBeenLastCalledWith(undefined)
+    expect(look).toHaveBeenCalledTimes(3)
+
+    // Reporting alone asks the app for nothing.
+    await call(host, 'set_agent_key')
+    expect(look).toHaveBeenCalledTimes(3)
+  })
+
+  it('takes no key and offers no way to give one', () => {
+    const tool = agentTool('set_agent_key')!
+    expect(Object.keys((tool.input as { properties: Record<string, unknown> }).properties).sort()).toEqual([
+      'automatic',
+      'lookAgain',
+    ])
+    expect(tool.description).toContain('No tool reads the key or is handed one')
+  })
+})
+
 describe('save_now', () => {
   it('asks the page to save and answers with the save state', async () => {
     const host = createTestHost()

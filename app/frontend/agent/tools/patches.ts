@@ -1,14 +1,30 @@
 // Instrument presets and effect chains: the browser's Presets and Chains
 // lists. The factory ones ship with the app; made ones are kept beside them
-// and load, preview and delete the same way.
+// and load, preview and delete the same way. Nothing that makes one through
+// these tools can hear it, so a patch is measured when it is saved, and can
+// be measured before (patch-meter.ts).
 
-import { capturePatchDevice, type Patch, type PatchDevice } from '@kieranklaassen/live-mix'
+import { capturePatchDevice, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
 import {
+  CHAIN_PREVIEW_INPUT_SECONDS,
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
 } from '@kieranklaassen/live-mix/dsp'
 
-import { checkPatch } from '@/audio/made-render'
+import { describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
+import { checkPatch, playsSample } from '@/audio/made-render'
+import {
+  DRY_CHAIN,
+  TRIAL_SECONDS,
+  TRIAL_SILENCE_DB,
+  chainEffect,
+  chainProblems,
+  presetProblems,
+  readTrial,
+  renderTrial,
+  trialReleaseSec,
+  type PatchReading,
+} from '@/audio/patch-meter'
 import { madePatchId } from '@/pages/live/made-library'
 
 import type { AgentHost } from '../host'
@@ -19,20 +35,24 @@ import {
   integer,
   list,
   object,
+  round,
   string,
   type AgentTool,
 } from '../tool'
 import { describeEffects } from './devices'
 import {
+  AUDIO_OFF,
   CHAIN_CATEGORY_IDS,
   CHANNEL_ARGUMENTS,
   PATCH_DEVICE,
   PRESET_CATEGORY_IDS,
+  SOUND_ID,
   activeSoundOf,
   allPatches,
   describeDevice,
   findDeviceDescriptor,
   findPatch,
+  findSound,
   needEngine,
   resolveChannel,
   type PatchEntry,
@@ -71,6 +91,135 @@ function saveId(host: AgentHost, type: 'preset' | 'chain', id: string | undefine
   if (existing.type !== type) fail(`"${id}" is a ${existing.type}, not a ${type}.`)
   return id
 }
+
+// Measuring -------------------------------------------------------------------------
+
+/** What a patch was tried on and how it read: the numbers a result carries. */
+interface Measured {
+  /** What it played or was fed, in words. */
+  on: string
+  peakDb: number
+  loudestDb: number
+  attackSec: number
+  /** Null when it still rang where the trial ended: `ringsLongerThanSec` says how long that was. */
+  ringSec: number | null
+  ringsLongerThanSec?: number
+  brightnessHz: number
+  /** Null for mono. */
+  widthDb: number | null
+  /** A chain: the dry sound it was fed, to set its own numbers against. */
+  dry?: { levelChangeDb: number; brightnessHz: number; widthDb: number | null }
+  /** Where it is outside what the factory patches keep to; empty when it would pass as one of them. */
+  problems: string[]
+}
+
+/** A trial that could not be run here, and why. */
+interface Unmeasured {
+  unmeasured: string
+}
+
+function isPresetPatch(patch: Patch): patch is PresetPatch {
+  return patch.instrument !== undefined
+}
+
+/** The sound a trial runs on: decoded by the engine, at its rate. */
+async function trialSound(host: AgentHost, soundId: number, seconds: number): Promise<{ soundId: number; audio: PlanarAudio; name: string }> {
+  const sound = findSound(host, soundId)
+  if (!host.engine()) fail(`Measuring on "${sound.name}" needs it decoded. ${AUDIO_OFF}`)
+  const loaded =
+    (await host.loadSample(sound.id, sound.url)) ?? fail(`"${sound.name}" could not be loaded.`)
+  return { soundId: sound.id, audio: planarFromSample(loaded.buffer, seconds), name: sound.name }
+}
+
+function trialAudio(host: AgentHost, patch: Patch, feed?: { soundId: number; audio: PlanarAudio }): Promise<PlanarAudio> {
+  return (
+    host.renderTrial?.(patch, feed) ??
+    renderTrial(patch, host.renderContext(), isPresetPatch(patch) ? { sample: feed?.audio } : { input: feed?.audio })
+  )
+}
+
+function readingNumbers(reading: PatchReading) {
+  return {
+    peakDb: round(reading.peakDb, 1),
+    loudestDb: round(reading.loudestDb, 1),
+    attackSec: round(reading.attackSec, 2),
+    ringSec: reading.ringSec === null ? null : round(reading.ringSec, 2),
+    ...(reading.ringsPastSec === undefined ? {} : { ringsLongerThanSec: round(reading.ringsPastSec, 1) }),
+    brightnessHz: Math.round(reading.brightnessHz),
+    widthDb: reading.widthDb === null ? null : round(reading.widthDb, 1),
+  }
+}
+
+/**
+ * Tries a patch and reads it: a preset on the phrase of its category, a
+ * chain on a dry electric piano, or either on `soundId`. A patch the app
+ * cannot render offline (a plug-in in it, a sample instrument with nothing
+ * to play) comes back unmeasured, with the reason.
+ */
+async function measurePatch(host: AgentHost, patch: Patch, soundId?: number): Promise<{ measured: Measured; silent: boolean } | Unmeasured> {
+  const devices = patch.instrument ? [patch.instrument, ...patch.effects] : patch.effects
+  const outside = devices.map((device) => device.deviceId).filter((deviceId) => !describeFactoryDevice(deviceId))
+  if (outside.length > 0) {
+    return { unmeasured: `${outside.join(', ')} ${outside.length === 1 ? 'runs' : 'run'} on a channel only, and a patch is measured from a render made beside the session.` }
+  }
+  if (isPresetPatch(patch)) {
+    // A granular synth or a sampler is tried on the sound named, else on the brush, as it will play once loaded.
+    const brush = host.state().brush
+    const plays = playsSample(patch) ? (soundId ?? (host.engine() ? brush?.id : undefined)) : undefined
+    if (playsSample(patch) && plays === undefined) {
+      return { unmeasured: `${patch.instrument.deviceId} plays a sample and there is none to play: give soundId, with audio running.` }
+    }
+    const feed = plays === undefined ? undefined : await trialSound(host, plays, Infinity)
+    const reading = readTrial(await trialAudio(host, patch, feed), trialReleaseSec(patch))
+    const phrase = presetPhrase(patch)
+    return {
+      silent: reading.peakDb < TRIAL_SILENCE_DB,
+      measured: {
+        on: `the ${patch.category} phrase (${phrase.notes.length} ${phrase.notes.length === 1 ? 'note' : 'notes'}, let go by ${round(trialReleaseSec(patch), 1)} s)${feed ? ` playing "${feed.name}"` : ''}, ${TRIAL_SECONDS} s`,
+        ...readingNumbers(reading),
+        problems: presetProblems(reading),
+      },
+    }
+  }
+  const feed = soundId === undefined ? undefined : await trialSound(host, soundId, CHAIN_PREVIEW_INPUT_SECONDS)
+  const release = trialReleaseSec(patch, { input: feed?.audio })
+  const [wet, dry] = await Promise.all([trialAudio(host, patch, feed), trialAudio(host, DRY_CHAIN, feed)])
+  const reading = readTrial(wet, release)
+  const dryReading = readTrial(dry, release)
+  const effect = chainEffect(wet, dry, reading, dryReading)
+  return {
+    silent: reading.peakDb < TRIAL_SILENCE_DB,
+    measured: {
+      on: `${feed ? `"${feed.name}"` : 'a dry electric piano'} for ${round(release, 1)} s, then left to ring to ${TRIAL_SECONDS} s`,
+      ...readingNumbers(reading),
+      dry: {
+        levelChangeDb: round(effect.levelChangeDb, 1),
+        brightnessHz: Math.round(effect.dryBrightnessHz),
+        widthDb: effect.dryWidthDb === null ? null : round(effect.dryWidthDb, 1),
+      },
+      problems: chainProblems(reading, effect),
+    },
+  }
+}
+
+/** Measures a patch about to be kept, and refuses one nothing comes out of. */
+async function measuredToKeep(host: AgentHost, patch: Patch, type: 'preset' | 'chain'): Promise<Measured | Unmeasured> {
+  let tried: Awaited<ReturnType<typeof measurePatch>>
+  try {
+    tried = await measurePatch(host, patch)
+  } catch (error) {
+    // The patch is sound (it was checked); what failed is the trial, and that does not stand in the way of keeping it.
+    return { unmeasured: `The trial failed: ${error instanceof Error ? error.message : String(error)}` }
+  }
+  if ('unmeasured' in tried) return tried
+  if (tried.silent) {
+    fail(`The ${type} is silent on ${tried.measured.on}, so it was not kept. ${tried.measured.problems[0]}`)
+  }
+  return tried.measured
+}
+
+const MEASURED =
+  'It comes back measured, since you cannot hear it: "measured" has level, attack, ring, brightness and width on a known phrase, and "problems" says where it is outside what the factory patches keep to (empty when it would pass as one). One nothing comes out of is refused. To change it, save again with its id.'
 
 const SAVE_COMMON = {
   id: string('Replace this made patch instead of saving a new one.'),
@@ -203,10 +352,65 @@ export const patchTools: AgentTool[] = [
     },
   },
   {
+    name: 'measure_patch',
+    title: 'Measure a preset or chain',
+    description:
+      `What a preset or a chain sounds like, in numbers, since you cannot hear it. Give patchId for one in the lists (a factory one of the same category is a reference to set your own against), or describe one (instrument and effects, or effects alone) to try it before you save it. A preset plays the phrase of its category for ${TRIAL_SECONDS} seconds as it leaves the patch; a chain is fed six seconds of a dry electric piano, or of soundId, and left to ring. Comes back with peak and loudest level in dBFS, attackSec, ringSec (how long it sounds on after the last note is let go; null with ringsLongerThanSec when it outlasts the trial), brightnessHz (where its energy sits: the factory presets run from about 200, dark, to 1,200, bright, with 500 in the middle), widthDb (side against mid: null is mono, the factory presets run from -12 to -3, above 0 it thins out on one speaker), for a chain "dry" (what it was fed, and how much louder it came out), and "problems": where it is outside what the factory patches keep to. Changes nothing.`,
+    area: 'patches',
+    input: object({
+      patchId: { ...PATCH_ID, description: 'Measure this preset or chain from list_patches. Instead of instrument and effects.' },
+      instrument: { ...PATCH_DEVICE, description: 'Try a preset not saved yet: its instrument. Leave out, with effects, to try a chain.' },
+      effects: list('The effects of the patch being tried, in signal order.', PATCH_DEVICE, { maxItems: 12 }),
+      category: string(
+        `For a preset being tried: its category, which decides the phrase it plays (${PRESET_CATEGORY_IDS.join(', ')}; default pad).`,
+      ),
+      soundId: {
+        ...SOUND_ID,
+        description: 'The sound a chain is fed instead of the dry piano, or the one a sample instrument (granular, sampler) plays. Needs audio running.',
+      },
+    }),
+    readOnly: true,
+    run: async (
+      args: { patchId?: string; instrument?: PatchDevice; effects?: PatchDevice[]; category?: string; soundId?: number },
+      host,
+    ) => {
+      const described = args.instrument !== undefined || args.effects !== undefined
+      if (args.patchId !== undefined && described) fail('Give patchId, or instrument and effects, not both.')
+      let entry: { patch: Patch; type: 'preset' | 'chain' }
+      if (args.patchId !== undefined) {
+        entry = findPatch(host, args.patchId)
+      } else {
+        if (!args.instrument && (args.effects ?? []).length === 0) {
+          fail('Nothing to measure: give patchId, or an instrument, or effects.')
+        }
+        if (args.instrument && !PRESET_CATEGORY_IDS.includes(args.category ?? 'pad')) {
+          fail(`There is no preset category "${args.category}". The categories are ${PRESET_CATEGORY_IDS.join(', ')}.`)
+        }
+        const patch = checkedPatch(host, {
+          id: 'trial',
+          name: 'Trial',
+          category: args.instrument ? (args.category ?? 'pad') : 'trial',
+          description: '',
+          ...(args.instrument ? { instrument: args.instrument } : {}),
+          effects: args.effects ?? [],
+        })
+        entry = { patch, type: args.instrument ? 'preset' : 'chain' }
+      }
+      const tried = await measurePatch(host, entry.patch, args.soundId)
+      if ('unmeasured' in tried) fail(`It cannot be measured: ${tried.unmeasured}`)
+      return {
+        ...(args.patchId !== undefined ? { patchId: entry.patch.id, name: entry.patch.name } : {}),
+        type: entry.type,
+        ...(isPresetPatch(entry.patch) ? { category: entry.patch.category } : {}),
+        measured: tried.measured,
+      }
+    },
+  },
+  {
     name: 'save_preset',
     title: 'Save an instrument preset',
     description:
-      'Keeps an instrument preset in the Presets list under "Made". Either describe it (instrument with params, then effects), or leave instrument out to capture what is on the Keys channel ("instrument") right now, knobs as they stand. Give id to replace a made preset.',
+      `Makes an instrument preset and keeps it in the Presets list under "Made": the person's own sound for an instrument, with its effects. Either describe it (instrument with params, then effects), or leave instrument out to capture what is on the Keys channel ("instrument") right now, knobs as they stand. Give id to replace a made preset. ${MEASURED}`,
     area: 'patches',
     input: object(
       {
@@ -249,17 +453,22 @@ export const patchTools: AgentTool[] = [
         instrument,
         effects: effects ?? [],
       })
+      const measured = await measuredToKeep(host, patch, 'preset')
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'presets' })
       await host.settle()
-      return { ...describePatch({ patch, type: 'preset', made: true }), where: 'Browser, Presets, Made' }
+      return {
+        ...describePatch({ patch, type: 'preset', made: true }),
+        where: 'Browser, Presets, Made',
+        ...('unmeasured' in measured ? measured : { measured }),
+      }
     },
   },
   {
     name: 'save_chain',
     title: 'Save an effect chain',
     description:
-      'Keeps an effect chain in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now. Give id to replace a made chain.',
+      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now. Give id to replace a made chain. ${MEASURED}`,
     area: 'patches',
     input: object(
       {
@@ -299,10 +508,15 @@ export const patchTools: AgentTool[] = [
         description: args.description ?? (args.id ? host.made.chain(args.id)?.description : undefined) ?? '',
         effects,
       })
+      const measured = await measuredToKeep(host, patch, 'chain')
       host.made.savePatch(patch)
       host.showBrowser({ mode: 'chains' })
       await host.settle()
-      return { ...describePatch({ patch, type: 'chain', made: true }), where: 'Browser, Chains, Made' }
+      return {
+        ...describePatch({ patch, type: 'chain', made: true }),
+        where: 'Browser, Chains, Made',
+        ...('unmeasured' in measured ? measured : { measured }),
+      }
     },
   },
   {

@@ -1658,18 +1658,43 @@ describe('LiveEngine live input', () => {
     await expect(live.measureRoundTripLatency()).rejects.toThrow(/Enable the live input/)
   })
 
-  it('asks the device for a stereo pair with voice processing off', () => {
+  it('plays to the system output until told a device, and moves there as it plays', async () => {
+    const { ctx, live } = await build()
+    expect(live.outputDeviceId).toBeNull()
+    // A browser that cannot choose an output says so, and the sound stays where it is.
+    await expect(live.setOutputDevice('interface')).rejects.toThrow(/system output only/)
+
+    const sink = ctx as unknown as { sinkId: string; setSinkId: (sinkId: string) => Promise<void> }
+    sink.sinkId = ''
+    sink.setSinkId = async (sinkId) => {
+      if (sinkId === 'gone') throw new DOMException('the device gone is not found.', 'NotFoundError')
+      sink.sinkId = sinkId
+    }
+    await live.setOutputDevice('interface')
+    expect(live.outputDeviceId).toBe('interface')
+    await expect(live.setOutputDevice('gone')).rejects.toThrow(/not found/)
+    expect(live.outputDeviceId).toBe('interface')
+    // Null is the system output again, which the browser spells as no sink at all.
+    await live.setOutputDevice(null)
+    expect(sink.sinkId).toBe('')
+    expect(live.outputDeviceId).toBeNull()
+  })
+
+  it('asks the device for a stereo pair and its shortest buffer, with voice processing off', () => {
     expect(liveInputConstraints()).toEqual({
       audio: {
         echoCancellation: false,
         noiseSuppression: false,
         autoGainControl: false,
+        // The shortest capture buffer the device has, where it has a choice.
+        latency: { ideal: 0 },
         channelCount: { ideal: 2 },
       },
       video: false,
     })
     expect(liveInputConstraints('usb-interface').audio).toMatchObject({
       deviceId: { exact: 'usb-interface' },
+      latency: { ideal: 0 },
     })
   })
 

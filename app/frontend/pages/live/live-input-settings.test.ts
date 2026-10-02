@@ -4,6 +4,7 @@ import {
   ASSUMED_INPUT_LATENCY_SEC,
   DEFAULT_INPUT_SETTINGS,
   INPUT_SETTINGS_KEY,
+  outputPath,
   readInputSettings,
   storeInputSettings,
   takeLatency,
@@ -68,6 +69,37 @@ describe('input settings', () => {
     }
     expect(readInputSettings(throwing)).toEqual(DEFAULT_INPUT_SETTINGS)
     expect(() => storeInputSettings(throwing, DEFAULT_INPUT_SETTINGS)).not.toThrow()
+  })
+})
+
+describe('the way out a round trip was timed through', () => {
+  const context = { sampleRate: 48000, baseLatencySec: 128 / 48000, outputLatencySec: 0.012 }
+
+  it('is the output device, its rate and the buffer it gave', () => {
+    expect(outputPath('interface', context)).toBe('interface@48000/128')
+    expect(outputPath(null, context)).toBe('system@48000/128')
+    expect(outputPath(null, null)).toBeNull()
+  })
+
+  it('is another one on another device, another buffer or another rate', () => {
+    const here = outputPath('interface', context)
+    expect(outputPath('speakers', context)).not.toBe(here)
+    expect(outputPath('interface', { ...context, baseLatencySec: 256 / 48000 })).not.toBe(here)
+    expect(outputPath('interface', { ...context, sampleRate: 96000 })).not.toBe(here)
+    // What the device adds after the buffer is filled in a moment after audio starts: the same way out.
+    expect(outputPath('interface', { ...context, outputLatencySec: 0 })).toBe(here)
+  })
+
+  it('is kept with the round trip, and a record from before it was kept still reads', () => {
+    const storage = memoryStorage()
+    const roundTrip = { deviceId: 'mic', sec: 0.0184, output: 'interface@48000/128' }
+    storeInputSettings(storage, { ...DEFAULT_INPUT_SETTINGS, roundTrip })
+    expect(readInputSettings(storage).roundTrip).toEqual(roundTrip)
+    const old = JSON.stringify({ roundTrip: { deviceId: 'mic', sec: 0.03 } })
+    expect(readInputSettings(memoryStorage({ [INPUT_SETTINGS_KEY]: old })).roundTrip).toEqual({
+      deviceId: 'mic',
+      sec: 0.03,
+    })
   })
 })
 

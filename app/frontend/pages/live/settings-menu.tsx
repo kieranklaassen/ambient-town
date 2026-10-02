@@ -9,10 +9,13 @@ import { createPortal } from 'react-dom'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import AudioRows, { type AudioSettings } from './audio-settings'
 import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
 import type { LinkAudioState } from '@/audio/link-sync'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
+import type { KeyPassed, KeySource } from '@/agent/desktop'
+import type { AgentKey } from './use-agent-key'
 import type { OutsideAgent } from './use-outside-agent'
 
 /** Ableton Link's two switches, as the panel shows them. */
@@ -50,6 +53,8 @@ interface SettingsMenuProps {
   onShortcuts: () => void
   /** The local bridge an agent outside the app comes in over. */
   outsideAgent: OutsideAgent
+  /** The API key the agent window runs on; left out where the app does not hold it (anywhere but the desktop app). */
+  agentKey?: AgentKey
   /** There is at least one stroke to take off the field. */
   canClear: boolean
   onClear: () => void
@@ -63,6 +68,8 @@ interface SettingsMenuProps {
    * cannot scale it). `restarts`: a size above 100 starts the page again here, and its info text says so.
    */
   displaySize?: { size: DisplaySize; onChange: (size: DisplaySize) => void; restarts?: boolean }
+  /** The output and input devices and the buffer; left out where there is no audio to set up. */
+  audio?: AudioSettings
 }
 
 /** What the info view says of each size. */
@@ -255,6 +262,168 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
   )
 }
 
+/** Where the key in use was found, in a few words. */
+const KEY_SOURCE: Record<KeySource, string> = {
+  given: 'Using the key you gave',
+  environment: 'Using ANTHROPIC_API_KEY, set where the app was started',
+  shell: 'Using ANTHROPIC_API_KEY from your shell',
+  'claude-code': 'Using the key in Claude Code’s settings',
+}
+
+/** The same at more length, for the info view. */
+const KEY_SOURCE_INFO: Record<KeySource, string> = {
+  given:
+    'the key you gave the app. It is kept in ~/.ambient-live/agent.json, which only your user can read, and comes before any key the app finds',
+  environment: 'the ANTHROPIC_API_KEY that was set where the app was started',
+  shell: 'the ANTHROPIC_API_KEY your login shell sets, in ~/.zshrc for instance',
+  'claude-code': 'the ANTHROPIC_API_KEY in the env of Claude Code’s settings, ~/.claude/settings.json',
+}
+
+/** What the app saw where a key could be and did not take. */
+const KEY_PASSED_INFO: Record<KeyPassed, string> = {
+  login: 'It found a Claude Code login and left it alone.',
+  gateway: 'It found a key that is for a gateway, not for Anthropic, and left it alone.',
+  admin: 'It found an admin key and left it alone: that cannot ask a model anything.',
+}
+
+/** Where the agent window's key stands, in a line under its switch. */
+export function agentKeyLine(key: Pick<AgentKey, 'status' | 'note'>): string {
+  if (key.note) return key.note
+  const { status } = key
+  if (!status) return 'Looking for a key…'
+  if (status.source) return `${KEY_SOURCE[status.source]} · ${status.hint ?? ''}`
+  return status.automatic ? 'No API key found on this computer.' : 'Not looking, and no key given.'
+}
+
+/** What the line under the switch is telling, at more length than the line has. */
+function agentKeyLineInfo({ status }: Pick<AgentKey, 'status'>): string {
+  if (!status) {
+    return 'The app is looking where an API key can be on this computer. It asks a login shell what it sets, which takes a moment.'
+  }
+  if (status.source) {
+    return `The agent window asks its model, ${status.model}, with ${KEY_SOURCE_INFO[status.source]}. The key goes to Anthropic and nowhere else, and only its last four characters are shown.`
+  }
+  if (!status.automatic) {
+    return 'The switch is off, so the app looks nowhere, and it was given no key: the agent window cannot talk. Use key on clipboard gives it one.'
+  }
+  return infoText(
+    'The app found no API key in ANTHROPIC_API_KEY, in your login shell or in Claude Code’s settings. A Claude Code login is not one: Anthropic keeps it for Claude Code.',
+    ...status.passed.filter((passed) => passed !== 'login').map((passed) => KEY_PASSED_INFO[passed]),
+    'Copy a key from the Claude Console and press Use key on clipboard.',
+  )
+}
+
+/**
+ * The agent window's key, in the desktop app: whether the app looks for one
+ * on this computer, where the one in use came from, and a key of the person's
+ * own from the clipboard. The key itself is never here; the shell holds it.
+ */
+function AgentKeyRows({ agentKey }: { agentKey: AgentKey }) {
+  const { status } = agentKey
+  const automatic = status?.automatic ?? true
+  return (
+    <>
+      <p
+        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps(
+          'Agent key',
+          'The Anthropic API key the agent window asks its model with. The app looks for one on this computer so that nothing has to be set up, and the key never leaves it except to ask Anthropic for an answer.',
+        )}
+      >
+        Agent key
+      </p>
+      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Agent key">
+        {[true, false].map((on) => (
+          <button
+            key={String(on)}
+            type="button"
+            role="radio"
+            aria-checked={automatic === on}
+            disabled={!status}
+            onClick={() => agentKey.setAutomatic(on)}
+            title={
+              on
+                ? 'Look for an Anthropic API key on this computer and use it for the agent window'
+                : 'Look nowhere: use only a key given to the app'
+            }
+            className={`al-cell w-[90px] last:border-r-0 ${automatic === on ? 'al-cell--on' : ''}`}
+            data-testid={`agent-key-${on ? 'automatic' : 'off'}`}
+            {...infoProps(
+              on ? 'Find a key' : 'Do not look',
+              on
+                ? infoText(
+                    'The app looks for an Anthropic API key on this computer and uses it for the agent window: ANTHROPIC_API_KEY where the app was started and in your login shell, then Claude Code’s settings. A key you gave the app comes first.',
+                    automatic && 'It is on.',
+                  )
+                : infoText(
+                    'The app looks nowhere for a key. Only one you gave it with Use key on clipboard is used.',
+                    !automatic && 'It is off.',
+                  ),
+            )}
+          >
+            {on ? 'Automatic' : 'Off'}
+          </button>
+        ))}
+      </div>
+      <p
+        className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+        role="status"
+        data-testid="agent-key-status"
+        data-source={status?.source ?? ''}
+        {...infoProps('Agent key', agentKeyLineInfo(agentKey))}
+      >
+        {agentKeyLine(agentKey)}
+      </p>
+      {automatic && (
+        <button
+          type="button"
+          onClick={agentKey.lookAgain}
+          disabled={agentKey.busy || !status}
+          className="al-tab w-full"
+          title="Look again for an API key on this computer"
+          data-testid="agent-key-look"
+          {...infoProps(
+            'Look again',
+            'Looks again where a key can be, for instance after you have set ANTHROPIC_API_KEY in your shell. The app also looks each time it starts.',
+          )}
+        >
+          Look again
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={agentKey.useClipboard}
+        disabled={agentKey.busy || !status}
+        className="al-tab w-full"
+        title="Keep the API key you have copied as the app’s own"
+        data-testid="agent-key-clipboard"
+        {...infoProps(
+          'Use key on clipboard',
+          'Keeps the API key you have copied as the app’s own and uses it ahead of any it finds. The app reads the clipboard itself, so the key is never on the page; it is kept in ~/.ambient-live/agent.json, which only your user can read.',
+        )}
+      >
+        Use key on clipboard
+      </button>
+      {status?.source === 'given' && (
+        <button
+          type="button"
+          onClick={agentKey.forget}
+          disabled={agentKey.busy}
+          className="al-tab w-full"
+          title="Take the key you gave out of the app’s file"
+          data-testid="agent-key-forget"
+          {...infoProps(
+            'Forget given key',
+            'Takes the key you gave out of the app’s file. The agent window goes back to a key the app finds, when Automatic is on.',
+          )}
+        >
+          Forget given key
+        </button>
+      )}
+    </>
+  )
+}
+
 /**
  * The header's last cell and the panel it opens: the colour scheme, the
  * shortcut sheet, the outside agent, clearing the field and, signed in, signing out. The header clips what
@@ -268,12 +437,14 @@ export default function SettingsMenu({
   onSchemeChange,
   onShortcuts,
   outsideAgent,
+  agentKey,
   canClear,
   onClear,
   account = null,
   onSignOut,
   link,
   displaySize,
+  audio,
 }: SettingsMenuProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -328,8 +499,10 @@ export default function SettingsMenu({
 
   // Tab and the arrows walk the rows and stay in the panel; Escape is the page's own dismiss key.
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    // In a list of devices the arrows pick a device; Tab still moves on.
+    if (event.target instanceof HTMLSelectElement && event.key !== 'Tab') return
     const rows = [
-      ...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)'),
+      ...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)'),
     ]
     const next = panelFocusStep(
       event.key,
@@ -362,7 +535,7 @@ export default function SettingsMenu({
           'Settings',
           open
             ? infoText('Closes the settings panel. A press anywhere outside it does the same.', keyLine('overlay.dismiss'))
-            : 'Opens a panel with the colour scheme, the list of keyboard shortcuts, Clear field and Sign out.',
+            : 'Opens a panel with the colour scheme, the audio devices and buffer, the list of keyboard shortcuts, Clear field and Sign out.',
         )}
       >
         Settings
@@ -380,7 +553,7 @@ export default function SettingsMenu({
             data-testid="settings-panel"
             {...infoProps(
               'Settings',
-              'The colour scheme, the list of keyboard shortcuts, clearing the field and signing out. Tab and the arrow keys move through the rows; Esc or a press outside closes the panel.',
+              'The colour scheme, the audio devices and buffer, the list of keyboard shortcuts, clearing the field and signing out. Tab and the arrow keys move through the rows; Esc or a press outside closes the panel.',
             )}
           >
             <p
@@ -425,6 +598,7 @@ export default function SettingsMenu({
                 </div>
               </>
             )}
+            {audio && <AudioRows audio={audio} />}
             {link && (
               <>
                 <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
@@ -491,6 +665,7 @@ export default function SettingsMenu({
               <kbd className="font-mono text-[10px] text-al-dim">?</kbd>
             </button>
             <OutsideAgentRows agent={outsideAgent} />
+            {agentKey && <AgentKeyRows agentKey={agentKey} />}
             <button
               type="button"
               onClick={() => run(onClear)}
