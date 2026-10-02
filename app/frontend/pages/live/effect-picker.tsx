@@ -61,7 +61,7 @@ export const CHANNEL_FITS: Record<DeviceChannel, readonly DeviceCategory[]> = {
   instrument: ['reverb', 'delay', 'modulation', 'texture', 'pitch'],
   sound: ['reverb', 'delay', 'modulation', 'texture', 'pitch'],
   input: ['dynamics', 'eq', 'reverb', 'delay'],
-  master: ['dynamics', 'eq', 'reverb', 'spatial', 'utility'],
+  master: ['dynamics', 'eq', 'spatial', 'utility', 'reverb'],
 }
 
 /** The head over the effects that suit a channel. */
@@ -222,9 +222,15 @@ export function effectResults({
 
   const groups: EffectGroup[] = []
   if (forChannel) {
-    const fits = new Set<DeviceCategory>(CHANNEL_FITS[channel])
+    const order = CHANNEL_FITS[channel]
+    const fits = new Set<DeviceCategory>(order)
+    const fitting = named.filter((entry) => fits.has(entry.row.category))
+    // With nothing typed the kinds come in the table's order (a master's dynamics before its reverbs); a search keeps best first.
+    if (queryWords(query).length === 0) {
+      fitting.sort((a, b) => order.indexOf(a.row.category) - order.indexOf(b.row.category))
+    }
     groups.push(
-      { key: 'fits', label: FITS_HEAD[channel], rows: named.filter((entry) => fits.has(entry.row.category)) },
+      { key: 'fits', label: FITS_HEAD[channel], rows: fitting },
       { key: 'rest', label: 'Everything else', rows: named.filter((entry) => !fits.has(entry.row.category)) },
     )
   } else {

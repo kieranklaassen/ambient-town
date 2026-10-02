@@ -139,7 +139,7 @@ export function describeState(host: AgentHost) {
 }
 
 const PICK_KEY_FORMS =
-  '"device:<deviceId>" for an effect or an instrument, "preset:<deviceId>:<preset name>" for one of a device\'s own presets, "sound:<soundId>" for a sound of the browser, "chain:<patchId>" for a chain'
+  '"device:<deviceId>" for an effect or an instrument, "preset:<deviceId>:<preset name>" for one of a device\'s own presets, "sound:<patchId>" for a preset of the browser\'s Presets list, "chain:<patchId>" for a chain, "sample:<soundId>" for a sample of the browser (a local file is "sample:local:<file name>", since its id is new on every visit)'
 
 /** Refuses a key that names nothing in the app, so a star never points at something that is not there. */
 function checkPickKey(host: AgentHost, key: string): void {
@@ -154,10 +154,14 @@ function checkPickKey(host: AgentHost, key: string): void {
         id.startsWith(`${device.id}:`) && id.slice(device.id.length + 1) in (device.presets ?? {}),
     )
     if (!known) fail(`"${key}" names no preset of a device. See get_device for a device's presets.`)
-  } else if (kind === 'sound' && /^\d+$/.test(id)) {
-    findSound(host, Number(id))
+  } else if (kind === 'sound' && id) {
+    if (findPatch(host, id).type !== 'preset') fail(`"${id}" is a chain, not a preset.`)
   } else if (kind === 'chain' && id) {
     if (findPatch(host, id).type !== 'chain') fail(`"${id}" is a preset, not a chain.`)
+  } else if (kind === 'sample' && /^\d+$/.test(id)) {
+    findSound(host, Number(id))
+  } else if (kind === 'sample' && id.startsWith('local:') && id.length > 'local:'.length) {
+    // A local file is starred under its name; whether the folder is open now does not matter to the star.
   } else {
     fail(`"${key}" is not a key. A key is ${PICK_KEY_FORMS}.`)
   }
@@ -288,7 +292,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_picks',
     title: 'Read what is starred and what was picked lately',
     description:
-      `What the pickers' Starred and Recent chips hold: the keys the person (or you) starred, and the last things added or loaded from a picker, newest first. They are the person's own, kept in the browser like the colour scheme, not in the arrangement. A key is ${PICK_KEY_FORMS}.`,
+      `What the Starred and Recent chips of the pickers and of the browser's lists hold: the keys the person (or you) starred, and the last things added or loaded there, newest first. They are the person's own, kept in the browser like the colour scheme, not in the arrangement. A key is ${PICK_KEY_FORMS}.`,
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -298,7 +302,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_starred',
     title: 'Star something, or take its star off',
     description:
-      `Puts a star on an effect, an instrument, a preset, a sound or a chain, or takes it off: the star cell of its row in a picker. Starred things show under the Starred chip. It changes nothing in the music. A key is ${PICK_KEY_FORMS}. Returns what is starred now.`,
+      `Puts a star on an effect, an instrument, a preset, a chain or a sample, or takes it off: the star of its row in a picker or in the browser's lists. Starred things show under the Starred chip. It changes nothing in the music. A key is ${PICK_KEY_FORMS}. Returns what is starred now.`,
     area: 'session',
     input: object(
       {
