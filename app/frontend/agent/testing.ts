@@ -14,6 +14,7 @@ import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
@@ -62,6 +63,8 @@ export interface TestHostOptions {
   account?: string
   engine?: LiveEngine | null
   storage?: StorageLike | null
+  /** What the header's meter reads; nothing measured unless a test says. */
+  performance?: PerformanceReading
 }
 
 export interface TestHost extends AgentHost {
@@ -261,6 +264,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       sampleRate: engine?.context.sampleRate ?? 48_000,
       compile: compileFromDisk,
     }),
+    performance: () => options.performance ?? EMPTY_PERFORMANCE,
     startAudio: async () => {
       log.push('start audio')
       page.audio = engine

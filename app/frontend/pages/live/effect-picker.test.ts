@@ -52,8 +52,12 @@ describe('effectRows', () => {
     expect(shimmer).toMatchObject({ name: 'Shimmer', kind: 'Reverb', plugin: false, format: null, maker: null })
     expect(shimmer.controls).toContain('Mix')
     expect(shimmer.presets.length).toBeGreaterThan(0)
-    // One the library has no sentence for has none here either.
-    expect(ROWS.find((row) => row.id === 'dattorro')!.description).toBeNull()
+    // A row says what the library says of its device, and nothing where the library has no sentence.
+    for (const row of ROWS) {
+      const descriptor = STOCK_WASM_DEVICES.find((device) => device.id === row.id)!
+      expect(row.description, row.id).toBe(descriptor.description ?? null)
+    }
+    expect(effectRows([{ ...STOCK_WASM_DEVICES.find(isInsertDevice)!, description: undefined }])[0].description).toBeNull()
   })
 })
 

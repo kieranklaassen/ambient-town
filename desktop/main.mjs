@@ -38,6 +38,7 @@ import {
 import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/native/shell'
 
 import { startBridge } from '../bridge/server.mjs'
+import { UsageMeter } from './usage.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -357,6 +358,8 @@ function holdCloseForPage(window) {
   window.on('closed', () => ipcMain.removeListener('ambient-live:flushes', onListening))
 }
 
+const usage = new UsageMeter()
+
 if (!app.requestSingleInstanceLock()) {
   // Two copies would write the same storage and scan the same plug-in list.
   app.quit()
@@ -371,6 +374,12 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.on('ambient-live:desktop', (event) => {
     event.returnValue = fromApp(event.senderFrame?.url) ? desktop : null
   })
+
+  // What the page's CPU and memory meter cannot see of itself: the app's
+  // processes, the plug-in host's process and the computer.
+  ipcMain.handle('ambient-live:metrics', (event) =>
+    fromApp(event.senderFrame?.url) ? usage.read(app.getAppMetrics(), pluginHost?.pid) : null,
+  )
 
   app.on('window-all-closed', () => app.quit())
 
