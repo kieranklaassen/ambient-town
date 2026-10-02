@@ -1,0 +1,801 @@
+// @vitest-environment jsdom
+//
+// The bottom bar's two pickers: the Add effect cell at the end of a chain and
+// the Instrument block's instrument and preset picker. They run on the real
+// engine over the library's recording mocks, with small stand-in devices in
+// its registry, so adding and loading go the way they do in the page: through
+// the arrangement's document where the chain is in it.
+
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import type { DeviceChangeListener, DeviceDescriptor } from '@kieranklaassen/live-mix'
+import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import { LiveMixProvider } from '@kieranklaassen/live-mix/react'
+import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
+
+import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import type { DeviceChannel } from '@/pages/live/device-strip'
+import EffectChain, { CHANNEL_FITS } from '@/pages/live/effect-picker'
+import type { PresetPreview } from '@/pages/live/instrument-picker'
+import InstrumentRack from '@/pages/live/instrument-rack'
+import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, resetPickPrefs } from '@/pages/live/pick-prefs'
+
+vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
+
+afterEach(() => {
+  cleanup()
+  window.localStorage.clear()
+  resetPickPrefs()
+})
+
+const here = dirname(fileURLToPath(import.meta.url))
+let engineModule: WebAssembly.Module
+let dattorroModule: WebAssembly.Module
+
+const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
+  (context as unknown as MockAudioContext).createWorkletNode(name, options) as unknown as AudioWorkletNode
+
+beforeAll(async () => {
+  engineModule = await WebAssembly.compile(await readFile(join(here, '../audio/engine.wasm')))
+  dattorroModule = await WebAssembly.compile(
+    await readFile(join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm/dattorro.wasm')),
+  )
+})
+
+async function buildEngine() {
+  const { LiveEngine } = await import('@/audio/live-engine')
+  const ctx = createMockContext({ sampleRate: 48000 })
+  const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, {
+    instrument: { wasm: engineModule, createNode: mockNodeFactory },
+    plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+  })
+  return { ctx, live }
+}
+
+const AMOUNT = { id: 0, name: 'Amount', min: 0, max: 1, default: 0.5, taper: 'linear', unit: '' } as const
+
+/** A registry device that needs no module: a gain node with one knob, which tells when the knob moves. */
+function registerFake(
+  live: LiveEngine,
+  ctx: MockAudioContext,
+  id: string,
+  name: string,
+  category: DeviceDescriptor['category'],
+  extra: Partial<DeviceDescriptor> = {},
+) {
+  // The engines of a test file share the library's registry.
+  if (live.engine.devices.has(id)) live.engine.devices.unregister(id)
+  live.engine.devices.register({
+    id,
+    name,
+    kind: 'wasm',
+    category,
+    version: 1,
+    params: { amount: AMOUNT },
+    ...extra,
+    create: async (_context, options) => {
+      const node = ctx.createGain() as unknown as AudioNode
+      let amount = options.params?.amount ?? AMOUNT.default
+      const listeners = new Set<DeviceChangeListener>()
+      return {
+        id,
+        input: node,
+        output: node,
+        params: { amount: AMOUNT },
+        setParam: (_name: string, value: number) => {
+          amount = value
+          for (const listener of listeners) listener({ type: 'param', name: 'amount', value })
+        },
+        getParam: () => amount,
+        onChange: (listener: DeviceChangeListener) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        bypass: false,
+        latencySec: 0,
+        dispose: vi.fn(),
+        noteOn: vi.fn(),
+        noteOff: vi.fn(),
+      }
+    },
+  })
+}
+
+const search = () => screen.getByTestId('pick-search') as HTMLInputElement
+const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } })
+const press = (field: HTMLElement, key: string, shiftKey = false) =>
+  act(async () => {
+    fireEvent.keyDown(field, { key, shiftKey })
+  })
+/** The effect picker's rows, top to bottom, by registry id. */
+const rows = () =>
+  [...screen.getByTestId('pick-list').querySelectorAll('[role="option"]')].map((row) =>
+    row.getAttribute('data-testid')!.replace('pick-row-', ''),
+  )
+const cursorRow = () =>
+  screen.getByTestId('pick-list').querySelector('[role="option"][aria-selected="true"]')?.getAttribute('data-testid')
+/** The rows under a group's head. */
+const groupRows = (key: string) =>
+  [...screen.getByTestId(`pick-group-${key}`).parentElement!.querySelectorAll('[role="option"]')].map((row) =>
+    row.getAttribute('data-testid')!.replace('pick-row-', ''),
+  )
+
+const CHAINS = {
+  instrument: { label: 'Keys', after: 'Sine' },
+  master: { label: 'Master', after: 'Reverb' },
+  input: { label: 'Mic', after: undefined },
+} as const
+
+/** A channel's chain with its Add effect cell, as the device strip draws it. */
+function Chain({ live, channel }: { live: LiveEngine; channel: keyof typeof CHAINS }) {
+  const strip =
+    channel === 'master' ? live.engine.master : channel === 'input' ? live.input : live.synth
+  return (
+    <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
+      <EffectChain
+        strip={strip}
+        live={live}
+        channel={channel satisfies DeviceChannel}
+        channelLabel={CHAINS[channel].label}
+        after={CHAINS[channel].after}
+        pinned={channel === 'master' ? MASTER_PINNED_INSERTS : 0}
+        data-testid={`${channel}-chain`}
+      />
+    </LiveMixProvider>
+  )
+}
+
+/** The engine with three effects of its own kinds, one of them with presets and a description. */
+async function withEffects() {
+  const made = await buildEngine()
+  registerFake(made.live, made.ctx, 'echo', 'Echo', 'delay', {
+    description: 'Repeats what it is given.',
+    presets: { Slap: { amount: 0.2 }, Dub: { amount: 0.8 } },
+  })
+  registerFake(made.live, made.ctx, 'qwert', 'Qwert', 'dynamics')
+  registerFake(made.live, made.ctx, 'fuzz', 'Fuzz', 'drive')
+  return made
+}
+
+const insertable = (live: LiveEngine) =>
+  live.engine.devices.list().filter((d) => d.category !== 'instrument' && !d.unavailable)
+
+describe('The Add effect picker', () => {
+  it('opens from the cell as a dialog with the search focused, and counts every effect', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    const cell = screen.getByTestId('instrument-chain-add')
+    expect(cell.getAttribute('title')).toContain('Keys')
+    fireEvent.click(cell)
+    expect(cell.getAttribute('aria-expanded')).toBe('true')
+    const panel = screen.getByRole('dialog', { name: 'Add an effect to Keys' })
+    expect(panel.id).toBe(cell.getAttribute('aria-controls'))
+    expect(document.activeElement).toBe(search())
+    expect(search().getAttribute('placeholder')).toBe('Search effects')
+    // Every effect of the registry, counted there and not written down.
+    const total = insertable(live).length
+    expect(rows()).toHaveLength(total)
+    expect(screen.getByTestId('pick-search-count').textContent).toBe(String(total))
+    expect(screen.getByTestId('instrument-chain-add-context-all').textContent).toBe(`All${total}`)
+    // The results are a listbox the search field drives.
+    const list = screen.getByRole('listbox', { name: 'Effects' })
+    expect(search().getAttribute('aria-controls')).toBe(list.id)
+    expect(search().getAttribute('aria-activedescendant')).toBe(list.querySelector('[aria-selected="true"]')!.id)
+    // Nothing of a plug-in host here, so no chips for it.
+    expect(screen.queryByTestId('instrument-chain-add-context-builtin')).toBeNull()
+  })
+
+  it('narrows as a name is typed, lights the letters it found and counts what is left', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    type(search(), 'qwe')
+    expect(rows()).toEqual(['qwert'])
+    expect(screen.getByTestId('pick-search-count').textContent).toBe(`1 of ${insertable(live).length}`)
+    const found = screen.getByTestId('pick-row-qwert').querySelector('mark')!
+    expect(found.textContent).toBe('Qwe')
+    // The kinds count what the search leaves; one with nothing cannot be pressed.
+    const kind = (name: string) => screen.getByTestId(`instrument-chain-add-kind-${name}`) as HTMLButtonElement
+    expect(kind('dynamics').textContent).toBe('Dynamics1')
+    expect(kind('dynamics').disabled).toBe(false)
+    expect(kind('delay').textContent).toBe('Delay0')
+    expect(kind('delay').disabled).toBe(true)
+  })
+
+  it('narrows to a kind with its chip, and clears it with a second click', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const all = rows().length
+    const drive = screen.getByTestId('instrument-chain-add-kind-drive')
+    const drives = insertable(live).filter((d) => d.category === 'drive').map((d) => d.id)
+    expect(drive.textContent).toBe(`Drive${drives.length}`)
+    fireEvent.click(drive)
+    expect(drive.getAttribute('aria-pressed')).toBe('true')
+    expect(rows().sort()).toEqual([...drives].sort())
+    fireEvent.click(drive)
+    expect(drive.getAttribute('aria-pressed')).toBe('false')
+    expect(rows()).toHaveLength(all)
+  })
+
+  it('puts what suits the channel first and everything else under it, until For is switched off', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="master" />)
+    fireEvent.click(screen.getByTestId('master-chain-add'))
+    const chip = screen.getByTestId('master-chain-add-for')
+    expect(chip.textContent).toBe('For Master')
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    const fits = new Set<string>(CHANNEL_FITS.master)
+    const all = insertable(live)
+    expect(screen.getByTestId('pick-group-fits').textContent).toContain('Fits a master')
+    expect(groupRows('fits').sort()).toEqual(all.filter((d) => fits.has(d.category)).map((d) => d.id).sort())
+    expect(screen.getByTestId('pick-group-rest').textContent).toContain('Everything else')
+    expect(groupRows('rest').sort()).toEqual(all.filter((d) => !fits.has(d.category)).map((d) => d.id).sort())
+    // The dynamics suit a master, the delay does not: both are listed.
+    expect(groupRows('fits')).toContain('qwert')
+    expect(groupRows('rest')).toContain('echo')
+    // Off, the effects are under their kinds.
+    fireEvent.click(chip)
+    expect(screen.queryByTestId('pick-group-fits')).toBeNull()
+    expect(groupRows('kind:Delay')).toContain('echo')
+    expect(rows()).toHaveLength(all.length)
+  })
+
+  it('shows the row under the cursor: kind, description where there is one, controls and presets', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="master" />)
+    fireEvent.click(screen.getByTestId('master-chain-add'))
+    type(search(), 'echo')
+    const detail = screen.getByTestId('pick-detail')
+    expect(detail.textContent).toContain('Echo')
+    expect(detail.textContent).toContain('Delay · built in')
+    expect(detail.textContent).toContain('Repeats what it is given.')
+    expect(detail.textContent).toContain('ControlsAmount')
+    expect(detail.textContent).toContain('Presets2')
+    expect(within(detail).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Slap', 'Dub'])
+    // One with no description and no presets shows neither, and nothing made up in their place.
+    type(search(), 'qwert')
+    expect(detail.textContent).toContain('Dynamics · built in')
+    expect(detail.textContent).not.toContain('Presets')
+    expect(detail.querySelector('ul')).toBeNull()
+    // The action names the channel and what the effect comes after.
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Master, after Reverb')
+    expect(detail.textContent).toContain('adds and keeps this open')
+  })
+
+  it('finds an effect by a control of its own, and says which', async () => {
+    const { live, ctx } = await withEffects()
+    registerFake(live, ctx, 'wobble', 'Wobble', 'modulation', {
+      params: { amount: { ...AMOUNT, name: 'Flutter depth' } },
+    })
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    type(search(), 'flutter')
+    expect(groupRows('deep')).toContain('wobble')
+    expect(screen.getByTestId('pick-group-deep').textContent).toContain('Found in a control')
+    expect(screen.getByTestId('pick-found-wobble').textContent).toContain('Flutter depth')
+    expect(screen.getByTestId('pick-found-wobble').querySelector('mark')!.textContent).toBe('Flutter')
+  })
+
+  it('walks the rows with the arrows, and return adds the one under the cursor and closes', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    const cell = screen.getByTestId('instrument-chain-add')
+    fireEvent.click(cell)
+    const order = rows()
+    expect(cursorRow()).toBe(`pick-row-${order[0]}`)
+    await press(search(), 'ArrowDown')
+    await press(search(), 'ArrowDown')
+    expect(cursorRow()).toBe(`pick-row-${order[2]}`)
+    await press(search(), 'ArrowUp')
+    expect(cursorRow()).toBe(`pick-row-${order[1]}`)
+    expect(search().getAttribute('aria-activedescendant')).toBe(screen.getByTestId(`pick-row-${order[1]}`).id)
+    // At the top the cursor stays.
+    await press(search(), 'ArrowUp')
+    await press(search(), 'ArrowUp')
+    expect(cursorRow()).toBe(`pick-row-${order[0]}`)
+
+    type(search(), 'echo')
+    await press(search(), 'Enter')
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+    expect(document.activeElement).toBe(cell)
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
+    // In the arrangement, so saved, and one undo takes it off.
+    const saved = () => live.document.score.tracks.find((track) => track.id === 'synth')!.strip.inserts
+    expect(saved().map((device) => device.deviceId)).toEqual(['echo'])
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(live.synth.strip.inserts).toEqual([])
+  })
+
+  it('keeps the panel open on shift and return, to add one after another', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    type(search(), 'echo')
+    await press(search(), 'Enter', true)
+    expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
+    // The action now names the effect that was just added.
+    type(search(), 'fuzz')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Keys, after Echo')
+    await press(search(), 'Enter', true)
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo', 'fuzz']))
+    expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
+  })
+
+  it('adds on a double-click and on the action, and names an empty chain plainly', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Mic')
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByTestId('pick-row-qwert'))
+    })
+    expect(screen.queryByTestId('input-chain-add-panel')).toBeNull()
+    // The mic's chain is not in the arrangement: the device is made and inserted here.
+    await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert']))
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-echo'))
+    expect(cursorRow()).toBe('pick-row-echo')
+    expect(live.input.strip.inserts).toHaveLength(1)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('pick-action'))
+    })
+    await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert', 'echo']))
+  })
+
+  it('says so when an effect cannot be made, and leaves the chain as it was', async () => {
+    const { live, ctx } = await withEffects()
+    registerFake(live, ctx, 'broken', 'Broken', 'drive')
+    const broken = live.engine.devices.describe('broken')
+    live.engine.devices.register(
+      { ...broken, create: () => Promise.reject(new Error('no module')) },
+      { replace: true },
+    )
+    render(<Chain live={live} channel="input" />)
+    fireEvent.click(screen.getByTestId('input-chain-add'))
+    type(search(), 'broken')
+    await press(search(), 'Enter')
+    await waitFor(() =>
+      expect(screen.getByTestId('input-chain-add-error').textContent).toBe('Broken could not be added: no module'),
+    )
+    expect(live.input.strip.inserts).toEqual([])
+    expect((screen.getByTestId('input-chain-add') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('closes on escape with the focus back on the cell, and on a press outside', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    const cell = screen.getByTestId('instrument-chain-add')
+    fireEvent.click(cell)
+    await press(search(), 'Escape')
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+    expect(cell.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(cell)
+    fireEvent.click(cell)
+    // A press inside keeps it.
+    fireEvent.pointerDown(screen.getByTestId('pick-detail'))
+    expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
+    expect(live.synth.strip.inserts).toEqual([])
+  })
+
+  it('sends a letter typed anywhere in the panel to the search field, and keeps the page’s keys out', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const pageKeys = vi.fn()
+    window.addEventListener('keydown', pageKeys)
+    try {
+      const chip = screen.getByTestId('instrument-chain-add-context-all')
+      chip.focus()
+      expect(document.activeElement).toBe(chip)
+      fireEvent.keyDown(chip, { key: 'e' })
+      expect(document.activeElement).toBe(search())
+      // Space on a chip presses the chip; return there is the chip's too.
+      chip.focus()
+      fireEvent.keyDown(chip, { key: ' ' })
+      expect(document.activeElement).toBe(chip)
+      await press(chip, 'Enter')
+      expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
+      expect(live.synth.strip.inserts).toEqual([])
+      expect(pageKeys).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', pageKeys)
+    }
+  })
+
+  it('stars a row without picking it, lists it under Starred, and remembers it', async () => {
+    const { live } = await withEffects()
+    const { unmount } = render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const star = () => screen.getByTestId('pick-star-echo')
+    expect(star().getAttribute('aria-pressed')).toBe('false')
+    expect(star().getAttribute('title')).toContain('Star Echo')
+    fireEvent.click(star())
+    expect(star().getAttribute('aria-pressed')).toBe('true')
+    // The star did not add the effect or close the panel.
+    expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
+    expect(live.synth.strip.inserts).toEqual([])
+    expect(JSON.parse(window.localStorage.getItem(STARRED_STORAGE_KEY)!)).toEqual(['device:echo'])
+
+    const starred = screen.getByTestId('instrument-chain-add-context-starred')
+    expect(starred.textContent).toBe('Starred1')
+    fireEvent.click(starred)
+    expect(starred.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('instrument-chain-add-context-all').getAttribute('aria-pressed')).toBe('false')
+    expect(rows()).toEqual(['echo'])
+    expect(screen.getByTestId('pick-search-count').textContent).toBe(`1 of ${insertable(live).length}`)
+    // The star in the detail is the same star: off there, the row leaves Starred.
+    fireEvent.click(screen.getByTestId('pick-detail-star'))
+    expect(rows()).toEqual([])
+    expect(screen.getByTestId('pick-empty').textContent).toContain('Nothing starred yet')
+    // Pressing the chip again goes back to everything.
+    fireEvent.click(starred)
+    expect(screen.getByTestId('instrument-chain-add-context-all').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(star())
+
+    // A new visit reads the star back from the browser's storage.
+    unmount()
+    resetPickPrefs()
+    render(<Chain live={live} channel="master" />)
+    fireEvent.click(screen.getByTestId('master-chain-add'))
+    expect(star().getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('lists what was added lately under Recent, and what the piece already uses under In this piece', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const piece = () => screen.getByTestId('instrument-chain-add-context-piece')
+    expect(piece().textContent).toBe('In this piece0')
+    expect(screen.getByTestId('instrument-chain-add-context-recent').textContent).toBe('Recent')
+    type(search(), 'echo')
+    await press(search(), 'Enter')
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['echo']))
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:echo'])
+
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    expect(piece().textContent).toBe('In this piece1')
+    fireEvent.click(piece())
+    expect(rows()).toEqual(['echo'])
+    const recent = screen.getByTestId('instrument-chain-add-context-recent')
+    expect(recent.textContent).toBe('Recent1')
+    fireEvent.click(recent)
+    // One filter at a time.
+    expect(piece().getAttribute('aria-pressed')).toBe('false')
+    expect(rows()).toEqual(['echo'])
+  })
+
+  it('offers the built-in ones and the plug-ins apart once a plug-in is registered', async () => {
+    const { live, ctx } = await withEffects()
+    registerFake(live, ctx, 'native:VST3-Hall-1', 'Hall of Fakes', 'plugin')
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const total = insertable(live).length
+    expect(screen.getByTestId('instrument-chain-add-context-builtin').textContent).toBe(`Built in${total - 1}`)
+    fireEvent.click(screen.getByTestId('instrument-chain-add-context-format:Plug-ins'))
+    expect(rows()).toEqual(['native:VST3-Hall-1'])
+    expect(screen.getByTestId('pick-detail').textContent).toContain('Plug-in')
+    expect(screen.getByTestId('pick-detail').textContent).not.toContain('built in')
+  })
+})
+
+// The instrument and preset picker -------------------------------------------------
+
+const PAD_PRESETS = { Soft: { amount: 0.2 }, Loud: { amount: 0.9 }, Quux: { amount: 0.6 } }
+const BELL_PRESETS = { Glassy: { amount: 0.75 }, Dark: { amount: 0.1 } }
+
+/** The Keys channel's rack with the page's wiring: a pick swaps the engine's instrument, then the page hears of it. */
+function Keys({
+  live,
+  preview = null,
+  onPick,
+}: {
+  live: LiveEngine
+  preview?: PresetPreview | null
+  onPick?: (id: string) => void
+}) {
+  const [instrumentId, setInstrumentId] = useState(live.instrumentId)
+  const [loadingId, setLoadingId] = useState<string | null>(null)
+  return (
+    <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
+      <InstrumentRack
+        live={live}
+        instrumentId={instrumentId}
+        loadingId={loadingId}
+        error={null}
+        preview={preview}
+        onInstrumentChange={(id) => {
+          onPick?.(id)
+          setLoadingId(id)
+          void live.setInstrument(id).then(() => {
+            setInstrumentId(live.instrumentId)
+            setLoadingId(null)
+          })
+        }}
+      />
+    </LiveMixProvider>
+  )
+}
+
+/** The engine with two instruments that have presets, the first of them playing. */
+async function withInstruments() {
+  const made = await buildEngine()
+  registerFake(made.live, made.ctx, 'pad', 'Pad', 'instrument', { presets: PAD_PRESETS })
+  registerFake(made.live, made.ctx, 'bell', 'Bell', 'instrument', { presets: BELL_PRESETS })
+  await made.live.setInstrument('pad')
+  return made
+}
+
+const soundSearch = () => screen.getByTestId('sound-search') as HTMLInputElement
+const amount = (live: LiveEngine) => live.synth.device.getParam('amount')
+const presetOptions = () =>
+  within(screen.getByTestId('preset-list'))
+    .getAllByRole('option')
+    .map((row) => row.getAttribute('data-testid')!.replace('preset-row-', ''))
+
+describe('The Instrument block', () => {
+  it('names the instrument and its preset, and steps through the presets without opening anything', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    expect(screen.getByTestId('instrument-name').textContent).toBe('Pad')
+    // Fresh from the list the knobs are where the device starts them: no preset is on.
+    expect(screen.getByTestId('instrument-preset').textContent).toBe('Default')
+    expect(screen.getByTestId('preset-position').textContent).toBe('– of 3')
+    const next = screen.getByTestId('preset-next')
+    const previous = screen.getByTestId('preset-previous')
+    expect(next.getAttribute('title')).toContain('next preset')
+
+    await act(async () => fireEvent.click(next))
+    await waitFor(() => expect(screen.getByTestId('instrument-preset').textContent).toBe('Soft'))
+    expect(amount(live)).toBeCloseTo(0.2)
+    expect(screen.getByTestId('preset-position').textContent).toBe('1 of 3')
+    await act(async () => fireEvent.click(next))
+    await waitFor(() => expect(screen.getByTestId('instrument-preset').textContent).toBe('Loud'))
+    expect(amount(live)).toBeCloseTo(0.9)
+    expect(screen.getByTestId('preset-position').textContent).toBe('2 of 3')
+    // Round the ends.
+    await act(async () => fireEvent.click(next))
+    await waitFor(() => expect(screen.getByTestId('instrument-preset').textContent).toBe('Quux'))
+    await act(async () => fireEvent.click(next))
+    await waitFor(() => expect(screen.getByTestId('instrument-preset').textContent).toBe('Soft'))
+    await act(async () => fireEvent.click(previous))
+    await waitFor(() => expect(screen.getByTestId('instrument-preset').textContent).toBe('Quux'))
+    expect(amount(live)).toBeCloseTo(0.6)
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
+    // A preset is knob values in the arrangement, so undo takes it off again;
+    // steps made one right after another are one step of the history, as the turns of a knob are.
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    await waitFor(() => expect(screen.getByTestId('instrument-preset').textContent).toBe('Default'))
+    expect(amount(live)).toBeCloseTo(0.5)
+  })
+
+  it('says no preset once a knob has left the preset', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    await act(async () => fireEvent.click(screen.getByTestId('preset-next')))
+    await waitFor(() => expect(screen.getByTestId('instrument-preset').textContent).toBe('Soft'))
+    act(() => live.synth.device.setParam('amount', 0.33))
+    expect(screen.getByTestId('instrument-preset').textContent).toBe('No preset')
+    expect(screen.getByTestId('preset-position').textContent).toBe('– of 3')
+  })
+
+  it('has no presets to step through on the sine', async () => {
+    const { live } = await buildEngine()
+    render(<Keys live={live} />)
+    expect(screen.getByTestId('instrument-name').textContent).toBe('Sine')
+    expect(screen.getByTestId('instrument-preset').textContent).toBe('No presets')
+    expect(screen.getByTestId('preset-position').textContent).toBe('none')
+    expect((screen.getByTestId('preset-next') as HTMLButtonElement).disabled).toBe(true)
+    // The panel beside it no longer carries a preset list of its own.
+    expect(within(screen.getByTestId('instrument-panel')).queryByRole('combobox')).toBeNull()
+  })
+})
+
+describe('The instrument and preset picker', () => {
+  it('opens from either name, on what is loaded, and counts instruments and presets together', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    const name = screen.getByTestId('instrument-name')
+    expect(name.getAttribute('aria-haspopup')).toBe('dialog')
+    fireEvent.click(name)
+    expect(name.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('dialog', { name: 'Instrument and preset for Keys' })).toBeTruthy()
+    expect(document.activeElement).toBe(soundSearch())
+    expect(soundSearch().getAttribute('placeholder')).toBe('Search instruments and presets')
+    const instruments = live.engine.devices.list().filter((d) => d.category === 'instrument')
+    const presets = instruments.reduce((count, d) => count + Object.keys(d.presets ?? {}).length, 0)
+    expect(screen.getByTestId('sound-search-count').textContent).toBe(String(instruments.length + presets))
+    expect(screen.getByTestId('sound-filter-instruments').textContent).toBe(`Instruments${instruments.length}`)
+    expect(screen.getByTestId('sound-filter-presets').textContent).toBe(`Presets${presets}`)
+    // The loaded instrument is the one shown, marked, with its presets beside it.
+    const pad = screen.getByTestId('instrument-pad')
+    expect(pad.getAttribute('aria-selected')).toBe('true')
+    expect(pad.textContent).toContain('on Keys')
+    expect(pad.textContent).toContain('3')
+    expect(presetOptions()).toEqual(['pad-soft', 'pad-loud', 'pad-quux'])
+    expect(screen.getByTestId('sound-on-row').textContent).toContain('Pad')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Pad is on Keys')
+    expect((screen.getByTestId('sound-action') as HTMLButtonElement).disabled).toBe(true)
+    await press(soundSearch(), 'Escape')
+    expect(document.activeElement).toBe(name)
+
+    // From the preset's name the cursor starts among the presets.
+    fireEvent.click(screen.getByTestId('instrument-preset'))
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Soft onto Keys')
+    // "On Keys" pins what plays at the top; off, the row is gone.
+    fireEvent.click(screen.getByTestId('sound-on-channel'))
+    expect(screen.queryByTestId('sound-on-row')).toBeNull()
+  })
+
+  it('loads an instrument alone with return, as the list did', async () => {
+    const { live } = await withInstruments()
+    const onPick = vi.fn()
+    render(<Keys live={live} onPick={onPick} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    type(soundSearch(), 'bell')
+    // Found by its own name: the cursor is on the instrument, with its presets shown.
+    expect(screen.getByTestId('instrument-bell').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('instrument-bell').querySelector('mark')!.textContent).toBe('Bell')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell onto Keys')
+    await press(soundSearch(), 'Enter')
+    expect(onPick).toHaveBeenCalledWith('bell')
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('instrument-name').textContent).toBe('Bell'))
+    // Loaded as it is: no preset was put on it.
+    expect(amount(live)).toBeCloseTo(0.5)
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:bell'])
+  })
+
+  it('finds a preset in another instrument, and one return swaps the instrument and puts the preset on', async () => {
+    const { live } = await withInstruments()
+    const onPick = vi.fn()
+    render(<Keys live={live} onPick={onPick} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    type(soundSearch(), 'glassy')
+    // One preset in all, and the instrument that has it leads the list.
+    const total = screen.getByTestId('sound-search-count').textContent!.split(' of ')[1]
+    expect(screen.getByTestId('sound-search-count').textContent).toBe(`1 of ${total}`)
+    expect(screen.getByTestId('sound-filter-instruments').textContent).toBe('Instruments0')
+    expect(screen.getByTestId('sound-filter-presets').textContent).toBe('Presets1')
+    const left = within(screen.getByTestId('instrument-list')).getAllByRole('option')
+    expect(left[0].getAttribute('data-testid')).toBe('instrument-bell')
+    expect(left[0].textContent).toContain('1 of 2')
+    // The match leads its instrument's presets, the rest follow dimmed; the cursor is on the match.
+    expect(presetOptions()).toEqual(['bell-glassy', 'bell-dark'])
+    const row = screen.getByTestId('preset-row-bell-glassy')
+    expect(row.getAttribute('aria-selected')).toBe('true')
+    expect(row.querySelector('mark')!.textContent).toBe('Glassy')
+    expect(soundSearch().getAttribute('aria-activedescendant')).toBe(row.id)
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Glassy onto Keys')
+
+    await press(soundSearch(), 'Enter')
+    expect(onPick).toHaveBeenCalledWith('bell')
+    expect(screen.queryByTestId('sound-picker')).toBeNull()
+    await waitFor(() => expect(live.instrumentId).toBe('bell'))
+    // The preset goes on once the new instrument is the one playing.
+    await waitFor(() => expect(amount(live)).toBeCloseTo(0.75))
+    expect(screen.getByTestId('instrument-name').textContent).toBe('Bell')
+    expect(screen.getByTestId('instrument-preset').textContent).toBe('Glassy')
+    expect(screen.getByTestId('preset-position').textContent).toBe('1 of 2')
+    expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)[0]).toBe('preset:bell:Glassy')
+  })
+
+  it('lists matches from other instruments under the shown one, and loads one with a double-click', async () => {
+    const { live, ctx } = await withInstruments()
+    registerFake(live, ctx, 'harp', 'Harp', 'instrument', { presets: { 'Quux pluck': { amount: 0.3 } } })
+    render(<Keys live={live} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    type(soundSearch(), 'quux')
+    // Two instruments have one. The one that plays is shown, its match first;
+    // the other's is under "In other instruments", with its instrument's name.
+    expect(screen.getByTestId('preset-group-own').textContent).toContain('Pad')
+    expect(screen.getByTestId('preset-group-others').textContent).toBe('In other instruments1')
+    expect(presetOptions()).toEqual(['pad-quux', 'pad-soft', 'pad-loud', 'harp-quux-pluck'])
+    expect(screen.getByTestId('preset-row-harp-quux-pluck').textContent).toContain('Harp')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Quux onto Keys')
+    // Down walks from the shown instrument's presets into the others.
+    await press(soundSearch(), 'ArrowDown')
+    await press(soundSearch(), 'ArrowDown')
+    await press(soundSearch(), 'ArrowDown')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Harp · Quux pluck onto Keys')
+    // Left goes back to the instruments, right into the presets again.
+    await press(soundSearch(), 'ArrowLeft')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Pad is on Keys')
+    await press(soundSearch(), 'ArrowRight')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Harp · Quux pluck onto Keys')
+
+    await act(async () => fireEvent.doubleClick(screen.getByTestId('preset-row-harp-quux-pluck')))
+    await waitFor(() => expect(live.instrumentId).toBe('harp'))
+    await waitFor(() => expect(amount(live)).toBeCloseTo(0.3))
+    await waitFor(() => expect(screen.getByTestId('instrument-preset').textContent).toBe('Quux pluck'))
+  })
+
+  it('puts a preset of the loaded instrument on at once, and shift and return keeps the panel', async () => {
+    const { live } = await withInstruments()
+    const onPick = vi.fn()
+    render(<Keys live={live} onPick={onPick} />)
+    fireEvent.click(screen.getByTestId('instrument-preset'))
+    type(soundSearch(), 'loud')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Loud onto Keys')
+    await press(soundSearch(), 'Enter', true)
+    await waitFor(() => expect(amount(live)).toBeCloseTo(0.9))
+    expect(onPick).not.toHaveBeenCalled()
+    expect(screen.getByTestId('sound-picker')).toBeTruthy()
+    // The row that is loaded is marked, and the row at the top says what plays.
+    expect(screen.getByTestId('preset-row-pad-loud').textContent).toContain('on Keys')
+    expect(screen.getByTestId('sound-on-row').textContent).toContain('Loud')
+    expect(screen.getByTestId('instrument-preset').textContent).toBe('Loud')
+  })
+
+  it('stars instruments and presets, and lists only those under Starred', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    fireEvent.click(screen.getByTestId('preset-star-pad-loud'))
+    fireEvent.click(screen.getByTestId('instrument-star-bell'))
+    expect(screen.getByTestId('preset-star-pad-loud').getAttribute('aria-pressed')).toBe('true')
+    expect(JSON.parse(window.localStorage.getItem(STARRED_STORAGE_KEY)!)).toEqual([
+      'preset:pad:Loud',
+      'device:bell',
+    ])
+    // Starring loaded nothing.
+    expect(amount(live)).toBeCloseTo(0.5)
+    const starred = screen.getByTestId('sound-filter-starred')
+    expect(starred.textContent).toBe('Starred2')
+    fireEvent.click(starred)
+    expect(
+      within(screen.getByTestId('instrument-list'))
+        .getAllByRole('option')
+        .map((row) => row.getAttribute('data-testid')),
+    ).toEqual(['instrument-bell', 'instrument-pad'])
+    expect(screen.getByTestId('sound-search-count').textContent).toMatch(/^2 of \d+$/)
+    fireEvent.click(screen.getByTestId('instrument-pad'))
+    expect(presetOptions()).toEqual(['pad-loud'])
+  })
+
+  it('plays a preset from its row without loading it, where the page offers a preview', async () => {
+    const { live } = await withInstruments()
+    const preview: PresetPreview = { playingId: null, renderingId: null, play: vi.fn(), stop: vi.fn() }
+    const { rerender } = render(<Keys live={live} preview={preview} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    const play = screen.getByTestId('preset-play-pad-loud')
+    expect(play.getAttribute('title')).toContain('without loading it')
+    fireEvent.click(play)
+    expect(preview.play).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'device-preset:pad:Loud',
+        instrument: { deviceId: 'pad', preset: 'Loud' },
+        effects: [],
+      }),
+    )
+    expect(amount(live)).toBeCloseTo(0.5)
+    expect(screen.getByTestId('sound-picker')).toBeTruthy()
+    // While it sounds the cell stops it.
+    rerender(<Keys live={live} preview={{ ...preview, playingId: 'device-preset:pad:Loud' }} />)
+    expect(screen.getByTestId('preset-play-pad-loud').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByTestId('preset-play-pad-loud'))
+    expect(preview.stop).toHaveBeenCalled()
+  })
+
+  it('has no play cells where there is no preview', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    expect(screen.queryByTestId('preset-play-pad-loud')).toBeNull()
+  })
+})

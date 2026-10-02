@@ -3,8 +3,8 @@
 // A browser tab cannot load a plug-in. The desktop app starts the library's
 // plug-in host next to the page and tells the page where it listens; from
 // there on a plug-in is a device in the engine's registry like the built-in
-// ones, and shows up in every "Add effect…" list and, if it is an instrument,
-// in the instrument list. In a browser tab there is no host and none of this
+// ones, and shows up in every Add effect picker and, if it is an instrument,
+// in the instrument picker. In a browser tab there is no host and none of this
 // runs.
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,

@@ -1,12 +1,14 @@
 import { useEffect, useEffectEvent, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
-import { DeviceChainView, DeviceFrame, type MeterSource } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, type MeterSource } from '@kieranklaassen/live-mix/react'
 
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
-import InstrumentRack, { LIST_FRAME, STRIP_KNOB_SIZE, instrumentChoices } from './instrument-rack'
+import EffectChain from './effect-picker'
+import type { PresetPreview } from './instrument-picker'
+import InstrumentRack, { CHAIN_PANEL, LIST_FRAME, instrumentChoices } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
 import MidiControls from './midi-controls'
@@ -34,6 +36,11 @@ export const DEVICE_CHANNELS = [
   { id: 'input', label: 'Mic' },
   { id: 'master', label: 'Master' },
 ] as const
+
+/** Each channel's label by its id, for the words of a picker opened on it. */
+const CHANNEL_LABELS = Object.fromEntries(
+  DEVICE_CHANNELS.map((channel) => [channel.id, channel.label]),
+) as Record<(typeof DEVICE_CHANNELS)[number]['id'], string>
 
 /** What arrives at the Master: every channel in front of it. */
 const MASTER_SOURCES = DEVICE_CHANNELS.filter((channel) => channel.id !== 'master')
@@ -89,6 +96,8 @@ interface DeviceStripProps {
   instrumentLoadingId: string | null
   instrumentError: string | null
   onInstrumentChange: (id: string) => void
+  /** Hearing an instrument's preset before it is loaded, from the instrument picker. */
+  presetPreview?: PresetPreview | null
   sound: ActiveSound | null
   /**
    * The Sound channel is showing a sound that has no track yet (a brush not
@@ -119,8 +128,6 @@ interface DeviceStripProps {
   children?: ReactNode
 }
 
-const CHAIN_PANEL = { knobSize: STRIP_KNOB_SIZE } as const
-
 /** A connected Push plays through its own script: its ports leave the MIDI picker. */
 const isPushPort = (name: string): boolean => parsePushPortName(name) !== null
 
@@ -139,11 +146,14 @@ function SoundChain({
   live,
   sound,
   onSoundNeeded,
+  channelLabel,
   out,
 }: {
   live: LiveEngine
   sound: ActiveSound
   onSoundNeeded?: (sound: ActiveSound) => void
+  /** The channel as the person knows it. */
+  channelLabel: string
   /** The block the chain ends in. */
   out: ReactNode
 }) {
@@ -174,13 +184,14 @@ function SoundChain({
       <Flow kind="audio" />
       {track && (
         <>
-          <DeviceChainView
+          <EffectChain
             key={sound.sampleId}
             strip={track}
+            live={live}
+            channel="sound"
+            channelLabel={channelLabel}
             pinned={BRUSH_PINNED_INSERTS}
             panelProps={CHAIN_PANEL}
-            addLabel="Add effect…"
-            className="shrink-0"
             data-testid="sound-chain"
           />
           <Flow kind="audio" />
@@ -211,6 +222,7 @@ export default function DeviceStrip({
   instrumentLoadingId,
   instrumentError,
   onInstrumentChange,
+  presetPreview = null,
   sound,
   onSoundNeeded,
   channel: shownChannel,
@@ -455,6 +467,8 @@ export default function DeviceStrip({
                 // A scan changes what the registry offers; the list is read again.
                 pluginCount={pluginCount}
                 between={<Flow kind="audio" />}
+                channelLabel={CHANNEL_LABELS.instrument}
+                preview={presetPreview}
               />
               <Flow kind="audio" />
               {out('instrument')}
@@ -462,7 +476,13 @@ export default function DeviceStrip({
           )}
           {open === 'sound' &&
             (live && sound ? (
-              <SoundChain live={live} sound={sound} onSoundNeeded={onSoundNeeded} out={out('sound')} />
+              <SoundChain
+                live={live}
+                sound={sound}
+                onSoundNeeded={onSoundNeeded}
+                channelLabel={CHANNEL_LABELS.sound}
+                out={out('sound')}
+              />
             ) : (
               <Hint>
                 {live
@@ -478,11 +498,12 @@ export default function DeviceStrip({
               <Flow kind="audio" />
               {live && (
                 <>
-                  <DeviceChainView
+                  <EffectChain
                     strip={live.input}
+                    live={live}
+                    channel="input"
+                    channelLabel={CHANNEL_LABELS.input}
                     panelProps={CHAIN_PANEL}
-                    addLabel="Add effect…"
-                    className="shrink-0"
                     data-testid="input-chain"
                   />
                   <Flow kind="audio" />
@@ -505,12 +526,15 @@ export default function DeviceStrip({
               <Flow kind="audio" />
               {live && (
                 <>
-                  <DeviceChainView
+                  <EffectChain
                     strip={live.engine.master}
+                    live={live}
+                    channel="master"
+                    channelLabel={CHANNEL_LABELS.master}
+                    // The plate has a panel of its own in front of the chain.
+                    after="Reverb"
                     pinned={MASTER_PINNED_INSERTS}
                     panelProps={CHAIN_PANEL}
-                    addLabel="Add effect…"
-                    className="shrink-0"
                     data-testid="master-chain"
                   />
                   <Flow kind="audio" />

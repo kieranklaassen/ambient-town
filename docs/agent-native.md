@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-94 things a person can do: 89 an agent can do too, through 81 tools, and 5 only a person can.
+98 things a person can do: 93 an agent can do too, through 84 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -142,22 +142,22 @@ A new control needs its tool and its row:
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
 | Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the filter | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
-| Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M | `set_layout` |  |
+| Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
-| Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
+| Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | Every shortcut is one of the tools in this table. |
 | Save now | Mod+S (it also saves by itself) | `save_now` |  |
 | Sign in and out | Login page; Settings menu, Sign out | Person only | Signing in is the person proving who they are. |
-| Open and close the agent pane and the settings menu | Header, Agent; header, gear; Mod+, opens the settings | Person only | They are the person's view; nothing in them is out of the agent's reach. |
+| Open and close the agent pane and the settings menu | Header, Agent; header, gear | Person only | They are the person's view; nothing in them is out of the agent's reach. |
 
 ### Transport and history
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Play, pause, stop | Header transport; Space, Shift+Space | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
-| Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home; left and right arrows with no stroke selected | `seek` |  |
+| Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home | `seek` |  |
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
-| Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
-| Loop on or off | Header transport; Mod+L | `set_loop` |  |
+| Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
+| Loop on or off | Header transport; L | `set_loop` |  |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
@@ -192,15 +192,15 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Read the field, and where each row sits in its depth | Timeline; depth ruler | `list_strokes` |  |
-| Pick the tool: select, paint, erase, automate | Paint toolbar; 1 2 3 4; B paint, A automate | `set_paint_tool` |  |
+| Pick the tool: select, paint, erase, automate | Paint toolbar; 1 2 3 4 | `set_paint_tool` |  |
 | Pick the brush and its size | Sample row; mixer strip name; toolbar size | `set_brush` |  |
 | Paint a stroke; drop a sound on the field | Timeline drag; drag from browser | `add_strokes` |  |
 | Select a stroke | Timeline click | `select_stroke` |  |
-| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
+| Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Alt+drag | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | Paint toolbar, Depth | `set_depth` |  |
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
 | Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
-| Mute, reverse | Toolbar; 0, R | `update_strokes` |  |
+| Mute, reverse | Toolbar; 0, 9 | `update_strokes` |  |
 | Draw, move and clear level automation | Automate tool; toolbar Automate and Clear | `update_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
 | Delete | Toolbar; Delete | `remove_strokes` |  |
@@ -212,8 +212,8 @@ A new control needs its tool and its row:
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Read the mixer and the output meter | Bottom bar, Mix; header meter | `get_mix` |  |
-| Level, pan, mute and solo a sound | Mixer strip; F1 to F8 mute the first eight strips; S solos the selected sound | `set_sound_mix` |  |
-| Mute and solo the keys and the mic | Mixer strip; the F key of the strip's place | `set_channel_mix` |  |
+| Level, pan, mute and solo a sound | Mixer strip | `set_sound_mix` |  |
+| Mute and solo the keys and the mic | Mixer strip | `set_channel_mix` |  |
 | Take solo off every strip | Bottom bar, Mix, Clear | `set_sound_mix`, `set_channel_mix` |  |
 | Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mixer strip, EQ, Comp and Limit | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. |
 | Master gain; reverb mix, decay, damping, predelay | Chain, Master; Master strip of the mix | `set_control` |  |
@@ -225,9 +225,14 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Switch the device strip between channels | Device strip tabs; the effects row of a mixer strip | `show_channel` |  |
 | Read a channel's instrument and effects | Device strip | `get_channel` |  |
-| Choose the instrument | Instrument list | `set_instrument` |  |
+| Choose the instrument | Instrument block, its name; an instrument row of the picker | `set_instrument` |  |
+| Pick one of the instrument's own presets; step to the next one and the one before | Instrument block, the preset's name and ‹ ›; a preset row of the picker | `set_instrument_params` | The agent names the preset; get_device lists them in the order the cells step through. |
+| Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | Two calls for the agent, as it is two edits of the arrangement for the person: the instrument, then the preset once it has loaded. |
+| Hear an instrument's preset before loading it | Instrument picker, a preset row's play cell | `audition_instrument_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
-| Add an effect to the instrument, a sound, the input or the master | Add effect… | `add_effect` |  |
+| Add an effect to the instrument, a sound, the input or the master | Add effect cell at the end of a chain; a row of its picker, return or a double-click | `add_effect` |  |
+| Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
+| Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, pick its preset, bypass it | Effect panel | `update_effect` |  |
 | Reorder effects | Effect panel ◂ ▸; drag | `move_effect` |  |
 | Remove an effect | Effect panel × | `remove_effect` |  |
@@ -239,7 +244,7 @@ A new control needs its tool and its row:
 | See the plug-in host, the plug-ins it found and the files that failed | Device strip, Plug-ins | `get_plugins` |  |
 | Scan for plug-ins, or scan again from nothing | Plug-ins, Scan and Rescan all | `scan_plugins` |  |
 | Set the buffer plug-ins run at | Plug-ins, Buffer | `set_plugin_buffer` |  |
-| Use a plug-in as the instrument or as an effect | Instrument list; Add effect… | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
+| Use a plug-in as the instrument or as an effect | Instrument picker; Add effect picker, under Plug-ins | `set_instrument`, `add_effect`, `list_devices` | A plug-in is a device like the app's own once the host has found it. |
 | Open and close a plug-in's own window | Device panel, Edit | `open_device_window` | The window is the plug-in maker's and only the person can see into it; the agent turns the same parameters with update_effect and set_instrument_params. |
 
 ### Playing
@@ -248,7 +253,6 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Play notes | On-screen keys; computer keys | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
 | Latch; scale lock, key and scale | Keyboard bar | `set_play_tools` |  |
-| Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Chain, Keys, Play, Computer keys; M | `set_play_tools` | As in Ableton Live. The agent's notes are MIDI numbers and play either way. |
 | Read the chord loop and what each place could take | Chords panel grid | `get_chords` |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
 | Swap one chord for another of the key; step it round the ring | Chords grid; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A click on a chord's name chooses where the keys land; the agent names the place outright. |
@@ -264,16 +268,16 @@ A new control needs its tool and its row:
 | Measure round-trip latency | Device strip, Input, Measure | `measure_latency` |  |
 | Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
-| Record the live input onto the field, in time with the loop | Header transport, record; F9 | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. |
+| Record the live input onto the field, in time with the loop | Header transport, record; R | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
 | Connect MIDI keyboards, choose which is listened to, and hold notes with the sustain pedal | Device strip, MIDI | Person only | The browser asks the person for MIDI access, and the keyboard and its pedal are in their hands. The agent plays with note_on and play_notes and holds with the latch (set_play_tools). |
-| Map a controller to a control: learn, unmap, clear all | MIDI, Map; Mod+M shows it | `get_midi_map`, `map_midi_control`, `unmap_midi_control` | The agent can also bind a message outright, without learn. |
+| Map a controller to a control: learn, unmap, clear all | MIDI, Map | `get_midi_map`, `map_midi_control`, `unmap_midi_control` | The agent can also bind a message outright, without learn. |
 | Connect and disconnect an Ableton Push 2 or 3, and its screen | Chain, Keys, Push | `set_push`, `get_push` | The first time, the browser asks the person for MIDI, and for the screen they click Connect screen: a browser shows its USB chooser only on a click. |
 | Set what the Push pads and display are: notes or chords, the page, the layout, the octave, accent | Push block, Pads; the buttons on the Push | `set_push` |  |
 | See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
-| Export a WAV file | Header, Export; Mod+Shift+R | `export_wav` | The file lands in the person's downloads. |
+| Export a WAV file | Header, Export | `export_wav` | The file lands in the person's downloads. |
 
 <!-- matrix:end -->
 
@@ -290,6 +294,8 @@ A new control needs its tool and its row:
 | `start_audio` | Wait for audio |  |
 | `set_theme` | Change the colour scheme |  |
 | `set_layout` | Arrange the panes |  |
+| `get_picks` | Read what is starred and what was picked lately | reads only |
+| `set_starred` | Star something, or take its star off |  |
 | `save_now` | Save now |  |
 
 ### Transport and history
@@ -372,6 +378,7 @@ A new control needs its tool and its row:
 | `show_channel` | Show a channel |  |
 | `set_instrument` | Choose the instrument | needs audio |
 | `set_instrument_params` | Turn the instrument's knobs | needs audio |
+| `audition_instrument_preset` | Preview an instrument's own preset | needs audio |
 | `add_effect` | Add an effect | needs audio |
 | `update_effect` | Turn an effect's knobs | needs audio |
 | `move_effect` | Reorder an effect | needs audio |

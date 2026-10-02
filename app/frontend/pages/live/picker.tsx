@@ -1,0 +1,524 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { createPortal } from 'react-dom'
+
+import { matchRanges } from './pick-search'
+
+// What the bottom bar's two pickers share: the panel that opens upward from
+// a cell of the bar, its search row, the chips under it, the star that leads
+// a row, a name with the letters a search found drawn in the accent, and the
+// one action at the foot. The effect picker and the instrument and preset
+// picker fill it with their own rows.
+
+/** Where a panel sits in the window, in pixels. */
+export interface PickerPlace {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+interface PickerPlaceInput {
+  /** The cell the panel hangs off. */
+  anchor: { left: number; right: number }
+  /** The top edge of the bar the cell is in: the panel's foot rests on it. */
+  barTop: number
+  size: { width: number; height: number }
+  viewport: { width: number; height: number }
+  /** Which edge of the cell the panel lines up with. */
+  align: 'start' | 'end'
+}
+
+/**
+ * The panel's place above the bar: lined up with its cell and kept whole
+ * inside the window. Where the bar leaves less room above it than the panel
+ * is tall, the panel starts at the window's top and covers part of the bar.
+ */
+export function pickerPlace({ anchor, barTop, size, viewport, align }: PickerPlaceInput): PickerPlace {
+  const width = Math.min(size.width, viewport.width)
+  const height = Math.min(size.height, viewport.height)
+  const wanted = align === 'end' ? anchor.right - width : anchor.left
+  return {
+    left: Math.round(Math.max(0, Math.min(wanted, viewport.width - width))),
+    top: Math.round(Math.max(0, Math.min(barTop - height, viewport.height - height))),
+    width,
+    height,
+  }
+}
+
+/** The row after `delta` steps from `at` among `count` rows, stopping at both ends; -1 while there are none. */
+export function cursorStep(at: number, delta: number, count: number): number {
+  if (count <= 0) return -1
+  if (at < 0) return delta > 0 ? 0 : count - 1
+  return Math.max(0, Math.min(count - 1, at + delta))
+}
+
+interface PickerPanelProps {
+  open: boolean
+  /** The cell that opened it: the panel hangs off it, and focus goes back to it. */
+  anchorRef: RefObject<HTMLElement | null>
+  onClose: () => void
+  /** The dialog's name. */
+  label: string
+  id: string
+  width: number
+  height: number
+  align?: 'start' | 'end'
+  /** The search field: focused on open, and where typing anywhere in the panel lands. */
+  searchRef: RefObject<HTMLInputElement | null>
+  /** Up and down. */
+  onMove: (delta: 1 | -1) => void
+  /** Return; with shift held the panel is meant to stay open. */
+  onEnter: (keepOpen: boolean) => void
+  /** Left and right, for a picker with two columns; true when the key was used. */
+  onSide?: (side: 'left' | 'right') => boolean
+  testId: string
+  children: ReactNode
+}
+
+/**
+ * The panel: a dialog rendered into the themed shell (the bar clips what
+ * hangs out of it), fixed above the bar. Escape and a press outside close
+ * it; the arrows and return are the picker's, wherever in the panel the
+ * focus is, and a letter typed anywhere goes to the search field.
+ */
+export function PickerPanel({
+  open,
+  anchorRef,
+  onClose,
+  label,
+  id,
+  width,
+  height,
+  align = 'start',
+  searchRef,
+  onMove,
+  onEnter,
+  onSide,
+  testId,
+  children,
+}: PickerPanelProps) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [place, setPlace] = useState<(PickerPlace & { host: HTMLElement }) | null>(null)
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlace(null)
+      return
+    }
+    const measure = () => {
+      const anchor = anchorRef.current
+      if (!anchor) return
+      // Outside the shell (a test renders the strip alone) the page itself hosts the panel.
+      const host = anchor.closest<HTMLElement>('[data-lm-theme]') ?? document.body
+      const bar = anchor.closest<HTMLElement>('.workstation-region') ?? anchor
+      const cell = anchor.getBoundingClientRect()
+      setPlace({
+        host,
+        ...pickerPlace({
+          anchor: { left: cell.left, right: cell.right },
+          barTop: bar.getBoundingClientRect().top,
+          size: { width, height },
+          viewport: {
+            width: document.documentElement.clientWidth || width,
+            height: document.documentElement.clientHeight || height,
+          },
+          align,
+        }),
+      })
+    }
+    measure()
+    // The chain scrolls sideways under the panel: it follows its cell.
+    window.addEventListener('resize', measure)
+    window.addEventListener('scroll', measure, true)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure, true)
+    }
+  }, [open, anchorRef, width, height, align])
+
+  const shown = place !== null
+
+  // Focus goes to the search field when the panel opens and back to the cell when it closes.
+  useEffect(() => {
+    if (!shown) return
+    const anchor = anchorRef.current
+    const panel = panelRef.current
+    searchRef.current?.focus()
+    return () => {
+      // The field left with the panel; a press elsewhere keeps the focus it took.
+      const active = document.activeElement
+      if (!active || active === document.body || panel?.contains(active)) anchor?.focus()
+    }
+  }, [shown, anchorRef, searchRef])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return
+      onClose()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [open, onClose, anchorRef])
+
+  function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    // The page's own keys (space, delete, the note keys) are not for a panel that is open.
+    event.stopPropagation()
+    const target = event.target as HTMLElement
+    const onButton = target.closest('button') !== null
+    switch (event.key) {
+      case 'Escape':
+        event.preventDefault()
+        onClose()
+        anchorRef.current?.focus()
+        return
+      case 'ArrowDown':
+      case 'ArrowUp':
+        event.preventDefault()
+        onMove(event.key === 'ArrowDown' ? 1 : -1)
+        return
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        if (onSide?.(event.key === 'ArrowLeft' ? 'left' : 'right')) event.preventDefault()
+        return
+      case 'Enter':
+        // On a chip or a star, return presses that.
+        if (onButton) return
+        event.preventDefault()
+        onEnter(event.shiftKey)
+        return
+    }
+    // A letter typed with the focus on a chip still lands in the search field.
+    const typed = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey
+    if (typed && target !== searchRef.current && !(onButton && event.key === ' ')) {
+      searchRef.current?.focus()
+    }
+  }
+
+  // A row or a star clicked with the mouse hands the focus back, so the next key is the picker's.
+  function handleClick(event: ReactMouseEvent<HTMLDivElement>) {
+    if (event.detail > 0 && document.activeElement !== searchRef.current) searchRef.current?.focus()
+  }
+
+  if (!place) return null
+  return createPortal(
+    <div
+      ref={panelRef}
+      id={id}
+      role="dialog"
+      aria-label={label}
+      className="al-pick"
+      style={{ left: place.left, top: place.top, width: place.width, height: place.height }}
+      onKeyDown={handleKeyDown}
+      onKeyUp={(event) => event.stopPropagation()}
+      onClick={handleClick}
+      data-testid={testId}
+    >
+      {children}
+    </div>,
+    place.host,
+  )
+}
+
+// Glyphs -----------------------------------------------------------------------
+
+function Glyph({ size = 10, weight = 1.1, children }: { size?: number; weight?: number; children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 10 10"
+      width={size}
+      height={size}
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={weight}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="block shrink-0"
+    >
+      {children}
+    </svg>
+  )
+}
+
+export const ChevronDown = () => (
+  <Glyph size={8} weight={1.3}>
+    <path d="M2.5 3.5L5 6.5L7.5 3.5" />
+  </Glyph>
+)
+
+export const ChevronLeft = () => (
+  <Glyph size={8} weight={1.3}>
+    <path d="M6.5 2L3.5 5L6.5 8" />
+  </Glyph>
+)
+
+export const ChevronRight = () => (
+  <Glyph size={8} weight={1.3}>
+    <path d="M3.5 2L6.5 5L3.5 8" />
+  </Glyph>
+)
+
+export const PlusGlyph = () => (
+  <Glyph size={8} weight={1.3}>
+    <path d="M5 1.5V8.5M1.5 5H8.5" />
+  </Glyph>
+)
+
+const ReturnGlyph = () => (
+  <Glyph>
+    <path d="M8.5 1.5V5.5H2M4 3.5L2 5.5L4 7.5" />
+  </Glyph>
+)
+
+// Rows of the panel ----------------------------------------------------------------
+
+/** A key's name in a small box, as a hint beside what it does. */
+export function Keycap({ children }: { children: string }) {
+  return <kbd className="al-keycap">{children}</kbd>
+}
+
+interface PickerSearchProps {
+  inputRef: RefObject<HTMLInputElement | null>
+  value: string
+  onChange: (value: string) => void
+  placeholder: string
+  /** What the field searches, for a reader that cannot see the placeholder. */
+  label: string
+  /** The field's tooltip: what can be typed and what the keys do. */
+  hint: string
+  /** How many rows are shown, and out of how many when that is fewer. */
+  shown: number
+  total: number
+  /** The lists the field drives, and the row of them the cursor is on. */
+  controls: string
+  activeId?: string
+  testId: string
+}
+
+/** The panel's first row: the search field, how many rows it leaves, and the key that closes the panel. */
+export function PickerSearch({
+  inputRef,
+  value,
+  onChange,
+  placeholder,
+  label,
+  hint,
+  shown,
+  total,
+  controls,
+  activeId,
+  testId,
+}: PickerSearchProps) {
+  return (
+    <div className="flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-sunken">
+      <span
+        aria-hidden="true"
+        className={`flex w-5 shrink-0 items-center justify-center ${value ? 'text-al-accent' : 'text-al-muted'}`}
+      >
+        <Glyph>
+          <circle cx="4.2" cy="4.2" r="2.9" />
+          <path d="M6.4 6.4L9 9" />
+        </Glyph>
+      </span>
+      <input
+        ref={inputRef}
+        type="text"
+        role="combobox"
+        aria-expanded="true"
+        aria-autocomplete="list"
+        aria-controls={controls}
+        aria-activedescendant={activeId}
+        aria-label={label}
+        title={hint}
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        className="al-field al-pick__field min-w-0 flex-1 pl-0"
+        data-testid={testId}
+      />
+      <span className="flex shrink-0 items-center gap-1.5 px-1.5">
+        <span
+          className="font-mono text-[10px] text-al-muted"
+          title={shown === total ? `${total} in all` : `${shown} shown of ${total}`}
+          data-testid={`${testId}-count`}
+        >
+          {shown === total ? total : `${shown} of ${total}`}
+        </span>
+        <Keycap>esc</Keycap>
+      </span>
+    </div>
+  )
+}
+
+interface ChipProps {
+  label: string
+  /** Left out, the chip shows no number. */
+  count?: number
+  on: boolean
+  /** Nothing to narrow to: dimmed and not clickable. */
+  disabled?: boolean
+  onClick: () => void
+  title: string
+  testId: string
+  className?: string
+}
+
+/** A chip of a chip row: a pressed button, with how many rows it stands for. */
+export function Chip({ label, count, on, disabled = false, onClick, title, testId, className = '' }: ChipProps) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      disabled={disabled}
+      onClick={onClick}
+      title={title}
+      className={`al-pick-chip ${on ? 'al-pick-chip--on' : ''} ${className}`}
+      data-testid={testId}
+    >
+      {label}
+      {count !== undefined && <span className="al-pick-chip__count">{count}</span>}
+    </button>
+  )
+}
+
+/** One row of chips; `end` is set against the right edge. `wrap` lets a row too full break into a second. */
+export function ChipRow({
+  children,
+  end,
+  label,
+  wrap = false,
+}: {
+  children: ReactNode
+  end?: ReactNode
+  label: string
+  wrap?: boolean
+}) {
+  if (wrap) {
+    return (
+      <div role="group" aria-label={label} className="al-pick-chips--kinds">
+        {children}
+      </div>
+    )
+  }
+  return (
+    <div role="group" aria-label={label} className="flex h-5 shrink-0 overflow-hidden border-b border-al-border">
+      {children}
+      {end && <span className="ml-auto flex border-l border-al-border">{end}</span>}
+    </div>
+  )
+}
+
+/** A group's head in a list of results: its name and how many rows are under it. */
+export function PickGroup({ label, count, testId }: { label: string; count: number; testId?: string }) {
+  return (
+    <div
+      role="presentation"
+      className="sticky top-0 z-10 flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-border bg-al-panel px-1.5 text-[10px] uppercase tracking-wide text-al-muted"
+      data-testid={testId}
+    >
+      <span className="min-w-0 truncate">{label}</span>
+      <span className="shrink-0 font-mono text-[9px] text-al-dim">{count}</span>
+    </div>
+  )
+}
+
+interface StarCellProps {
+  on: boolean
+  onToggle: () => void
+  /** What is starred, for the cell's name and tooltip. */
+  name: string
+  testId: string
+  className?: string
+}
+
+/** The star of a row: it keeps the row under Starred, and does not pick it. */
+export function StarCell({ on, onToggle, name, testId, className = '' }: StarCellProps) {
+  return (
+    <button
+      type="button"
+      // The arrows walk the rows; the stars stay out of the tab order.
+      tabIndex={-1}
+      aria-pressed={on}
+      aria-label={`Star ${name}`}
+      title={on ? `${name} is starred: it shows under Starred. Click to take the star off.` : `Star ${name}, to find it under Starred`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onToggle()
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={`al-pick-star ${on ? 'al-pick-star--on' : ''} ${className}`}
+      data-testid={testId}
+    >
+      <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round">
+        <path d="M5 1L6.2 3.8L9.2 4L6.9 6L7.6 9L5 7.4L2.4 9L3.1 6L0.8 4L3.8 3.8Z" />
+      </svg>
+    </button>
+  )
+}
+
+/** A name with the letters the search found in the accent colour. */
+export function Highlight({ text, query }: { text: string; query: string }) {
+  const ranges = matchRanges(text, query)
+  if (ranges.length === 0) return <>{text}</>
+  const parts: ReactNode[] = []
+  let at = 0
+  for (const [start, end] of ranges) {
+    if (start > at) parts.push(text.slice(at, start))
+    parts.push(
+      <mark key={start} className="al-match">
+        {text.slice(start, end)}
+      </mark>,
+    )
+    at = end
+  }
+  if (at < text.length) parts.push(text.slice(at))
+  return <>{parts}</>
+}
+
+interface ActionCellProps {
+  children: ReactNode
+  onClick: () => void
+  disabled?: boolean
+  title: string
+  testId: string
+  className?: string
+}
+
+/** The picker's one action: what return does, spelled out. */
+export function ActionCell({ children, onClick, disabled = false, title, testId, className = '' }: ActionCellProps) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      title={title}
+      className={`al-pick__action ${className}`}
+      data-testid={testId}
+    >
+      <span className="min-w-0 truncate">{children}</span>
+      <ReturnGlyph />
+    </button>
+  )
+}
+
+/** Brings the cursor's row into view when the arrows move it past the edge of its list. */
+export function useRowInView(activeId: string | undefined, open: boolean) {
+  useEffect(() => {
+    if (!open || !activeId) return
+    // jsdom has no layout and no scrollIntoView.
+    document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeId, open])
+}

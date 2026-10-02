@@ -1,0 +1,758 @@
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react'
+
+import {
+  MASTER_OWNER,
+  findStripHost,
+  type DeviceCategory,
+  type DeviceDescriptor,
+  type DeviceRegistry,
+} from '@kieranklaassen/live-mix'
+import { isNativeDeviceDescriptor } from '@kieranklaassen/live-mix/native'
+import {
+  DeviceChainView,
+  freshDeviceId,
+  groupDevices,
+  isInsertDevice,
+  resolveInsertHost,
+  useInserts,
+  useMaybeArbiter,
+  useMaybeEngine,
+  type DeviceChainViewProps,
+  type InsertHost,
+} from '@kieranklaassen/live-mix/react'
+
+import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import type { DeviceChannel } from './device-strip'
+import { deviceKey } from './pick-prefs'
+import { queryWords, searchRows, searchScore } from './pick-search'
+import {
+  ActionCell,
+  Chip,
+  ChipRow,
+  Highlight,
+  Keycap,
+  PickGroup,
+  PickerPanel,
+  PickerSearch,
+  PlusGlyph,
+  StarCell,
+  cursorStep,
+  useRowInView,
+} from './picker'
+import { Flow } from './signal-flow'
+import { usePickPrefs } from './use-pick-prefs'
+import { useRenderCount } from './use-render-count'
+
+// The end of every channel's chain: the Add effect cell and the picker it
+// opens. The picker searches every effect the registry lists (the library's
+// own and, in the desktop app, the plug-ins its host found), puts the ones
+// that suit the channel first, and adds the row under the cursor the way the
+// kit's own picker did: as an edit of the arrangement where the chain is in
+// it (saved, undoable), and on the graph where it is not (the live input).
+
+/**
+ * The kinds of effect that suit each channel: what "For Keys" and the others
+ * put in the first group of results. It is a nudge, not a rule: everything
+ * else is still listed under it. Keys and Strokes are sources, so they get
+ * what colours a sound; the Mic gets what tames one first; the Master gets
+ * what is put on a whole mix.
+ */
+export const CHANNEL_FITS: Record<DeviceChannel, readonly DeviceCategory[]> = {
+  instrument: ['reverb', 'delay', 'modulation', 'texture', 'pitch'],
+  sound: ['reverb', 'delay', 'modulation', 'texture', 'pitch'],
+  input: ['dynamics', 'eq', 'reverb', 'delay'],
+  master: ['dynamics', 'eq', 'reverb', 'spatial', 'utility'],
+}
+
+/** The head over the effects that suit a channel. */
+const FITS_HEAD: Record<DeviceChannel, string> = {
+  instrument: 'Fits keys',
+  sound: 'Fits strokes',
+  input: 'Fits a mic',
+  master: 'Fits a master',
+}
+
+/** A kind's name where a chip has to be short; the full name is in its tooltip. */
+const SHORT_KIND: Record<string, string> = { 'EQ and filters': 'EQ' }
+
+const PANEL = { width: 560, height: 340 } as const
+
+/** One effect as the picker lists it. */
+export interface EffectRow {
+  id: string
+  name: string
+  category: DeviceCategory
+  /** The kit's name for its kind: Reverb, Delay, Plug-ins… */
+  kind: string
+  description: string | null
+  /** A hosted plug-in, not one of the app's own. */
+  plugin: boolean
+  /** A plug-in's format and maker, where the host reported them. */
+  format: string | null
+  maker: string | null
+  /** Its controls and presets by name. */
+  controls: readonly string[]
+  presets: readonly string[]
+}
+
+/** The effects of a registry list, in the kit's menu order. */
+export function effectRows(descriptors: readonly DeviceDescriptor[]): EffectRow[] {
+  return groupDevices(descriptors).flatMap((group) =>
+    group.devices.map((descriptor) => {
+      const native = isNativeDeviceDescriptor(descriptor) ? descriptor.plugin : null
+      return {
+        id: descriptor.id,
+        name: descriptor.name,
+        category: descriptor.category,
+        kind: group.label,
+        description: descriptor.description ?? null,
+        // The category is what the old list filed plug-ins under.
+        plugin: descriptor.category === 'plugin' || native !== null,
+        // Worded as the Plug-ins tab words it.
+        format: native ? (native.format === 'AudioUnit' ? 'AU' : native.format) : null,
+        maker: native?.vendor || null,
+        controls: Object.entries(descriptor.params).map(([key, spec]) => spec.name || key),
+        presets: Object.keys(descriptor.presets ?? {}),
+      }
+    }),
+  )
+}
+
+/** Where a row was found when it was not by its name or kind. */
+export interface FoundIn {
+  where: 'control' | 'preset'
+  text: string
+}
+
+export interface FoundEffect {
+  row: EffectRow
+  found?: FoundIn
+}
+
+/**
+ * The rows a query finds. First the ones found by name, kind or maker, best
+ * first; then the ones only a control or a preset of theirs answers, each
+ * with the control or preset that did.
+ */
+export function findEffects(rows: readonly EffectRow[], query: string): { named: EffectRow[]; deep: FoundEffect[] } {
+  const about = (row: EffectRow) => [row.kind, row.format ?? '', row.maker ?? '']
+  const named = searchRows(
+    rows.map((row) => ({ name: row.name, more: about(row), row })),
+    query,
+  ).map((entry) => entry.row)
+  const taken = new Set(named)
+  const words = queryWords(query)
+  const deep: FoundEffect[] = []
+  for (const row of rows) {
+    if (taken.has(row)) continue
+    const more = [...about(row), ...row.controls, ...row.presets]
+    if (searchScore({ name: row.name, more }, query) === null) continue
+    // The word the name and kind did not have is the one a control or preset answered.
+    const lead = `${row.name} ${about(row).join(' ')}`.toLowerCase()
+    const word = words.find((entry) => !lead.includes(entry)) ?? words[0]
+    const control = row.controls.find((name) => name.toLowerCase().includes(word))
+    const preset = row.presets.find((name) => name.toLowerCase().includes(word))
+    deep.push({
+      row,
+      found: control ? { where: 'control', text: control } : { where: 'preset', text: preset ?? '' },
+    })
+  }
+  return { named, deep }
+}
+
+/** One of the picker's filters; a plug-in format is a filter by its name. */
+export type EffectContext = 'all' | 'piece' | 'recent' | 'starred' | 'builtin' | `format:${string}`
+
+export interface EffectGroup {
+  key: string
+  label: string
+  rows: FoundEffect[]
+}
+
+interface EffectResultsInput {
+  rows: readonly EffectRow[]
+  query: string
+  channel: DeviceChannel
+  /** "For <channel>": what suits the channel comes first. Off, the rows are under their kinds. */
+  forChannel: boolean
+  context: EffectContext
+  /** Narrow to one kind (its kit name), or null. */
+  kind: string | null
+  inPiece: ReadonlySet<string>
+  starred: ReadonlySet<string>
+  recent: readonly string[]
+}
+
+/** What the picker shows: the groups of rows, and how many rows each kind has for this search and filter. */
+export function effectResults({
+  rows,
+  query,
+  channel,
+  forChannel,
+  context,
+  kind,
+  inPiece,
+  starred,
+  recent,
+}: EffectResultsInput): { groups: EffectGroup[]; kinds: ReadonlyMap<string, number>; shown: number } {
+  const inContext = rows.filter((row) => {
+    switch (context) {
+      case 'all':
+        return true
+      case 'piece':
+        return inPiece.has(row.id)
+      case 'recent':
+        return recent.includes(deviceKey(row.id))
+      case 'starred':
+        return starred.has(deviceKey(row.id))
+      case 'builtin':
+        return !row.plugin
+      default:
+        return row.plugin && pluginFormat(row) === context.slice('format:'.length)
+    }
+  })
+  const found = findEffects(inContext, query)
+  const kinds = new Map<string, number>()
+  for (const row of [...found.named, ...found.deep.map((entry) => entry.row)]) {
+    kinds.set(row.kind, (kinds.get(row.kind) ?? 0) + 1)
+  }
+  const ofKind = (row: EffectRow) => kind === null || row.kind === kind
+  const named = found.named.filter(ofKind).map((row) => ({ row }))
+  const deep = found.deep.filter((entry) => ofKind(entry.row))
+
+  const groups: EffectGroup[] = []
+  if (forChannel) {
+    const fits = new Set<DeviceCategory>(CHANNEL_FITS[channel])
+    groups.push(
+      { key: 'fits', label: FITS_HEAD[channel], rows: named.filter((entry) => fits.has(entry.row.category)) },
+      { key: 'rest', label: 'Everything else', rows: named.filter((entry) => !fits.has(entry.row.category)) },
+    )
+  } else {
+    // Under their kinds, in the kit's order, which is the order the rows came in.
+    for (const label of new Set(rows.map((row) => row.kind))) {
+      groups.push({ key: `kind:${label}`, label, rows: named.filter((entry) => entry.row.kind === label) })
+    }
+  }
+  if (deep.length > 0) {
+    const places = new Set(deep.map((entry) => entry.found?.where))
+    groups.push({
+      key: 'deep',
+      label: places.size > 1 ? 'Found in a control or preset' : `Found in a ${[...places][0]}`,
+      rows: deep,
+    })
+  }
+  const filled = groups.filter((group) => group.rows.length > 0)
+  return { groups: filled, kinds, shown: filled.reduce((count, group) => count + group.rows.length, 0) }
+}
+
+/** A plug-in's format as its chip names it; one the host did not describe is just a plug-in. */
+function pluginFormat(row: EffectRow): string {
+  return row.format ?? 'Plug-ins'
+}
+
+/**
+ * The effects on any chain of the piece that is open, by registry id: the
+ * keys', every sound's, the mic's and the master's, after what the app pins
+ * there itself.
+ */
+export function effectsInPiece(live: LiveEngine | null): ReadonlySet<string> {
+  if (!live) return new Set()
+  return new Set([
+    ...live.effectIds('instrument'),
+    ...live.effectIds('input'),
+    ...live.effectIds('master'),
+    ...live
+      .brushTracks()
+      .flatMap((brush) => brush.track.strip.inserts.slice(BRUSH_PINNED_INSERTS).map((device) => device.id)),
+  ])
+}
+
+// Adding -----------------------------------------------------------------------
+
+/** The id the arrangement knows a chain's owner by, or null when the chain is not in it. */
+function scoreOwner(
+  arbiter: ReturnType<typeof useMaybeArbiter>,
+  host: InsertHost,
+  master: InsertHost | null,
+): string | null {
+  if (!arbiter) return null
+  if (host === master) return MASTER_OWNER
+  return findStripHost(arbiter.score, host.name) ? host.name : null
+}
+
+function contextOf(host: InsertHost): BaseAudioContext | null {
+  const nodes = host as { destination?: AudioNode; gainNode?: AudioNode }
+  return (nodes.destination ?? nodes.gainNode)?.context ?? null
+}
+
+/**
+ * Adds an effect to the end of a chain, as the kit's own picker did. A chain
+ * that is in the arrangement gets an edit of its document, which the engine
+ * then renders: it is saved, and one undo takes it off. Any other chain gets
+ * the device made and inserted here, which can take a moment (a module to
+ * compile, a plug-in to load) and can fail.
+ */
+function useAddEffect(host: InsertHost, registry: DeviceRegistry | null, onAdd?: DeviceChainViewProps['onAdd']) {
+  const engine = useMaybeEngine()
+  const arbiter = useMaybeArbiter()
+  const [adding, setAdding] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function add(id: string) {
+    if (!registry) return
+    setError(null)
+    const owner = scoreOwner(arbiter, host, engine?.master ?? null)
+    if (arbiter && owner !== null && !onAdd) {
+      arbiter.apply({
+        type: 'device.add',
+        owner,
+        device: { id: freshDeviceId(arbiter, id), deviceId: id, params: {}, bypass: false },
+      })
+      return
+    }
+    const context = engine?.context ?? contextOf(host)
+    if (!context) return
+    setAdding(true)
+    try {
+      const device = await registry.create(id, context)
+      if (onAdd) onAdd(device)
+      else host.addInsert(device)
+    } catch (failure) {
+      const name = registry.get(id)?.name ?? id
+      setError(`${name} could not be added: ${failure instanceof Error ? failure.message : String(failure)}`)
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  return { add, adding, error }
+}
+
+// The cell and its panel ---------------------------------------------------------
+
+interface AddEffectProps {
+  host: InsertHost
+  registry: DeviceRegistry | null
+  channel: DeviceChannel
+  /** The channel as the person knows it: Keys, Strokes, Mic, Master. */
+  channelLabel: string
+  pinned: number
+  /** What stands in front of an empty chain, by name: the instrument, the master's reverb. */
+  after?: string
+  filter: (descriptor: DeviceDescriptor) => boolean
+  onAdd?: DeviceChainViewProps['onAdd']
+  live: LiveEngine | null
+  testId: string
+}
+
+function AddEffect({
+  host,
+  registry,
+  channel,
+  channelLabel,
+  pinned,
+  after,
+  filter,
+  onAdd,
+  live,
+  testId,
+}: AddEffectProps) {
+  const cellRef = useRef<HTMLButtonElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const panelId = useId()
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [forChannel, setForChannel] = useState(true)
+  const [context, setContext] = useState<EffectContext>('all')
+  const [kind, setKind] = useState<string | null>(null)
+  const [cursorId, setCursorId] = useState<string | null>(null)
+  const { starred, recent, prefs } = usePickPrefs()
+  const { add, adding, error } = useAddEffect(host, registry, onAdd)
+  const inserts = useInserts(host)
+
+  // A scan in the desktop app changes what the registry lists; a render of the
+  // engine changes what is in the piece.
+  const [listed, relist] = useReducer((count: number) => count + 1, 0)
+  useEffect(() => registry?.onChange(relist), [registry])
+  const rendered = useRenderCount(live)
+
+  const rows = useMemo(
+    () => (open && registry ? effectRows(registry.list().filter(filter)) : []),
+    [open, registry, filter, listed],
+  )
+  const inPiece = useMemo(
+    () => (open ? effectsInPiece(live) : new Set<string>()),
+    // The chain shown is one of them, and tells when it changes.
+    [open, live, rendered, inserts],
+  )
+  const { groups, kinds, shown } = useMemo(
+    () => effectResults({ rows, query, channel, forChannel, context, kind, inPiece, starred, recent }),
+    [rows, query, channel, forChannel, context, kind, inPiece, starred, recent],
+  )
+  const flat = groups.flatMap((group) => group.rows)
+  const cursorAt = Math.max(0, flat.findIndex((entry) => entry.row.id === cursorId))
+  const cursor = flat[cursorAt]?.row ?? null
+  const rowId = (index: number) => `${panelId}-row-${index}`
+  const activeId = cursor ? rowId(cursorAt) : undefined
+  useRowInView(activeId, open)
+
+  const formats = [...new Set(rows.filter((row) => row.plugin).map(pluginFormat))]
+  const kindLabels = [...new Set(rows.map((row) => row.kind))]
+  const count = (test: (row: EffectRow) => boolean) => rows.filter(test).length
+
+  const shownInserts = inserts.slice(pinned)
+  const last = shownInserts[shownInserts.length - 1]
+  const lastName = last ? (registry?.get(last.id)?.name ?? last.id) : after
+  const action = cursor
+    ? `Add to ${channelLabel}${lastName ? `, after ${lastName}` : ''}`
+    : 'Nothing to add'
+
+  function close() {
+    setOpen(false)
+  }
+
+  function toggle() {
+    if (open) {
+      close()
+      return
+    }
+    // Each opening starts from the whole list, with the channel's own first.
+    setQuery('')
+    setForChannel(true)
+    setContext('all')
+    setKind(null)
+    setCursorId(null)
+    setOpen(true)
+  }
+
+  function pick(row: EffectRow, keepOpen: boolean) {
+    prefs.noteRecent(deviceKey(row.id))
+    void add(row.id)
+    if (!keepOpen) close()
+  }
+
+  const contextChip = (id: EffectContext, label: string, title: string, total?: number) => (
+    <Chip
+      key={id}
+      label={label}
+      count={total}
+      on={context === id}
+      // "All" is what the others fall back to; pressing one that is on goes back to it.
+      onClick={() => setContext(context === id ? 'all' : id)}
+      title={title}
+      testId={`${testId}-context-${id}`}
+    />
+  )
+
+  return (
+    <div className="al-add" data-open={open || undefined} data-testid={`${testId}-block`}>
+      <button
+        ref={cellRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        disabled={!registry || adding}
+        onClick={toggle}
+        title={`Add an effect to the end of the ${channelLabel} chain: opens a list of every effect, with a search`}
+        className="al-add__cell"
+        data-testid={testId}
+      >
+        <span className="min-w-0 truncate">{adding ? 'Adding…' : 'Add effect'}</span>
+        <PlusGlyph />
+      </button>
+      {error ? (
+        <p role="alert" className="p-1.5 text-[10px] leading-4 text-al-danger" data-testid={`${testId}-error`}>
+          {error}
+        </p>
+      ) : (
+        open && <p className="p-1.5 text-[9px] leading-[14px] text-al-dim">The effect lands here.</p>
+      )}
+      <PickerPanel
+        open={open}
+        anchorRef={cellRef}
+        onClose={close}
+        label={`Add an effect to ${channelLabel}`}
+        id={panelId}
+        width={PANEL.width}
+        height={PANEL.height}
+        align="end"
+        searchRef={searchRef}
+        onMove={(delta) => {
+          const next = flat[cursorStep(cursorAt, delta, flat.length)]
+          if (next) setCursorId(next.row.id)
+        }}
+        onEnter={(keepOpen) => cursor && pick(cursor, keepOpen)}
+        testId={`${testId}-panel`}
+      >
+        <PickerSearch
+          inputRef={searchRef}
+          value={query}
+          onChange={(value) => {
+            setQuery(value)
+            // A new search starts at its best answer.
+            setCursorId(null)
+          }}
+          placeholder="Search effects"
+          label="Search effects"
+          hint="Type a name, a kind, a maker, a control or a preset. Up and down move, return adds."
+          shown={shown}
+          total={rows.length}
+          controls={`${panelId}-list`}
+          activeId={activeId}
+          testId="pick-search"
+        />
+        <ChipRow
+          label="Which effects"
+          end={
+            formats.length > 0 && (
+              <>
+                {contextChip('builtin', 'Built in', 'Only the effects the app comes with', count((row) => !row.plugin))}
+                {formats.map((format) =>
+                  contextChip(
+                    `format:${format}`,
+                    format,
+                    `Only the ${format === 'Plug-ins' ? 'plug-ins' : `${format} plug-ins`} found on this machine`,
+                    count((row) => row.plugin && pluginFormat(row) === format),
+                  ),
+                )}
+              </>
+            )
+          }
+        >
+          <Chip
+            label={`For ${channelLabel}`}
+            on={forChannel}
+            onClick={() => setForChannel(!forChannel)}
+            title={
+              forChannel
+                ? `What suits ${channelLabel} is listed first, everything else under it. Click to list the effects by kind.`
+                : `The effects are listed by kind. Click to put what suits ${channelLabel} first.`
+            }
+            testId={`${testId}-for`}
+          />
+          {contextChip('all', 'All', 'Every effect', rows.length)}
+          {contextChip('piece', 'In this piece', 'Only effects already on a chain of this piece', count((row) => inPiece.has(row.id)))}
+          {contextChip('recent', 'Recent', 'Only effects added lately', count((row) => recent.includes(deviceKey(row.id))) || undefined)}
+          {contextChip('starred', 'Starred', 'Only effects you starred', count((row) => starred.has(deviceKey(row.id))) || undefined)}
+        </ChipRow>
+        <ChipRow label="Kind of effect" wrap>
+          {kindLabels.map((label) => {
+            const total = kinds.get(label) ?? 0
+            return (
+              <Chip
+                key={label}
+                label={SHORT_KIND[label] ?? label}
+                count={total}
+                on={kind === label}
+                disabled={total === 0 && kind !== label}
+                onClick={() => setKind(kind === label ? null : label)}
+                title={kind === label ? `Only ${label} is listed. Click to list every kind.` : `Only ${label}`}
+                testId={`${testId}-kind-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                className="al-pick-chip--kind"
+              />
+            )
+          })}
+        </ChipRow>
+        <div className="flex min-h-0 flex-1">
+          <div
+            id={`${panelId}-list`}
+            role="listbox"
+            aria-label="Effects"
+            className="al-pick__list w-[320px] shrink-0 border-r border-al-border"
+            data-testid="pick-list"
+          >
+            {groups.map((group) => (
+              <div key={group.key} role="group" aria-label={group.label}>
+                <PickGroup label={group.label} count={group.rows.length} testId={`pick-group-${group.key}`} />
+                {group.rows.map(({ row, found }) => {
+                  const index = flat.findIndex((entry) => entry.row === row)
+                  const selected = row === cursor
+                  return (
+                    <div
+                      key={row.id}
+                      id={rowId(index)}
+                      role="option"
+                      aria-selected={selected}
+                      title={
+                        found
+                          ? `${row.name}: found in a ${found.where}, ${found.text}. Click to see it, double-click to add it.`
+                          : `${row.name}. Click to see it, double-click to add it.`
+                      }
+                      onClick={() => setCursorId(row.id)}
+                      onDoubleClick={() => pick(row, false)}
+                      className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''}`}
+                      data-testid={`pick-row-${row.id}`}
+                    >
+                      <StarCell
+                        on={starred.has(deviceKey(row.id))}
+                        onToggle={() => prefs.toggleStar(deviceKey(row.id))}
+                        name={row.name}
+                        testId={`pick-star-${row.id}`}
+                      />
+                      <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">
+                        <Highlight text={row.name} query={query} />
+                      </span>
+                      <span className="shrink-0 pr-1.5 text-[9px] text-al-dim">
+                        {found && (
+                          <span data-testid={`pick-found-${row.id}`}>
+                            <Highlight text={found.text} query={query} />
+                            {' · '}
+                          </span>
+                        )}
+                        {row.kind}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            ))}
+            {flat.length === 0 && (
+              <p className="p-1.5 text-[10px] leading-4 text-al-dim" data-testid="pick-empty">
+                {query.trim()
+                  ? `No effect answers “${query.trim()}”${context !== 'all' || kind ? ' under these chips' : ''}.`
+                  : context === 'starred'
+                    ? 'Nothing starred yet. The star at the left of a row keeps it here.'
+                    : context === 'recent'
+                      ? 'Nothing added yet. What you add from here shows under Recent.'
+                      : context === 'piece'
+                        ? 'This piece has no effects yet.'
+                        : 'No effects here.'}
+              </p>
+            )}
+            {flat.some((entry) => entry.found) && (
+              <p className="py-1 pl-[26px] pr-1.5 text-[9px] leading-3 text-al-dim">
+                Names first, then controls and presets that match.
+              </p>
+            )}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden" data-testid="pick-detail">
+            {cursor && (
+              <>
+                <div className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px]">
+                  <span className="min-w-0 truncate text-al-text">{cursor.name}</span>
+                  <StarCell
+                    on={starred.has(deviceKey(cursor.id))}
+                    onToggle={() => prefs.toggleStar(deviceKey(cursor.id))}
+                    name={cursor.name}
+                    testId="pick-detail-star"
+                    className="border-r-0"
+                  />
+                </div>
+                <p className="flex h-5 shrink-0 items-center truncate border-b border-al-line px-1.5 text-[10px] text-al-muted">
+                  {cursor.plugin
+                    ? [cursor.kind === 'Plug-ins' ? 'Plug-in' : cursor.kind, cursor.format, cursor.maker].filter(Boolean).join(' · ')
+                    : `${cursor.kind} · built in`}
+                </p>
+                {cursor.description && (
+                  <p className="shrink-0 border-b border-al-line px-1.5 py-1 text-[10px] leading-4 text-al-muted" title={cursor.description}>
+                    <span className="line-clamp-3">{cursor.description}</span>
+                  </p>
+                )}
+                {cursor.controls.length > 0 && (
+                  <p className="flex shrink-0 gap-2 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4" title={cursor.controls.join(', ')}>
+                    <span className="w-11 shrink-0 text-al-muted">Controls</span>
+                    <span className="line-clamp-2 min-w-0 text-al-text">{cursor.controls.join(', ')}</span>
+                  </p>
+                )}
+                {cursor.presets.length > 0 && (
+                  <>
+                    <p className="flex h-5 shrink-0 items-center gap-2 border-b border-al-line px-1.5 text-[10px]">
+                      <span className="w-11 shrink-0 text-al-muted">Presets</span>
+                      <span className="font-mono text-al-text">{cursor.presets.length}</span>
+                    </p>
+                    <ul className="flex min-h-0 flex-wrap content-start gap-[3px] overflow-hidden px-1.5 py-[3px]" title={cursor.presets.join(', ')}>
+                      {cursor.presets.map((preset) => (
+                        <li key={preset} className="al-tag">
+                          {preset}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </>
+            )}
+            <div className="mt-auto flex shrink-0 flex-col">
+              <ActionCell
+                onClick={() => cursor && pick(cursor, false)}
+                disabled={!cursor}
+                title={cursor ? `Add ${cursor.name} to the end of the ${channelLabel} chain and close this` : 'Nothing is picked'}
+                testId="pick-action"
+              >
+                {action}
+              </ActionCell>
+              <p className="flex h-5 items-center gap-[5px] px-1.5 text-[9px] text-al-dim">
+                <Keycap>shift</Keycap>
+                <Keycap>return</Keycap>
+                adds and keeps this open
+              </p>
+            </div>
+          </div>
+        </div>
+      </PickerPanel>
+    </div>
+  )
+}
+
+interface EffectChainProps
+  extends Pick<DeviceChainViewProps, 'strip' | 'pinned' | 'filter' | 'onRemove' | 'onAdd' | 'panelProps'> {
+  /** Null only where the chain is drawn without the engine at hand. */
+  live: LiveEngine | null
+  channel: DeviceChannel
+  channelLabel: string
+  /** What stands in front of the chain, by name, for the picker's action. */
+  after?: string
+  /** The chain's test id; the Add effect cell is `<id>-add`. */
+  'data-testid': string
+}
+
+/**
+ * A channel's effects and, after them, the Add effect cell: the kit draws the
+ * devices, and the picker stands where the kit's own drop-down was.
+ */
+export default function EffectChain({
+  strip,
+  pinned = 0,
+  filter = isInsertDevice,
+  onRemove,
+  onAdd,
+  panelProps,
+  live,
+  channel,
+  channelLabel,
+  after,
+  'data-testid': testId,
+}: EffectChainProps) {
+  const host = resolveInsertHost(strip)
+  const engine = useMaybeEngine()
+  const inserts = useInserts(host)
+  return (
+    <>
+      <DeviceChainView
+        strip={strip}
+        pinned={pinned}
+        filter={filter}
+        onRemove={onRemove}
+        onAdd={onAdd}
+        panelProps={panelProps}
+        showAdd={false}
+        className="shrink-0"
+        data-testid={testId}
+      />
+      {/* The kit joins its devices; the cell after the last of them gets the same connector. */}
+      {inserts.length > Math.max(0, Math.floor(pinned)) && <Flow kind="audio" />}
+      <AddEffect
+        host={host}
+        registry={engine?.devices ?? null}
+        channel={channel}
+        channelLabel={channelLabel}
+        pinned={Math.max(0, Math.floor(pinned))}
+        after={after}
+        filter={filter}
+        onAdd={onAdd}
+        live={live}
+        testId={`${testId}-add`}
+      />
+    </>
+  )
+}

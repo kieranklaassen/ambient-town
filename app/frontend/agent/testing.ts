@@ -17,6 +17,7 @@ import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { NoteRouter } from '@/audio/play-tools'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
+import { createPickPrefs } from '@/pages/live/pick-prefs'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
@@ -202,6 +203,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     surface: createLiveControlSurface(() => engine),
     noteRouter,
     plugins: null,
+    picks: createPickPrefs(null),
     // No MIDI under Node: a test that wants a Push puts a connection with a stand-in device here.
     push: new PushConnection({ host: { page: () => host, chords: () => null }, storage: null, usb: null }),
     engine: () => engine,

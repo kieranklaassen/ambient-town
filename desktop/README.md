@@ -36,8 +36,9 @@ when the live-mix version in `package.json` changes.
    what it found, and **Scan**. The first launch scans by itself; **Rescan
    all** looks again at plug-ins that failed before.
 2. Audio starts with the app. Open **Master**, **Sound** or **Input** and
-   choose a plug-in under **Plug-ins** in **Add effect…**. Plug-in instruments are in
-   the instrument list on **Instrument**.
+   open **Add effect** at the end of the chain: plug-ins are in its list, and a chip
+   for each format found (**VST3**, say) shows them alone. Plug-in instruments are in the picker
+   the **Instrument** block's name opens, under its **Plug-ins** chip.
 3. A plug-in shows its first parameters as knobs. **Edit** opens the
    plug-in's own window; what you change there shows on the knobs and can be
    undone.
@@ -75,7 +76,7 @@ then saved with that plug-in's parameters only, and the console says so.
 An arrangement opened where one of its plug-ins is missing (the web version,
 another machine) keeps the plug-in's place, settings and state. An effect
 passes the sound through unchanged; an instrument plays nothing, and the
-instrument list shows it by name until another is picked.
+Instrument block shows it by name until another is picked.
 
 Two rough edges: on the very first launch audio starts before the scan has
 finished, which leaves an arrangement's plug-ins as pass-through stand-ins

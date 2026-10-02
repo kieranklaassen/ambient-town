@@ -200,13 +200,25 @@ async function waitForPlugins(page) {
   )
 }
 
-async function pluginOption(page, picker, name) {
-  const value = await picker
-    .locator('optgroup[label="Plug-ins"] option', { hasText: name })
-    .first()
-    .getAttribute('value')
-  assert.ok(value, `${name} is offered under Plug-ins`)
-  return value
+/** Adds an effect to a chain from its Add effect picker: search for it by name, then its row. */
+async function addEffect(page, chain, name) {
+  await page.getByTestId(`${chain}-chain-add`).click()
+  const panel = page.getByTestId(`${chain}-chain-add-panel`)
+  await panel.getByTestId('pick-search').fill(name)
+  const row = panel.getByRole('option').filter({ hasText: name }).first()
+  await row.waitFor()
+  return { panel, row }
+}
+
+/** Loads an instrument from the picker the Instrument block's name opens. */
+async function pickInstrument(page, name) {
+  await page.getByTestId('instrument-name').click()
+  const picker = page.getByTestId('sound-picker')
+  await picker.getByTestId('sound-search').fill(name)
+  const row = picker.getByTestId('instrument-list').getByRole('option').filter({ hasText: name }).first()
+  await row.waitFor()
+  await row.dblclick()
+  await picker.waitFor({ state: 'detached' })
 }
 
 describe('Ambient Live desktop', { skip }, () => {
@@ -272,8 +284,12 @@ describe('Ambient Live desktop', { skip }, () => {
     // Audio starts with the app; the header's dot says when it is running.
     await page.getByTestId('audio-started').waitFor()
     await tab(page, 'master').click()
-    const picker = page.getByTestId('master-chain-add')
-    await picker.selectOption(await pluginOption(page, picker, 'LiveMix Test Gain'))
+    const { panel: picker, row } = await addEffect(page, 'master', 'LiveMix Test Gain')
+    // It is a plug-in of the host's: the picker has a chip for its format, and says so beside the row.
+    await picker.getByTestId('master-chain-add-context-format:VST3').waitFor()
+    assert.match(await picker.getByTestId('pick-detail').textContent(), /VST3/)
+    await row.dblclick()
+    await picker.waitFor({ state: 'detached' })
 
     const chain = page.getByTestId('device-chain')
     await chain.getByRole('heading', { name: 'LiveMix Test Gain' }).waitFor()
@@ -343,10 +359,7 @@ describe('Ambient Live desktop', { skip }, () => {
 
   it('plays a plug-in instrument from the keys', async () => {
     await tab(page, 'instrument').click()
-    await page
-      .getByTestId('instrument-list')
-      .getByRole('option', { name: 'LiveMix Test Sine' })
-      .click()
+    await pickInstrument(page, 'LiveMix Test Sine')
     await page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' }).waitFor()
     await page.keyboard.press('s')
     await waitForOutput(page, (db) => db > -40, 'a note on the plug-in instrument')
@@ -394,11 +407,11 @@ describe('Ambient Live desktop', { skip }, () => {
 
     // The instrument is the plug-in again, with its knob where it was left.
     await tab(page, 'instrument').click()
-    const instrument = page
-      .getByTestId('instrument-list')
-      .getByRole('option', { name: 'LiveMix Test Sine' })
     await page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' }).waitFor()
-    assert.equal(await instrument.getAttribute('aria-selected'), 'true')
+    assert.equal(
+      (await page.getByTestId('instrument-name').textContent()).trim(),
+      'LiveMix Test Sine',
+    )
     assert.equal(
       await page
         .getByTestId('instrument-panel')

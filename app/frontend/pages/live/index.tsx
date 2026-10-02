@@ -64,6 +64,7 @@ import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
 import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
+import { pickPrefs } from './pick-prefs'
 import PaintToolbar from './paint-toolbar'
 import PaneSplitter from './pane-splitter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
@@ -1438,6 +1439,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     surface,
     noteRouter,
     plugins: pluginHost,
+    picks: pickPrefs(),
     push: push.connection,
     engine: () => engineRef.current,
     state: () => pageState,
@@ -1834,6 +1836,12 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
           onInstrumentChange={(id) => void changeInstrument(id)}
+          presetPreview={{
+            playingId: factory.preview.previewingId,
+            renderingId: factory.preview.renderingId,
+            play: factory.previewPreset,
+            stop: factory.preview.stop,
+          }}
           plugins={
             pluginHost && pluginState
               ? {
