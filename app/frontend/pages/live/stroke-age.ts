@@ -73,20 +73,21 @@ export interface AgedStrokes {
  * The strokes after the loop has come round `passes` times at `rows` rows a
  * pass. The ones in `touched` were painted or changed during the first of
  * those passes and sit that one out: what was just worked on stays in front.
- * `rest` is how many of the passes they sit out, for passes that came round
- * while they were being worked on all along.
+ * The ones in `held` were being worked on through all of the passes and sit
+ * every one of them out.
  */
 export function ageStrokes(
   strokes: readonly SampleRegion[],
   rows: number,
   touched: ReadonlySet<string> = new Set(),
   passes = 1,
-  rest = 1,
+  held: ReadonlySet<string> = new Set(),
 ): AgedStrokes {
   const aged: AgedStrokes = { strokes: [], gone: [] }
   for (const stroke of strokes) {
     let next: SampleRegion | null = stroke
-    for (let pass = touched.has(stroke.id) ? rest : 0; pass < passes && next; pass += 1) {
+    const rest = held.has(stroke.id) ? passes : touched.has(stroke.id) ? 1 : 0
+    for (let pass = rest; pass < passes && next; pass += 1) {
       next = ageStroke(next, rows)
     }
     if (next) aged.strokes.push(next)

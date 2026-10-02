@@ -1166,6 +1166,28 @@ describe('strokes that age', () => {
     ])
   })
 
+  it('sinks a stroke touched before the hold began for all but the first of the passes', () => {
+    const arrangement = aging()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'b' ? { ...item, startSec: 15 } : item)),
+      'Move',
+    )
+    // The pointer goes down on the other stroke, and the loop comes round twice.
+    arrangement.beginGesture()
+    arrangement.commit(
+      arrangement.strokes.map((item) => (item.id === 'a' ? { ...item, startSec: 5 } : item)),
+      'Move',
+    )
+    arrangement.age()
+    arrangement.age()
+    arrangement.endGesture()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 0],
+      // Touched before the pointer went down: it sat out the first pass, not both.
+      ['b', 6],
+    ])
+  })
+
   it('ages a stroke that was held and let go without a change', () => {
     const arrangement = aging()
     arrangement.beginGesture()

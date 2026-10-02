@@ -562,6 +562,12 @@ export class Arrangement {
    */
   private readonly touched = new Set<string>()
   /**
+   * The strokes the open gesture has worked on. They sit out every pass that
+   * came round while it was held; what was touched before the pointer went
+   * down sits out the next pass only, like any other touch.
+   */
+  private readonly held = new Set<string>()
+  /**
    * The passes of age that came round while a gesture was open. The field
    * does not move under a pointer that is holding it: what the pointer holds
    * is written from where it was picked up, which would put an aged stroke
@@ -677,6 +683,7 @@ export class Arrangement {
     this.document.endGesture()
     this.gestureCount += 1
     this.gesture = `paint-${this.gestureCount}`
+    this.held.clear()
   }
 
   endGesture(): void {
@@ -686,7 +693,9 @@ export class Arrangement {
     // What the gesture worked on sits all of them out, however long it was held.
     const owed = this.owed
     this.owed = 0
-    if (owed > 0) this.age(owed, owed)
+    const held = new Set(this.held)
+    this.held.clear()
+    if (owed > 0) this.age(owed, held)
   }
 
   /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
@@ -760,12 +769,11 @@ export class Arrangement {
    * happens while the piece keeps its strokes. Not an undo step: undo and
    * redo go on stepping through what a person did, and the strokes they
    * leave untouched stay as old as they have grown. While a gesture is open
-   * the passes are kept and land when it ends. `rest` is how many of the
-   * passes the touched strokes sit out: the first, unless they were being
-   * worked on through all of them. Returns the ids of the strokes that aged
-   * away.
+   * the passes are kept and land when it ends. A touched stroke sits out the
+   * first of the passes; one in `held`, worked on through all of them, sits
+   * out every one. Returns the ids of the strokes that aged away.
    */
-  age(passes = 1, rest = 1): readonly string[] {
+  age(passes = 1, held: ReadonlySet<string> = new Set()): readonly string[] {
     const whole = Math.floor(passes)
     if (whole <= 0) return []
     if (this.gesture) {
@@ -779,7 +787,7 @@ export class Arrangement {
     const score = this.document.score
     const rows = ageRowsOf(score)
     if (rows <= 0) return []
-    const aged = ageStrokes(settledStrokes(score), rows, touched, whole, rest)
+    const aged = ageStrokes(settledStrokes(score), rows, touched, whole, held)
     this.amend(
       arrangementOps(score, aged.strokes, depthAmountOf(score), new Set(aged.gone)),
       'Age',
@@ -854,7 +862,10 @@ export class Arrangement {
     const was = new Map(before.map((stroke) => [stroke.id, stroke]))
     for (const stroke of next) {
       const earlier = was.get(stroke.id)
-      if (!earlier || !sameStroke(earlier, stroke)) this.touched.add(stroke.id)
+      if (!earlier || !sameStroke(earlier, stroke)) {
+        this.touched.add(stroke.id)
+        if (this.gesture) this.held.add(stroke.id)
+      }
     }
   }
 

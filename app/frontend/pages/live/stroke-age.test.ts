@@ -128,11 +128,12 @@ describe('ageStrokes', () => {
     ])
   })
 
-  it('lets the touched ones sit out as many of the passes as they were worked on through', () => {
+  it('lets the ones held through the passes sit out every one of them', () => {
     const before = strokes.find((item) => item.id === 'new')
-    const aged = ageStrokes(strokes, 2, new Set(['new']), 3, 3)
+    const aged = ageStrokes(strokes, 2, new Set(['front', 'new']), 3, new Set(['new']))
     expect(aged.strokes.map((item) => [item.id, item.row])).toEqual([
-      ['front', 6],
+      // Touched before the hold began: it sits out the first pass only.
+      ['front', 4],
       ['new', before?.row],
     ])
   })
