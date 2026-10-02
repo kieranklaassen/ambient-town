@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MAX_BARS } from '@/audio/tempo'
 import LengthField, { barsTitle, doubleTitle } from '@/pages/live/length-field'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Timeline from '@/pages/live/timeline'
 import Transport from '@/pages/live/transport'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from '@/pages/live/use-length-drag'
@@ -133,7 +134,7 @@ describe('The loop brace on the ruler', () => {
       brush: { sampleId: 1, name: 'pad', url: '/u', rows: 2 },
       selectedId: null,
       depth: 1,
-      playheadSec: 0,
+      playhead: createPlayheadStore(),
       startSec: 0,
       onSeek: vi.fn(),
       zoom: 1,
@@ -280,7 +281,7 @@ describe('The zoom buttons in a piece of another length', () => {
     render(
       <Transport
         transport="stopped"
-        playheadSec={0}
+        playhead={createPlayheadStore()}
         loopEnabled
         onTransportChange={vi.fn()}
         onLoopEnabledChange={vi.fn()}

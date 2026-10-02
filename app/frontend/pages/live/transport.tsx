@@ -15,6 +15,7 @@ import {
   loopLengthAt,
 } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
+import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
 import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
 import {
   KEEP_SOURCES,
@@ -24,6 +25,7 @@ import {
   type KeepSource,
   type KeepState,
 } from './use-keep'
+import { useValue, type ReadableValue } from './value-store'
 import type { RecordingState } from './use-live-recording'
 import type { TapeHold } from './use-tape'
 
@@ -48,7 +50,8 @@ export interface LinkCell {
 
 interface TransportProps {
   transport: TransportState
-  playheadSec: number
+  /** Where the playhead is: the readout listens to it, and the bar is not rendered again as it moves. */
+  playhead: PlayheadStore
   loopEnabled: boolean
   onTransportChange: (next: TransportState) => void
   onLoopEnabledChange: (enabled: boolean) => void
@@ -58,7 +61,7 @@ interface TransportProps {
   recordEnabled?: boolean
   onRecordToggle?: () => void
   /** Keeping what was just played; left out, the bar has no keep button. */
-  keep?: KeepStatus
+  keep?: KeepShown
   /** Audio has started, so the buffer Keep cuts from is listening. */
   keepEnabled?: boolean
   onKeep?: () => void
@@ -230,6 +233,9 @@ export interface KeepStatus {
   heldSec: number
 }
 
+/** Keep as the bar is handed it: the seconds are read and listened for by the button, which alone shows them. */
+export type KeepShown = Omit<KeepStatus, 'heldSec'> & { heldSec: ReadableValue<number> }
+
 /** What the keep button says it will do. */
 export function keepTitle(keep: KeepStatus, isMac: boolean = isMacPlatform()): string {
   const keys = `${formatShortcutKeys(shortcutKeys('transport.keep'), isMac)}, or \``
@@ -299,7 +305,7 @@ export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform(
 /** Play/stop/record/loop, follow, zoom and the playhead readout; sits centered in the control bar. */
 export default function Transport({
   transport,
-  playheadSec,
+  playhead,
   loopEnabled,
   onTransportChange,
   onLoopEnabledChange,
@@ -459,27 +465,7 @@ export default function Transport({
       )}
       {keep !== undefined && (
         <>
-          <button
-            type="button"
-            onClick={onKeep}
-            disabled={!keepEnabled || keep.state === 'keeping'}
-            className={`al-cell w-10 disabled:opacity-100 ${
-              keep.state === 'keeping' ? 'al-cell--on' : keep.heldSec > 0 ? 'al-cell--target' : ''
-            }`}
-            aria-label="Keep what was just played"
-            data-testid="transport-keep"
-            data-lead=""
-            data-keep={keep.state}
-            data-held={keep.heldSec > 0}
-            title={keepTitle(keep)}
-            {...infoProps('Keep', keepInfo(keep, keepEnabled))}
-          >
-            {/* Corners round a dot: what just sounded, taken hold of. */}
-            <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
-              <path d="M1 3.5 V1 H3.5 M8.5 1 H11 V3.5 M11 6.5 V9 H8.5 M3.5 9 H1 V6.5" />
-              <circle cx="6" cy="5" r="1.5" fill="currentColor" stroke="none" />
-            </svg>
-          </button>
+          <KeepButton keep={keep} enabled={keepEnabled} onKeep={onKeep} />
           <select
             aria-label="Keep from"
             value={keep.source}
@@ -603,7 +589,7 @@ export default function Transport({
           'Where the playhead is, in seconds from the start of the loop, and after the slash how long the loop is. A click on the ruler or the open field puts the playhead there.',
         )}
       >
-        <span className="text-al-control-value">{playheadSec.toFixed(2).padStart(5, '0')}</span>
+        <PlayheadSeconds playhead={playhead} />
         <span className="px-1 text-al-dim">/</span>
         {drifting ? (
           // In the place of the loop's length, and as wide: how far off speed the tape runs.
@@ -752,4 +738,43 @@ export default function Transport({
       )}
     </div>
   )
+}
+
+/**
+ * The keep button. It listens for how much there is to keep itself: the
+ * buffer counts on many times a second while something is played, and this
+ * alone is rendered again for it.
+ */
+function KeepButton({ keep: shown, enabled, onKeep }: { keep: KeepShown; enabled: boolean; onKeep?: () => void }) {
+  const keep: KeepStatus = { state: shown.state, source: shown.source, heldSec: useValue(shown.heldSec) }
+  return (
+    <button
+      type="button"
+      onClick={onKeep}
+      disabled={!enabled || keep.state === 'keeping'}
+      className={`al-cell w-10 disabled:opacity-100 ${
+        keep.state === 'keeping' ? 'al-cell--on' : keep.heldSec > 0 ? 'al-cell--target' : ''
+      }`}
+      aria-label="Keep what was just played"
+      data-testid="transport-keep"
+      data-lead=""
+      data-keep={keep.state}
+      data-held={keep.heldSec > 0}
+      title={keepTitle(keep)}
+      {...infoProps('Keep', keepInfo(keep, enabled))}
+    >
+      {/* Corners round a dot: what just sounded, taken hold of. */}
+      <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
+        <path d="M1 3.5 V1 H3.5 M8.5 1 H11 V3.5 M11 6.5 V9 H8.5 M3.5 9 H1 V6.5" />
+        <circle cx="6" cy="5" r="1.5" fill="currentColor" stroke="none" />
+      </svg>
+    </button>
+  )
+}
+
+const readoutOf = (sec: number) => sec.toFixed(2).padStart(5, '0')
+
+/** The playhead's seconds in the readout: this alone is rendered again as the playhead moves, when the hundredth changes. */
+function PlayheadSeconds({ playhead }: { playhead: PlayheadStore }) {
+  return <span className="text-al-control-value">{usePlayheadSelector(playhead, readoutOf)}</span>
 }

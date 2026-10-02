@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { REALIGN_CHOICES } from '@/audio/realign'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import RealignField, { laneLengthLabel, meetsTitle, realignTitle } from '@/pages/live/realign-field'
 import Transport from '@/pages/live/transport'
 
@@ -11,7 +12,7 @@ afterEach(cleanup)
 
 function renderBar(props: Partial<Parameters<typeof RealignField>[0]> = {}) {
   const onChange = vi.fn()
-  render(<RealignField realign="off" onChange={onChange} loopEnabled meetsInSec={32} {...props} />)
+  render(<RealignField realign="off" onChange={onChange} loopEnabled playhead={createPlayheadStore()} meetsEverySec={32} {...props} />)
   return onChange
 }
 
@@ -29,14 +30,14 @@ describe('Realign on the bar above the ruler', () => {
     renderBar()
     expect(screen.queryByTestId('realign-meets')).toBeNull()
     cleanup()
-    renderBar({ realign: '10m', meetsInSec: 581.4 })
+    renderBar({ realign: '10m', playhead: createPlayheadStore(18.6), meetsEverySec: 600 })
     expect(screen.getByTestId('realign-meets').textContent).toBe('meets in9:41')
   })
 
   it('lists each lane with its length on the readout', () => {
     renderBar({
       realign: 'never',
-      meetsInSec: 1.2e9,
+      meetsEverySec: 1.2e9,
       lanes: [
         { name: 'Glass pad', lengthSec: 36.944 },
         { name: 'Bells', lengthSec: 33.889 },
@@ -57,7 +58,7 @@ describe('Realign on the bar above the ruler', () => {
 
   it('is not on the header, which has no room for it', () => {
     render(
-      <Transport transport="stopped" playheadSec={0} loopEnabled onTransportChange={vi.fn()} onLoopEnabledChange={vi.fn()} />,
+      <Transport transport="stopped" playhead={createPlayheadStore()} loopEnabled onTransportChange={vi.fn()} onLoopEnabledChange={vi.fn()} />,
     )
     expect(screen.queryByTestId('realign')).toBeNull()
   })

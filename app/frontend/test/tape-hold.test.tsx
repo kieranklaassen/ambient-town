@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TAPE_MAX_DRIFT, TAPE_THROW_PX } from '@/audio/tape'
 import { LOOP_LENGTH_SEC } from '@/pages/live/timeline-model'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Transport, { TAPE_LOCKED_TITLE, playTitle, type TransportState } from '@/pages/live/transport'
 import { TAPE_HOLD_MS, useTape, type TapeHold } from '@/pages/live/use-tape'
 
@@ -43,7 +44,7 @@ function renderBar(tape?: TapeHold, transport: TransportState = 'playing') {
   render(
     <Transport
       transport={transport}
-      playheadSec={3.5}
+      playhead={createPlayheadStore(3.5)}
       loopEnabled
       onTransportChange={onTransportChange}
       onLoopEnabledChange={vi.fn()}
@@ -137,7 +138,7 @@ function Rig({ initial, speeds }: { initial: TransportState; speeds: number[] })
   return (
     <Transport
       transport={transport}
-      playheadSec={0}
+      playhead={createPlayheadStore()}
       loopEnabled
       onTransportChange={change}
       onLoopEnabledChange={() => {}}

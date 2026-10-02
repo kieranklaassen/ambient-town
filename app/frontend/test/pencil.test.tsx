@@ -19,10 +19,12 @@ import { NO_VIBE } from '@/audio/vibes'
 import PaintToolbar from '@/pages/live/paint-toolbar'
 import { PENCIL_HINT, TOOL_HINTS, toolHint, type PaintTool } from '@/pages/live/paint-tools'
 import { PALM_AFTER_PEN_MS, penWatch, pressureLevel } from '@/pages/live/pen-input'
+import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Timeline, { fieldInfo } from '@/pages/live/timeline'
 import { eraseSpan } from '@/pages/live/timeline-clips'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import type { KeepGhostStroke } from '@/pages/live/use-keep'
+import { createValueStore } from '@/pages/live/value-store'
 
 import { undescribedControls } from './info-coverage'
 
@@ -150,6 +152,10 @@ function Field({
   const [zoom, setZoom] = useState(initialZoom)
   // Following waits once the field asks it to, as the page has it.
   const [held, setHeld] = useState(false)
+  // Where the page has the playhead: in its store, as the page hands it over.
+  const [playhead] = useState(() => createPlayheadStore(playheadSec))
+  // And what was played: read and listened for where it is drawn.
+  const [playedNow] = useState(() => createValueStore(played))
   onField = regions
   zoomNow = zoom
   return (
@@ -164,7 +170,7 @@ function Field({
         brush={{ sampleId: 1, name: 'pad', url: '/u', rows: 2 }}
         selectedId={selectedId}
         depth={1}
-        playheadSec={playheadSec}
+        playhead={playhead}
         startSec={0}
         zoom={zoom}
         onZoomChange={setZoom}
@@ -197,7 +203,7 @@ function Field({
         onGestureEnd={spies.onGestureEnd}
         onPaintStart={spies.onPaintStart}
         onPaintEnd={spies.onPaintEnd}
-        played={played}
+        played={playedNow}
         onKeepPlayed={spies.onKeepPlayed}
       />
       <output data-testid="selected">{selectedId ?? ''}</output>

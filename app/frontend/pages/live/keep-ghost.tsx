@@ -49,6 +49,9 @@ export function ghostNoteBoxes(
   })
 }
 
+/** What the info view calls a section that was played and is not kept yet. */
+export const KEEP_GHOST_TITLE = 'Played, not kept'
+
 /**
  * What the info view says about a section that was played and is not kept
  * yet. `pressable` is the select tool, where a press anywhere on it keeps it.
@@ -60,7 +63,7 @@ export function keepGhostInfo(
   const notes = ghost.notes.length
   const what = `${ghost.durationSec.toFixed(1)} s${notes > 0 ? ` and ${notes} ${notes === 1 ? 'note' : 'notes'}` : ''}`
   return {
-    title: 'Played, not kept',
+    title: KEEP_GHOST_TITLE,
     text: infoText(
       `${what} you just played, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it.`,
       ghost.landing
