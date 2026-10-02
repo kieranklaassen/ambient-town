@@ -1,3 +1,5 @@
+import { shortcutLabel } from './keymap'
+
 interface ExportButtonProps {
   /** Audio is running and there is something to render: a stroke, a held note or the chords. */
   enabled: boolean
@@ -15,7 +17,7 @@ export default function ExportButton({ enabled, exporting, onExport }: ExportBut
       className="al-cell w-20 border-l border-r-0"
       data-testid="export-wav"
       aria-busy={exporting}
-      title="Export the arrangement as a WAV file, with the tail rung out"
+      title={`Export the arrangement as a WAV file, with the tail rung out (${shortcutLabel('session.export')})`}
     >
       {exporting ? 'Exporting…' : 'Export'}
     </button>

@@ -59,6 +59,8 @@ export interface AgentPageState {
   scheme: Scheme
   /** Whether a click on a row of the browser plays it as well as picking it. */
   previewMode: boolean
+  /** Whether the computer's letter keys play notes (true) or are shortcuts, as in Ableton Live. */
+  computerKeys: boolean
   /** `deviceRows` is the height of the bottom bar's view that shows; each view keeps its own. */
   panes: { browserCols: number; deviceRows: number }
   /** What the bottom bar shows: one channel as a signal chain, or the mixer. */
@@ -180,6 +182,7 @@ export interface AgentHost {
   startAudio(): Promise<void>
   setScheme(scheme: Scheme): void
   setPreviewMode(on: boolean): void
+  setComputerKeys(on: boolean): void
   setPanes(panes: { browserCols?: number; deviceRows?: number; agentCols?: number }): void
   setStripView(view: StripView): void
   setAgentPane(pane: AgentPane): void

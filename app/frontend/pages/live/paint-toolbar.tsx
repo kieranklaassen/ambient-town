@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { SoundKind } from "@kieranklaassen/live-mix";
 import { SOUND_KIND_LABELS, SoundIcon } from "@kieranklaassen/live-mix/react";
 
+import { shortcutLabel } from "./keymap";
 import {
   PAINT_TOOLS,
   fadeFieldValue,
@@ -228,7 +229,7 @@ export default function PaintToolbar({
               type="button"
               role="radio"
               aria-checked={tool === entry.tool}
-              title={`${entry.hint} (${entry.key})`}
+              title={`${entry.hint} (${entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key})`}
               onClick={() => onToolChange(entry.tool)}
               className={`al-cell w-[60px] ${tool === entry.tool ? "al-cell--on" : ""}`}
               data-testid={`tool-${entry.tool}`}
@@ -361,7 +362,7 @@ export default function PaintToolbar({
                 type="button"
                 aria-pressed={selected.reversed}
                 onClick={onReverseSelected}
-                title="Play the selected stroke backwards (9)"
+                title="Play the selected stroke backwards (R)"
                 className={`al-cell w-[52px] ${selected.reversed ? "al-cell--on" : ""}`}
                 data-testid="reverse-stroke"
               >
@@ -370,7 +371,7 @@ export default function PaintToolbar({
               <button
                 type="button"
                 onClick={onDuplicateSelected}
-                title="Duplicate the selected stroke"
+                title={`Duplicate the selected stroke (${shortcutLabel("stroke.duplicate")})`}
                 className="al-cell w-[60px]"
               >
                 Duplicate

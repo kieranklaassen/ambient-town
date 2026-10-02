@@ -22,7 +22,7 @@ import {
 import {
   LOOP_LENGTH_SEC,
   ROW_PX,
-  SNAP_SEC,
+  dragSnapSec,
   STROKE_GAIN_MIN_DB,
   snapSec,
   type SampleRegion,
@@ -355,8 +355,8 @@ export function useClipDrag({
           deltaRows,
           deltaYPx,
           fieldRows: session.fieldRows,
-          // Alt lets go of the grid for the length of the press.
-          snapStepSec: event.altKey ? 0 : SNAP_SEC,
+          // Alt (or Cmd) lets go of the grid for the length of the press.
+          snapStepSec: dragSnapSec(event),
         }),
       )
     },

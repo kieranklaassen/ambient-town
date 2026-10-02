@@ -1,4 +1,4 @@
-import { formatShortcutKeys, isMacPlatform } from './keymap'
+import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
 import type { RecordingState } from './use-live-recording'
@@ -26,13 +26,13 @@ interface TransportProps {
 
 /** What the record button says it will do, by where the recording stands. */
 export const RECORD_TITLES: Record<RecordingState, string> = {
-  idle: 'Record the live input onto the field (R)',
+  idle: `Record the live input onto the field (${shortcutKeys('transport.record')})`,
   arming: 'Opening the input…',
-  recording: 'Stop recording; the loop plays on (R)',
+  recording: `Stop recording; the loop plays on (${shortcutKeys('transport.record')})`,
   finishing: 'Finishing the take…',
 }
 
-const FOLLOW_KEYS = 'Mod+Shift+F'
+const FOLLOW_KEYS = shortcutKeys('view.follow')
 
 /** What the follow button says, by where following stands. */
 export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform()): string {
@@ -121,7 +121,7 @@ export default function Transport({
         aria-pressed={loopEnabled}
         aria-label="Loop"
         data-testid="transport-loop"
-        title="Loop (L)"
+        title={`Loop (${shortcutLabel('loop.toggle')})`}
       >
         <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
           <path d="M2.5 6.5 V4 a1.5 1.5 0 0 1 1.5 -1.5 H9.5 M8 1 L9.5 2.5 L8 4" />
