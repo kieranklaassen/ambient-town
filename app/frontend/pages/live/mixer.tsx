@@ -3,7 +3,9 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
 } from 'react'
 
@@ -28,6 +30,7 @@ import {
   deviceSkin,
   faderDbToLevel,
   formatControlValue,
+  heldPeak,
   infoProps,
   infoText,
   levelToFaderDb,
@@ -92,7 +95,12 @@ const position = (db: number) => normalizeValue(db, FADER_MIN_DB, FADER_MAX_DB, 
 /** Marks too close to their neighbours on a short fader: shown once it is this tall, in px. */
 const FINE_MARKS: Partial<Record<number, number>> = { [-6]: 160 }
 const SCALE = SCALE_DB.map((db) => ({ db, at: position(db), above: FINE_MARKS[db] }))
-const SCALE_TICKS = SCALE.map((mark) => mark.at)
+/** The marks between the numbered ones: a line and no number, so the scale reads as a ruler. */
+const SCALE_BETWEEN = [3, -3, -9, -18, -36, -60].map(position)
+/** How long the number at the foot of a strip keeps the highest peak, in ms. */
+const PEAK_HOLD_MS = 2000
+/** From this peak up the number takes the meter's hot colour: the channel is close to clipping. */
+const PEAK_HOT_DB = -3
 const PAN_TICKS = [0.5] as const
 /** The one mark of a fader laid on its side: 0 dB. */
 const UNITY_TICK = [position(0)] as const
@@ -227,6 +235,8 @@ interface StripProps {
   maxLevel?: number
   meter: MeterSource | null
   bars?: readonly ('peak' | 'rms')[]
+  /** The colour the head of the strip wears: the colour of the sound it carries. */
+  hue?: string
   effects: number
   /** The plate colour of each effect that has a look of its own, in chain order; null for one that has none. */
   plates?: readonly (string | null)[]
@@ -266,6 +276,7 @@ function Strip({
   maxLevel,
   meter,
   bars = PEAK,
+  hue,
   effects,
   plates,
   onOpenChain,
@@ -412,6 +423,7 @@ function Strip({
   return (
     <section
       className={`al-strip ${wide ? 'al-strip--wide' : ''} ${selected ? 'al-strip--selected' : ''} ${quiet ? 'al-strip--quiet' : ''} ${off ? 'al-strip--off' : ''}`}
+      style={hue ? ({ '--al-strip-hue': hue } as CSSProperties) : undefined}
       aria-label={`${name} strip`}
       data-testid={testId}
       data-selected={selected || undefined}
@@ -450,7 +462,7 @@ function Strip({
       {cellsRow}
       {tools}
       {readouts}
-      <div className="al-strip__level">
+      <div className="al-strip__level lm-well">
         <div
           className="al-strip__scale"
           aria-hidden="true"
@@ -460,13 +472,19 @@ function Strip({
           )}
         >
           {SCALE.map(({ db, at, above }) => (
-            <span key={db} data-above={above} style={{ bottom: `${at * 100}%` }}>
+            <span key={db} data-above={above} data-unity={db === 0 || undefined} style={{ bottom: `${at * 100}%` }}>
               {minus(db > 0 ? `+${db}` : String(db))}
             </span>
           ))}
+          <span data-above={FINE_MARKS[-6]} style={{ bottom: 0 }}>
+            ∞
+          </span>
+          {SCALE_BETWEEN.map((at) => (
+            <i key={at} style={{ bottom: `${at * 100}%` }} />
+          ))}
         </div>
         <div className="al-strip__fader">
-          <Fader {...fader} ticks={SCALE_TICKS} />
+          <Fader {...fader} look="cap" />
           {stop < 1 && (
             // The part of the scale this fader does not reach.
             <span
@@ -477,9 +495,20 @@ function Strip({
             />
           )}
         </div>
-        {meter ? <Meter {...meterProps} source={meter} /> : <Meter {...meterProps} reading={SILENT_READING} />}
+        {meter ? (
+          <Meter {...meterProps} look="segments" source={meter} />
+        ) : (
+          <Meter {...meterProps} look="segments" reading={SILENT_READING} />
+        )}
       </div>
-      {db('al-strip__row al-strip__db')}
+      {readouts ? (
+        db('al-strip__row al-strip__db')
+      ) : (
+        <div className="al-strip__row al-strip__foot">
+          {db('al-strip__db')}
+          {meter ? <PeakHold source={meter} testId={`${testId}-peak`} /> : <PeakNumber db={-Infinity} testId={`${testId}-peak`} />}
+        </div>
+      )}
       <button
         type="button"
         aria-label={`Open the chain of ${name}: ${effectsText(effects).toLowerCase()}`}
@@ -493,14 +522,14 @@ function Strip({
             ? 'The door into the chain of this channel: where its sound starts, each effect, and where it goes, from left to right. Its effects are counted once audio has started.'
             : infoText(
                 effects > 0
-                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order. Mix, in the first row there, comes back here.'
+                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order; a plain one is an effect with no look of its own. Mix, in the first row there, comes back here.'
                   : 'The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, in the first row there, comes back here.',
                 info.chain,
               ),
         )}
       >
-        {/* Beside plates the word keeps its room: on a narrow strip it is the row of squares that is cut. */}
-        <span className={plates?.some(Boolean) ? 'flex-1 shrink-0' : 'min-w-0 flex-1 truncate'}>Chain</span>
+        {/* Where there are plates they are the row: the squares stand for the word, which the door keeps as its name. */}
+        <span className={plates?.some(Boolean) ? 'al-strip__chain-word' : 'min-w-0 flex-1 truncate'}>Chain</span>
         {plates && plates.some(Boolean) && (
           <span className="al-strip__plates" aria-hidden="true" data-testid={`${testId}-plates`}>
             {plates.slice(0, MOST_PLATES).map((plate, index) => (
@@ -553,10 +582,11 @@ function SoundStrip({
       icon={
         <span
           aria-hidden="true"
-          className="size-2 shrink-0 rounded-full"
+          className="al-strip__dot size-2 shrink-0 rounded-full"
           style={{ background: `var(--lm-brush-${channel.colour})` }}
         />
       }
+      hue={`var(--lm-brush-${channel.colour})`}
       note={strokesText(channel.strokes)}
       noteIcon={channel.kind && <SoundIcon kind={channel.kind} className="shrink-0 text-al-muted" />}
       selected={selected}
@@ -609,6 +639,32 @@ function SoundStrip({
       }}
     />
   )
+}
+
+/** The highest peak of the last moments as a number, beside where the fader stands. */
+function PeakNumber({ db, testId }: { db: number; testId: string }) {
+  return (
+    <output
+      className="al-strip__peak"
+      data-hot={db >= PEAK_HOT_DB || undefined}
+      data-testid={testId}
+      {...infoProps(
+        'Peak',
+        'The highest peak this channel reached in the last two seconds, in dBFS: the number the mark on the meter holds. It turns to the hot colour from −3, where the channel is close to clipping.',
+      )}
+    >
+      {readingText(db)}
+    </output>
+  )
+}
+
+/** The number follows the meter at a rate that can be read, and holds the highest peak as the meter's mark does. */
+function PeakHold({ source, testId }: { source: MeterSource; testId: string }) {
+  const reading = useMeter(source, { fps: 8 })
+  const held = useRef({ db: -Infinity, at: 0 })
+  // Kept in a ref, not state: it is derived from readings over time, like the meter's own mark.
+  held.current = heldPeak(held.current, reading.peakDb, performance.now(), PEAK_HOLD_MS)
+  return <PeakNumber db={held.current.db} testId={testId} />
 }
 
 /** The two numbers the master's meter draws as bars, at a rate that can be read. */

@@ -25,7 +25,7 @@ export default function HistoryControls({
         type="button"
         onClick={onUndo}
         disabled={!canUndo}
-        className="al-cell w-10 in-data-menu:w-[30px]"
+        className="al-cell al-gap w-10 in-data-menu:w-[30px]"
         data-testid="undo"
         data-lead=""
         aria-label="Undo"

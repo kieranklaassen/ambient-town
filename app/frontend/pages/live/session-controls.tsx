@@ -532,7 +532,7 @@ export default function SessionControls({
         onOpenChange={toggle('new')}
         label="New"
         title="Start a new session: clears the field, the instrument and the effects, after asking"
-        cellClassName="w-10"
+        cellClassName="al-gap w-10"
         name="New session"
         width={260}
         testId="session-new"

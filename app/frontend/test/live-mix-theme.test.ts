@@ -39,6 +39,13 @@ function declarations(body: string): Map<string, string> {
 const isToken = (name: string): name is LiveMixToken =>
   (LM_TOKENS as readonly string[]).includes(name)
 
+/**
+ * The kit also derives tokens from a theme's own (`--lm-bar`, `--lm-pane`,
+ * `--lm-edge` and the rest of its grounds and shades): one formula in its
+ * stylesheet for every theme, so they are not in `LM_TOKENS`.
+ */
+const kitDeclares = new Set([...kitCss.matchAll(/--lm-([a-z0-9-]+)\s*:/g)].map(([, token]) => token))
+
 const palette = declarations(block('@theme'))
 const shell = declarations(block('.workstation-shell'))
 const alNames = [...palette.keys()].filter((name) => name.startsWith('--color-al-'))
@@ -72,7 +79,7 @@ describe('application.css live-mix theme', () => {
     // Every token the app reads anywhere in the sheet is one the kit defines.
     const read = [...css.matchAll(/var\(--lm-([a-z0-9-]+)\)/g)].map(([, token]) => token)
     expect(read.length).toBeGreaterThan(shell.size)
-    expect(read.filter((token) => !isToken(token))).toEqual([])
+    expect(read.filter((token) => !isToken(token) && !kitDeclares.has(token))).toEqual([])
   })
 
   it('remaps every al-* colour of the palette, bar the per-theme piano keys', () => {

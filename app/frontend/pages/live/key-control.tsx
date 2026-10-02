@@ -19,7 +19,7 @@ export default function KeyControl({ scale, onScaleChange }: KeyControlProps) {
   const title = `The key of the piece. ${REACH}`
   return (
     <div
-      className="al-bar flex shrink-0 items-stretch border-r border-al-border"
+      className="al-bar al-gap flex shrink-0 items-stretch border-r border-al-border"
       title={title}
       data-testid="master-key"
     >

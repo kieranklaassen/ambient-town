@@ -262,7 +262,7 @@ export default function ExportPanel({
       align="right"
       testId="export"
       title={`Export the piece to a file (${shortcutLabel('session.export')})`}
-      cellClassName="relative w-20 border-l border-r-0"
+      cellClassName="al-gap relative w-20 border-l border-r-0"
       cellProps={{ 'aria-busy': exporting ? 'true' : undefined }}
       info={infoProps('Export', infoText(cellInfo, keyLine('session.export')))}
       label={
