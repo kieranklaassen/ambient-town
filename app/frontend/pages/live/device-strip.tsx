@@ -405,7 +405,27 @@ export default function DeviceStrip({
               >
                 Mix
               </h2>
-              <MixSide live={live} channels={mix.channels} rows={rows - SWITCH_ROWS} />
+              {plugins && (
+                <button
+                  type="button"
+                  title="Open the list of plug-ins the desktop app found"
+                  onClick={() => {
+                    show(PLUGINS_TAB.id)
+                    setView('chain')
+                  }}
+                  className="al-door"
+                  data-testid="mix-open-plugins"
+                  {...infoProps(
+                    'Plug-ins',
+                    'Opens the list of VST3 and Audio Unit plug-ins the desktop app found on this computer, with the scan and the buffer choice. The number is how many it found. Mix, in the first row there, comes back here.',
+                  )}
+                >
+                  <span className="min-w-0 flex-1 truncate">{PLUGINS_TAB.label}</span>
+                  <span className="al-strip__count">{pluginCount}</span>
+                  <span aria-hidden="true" className="al-arrow" />
+                </button>
+              )}
+              <MixSide live={live} channels={mix.channels} rows={rows - SWITCH_ROWS - (plugins ? 1 : 0)} />
             </>
           ) : (
             <>

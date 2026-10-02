@@ -19,6 +19,7 @@
 //   meta   depth                 how much a stroke's height on the field does to its sound
 //   meta   masterLimiter         that the piece has been given its limiter
 //   transport.seed               what everything left to chance is drawn from
+//   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
 //   meta   realign               how long before the piece comes round to the same place
 //
 // With a realign set, each sound's track has a loop length of its own

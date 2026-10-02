@@ -115,9 +115,10 @@ describe('effectResults', () => {
   it('counts each kind for the search and the filter, before a kind narrows the rows', () => {
     const { kinds } = results({ query: 'tape' })
     expect(kinds.get('Delay')).toBe(2)
-    expect(kinds.get('Texture')).toBe(1)
+    // Tape itself, and Patina, which has tape among its media.
+    expect(kinds.get('Texture')).toBe(2)
     const narrowed = results({ query: 'tape', kind: 'Texture' })
-    expect(narrowed.shown).toBe(1)
+    expect(narrowed.shown).toBe(2)
     // The counts are still those of the search, so another kind can be gone to.
     expect(narrowed.kinds.get('Delay')).toBe(2)
   })

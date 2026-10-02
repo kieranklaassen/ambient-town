@@ -300,8 +300,7 @@ describe('useClipTransport', () => {
     }
   })
 
-  it('takes the run of the timeline onto the new beats when the tempo changes', async () => {
-    const { DEFAULT_BPM, setFieldTempo } = await import('@/audio/tempo')
+  it('takes the run of the timeline onto the new beats when the tempo changes', () => {
     const loopBefore = LOOP_LENGTH_SEC
     const transport = new Transport({ now: () => 0, loop: { enabled: true, lengthSec: loopBefore } })
     const engine = { engine: { transport }, setSpeed: () => true } as unknown as LiveEngine

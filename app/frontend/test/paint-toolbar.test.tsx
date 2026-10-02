@@ -12,6 +12,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { NO_VIBE, VIBES } from '@/audio/vibes'
 import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth-ruler'
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
 import PaintToolbar from '@/pages/live/paint-toolbar'
@@ -76,6 +77,8 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onAutomateSelected: vi.fn(),
     depth: 1,
     onDepthChange: vi.fn(),
+    vibe: NO_VIBE,
+    onVibeChange: vi.fn(),
     age: 0,
     onAgeChange: vi.fn(),
     mixShown: false,
@@ -742,6 +745,78 @@ describe('PaintToolbar depth', () => {
       title: 'Depth',
       text: expect.stringMatching(/up to 12 dB quieter.*At 0 every row sounds the same\.\nThe arrow keys step by 10\.$/),
     })
+  })
+})
+
+describe('PaintToolbar vibe', () => {
+  const select = () => screen.getByTestId<HTMLSelectElement>('vibe-select')
+  const amount = () => screen.getByTestId<HTMLInputElement>('vibe-amount')
+
+  it('offers every vibe by name, clean first, and shows the one the piece has', () => {
+    toolbar()
+    expect([...select().options].map((option) => [option.value, option.textContent])).toEqual(
+      VIBES.map((vibe) => [vibe.id, vibe.name]),
+    )
+    expect(select().value).toBe('clean')
+    expect(screen.getByTestId('vibe-field').dataset.vibe).toBe('clean')
+    expect(screen.getByRole('combobox', { name: 'Vibe' })).toBe(select())
+    cleanup()
+    toolbar({ vibe: { id: 'dust', amount: 0.4 }, selected: stroke() })
+    expect(select().value).toBe('dust')
+    expect(screen.getByTestId('vibe-field').dataset.vibe).toBe('dust')
+  })
+
+  it('says what the picked vibe sounds like, and what each one does', () => {
+    toolbar({ vibe: { id: 'cassette', amount: 1 } })
+    const cassette = VIBES.find((vibe) => vibe.id === 'cassette')!
+    expect(select().closest('label')?.title).toContain(cassette.text)
+    for (const option of select().options) {
+      expect(option.title).toBe(VIBES.find((vibe) => vibe.id === option.value)!.text)
+    }
+  })
+
+  it('hands the picked vibe on by its id, and leaves the amount to stay as it is', () => {
+    const props = toolbar()
+    fireEvent.change(select(), { target: { value: 'tape' } })
+    expect(props.onVibeChange).toHaveBeenLastCalledWith({ id: 'tape' })
+    fireEvent.change(select(), { target: { value: 'clean' } })
+    expect(props.onVibeChange).toHaveBeenLastCalledWith({ id: 'clean' })
+  })
+
+  it('shows how much of the vibe there is in percent, stepped by ten', () => {
+    toolbar({ vibe: { id: 'tape', amount: 0.35 } })
+    expect(amount().value).toBe('35')
+    expect(amount().min).toBe('0')
+    expect(amount().max).toBe('100')
+    expect(amount().step).toBe('10')
+    expect(amount().disabled).toBe(false)
+    expect(screen.getByRole('spinbutton', { name: 'Vibe amount' })).toBe(amount())
+  })
+
+  it('hands a typed amount on as a part of one and waits out a field cleared to type', () => {
+    const props = toolbar({ vibe: { id: 'tape', amount: 0.7 } })
+    fireEvent.change(amount(), { target: { value: '' } })
+    expect(props.onVibeChange).not.toHaveBeenCalled()
+    expect(amount().value).toBe('')
+    fireEvent.change(amount(), { target: { value: '40' } })
+    expect(props.onVibeChange).toHaveBeenLastCalledWith({ amount: 0.4 })
+    // Past its ends it is taken as far as it goes.
+    fireEvent.change(amount(), { target: { value: '250' } })
+    expect(props.onVibeChange).toHaveBeenLastCalledWith({ amount: 1 })
+    fireEvent.change(amount(), { target: { value: '-5' } })
+    expect(props.onVibeChange).toHaveBeenLastCalledWith({ amount: 0 })
+  })
+
+  it('has no amount to turn while the piece is clean, and says why', () => {
+    toolbar({ vibe: NO_VIBE })
+    expect(amount().disabled).toBe(true)
+    expect(amount().closest('label')?.title).toMatch(/pick a vibe first/)
+  })
+
+  it('shows the clean vibe for one this build does not know', () => {
+    toolbar({ vibe: { id: 'vaporwave', amount: 0.5 } })
+    expect(select().value).toBe('clean')
+    expect(amount().disabled).toBe(true)
   })
 })
 

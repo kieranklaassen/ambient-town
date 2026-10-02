@@ -625,9 +625,12 @@ function Readouts({ peak, rms }: { peak: string; rms: string }) {
   )
 }
 
-/** How many of the master's inserts there are, the plate among them. */
+/**
+ * How many effects the master has, the plate among them. The stage the vibe's
+ * medium sits in is no effect of the chain: it is the Vibe of the paint toolbar.
+ */
 function MasterEffects({ master, children }: { master: MasterBus; children: (count: number) => ReactNode }) {
-  return <>{children(useInserts(master).length)}</>
+  return <>{children(useInserts(master).length - (MASTER_PINNED_INSERTS - 1))}</>
 }
 
 interface MixViewProps extends MixProps {

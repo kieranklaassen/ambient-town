@@ -122,7 +122,23 @@ async function launch(home, env = {}) {
   return { app, page, problems }
 }
 
-const tab = (page, id) => page.getByTestId(`device-tab-${id}`)
+/** The row of the Mix that goes into each chain: the bar starts in the Mix. */
+const DOORS = { instrument: 'mix-open-chain-keys', master: 'mix-open-chain-master', plugins: 'mix-open-plugins' }
+
+/**
+ * Shows a channel's chain, or the list of plug-ins, as a person does: from
+ * the Mix by the row that goes there, and from a chain by the list in its
+ * lit second row.
+ */
+async function show(page, id) {
+  const picker = page.getByTestId('device-channel')
+  if (await picker.isVisible()) await picker.selectOption(id)
+  else await page.getByTestId(DOORS[id]).click()
+  await page.waitForFunction(
+    (shown) => document.querySelector('[data-testid=device-channel]')?.value === shown,
+    id,
+  )
+}
 
 /** The first effect added to the master (the built-in reverb has a panel of its own). */
 const PLUGIN_PANEL = 'master-chain-device-0'
@@ -218,7 +234,7 @@ function readWav(path) {
 }
 
 async function waitForPlugins(page) {
-  await tab(page, 'plugins').click()
+  await show(page, 'plugins')
   await page.waitForFunction(
     () =>
       document.querySelector('[data-testid=plugin-host-status]')?.getAttribute('data-status') ===
@@ -396,7 +412,7 @@ describe('Ambient Town desktop', { skip }, () => {
   it('loads a plug-in on the master and runs the sound through it', async () => {
     // Audio starts with the app; the header's dot says when it is running.
     await page.getByTestId('audio-started').waitFor()
-    await tab(page, 'master').click()
+    await show(page, 'master')
     const { panel: picker, row } = await addEffect(page, 'master', 'LiveMix Test Gain')
     // It is a plug-in of the host's: the picker has a chip for its format, and says so beside the row.
     await picker.getByTestId('master-chain-add-context-format:VST3').waitFor()
@@ -418,9 +434,9 @@ describe('Ambient Town desktop', { skip }, () => {
 
     // A held note reaches the output through the plug-in. Latch is on the
     // Keys channel; the computer keys play whichever channel is shown.
-    await tab(page, 'instrument').click()
+    await show(page, 'instrument')
     await page.getByRole('button', { name: 'Latch' }).click()
-    await tab(page, 'master').click()
+    await show(page, 'master')
     await page.keyboard.press('a')
     await waitForOutput(page, (db) => db > -40, 'a held note through the plug-in')
 
@@ -513,7 +529,7 @@ describe('Ambient Town desktop', { skip }, () => {
   })
 
   it('plays a plug-in instrument from the keys', async () => {
-    await tab(page, 'instrument').click()
+    await show(page, 'instrument')
     await pickInstrument(page, 'LiveMix Test Sine')
     await page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' }).waitFor()
     await page.keyboard.press('s')
@@ -527,7 +543,7 @@ describe('Ambient Town desktop', { skip }, () => {
   })
 
   it('keeps the plug-in and its settings in the arrangement across a restart', async () => {
-    await tab(page, 'master').click()
+    await show(page, 'master')
     const mode = page.getByTestId(PLUGIN_PANEL).getByRole('slider', { name: 'Mode' })
     await mode.focus()
     await page.keyboard.press('ArrowUp')
@@ -537,7 +553,7 @@ describe('Ambient Town desktop', { skip }, () => {
 
     // The plug-in instrument's own knob, turned as the last thing before the
     // window closes: the window waits for the page to save.
-    await tab(page, 'instrument').click()
+    await show(page, 'instrument')
     const level = page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' })
     const levelBefore = await level.getAttribute('aria-valuetext')
     await level.focus()
@@ -549,7 +565,7 @@ describe('Ambient Town desktop', { skip }, () => {
     await waitForPlugins(page)
     // Audio starts with the app; the header's dot says when it is running.
     await page.getByTestId('audio-started').waitFor()
-    await tab(page, 'master').click()
+    await show(page, 'master')
     const chain = page.getByTestId('device-chain')
     await chain.getByRole('heading', { name: 'LiveMix Test Gain' }).waitFor()
     assert.equal(
@@ -561,7 +577,7 @@ describe('Ambient Town desktop', { skip }, () => {
     )
 
     // The instrument is the plug-in again, with its knob where it was left.
-    await tab(page, 'instrument').click()
+    await show(page, 'instrument')
     await page.getByTestId('instrument-panel').getByRole('slider', { name: 'Level' }).waitFor()
     assert.equal(
       (await page.getByTestId('instrument-name').textContent()).trim(),
@@ -597,7 +613,7 @@ describe('Ambient Town desktop', { skip }, () => {
 
 // A packaged app always has its host: there is no build to be missing.
 describe('Ambient Town desktop without its plug-in host', { skip: skip || Boolean(packaged) }, () => {
-  it('still opens, and the Plug-ins tab says what to do', async () => {
+  it('still opens, and the Plug-ins list says what to do', async () => {
     const home = makeHome()
     const { app, page } = await launch(home, {
       AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
@@ -608,7 +624,7 @@ describe('Ambient Town desktop without its plug-in host', { skip: skip || Boolea
       const metrics = await page.evaluate(() => globalThis.ambientLiveDesktop.metrics())
       assert.equal(metrics.host, null)
       assert.ok(metrics.app.memoryBytes > 0)
-      await tab(page, 'plugins').click()
+      await show(page, 'plugins')
       assert.match(
         await page.getByTestId('plugin-host-error').textContent(),
         /has not been built.*npm run desktop:host/,
@@ -619,7 +635,7 @@ describe('Ambient Town desktop without its plug-in host', { skip: skip || Boolea
       // The rest of the app is as in a browser tab.
       // Audio starts with the app; the header's dot says when it is running.
       await page.getByTestId('audio-started').waitFor()
-      await tab(page, 'master').click()
+      await show(page, 'master')
       await page.getByTestId('master-chain-add').waitFor()
     } finally {
       await app.close()
