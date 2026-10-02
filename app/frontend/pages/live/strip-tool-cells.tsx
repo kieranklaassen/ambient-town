@@ -1,7 +1,8 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 
 import type { Device, SoundKind } from '@kieranklaassen/live-mix'
 import {
+  heldPeak,
   infoProps,
   infoText,
   shallowEqual,
@@ -14,6 +15,7 @@ import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import {
   STRIP_TOOL_METER,
   setStripTool,
+  stripTool,
   stripToolPreset,
   stripToolsFor,
   type StripTool,
@@ -26,6 +28,8 @@ export const TOOL_BAR_DB = 12
 const TOOL_AT_REST_DB = 0.1
 /** A reading is a slow thing here: the tools move over seconds. */
 const TOOL_FPS = 12
+/** How long the number keeps the most a tool took off, in ms: long enough to read. */
+const REDUCTION_HOLD_MS = 2000
 
 /** What each tool is, as the info view says it. */
 const TOOL_INFO: Record<StripToolId, string> = {
@@ -170,7 +174,7 @@ function ToolCell({
       }
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`al-cell al-tool flex-1 ${last ? 'border-r-0' : ''} ${on ? 'al-cell--on' : 'al-tool--kept'}`}
+      className={`al-cell al-tool flex-1 ${last ? 'border-r-0' : ''} ${on ? 'al-cell--on' : 'al-tool--kept'} ${working ? 'al-tool--working' : ''}`}
       data-state={on ? 'on' : 'off'}
       data-reduction={working ? reduction.toFixed(1) : undefined}
       data-testid={testId}
@@ -179,7 +183,7 @@ function ToolCell({
         infoText(
           TOOL_INFO[tool.id],
           on
-            ? `On. The bar along the foot of the cell shows ${TOOL_BAR_INFO[tool.id]} right now: it is full at ${TOOL_BAR_DB} dB, and with no bar the sound is left alone. Switches it off, with its settings kept; its knobs are in the chain of this channel.`
+            ? `On. The warm bar along the foot of the cell shows ${TOOL_BAR_INFO[tool.id]} right now: it is full at ${TOOL_BAR_DB} dB, and with no bar the sound is left alone. Switches it off, with its settings kept; its knobs are in the chain of this channel.`
             : 'Switched off, with its settings kept. Switches it back on.',
         ),
       )}
@@ -193,5 +197,132 @@ function ToolCell({
         />
       )}
     </button>
+  )
+}
+
+/** What a tool is doing to its channel right now. */
+interface Reduction {
+  /** `none`: the channel does not have the tool. `off`: it has it, bypassed. */
+  state: 'none' | 'off' | 'on'
+  /** dB taken off, 0 or above. */
+  db: number
+}
+
+const NO_REDUCTION: Reduction = { state: 'none', db: 0 }
+
+/** Reads one tool of a channel for whatever draws it; before audio there is nothing to read. */
+function WithReduction({
+  target,
+  tool,
+  children,
+}: {
+  target: EffectHost | null
+  tool: StripToolId
+  children: (reduction: Reduction) => ReactNode
+}) {
+  return target ? (
+    <ChannelReduction target={target} tool={tool}>
+      {children}
+    </ChannelReduction>
+  ) : (
+    <>{children(NO_REDUCTION)}</>
+  )
+}
+
+function ChannelReduction({
+  target,
+  tool,
+  children,
+}: {
+  target: EffectHost
+  tool: StripToolId
+  children: (reduction: Reduction) => ReactNode
+}) {
+  const device = useEffects(target).find((found) => found.id === stripTool(tool).deviceId)
+  return device ? <DeviceReduction device={device}>{children}</DeviceReduction> : <>{children(NO_REDUCTION)}</>
+}
+
+function DeviceReduction({ device, children }: { device: Device; children: (reduction: Reduction) => ReactNode }) {
+  const on = !useDevice(device).bypass
+  const reading = useDeviceMeter(device, STRIP_TOOL_METER, { active: on, fps: TOOL_FPS })
+  return <>{children(on ? { state: 'on', db: Math.max(0, -reading) } : { state: 'off', db: 0 })}</>
+}
+
+/**
+ * How far a tool is turning its channel down, as a meter that fills from the
+ * top: the way a console shows gain reduction, beside the level it acts on.
+ * Full at `TOOL_BAR_DB`.
+ */
+export function ToolReductionMeter({
+  target,
+  tool,
+  testId,
+}: {
+  target: EffectHost | null
+  tool: StripToolId
+  testId: string
+}) {
+  const { name } = stripTool(tool)
+  return (
+    <WithReduction target={target} tool={tool}>
+      {({ state, db }) => (
+        <div
+          role="meter"
+          aria-label={`${name} gain reduction`}
+          aria-valuemin={0}
+          aria-valuemax={TOOL_BAR_DB}
+          aria-valuenow={Math.min(TOOL_BAR_DB, Number(db.toFixed(1)))}
+          aria-valuetext={state === 'on' ? `${reductionText(db)} taken off` : 'Not working'}
+          className="al-strip__gr"
+          data-state={state}
+          data-testid={testId}
+          {...infoProps(
+            `${name} at work`,
+            `How far the ${name} is holding the mix down right now. It fills from the top: nothing lit and the mix passes untouched, full is ${TOOL_BAR_DB} dB taken off. A mix that keeps it lit is leaning on the limiter: bring the Master fader or the loudest channel down.`,
+          )}
+        >
+          {db >= TOOL_AT_REST_DB && <i style={{ blockSize: `${Math.min(1, db / TOOL_BAR_DB) * 100}%` }} />}
+        </div>
+      )}
+    </WithReduction>
+  )
+}
+
+/** The same reading as a number at the foot of the strip, holding the most taken off for a moment. */
+export function ToolReductionReadout({
+  target,
+  tool,
+  testId,
+}: {
+  target: EffectHost | null
+  tool: StripToolId
+  testId: string
+}) {
+  return (
+    <WithReduction target={target} tool={tool}>
+      {(reduction) => <ReductionRow tool={tool} testId={testId} {...reduction} />}
+    </WithReduction>
+  )
+}
+
+function ReductionRow({ tool, testId, state, db }: Reduction & { tool: StripToolId; testId: string }) {
+  const { name } = stripTool(tool)
+  const held = useRef({ db: 0, at: 0 })
+  // Kept in a ref, not state: it is derived from readings over time, like a meter's held peak.
+  held.current = heldPeak(held.current, db, performance.now(), REDUCTION_HOLD_MS)
+  const working = state === 'on' && held.current.db >= TOOL_AT_REST_DB
+  return (
+    <output
+      className="al-strip__peak al-strip__reduction"
+      title={`${name}: dB taken off`}
+      data-working={working || undefined}
+      data-testid={testId}
+      {...infoProps(
+        `${name} at work`,
+        `GR, gain reduction: how many dB the ${name} is taking off the mix, held for two seconds so it can be read. At 0.0 it is leaving the mix alone; a number that stays up means the mix is pushing into it.`,
+      )}
+    >
+      {`GR ${state === 'on' ? (working ? `−${held.current.db.toFixed(1)}` : '0.0') : 'off'}`}
+    </output>
   )
 }

@@ -2258,11 +2258,24 @@
     inset 0 -3px 0 var(--lm-shade-in);
 }
 
-/* The gap is cut into the group's first cell, not put before it, so a bar is no wider for its groups and takes no more rows than it did. */
+/*
+  The gap is cut into the group's first cell, not put before it, so a bar is no
+  wider for its groups and takes no more rows than it did. The cut is a shade,
+  and a cell that is on writes its shades anew, so each way to be on carries the
+  cut: it is nothing on a cell that starts no group.
+*/
+@property --al-gap-cut {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 .al-top:not([data-menu]) .al-gap,
 .al-toolbar .al-gap {
+  --al-gap-cut: 4px;
+
   box-shadow:
-    inset 4px 0 0 var(--lm-bar),
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 3px 0 var(--lm-light),
     inset 0 -3px 0 var(--lm-shade-in);
 }
@@ -2288,21 +2301,27 @@
 .workstation-shell .al-here--head {
   background: transparent;
   color: var(--lm-text);
-  box-shadow: inset 0 -2px 0 var(--lm-accent);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 -2px 0 var(--lm-accent);
 }
 
 .workstation-shell [aria-pressed='true'].al-cell--on,
 .workstation-shell [aria-pressed='true'].al-cell--on:hover:not(:disabled) {
   background: color-mix(in srgb, var(--lm-accent) 26%, transparent);
   color: var(--lm-text);
-  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 1px 2px var(--lm-shade-in);
 }
 
 /* In a bar the blocks have a ground of their own, and its row gaps cover two pixels at the foot. */
 .al-top [role='radio'].al-cell--on:not(.al-cell--here),
 .al-toolbar [role='radio'].al-cell--on:not(.al-cell--here) {
   background: var(--lm-panel);
-  box-shadow: inset 0 -4px 0 var(--lm-accent);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 -4px 0 var(--lm-accent);
 }
 
 .al-top [aria-pressed='true'].al-cell--on,
@@ -2505,4 +2524,44 @@
 
 .workstation-shell.sg-grid > .al-grit {
   z-index: 5;
+}
+
+/*
+  A tool at work. The bar on its cell is in the meter's warm colour, so it
+  shows on a lit cell in every theme, and the cell is ringed in it. On the
+  Master the limiter also has a meter beside the level, filling from the top
+  as it holds the mix down, and its number beside the fader's at the foot.
+*/
+.al-tool__bar {
+  block-size: 4px;
+  background: var(--lm-meter-warm);
+}
+
+.al-tool--working {
+  box-shadow: inset 0 0 0 1px var(--lm-meter-warm);
+}
+
+.al-strip__gr {
+  position: relative;
+  flex: 0 0 6px;
+  margin-inline-start: 3px;
+  background: var(--lm-slot);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+.al-strip__gr[data-state='none'],
+.al-strip__gr[data-state='off'] {
+  opacity: 0.5;
+}
+
+.al-strip__gr > i {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  background: repeating-linear-gradient(to bottom, var(--lm-meter-warm) 0 2px, transparent 2px 3px);
+}
+
+.al-strip__reduction[data-working] {
+  color: var(--lm-meter-warm);
+  font-weight: 700;
 }
