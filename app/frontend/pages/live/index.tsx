@@ -548,7 +548,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     [noteRouter],
   )
   const midiNoteOff = useCallback(
-    (noteId: number) => noteRouter.release('midi', noteId),
+    // A key whose keyboard was pulled ends now; no pedal holds it.
+    (noteId: number, gone = false) =>
+      gone ? noteRouter.cut('midi', noteId) : noteRouter.release('midi', noteId),
     [noteRouter],
   )
   // The pedal holds whatever the keys play, on screen and off.

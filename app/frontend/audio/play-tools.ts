@@ -202,14 +202,30 @@ export class NoteRouter {
   }
 
   release(source: string, note: number): void {
-    const key = `${source}:${note}`
-    const stack = this.presses.get(key)
-    if (!stack) return
-    const sounding = stack.pop()
-    if (stack.length === 0) this.presses.delete(key)
-    if (sounding === null || sounding === undefined) return
+    const sounding = this.take(source, note)
+    if (sounding === null) return
     if (this.sustain) this.sustained.set(sounding, (this.sustained.get(sounding) ?? 0) + 1)
     else this.drop(sounding)
+  }
+
+  /**
+   * Ends a press whose key can no longer come up (its keyboard was unplugged,
+   * or is no longer listened to): no pedal keeps it. What the pedal already
+   * held stays held.
+   */
+  cut(source: string, note: number): void {
+    const sounding = this.take(source, note)
+    if (sounding !== null) this.drop(sounding)
+  }
+
+  /** Forgets the newest press of a key and says what it started; null when there is nothing to end. */
+  private take(source: string, note: number): number | null {
+    const key = `${source}:${note}`
+    const stack = this.presses.get(key)
+    if (!stack) return null
+    const sounding = stack.pop()
+    if (stack.length === 0) this.presses.delete(key)
+    return sounding ?? null
   }
 
   /** Ends what the pedal holds: one note, or all of them. */

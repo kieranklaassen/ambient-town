@@ -70,7 +70,8 @@ interface DeviceStripProps {
   onNoteOn: (noteId: number, frequency: number) => void
   onMidiNoteOn: (noteId: number, frequency: number, gain: number) => void
   onNoteOff: (noteId: number) => void
-  onMidiNoteOff: (noteId: number) => void
+  /** `gone`: the key's keyboard went away with the key down. */
+  onMidiNoteOff: (noteId: number, gone?: boolean) => void
   /** A MIDI keyboard's sustain pedal went down or came up. */
   onMidiSustain?: (down: boolean) => void
   /** Where the MIDI block keeps its choice, so a keyboard is back on the next visit. */

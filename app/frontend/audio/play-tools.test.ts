@@ -344,6 +344,22 @@ describe('NoteRouter with a sustain pedal', () => {
     expect(events).toEqual(['on 60 0.5', 'off 60'])
   })
 
+  it('ends a cut press at once, pedal or no pedal, and leaves the rest held', () => {
+    const { events, router } = recorder()
+    router.pedal('push', true)
+    router.press('midi', 60, 0.5)
+    router.press('midi', 64, 0.5)
+    // One key came up under the pedal; the other is still down when its keyboard is pulled.
+    router.release('midi', 60)
+    router.cut('midi', 64)
+    expect(events).toEqual(['on 60 0.5', 'on 64 0.5', 'off 64'])
+    // Nothing is left to end for a key that was cut.
+    router.cut('midi', 64)
+    router.release('midi', 64)
+    router.pedal('push', false)
+    expect(events).toEqual(['on 60 0.5', 'on 64 0.5', 'off 64', 'off 60'])
+  })
+
   it('forgets what the pedal held when the instrument is swapped', () => {
     const { events, router } = recorder()
     router.pedal('midi', true)

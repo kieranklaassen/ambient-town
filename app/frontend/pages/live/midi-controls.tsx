@@ -19,7 +19,8 @@ interface MidiControlsProps {
   /** Takes every control event from the selected port; a note it maps or learns never reaches the synth. */
   surface: ControlSurface
   onNoteOn: (noteId: number, frequency: number, gain: number) => void
-  onNoteOff: (noteId: number) => void
+  /** `gone`: the key's keyboard is no longer listened to, so its note ends now, whatever a pedal holds. */
+  onNoteOff: (noteId: number, gone?: boolean) => void
   /** The sustain pedal (controller 64) went down or came up; one mapped to a control is that control instead. */
   onSustain?: (down: boolean) => void
   /**
@@ -172,7 +173,8 @@ export default function MidiControls({
       const pedalWas = pedalDown()
       for (const [id, held] of holdsRef.current) {
         if (keep.includes(id)) continue
-        for (const note of held.notes) onNoteOffRef.current(note)
+        // Nobody can lift these keys any more: they end, even under another keyboard's pedal.
+        for (const note of held.notes) onNoteOffRef.current(note, true)
         holdsRef.current.delete(id)
       }
       // A pedal that was down when its keyboard went holds nothing any more.

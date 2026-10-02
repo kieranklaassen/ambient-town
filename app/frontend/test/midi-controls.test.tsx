@@ -86,7 +86,7 @@ function block(options: { storage?: StorageLike | null; hidePort?: (name: string
       enabled={options.enabled ?? true}
       surface={surface}
       onNoteOn={(note, _frequency, gain) => played.push(`on ${note} ${gain.toFixed(2)}`)}
-      onNoteOff={(note) => played.push(`off ${note}`)}
+      onNoteOff={(note, gone) => played.push(gone ? `cut ${note}` : `off ${note}`)}
       onSustain={(down) => played.push(down ? 'pedal down' : 'pedal up')}
       storage={options.storage}
       hidePort={options.hidePort}
@@ -211,9 +211,10 @@ describe('a MIDI keyboard', () => {
     await plug(late)
     send(late, 0x90, 48, 127)
     expect(played).toEqual(['on 60 0.80', 'pedal down', 'on 48 0.80'])
-    // The one that is pulled lets go of its own key; the other's key and pedal stay.
+    // The one that is pulled lets go of its own key, as one the pedal is not to
+    // hold; the other's key and pedal stay.
     await unplug(late)
-    expect(played).toEqual(['on 60 0.80', 'pedal down', 'on 48 0.80', 'off 48'])
+    expect(played).toEqual(['on 60 0.80', 'pedal down', 'on 48 0.80', 'cut 48'])
     send(keys, 0x80, 60, 0)
     send(keys, 0xb0, 64, 0)
     expect(played.slice(4)).toEqual(['off 60', 'pedal up'])
@@ -228,7 +229,7 @@ describe('a MIDI keyboard', () => {
     await pick('2')
     send(pads, 0x90, 36, 127)
     await unplug(pads)
-    expect(played.at(-1)).toBe('off 36')
+    expect(played.at(-1)).toBe('cut 36')
     expect(picker().value).toBe('')
     // Back under another id, as some browsers hand it out.
     const again = port('7', 'Pads')

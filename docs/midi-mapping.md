@@ -19,7 +19,9 @@ asks the browser once. From then on:
   and letting the pedal go ends what it held (`NoteRouter.pedal` in
   `audio/play-tools.ts`). It holds the on-screen keys and a Push's pads too.
   With several pedals (two keyboards, or a keyboard and a Push) the hold
-  lasts until the last one comes up.
+  lasts until the last one comes up. A keyboard that is pulled with keys
+  down ends those notes at once (`NoteRouter.cut`): nobody can lift them,
+  so no pedal keeps them.
   A pedal mapped to a control (below) is that control instead.
 - **It comes back by itself.** That MIDI was connected, and the input by
   name, are kept in `localStorage` (`ambient-live:midi`). On the next visit
