@@ -18,7 +18,7 @@ module EarlyAccess
     end
 
     def pass?(value)
-      ActiveSupport::SecurityUtils.secure_compare(value.to_s, pass)
+      required? && ActiveSupport::SecurityUtils.secure_compare(value.to_s, pass)
     end
 
     private

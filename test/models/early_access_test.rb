@@ -5,6 +5,7 @@ class EarlyAccessTest < ActiveSupport::TestCase
     assert_not EarlyAccess.required?
     assert_not EarlyAccess.unlocked_by?("")
     assert_not EarlyAccess.unlocked_by?(nil)
+    assert_not EarlyAccess.pass?(nil)
 
     with_password("let me in") { assert EarlyAccess.required? }
   end
