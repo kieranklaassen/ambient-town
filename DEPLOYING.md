@@ -16,6 +16,37 @@ front of the instrument as well. The image refuses to start without
 `OWNER_PASSWORD`: the fallback password in `app/models/user.rb` is for
 development and is never used in production.
 
+## What only you can supply
+
+- A server Kamal can reach over SSH. One that already runs other Kamal apps
+  will do: kamal-proxy tells them apart by host name.
+- DNS for `ambient.town`, pointing at that server.
+- A registry token (for GHCR: `write:packages`).
+- New Rails credentials, made once on your machine (next section).
+- The email address and password you will sign in with.
+- Optional: an Anthropic API key for the agent, and a SoundCloud app for Upload.
+
+## New credentials, once
+
+The first commit of this repository carried `config/master.key`, so the
+`secret_key_base` in the `config/credentials.yml.enc` of that time can be read
+by anyone who can read the repository. It signs the session cookie: with it, a
+visitor could sign themselves in as the owner. Production refuses to start on
+it (`lib/published_secret.rb`). Make new credentials before the first deploy
+and commit the encrypted file:
+
+```bash
+rm -f config/master.key config/credentials.yml.enc
+EDITOR=true bin/rails credentials:edit
+git add config/credentials.yml.enc
+git commit -m "Rotate the Rails credentials"
+```
+
+`config/master.key` is then the only copy of the key: Git ignores it, and
+`.kamal/secrets` reads it. Keep a copy where you keep such things. Losing it
+later costs little: make new credentials again, deploy, sign in again and
+connect SoundCloud again.
+
 ## Configure the deployment
 
 Copy the two templates:
@@ -38,7 +69,7 @@ answers to. `OWNER_EMAIL` is what you sign in with.
 | Secret | What it is |
 |---|---|
 | `KAMAL_REGISTRY_PASSWORD` | A token that can push to and pull from the registry. |
-| `RAILS_MASTER_KEY` | Read from `config/master.key`. |
+| `RAILS_MASTER_KEY` | Read from `config/master.key`, the one made under New credentials. |
 | `OWNER_PASSWORD` | The password you sign in with. Read once, when the owner account is created. |
 | `ANTHROPIC_API_KEY` | Optional. The key for the agent's chat; unset, the chat says it has no key. |
 | `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that Upload goes through; unset, the Upload panel says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
@@ -65,8 +96,16 @@ bin/kamal config
 bin/kamal setup
 ```
 
-The first boot creates the databases on the volume and the owner account with
-`OWNER_EMAIL` and `OWNER_PASSWORD`.
+`bin/kamal config` prints what would be deployed and touches no server.
+`bin/kamal setup` installs Docker and the proxy on the server where they are
+missing, builds and pushes the image, and boots it. The first boot creates the
+databases on the volume and the owner account with `OWNER_EMAIL` and
+`OWNER_PASSWORD`. If the container does not come up, Kamal prints its log:
+a missing `OWNER_PASSWORD`, a missing master key and the published
+`secret_key_base` each say so there.
+
+The agent's key and the SoundCloud app can come later: export them and run
+`bin/kamal deploy`.
 
 ## Subsequent deployments
 
@@ -115,9 +154,18 @@ SoundCloud has it or the next upload replaces it. The SoundCloud sign-in is in
 the database, encrypted with keys derived from `secret_key_base`; change that
 and the owner connects again.
 
-Arrangements are not on the server. Each browser keeps its own in
-`localStorage`, so the arrangement made on one computer is not there on the
-next. The uploaded library is shared.
+A session saved with Save is on the server too: its score, the recipes of the
+sounds made in the app, and the audio of its takes. Signed in on another
+computer, Open has it. What is on the field between saves is kept by each
+browser in `localStorage` and is not sent anywhere.
+
+## Answers that take a while
+
+Thruster and kamal-proxy each give up on an answer after 30 seconds by
+default, and the agent's answer takes as long as the model does. Both limits
+are raised to 300 seconds, the longest RubyLLM waits for a model:
+`HTTP_WRITE_TIMEOUT` in the `Dockerfile` and `response_timeout` in
+`config/deploy.yml`. Change one and change the other.
 
 Hosting plug-ins is the desktop app's job (`desktop/README.md`); the hosted
 page has no Plug-ins tab.

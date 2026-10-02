@@ -103,7 +103,9 @@ class ContainerTest
 
       bundle = login.body[%r{/vite/assets/[^"']+\.js}]
       check "the page loads a Vite bundle", !bundle.nil?
-      check "which the server has (#{bundle})", bundle && app.get(bundle).code == "200"
+      script = app.get(bundle) if bundle
+      check "which the server has (#{bundle})", script&.code == "200"
+      check "with the embedder policy, or the browser refuses the page its workers", script && script["cross-origin-embedder-policy"] == "credentialless"
 
       app.post("/session", email_address: OWNER_EMAIL, password: DEFAULT_PASSWORD)
       check "the password written in the code is turned away", !app.signed_in?
