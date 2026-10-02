@@ -10,6 +10,6 @@ export default defineConfig({
   test: {
     // Component tests (`*.test.tsx`) opt into jsdom per file with
     // `// @vitest-environment jsdom`; everything else runs in node.
-    include: ['app/frontend/**/*.test.{ts,tsx}', 'standalone/**/*.test.ts'],
+    include: ['app/frontend/**/*.test.{ts,tsx}', 'standalone/**/*.test.ts', 'bridge/**/*.test.mjs'],
   },
 })

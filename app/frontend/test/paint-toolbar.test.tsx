@@ -67,6 +67,9 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onAgeChange: vi.fn(),
     mixShown: false,
     onMixShownChange: vi.fn(),
+    proposed: 0,
+    onKeepProposed: vi.fn(),
+    onDropProposed: vi.fn(),
     ...overrides,
   }
   render(<PaintToolbar {...props} />)
@@ -91,6 +94,26 @@ describe('PaintToolbar Mix cell', () => {
     expect(cell.className).toContain('al-cell--on')
     fireEvent.click(cell)
     expect(props.onMixShownChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('PaintToolbar proposals', () => {
+  it('says nothing of proposals while none wait', () => {
+    toolbar()
+    expect(screen.queryByTestId('proposals-bar')).toBeNull()
+  })
+
+  it('counts the ghosts on the field and answers them all at once', () => {
+    const props = toolbar({ proposed: 3 })
+    expect(screen.getByTestId('proposals-count').textContent).toBe('3 proposed')
+    expect(screen.getByTestId('proposals-keep').textContent).toBe('Keep all')
+    expect(screen.getByTestId('proposals-drop').textContent).toBe('Drop all')
+
+    fireEvent.click(screen.getByTestId('proposals-keep'))
+    expect(props.onKeepProposed).toHaveBeenCalledTimes(1)
+    expect(props.onDropProposed).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('proposals-drop'))
+    expect(props.onDropProposed).toHaveBeenCalledTimes(1)
   })
 })
 

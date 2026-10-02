@@ -571,6 +571,35 @@
     border-radius: 999px;
   }
 
+  /* A stroke an agent has proposed: the stroke it would be, as a ghost. A
+     dashed ring, no fill and a faint wave say it is not on the field yet; it
+     takes no pointer, so the tool in hand decides what a press on it means. */
+  .al-proposed-stroke {
+    pointer-events: none;
+    z-index: 3;
+    border-style: dashed;
+    border-color: currentColor;
+    background: transparent;
+  }
+
+  .al-proposed-stroke .lm-stroke__svg {
+    opacity: 0.4;
+  }
+
+  .al-proposed-stroke .lm-stroke__tag {
+    background: var(--lm-sunken);
+  }
+
+  .al-proposed-stroke[data-hot='true'] {
+    outline: 1px solid var(--lm-accent);
+    outline-offset: 1px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+
+  .al-proposed-stroke[data-hot='true'] .lm-stroke__svg {
+    opacity: 0.7;
+  }
+
   /* A row in a vertical list of tabs: one cell high, the selected one lit. */
   .al-tab {
     display: flex;

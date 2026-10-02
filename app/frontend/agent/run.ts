@@ -1,21 +1,23 @@
 // Running a tool, whoever asked: the agent window's model, an outside agent
-// through WebMCP, or a script through `window.ambientLive`. One path checks
+// through WebMCP or the local bridge, or a script through
+// `window.ambientLive`. One path checks
 // the arguments, runs the tool against the page, and tells the listeners, so
 // nothing an agent does is silent: every call shows in the agent window.
 
 import { validateSchema } from '@kieranklaassen/live-mix'
 
 import type { AgentHost } from './host'
-import { ToolError, type AgentTool, type ToolOutcome } from './tool'
+import { ToolError, type AgentTool, type ToolCaller, type ToolContext, type ToolOutcome } from './tool'
 import { AGENT_TOOLS, agentTool } from './tools'
 import { AUDIO_OFF } from './tools/shared'
 
-/** Who asked for a tool call. */
-export type ToolCaller = 'window' | 'webmcp' | 'script'
+export type { ToolCaller } from './tool'
 
 export interface ToolActivity {
   id: number
   caller: ToolCaller
+  /** The outside agent's own name, when it gave one: over the bridge. */
+  agent?: string
   tool: string
   title: string
   arguments: unknown
@@ -53,7 +55,13 @@ function plain(value: unknown): unknown {
   )
 }
 
-async function attempt(host: AgentHost | null, tool: AgentTool | undefined, name: string, args: unknown): Promise<ToolOutcome> {
+async function attempt(
+  host: AgentHost | null,
+  tool: AgentTool | undefined,
+  name: string,
+  args: unknown,
+  context: ToolContext,
+): Promise<ToolOutcome> {
   if (!tool) {
     return { ok: false, error: `There is no tool "${name}". The tools are: ${AGENT_TOOLS.map((entry) => entry.name).join(', ')}.` }
   }
@@ -69,7 +77,7 @@ async function attempt(host: AgentHost | null, tool: AgentTool | undefined, name
   }
   if (tool.needsAudio && !host.engine()) return { ok: false, error: AUDIO_OFF }
   try {
-    return { ok: true, result: plain(await tool.run(input, host)) }
+    return { ok: true, result: plain(await tool.run(input, host, context)) }
   } catch (error) {
     if (error instanceof ToolError) return { ok: false, error: error.message }
     // Not a refusal but a fault: say what broke, and keep it in the console for whoever debugs it.
@@ -78,20 +86,25 @@ async function attempt(host: AgentHost | null, tool: AgentTool | undefined, name
   }
 }
 
-/** Runs one tool call against the page and reports it to the listeners. Never throws. */
+/**
+ * Runs one tool call against the page and reports it to the listeners. Never
+ * throws. `agent` is the caller's own name, when it has given one.
+ */
 export async function runTool(
   host: AgentHost | null,
   name: string,
   args: unknown,
   caller: ToolCaller,
+  agent: string | null = null,
 ): Promise<ToolOutcome> {
   const tool = agentTool(name)
   const before = new Set(host?.arrangement.undoSteps)
-  const outcome = await attempt(host, tool, name, args)
+  const outcome = await attempt(host, tool, name, args, { caller, agent })
   const steps = (host?.arrangement.undoSteps ?? []).filter((step) => !before.has(step))
   const activity: ToolActivity = {
     id: nextActivity++,
     caller,
+    ...(agent ? { agent } : {}),
     tool: name,
     title: tool?.title ?? name,
     arguments: args ?? {},

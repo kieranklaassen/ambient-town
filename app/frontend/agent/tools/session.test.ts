@@ -47,6 +47,7 @@ describe('get_state', () => {
     })
     expect(state.timeline).toEqual({
       strokes: 0,
+      proposals: 0,
       fieldRows: 24,
       depth: 1,
       ageRows: 0,
