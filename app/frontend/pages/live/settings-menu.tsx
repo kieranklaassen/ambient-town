@@ -8,6 +8,7 @@ import {
 import { createPortal } from 'react-dom'
 
 import SchemeSwitch, { type Scheme } from './scheme-switch'
+import type { OutsideAgent } from './use-outside-agent'
 
 interface SettingsMenuProps {
   open: boolean
@@ -16,6 +17,8 @@ interface SettingsMenuProps {
   onSchemeChange: (scheme: Scheme) => void
   /** Opens the keyboard shortcut sheet. */
   onShortcuts: () => void
+  /** The local bridge an agent outside the app comes in over. */
+  outsideAgent: OutsideAgent
   /** There is at least one stroke to take off the field. */
   canClear: boolean
   onClear: () => void
@@ -55,9 +58,96 @@ export function panelFocusStep(
   return (at + (forward ? 1 : -1) + count) % count
 }
 
+/** Where the bridge stands, in a line under its switch. */
+export function outsideAgentStatus(agent: Pick<OutsideAgent, 'on' | 'status' | 'agents' | 'desktop'>): string {
+  if (!agent.on) return 'No agent outside the app can reach it.'
+  if (agent.status !== 'connected') {
+    return agent.desktop ? 'Looking for the bridge…' : 'No bridge found. Run npm run bridge.'
+  }
+  if (agent.agents.length === 0) return 'Bridge ready. No agent yet.'
+  return `${agent.agents.join(', ')} connected.`
+}
+
+/** How long a copy row says Copied. */
+const COPIED_MS = 1500
+
+/**
+ * The outside agent's rows: the switch, where the bridge stands, and the
+ * line to run in a terminal so Claude Code or Codex finds the app.
+ */
+function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
+  const [copied, setCopied] = useState<string | null>(null)
+  useEffect(() => {
+    if (copied === null) return
+    const timer = setTimeout(() => setCopied(null), COPIED_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  function copy(which: string, text: string) {
+    void navigator.clipboard?.writeText(text).then(
+      () => setCopied(which),
+      // No clipboard here: the line is in the row's title to read off.
+      () => {},
+    )
+  }
+
+  const commands = agent.on ? agent.commands : null
+  return (
+    <>
+      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Outside agent</p>
+      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Outside agent">
+        {[false, true].map((on) => (
+          <button
+            key={String(on)}
+            type="button"
+            role="radio"
+            aria-checked={agent.on === on}
+            onClick={() => agent.setOn(on)}
+            title={
+              on
+                ? 'Let an agent outside the app, such as Claude Code or Codex, work in it over the bridge on this machine'
+                : 'Shut the bridge: no agent outside the app can reach it'
+            }
+            className={`al-cell w-[90px] last:border-r-0 ${agent.on === on ? 'al-cell--on' : ''}`}
+            data-testid={`outside-agent-${on ? 'on' : 'off'}`}
+          >
+            {on ? 'On' : 'Off'}
+          </button>
+        ))}
+      </div>
+      <p
+        className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+        role="status"
+        data-testid="outside-agent-status"
+        data-status={agent.status}
+      >
+        {outsideAgentStatus(agent)}
+      </p>
+      {commands &&
+        (
+          [
+            ['claude-code', 'Copy line for Claude Code', commands.claudeCode],
+            ['codex', 'Copy line for Codex', commands.codex],
+          ] as const
+        ).map(([which, label, line]) => (
+          <button
+            key={which}
+            type="button"
+            onClick={() => copy(which, line)}
+            className="al-tab w-full"
+            title={`Run once in a terminal: ${line}`}
+            data-testid={`outside-agent-copy-${which}`}
+          >
+            {copied === which ? 'Copied' : label}
+          </button>
+        ))}
+    </>
+  )
+}
+
 /**
  * The header's last cell and the panel it opens: the colour scheme, the
- * shortcut sheet, clearing the field and signing out. The header clips what
+ * shortcut sheet, the outside agent, clearing the field and signing out. The header clips what
  * hangs out of it, so the panel is rendered into the shell beside it, where
  * the scheme's colours still reach it.
  */
@@ -67,6 +157,7 @@ export default function SettingsMenu({
   scheme,
   onSchemeChange,
   onShortcuts,
+  outsideAgent,
   canClear,
   onClear,
   onSignOut,
@@ -186,6 +277,7 @@ export default function SettingsMenu({
               Keyboard shortcuts
               <kbd className="font-mono text-[10px] text-al-dim">?</kbd>
             </button>
+            <OutsideAgentRows agent={outsideAgent} />
             <button
               type="button"
               onClick={() => run(onClear)}

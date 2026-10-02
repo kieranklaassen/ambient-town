@@ -26,6 +26,7 @@ import type { LayerFadeDb } from '@/pages/live/layer-fade'
 import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
 import type { PaintTool } from '@/pages/live/paint-tools'
+import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
 import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 import type { Scheme } from '@/pages/live/scheme-switch'
@@ -37,6 +38,8 @@ import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { RecordingState } from '@/pages/live/use-live-recording'
+
+import type { BridgeState } from './bridge'
 
 /** Where a sound in the browser comes from. */
 export type SoundSource = 'factory' | 'made' | 'library' | 'local' | 'take'
@@ -154,6 +157,12 @@ export interface AgentPageState {
   brushColours: ReadonlyMap<number, number>
   /** The last error the preset and chain lists showed. */
   patchError: string | null
+  /**
+   * The way in for an agent outside the app: whether the page is looking for
+   * the local bridge, whether it found it, and who has come over it.
+   * `desktop` is the desktop app, which runs the bridge itself.
+   */
+  outsideAgent: BridgeState & { on: boolean; desktop: boolean }
 }
 
 export interface AgentHost {
@@ -161,6 +170,8 @@ export interface AgentHost {
   readonly server: boolean
   readonly arrangement: Arrangement
   readonly made: MadeLibrary
+  /** Strokes an agent has proposed and nobody has answered: the ghosts on the field. */
+  readonly proposals: Proposals
   /** Where MIDI control events land; its table is the MIDI map. */
   readonly surface: ControlSurface
   /** Every key and MIDI note reaches the instrument through this, and so does the agent's. */
@@ -187,6 +198,8 @@ export interface AgentHost {
   setStripView(view: StripView): void
   setAgentPane(pane: AgentPane): void
   setShortcutsOpen(open: boolean): void
+  /** Looks for the local bridge an outside agent comes in over, or stops looking. */
+  setOutsideAgent(on: boolean): void
   showBrowser(view: Partial<BrowserView>): void
   saveNow(): void
 
@@ -227,6 +240,10 @@ export interface AgentHost {
   select(strokeId: string | null): void
   /** Gives a sound its track in the arrangement, so strokes and effects have somewhere to go. */
   ensureSound(sampleId: number, name: string, url: string): void
+  /** Makes proposed strokes strokes, in one undo step: what painting over the ghosts does. */
+  keepProposals(ids: readonly string[], by: ProposalAnswerer): void
+  /** Takes proposed strokes off the field: what the eraser on the ghosts does. */
+  dropProposals(ids: readonly string[], by: ProposalAnswerer): void
 
   // Devices -----------------------------------------------------------------------
   showChannel(channel: DeviceChannel): void

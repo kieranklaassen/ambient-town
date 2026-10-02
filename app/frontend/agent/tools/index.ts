@@ -8,6 +8,7 @@ import { makingTools } from './making'
 import { mixTools } from './mix'
 import { patchTools } from './patches'
 import { playingTools } from './playing'
+import { proposalTools } from './proposals'
 import { pushTools } from './push'
 import { sessionTools } from './session'
 import { soundTools } from './sounds'
@@ -21,6 +22,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...makingTools,
   ...patchTools,
   ...strokeTools,
+  ...proposalTools,
   ...mixTools,
   ...deviceTools,
   ...playingTools,

@@ -25,6 +25,21 @@ import { AUDIO_HELD, AUDIO_OFF, describeDevice } from './shared'
 export const START_AUDIO_TIMEOUT_MS = 6_000
 const START_AUDIO_POLL_MS = 50
 
+/** The local bridge as the settings panel shows it: the switch, where it stands, and the lines that connect an agent. */
+export function describeOutsideAgent(host: AgentHost) {
+  const { on, status, agents, commands, desktop } = host.state().outsideAgent
+  return {
+    on,
+    // `looking`: on, and no bridge has answered yet.
+    bridge: status,
+    agents,
+    ...(commands ? { connect: commands } : {}),
+    ...(on && status !== 'connected' && !desktop
+      ? { note: 'No bridge is running: the person starts it with "npm run bridge" in the ambient-live folder.' }
+      : {}),
+  }
+}
+
 /** The whole session in one object: what a person takes in at a glance. */
 export function describeState(host: AgentHost) {
   const state = host.state()
@@ -43,6 +58,12 @@ export function describeState(host: AgentHost) {
     )
   }
   if (!host.made.saved) hints.push('The browser refused to store what was made: it lasts for this visit only.')
+  const proposed = host.proposals.snapshot.waiting.length
+  if (proposed > 0) {
+    hints.push(
+      `${proposed} proposed ${proposed === 1 ? 'stroke waits' : 'strokes wait'} on the field as ${proposed === 1 ? 'a ghost' : 'ghosts'} for the person's answer (list_proposals).`,
+    )
+  }
   return {
     audio: state.audio.status,
     transport: {
@@ -58,6 +79,7 @@ export function describeState(host: AgentHost) {
     },
     timeline: {
       strokes: strokes.length,
+      proposals: proposed,
       fieldRows: ROOM_ROWS,
       depth,
       sounds: sounds.map((sound) => ({ soundId: sound.sampleId, name: sound.name, strokes: sound.strokes })),
@@ -125,6 +147,7 @@ export function describeState(host: AgentHost) {
       shortcutsOpen: state.shortcutsOpen,
       ...state.panes,
     },
+    outsideAgent: describeOutsideAgent(host),
     server: host.server,
     hints,
   }
@@ -135,7 +158,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, how much is on the timeline, the tool and brush, the instrument and effects, scale lock and chords, the live input, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, how much is on the timeline and how many proposed strokes wait on it, the tool and brush, the instrument and effects, scale lock and chords, the live input, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -244,6 +267,19 @@ export const sessionTools: AgentTool[] = [
       if (args.shortcutsOpen !== undefined) host.setShortcutsOpen(args.shortcutsOpen)
       await host.settle()
       return describeState(host).view
+    },
+  },
+  {
+    name: 'set_outside_agent',
+    title: 'Let an outside agent in',
+    description:
+      'Switches the way in for an agent that is not in the app, such as Claude Code or Codex in a terminal: Outside agent in the settings panel. On, the page looks for the bridge on this machine (the desktop app runs it; in a browser the person starts it with "npm run bridge") and an agent that has it as an MCP server gets every tool here. The answer says where the bridge stands, which agents have come over it, and the lines to run once in a terminal so Claude Code or Codex finds it: read them out to the person when they ask how to connect. Off shuts it; an agent that came in over the bridge shuts itself out with that.',
+    area: 'session',
+    input: object({ on: boolean('Look for the bridge (true) or shut it (false). Left out, the answer only reports.') }),
+    run: async (args: { on?: boolean }, host) => {
+      if (args.on !== undefined) host.setOutsideAgent(args.on)
+      await host.settle()
+      return describeOutsideAgent(host)
     },
   },
   {
