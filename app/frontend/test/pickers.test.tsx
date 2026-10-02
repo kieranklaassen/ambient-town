@@ -370,7 +370,7 @@ describe('The Add effect picker', () => {
       fireEvent.doubleClick(screen.getByTestId('pick-row-qwert'))
     })
     expect(screen.queryByTestId('input-chain-add-panel')).toBeNull()
-    // The mic's chain is not in the arrangement: the device is made and inserted here.
+    // The mic's chain is in the arrangement, like every other: the engine makes the device from it.
     await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['qwert']))
     fireEvent.click(screen.getByTestId('input-chain-add'))
     fireEvent.click(screen.getByTestId('pick-row-repeat'))
@@ -395,10 +395,17 @@ describe('The Add effect picker', () => {
     type(search(), 'broken')
     await press(search(), 'Enter')
     await waitFor(() =>
-      expect(screen.getByTestId('input-chain-add-error').textContent).toBe('Broken could not be added: no module'),
+      expect(screen.getByTestId('input-chain-add-error').textContent).toBe(
+        'Broken could not be loaded here, so it makes no sound. Undo takes it out of the piece.',
+      ),
     )
     expect(live.input.strip.inserts).toEqual([])
     expect((screen.getByTestId('input-chain-add') as HTMLButtonElement).disabled).toBe(false)
+    // It is written in the arrangement all the same, and undo takes it out.
+    expect(live.document.canUndo).toBe(true)
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.document.canUndo).toBe(false)
   })
 
   it('closes on escape with the focus back on the cell, and on a press outside', async () => {

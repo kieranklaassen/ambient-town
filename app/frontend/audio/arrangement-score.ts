@@ -9,16 +9,23 @@
 //                                track's own device, with its settings and,
 //                                for a hosted plug-in, its state; its effects
 //                                as the track's inserts
+//   track  input                 the live input (the Mic): its level, pan,
+//                                mute and solo, and its effects as the
+//                                track's inserts. The audio is the device's
+//                                own; the app attaches it when the input is on
 //   source <sampleId>            one per sound: name, colour, where to fetch it
 //   track  brush-<sampleId>      that sound's strokes, as clips
 //     insert brush-<id>-trim     a utility the level lane writes to
 //   lane   brush-<id>-level      the strokes' level automation, in dB
+//   master level                 the Master fader
 //   master insert                the limiter every piece starts with, last
 //   tempo                        the field's tempo; the loop is the field's bars at it
 //   meta   length                how many bars the field is (sixteen, when it does not say)
 //   meta   key, chords           the key of the scale bar and the chord loop
 //   meta   depth                 how much a stroke's height on the field does to its sound
 //   meta   masterLimiter         that the piece has been given its limiter
+//   meta   reverb                the master reverb's four knobs
+//   meta   mix                   that the piece holds the Master fader's own level
 //   transport.seed               what everything left to chance is drawn from
 //   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
 //   meta   realign               how long before the piece comes round to the same place
@@ -34,6 +41,14 @@
 // The synth track is there from the start. An arrangement saved before the
 // instrument was part of the document has none; `upgradeOps` gives it one
 // with the sine core on it, which is what such an arrangement played.
+//
+// So is the live input's track, and an older arrangement is given one the
+// same way. The levels of the keys, of all painted sound, of the input and of
+// the Master are their strips' own, and the master reverb's knobs are an entry
+// of `meta`: turned, they are edits like a stroke moved, saved and undone
+// with the rest. A piece saved before the Master fader was kept has the
+// library's level of 1 in its document where the app played it at
+// `DEFAULT_MASTER_GAIN`; `upgradeOps` writes that in, once (`meta.mix`).
 //
 // So is a limiter on the master, set very soft: the mix cannot leave the page
 // over full scale, and under that it is left alone. It is an effect of the
@@ -59,6 +74,7 @@ import {
   type ScoreAudioTrack,
   type ScoreDevice,
   type ScoreInstrumentTrack,
+  type ScoreLiveTrack,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
 
@@ -120,12 +136,24 @@ export const BEATS_META = 'beats'
 
 /** The entry that says the piece has been given its master limiter: `{ given: true }`. */
 export const MASTER_LIMITER_META = 'masterLimiter'
+/**
+ * The entry that holds the master reverb's knobs: `{ mix, decay, damping,
+ * predelayMs }`, each in the plate's own units. A knob it does not name is at
+ * the plate's default. `audio/live-controls.ts` reads and writes it.
+ */
+export const REVERB_META = 'reverb'
+/** The entry that says the document's master level is the Master fader's: `{ held: true }`. */
+export const MIX_META = 'mix'
+/** Where the Master fader stands in a new piece. */
+export const DEFAULT_MASTER_GAIN = 0.8
 
 /** The seed a piece starts on (`audio/passes.ts` says what it is drawn for). */
 export const NEW_PIECE_SEED = 1
 
 /** The track the keys play. */
 export const SYNTH_TRACK = 'synth'
+/** The live input's track: the Mic. */
+export const INPUT_TRACK = 'input'
 /** The app's own sine core, as the engine's registry knows it: what the keys play until another instrument is picked. */
 export const BUILT_IN_INSTRUMENT = 'sine'
 
@@ -194,6 +222,16 @@ function synthTrack(score: Score): ScoreInstrumentTrack {
   }
 }
 
+function inputTrack(): ScoreLiveTrack {
+  return {
+    kind: 'live',
+    id: INPUT_TRACK,
+    name: 'Live input',
+    destination: masterDestination(),
+    strip: defaultStrip(),
+  }
+}
+
 function masterLimiter(score: Score): ScoreDevice {
   return {
     id: freshDeviceId(score, MASTER_LIMITER),
@@ -203,7 +241,7 @@ function masterLimiter(score: Score): ScoreDevice {
   }
 }
 
-/** An arrangement with nothing painted: the clips group, the instrument, the loop and the master's limiter. */
+/** An arrangement with nothing painted: the clips group, the instrument, the live input, the loop and the master's limiter. */
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Town' })
   // A new document is at 120 bpm, which is live-mix's own default tempo map.
@@ -212,9 +250,10 @@ export function createArrangementScore(): Score {
   score.groups = [
     { id: CLIPS_GROUP, name: 'Clips', destination: masterDestination(), strip: defaultStrip() },
   ]
-  score.tracks = [synthTrack(score)]
+  score.tracks = [synthTrack(score), inputTrack()]
+  score.master.level = DEFAULT_MASTER_GAIN
   score.master.inserts = [masterLimiter(score)]
-  score.meta = { [MASTER_LIMITER_META]: { given: true } }
+  score.meta = { [MASTER_LIMITER_META]: { given: true }, [MIX_META]: { held: true } }
   return score
 }
 
@@ -311,17 +350,44 @@ export function chainOps(
 }
 
 /**
+ * The part of `upgradeOps` the workstation's own controls stand on: the live
+ * input's track, put at `index`, and the level the Master fader stood at
+ * while the document did not keep it. The page gives a document these as it
+ * takes it in, before anything is turned, so a fader moved before the audio
+ * starts is not overwritten when the engine brings the rest up to date.
+ */
+export function mixUpgradeOps(score: Score, index?: number): Operation[] {
+  const ops: Operation[] = []
+  if (!findTrack(score, INPUT_TRACK)) {
+    const synth = findTrack(score, SYNTH_TRACK)
+    const at = index ?? (synth ? score.tracks.indexOf(synth) + 1 : 0)
+    ops.push({ type: 'track.add', track: inputTrack(), index: at })
+  }
+  if (score.meta?.[MIX_META] === undefined) {
+    if (score.master.level !== DEFAULT_MASTER_GAIN) {
+      ops.push({ type: 'strip.set', owner: MASTER_OWNER, param: 'level', value: DEFAULT_MASTER_GAIN })
+    }
+    ops.push({ type: 'score.setMeta', patch: { [MIX_META]: { held: true } } })
+  }
+  return ops
+}
+
+/**
  * What it takes to bring a document written by an earlier build up to this
- * one: the synth track and the seed, when it has none, and the master's
- * limiter for a piece that was never given one. A piece saved with a limiter
- * on its master keeps that one as it is, on or off. Nothing for a current
- * document.
+ * one: the synth track, the live input's track and the seed, when it has
+ * none, the master's limiter for a piece that was never given one, and the
+ * level the Master fader stood at while the document did not keep it. A piece
+ * saved with a limiter on its master keeps that one as it is, on or off.
+ * Nothing for a current document.
  */
 export function upgradeOps(score: Score): Operation[] {
   const ops: Operation[] = []
-  if (!findTrack(score, SYNTH_TRACK)) {
+  const synth = findTrack(score, SYNTH_TRACK)
+  if (!synth) {
     ops.push({ type: 'track.add', track: synthTrack(score), index: 0 })
   }
+  // After the synth track, which a document without one has just been given first.
+  ops.push(...mixUpgradeOps(score, synth ? score.tracks.indexOf(synth) + 1 : 1))
   if (score.transport.seed === undefined) {
     ops.push({ type: 'transport.seed', seed: NEW_PIECE_SEED })
   }

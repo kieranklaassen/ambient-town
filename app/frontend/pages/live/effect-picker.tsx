@@ -54,7 +54,7 @@ import { warmTarget } from './warm-intent'
 // own and, in the desktop app, the plug-ins its host found), puts the ones
 // that suit the channel first, and adds the row under the cursor the way the
 // kit's own picker did: as an edit of the arrangement where the chain is in
-// it (saved, undoable), and on the graph where it is not (the live input).
+// it (saved, undoable), which every channel's is, the live input's too.
 
 /**
  * The kinds of effect that suit each channel: what "For Keys" and the others
@@ -348,11 +348,18 @@ function contextOf(host: InsertHost): BaseAudioContext | null {
  * Adds an effect to the end of a chain, as the kit's own picker did; on the
  * master that is in front of its limiter, which stays last. A chain that is
  * in the arrangement gets an edit of its document, which the engine then
- * renders: it is saved, and one undo takes it off. Any other chain gets
- * the device made and inserted here, which can take a moment (a module to
- * compile, a plug-in to load) and can fail.
+ * renders: it is saved, and one undo takes it off. The engine only logs a
+ * device it could not make, so a chain that has not grown once it is
+ * rendered says so here. Any other chain gets the device made and inserted
+ * here, which can take a moment (a module to compile, a plug-in to load) and
+ * can fail.
  */
-function useAddEffect(host: InsertHost, registry: DeviceRegistry | null, onAdd?: DeviceChainViewProps['onAdd']) {
+function useAddEffect(
+  host: InsertHost,
+  registry: DeviceRegistry | null,
+  onAdd: DeviceChainViewProps['onAdd'] | undefined,
+  live: LiveEngine | null,
+) {
   const engine = useMaybeEngine()
   const arbiter = useMaybeArbiter()
   const [adding, setAdding] = useState(false)
@@ -364,12 +371,19 @@ function useAddEffect(host: InsertHost, registry: DeviceRegistry | null, onAdd?:
     const owner = scoreOwner(arbiter, host, engine?.master ?? null)
     if (arbiter && owner !== null && !onAdd) {
       const index = addedEffectIndex(arbiter.score, owner)
+      const before = host.inserts.length
       arbiter.apply({
         type: 'device.add',
         owner,
         device: { id: freshDeviceId(arbiter, id), deviceId: id, params: {}, bypass: false },
         ...(index !== undefined ? { index } : {}),
       })
+      if (!live) return
+      await live.whenRendered()
+      if (host.inserts.length <= before) {
+        const name = registry.get(id)?.name ?? id
+        setError(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
+      }
       return
     }
     const context = engine?.context ?? contextOf(host)
@@ -429,7 +443,7 @@ function AddEffect({
   const [kind, setKind] = useState<string | null>(null)
   const [cursorId, setCursorId] = useState<string | null>(null)
   const { starred, recent, prefs } = usePickPrefs()
-  const { add, adding, error } = useAddEffect(host, registry, onAdd)
+  const { add, adding, error } = useAddEffect(host, registry, onAdd, live)
   const inserts = useInserts(host)
 
   // A scan in the desktop app changes what the registry lists; a render of the

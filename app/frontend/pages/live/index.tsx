@@ -14,7 +14,6 @@ import {
   controlTargetKey,
   encodeWav,
   type Author,
-  type ControlSurfaceChange,
   type PlanarAudio,
   type Score,
   type StorageLike,
@@ -41,14 +40,9 @@ import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
   createLiveControlSurface,
-  defaultLiveControls,
   STRIP_LEVEL_MAX,
   liveControl,
-  liveControlFor,
-  liveControlFromUnit,
-  unitFromLiveControl,
   type LiveControlId,
-  type LiveControlValues,
 } from '@/audio/live-controls'
 import {
   BUILT_IN_INSTRUMENT,
@@ -306,10 +300,6 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   )
   // Set when the saved arrangement could not be played and the engine started on an empty one.
   const [unplayableNote, setUnplayableNote] = useState<string | null>(null)
-  const [controls, setControls] = useState<LiveControlValues>(defaultLiveControls)
-  const controlsRef = useRef(controls)
-  controlsRef.current = controls
-  const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
   const [playingSampleId, setPlayingSampleId] = useState<number | null>(null)
   // The timer that clears that mark when the sample has played out.
   const auditionEndRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -332,11 +322,16 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     bpm,
     bars,
     vibe,
+    controls,
     canUndo,
     canRedo,
     saveState,
     saveNow,
   } = useArrangement(browserStorage())
+  // The workstation's own knobs and faders are the arrangement's: turned, they are saved and undone with it.
+  const controlsRef = useRef(controls)
+  controlsRef.current = controls
+  const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
   // What has been made in the app (by the agent's tools): sounds, presets and
   // chains, kept as recipes beside the arrangement and listed in the browser.
   const [made] = useState(() => new MadeLibrary(browserStorage()))
@@ -1219,41 +1214,21 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // The pedal holds whatever the keys play, on screen and off.
   const midiSustain = useCallback((down: boolean) => noteRouter.pedal('midi', down), [noteRouter])
 
-  /** The one path every on-screen control takes — knobs, faders — into state and, through the surface, the engine. */
+  /**
+   * The one path every on-screen control takes, knobs and faders: an edit of
+   * the arrangement, which the engine follows. A controller or a mapped key
+   * writes the same edit through its surface.
+   */
   const changeControl = useCallback(
     (id: LiveControlId, value: number) => {
-      const spec = liveControl(id)
-      const clamped = clampLiveControl(spec, value)
-      controlsRef.current = { ...controlsRef.current, [id]: clamped }
-      setControls(controlsRef.current)
-      surface.set(spec.target, unitFromLiveControl(spec, clamped))
+      arrangement.setControl(id, clampLiveControl(liveControl(id), value))
     },
-    [surface],
+    [arrangement],
   )
 
   function changeSetting(field: keyof ReverbSettings, value: number) {
     changeControl(REVERB_SETTING_TARGETS[field], value)
   }
-
-  // A controller or a mapped key writes to the engine through its surface; the knobs follow.
-  useEffect(() => {
-    const follow = (change: ControlSurfaceChange) => {
-      if (change.type !== 'applied' || change.unit === null) return
-      const spec = liveControlFor(change.change.target)
-      if (!spec) return
-      controlsRef.current = {
-        ...controlsRef.current,
-        [spec.id]: liveControlFromUnit(spec, change.unit),
-      }
-      setControls(controlsRef.current)
-    }
-    const offMidi = surface.onChange(follow)
-    const offKeys = keySurface.onChange(follow)
-    return () => {
-      offMidi()
-      offKeys()
-    }
-  }, [surface, keySurface])
 
   // Live input -----------------------------------------------------------------
 
@@ -2338,7 +2313,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     instrumentId,
     instrumentLoadingId,
     instrumentError,
-    controls,
+    // Read off the arrangement, so a tool that has just turned one sees where it now stands.
+    get controls() {
+      return arrangement.snapshot.controls
+    },
     latch,
     scaleOn,
     scale,

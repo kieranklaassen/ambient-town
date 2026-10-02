@@ -67,12 +67,14 @@ import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from 
 import { clampExportPasses, maxExportPasses, seedOf, strokeSounds } from './passes'
 import { lanePassesIn } from './realign'
 import {
+  REVERB_META,
   brushLaneId,
   brushTrackName,
   createArrangementScore,
   instrumentOf,
   soundOps,
 } from './arrangement-score'
+import { REVERB_PARAMS } from './live-controls'
 import { VIBE_META, type VibeSetting } from './vibes'
 import {
   BRUSH_PINNED_INSERTS,
@@ -632,7 +634,7 @@ async function applyInstrument(offline: LiveEngine, state: InstrumentState): Pro
 
 /**
  * Makes `offline`, a freshly built engine, the mix that was captured; the
- * plate's values go in when it is built. The instrument is set up only when
+ * plate's values and the Master fader go in when it is built, from its document. The instrument is set up only when
  * `withInstrument` says something will play it.
  */
 export async function applyMix(
@@ -862,20 +864,27 @@ export interface Bounce extends Rendered {
 /**
  * The document a render starts from. The engine takes its loop from the
  * score, so the one pass is declared there: no wrap, and no end for a stroke
- * that overhangs the loop to be cut at. Its master is bare, and the vibe is
- * declared there too. With `instrument`, the keys play the captured one from
- * the first frame: it is made on its settings and its state instead of
- * gliding there from its defaults.
+ * that overhangs the loop to be cut at. Its master has no effects, and the
+ * Master fader, the reverb's knobs and the vibe are declared there too, since
+ * the engine takes all three from its document. With `instrument`, the keys
+ * play the captured one from the first frame: it is made on its settings and
+ * its state instead of gliding there from its defaults.
  */
-function onePassScore(vibe: VibeSetting, instrument?: InstrumentState): Score {
+function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
   const score = createArrangementScore()
   score.transport.loop = { enabled: false, lengthSec: null }
   // The master's effects are the captured ones, the limiter among them when
   // it is on: the one a new piece starts with would be a second.
   score.master.inserts = []
-  // The engine takes the vibe from the document as it is built: the room and
-  // the medium are there before the first stroke.
-  score.meta = { ...score.meta, [VIBE_META]: { id: vibe.id, amount: vibe.amount } }
+  // Where the engine's own master is made, so the document asks for no move.
+  score.master.level = mix.masterLevel
+  // The engine takes the reverb and the vibe from the document as it is
+  // built: the plate, the room and the medium are there before the first stroke.
+  score.meta = {
+    ...score.meta,
+    [REVERB_META]: Object.fromEntries(REVERB_PARAMS.map((param) => [param, mix.plate.params[param]])),
+    [VIBE_META]: { id: mix.vibe.id, amount: mix.vibe.amount },
+  }
   const device = instrumentOf(score)
   if (instrument && device) {
     device.deviceId = instrument.id
@@ -980,14 +989,11 @@ export async function renderBounce(
       },
       build: async (engine: Engine): Promise<void> => {
         if (playing) checkInstrument(engine.devices, mix.instrument)
+        // The plate starts on the captured values, which the document carries, instead of gliding from its defaults.
         const offline = await LiveEngine.build(
           engine,
-          {
-            ...devices,
-            // Handed over at creation, so it starts on its values instead of gliding from its defaults.
-            plate: { ...devices.plate, params: mix.plate.params },
-          },
-          new ScoreDocument(onePassScore(mix.vibe, playing ? mix.instrument : undefined)),
+          devices,
+          new ScoreDocument(onePassScore(mix, playing ? mix.instrument : undefined)),
         )
         built.offline = offline
         await applyMix(offline, mix, playing)
