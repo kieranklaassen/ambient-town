@@ -4,6 +4,7 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
 import { useClipTransport } from './use-clip-transport'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -180,6 +181,55 @@ describe('useClipTransport', () => {
     expect(hook.result.current.elapsedSec).toBeCloseTo(9 * LOOP_LENGTH_SEC + 5, 0)
   })
 
+  it('stretches the run of the timeline with the tempo, stopped, paused or playing', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    try {
+      const engineRef = { current: null as LiveEngine | null }
+      const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+      const run = (seconds: number) => {
+        const end = performance.now() + seconds * 1000
+        while (performance.now() < end) act(() => vi.advanceTimersToNextFrame())
+      }
+      const passStart = () => hook.result.current.elapsedSec - hook.result.current.playheadSec
+      /** The tempo changes as the page changes it: the field is told first, then the transport. */
+      const tempo = (bpm: number, ratio: number) =>
+        act(() => {
+          setFieldTempo(bpm)
+          hook.result.current.retime(ratio)
+        })
+
+      // Stopped on the fourteenth pass, 8 s in: 120 to 60 bpm makes every second of the run two.
+      act(() => hook.result.current.locate(8))
+      act(() => hook.result.current.setPass(13))
+      expect(hook.result.current.elapsedSec).toBe(13 * 32 + 8)
+      tempo(60, 2)
+      expect(LOOP_LENGTH_SEC).toBe(64)
+      expect(hook.result.current.playheadSec).toBe(16)
+      expect(passStart()).toBe(13 * 64)
+      expect(hook.result.current.elapsedSec).toBe(2 * (13 * 32 + 8))
+
+      // Paused part of the way through a pass: back to 120 halves it, with no frame drawn.
+      act(() => hook.result.current.changeTransport('playing'))
+      run(5)
+      act(() => hook.result.current.changeTransport('paused'))
+      const paused = hook.result.current.elapsedSec
+      expect(paused).toBeCloseTo(13 * 64 + 21, 0)
+      tempo(120, 0.5)
+      expect(hook.result.current.elapsedSec).toBeCloseTo(paused / 2, 2)
+      expect(passStart()).toBeCloseTo(13 * 32, 2)
+
+      // Playing: the same moment the tempo changes, before the next frame.
+      act(() => hook.result.current.changeTransport('playing'))
+      run(2)
+      const playing = hook.result.current.elapsedSec
+      tempo(96, 1.25)
+      expect(passStart()).toBeCloseTo(13 * 40, 2)
+      expect(hook.result.current.elapsedSec).toBeCloseTo(playing * 1.25, 1)
+    } finally {
+      setFieldTempo(DEFAULT_BPM)
+    }
+  })
+
   it('pushes the drawn playhead before audio has started, and hands the push to the engine when it has', () => {
     vi.useFakeTimers({ toFake: ['performance', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     try {
@@ -223,7 +273,6 @@ describe('useClipTransport', () => {
   })
 
   it('keeps the playhead and where it was put on their beats when the tempo changes', async () => {
-    const { DEFAULT_BPM, setFieldTempo } = await import('@/audio/tempo')
     const engineRef = { current: null as LiveEngine | null }
     const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
     try {
