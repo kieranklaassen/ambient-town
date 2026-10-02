@@ -72,6 +72,10 @@ The **Input** tab of the device strip picks the audio interface and its channels
 
 **Connect MIDI** in the MIDI block of the Keys channel, once: after that every keyboard that is plugged in plays the instrument, by how hard its keys are hit, and the block connects by itself on the next visit. The picker can narrow it to one input. The sustain pedal holds notes. The mod wheel, pitch bend and any knob or fader can be mapped to a control with **Map**; pitch bend does not bend notes yet. More in `docs/midi-mapping.md`.
 
+### Tape: push and pull the timeline
+
+**Play**, held, is a hand on the tape. A press starts the timeline at once; kept down and dragged, it runs the timeline a little faster to the right and a little slower to the left, up to 6% either way (about a semitone), and small movements stay small. The bar reads the drift out where the loop's length was. Letting go brings the tape back up to speed and it plays on. Painted strokes follow as tape does (higher and sooner, lower and later), with the playhead and the chord changes; the Keys instrument, the live input and the reverb are not on the tape. It is not saved and not in an export, and the tape stays at its own speed while a take is recorded. An agent holds a speed with `set_tape_speed`. More in `docs/tape.md`.
+
 ### Keyboard shortcuts
 
 The keys are Ableton Live's wherever Live has one for what the app does: Space and Shift+Space, F9 to record, Mod+L for the loop, R to reverse, 0 to mute, B for the paint tool, F1 to F8 on the mixer's strips, Mod+Shift+R to export, and the rest. **M** switches the computer keyboard as it does in Live: on, the letters A to L and the row above play the instrument; off, they are shortcuts (A automate, S solo, W the whole loop). **?** shows the sheet. The whole list beside Live's, the app's own keys, and what has not been checked: `docs/shortcuts.md`.

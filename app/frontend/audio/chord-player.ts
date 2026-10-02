@@ -21,6 +21,12 @@ export interface ChordPlayerOptions {
    * included; null while it is not playing.
    */
   timeline: (clock: number) => number | null
+  /**
+   * How fast the timeline runs against the clock while it plays (1 when left
+   * out): so a timeline that is a little fast or slow, or on its way from one
+   * speed to another, is not taken for one that jumped.
+   */
+  speed?: () => number
   noteOn: (note: number, velocity: number) => void
   noteOff: (note: number) => void
   /** Which of the four chords plays; -1 when none does. */
@@ -41,6 +47,9 @@ const TICK_MS = 5
 
 /** So that what is due exactly now goes out now and not a tick later. */
 const NOW_BEATS = 1e-6
+
+/** Further than this from where the clock puts it, the timeline was moved. */
+const JUMP_BEATS = 1e-3
 
 /** A window this long means the page was asleep; catching up would fire a burst of stale notes. */
 const STALL_BEATS = 16
@@ -64,13 +73,18 @@ export interface TimelineTransport {
  * Where a playing timeline is at `clock`, in seconds, counting the loop
  * passes since it last started or was moved. So the chords begin again with
  * the timeline, and four chords longer than its loop carry over the loop's end.
+ *
+ * `since` is the pass it started or was moved on. Left out, that is the
+ * anchor's, which holds until the transport's speed changes: a change of
+ * speed pins the anchor again on the pass the timeline is in, though nothing
+ * has moved (`LiveEngine.runPass` keeps the pass through that).
  */
-export function timelineSeconds(transport: TimelineTransport, clock: number): number | null {
+export function timelineSeconds(transport: TimelineTransport, clock: number, since?: number): number | null {
   const anchor = transport.anchor
   if (transport.state !== 'playing' || anchor === null) return null
   const position = transport.position(clock)
   if (position.finished) return null
-  const passes = transport.loop.enabled ? position.iteration - anchor.iteration : 0
+  const passes = transport.loop.enabled ? position.iteration - (since ?? anchor.iteration) : 0
   return (passes > 0 ? passes * transport.loop.lengthSec : 0) + position.positionSec
 }
 
@@ -94,8 +108,8 @@ export class ChordPlayer {
   private readonly engine = createChordEngine()
   private readonly timer: ChordTimer
   private handle: unknown = null
-  /** Where the last window ended, and when on the clock; null before the first. */
-  private last: { beat: number; clock: number } | null = null
+  /** Where the last window ended, when on the clock, and how fast the timeline ran then; null before the first. */
+  private last: { beat: number; clock: number; speed: number } | null = null
   /** Off the timeline: the clock time of beat zero. */
   private origin: number | null = null
   private reported = -1
@@ -143,15 +157,24 @@ export class ChordPlayer {
   tick(): void {
     if (!this.playing) return
     const clock = this.options.now()
-    const expected = this.last ? this.last.beat + (clock - this.last.clock) / CHORD_BEAT_SEC : 0
+    // Off the timeline the chords run on the clock alone.
+    const speed = this.origin === null ? (this.options.speed?.() ?? 1) : 1
+    const elapsed = this.last ? (clock - this.last.clock) / CHORD_BEAT_SEC : 0
+    const expected = this.last ? this.last.beat + elapsed * speed : 0
     const beat = this.beatAt(clock, expected)
     const stalled = this.last !== null && beat - this.last.beat > STALL_BEATS
-    // The timeline and the clock agree to the sample while nothing jumps.
-    const follows = this.last !== null && !stalled && Math.abs(beat - expected) < 1e-3
+    // The timeline and the clock agree to the sample while nothing jumps. A
+    // timeline that changed speed since the last tick has come somewhere
+    // between what the two speeds make of the time.
+    const before = this.last?.speed ?? speed
+    const least = this.last ? this.last.beat + elapsed * Math.min(before, speed) : 0
+    const most = this.last ? this.last.beat + elapsed * Math.max(before, speed) : 0
+    const follows =
+      this.last !== null && !stalled && beat > least - JUMP_BEATS && beat < most + JUMP_BEATS
     const from = this.last && follows ? this.last.beat : beat
     const to = beat + NOW_BEATS
     this.engine.process(this.parameters, from, to, this.emit)
-    this.last = { beat: to, clock }
+    this.last = { beat: to, clock, speed }
     this.report()
     const loop = this.engine.loopBeats(this.parameters)
     if (!follows || loop !== this.loop) {

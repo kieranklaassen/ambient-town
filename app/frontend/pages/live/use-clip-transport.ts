@@ -29,6 +29,9 @@ interface UseClipTransportOptions {
  * The playhead has a place it was last put, as Ableton's has its insert
  * marker: a click puts it there (`locate`), Play from there starts there
  * (`playFromStart`), and Stop comes back to it. Stop again goes to 0.
+ *
+ * The timeline can be pushed and pulled like tape (`setTapeSpeed`): it runs a
+ * little faster or slower against the clock, and the playhead with it.
  */
 export function useClipTransport({
   engineRef,
@@ -70,8 +73,9 @@ export function useClipTransport({
       transportRef.current = change.state
       setTransport(change.state)
       // Put somewhere else, however near: the drawn playhead starts again
-      // from there instead of easing over to it.
-      if (change.reason !== 'loop') drawnRef.current = null
+      // from there instead of easing over to it. A change of speed puts it
+      // nowhere else.
+      if (change.reason !== 'loop' && change.reason !== 'rate') drawnRef.current = null
       if (change.reason === 'stop' || change.reason === 'seek' || change.reason === 'end') {
         setPlayheadSec(Math.round(change.position.positionSec * 100) / 100)
       }
@@ -91,8 +95,11 @@ export function useClipTransport({
     drawnRef.current = null
     const tick = () => {
       if (transportRef.current !== 'playing') return
-      const position = activeTransport().position()
-      const drawn = position.finished ? null : drawPlayhead(position.positionSec, performance.now(), drawnRef.current)
+      const active = activeTransport()
+      const position = active.position()
+      const drawn = position.finished
+        ? null
+        : drawPlayhead(position.positionSec, performance.now(), drawnRef.current, active.rate)
       drawnRef.current = drawn
       const positionSec = Math.min(LOOP_LENGTH_SEC, drawn?.positionSec ?? position.positionSec)
       // To the millisecond: a timeline zoomed in to 16x moves 6 px in the
@@ -125,6 +132,9 @@ export function useClipTransport({
       wall.stop()
       const target = engine.engine.transport
       target.setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
+      // A hand already on the tape stays on it.
+      engine.setSpeed('tape', wall.rate)
+      wall.setRate(1)
       target.seek(position.positionSec)
       if (wasPlaying) target.start()
       else if (transportRef.current === 'paused') target.pause()
@@ -193,6 +203,23 @@ export function useClipTransport({
     [activeTransport],
   )
 
+  /**
+   * A hand on the tape: the timeline runs `speed` times as fast from here on,
+   * without a jump, and what is painted on it sounds higher or lower with it.
+   * 1 lets go. False when the tape has to stay at its own speed (a take is
+   * being recorded).
+   */
+  const setTapeSpeed = useCallback(
+    (speed: number): boolean => {
+      const engine = engineRef.current
+      if (engine) return engine.setSpeed('tape', speed)
+      // Before audio there is only the drawn playhead to move.
+      ;(wallTransportRef.current as Transport).setRate(speed)
+      return true
+    },
+    [engineRef],
+  )
+
   /** Plays from where the playhead was last put, wherever it has run to since: Ableton's Space. */
   const playFromStart = useCallback(() => {
     const target = activeTransport()
@@ -208,6 +235,7 @@ export function useClipTransport({
     changeTransport,
     locate,
     playFromStart,
+    setTapeSpeed,
     resetSchedule,
     adoptEngine,
   }

@@ -267,6 +267,12 @@ export interface LoopRecorderOptions {
    * starts on the timeline.
    */
   bridgeOutput: (pass: number, startSec: number) => StandInOutput
+  /**
+   * Called as a recording begins, before it reads where the transport is: a
+   * recording counts the timeline off the audio clock, so a transport that
+   * can run at another speed is put back to the clock's here.
+   */
+  steady?: () => void
   onLayer: (layer: RecordedLayer) => void
   onProgress?: (progress: RecordingProgress | null) => void
   /** The recording ended; `error` when it ended because something failed. */
@@ -359,7 +365,8 @@ export class LoopRecorder {
       // playhead or changes the loop ends it where the transport was, and a
       // stand-in set for a time the playhead will no longer reach is stopped.
       options.transport.onChange((change) => {
-        if (change.reason === 'start') return
+        // A change of speed moves nothing; `steady` keeps one from happening under a recording.
+        if (change.reason === 'start' || change.reason === 'rate') return
         for (const bridge of this.bridges) bridge.stop()
         this.bridges.clear()
         // Including the one this pass set, which has not been handed over yet.
@@ -382,8 +389,11 @@ export class LoopRecorder {
   /** Begin recording from now. The transport has to be playing; false when it is not, or one is running. */
   start(): boolean {
     const { context, transport, recorder } = this.options
+    if (this.stateValue !== 'idle' || transport.state !== 'playing') return false
+    // Before the anchor is read: a change of speed pins a new one.
+    this.options.steady?.()
     const anchor = transport.anchor
-    if (this.stateValue !== 'idle' || transport.state !== 'playing' || !anchor) return false
+    if (!anchor) return false
     const clock: TakeClock = {
       contextTime: anchor.contextTime,
       positionSec: anchor.positionSec,
