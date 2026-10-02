@@ -8,12 +8,18 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { AGENT_AUTHOR, type StorageLike } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaassen/live-mix'
 import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { clampTapeSpeed } from '@/audio/tape'
+import { fallbackTargetLabel, markerMapTargets } from '@/pages/live/map-targets'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
-import { createLiveControlSurface, defaultLiveControls } from '@/audio/live-controls'
+import {
+  KEY_MAP_STORAGE_KEY,
+  LIVE_CONTROLS,
+  createLiveControlSurface,
+  defaultLiveControls,
+} from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
@@ -159,6 +165,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     brush: null,
     brushRows: DEFAULT_STROKE_ROWS,
     selectedId: null,
+    selectedMarkerId: null,
+    map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
     activeSound: null,
     instrumentId: BUILT_IN_INSTRUMENT,
@@ -255,6 +263,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     page.latched = noteRouter.latched
   })
 
+  // What a mapped key or pad does when it is an action: a test reads the log.
+  const action = (id: string) => () => void log.push(`action ${id}`)
+  const storage = options.storage ?? null
+  const surface = createLiveControlSurface(() => engine, { storage, action })
+  const keySurface = createLiveControlSurface(() => engine, { storage, key: KEY_MAP_STORAGE_KEY, action })
+  const mapLabels = new Map<string, string>()
+
   const host: TestHost = {
     page,
     log,
@@ -262,7 +277,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     arrangement,
     made,
     proposals,
-    surface: createLiveControlSurface(() => engine),
+    surface,
+    keySurface,
     noteRouter,
     plugins: null,
     picks: createPickPrefs(null),
@@ -439,6 +455,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     select: (strokeId) => {
       page.selectedId = strokeId
+      if (strokeId !== null) page.selectedMarkerId = null
+    },
+    selectMarker: (markerId) => {
+      page.selectedMarkerId = markerId
+      if (markerId !== null) page.selectedId = null
     },
     ensureSound: (sampleId, name, url) =>
       arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),
@@ -496,6 +517,33 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setControl: (id, value) => {
       page.controls = { ...page.controls, [id]: value }
     },
+    setMapMode: (mode) => {
+      surface.cancelLearn()
+      page.map = { mode, picked: null, waiting: false }
+    },
+    pickMapTarget: (target) => {
+      const midi = page.map.mode === 'midi'
+      if (midi && target) surface.beginLearn(target.target, { inferMode: true })
+      else surface.cancelLearn()
+      page.map = {
+        ...page.map,
+        picked: target ? controlTargetKey(target.target) : null,
+        waiting: midi && target !== null,
+      }
+      if (target) mapLabels.set(controlTargetKey(target.target), target.label)
+    },
+    // A test host has no page of buttons: the workstation's fixed controls and the markers.
+    mapTargets: () => [
+      ...LIVE_CONTROLS.map((spec) => ({ target: spec.target, label: `${spec.group} ${spec.label}` })),
+      ...markerMapTargets(),
+    ],
+    mapLabel: (target) => mapLabels.get(controlTargetKey(target)) ?? fallbackTargetLabel(target),
+    mapControl: (kind, source, target) => {
+      mapLabels.set(controlTargetKey(target.target), target.label)
+      ;(kind === 'key' ? keySurface : surface).map({ source, target: target.target })
+    },
+    unmapControl: (kind, target) => (kind === 'key' ? keySurface : surface).unmap(target),
+    clearMap: (kind) => (kind === 'key' ? keySurface : surface).clear(),
     setLatch: (on) => {
       page.latch = on
       noteRouter.latch = on

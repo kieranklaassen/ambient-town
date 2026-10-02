@@ -52,6 +52,8 @@ interface TransportProps {
   onPassChange?: (pass: number) => void
   /** Play held as tape: pushed and pulled by a drag; left out, Play is only a button. */
   tape?: TapeHold
+  /** The timeline's markers; left out, the bar has no cells to step between them. */
+  markers?: { count: number; onPrevious: () => void; onNext: () => void }
 }
 
 /** What the pass readout says: which pass it is, and what the count is for. */
@@ -183,6 +185,7 @@ export default function Transport({
   pass,
   onPassChange,
   tape,
+  markers,
 }: TransportProps) {
   const playing = transport === 'playing'
   const takingPlace = recording === 'recording' || recording === 'finishing'
@@ -373,6 +376,58 @@ export default function Transport({
             <path d="M10 1 V9" />
           </svg>
         </button>
+      )}
+      {markers && (
+        <>
+          <button
+            type="button"
+            onClick={markers.onPrevious}
+            disabled={markers.count === 0}
+            className="al-cell w-5"
+            aria-label="Previous marker"
+            data-testid="marker-previous"
+            data-map-target="marker.previous"
+            title={`Send the playhead to the marker before it, or to the start (${shortcutLabel('marker.previous')})`}
+            {...infoProps(
+              'Previous marker',
+              infoText(
+                markers.count === 0
+                  ? 'Sends the playhead to the marker before it. There are no markers yet: Set, at the left of the lane under the ruler, sets one.'
+                  : 'Sends the playhead to the marker before it, and to the start when there is none. Playing, it carries on from there; just after a marker it goes to the one before that.',
+                keyLine('marker.previous'),
+              ),
+            )}
+          >
+            <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+              <path d="M1.5 1 V9" fill="none" stroke="currentColor" strokeWidth="1.25" />
+              <path d="M9 1 L3.5 5 L9 9 Z" fill="currentColor" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={markers.onNext}
+            disabled={markers.count === 0}
+            className="al-cell w-5"
+            aria-label="Next marker"
+            data-testid="marker-next"
+            data-map-target="marker.next"
+            title={`Send the playhead to the next marker (${shortcutLabel('marker.next')})`}
+            {...infoProps(
+              'Next marker',
+              infoText(
+                markers.count === 0
+                  ? 'Sends the playhead to the next marker. There are no markers yet: Set, at the left of the lane under the ruler, sets one.'
+                  : 'Sends the playhead to the next marker along the timeline. Playing, it carries on from there. After the last marker it stays where it is.',
+                keyLine('marker.next'),
+              ),
+            )}
+          >
+            <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+              <path d="M1 1 L6.5 5 L1 9 Z" fill="currentColor" />
+              <path d="M8.5 1 V9" fill="none" stroke="currentColor" strokeWidth="1.25" />
+            </svg>
+          </button>
+        </>
       )}
       <span
         className="flex items-center border-r border-al-border bg-al-sunken px-1.5 font-mono text-[10px] tabular-nums text-al-muted"
