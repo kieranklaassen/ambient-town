@@ -155,11 +155,16 @@ interface PassStorage {
   setItem(key: string, value: string): void
 }
 
-/** The number of passes the last export was set to, in this browser; 1 where nothing is kept. */
+/**
+ * The number of passes the last export was set to, in this browser; 1 where
+ * nothing is kept. The count is read whole, however long the piece open now
+ * is: a long one only shows a lower cap (`maxExportPasses`), and a shorter one
+ * has the kept count back.
+ */
 export function readStoredExportPasses(storage: PassStorage | null): number {
   try {
     const kept = storage?.getItem(EXPORT_PASSES_KEY)
-    return kept == null ? 1 : clampExportPasses(Number(kept))
+    return kept == null ? 1 : clampExportPasses(Number(kept), MAX_EXPORT_PASSES)
   } catch {
     return 1
   }

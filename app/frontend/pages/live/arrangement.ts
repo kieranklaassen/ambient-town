@@ -817,6 +817,27 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
   )
 }
 
+/** The piece a length gesture cuts every length it tries from, in seconds at `bpm`. */
+interface LengthBase {
+  bpm: number
+  strokes: readonly SampleRegion[]
+  markers: readonly Marker[]
+}
+
+/** A length gesture's base at another tempo: every stroke and marker keeps the beat it stands on, as a tempo change does. */
+function baseAtTempo(base: LengthBase, bpm: number): LengthBase {
+  const from = beatSecAt(base.bpm)
+  const beat = beatSecAt(bpm)
+  return {
+    bpm,
+    strokes: base.strokes.map((stroke) => ({
+      ...stroke,
+      startSec: roundBeat(stroke.startSec / from) * beat,
+    })),
+    markers: base.markers.map((marker) => ({ ...marker, sec: roundBeat(marker.sec / from) * beat })),
+  }
+}
+
 /**
  * The page's handle on the arrangement. Edits hand it the strokes as they
  * should be; it writes the difference to the document. A user's edit is an
@@ -852,8 +873,7 @@ export class Arrangement {
    * length the gesture tries is cut from this, so a handle dragged in and back
    * out again loses nothing.
    */
-  private lengthBase: { bpm: number; strokes: readonly SampleRegion[]; markers: readonly Marker[] } | null =
-    null
+  private lengthBase: LengthBase | null = null
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
@@ -1143,11 +1163,15 @@ export class Arrangement {
     const next = clampBars(bars)
     if (next === from) return from
     const bpm = tempoOf(score)
-    // (A tempo that changed under an open gesture, as a Link session's can: its seconds are stale.)
-    if (!this.gesture || this.lengthBase?.bpm !== bpm) {
-      this.lengthBase = this.gesture
-        ? { bpm, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
-        : null
+    if (!this.gesture) {
+      this.lengthBase = null
+    } else if (this.lengthBase === null) {
+      this.lengthBase = { bpm, strokes: settledStrokes(score), markers: this.markersEntry.of(score) }
+    } else if (this.lengthBase.bpm !== bpm) {
+      // The tempo changed under the gesture, as a Link session's can: the base
+      // keeps the piece the drag found, on its beats, in the new seconds. Taking
+      // it from the score again would take what the shortest length so far left.
+      this.lengthBase = baseAtTempo(this.lengthBase, bpm)
     }
     const base = this.lengthBase ?? {
       strokes: settledStrokes(score),
@@ -1172,10 +1196,13 @@ export class Arrangement {
    * where they are. False when the piece is already too long to double.
    */
   duplicateBars(): boolean {
-    const score = this.document.score
-    const from = barsOf(score)
+    const from = barsOf(this.document.score)
     const next = from * 2
     if (next > MAX_BARS) return false
+    // A step of its own, whatever was being done before it: the age a gesture
+    // held up lands first, so the strokes read below are the aged ones.
+    this.endGesture()
+    const score = this.document.score
     const bpm = tempoOf(score)
     const strokes = settledStrokes(score)
     const doubled = [...strokes, ...repeatStrokes(strokes, loopLengthAt(bpm, from))]
@@ -1183,8 +1210,6 @@ export class Arrangement {
       ...lengthOps(score, next),
       ...laneOps(score, realignOf(score), loopLengthAt(bpm, next)),
     ]
-    // A step of its own, whatever was being done before it.
-    this.endGesture()
     this.commit(doubled, 'Duplicate loop', also)
     return true
   }
