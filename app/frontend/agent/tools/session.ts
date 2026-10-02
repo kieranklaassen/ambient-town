@@ -34,6 +34,7 @@ import {
   findSound,
   listDevices,
 } from './shared'
+import { describeSoundcloudBriefly, soundcloudHint } from './soundcloud'
 import { realignOf } from './transport'
 
 const MEGABYTE = 1024 * 1024
@@ -158,6 +159,8 @@ export function describeState(host: AgentHost) {
       `${proposed} proposed ${proposed === 1 ? 'stroke waits' : 'strokes wait'} on the field as ${proposed === 1 ? 'a ghost' : 'ghosts'} for the person's answer (list_proposals).`,
     )
   }
+  const uploading = soundcloudHint(host)
+  if (uploading) hints.push(uploading)
   return {
     audio: state.audio.status,
     transport: {
@@ -266,6 +269,8 @@ export function describeState(host: AgentHost) {
       last: state.lastExport,
     },
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
+    // The Upload panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
+    soundcloud: describeSoundcloudBriefly(host),
     view: {
       theme: state.scheme,
       browser: state.browser,

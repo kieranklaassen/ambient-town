@@ -41,6 +41,7 @@ answers to. `OWNER_EMAIL` is what you sign in with.
 | `RAILS_MASTER_KEY` | Read from `config/master.key`. |
 | `OWNER_PASSWORD` | The password you sign in with. Read once, when the owner account is created. |
 | `ANTHROPIC_API_KEY` | Optional. The key for the agent's chat; unset, the chat says it has no key. |
+| `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that Upload goes through; unset, the Upload panel says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
 
 Both local files are ignored by Git. Never commit registry tokens, the Rails
 master key, SSH private keys, or production environment files.
@@ -107,6 +108,12 @@ User.owner.update!(password: "the new password")
 The volume `ambient_live_storage` (mounted at `/rails/storage`) holds the
 SQLite databases and every uploaded sample. It is the only copy of the
 library; back it up with the rest of the server.
+
+A piece on its way to SoundCloud is staged there too, under
+`storage/soundcloud/`: at most one file per account, up to 500 MB, until
+SoundCloud has it or the next upload replaces it. The SoundCloud sign-in is in
+the database, encrypted with keys derived from `secret_key_base`; change that
+and the owner connects again.
 
 Arrangements are not on the server. Each browser keeps its own in
 `localStorage`, so the arrangement made on one computer is not there on the

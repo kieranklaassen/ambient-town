@@ -36,17 +36,44 @@ export interface ExportResult {
 
 export const EXPORT_MIME = { wav: 'audio/wav', mp3: 'audio/mpeg' } as const
 
+/** One file of an export with what was measured of its sound: what Upload sends on. */
+export interface RenderedFile {
+  blob: Blob
+  name: string
+  durationSec: number
+  /** Highest sample of the render, linear; above 1 the file clips. */
+  peak: number
+}
+
+export function renderedFile(result: Pick<ExportResult, 'durationSec' | 'peak'>, file: ExportFile): RenderedFile {
+  return { blob: file.blob, name: file.name, durationSec: result.durationSec, peak: result.peak }
+}
+
 const pad = (value: number): string => String(value).padStart(2, '0')
+
+/** `2026-10-01`, in the clock the person is looking at. */
+export function localDay(at: Date): string {
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+}
+
+/** `ambient-town-2026-10-01-1454`: what a file made at this minute is called, before what kind it is. */
+function fileStem(at: Date): string {
+  return `ambient-town-${localDay(at)}-${pad(at.getHours())}${pad(at.getMinutes())}`
+}
 
 /** `ambient-town-2026-10-01-1454.wav`, in the clock the person is looking at. */
 export function exportFileName(at: Date, format: 'wav' | 'mp3' = 'wav'): string {
-  const day = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
-  return `ambient-town-${day}-${pad(at.getHours())}${pad(at.getMinutes())}.${format}`
+  return `${fileStem(at)}.${format}`
 }
 
 /** The WAV's name; see `exportFileName`. */
 export function bounceFileName(at: Date): string {
   return exportFileName(at, 'wav')
+}
+
+/** `ambient-town-2026-10-01-1454-cover.jpg`: named as an export made at the same minute is. */
+export function coverFileName(at: Date): string {
+  return `${fileStem(at)}-cover.jpg`
 }
 
 /** Seconds as `m:ss`. */
@@ -169,4 +196,11 @@ export function saveBlob(blob: Blob, name: string): void {
 /** Hands `bytes` to the browser as a download called `name`. */
 export function saveFile(bytes: ArrayBuffer, name: string, type: string): void {
   saveBlob(new Blob([bytes], { type }), name)
+}
+
+/** Hands the cover to the browser as a download, and says what the file is called. Throws what `coverJpeg` throws. */
+export async function saveCover(coverJpeg: () => Promise<Blob>): Promise<string> {
+  const name = coverFileName(new Date())
+  saveBlob(await coverJpeg(), name)
+  return name
 }

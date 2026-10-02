@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title>Ambient Town</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="icon" href="/icon.png" type="image/png">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+
+    <%# The sign-in page's graphite, written out: this page loads nothing of the app's. %>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-content: center;
+        padding: 24px;
+        font: 16px/1.5 system-ui, sans-serif;
+        color: #e2e7e4;
+        background: #232826;
+      }
+
+      h1, p { margin: 0; max-width: 32em; font-size: inherit; font-weight: 400; }
+      h1, p + p { color: #a2aca7; }
+      h1 + p { margin-block: 12px; }
+    </style>
+  </head>
+
+  <body>
+    <h1>Ambient Town</h1>
+    <p><%= sentence %></p>
+    <p>You can close this tab.</p>
+
+    <%# The app's own tab listens on this channel and reads the connection again when it hears. %>
+    <%= javascript_tag nonce: true do %>
+      new BroadcastChannel("ambient-soundcloud").postMessage({ outcome: "<%= j outcome %>" })
+    <% end %>
+  </body>
+</html>

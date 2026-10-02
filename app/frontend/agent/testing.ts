@@ -30,12 +30,16 @@ import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { Proposals } from '@/pages/live/proposals'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { ServerError, packSession, sessionName, unpackSession } from '@/pages/live/saved-sessions'
+import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
+import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
+import { EXPORT_MIME, overFullScaleDb } from '@/pages/live/export-file'
+import { NO_SERVER, isRunning } from '@/pages/live/soundcloud/use-soundcloud'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
 import { PushConnection } from '@/push/connection'
 
-import { ABSENT_LINK, type AgentHost, type AgentPageState, type SoundEntry } from './host'
+import { ABSENT_LINK, type AgentHost, type AgentPageState, type AgentSoundcloud, type SoundEntry } from './host'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const libraryWasm = join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm')
@@ -68,6 +72,8 @@ export interface TestHostOptions {
   server?: boolean
   /** Signed in with this email: the host then has an account to save sessions to. */
   account?: string
+  /** Connected to SoundCloud as this username: a signed-in host then has an account to upload to. */
+  soundcloud?: string
   engine?: LiveEngine | null
   storage?: StorageLike | null
   /** What the header's meter reads; nothing measured unless a test says. */
@@ -81,6 +87,17 @@ export interface TestHost extends AgentHost {
   log: string[]
   /** Audio starts: from here the host has an engine. */
   attach(engine: LiveEngine): void
+  /**
+   * What stands behind the host's SoundCloud, where the page has the export
+   * render, Rails and SoundCloud itself. A test replaces either to say how
+   * the next upload goes, or to hold it where it is.
+   */
+  soundcloudRun: {
+    /** The render an upload makes: its length, and how far over full scale it is (0 when it is not). */
+    render: () => Promise<{ durationSec: number; overDb: number }>
+    /** What becomes of an upload Rails has: how it ends, as the fields of it that change. */
+    answer: (upload: SoundcloudUpload) => Promise<Partial<SoundcloudUpload>>
+  }
 }
 
 export function createTestHost(options: TestHostOptions = {}): TestHost {
@@ -274,6 +291,169 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // What a mapped key or pad does when it is an action: a test reads the log.
   const action = (id: string) => () => void log.push(`action ${id}`)
   const storage = options.storage ?? null
+  const server = options.server ?? (library.length > 0 || options.account !== undefined)
+
+  // SoundCloud as the page's hook keeps it, with nothing behind it: an upload
+  // renders, is made as Rails would make it, and ends as `soundcloudRun` says.
+  const soundcloudRun: TestHost['soundcloudRun'] = {
+    render: async () => ({ durationSec: 32, overDb: 0 }),
+    answer: async (upload) => ({
+      status: 'done',
+      permalinkUrl: `https://soundcloud.com/${upload.username ?? 'you'}/${upload.uid}`,
+      cover: 'attached',
+    }),
+  }
+  let uploadsMade = 0
+  /** Rails has the upload: the panel goes back to private with no file picked, and the upload ends as SoundCloud answers. */
+  const publish = async (upload: SoundcloudUpload) => {
+    soundcloud.latest = upload
+    soundcloud.sharing = 'private'
+    soundcloud.file = null
+    soundcloud.stage = { kind: 'publishing' }
+    const ended = { ...upload, ...(await soundcloudRun.answer(upload)) }
+    soundcloud.latest = ended
+    soundcloud.stage =
+      ended.status === 'done'
+        ? { kind: 'done' }
+        : { kind: ended.status === 'interrupted' ? 'interrupted' : 'failed', error: ended.error ?? 'The upload failed.' }
+  }
+  const soundcloud: AgentSoundcloud = {
+    available: server,
+    unavailable: server ? null : NO_SERVER,
+    signedIn: options.account !== undefined,
+    service:
+      server && options.account !== undefined
+        ? { configured: true, setup: null, redirectUri: 'https://ambient.town/soundcloud/callback', draft: true }
+        : null,
+    connection:
+      options.soundcloud === undefined
+        ? null
+        : {
+            username: options.soundcloud,
+            permalinkUrl: `https://soundcloud.com/${options.soundcloud}`,
+            needsReconnect: false,
+          },
+    serviceError: null,
+    // Written from the piece, as the panel's fields start.
+    text: textFromFacts(
+      pieceFacts({
+        sessionName: null,
+        key: arrangement.snapshot.key,
+        chords: [],
+        instrument: 'Sine',
+        preset: null,
+        sounds: [],
+        loopLengthSec: 32,
+        passes: 1,
+        seed: arrangement.snapshot.seed,
+        date: new Date(2026, 9, 2),
+      }),
+    ),
+    authors: { title: 'facts', description: 'facts', tags: 'facts' },
+    setText: (patch) => {
+      soundcloud.text = { ...soundcloud.text, ...patch }
+      const typed = Object.fromEntries(Object.keys(patch).map((field) => [field, 'owner']))
+      soundcloud.authors = { ...soundcloud.authors, ...typed }
+    },
+    drafting: false,
+    draftError: null,
+    // The model's words, where the server has a key; its refusal where it has none.
+    draft: async () => {
+      if (!server || soundcloud.drafting) return
+      log.push('draft')
+      soundcloud.draftError = null
+      if (!soundcloud.service?.draft) {
+        soundcloud.draftError = 'Set ANTHROPIC_API_KEY on the server to draft the text.'
+        return
+      }
+      soundcloud.text = {
+        title: 'Slow water',
+        description: 'A slow piece that never quite settles.',
+        tags: ['ambient', 'drone'],
+      }
+      soundcloud.authors = { title: 'model', description: 'model', tags: 'model' }
+    },
+    variation: 0,
+    setVariation: (variation) => {
+      soundcloud.variation = variation
+    },
+    file: null,
+    sharing: 'private',
+    setSharing: (sharing) => {
+      soundcloud.sharing = sharing
+    },
+    // What turns Export on: audio, and a stroke that sounds, a held note or the chords.
+    get canRender() {
+      return (
+        engine !== null &&
+        (arrangement.strokes.some((stroke) => !stroke.muted) || page.latched.length > 0 || page.chordsPlaying)
+      )
+    },
+    get canSend() {
+      return soundcloud.file !== null || soundcloud.canRender
+    },
+    stage: { kind: 'idle' },
+    latest: null,
+    rendered: null,
+    get canRetry() {
+      const ended = soundcloud.stage.kind === 'failed' || soundcloud.stage.kind === 'interrupted'
+      return ended && soundcloud.latest !== null && soundcloud.latest.canRetry
+    },
+    // As the hook does: the text and the sharing are taken at the call, a
+    // picked file goes up in place of a render, a file that clips waits for
+    // Upload anyway, and that sends the file kept.
+    upload: async (asked = {}) => {
+      if (!server || isRunning(soundcloud.stage)) return
+      // The log has what was asked for; what the upload was made as is in `latest`.
+      log.push(['upload', asked.sharing, asked.allowClipping ? 'anyway' : ''].filter(Boolean).join(' '))
+      const sharing = asked.sharing ?? soundcloud.sharing
+      const words = { ...soundcloud.text, tags: [...soundcloud.text.tags] }
+      const kept = soundcloud.stage.kind === 'clipped' && asked.allowClipping === true
+      if (!kept) {
+        let rendered: { durationSec: number; overDb: number }
+        if (soundcloud.file) {
+          log.push(`send ${soundcloud.file.name}`)
+          rendered = { durationSec: soundcloud.file.durationSec, overDb: overFullScaleDb(soundcloud.file.peak) }
+        } else {
+          if (!soundcloud.canRender) {
+            soundcloud.stage = { kind: 'failed', error: 'There is nothing to upload yet.' }
+            return
+          }
+          soundcloud.stage = { kind: 'rendering' }
+          log.push('render')
+          rendered = await soundcloudRun.render()
+        }
+        soundcloud.rendered = rendered
+        if (rendered.overDb > 0 && !asked.allowClipping) {
+          soundcloud.stage = { kind: 'clipped', overDb: rendered.overDb }
+          return
+        }
+      }
+      await publish({
+        uid: `upload-${++uploadsMade}`,
+        status: 'queued',
+        ...words,
+        sharing,
+        byteSize: 1024,
+        bytesReceived: 1024,
+        durationSec: soundcloud.rendered?.durationSec ?? 0,
+        permalinkUrl: null,
+        cover: 'pending',
+        error: null,
+        canRetry: false,
+        username: soundcloud.connection?.username ?? null,
+      })
+    },
+    // Send again: the file Rails kept, with the text and the sharing as they are now.
+    retry: async () => {
+      const failed = soundcloud.latest
+      if (!server || !failed || !soundcloud.canRetry || isRunning(soundcloud.stage)) return
+      log.push('send again')
+      const words = { ...soundcloud.text, tags: [...soundcloud.text.tags] }
+      await publish({ ...failed, ...words, sharing: soundcloud.sharing, status: 'queued', error: null, canRetry: false })
+    },
+  }
+
   const surface = createLiveControlSurface(() => engine, { storage, action })
   const keySurface = createLiveControlSurface(() => engine, { storage, key: KEY_MAP_STORAGE_KEY, action })
   const mapLabels = new Map<string, string>()
@@ -281,7 +461,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const host: TestHost = {
     page,
     log,
-    server: options.server ?? (library.length > 0 || options.account !== undefined),
+    server,
     arrangement,
     made,
     proposals,
@@ -292,6 +472,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     picks: createPickPrefs(null),
     // No MIDI under Node: a test that wants a Push puts a connection with a stand-in device here.
     push: new PushConnection({ host: { page: () => host, chords: () => null }, storage: null, usb: null }),
+    soundcloud,
+    soundcloudRun,
     engine: () => engine,
     state: () => ({ ...page, sounds: sounds() }),
     settle: () => Promise.resolve(),
@@ -688,6 +870,27 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(
         `export${kind ? ` ${kind}` : ''}${page.exportPasses === 1 ? '' : ` ${page.exportPasses} passes`}`,
       )
+    },
+    saveCover: async () => {
+      log.push('save cover')
+      return 'ambient-town-2026-10-02-0636-cover.jpg'
+    },
+    // The last export's file of that kind, as far as a summary of it goes: its name, size and length.
+    pickUploadFile: (format) => {
+      if (format === null) {
+        soundcloud.file = null
+        return true
+      }
+      const last = page.lastExport
+      const file = last?.files.find((each) => each.name.endsWith(`.${format}`))
+      if (!last || !file) return false
+      soundcloud.file = {
+        blob: new Blob([new Uint8Array(file.bytes)], { type: EXPORT_MIME[format] }),
+        name: file.name,
+        durationSec: last.lengthSec,
+        peak: last.truePeakDb !== null && last.truePeakDb > 0 ? 10 ** (last.truePeakDb / 20) : 0.5,
+      }
+      return true
     },
     attach(next) {
       engine = next

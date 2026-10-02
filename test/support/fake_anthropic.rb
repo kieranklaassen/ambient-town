@@ -126,7 +126,9 @@ class FakeAnthropic
 
   # The conversation served from the command line. What the person says is answered by calling
   # get_state, and a tool result by "Done." When what they said has the word "sound", it makes
-  # one in between and paints it: get_state, create_sound, add_strokes, "Done."
+  # one in between and paints it: get_state, create_sound, add_strokes, "Done." The SoundCloud
+  # panel's Draft, which sends the facts of a piece and no tools, is answered with a title, a
+  # description and tags made from those facts.
   class Demo
     SOUND = {
       name: "Fake pad",
@@ -148,7 +150,9 @@ class FakeAnthropic
 
     def reply
       reply =
-        if !tool_result? && tool?("get_state")
+        if draft
+          FakeAnthropic.text(JSON.generate(draft))
+        elsif !tool_result? && tool?("get_state")
           FakeAnthropic.tool_use("get_state")
         elsif about_sound? && calls.last == "get_state" && tool?("create_sound")
           FakeAnthropic.tool_use("create_sound", SOUND, text: "Making a sound.")
@@ -196,6 +200,28 @@ class FakeAnthropic
         JSON.parse(text)["soundId"]
       rescue JSON::ParserError, TypeError
         nil
+      end
+
+      # What Draft is answered with, or nil when this is not a draft: its one message is a JSON
+      # document with the facts of the piece.
+      def draft
+        return @draft if defined?(@draft)
+
+        @draft = @tools.empty? ? draft_from(JSON.parse(@messages.last.filter_map { |block| block["text"] }.join)) : nil
+      rescue JSON::ParserError
+        @draft = nil
+      end
+
+      def draft_from(piece)
+        facts = piece.is_a?(Hash) && piece["facts"]
+        return unless facts.is_a?(Hash)
+
+        sounds = Array(facts["sounds"]).filter_map { |sound| sound["name"] if sound.is_a?(Hash) }
+        made_of = [ *sounds, facts["instrument"] ].compact.join(", ")
+
+        { title: facts["name"] || "#{made_of} in #{facts["key"]}",
+          description: "A fake draft. #{made_of} in #{facts["key"]}, made in Ambient Town on #{facts["date"]}.",
+          tags: [ "ambient", "fake draft", facts["key"].to_s.downcase ] }
       end
 
       def described(reply)
