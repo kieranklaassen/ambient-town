@@ -4,7 +4,8 @@
 // page's. Node cannot load a device module into a worklet, so the devices a
 // test puts on a channel are swapped for stand-ins first: the same entry in
 // the registry (name, parameters, presets) over a gain node that remembers
-// what it is set to.
+// what it is set to. The master's limiter is in every arrangement from the
+// start, so it is a stand-in before the engine reads its first one.
 
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -15,6 +16,7 @@ import type {
   DeviceChange,
   DeviceChangeListener,
   DeviceDescriptor,
+  DeviceRegistry,
   ObservableDevice,
 } from '@kieranklaassen/live-mix'
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
@@ -24,6 +26,7 @@ import {
   type MockAudioContext,
 } from '@kieranklaassen/live-mix/testing'
 
+import { MASTER_LIMITER, masterLimiterOf } from '@/audio/arrangement-score'
 import { LiveEngine } from '@/audio/live-engine'
 
 import { createTestHost, type TestHost, type TestHostOptions } from './testing'
@@ -55,9 +58,21 @@ export interface AudioTestHost {
   context: MockAudioContext
 }
 
+export interface AudioTestHostOptions extends TestHostOptions {
+  /**
+   * Start with nothing on the master: a piece whose limiter was taken off,
+   * for a test about chains that counts what is on one.
+   */
+  bareMaster?: boolean
+}
+
 /** A test host whose audio has started: its engine plays the host's own arrangement. */
-export async function createAudioTestHost(options: TestHostOptions = {}): Promise<AudioTestHost> {
+export async function createAudioTestHost(options: AudioTestHostOptions = {}): Promise<AudioTestHost> {
   const host = createTestHost(options)
+  const limiter = masterLimiterOf(host.arrangement.document.score)
+  if (options.bareMaster && limiter) {
+    host.arrangement.document.apply({ type: 'device.remove', id: limiter.id }, { history: false })
+  }
   const [engineModule, plateModule] = await compiled()
   const context = createMockContext({ sampleRate: 48_000 })
   const engine = await LiveEngine.create(
@@ -65,6 +80,7 @@ export async function createAudioTestHost(options: TestHostOptions = {}): Promis
     {
       instrument: { wasm: engineModule, createNode: mockNodeFactory },
       plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+      register: (devices) => standInFor(devices, MASTER_LIMITER),
     },
     host.arrangement.document,
   )
@@ -130,12 +146,29 @@ function standInDevice(
  * remembers its settings. Returns every instance made from then on, in order.
  */
 export function standIn(engine: LiveEngine, context: MockAudioContext, deviceId: string): StandIn[] {
+  return swap(engine.engine.devices, deviceId, () => context)
+}
+
+/**
+ * The same on a registry, for a device the engine makes while it is being
+ * built. Each instance is made on the context that asks for it, so an export's
+ * offline engine gets its own and leaves the live graph alone.
+ */
+export function standInFor(devices: DeviceRegistry, deviceId: string): StandIn[] {
+  return swap(devices, deviceId, (context) => context as unknown as MockAudioContext)
+}
+
+function swap(
+  devices: DeviceRegistry,
+  deviceId: string,
+  on: (asked: BaseAudioContext) => MockAudioContext,
+): StandIn[] {
   const made: StandIn[] = []
-  const descriptor = engine.engine.devices.describe(deviceId)
-  engine.engine.devices.register(
+  const descriptor = devices.describe(deviceId)
+  devices.register(
     {
       ...descriptor,
-      create: (_context, options) => standInDevice(context, descriptor, options.params ?? {}, made),
+      create: (context, options) => standInDevice(on(context), descriptor, options.params ?? {}, made),
     },
     { replace: true },
   )

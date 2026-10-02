@@ -29,8 +29,8 @@ import {
 
 import { DEFAULT_CHORDS, chordParameters, withChord, type ChordSetup } from '@/audio/chords'
 import { voiceChords } from '@/audio/lilt/music'
-import { standIn } from '@/agent/testing-engine'
-import { soundOps } from '@/audio/arrangement-score'
+import { standIn, standInFor } from '@/agent/testing-engine'
+import { MASTER_LIMITER, soundOps } from '@/audio/arrangement-score'
 import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
@@ -94,6 +94,8 @@ async function buildEngine() {
   const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, {
     instrument: { wasm: engineModule, createNode: mockNodeFactory },
     plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+    // Every arrangement has the master's limiter, and node cannot load its module.
+    register: (devices) => standInFor(devices, MASTER_LIMITER),
   })
   return { ctx, live }
 }
@@ -1163,10 +1165,16 @@ describe('DeviceStrip with audio', () => {
 
     fireEvent.click(tab('master'))
     expect(headings().slice(0, 3)).toEqual(['In', 'Master', 'Reverb'])
+    // The master's own chain starts with its limiter, and an effect goes in front of that.
+    const chained = () =>
+      within(screen.getByTestId('master-chain'))
+        .getAllByRole('heading')
+        .map((heading) => heading.textContent)
+    expect(chained()).toEqual(['Ambient Limiter'])
     await addEffect('master', 'Echo')
-    await waitFor(() => expect(live.engine.master.inserts).toHaveLength(2))
+    await waitFor(() => expect(live.effectIds('master')).toEqual(['echo', MASTER_LIMITER]))
     expect(live.engine.master.inserts[0]).toBe(live.plate)
-    expect(within(screen.getByTestId('master-chain')).getAllByRole('heading')).toHaveLength(1)
+    expect(chained()).toEqual(['Echo', 'Ambient Limiter'])
     expect((screen.getByRole('button', { name: 'Move echo earlier' }) as HTMLButtonElement).disabled).toBe(true)
     // In, the gain, the plate, then the chain, the Add effect cell and out to the speakers.
     expect(chainOrder()).toEqual([
@@ -1952,12 +1960,16 @@ describe('The mix', () => {
         ['EQ', 'Comp'],
       ])
       expect(cells('master')).toEqual(['EQ', 'Comp', 'Limit'])
-      // Nothing is on a channel until it is asked for.
+      // Nothing is on a channel until it is asked for, but the Master's limiter: a piece starts with that on.
       for (const id of ['7', 'keys', 'mic', 'master']) {
         expect([state(id, 'eq'), state(id, 'comp')]).toEqual(['none', 'none'])
         expect(part(id, 'eq').getAttribute('aria-pressed')).toBe('false')
       }
-      expect(state('master', 'limit')).toBe('none')
+      expect(state('master', 'limit')).toBe('on')
+      expect(part('master', 'limit').getAttribute('aria-pressed')).toBe('true')
+      expect(part('master', 'limit').title).toBe(
+        'Ambient Limiter: on. Click to switch it off; its knobs are in the chain.',
+      )
       // The row sits under mute and solo, above the fader.
       expect(part(7, 'tools').previousElementSibling).toBe(part(7, 'solo').parentElement)
       // A sound's EQ says what it will be set for: this one is a texture.
@@ -2023,20 +2035,28 @@ describe('The mix', () => {
       expect(standIns.comp).toHaveLength(1)
     })
 
-    it('work on the keys, the mic and the Master, where the limiter stays last', async () => {
+    it('work on the keys, the mic and the Master, where the limiter is on from the start and stays last', async () => {
       const { live, channels } = await mixWithTools()
       render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />)
+      expect(state('master', 'limit')).toBe('on')
       fireEvent.click(part('keys', 'comp'))
       fireEvent.click(part('mic', 'eq'))
-      fireEvent.click(part('master', 'limit'))
-      await waitFor(() =>
-        expect([state('keys', 'comp'), state('mic', 'eq'), state('master', 'limit')]).toEqual(['on', 'on', 'on']),
-      )
+      await waitFor(() => expect([state('keys', 'comp'), state('mic', 'eq')]).toEqual(['on', 'on']))
       fireEvent.click(part('master', 'eq'))
       await waitFor(() => expect(state('master', 'eq')).toBe('on'))
       expect(live.effectIds('instrument')).toEqual(['ambient-comp'])
       expect(live.effectIds('input')).toEqual(['ambient-eq'])
       expect(live.effectIds('master')).toEqual(['ambient-eq', 'ambient-limiter'])
+
+      // A click switches the limiter off and keeps it; one more, or an undo, has it on again.
+      const [, , limiter] = live.engine.master.inserts
+      fireEvent.click(part('master', 'limit'))
+      await waitFor(() => expect(state('master', 'limit')).toBe('off'))
+      expect(limiter.bypass).toBe(true)
+      expect(live.effectIds('master')).toEqual(['ambient-eq', 'ambient-limiter'])
+      live.document.undo()
+      await waitFor(() => expect(state('master', 'limit')).toBe('on'))
+      expect(limiter.bypass).toBe(false)
 
       fireEvent.click(part('keys', 'comp'))
       await waitFor(() => expect(state('keys', 'comp')).toBe('off'))
@@ -2045,6 +2065,9 @@ describe('The mix', () => {
 
     it('draw what a tool is taking off as a bar along its foot, and say it', async () => {
       const { live, channels, standIns } = await mixWithTools()
+      // The limiter the piece started with is taken off, so the cell makes the one below, which reports.
+      live.document.apply({ type: 'device.remove', id: 'ambient-limiter-1' }, { history: false })
+      await live.whenRendered()
       // This limiter reports, as the real one does.
       let reduction = 0
       let watching = 0
@@ -2275,12 +2298,12 @@ describe('The mix', () => {
     registerFake(live, ctx, 'tape-echo', 'Tape echo', 'delay')
     render(<Strip live={live} view="mix" mix={{ channels }} />)
     const row = (id: string | number) => screen.getByTestId(`mix-open-chain-${id}`)
-    // A sound's own level trim is not an effect; the plate on the master is.
+    // A sound's own level trim is not an effect; the plate on the master is, and so is the limiter it starts with.
     expect(['7', 'keys', 'mic', 'master'].map((id) => row(id).textContent)).toEqual([
       'No effects',
       'No effects',
       'No effects',
-      '1 effect',
+      '2 effects',
     ])
     await act(async () => {
       live.synth.strip.addInsert(await live.engine.devices.create('tape-echo', live.context))

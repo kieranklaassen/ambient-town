@@ -14,6 +14,10 @@
 // any effect, and on the keys, a sound or the master it is saved and undone
 // with the arrangement. The strip only adds it, in the place and with the
 // settings that fit the channel, and switches it on and off.
+//
+// The master's limiter is the one tool a piece starts with, on and set very
+// soft (`arrangement-score.ts`): its cell is lit from the first sound, and a
+// click there switches it off like any other.
 
 import {
   MASTER_OWNER,
@@ -29,7 +33,7 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 
-import { SYNTH_TRACK } from './arrangement-score'
+import { MASTER_LIMITER, SYNTH_TRACK } from './arrangement-score'
 import { brushTrackName, type EffectChannel, type EffectHost, type LiveEngine } from './live-engine'
 
 export type StripToolId = 'eq' | 'comp' | 'limit'
@@ -73,7 +77,7 @@ export const STRIP_TOOLS: readonly StripTool[] = [
   },
   {
     id: 'limit',
-    deviceId: 'ambient-limiter',
+    deviceId: MASTER_LIMITER,
     label: 'Limit',
     name: 'Ambient Limiter',
     does: 'A true-peak ceiling that turns a sustained swell down smoothly, so drones stay clean',

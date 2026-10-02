@@ -8,7 +8,7 @@
 //   synth (InstrumentTrack) ──────────────────────┐
 //   brush tracks (one AudioTrack per sample,      │
 //     each with a level-automation insert)        │
-//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → meter → destination
+//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → limiter → meter → destination
 //   live input (LiveInputTrack) ──────────────────┤  (getUserMedia, monitoring through the same mix)
 //   sample audition (a sine core of its own) ─────┘
 //
@@ -39,6 +39,10 @@
 // all reach the audio the same way. The plate, the live input and the core
 // that auditions samples are made by hand and stay outside the document.
 //
+// The limiter is one of the master's effects in the document: every piece
+// starts with it there, on and very soft, and it stays last when an effect or
+// a chain is added to the master (`arrangement-score.ts`).
+//
 // So what the keys play is the document's: picking an instrument replaces the
 // synth track's device there, a preset is that plus its chain in one step,
 // and a hosted plug-in's own state (the sample it loaded, the program it is
@@ -63,7 +67,6 @@ import {
   createPatchEffects,
   findTrack,
   loadScore,
-  patchEffectOps,
   patchInstrumentOps,
   replaceInserts,
   serializeScore,
@@ -110,6 +113,7 @@ import {
   brushLaneId,
   brushTrackName,
   brushTracksOf,
+  chainOps,
   createArrangementScore,
   freshDeviceId,
   instrumentOf,
@@ -969,7 +973,8 @@ export class LiveEngine {
 
   /**
    * Put a chain on a channel in place of the effects it has; the inserts the
-   * app pins (a sound's level trim, the master's plate) stay. The
+   * app pins (a sound's level trim, the master's plate) stay, and so does the
+   * master's limiter, after the chain, unless the chain has its own. The
    * instrument's, a sound's and the master's effects belong to the
    * arrangement, so there the load is one edit of the document: saved with
    * it, and one undo step. Resolves false when the sound has no track yet or
@@ -1015,7 +1020,7 @@ export class LiveEngine {
     const [issue] = validatePatch(chain, this.engine.devices)
     if (issue) throw new Error(`"${chain.name}" cannot be loaded: ${issue.path} ${issue.message}`)
     const label = `Load ${chain.name}`
-    const ops = patchEffectOps(this.document.score, owner, chain, { pinned })
+    const ops = chainOps(this.document.score, owner, chain, pinned)
     const applied = this.write({ type: 'batch', ops, label }, label, author)
     await this.whenRendered()
     return applied
@@ -1603,10 +1608,10 @@ export class LiveEngine {
 
 /**
  * Leaves `document` in a state the engine can render. An arrangement saved
- * without an instrument track is given one, and effects this build no longer
- * has are taken out; a document that still cannot be rendered, or that this
- * app did not write, is replaced by an empty arrangement and returned as text
- * so the caller can keep it.
+ * without an instrument track or before the master had its limiter is given
+ * them, and effects this build no longer has are taken out; a document that
+ * still cannot be rendered, or that this app did not write, is replaced by an
+ * empty arrangement and returned as text so the caller can keep it.
  */
 function makePlayable(document: ScoreDocument, engine: Engine): string | null {
   if (bringUpToDate(document, engine.devices)) return null
@@ -1621,11 +1626,11 @@ function makePlayable(document: ScoreDocument, engine: Engine): string | null {
  */
 function bringUpToDate(document: ScoreDocument, devices: DeviceRegistry): boolean {
   if (!isArrangementScore(document.score)) return false
-  // Saved before the instrument was the arrangement's: it gets the track a new one starts with.
+  // Saved by an earlier build: it gets what a new one starts with (the instrument track, the master's limiter).
   const upgrades = upgradeOps(document.score)
   if (upgrades.length > 0) {
     document.apply(
-      { type: 'batch', ops: upgrades, label: 'Add the instrument track' },
+      { type: 'batch', ops: upgrades, label: 'Bring up to this build' },
       { history: false },
     )
   }

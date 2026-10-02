@@ -723,13 +723,17 @@ export interface Bounce extends Rendered {
 /**
  * The document a render starts from. The engine takes its loop from the
  * score, so the one pass is declared there: no wrap, and no end for a stroke
- * that overhangs the loop to be cut at. With `instrument`, the keys play the
- * captured one from the first frame: it is made on its settings and its
- * state instead of gliding there from its defaults.
+ * that overhangs the loop to be cut at. Its master is bare. With
+ * `instrument`, the keys play the captured one from the first frame: it is
+ * made on its settings and its state instead of gliding there from its
+ * defaults.
  */
 function onePassScore(instrument?: InstrumentState): Score {
   const score = createArrangementScore()
   score.transport.loop = { enabled: false, lengthSec: null }
+  // The master's effects are the captured ones, the limiter among them when
+  // it is on: the one a new piece starts with would be a second.
+  score.master.inserts = []
   const device = instrumentOf(score)
   if (instrument && device) {
     device.deviceId = instrument.id
