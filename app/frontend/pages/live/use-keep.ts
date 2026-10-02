@@ -110,6 +110,22 @@ export interface KeepSection {
   newest: boolean
 }
 
+/** A stroke or a ghost that has been laid, as the search for a line reads it. */
+interface Laid {
+  startSec: number
+  durationSec: number
+  row: number
+  rows: number
+}
+
+/** One section of what the buffer holds, and the line it takes. */
+interface PlacedSection {
+  row: number
+  pieces: KeepGhost[]
+  /** The sections drawn before it, where they were laid: it is placed clear of them. */
+  under: readonly Laid[]
+}
+
 /**
  * Each section of what the buffer holds and the line it takes, oldest first:
  * a section is laid against the field and against the sections before it, as
@@ -119,18 +135,19 @@ export interface KeepSection {
 function keepSections(
   ghosts: readonly KeepGhost[],
   strokes: readonly SampleRegion[],
-): Map<number, { row: number; pieces: KeepGhost[] }> {
+): Map<number, PlacedSection> {
   const sections = new Map<number, KeepGhost[]>()
   for (const ghost of ghosts) {
     const pieces = sections.get(ghost.section)
     if (pieces) pieces.push(ghost)
     else sections.set(ghost.section, [ghost])
   }
-  const placed = new Map<number, { row: number; pieces: KeepGhost[] }>()
-  const laid: { startSec: number; durationSec: number; row: number; rows: number }[] = []
+  const placed = new Map<number, PlacedSection>()
+  const laid: Laid[] = []
   for (const [section, pieces] of sections) {
-    const row = phraseRow([...strokes, ...laid], pieces, ROOM_ROWS, TAKE_ROWS, KEEP_MEET_SEC)
-    placed.set(section, { row, pieces })
+    const under = [...laid]
+    const row = phraseRow([...strokes, ...under], pieces, ROOM_ROWS, TAKE_ROWS, KEEP_MEET_SEC)
+    placed.set(section, { row, pieces, under })
     for (const piece of pieces) {
       laid.push({ startSec: piece.startSec, durationSec: piece.durationSec, row, rows: TAKE_ROWS })
     }
@@ -333,11 +350,11 @@ export function useKeep(options: UseKeepOptions) {
     if (kept === 'input' && !engine.liveInputEnabled) {
       return refuse('The live input is off, so there is nothing of it to keep.')
     }
-    // The line its ghost is drawn on, read before the cut takes it out of the buffer.
-    const drawnRow =
+    // The sections its ghost is drawn under, read before the cut takes it out of the buffer.
+    const under: readonly Laid[] =
       named === undefined
-        ? null
-        : (keepSections(heldRef.current.ghosts, arrangement.strokes).get(named)?.row ?? null)
+        ? []
+        : (keepSections(heldRef.current.ghosts, arrangement.strokes).get(named)?.under ?? [])
     const session = sessionRef.current
     const left = (): KeepOutcome | null =>
       sessionRef.current === session ? null : { kept: false, reason: 'The session was replaced, so nothing was kept.' }
@@ -389,10 +406,16 @@ export function useKeep(options: UseKeepOptions) {
         let strokes: SampleRegion[] = []
         if (keepLands(kept)) {
           ensureSound(sampleId, name, url)
-          // The line its ghost was drawn on: sections of one playing share it.
-          const row =
-            drawnRow ??
-            phraseRow([...arrangement.strokes, ...laid], phrase.layers, ROOM_ROWS, TAKE_ROWS, KEEP_MEET_SEC)
+          // The line its ghost was drawn on: laid against the field and the
+          // sections before it, but over what it was finally cut to, which a
+          // ring waited for may have carried past the end of the loop.
+          const row = phraseRow(
+            [...arrangement.strokes, ...under, ...laid],
+            phrase.layers,
+            ROOM_ROWS,
+            TAKE_ROWS,
+            KEEP_MEET_SEC,
+          )
           strokes = keptStrokes(phrase, { sampleId, name, url, sourceDurationSec: loaded.durationSec }, row)
           laid.push(...strokes)
         } else {
