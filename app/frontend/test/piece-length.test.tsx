@@ -191,6 +191,57 @@ describe('The loop brace on the ruler', () => {
     expect(undescribedControls(view.container)).toEqual([])
   })
 
+  it('brings the zoom back to what a piece made shorter allows', () => {
+    const { props, view } = timeline({ bars: 64, zoom: 64 })
+    expect(props.onZoomChange).not.toHaveBeenCalled()
+    view.rerender(<Timeline {...props} bars={20} />)
+    expect(props.onZoomChange).toHaveBeenLastCalledWith(20)
+  })
+
+  it('leaves the zoom alone while the end is held, and brings it back when the end is let go', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    try {
+      const { props, view } = timeline({ bars: 64, zoom: 64 })
+      const end = screen.getByTestId('loop-brace-end')
+      fireEvent.pointerDown(end, { button: 0, pointerId: 1, clientX: 800 })
+      fireEvent.pointerMove(end, { pointerId: 1, clientX: 700 })
+      expect(props.onGestureStart).toHaveBeenCalledTimes(1)
+      // The piece gets shorter under the pointer, bar by bar: the scale stands still.
+      view.rerender(<Timeline {...props} bars={40} />)
+      view.rerender(<Timeline {...props} bars={20} />)
+      expect(props.onZoomChange).not.toHaveBeenCalled()
+      fireEvent.pointerUp(end, { pointerId: 1, clientX: 700 })
+      expect(props.onGestureEnd).toHaveBeenCalledTimes(1)
+      expect(props.onZoomChange).toHaveBeenCalledTimes(1)
+      expect(props.onZoomChange).toHaveBeenLastCalledWith(20)
+    } finally {
+      width.mockRestore()
+    }
+  })
+
+  it('makes following wait where the end is let go, zoomed in, as after a scroll', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    try {
+      const drag = (zoom: number) => {
+        const { props, view } = timeline({ bars: 16, zoom })
+        const end = screen.getByTestId('loop-brace-end')
+        fireEvent.pointerDown(end, { button: 0, pointerId: 1, clientX: 800 })
+        fireEvent.pointerMove(end, { pointerId: 1, clientX: 700 })
+        // Stopped, taking hold of the end is an edit, which the page lets following run through.
+        expect(props.onFollowHold).toHaveBeenLastCalledWith('edit')
+        fireEvent.pointerUp(end, { pointerId: 1, clientX: 700 })
+        expect(props.onGestureEnd).toHaveBeenCalledTimes(1)
+        view.unmount()
+        return props.onFollowHold
+      }
+      expect(drag(4)).toHaveBeenLastCalledWith('scroll')
+      // With the whole piece in the pane following has nowhere to go: nothing to wait for.
+      expect(drag(1)).not.toHaveBeenCalledWith('scroll')
+    } finally {
+      width.mockRestore()
+    }
+  })
+
   it('has no end to take hold of where the length cannot be changed', () => {
     timeline({ onBarsChange: undefined })
     expect(screen.getByTestId('loop-brace')).toBeTruthy()
