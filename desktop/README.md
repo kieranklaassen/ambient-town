@@ -188,9 +188,11 @@ the same file. **Save As** (Cmd+Shift+S) asks again, **Open** (Cmd+O) reads a
 file back. **File** in the app's top bar has all of them with the last five
 files, and so does the **File** menu in the menu bar.
 A double click on a session file opens it in the app. The file holds the whole
-session with the audio of anything recorded; factory and generated sounds are
-made again where it is opened, and a plug-in is named with its state, not
-carried. `docs/session-files.md` says what is in a file and what is not.
+session with the audio of anything recorded and the audio files of the sounds
+from a folder (Local) it uses, which come in as takes where it is opened;
+factory and generated sounds are made again where it is opened, and a plug-in
+is named with its state, not carried. `docs/session-files.md` says what is in
+a file and what is not.
 
 Between saves the app keeps what is on the field by itself, as before, so
 closing it loses nothing.

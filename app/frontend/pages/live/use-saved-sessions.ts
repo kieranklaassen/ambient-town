@@ -24,6 +24,13 @@ import {
   type SessionServer,
   type TakeShelf,
 } from './saved-sessions'
+import {
+  adoptSoundFiles,
+  browserSoundFiles,
+  readSoundFiles,
+  soundFilesIn,
+  type SoundFileHost,
+} from './session-audio-files'
 import { packSessionFile, readSessionFile } from './session-file'
 import type { RecentFile, SessionFiles } from './session-files'
 
@@ -63,6 +70,13 @@ interface UseSavedSessionsOptions {
   beforeSave?: () => Promise<void>
   /** Signed in or out: what the server hands the page (the library) is out of date. */
   onAccountChange?: () => void
+  /**
+   * The audio files of Local and Library sounds, which a session file carries:
+   * where each is listed now, how one is fetched, and how one is decoded when
+   * a file brings it. What is left out is as a browser does it by itself
+   * (`browserSoundFiles`).
+   */
+  soundFiles?: Partial<SoundFileHost>
 }
 
 export interface SavedSessions {
@@ -128,6 +142,7 @@ export function useSavedSessions({
   swap,
   beforeSave,
   onAccountChange,
+  soundFiles,
 }: UseSavedSessionsOptions): SavedSessions {
   const [account, setAccount] = useState<Account | null>(servedAccount)
   const [sessions, setSessions] = useState<readonly SavedSummary[]>([])
@@ -160,6 +175,8 @@ export function useSavedSessions({
   onAccountChangeRef.current = onAccountChange
   const takesRef = useRef(takes)
   takesRef.current = takes
+  const soundFilesRef = useRef(soundFiles)
+  soundFilesRef.current = soundFiles
 
   /** The one place the link changes: state, the ref the callbacks read, and storage. */
   const relink = useCallback(
@@ -359,8 +376,16 @@ export function useSavedSessions({
         // The audio of its takes goes into the file with it.
         const bundle = takesForFile()
         const kept = await keepTakes(bundle.server, takesRef.current, takesIn(parseScore(serialized), made))
+        // So do the audio files of its Local and Library sounds, as they are.
+        const carried = await readSoundFiles(soundFilesIn(parseScore(serialized), made), {
+          ...browserSoundFiles,
+          ...soundFilesRef.current,
+        })
         const name = current?.name ?? UNTITLED
-        const bytes = await packSessionFile({ name, ...packSession(serialized, made, kept) }, bundle.audio)
+        const bytes = await packSessionFile(
+          { name, ...packSession(serialized, made, kept), files: carried },
+          bundle.audio,
+        )
         const written = await target.save({ path: as ? null : (current?.file ?? null), name, bytes })
         if (!written) return null
         readRecent()
@@ -387,7 +412,10 @@ export function useSavedSessions({
         }
         // Its takes come first: the strokes that use them have something to play.
         const moved = await fetchTakes(takesFromFile(file), takesRef.current, file.takes, takesNamedBy(file))
-        const score = unpackSession(file, made, moved)
+        // The audio files it carries are kept here as takes, and its strokes of those sounds go to them.
+        const decode = soundFilesRef.current?.decode ?? browserSoundFiles.decode
+        const brought = await adoptSoundFiles(file, takesRef.current, decode, moved)
+        const score = unpackSession(brought, made, brought.moved)
         swapRef.current(score)
         // In a browser the file was only where it came from: the session is on none.
         relink(picked.path === null ? null : { id: null, file: picked.path, name: picked.name, edited: false })
