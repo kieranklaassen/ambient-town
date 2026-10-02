@@ -42,10 +42,23 @@ Input** on the note brings the Input tab forward, in front of the mix. A Link
 channel picked as the input says in the same note why it cannot be recorded
 (`docs/link.md`): a browser tab has no way in from Link, the host needs
 building again, or the channel is still waited for. The
-note takes no focus, shuts on a press anywhere else, and the next press on
-Record clears it, as does the input coming on. The loop is not started for a
-recording that did not start, and one that is playing plays on. The top bar's
-own one-line note is still there for a narrow window's toasts.
+note takes no focus. It is said once: the top bar's own red line does not
+repeat it. Shutting the note (Close, Escape from inside it, Show Input, a
+press anywhere else) lets the reason go, ring and all, since it has been
+read; the next press on Record that cannot start says it again, and the
+input coming on clears a refusal that was the input's. The loop is not
+started for a recording that did not start, and one that is playing plays
+on.
+
+A press that got no take going for some other reason (the loop never ran,
+audio has not started) gets the same note without **Show Input**: the Input
+tab has nothing to do with it. A take that did start and was then cut short
+(one that could not be laid on the field, or a capture that ended of itself)
+is headed **Recording was cut short** instead, so the note never claims a
+recording never started when it did. While the recording still runs (a take
+could not be laid, and the next pass is being recorded) there is no note
+under a lit button: the top bar's one line says it, and hands it to the note
+when the recording ends.
 
 ## On and off while the loop plays
 

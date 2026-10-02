@@ -1,5 +1,6 @@
-// Why a press on Record did not record, said under the button the press was
-// on: no input to record from, the microphone refused, a capture that failed.
+// Why a press on Record did not record, or why the take it did start was cut
+// short, said under the button the press was on: no input to record from, the
+// microphone refused, a capture that failed.
 // The top bar's own note is a long way from the button and cut to one line;
 // this one is where the eyes are, wraps, and has the way to the Input tab.
 
@@ -17,6 +18,8 @@ export const RECORD_NOTE_WIDTH = 320
 interface RecordNoteProps {
   /** The record button: the note hangs under it. */
   buttonRef: RefObject<HTMLButtonElement | null>
+  /** What became of the press, in a line: it never recorded, or its take was cut short. */
+  heading: string
   /** What went wrong, and what to do about it. */
   text: string
   /** Shows the Input tab, where the device is picked; left out, the note has no such button. */
@@ -36,7 +39,7 @@ interface Anchor {
  * are on an instrument. A press anywhere else shuts it, and so does Escape
  * from inside it.
  */
-export default function RecordNote({ buttonRef, text, onShowInput, onDismiss }: RecordNoteProps) {
+export default function RecordNote({ buttonRef, heading, text, onShowInput, onDismiss }: RecordNoteProps) {
   const noteRef = useRef<HTMLDivElement>(null)
   const [anchor, setAnchor] = useState<Anchor | null>(null)
 
@@ -87,13 +90,13 @@ export default function RecordNote({ buttonRef, text, onShowInput, onDismiss }: 
     <div
       ref={noteRef}
       role="group"
-      aria-label="Recording did not start"
+      aria-label={heading}
       className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
       style={{ top: anchor.top, left: anchor.left, width: RECORD_NOTE_WIDTH, maxWidth: '100vw' }}
       onKeyDown={handleKeyDown}
       data-testid="record-note"
     >
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">Recording did not start</p>
+      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">{heading}</p>
       <PanelNote tone="error" testId="record-note-text">
         {text}
       </PanelNote>
