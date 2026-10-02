@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-166 things a person can do: 158 an agent can do too, through 117 tools, and 8 only a person can.
+168 things a person can do: 160 an agent can do too, through 119 tools, and 8 only a person can.
 
 <!-- summary:end -->
 
@@ -321,7 +321,9 @@ A new control needs its tool and its row:
 | Turn the live input on and off | Device strip, Input | `set_live_input`, `get_live_input` | The first time, the browser asks the person for the microphone. |
 | Monitor, level and pan of the input | Device strip, Input | `set_control` | Saved with the piece, as the input's effects are, and undone with the rest. |
 | Measure round-trip latency | Device strip, Input, Measure | `measure_latency` |  |
-| Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
+| Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input; the device also in the Settings menu, Audio | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
+| Pick the output device the sound goes to | Settings menu, Audio, Out | `set_audio_output`, `get_audio_output` | Where the browser can choose an output (Chrome and the desktop app). Device names show once the person has allowed the microphone, which Show device names asks for. Kept in the browser, not in the piece. |
+| Pick the buffer the output device is asked for, from the smallest to 2048 frames | Settings menu, Audio, Buf | `set_audio_output`, `get_audio_output` | A buffer is fixed when audio starts. A person's click starts the app again at once; the agent's choice waits for the next start (Start again, in the same rows), since starting again would end its conversation. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
 | Record the live input onto the field, in time with the loop | Header transport, record; F9 | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. |
 | Keep everything that was just played as strokes, with nothing armed | Header transport, Keep; Mod+Shift+C or `; the middle or left pedal | `keep_played` | The buffer hears the agent's own notes too, so play_notes then keep_played puts them on the field as audio. |
@@ -510,6 +512,8 @@ A new control needs its tool and its row:
 | `set_live_input` | Live input on or off | needs audio |
 | `get_live_input` | Read the live input | reads only |
 | `set_input_source` | Choose the input device and how takes are recorded |  |
+| `get_audio_output` | Read the audio output | reads only |
+| `set_audio_output` | Choose the output device and the buffer |  |
 | `set_recording` | Record the live input | needs audio |
 | `keep_played` | Keep what was just played | needs audio |
 | `set_keep_source` | Choose what Keep listens to |  |

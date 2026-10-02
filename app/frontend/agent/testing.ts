@@ -231,6 +231,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       layerFadeDb: 0,
       takeLatency: { sec: 0.05, source: 'estimated' },
     },
+    output: {
+      supported: true,
+      devices: [],
+      systemLabel: null,
+      deviceId: null,
+      activeId: null,
+      activeLabel: null,
+      missing: false,
+      buffer: 'min',
+      runningBuffer: 'min',
+      resampledFromHz: null,
+      error: null,
+    },
     recording: { state: 'idle', error: null },
     keep: { state: 'idle', source: 'keys', heldSec: 0, sections: [] },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
@@ -815,6 +828,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setInputMode: (mode) => {
       page.input = { ...page.input, mode }
+    },
+    setOutputDevice: async (deviceId) => {
+      const label = page.output.devices.find((device) => device.id === deviceId)?.label ?? null
+      page.output = { ...page.output, deviceId, activeId: deviceId, activeLabel: deviceId === null ? page.output.systemLabel : label }
+      return true
+    },
+    setOutputBuffer: (buffer) => {
+      page.output = { ...page.output, buffer }
     },
     setRecordWet: (recordWet) => {
       page.input = { ...page.input, recordWet }

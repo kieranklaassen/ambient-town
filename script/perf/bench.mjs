@@ -40,7 +40,13 @@ const COUNT_COMMITS = () => {
   }
 }
 
-const app = await open({ init: COUNT_COMMITS })
+// The buffer the app asks its output for, as Settings, Audio keeps it: "min" (what the app starts with), 256, 512, 1024 or 2048.
+const BUFFER = process.env.PERF_BUFFER
+const KEEP_BUFFER = BUFFER
+  ? `localStorage.setItem('ambient-live.output', ${JSON.stringify(JSON.stringify({ deviceId: null, buffer: BUFFER === 'min' ? 'min' : Number(BUFFER) }))})`
+  : ''
+
+const app = await open({ init: `(${COUNT_COMMITS})(); ${KEEP_BUFFER}` })
 const { browser, page, call } = app
 const opened = await app.start()
 const loaded = app.responses.map((response) => Number(response.headers()['content-length'] ?? 0))
@@ -90,6 +96,7 @@ await sleep(SETTLE_MS)
 const play = await watch(SECONDS, CATEGORIES)
 const nodes = NODES ? (await watch(SECONDS, ['webaudio', NODE_CATEGORY])).nodes : null
 const performanceNow = await call('get_performance')
+const output = await call('get_audio_output')
 const state = await call('get_state')
 
 await restPiece(call)
@@ -114,6 +121,10 @@ console.log(
       ...named('rest', rest.figures),
       // The engine's own figure: the WASM devices alone.
       engine_load_percent: performanceNow.audio.loadPercent,
+      // The buffer the output device gave, and what the output lost while the piece played (null where the browser does not count).
+      output_buffer_frames: output.runningOn?.bufferFrames ?? null,
+      output_ms: output.runningOn?.outMs ?? null,
+      dropouts: performanceNow.audio.dropouts,
       devices: performanceNow.devices.reduce((total, device) => total + device.count, 0),
       // What a run must show to be a run of the piece at all.
       strokes: state.timeline.strokes,
