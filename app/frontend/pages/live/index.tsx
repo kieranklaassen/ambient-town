@@ -592,7 +592,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onPreviewStart: stopSample,
   })
 
-  const sampleLoadsRef = useRef(new Map<number, Promise<void>>())
+  const sampleLoadMutexRef = useRef(Promise.resolve())
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
@@ -1232,15 +1232,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         ? await ensureSampleLoaded(recipe.source, sourceUrl)
         : null
 
-    // One fetch+decode at a time per sound, so two drops of the same sample
-    // decode once. Different sounds are read side by side: an audition waits for
-    // its own sound only, not for one a press or a drag asked for.
-    const previous = sampleLoadsRef.current.get(sampleId)
-    let releaseLoad = () => {}
-    const load = new Promise<void>((resolve) => {
-      releaseLoad = resolve
+    // Serialize fetch+decode so two drops of the same sample decode once.
+    const previous = sampleLoadMutexRef.current
+    let releaseMutex = () => {}
+    sampleLoadMutexRef.current = new Promise<void>((resolve) => {
+      releaseMutex = resolve
     })
-    sampleLoadsRef.current.set(sampleId, load)
     await previous
 
     try {
@@ -1294,8 +1291,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       )
       return loaded
     } finally {
-      releaseLoad()
-      if (sampleLoadsRef.current.get(sampleId) === load) sampleLoadsRef.current.delete(sampleId)
+      releaseMutex()
     }
   }
 
