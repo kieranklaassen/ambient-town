@@ -31,8 +31,8 @@ interface UseFactoryOptions {
   brushSampleId: number | null
   /** An instrument is loading: a preset waits its turn, as a pick in the instrument list does. */
   instrumentBusy: boolean
-  /** The instrument a preset is loading, or null once it has landed or failed. */
-  onInstrumentLoading: (deviceId: string | null) => void
+  /** The instrument a preset is loading. What it returns is called once that load has landed or failed. */
+  onInstrumentLoading: (deviceId: string) => () => void
   /** A preset landed. */
   onPresetLoaded: () => void
   /** A preview is about to sound: the sample audition stops. */
@@ -150,7 +150,7 @@ export function useFactory({
     preview.stop()
     setError(null)
     setPresetLoadingId(preset.id)
-    onInstrumentLoading(preset.instrument.deviceId)
+    const instrumentLoaded = onInstrumentLoading(preset.instrument.deviceId)
     try {
       const landed = await engine.loadPreset(preset, author)
       if (landed === 'superseded') return
@@ -165,8 +165,9 @@ export function useFactory({
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
-      setPresetLoadingId(null)
-      onInstrumentLoading(null)
+      // A preset asked for since is the one loading now: its own end clears it.
+      setPresetLoadingId((loading) => (loading === preset.id ? null : loading))
+      instrumentLoaded()
     }
   }
 

@@ -549,6 +549,7 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
     a.gainDb === b.gainDb &&
     a.muted === b.muted &&
     a.reversed === b.reversed &&
+    a.chance === b.chance &&
     (a.automation === b.automation ||
       (a.automation.length === b.automation.length &&
         a.automation.every(

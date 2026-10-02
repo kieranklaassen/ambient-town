@@ -23,6 +23,7 @@ import {
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
 import { NoteRouter } from '@/audio/play-tools'
+import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import { createPickPrefs } from '@/pages/live/pick-prefs'
@@ -133,6 +134,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     agentPane: 'docked',
     agentCols: DEFAULT_AGENT_COLS,
     agentOpen: false,
+    infoView: true,
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
@@ -205,6 +207,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       takeLatency: { sec: 0.05, source: 'estimated' },
     },
     recording: { state: 'idle', error: null },
+    keep: { state: 'idle', source: 'keys', heldSec: 0, sections: [] },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
       const isTake = (sampleId: number | null) => takes.some((take) => take.id === sampleId)
@@ -309,6 +312,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setStripView: showView,
     setAgentPane: (pane) => {
       page.agentPane = pane
+    },
+    setInfoView: (shown) => {
+      page.infoView = shown
     },
     setShortcutsOpen: (open) => {
       page.shortcutsOpen = open
@@ -595,6 +601,37 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     stopRecording: async () => {
       log.push('stop recording')
       page.recording = { state: 'idle', error: null }
+    },
+    // The keep button without a buffer behind it: it keeps as many seconds
+    // as the page says it holds, as a take, and says so when it holds none.
+    keepPlayed: async (atSec) => {
+      log.push(atSec === undefined ? 'keep' : `keep at ${atSec}`)
+      const { sections } = page.keep
+      const at = sections.filter(
+        (held) => atSec === undefined || (atSec >= held.startSec && atSec <= held.startSec + held.durationSec),
+      )
+      if (atSec !== undefined && at.length === 0) {
+        return { kept: false, reason: `No section of what was played is drawn at ${atSec.toFixed(1)} s.` }
+      }
+      // With no sections told of, it keeps as many seconds as the page says it holds.
+      const cut = at.length > 0 ? at : page.keep.heldSec > 0 ? [{ durationSec: page.keep.heldSec, notes: 0 }] : []
+      if (cut.length === 0) return { kept: false, reason: 'Nothing sounded on Keys in the last 32 seconds.' }
+      const kept = cut.map((section) => {
+        const soundId = nextTakeSampleId(takes.map((take) => take.id))
+        const name = `Keys ${takeNumber(soundId)}`
+        takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec: section.durationSec })
+        return { soundId, name, durationSec: section.durationSec, strokes: [], notes: section.notes }
+      })
+      const left = sections.filter((held) => !at.includes(held))
+      page.keep = {
+        ...page.keep,
+        heldSec: left.reduce((total, held) => total + held.durationSec, 0),
+        sections: left,
+      }
+      return { kept: true, takes: kept }
+    },
+    setKeepSource: (source) => {
+      page.keep = { state: 'idle', source, heldSec: 0, sections: [] }
     },
     deleteTake: (sampleId) => {
       const at = takes.findIndex((take) => take.id === sampleId)

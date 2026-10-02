@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 import { PUSH_DISPLAY_HEIGHT, PUSH_DISPLAY_WIDTH } from '@kieranklaassen/live-mix'
+import { infoProps } from '@kieranklaassen/live-mix/react'
 
 import type { PushConnection, PushStatus } from '@/push/connection'
 import { PUSH_PAD_MODES, type PushPadMode } from '@/push/model'
@@ -15,6 +16,13 @@ const PAD_LABELS: Record<PushPadMode, string> = { notes: 'Notes', chords: 'Chord
 const PAD_TITLES: Record<PushPadMode, string> = {
   notes: 'The pads play notes in the key of the arrangement',
   chords: 'The upper pads swap and pick the four chords; the lower ones play notes',
+}
+/** What the info view says each choice makes of the pads. */
+const PAD_INFO: Record<PushPadMode, string> = {
+  notes:
+    'All 64 pads play the instrument in the key of the arrangement, rows a fourth apart, with the notes of the scale lit. The Note button on the Push does the same.',
+  chords:
+    'The upper four rows become the chord grid: a row for each of the four chords, a pad for each chord of the key, as in the Chords block. The lower four rows stay notes, and the Push display turns to its Chords page.',
 }
 
 /** The panel's copy of the display is drawn at half size: sharp at the width it has here. */
@@ -37,7 +45,14 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
 
   if (!status.midiSupported) {
     return (
-      <p className="p-1.5 text-[10px] text-al-dim" data-testid="push-status">
+      <p
+        className="p-1.5 text-[10px] text-al-dim"
+        data-testid="push-status"
+        {...infoProps(
+          'No Push here',
+          'A Push is reached over Web MIDI, which this browser does not have. Open the page in Chrome or Edge, or use the desktop app, and a Push 2 or 3 can be connected in this block.',
+        )}
+      >
         No MIDI in this browser, so no Push. Chrome and Edge have it, and the desktop app.
       </p>
     )
@@ -52,15 +67,36 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           onClick={() => void connection.connect()}
           className="lm-button lm-button--neutral"
           data-testid="push-connect"
+          {...infoProps(
+            'Connect Push',
+            status.midi === 'connecting'
+              ? 'Looking for the Push among the MIDI devices. If the browser asks for MIDI, allow it.'
+              : !enabled
+                ? 'Waits for the audio engine. Once it runs, this looks for a Push 2 or 3 and takes it up.'
+                : 'Looks for a Push 2 or 3 among the MIDI devices and takes it up: the pads light in the key and play the instrument. The browser asks for MIDI the first time; after that the Push comes back by itself.',
+          )}
         >
           {status.midi === 'connecting' ? 'Connecting…' : 'Connect Push'}
         </button>
         {status.error ? (
-          <p className="text-[10px] text-al-danger" data-testid="push-status">
+          <p
+            className="text-[10px] text-al-danger"
+            data-testid="push-status"
+            {...infoProps(
+              'Push not connected',
+              'Why the Push could not be taken up, or why it was let go of. Connect Push tries again.',
+            )}
+          >
             {status.error}
           </p>
         ) : (
-          <p className="text-[10px] text-al-dim">
+          <p
+            className="text-[10px] text-al-dim"
+            {...infoProps(
+              'Before connecting',
+              'Ableton Live holds the Push display while it runs, and on Windows its MIDI ports too: quit Live, or switch its Push control surface off. A Push 3 standalone has to be in controller mode.',
+            )}
+          >
             Push 2 or 3 over USB. Quit Ableton Live first: it holds the pads and the screen.
           </p>
         )}
@@ -71,7 +107,14 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
   return (
     <div className="space-y-1 p-1.5" data-testid="push-controls">
       <div className="flex items-center gap-1.5 text-[10px] text-al-dim">
-        <span className="min-w-0 flex-1 truncate text-al-text" data-testid="push-status">
+        <span
+          className="min-w-0 flex-1 truncate text-al-text"
+          data-testid="push-status"
+          {...infoProps(
+            'Connected Push',
+            'The model that is connected, and whether its display is taken up too. While it is connected its ports leave the list of the MIDI block, so a pad is not played twice.',
+          )}
+        >
           Push {status.model}
           {status.screen === 'on' ? ' with its screen' : ''}
         </span>
@@ -80,6 +123,10 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           onClick={() => void connection.disconnect()}
           className="lm-button lm-button--neutral"
           data-testid="push-disconnect"
+          {...infoProps(
+            'Disconnect',
+            'Lets go of the Push: it gets back its own colours and settings, and no longer comes back by itself. Its ports return to the list of the MIDI block, where it is a keyboard like any other.',
+          )}
         >
           Disconnect
         </button>
@@ -93,6 +140,10 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
         className="block w-full border border-al-border"
         style={{ aspectRatio: `${PUSH_DISPLAY_WIDTH} / ${PUSH_DISPLAY_HEIGHT}` }}
         data-testid="push-mirror"
+        {...infoProps(
+          'Push screen',
+          'A small copy of what the Push display shows: the labels of the buttons above and below it, and the name and value at each of the eight encoders. It is drawn here whether or not the display itself is connected.',
+        )}
       />
       <div className="flex h-5 border border-al-border" role="group" aria-label="Pads">
         {PUSH_PAD_MODES.map((mode) => (
@@ -104,6 +155,7 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
             onClick={() => connection.set({ pads: mode, page: mode === 'chords' ? 'chords' : status.settings.page })}
             className={`al-cell flex-1 last:border-r-0 ${status.settings.pads === mode ? 'al-cell--on' : ''}`}
             data-testid={`push-pads-${mode}`}
+            {...infoProps(`Pads: ${PAD_LABELS[mode]}`, PAD_INFO[mode])}
           >
             {PAD_LABELS[mode]}
           </button>
@@ -116,22 +168,48 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           onClick={() => void connection.connectScreen(true)}
           className="lm-button lm-button--neutral"
           data-testid="push-connect-screen"
+          {...infoProps(
+            'Connect screen',
+            status.screen === 'connecting'
+              ? 'Taking up the Push display. If the browser shows its USB chooser, pick the Push there.'
+              : 'Takes up the Push display over USB, so it shows names, values and bars as the page has them. In a browser the USB chooser comes up the first time: pick the Push. After that the display comes back by itself.',
+          )}
         >
           {status.screen === 'connecting' ? 'Connecting…' : 'Connect screen'}
         </button>
       )}
       {status.screenError && (
-        <p className="text-[10px] text-al-danger" data-testid="push-screen-status">
+        <p
+          className="text-[10px] text-al-danger"
+          data-testid="push-screen-status"
+          {...infoProps(
+            'Screen not connected',
+            'Why the Push display could not be taken up, or why it stopped. Pads, buttons and encoders work without it.',
+          )}
+        >
           {status.screenError}
         </p>
       )}
       {!status.usbSupported && (
-        <p className="text-[10px] text-al-dim" data-testid="push-screen-status">
+        <p
+          className="text-[10px] text-al-dim"
+          data-testid="push-screen-status"
+          {...infoProps(
+            'No screen here',
+            'The Push display is reached over WebUSB, which this browser does not have. Chrome, Edge and the desktop app have it. The copy of the display above is drawn all the same.',
+          )}
+        >
           No WebUSB in this browser: the Push screen stays dark. Pads, buttons and encoders work.
         </p>
       )}
       {!status.ownColors && (
-        <p className="text-[10px] text-al-dim">
+        <p
+          className="text-[10px] text-al-dim"
+          {...infoProps(
+            'Pad colours',
+            'The colours of the page reach the pads as sysex messages, which the browser did not allow. The pads play as they should and light in the colours built into the Push.',
+          )}
+        >
           The browser gave MIDI without sysex: the pads light in Push's own colours.
         </p>
       )}

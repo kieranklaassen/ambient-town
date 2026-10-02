@@ -20,7 +20,7 @@ import {
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
-import { LiveMixProvider, Meter } from '@kieranklaassen/live-mix/react'
+import { LiveMixProvider, Meter, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost, AgentPageState, SoundEntry } from '@/agent/host'
 import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
@@ -110,6 +110,7 @@ import {
 import type { MixChannel } from './mixer'
 import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
 import { pickPrefs } from './pick-prefs'
+import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
 import PaneSplitter from './pane-splitter'
@@ -117,6 +118,8 @@ import PerformanceMeter from './performance-meter'
 import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
 import { backUpArrangement } from './arrangement-storage'
 import HistoryControls from './history-controls'
+import { keyLine } from './info-keys'
+import InfoPane from './info-pane'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
@@ -172,6 +175,7 @@ import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
+import { useKeep } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useSavedSessions } from './use-saved-sessions'
@@ -209,8 +213,20 @@ const AUDIO_STATUS_TITLES: Record<AudioStatus, string> = {
   failed: 'Audio off',
 }
 
+/** What the info view says about the status square, by where the audio stands. */
+const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
+  starting: 'The audio engine is starting. The square before the name lights up once the page can sound.',
+  held: 'Waiting: the audio engine is built, but the browser holds sound back until the page is used. A click or a key anywhere starts it.',
+  live: 'The square before the name is lit: the audio engine runs and the page can sound.',
+  failed: 'The audio engine did not start, so nothing can sound. The reason is further along this bar, with Retry to start it again.',
+}
+
 /** How many brush colours the kit's themes carry; a seventh sample starts over at the first. */
 const BRUSH_COLOURS = 6
+
+/** What the info view says the header's meter measures. */
+const OUTPUT_LEVEL_INFO =
+  'The peak level of the master output: everything you hear, after the master fader. It stays empty until the audio has started.'
 
 /** Master peak off the provided engine; an empty bar until audio has started. */
 function OutputMeter({ live }: { live: boolean }) {
@@ -219,10 +235,11 @@ function OutputMeter({ live }: { live: boolean }) {
     bars: ['peak'],
     showReadout: false,
     label: 'Output level',
+    info: OUTPUT_LEVEL_INFO,
     'data-testid': 'output-meter',
   } as const
   return (
-    <div className="w-20 px-1.5">
+    <div className="w-20 px-1.5" {...infoProps('Output level', OUTPUT_LEVEL_INFO)}>
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
@@ -398,8 +415,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
-  // Bumped by every instrument pick, so an older one it took over from leaves the state alone.
-  const instrumentPickRef = useRef(0)
+  // Every instrument pick takes a turn, so an older one it took over from leaves the state alone.
+  const instrumentPicksRef = useRef<PickTurns | null>(null)
+  instrumentPicksRef.current ??= createPickTurns()
+  const instrumentPicks = instrumentPicksRef.current
   const [exporting, setExporting] = useState(false)
   // How many passes of the loop an export holds.
   const [exportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
@@ -477,6 +496,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     agentCols,
     setAgentPane,
     agentFits,
+    infoView,
+    setInfoView,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,
@@ -520,6 +541,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     }
   }, [selected, brushSample, brushColours])
 
+  // A preset's load is a pick like any other: it takes its own turn, and
+  // once a later pick has taken over, its end leaves what that pick says is
+  // loading alone.
+  function presetInstrumentLoading(deviceId: string) {
+    const latest = instrumentPicks.take()
+    setInstrumentLoadingId(deviceId)
+    return () => {
+      if (latest()) setInstrumentLoadingId(null)
+    }
+  }
+
   // Presets and chains from the browser: loaded onto the engine, or heard first beside it.
   const factory = useFactory({
     engineRef,
@@ -530,7 +562,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onSoundNeeded: needSound,
     brushSampleId: brushSample?.id ?? null,
     instrumentBusy: instrumentLoadingId !== null,
-    onInstrumentLoading: setInstrumentLoadingId,
+    onInstrumentLoading: presetInstrumentLoading,
     onPresetLoaded: () => setInstrumentError(null),
     onPreviewStart: stopSample,
   })
@@ -856,7 +888,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (!engine) return
     // A pick made while one is loading takes over, as the engine's last pick
     // is the one that lands: only that pick says what is loading or went wrong.
-    const pick = ++instrumentPickRef.current
+    const latest = instrumentPicks.take()
     factory.preview.stop()
     setInstrumentLoadingId(id)
     setInstrumentError(null)
@@ -864,11 +896,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       // Picking the instrument already playing changes nothing.
       if (await engine.setInstrument(id, params, undefined, author)) factory.clearPreset()
     } catch (error) {
-      if (pick === instrumentPickRef.current) {
+      if (latest()) {
         setInstrumentError(error instanceof Error ? error.message : String(error))
       }
     } finally {
-      if (pick === instrumentPickRef.current) setInstrumentLoadingId(null)
+      if (latest()) setInstrumentLoadingId(null)
     }
   }
 
@@ -1001,6 +1033,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ensureSound,
     onTake: keepTake,
   })
+
+  // Keep: what the keys just played, cut out of a buffer that is always
+  // listening, and laid on the field where it was played.
+  const keep = useKeep({
+    engineRef,
+    started,
+    arrangement,
+    storage: browserStorage(),
+    inputLatencySec: () => input.compensationRef.current.sec,
+    takeIds: takes.ids,
+    takesReady: takes.ready,
+    nextColour: (brushColours.size % BRUSH_COLOURS) + 1,
+    ensureSound,
+    onTake: keepTake,
+    pickBrush,
+  })
+  const keepNow = keep.keep
+  const midiKeep = useCallback(() => void keepNow(), [keepNow])
+  // A ghost on the field was pressed: that section is the one to keep.
+  const keepGhost = useCallback((section: number) => void keepNow(section), [keepNow])
 
   /** A take has just been recorded: list it, keep it, and show its waveform. */
   function keepTake(summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) {
@@ -1458,6 +1510,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       'dropped',
       'person',
     )
+    // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
+    keep.clear()
     setSelectedId(null)
     setPickedMarkerId(null)
     setRenamingMarkerId(null)
@@ -1612,8 +1666,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'view.keyMap':
         mapping.toggle('key')
         return
+      case 'view.info':
+        setInfoView(!infoView)
+        return
       case 'transport.record':
         recording.toggle()
+        return
+      case 'transport.keep':
+        void keep.keep()
         return
       case 'loop.toggle':
         arrangement.setLoopEnabled(!loopEnabled)
@@ -1798,6 +1858,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     agentPane,
     agentCols,
     agentOpen: agent.window.open,
+    infoView,
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -1852,6 +1913,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       takeLatency: input.compensation,
     },
     recording: { state: recording.state, error: recording.error },
+    keep: { state: keep.state, source: keep.source, heldSec: keep.heldSec, sections: keep.sections },
     takesInUse,
     takesPersistent: takes.persistent,
     latency: input.latency,
@@ -1898,6 +1960,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setPanes,
     setStripView,
     setAgentPane,
+    setInfoView,
     setShortcutsOpen,
     setOutsideAgent: outsideAgent.setOn,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
@@ -1973,6 +2036,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setLayerFade: input.setLayerFadeDb,
     startRecording: recording.start,
     stopRecording: recording.stop,
+    keepPlayed: keep.keepAt,
+    setKeepSource: keep.setSource,
     deleteTake: (sampleId) => {
       const take = takes.takes.find((item) => item.id === sampleId)
       if (take) deleteTake(take)
@@ -1998,7 +2063,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         style={{ '--al-row-count': layout.rowCount } as CSSProperties}
         data-lm-theme={scheme}
       >
-        <Head title="Ambient Live" />
+        <Head title="Ambient Town" />
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -2020,6 +2085,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             orientation="vertical"
             edge="left"
             label="Resize agent"
+            info="Drag left or right to set how wide the agent pane is. The field takes the room that is left."
             testId="pane-splitter-agent"
             onPointerDown={startAgentDrag}
             onPointerMove={moveAgentDrag}
@@ -2029,15 +2095,30 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         <header
           className="workstation-region al-bar sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex items-stretch border-b border-al-rule bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
+          {...infoProps(
+            'Top bar',
+            'Playing and recording on the left, then undo and redo. On the right: export, the output level, the info view, the agent and the settings. Notes about the audio and about exports show in between.',
+          )}
         >
-          <div className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5">
+          <div
+            className="flex w-40 shrink-0 items-center gap-1.5 border-r border-al-border px-1.5"
+            {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
+          >
             <span
               className={`size-1.5 shrink-0 ${audioStatus === 'live' ? 'bg-al-accent' : 'bg-al-dim'}`}
               data-testid={audioStatus === 'live' ? 'audio-started' : undefined}
               data-audio-status={audioStatus}
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
-            <h1 className="truncate text-[11px] font-normal text-al-text">Ambient Live</h1>
+            <h1
+              className="truncate text-[11px] font-normal text-al-text"
+              {...infoProps(
+                'Ambient Town',
+                'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
+              )}
+            >
+              Ambient Town
+            </h1>
           </div>
           <Transport
             transport={transport}
@@ -2048,6 +2129,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             recording={recording.state}
             recordEnabled={started}
             onRecordToggle={recording.toggle}
+            keep={{ state: keep.state, source: keep.source, heldSec: keep.heldSec }}
+            keepEnabled={started}
+            onKeep={() => void keep.keep()}
+            onKeepSourceChange={keep.setSource}
             follow={followState}
             onFollowToggle={toggleFollow}
             zoom={zoom}
@@ -2076,7 +2161,15 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           />
           <div className="flex min-w-0 flex-1 items-center justify-end">
             {audioStatus === 'held' && (
-              <p className="truncate px-1.5 text-[10px] text-al-muted" role="status" data-testid="audio-held">
+              <p
+                className="truncate px-1.5 text-[10px] text-al-muted"
+                role="status"
+                data-testid="audio-held"
+                {...infoProps(
+                  'Sound is waiting',
+                  'Browsers do not let a page sound before it is used. A click anywhere, or any key, turns the sound on, and this note goes away.',
+                )}
+              >
                 Click anywhere to turn sound on
               </p>
             )}
@@ -2086,6 +2179,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={startError}
                 role="alert"
                 data-testid="audio-error"
+                {...infoProps(
+                  'Audio error',
+                  'Why the audio engine did not start. Retry, to the right of this note, tries again.',
+                )}
               >
                 Audio did not start: {startError}
               </p>
@@ -2096,12 +2193,42 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={recording.error}
                 role="alert"
                 data-testid="record-error"
+                {...infoProps(
+                  'Recording error',
+                  'Why the last recording did not start or was cut short. The next recording clears it.',
+                )}
               >
                 {recording.error}
               </p>
             )}
+            {keep.note && (
+              <p
+                className={`truncate px-1.5 text-[10px] ${keep.note.error ? 'text-al-danger' : 'text-al-muted'}`}
+                title={keep.note.text}
+                role="status"
+                data-testid="keep-note"
+                {...infoProps(
+                  'Keep',
+                  infoText(
+                    keep.note.text,
+                    keep.note.error
+                      ? 'Keep could not take what was played. Nothing on the field changed.'
+                      : 'What Keep last did, or why it kept nothing. The line goes after a moment.',
+                  ),
+                )}
+              >
+                {keep.note.text}
+              </p>
+            )}
             {unplayableNote && (
-              <p className="truncate px-1.5 text-[10px] text-al-danger" title={unplayableNote}>
+              <p
+                className="truncate px-1.5 text-[10px] text-al-danger"
+                title={unplayableNote}
+                {...infoProps(
+                  'Arrangement set aside',
+                  'The arrangement saved in this browser could not be played by this version of the page, so the page started on an empty one. A copy of the saved one is kept in the browser.',
+                )}
+              >
                 {unplayableNote}
               </p>
             )}
@@ -2112,6 +2239,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={outsideAgent.note}
                 role="status"
                 data-testid="outside-agent-note"
+                {...infoProps(
+                  'Outside agent',
+                  'What an agent outside the app did a moment ago, by its name: it has no window of its own to say it in. The line goes after a few seconds; the step stays in the agent window.',
+                )}
               >
                 {outsideAgent.note}
               </p>
@@ -2122,6 +2253,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={sessionError}
                 role="alert"
                 data-testid="session-error"
+                {...infoProps(
+                  'Account',
+                  'What went wrong saving the session to your account, or signing out. This browser still has the session, and the same press tries again.',
+                )}
               >
                 {sessionError}
               </p>
@@ -2132,6 +2267,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 title={exportNote.text}
                 role="status"
                 data-testid="export-note"
+                {...infoProps(
+                  'Export',
+                  exportNote.kind === 'error'
+                    ? 'Why the last export stopped. No file was written.'
+                    : 'The file the last export wrote, and how long it is. If it says the file clips, lower the master and export again.',
+                )}
               >
                 {exportNote.text}
               </p>
@@ -2144,6 +2285,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               className="al-cell w-10 border-l border-r-0"
               data-testid="audio-retry"
               title="Try starting the audio engine again"
+              {...infoProps(
+                'Retry',
+                'Tries to start the audio engine again after it failed. The note beside it says what went wrong.',
+              )}
             >
               Retry
             </button>
@@ -2194,11 +2339,35 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           </div>
           <button
             type="button"
+            onClick={() => setInfoView(!infoView)}
+            aria-pressed={infoView}
+            className={`al-cell w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
+            data-testid="info-toggle"
+            {...infoProps(
+              'Info',
+              infoText(
+                infoView
+                  ? 'Hides the box in the bottom left corner that says what the control under the pointer does. The bottom bar takes its room.'
+                  : 'Shows a box in the bottom left corner that says what the control under the pointer does, as the Info View of Ableton Live does.',
+                keyLine('view.info'),
+              ),
+            )}
+          >
+            Info
+          </button>
+          <button
+            type="button"
             onClick={() => agent.window.setOpen(!agent.window.open)}
             aria-pressed={agent.window.open}
             title="The agent: ask for sounds and changes in words"
             className={`al-cell w-[60px] border-l ${agent.window.open ? 'al-cell--on' : ''}`}
             data-testid="agent-toggle"
+            {...infoProps(
+              'Agent',
+              agent.window.open
+                ? 'Hides the agent. Its conversation is kept, and work in hand carries on.'
+                : 'Opens the agent: ask in words for sounds and changes, and it makes them with the same controls you use.',
+            )}
           >
             Agent
           </button>
@@ -2296,6 +2465,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           <PaneSplitter
             orientation="vertical"
             label="Resize browser"
+            info="Drag left or right to set how wide the browser is. The field takes the room that is left."
             testId="pane-splitter-browser"
             onPointerDown={startBrowserDrag}
             onPointerMove={moveBrowserDrag}
@@ -2364,6 +2534,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onPaintStart={startPaintAudition}
           onPaintEnd={stopSample}
           recording={recording.strokes}
+          played={keep.ghosts}
+          onKeepPlayed={keepGhost}
           proposals={proposed}
           onProposalKeep={(id) => keepProposals([id])}
           onProposalDrop={(id) => dropProposals([id])}
@@ -2447,9 +2619,34 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             />
           }
         />
+        {layout.infoCols > 0 && (
+          <InfoPane
+            root={shellRef}
+            onHide={() => setInfoView(false)}
+            className="sg-col-1 sg-span-1 sg-row-1 sg-rows-1"
+            style={paneVars({
+              col: 1,
+              span: layout.infoCols,
+              row: layout.deviceStart,
+              rows: layout.deviceRows,
+            })}
+          >
+            <PaneSplitter
+              orientation="horizontal"
+              label="Resize devices"
+              info="Drag up or down to set how tall the info view and the bottom bar beside it are. The field takes the room that is left."
+              testId="pane-splitter-info"
+              onPointerDown={startDeviceDrag}
+              onPointerMove={moveDeviceDrag}
+              onPointerUp={endDrag}
+            />
+          </InfoPane>
+        )}
         <DeviceStrip
           className="relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
           style={paneVars({
+            // After the info view while it shows; from the shell's left edge otherwise.
+            col: layout.infoCols + 1,
             row: layout.deviceStart,
             rows: layout.deviceRows,
           })}
@@ -2503,6 +2700,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onNoteOff={noteOff}
           onMidiNoteOff={midiNoteOff}
           onMidiSustain={midiSustain}
+          onMidiKeep={midiKeep}
           storage={browserStorage()}
           play={{
             latch,
@@ -2552,6 +2750,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           <PaneSplitter
             orientation="horizontal"
             label="Resize devices"
+            info="Drag up or down to set how tall the bottom bar is. Chain and mix each keep their own height, and the field takes the room that is left."
             testId="pane-splitter-devices"
             onPointerDown={startDeviceDrag}
             onPointerMove={moveDeviceDrag}

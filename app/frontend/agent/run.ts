@@ -65,7 +65,7 @@ async function attempt(
   if (!tool) {
     return { ok: false, error: `There is no tool "${name}". The tools are: ${AGENT_TOOLS.map((entry) => entry.name).join(', ')}.` }
   }
-  if (!host) return { ok: false, error: 'Ambient Live is still opening. Try again in a moment.' }
+  if (!host) return { ok: false, error: 'Ambient Town is still opening. Try again in a moment.' }
   const input = args ?? {}
   const issues = validateSchema(tool.input, input)
   if (issues.length > 0) {
@@ -81,7 +81,7 @@ async function attempt(
   } catch (error) {
     if (error instanceof ToolError) return { ok: false, error: error.message }
     // Not a refusal but a fault: say what broke, and keep it in the console for whoever debugs it.
-    console.error(`Ambient Live: tool ${name} failed`, error)
+    console.error(`Ambient Town: tool ${name} failed`, error)
     return { ok: false, error: `${name} failed: ${error instanceof Error ? error.message : String(error)}` }
   }
 }

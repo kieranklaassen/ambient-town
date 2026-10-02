@@ -29,7 +29,7 @@ interface Registration {
   handle: { unregister: ReturnType<typeof vi.fn> }
 }
 
-const STILL_OPENING = 'Ambient Live is still opening. Try again in a moment.'
+const STILL_OPENING = 'Ambient Town is still opening. Try again in a moment.'
 
 /** What a browser with WebMCP has on `navigator.modelContext`, keeping every registration. */
 function fakeModelContext({ refuses }: { refuses?: string } = {}) {
@@ -209,7 +209,7 @@ describe('exposeTools with WebMCP', () => {
     const others = AGENT_TOOLS.map((tool) => tool.name).filter((name) => name !== 'get_guide')
     expect(context.registrations.map(({ tool }) => tool.name)).toEqual(others)
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0][0]).toBe('Ambient Live: WebMCP did not take get_guide')
+    expect(warn.mock.calls[0][0]).toBe('Ambient Town: WebMCP did not take get_guide')
 
     // Only what was taken is taken back.
     cleanup()

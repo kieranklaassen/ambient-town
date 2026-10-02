@@ -47,7 +47,7 @@ describe('initialize', () => {
       result: {
         protocolVersion: '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ambient-live', title: 'Ambient Live', version: '7' },
+        serverInfo: { name: 'ambient-live', title: 'Ambient Town', version: '7' },
         instructions: 'Ask before you delete.',
       },
     })

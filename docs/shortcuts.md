@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-The keys are Ableton Live's wherever Live has a key for something the app does. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the sheet under **?** and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
+The keys are Ableton Live's wherever Live has a key for something the app does. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
 
 **Mod** is Cmd on a Mac and Ctrl elsewhere.
 
@@ -12,6 +12,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | Shift+Space | Continue from the stop point | Continue, or pause where it is |
 | Home (Fn+← on a Mac laptop) | Insert marker to the beginning | Playhead to the start |
 | F9 | Record | Record the live input onto the field, and stop |
+| Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
 | Mod+L | Loop selection | Loop on and off |
 | ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker half a second; with none selected, the playhead |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke |
@@ -32,6 +33,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | Mod+Alt+M | Show and hide the mixer | The mixer in the bottom bar, or the chain again |
 | Mod+F | Search in the browser | The cursor goes to the browser's filter |
 | Mod+, | Preferences | The settings |
+| ? | Show and hide the Info View | The same: the info view in the bottom left corner, which says what the control under the pointer does |
 | F1 to F8 | Track activators of tracks 1 to 8 | Mute or unmute strips 1 to 8 of the mixer, in the order it draws them: each painted sound, then the keys, then the mic |
 | S | Solo the selected tracks | Solo the selected sound |
 | Mod+M | MIDI Map Mode | MIDI Map mode: click a control or a marker, then move a knob or fader or hit a pad |
@@ -58,9 +60,10 @@ Live has no key for these, and leaves the keys free:
 | Key | What it does |
 |---|---|
 | 1 2 3 4 | Select, paint, erase, automate |
+| ` (the key left of 1) | Keep what was just played, on one key |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
-| ? | The shortcut sheet. (In Live this key shows and hides the Info View.) |
+| Mod+/ | The shortcut sheet |
 | Shift+M | Set a marker where the playhead is, or remove the one it stands on. (Live has a Set button for its locators and no key.) |
 | , and . | The playhead to the marker before it, and to the next one. (In Live these two are only reached by mapping them.) |
 
@@ -78,6 +81,7 @@ Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a
 | Record | R | F9 |
 | Reverse | 9 | R |
 | Playhead to the start | Home or . | Home. The full stop is the next marker now. |
+| The shortcut sheet | ? | Mod+/. ? shows and hides the info view, as in Live. |
 
 ## Live keys with nothing behind them yet
 

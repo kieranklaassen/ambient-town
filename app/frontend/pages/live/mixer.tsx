@@ -13,15 +13,20 @@ import {
   FADER_MIN_DB,
   Fader,
   Meter,
+  SOUND_KIND_LABELS,
+  STRIP_INFO,
   SoundIcon,
   faderDbToLevel,
   formatControlValue,
+  infoProps,
+  infoText,
   levelToFaderDb,
   normalizeValue,
   useInserts,
   useMeter,
   useStrip,
   useStripMeter,
+  type InfoProps,
   type MeterSource,
   type UseStripResult,
 } from '@kieranklaassen/live-mix/react'
@@ -145,6 +150,25 @@ interface Toggle {
   onChange: (on: boolean) => void
 }
 
+/** What the info view says about the parts of a strip that differ from one kind of strip to the next. */
+interface StripInfo {
+  /** The strip as a whole: its frame, and its name where that is plain text. */
+  strip: InfoProps
+  /** The dim line under the name. */
+  note: InfoProps
+  /** Where mute is not the plain mute of a channel. */
+  mute?: string
+  level: string
+  meter: string
+  /** What is counted as an effect here, and what else opening the chain does. */
+  chain: string
+}
+
+/** Added to a control that waits for the engine. */
+const NEEDS_AUDIO = 'Works once audio has started.'
+/** How a strip's one peak bar is read; the Master says its own two. */
+const PEAK_BAR = 'The bar is the peak, with a mark that holds the highest one for a moment. Above −6 dB it changes colour.'
+
 interface StripProps {
   /** What the strip is called in test ids: a sample id, or keys, mic, master. */
   id: string
@@ -182,6 +206,7 @@ interface StripProps {
   bars?: readonly ('peak' | 'rms')[]
   effects: number
   onOpenChain: () => void
+  info: StripInfo
 }
 
 /** One upright strip, a row of the module per line and the fader in what is left. */
@@ -211,6 +236,7 @@ function Strip({
   bars = PEAK,
   effects,
   onOpenChain,
+  info,
 }: StripProps) {
   const testId = `mixer-strip-${id}`
   const stop = maxLevel === undefined ? 1 : position(levelToFaderDb(maxLevel))
@@ -218,8 +244,10 @@ function Strip({
     bars,
     showReadout: false,
     label: `${name} level`,
+    info: info.meter,
     'data-testid': `${testId}-meter`,
   } as const
+  const waiting = disabled && NEEDS_AUDIO
   return (
     <section
       className={`al-strip ${wide ? 'al-strip--wide' : ''} ${selected ? 'al-strip--selected' : ''} ${quiet ? 'al-strip--quiet' : ''} ${off ? 'al-strip--off' : ''}`}
@@ -227,6 +255,7 @@ function Strip({
       data-testid={testId}
       data-selected={selected || undefined}
       data-quiet={quiet || undefined}
+      {...info.strip}
     >
       {onSelect ? (
         <button
@@ -236,6 +265,12 @@ function Strip({
           onClick={onSelect}
           className="al-strip__row al-strip__name"
           data-testid={`${testId}-name`}
+          {...infoProps(
+            'Sound',
+            selected
+              ? 'The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool.'
+              : 'Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one.',
+          )}
         >
           {icon}
           <span className="truncate">{name}</span>
@@ -246,12 +281,12 @@ function Strip({
           <span className="truncate">{name}</span>
         </div>
       )}
-      <p className="al-strip__row al-strip__note" title={note} data-testid={`${testId}-note`}>
+      <p className="al-strip__row al-strip__note" title={note} data-testid={`${testId}-note`} {...info.note}>
         {noteIcon}
         <span className="truncate">{note}</span>
       </p>
       {pan && (
-        <div className="al-strip__row al-strip__pan">
+        <div className="al-strip__row al-strip__pan" {...infoProps(`${name} pan`, STRIP_INFO.pan)}>
           <span aria-hidden="true">Pan</span>
           <Fader
             label={`${name} pan`}
@@ -268,6 +303,7 @@ function Strip({
             // The strips scroll sideways: a swipe across one must not turn it.
             wheel={false}
             disabled={disabled}
+            info={infoText(STRIP_INFO.pan, waiting)}
             onChange={pan.onChange}
             onChangeStart={pan.onStart}
             onChangeEnd={pan.onEnd}
@@ -287,6 +323,7 @@ function Strip({
               onClick={() => mute.onChange(!mute.on)}
               className={`al-cell flex-1 ${mute.on ? 'al-cell--on' : ''}`}
               data-testid={`${testId}-mute`}
+              {...infoProps('Mute', infoText(info.mute ?? STRIP_INFO.mute, waiting))}
             >
               M
             </button>
@@ -301,6 +338,7 @@ function Strip({
               onClick={() => solo.onChange(!solo.on)}
               className={`al-cell flex-1 border-r-0 ${solo.on ? 'al-cell--solo' : ''}`}
               data-testid={`${testId}-solo`}
+              {...infoProps('Solo', infoText(STRIP_INFO.solo, waiting))}
             >
               S
             </button>
@@ -310,7 +348,14 @@ function Strip({
       {tools}
       {readouts}
       <div className="al-strip__level">
-        <div className="al-strip__scale" aria-hidden="true">
+        <div
+          className="al-strip__scale"
+          aria-hidden="true"
+          {...infoProps(
+            'dB scale',
+            'The marks the fader is read against, in dB. At 0 the channel passes unchanged; above it the channel is made louder, below it quieter.',
+          )}
+        >
           {SCALE.map(({ db, at, above }) => (
             <span key={db} data-above={above} style={{ bottom: `${at * 100}%` }}>
               {minus(db > 0 ? `+${db}` : String(db))}
@@ -334,6 +379,13 @@ function Strip({
             wheel={false}
             format={(db) => (db <= FADER_MIN_DB ? '-∞ dB' : formatControlValue(db, 'dB'))}
             disabled={disabled}
+            info={infoText(
+              info.level,
+              maxLevel !== undefined &&
+                stop < 1 &&
+                `It stops at ${levelText(maxLevel)}: the hatched top of the track is out of its reach.`,
+              waiting,
+            )}
             onChange={(db) => onLevelChange(faderDbToLevel(db))}
             onChangeStart={onLevelStart}
             onChangeEnd={onLevelEnd}
@@ -351,7 +403,14 @@ function Strip({
         </div>
         {meter ? <Meter {...meterProps} source={meter} /> : <Meter {...meterProps} reading={SILENT_READING} />}
       </div>
-      <output className="al-strip__row al-strip__db" data-testid={`${testId}-db`}>
+      <output
+        className="al-strip__row al-strip__db"
+        data-testid={`${testId}-db`}
+        {...infoProps(
+          'Fader level',
+          'Where the fader of this strip stands, as a number in dB: 0.0 is the level the channel came in at, −∞ is silent.',
+        )}
+      >
         {levelText(level)}
       </output>
       <button
@@ -360,6 +419,17 @@ function Strip({
         onClick={onOpenChain}
         className={`al-strip__row al-strip__chain ${effects > 0 ? '' : 'al-strip__chain--none'}`}
         data-testid={`mix-open-chain-${id}`}
+        {...infoProps(
+          'Effects',
+          disabled
+            ? 'Opens this channel in the Chain view. Its effects are counted once audio has started.'
+            : infoText(
+                effects > 0
+                  ? 'How many effects this channel runs through. Opens the channel in the Chain view, with each effect and its knobs from left to right.'
+                  : 'No effects on this channel yet. Opens it in the Chain view, where Add effect… puts one on.',
+                info.chain,
+              ),
+        )}
       >
         <span className="min-w-0 flex-1 truncate">{effectsText(effects)}</span>
         <span aria-hidden="true" className="al-arrow" />
@@ -438,6 +508,23 @@ function SoundStrip({
       // The first insert is the strokes' own level trim, not an effect.
       effects={s.inserts.length - BRUSH_PINNED_INSERTS}
       onOpenChain={onOpenChain}
+      info={{
+        strip: infoProps(
+          'Sound strip',
+          'Every stroke painted with this sound plays through this strip, so its level, pan, mute, solo and effects act on all of them at once. What is set here is saved with the arrangement and can be undone.',
+        ),
+        note: infoProps(
+          'Strokes',
+          infoText(
+            'How many strokes on the field are painted with this sound. The strip goes when the last of them is removed.',
+            channel.kind && `The icon ahead of the count is the kind of sound: ${SOUND_KIND_LABELS[channel.kind]}.`,
+          ),
+        ),
+        level:
+          'How loud this sound is in the mix: every stroke painted with it passes through this fader, after the effects of the sound. With Layers set on the Mic channel, a recording turns its earlier takes down on these faders.',
+        meter: infoText('What this sound sends to the Master, after its effects, pan, fader and mute.', PEAK_BAR),
+        chain: 'EQ and Comp count as effects. Opening the chain also makes this sound the brush.',
+      }}
     />
   )
 }
@@ -456,11 +543,25 @@ function MeteredReadouts({ master }: { master: MasterBus }) {
 function Readouts({ peak, rms }: { peak: string; rms: string }) {
   return (
     <>
-      <div className="al-strip__row al-strip__readout" title="Peak level at the output, dBFS">
+      <div
+        className="al-strip__row al-strip__readout"
+        title="Peak level at the output, dBFS"
+        {...infoProps(
+          'Peak',
+          'The highest level at the output right now, in dBFS, read after the master reverb and the effects on the Master. At 0 the output clips.',
+        )}
+      >
         <span>Peak</span>
         <output data-testid="mixer-master-peak">{peak}</output>
       </div>
-      <div className="al-strip__row al-strip__readout" title="Average (RMS) level at the output, dBFS">
+      <div
+        className="al-strip__row al-strip__readout"
+        title="Average (RMS) level at the output, dBFS"
+        {...infoProps(
+          'RMS',
+          'The average level at the output, in dBFS. It follows how loud the mix sounds more closely than the peak does.',
+        )}
+      >
         <span>RMS</span>
         <output data-testid="mixer-master-rms">{rms}</output>
       </div>
@@ -530,6 +631,19 @@ export default function MixView({
       meter={meters.keys}
       effects={s?.inserts.length ?? 0}
       onOpenChain={() => onOpenChain('instrument')}
+      info={{
+        strip: infoProps(
+          'Keys strip',
+          'The instrument that the computer keys, a MIDI keyboard and the chords play, as one channel of the mix.',
+        ),
+        note: infoProps(
+          'Instrument',
+          'What the keys are playing right now. Another instrument is picked on the Keys channel in the Chain view.',
+        ),
+        level: 'How loud the instrument under the keys is in the mix, after its effects.',
+        meter: infoText('What the keys send to the Master, after the effects, pan, fader and mute of this strip.', PEAK_BAR),
+        chain: 'EQ and Comp count as effects; the instrument itself does not.',
+      }}
     />
   )
   const micStrip = (s: UseStripResult | null) => (
@@ -560,6 +674,26 @@ export default function MixView({
       meter={meters.mic}
       effects={s?.inserts.length ?? 0}
       onOpenChain={() => onOpenChain('input')}
+      info={{
+        strip: infoProps(
+          'Mic strip',
+          'The live input, a microphone or an instrument on an audio interface, as one channel of the mix. It is dimmed while the input is off or not monitored.',
+        ),
+        note: infoProps(
+          'Input',
+          mic.on
+            ? 'On: the device of the live input is open, and what it sends arrives at this strip.'
+            : 'Off: nothing arrives at this strip until the live input is switched on. Its power switch is on the Mic channel in the Chain view, and Record switches it on too.',
+        ),
+        mute: 'Stops the live input being heard in the mix: Monitor on the Mic channel, turned round. A muted input is still recorded.',
+        level:
+          'How loud the live input is in the mix, after its effects. With Rec: with FX on the Mic channel, takes are recorded at this level too.',
+        meter: infoText(
+          'What the live input sends to the Master, after its effects, pan, fader and mute, so it is still while the input is muted. The meter on the Mic channel shows what the device itself sends.',
+          PEAK_BAR,
+        ),
+        chain: 'EQ and Comp count as effects. The device, its channels and Monitor are there too.',
+      }}
     />
   )
   const masterStrip = (effects: number) => (
@@ -587,6 +721,18 @@ export default function MixView({
       bars={PEAK_AND_RMS}
       effects={effects}
       onOpenChain={() => onOpenChain('master')}
+      info={{
+        strip: infoProps(
+          'Master strip',
+          'Where every channel ends up: the sounds, the keys and the mic added together, on their way through the master reverb to the speakers. It stays at the right edge while the other strips scroll.',
+        ),
+        note: infoProps('Output', 'The Master is the end of the line: what leaves it goes to the speakers.'),
+        level:
+          'How loud everything is once the channels are added up. The master reverb and the effects on the Master come after this fader, so it also sets how hard they are driven.',
+        meter:
+          'What goes to the speakers, after the master reverb and the effects on the Master. The bars show the peak, with a mark that holds the highest one for a moment, and the average level (RMS). At 0 dB the output clips.',
+        chain: 'The master reverb is one of them, as are EQ, Comp and Limit once they are on.',
+      }}
     />
   )
   return (
@@ -596,6 +742,10 @@ export default function MixView({
       aria-labelledby="strip-view-mix"
       className="al-mix"
       data-testid="mixer"
+      {...infoProps(
+        'Mix',
+        'One strip for everything that makes sound: each painted sound, then the keys and the mic, and the Master they all run into. The strips scroll sideways and the Master stays at the right edge.',
+      )}
     >
       <div className="al-mix__strips" data-testid="mixer-strips">
         {channels.map((channel) => (
@@ -614,7 +764,16 @@ export default function MixView({
         {live ? <OfStrip strip={live.synth.strip}>{keysStrip}</OfStrip> : keysStrip(null)}
         {live ? <OfStrip strip={live.input.strip}>{micStrip}</OfStrip> : micStrip(null)}
       </div>
-      <div className="al-mix__gap" data-testid="mixer-gap">
+      <div
+        className="al-mix__gap"
+        data-testid="mixer-gap"
+        {...(channels.length === 0
+          ? infoProps(
+              'No sounds yet',
+              'Nothing is painted on the field. The first stroke of a sound gives that sound a strip here, to the left of the keys.',
+            )
+          : {})}
+      >
         {channels.length === 0 && <span className="truncate">Each sound you paint adds a strip</span>}
       </div>
       {live ? <MasterEffects master={live.engine.master}>{masterStrip}</MasterEffects> : masterStrip(0)}
@@ -686,14 +845,30 @@ export function MixSide({
   )
   const soloed = useSoloCount(strips)
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="mix-side">
-      <div className={LINE}>
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-testid="mix-side"
+      {...infoProps('Mix', 'What the mix holds: how many sounds have a strip, and how many strips are soloed.')}
+    >
+      <div
+        className={LINE}
+        {...infoProps(
+          'Sounds',
+          'How many painted sounds have a strip in the mix. The keys, the mic and the Master are always there and are not counted.',
+        )}
+      >
         Sounds
         <output className={VALUE} data-testid="mix-sounds">
           {channels.length}
         </output>
       </div>
-      <div className={LINE}>
+      <div
+        className={LINE}
+        {...infoProps(
+          'Soloed',
+          'How many strips have solo on. While any has, only the soloed strips are heard; the Master is never silenced.',
+        )}
+      >
         Soloed
         <output className={VALUE} data-testid="mix-soloed">
           {soloed === 0 ? 'none' : soloed}
@@ -705,6 +880,12 @@ export function MixSide({
           onClick={() => live && clearSolo(live, strips)}
           className="al-cell h-full w-10 border-l border-r-0"
           data-testid="mix-clear-solo"
+          {...infoProps(
+            'Clear solo',
+            soloed === 0
+              ? 'Takes solo off every strip at once. No strip is soloed now, so there is nothing to clear.'
+              : 'Takes solo off every strip at once, so all of them are heard again. For the sounds and the keys that is one step of undo.',
+          )}
         >
           Clear
         </button>
@@ -713,6 +894,10 @@ export function MixSide({
         <div
           className="mt-auto flex shrink-0 flex-col gap-1 px-1.5 pb-1 text-[10px] leading-[14px] text-al-dim"
           data-testid="mix-hints"
+          {...infoProps(
+            'Hints',
+            'The three gestures the mix is worked with most. They show while the bottom bar is tall enough; point at any part of a strip for what it does.',
+          )}
         >
           <p>Drag a fader. Double-click sets 0 dB.</p>
           <p>A name picks the sound on the field.</p>

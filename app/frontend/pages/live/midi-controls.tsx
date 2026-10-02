@@ -11,6 +11,7 @@ import {
   type MidiPortInfo,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { midiToFrequency, velocityToGain } from '@/audio/midi'
 
@@ -23,6 +24,11 @@ interface MidiControlsProps {
   onNoteOff: (noteId: number, gone?: boolean) => void
   /** The sustain pedal (controller 64) went down or came up; one mapped to a control is that control instead. */
   onSustain?: (down: boolean) => void
+  /**
+   * The middle or the left pedal (controllers 66 and 67) was pressed: Keep,
+   * under the foot. One mapped to a control is that control instead.
+   */
+  onKeep?: () => void
   /**
    * Where the choice is kept: with it, MIDI comes back by itself on the next
    * visit, once the browser no longer has to ask.
@@ -57,16 +63,35 @@ interface AttachedPort {
   detach: () => void
 }
 
-/** What one port holds: the keys that are down on it, and whether its pedal is. */
+/** What one port holds: the keys that are down on it, and which of its pedals are. */
 interface PortHolds {
   notes: Set<number>
   pedal: boolean
+  /** The pedals that keep (controllers 66 and 67) that are down, so one press keeps once. */
+  keeping: Set<number>
 }
 
 /** The picker's choice for every connected input at once: whatever is plugged in plays. */
 export const ALL_INPUTS = '*'
 /** The sustain pedal's controller number. */
 const SUSTAIN_CONTROLLER = 64
+/** The sostenuto and the soft pedal: the instruments here do nothing with them, so a press of either is Keep. */
+export const KEEP_CONTROLLERS: readonly number[] = [66, 67]
+
+/**
+ * Whether a message from a pedal that keeps is a press of it. Going down is
+ * the press; a pedal that sends its travel says so many times, and counts
+ * once until it has come up. `down` holds the pedals that are down.
+ */
+export function keepPedalPressed(down: Set<number>, controller: number, value: number): boolean {
+  if (value < 64) {
+    down.delete(controller)
+    return false
+  }
+  if (down.has(controller)) return false
+  down.add(controller)
+  return true
+}
 
 export const MIDI_STORAGE_KEY = 'ambient-live:midi'
 
@@ -132,6 +157,7 @@ export default function MidiControls({
   onNoteOn,
   onNoteOff,
   onSustain,
+  onKeep,
   storage = null,
   hidePort,
   children,
@@ -150,6 +176,7 @@ export default function MidiControls({
   const onNoteOnRef = useRef(onNoteOn)
   const onNoteOffRef = useRef(onNoteOff)
   const onSustainRef = useRef(onSustain)
+  const onKeepRef = useRef(onKeep)
   /** The choice as the handlers below read it; `selectedId` is the same value for the picker. */
   const selectionRef = useRef('')
   /** The picked port's name, and the name of one that was picked and went away, to take it up when it is back. */
@@ -163,7 +190,8 @@ export default function MidiControls({
     onNoteOnRef.current = onNoteOn
     onNoteOffRef.current = onNoteOff
     onSustainRef.current = onSustain
-  }, [surface, onNoteOn, onNoteOff, onSustain])
+    onKeepRef.current = onKeep
+  }, [surface, onNoteOn, onNoteOff, onSustain, onKeep])
 
   const pedalDown = useCallback(() => [...holdsRef.current.values()].some((held) => held.pedal), [])
 
@@ -206,7 +234,7 @@ export default function MidiControls({
       const holds = (): PortHolds => {
         let held = holdsRef.current.get(id)
         if (!held) {
-          held = { notes: new Set(), pedal: false }
+          held = { notes: new Set(), pedal: false, keeping: new Set() }
           holdsRef.current.set(id, held)
         }
         return held
@@ -236,13 +264,18 @@ export default function MidiControls({
           if (holdsRef.current.get(id)?.notes.delete(message.note)) onNoteOffRef.current(message.note)
           return
         case 'cc': {
-          if (message.controller !== SUSTAIN_CONTROLLER) return
+          const keeps = KEEP_CONTROLLERS.includes(message.controller)
+          if (message.controller !== SUSTAIN_CONTROLLER && !keeps) return
           // A pedal mapped to a control, or about to be, is that control and not the sustain.
           const current = surfaceRef.current
           const taken =
             current.learning !== null ||
             controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
           if (taken) return
+          if (keeps) {
+            if (keepPedalPressed(holds().keeping, message.controller, message.value)) onKeepRef.current?.()
+            return
+          }
           // The sustain is down while any keyboard's pedal is.
           const was = pedalDown()
           holds().pedal = message.value >= 64
@@ -448,11 +481,27 @@ export default function MidiControls({
 
   if (status.kind === 'unsupported') {
     return (
-      <p className="p-1.5 text-[10px] text-al-dim" data-testid="midi-status">
+      <p
+        className="p-1.5 text-[10px] text-al-dim"
+        data-testid="midi-status"
+        {...infoProps(
+          'No MIDI',
+          'Web MIDI is missing from this browser, so a MIDI keyboard cannot play here. Chrome, Edge, Firefox and the desktop app have it. The on-screen keys and the computer keyboard play all the same.',
+        )}
+      >
         No MIDI in this browser.
       </p>
     )
   }
+
+  // The picker's entry in the info view, on the field and on its label alike.
+  const inputInfo = infoProps(
+    'MIDI input',
+    infoText(
+      'Which keyboard plays the instrument. All inputs listens to whatever is plugged in, now or later; one name listens to that keyboard alone; None to nothing. The choice is kept for the next visit.',
+      hidePort && 'A Push connected in its own block is left out of this list, so its pads are not played twice.',
+    ),
+  )
 
   return (
     <div className="space-y-1 p-1.5" data-testid="midi-controls">
@@ -462,19 +511,34 @@ export default function MidiControls({
           disabled={!enabled || status.kind === 'connecting'}
           onClick={() => void connectMidi()}
           className="lm-button lm-button--neutral"
+          {...infoProps(
+            'Connect MIDI',
+            status.kind === 'connecting'
+              ? 'Waiting for the browser to hand over its MIDI devices. If it asks for permission, allow it.'
+              : !enabled
+                ? 'Waits for the audio engine. Once it runs, this asks the browser for its MIDI devices, so a keyboard can play the instrument.'
+                : 'Asks the browser for its MIDI devices, once. From then on every keyboard that is plugged in plays the instrument, and MIDI comes back by itself on later visits where the browser allows it.',
+          )}
         >
           {status.kind === 'connecting' ? 'Connecting…' : 'Connect MIDI'}
         </button>
       )}
 
       {status.kind === 'denied' && (
-        <p className="text-[10px] text-al-danger" data-testid="midi-status">
+        <p
+          className="text-[10px] text-al-danger"
+          data-testid="midi-status"
+          {...infoProps(
+            'MIDI refused',
+            'The browser did not hand over MIDI; the message gives its reason. Allow MIDI for this page in the site settings of the browser, then press Connect MIDI again.',
+          )}
+        >
           MIDI permission denied — {status.message}. Pointer and computer keys still work.
         </p>
       )}
 
       {status.kind === 'ready' && (
-        <label className="flex flex-col gap-1 text-[10px] text-al-dim">
+        <label className="flex flex-col gap-1 text-[10px] text-al-dim" {...inputInfo}>
           MIDI input
           <select
             value={selectedId}
@@ -482,6 +546,7 @@ export default function MidiControls({
             onChange={(event) => selectInput(event.target.value)}
             className="al-field al-field--boxed disabled:opacity-40"
             data-testid="midi-input-select"
+            {...inputInfo}
           >
             <option value={ALL_INPUTS}>All inputs</option>
             {inputs.map((input) => (

@@ -1,6 +1,6 @@
 # Agent native
 
-Everything a person can do in Ambient Live, an agent can do too, through the
+Everything a person can do in Ambient Town, an agent can do too, through the
 same code paths. There is an agent pane in the app to ask for things in
 words, and the same tools are open to an agent that drives the page from
 outside, such as Codex.
@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-127 things a person can do: 122 an agent can do too, through 105 tools, and 5 only a person can.
+126 things a person can do: 121 an agent can do too, through 100 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -44,7 +44,7 @@ the answer with `list_proposals`. [`outside-agent.md`](outside-agent.md) has
 the whole of it.
 
 ```js
-// In any page that has Ambient Live open:
+// In any page that has Ambient Town open:
 window.ambientLive.guide()                    // what the app is and how to work in it
 window.ambientLive.tools()                    // every tool, with the schema of its arguments
 window.ambientLive.state()                    // the session now
@@ -152,7 +152,8 @@ A new control needs its tool and its row:
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M | `set_layout` |  |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
-| Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
+| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Header, Info; ? key; the box's own close cell | `set_layout` | What a control does is the agent's through get_guide and each tool's own description. |
+| Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, New, which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
 | Save the session to the account under a name, rename it, or save a copy | Header, Save, and the session's name beside it; Mod+S | `save_session` | Rails app, signed in. |
@@ -173,9 +174,6 @@ A new control needs its tool and its row:
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` |  |
-| Set a marker where the playhead is, or anywhere on the timeline | Timeline, the Set cell at the left of the marker lane; Shift+M; a double click in the lane | `set_marker` | Markers are saved with the piece and are an undo step. They are counted from the left: marker 3 is the third from the start. |
-| Send the playhead to a marker, to the next one or the one before; play from a marker | A click on a marker; the two cells beside the transport, or , and .; a double click plays from it; a key or pad mapped to it | `go_to_marker` |  |
-| Move, name and remove a marker | Marker lane: drag it (Alt lets go of the grid), or left and right arrows with it selected; Mod+R names it; Delete removes it, and so does the Set cell (Del) with the playhead on it | `set_marker`, `remove_marker` |  |
 | See which pass of the loop is playing; go on or back a pass, or to the first | Header transport, the pass count with − and +; a click on the count | `set_pass` | Passes are counted from Stop: a pause, a click on the timeline and the loop switch stay in the pass. With the seed, the pass fixes everything left to chance. |
 | Set the piece's seed, or have another picked | Header, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
@@ -304,13 +302,14 @@ A new control needs its tool and its row:
 | Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |
 | Record takes with or without the input's effects; let earlier layers fade each pass | Device strip, Input, Rec and Layers | `set_input_source` |  |
 | Record the live input onto the field, in time with the loop | Header transport, record; F9 | `set_recording` | The agent starts and stops it; what is recorded is what the person plays. |
+| Keep everything that was just played as strokes, with nothing armed | Header transport, Keep; Mod+Shift+C or `; the middle or left pedal | `keep_played` | The buffer hears the agent's own notes too, so play_notes then keep_played puts them on the field as audio. |
+| See what is being played on the field, notes and sound, and press a section to keep it | Paint field: the dashed ghost of each section; its corner, or anywhere on it with the select tool | `set_keep_source`, `keep_played` | set_keep_source without arguments lists the sections drawn; keep_played with at keeps the one at that time. |
+| Choose what Keep listens to: the keys, the input, all strokes, or the mix | Header transport, beside Keep | `set_keep_source` |  |
 | Browse the takes and paint with one | Browser, Samples, Takes | `list_sounds`, `set_brush`, `set_layout` | A take is a sound like any other: add_strokes, set_sound_mix and add_effect work on it. |
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
 | Connect MIDI keyboards, choose which is listened to, and hold notes with the sustain pedal | Device strip, MIDI | Person only | The browser asks the person for MIDI access, and the keyboard and its pedal are in their hands. The agent plays with note_on and play_notes and holds with the latch (set_play_tools). |
-| Turn Key Map or MIDI Map mode on and off, and pick a control in it | Header, Key and MIDI; Mod+K and Mod+M; Esc leaves. In a mode, a click on a boxed control or on a row of the list picks it | `set_map_mode` | As in Ableton Live. Shift and a click works a control as usual while a mode is on. |
-| Give a button, a marker, or a mixer or device knob a key of the computer keyboard or a controller; take it off; clear all | In a map mode: pick the control, then press the key or move the controller. Delete, the × on a row and Clear all remove; "1–9 to markers" gives the digits to markers 1 to 9 | `get_map`, `map_control`, `unmap_control` | The agent maps outright and needs no mode; only the person can move their own controller for a learn. A button is pressed only while it is on the page; markers and the mixer's and devices' controls work from anywhere. A mapped key is no longer a shortcut or a note. |
-| Map a controller to one of the workstation's fixed controls by name: learn, unmap, clear all | MIDI Map mode, as any other control | `get_midi_map`, `map_midi_control`, `unmap_midi_control` | The reverb, master, keys, clips and input controls, named by id. The agent can also bind a message outright, without learn. |
+| Map a controller to a control: learn, unmap, clear all | MIDI, Map; Mod+M shows it | `get_midi_map`, `map_midi_control`, `unmap_midi_control` | The agent can also bind a message outright, without learn. |
 | Connect and disconnect an Ableton Push 2 or 3, and its screen | Chain, Keys, Push | `set_push`, `get_push` | The first time, the browser asks the person for MIDI, and for the screen they click Connect screen: a browser shows its USB chooser only on a click. |
 | Set what the Push pads and display are: notes or chords, the page, the layout, the octave, accent | Push block, Pads; the buttons on the Push | `set_push` |  |
 | See what the Push display shows | Push block; the Push itself | `get_push` | Pads, buttons and encoders on the Push do what the tools in this table do, through the same functions; the device is in the person's hands. |
@@ -355,9 +354,6 @@ A new control needs its tool and its row:
 | `set_seed` | Set the seed |  |
 | `undo` | Undo |  |
 | `redo` | Redo |  |
-| `set_marker` | Set a marker |  |
-| `remove_marker` | Remove a marker |  |
-| `go_to_marker` | Go to a marker | needs audio |
 
 ### Sounds
 
@@ -463,6 +459,8 @@ A new control needs its tool and its row:
 | `get_live_input` | Read the live input | reads only |
 | `set_input_source` | Choose the input device and how takes are recorded |  |
 | `set_recording` | Record the live input | needs audio |
+| `keep_played` | Keep what was just played | needs audio |
+| `set_keep_source` | Choose what Keep listens to |  |
 | `save_take` | Save a take as a WAV file |  |
 | `delete_take` | Delete a take | cannot be undone |
 | `measure_latency` | Measure round-trip latency | needs audio |
@@ -470,10 +468,6 @@ A new control needs its tool and its row:
 | `map_midi_control` | Map a MIDI control |  |
 | `unmap_midi_control` | Remove a MIDI mapping |  |
 | `export_wav` | Export a WAV file | needs audio |
-| `get_map` | Read the key and MIDI maps | reads only |
-| `set_map_mode` | Key or MIDI Map mode |  |
-| `map_control` | Map a key or controller |  |
-| `unmap_control` | Remove a mapping |  |
 | `get_push` | Read the Push | reads only |
 | `set_push` | Connect and set up the Push |  |
 

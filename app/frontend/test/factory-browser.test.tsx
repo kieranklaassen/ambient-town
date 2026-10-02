@@ -25,6 +25,8 @@ import SampleBrowser, { formatLength, groupByKind } from '@/pages/live/sample-br
 import { chainTargetKey, useFactory } from '@/pages/live/use-factory'
 import { useFactoryPreview, type FactoryPreview } from '@/pages/live/use-factory-preview'
 
+import { undescribedControls } from './info-coverage'
+
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
@@ -847,6 +849,49 @@ describe('PatchBrowser', () => {
     fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'tuba' } })
     expect(screen.getByTestId('preset-list').textContent).toBe('No match.')
   })
+
+  it('says in the info view what every control does', () => {
+    // Nothing picked: the filter, the Preview cell, the jump cells, and a group folded.
+    const idle = setup({ jump: true, onPreviewModeChange: vi.fn() })
+    expect(undescribedControls(idle.container)).toEqual([])
+    fireEvent.click(screen.getAllByTestId('preset-group')[0])
+    expect(undescribedControls(idle.container)).toEqual([])
+    idle.unmount()
+
+    // A row picked while it is loaded and sounds, another rendering, made rows with their ×, a failed load.
+    const busy = setup({
+      made: MADE,
+      onDelete: vi.fn(),
+      jump: true,
+      previewMode: true,
+      onPreviewModeChange: vi.fn(),
+      loadedOn: on('warm'),
+      previewingId: 'warm',
+      renderingId: 'glass',
+      previewSec: 4,
+      error: 'It would not load',
+    })
+    busy.pick('warm')
+    expect(undescribedControls(busy.container)).toEqual([])
+    busy.unmount()
+
+    // One row loading, and nowhere to load to.
+    const held = setup({ loadingId: 'felt', canLoad: false })
+    held.pick('felt')
+    expect(undescribedControls(held.container)).toEqual([])
+    held.unmount()
+
+    // Before audio has started, then a filter that nothing matches.
+    const silent = setup({ enabled: false, jump: true })
+    silent.pick('glass')
+    expect(undescribedControls(silent.container)).toEqual([])
+    fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'tuba' } })
+    expect(undescribedControls(silent.container)).toEqual([])
+    silent.unmount()
+
+    // An empty bank.
+    expect(undescribedControls(setup({ rows: [] }).container)).toEqual([])
+  })
 })
 
 describe('PresetBrowser and ChainBrowser', () => {
@@ -1209,6 +1254,75 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(chainTargetKey('instrument', { sampleId: 7, name: 'Rain', colour: null })).toBe('instrument')
     expect(chainTargetKey('sound', { sampleId: 7, name: 'Rain', colour: null })).toBe('sound:7')
     expect(chainTargetKey('sound', null)).toBe('sound:none')
+  })
+
+  it('says in the info view what every control of both lists does', () => {
+    const made: PresetPatch = { ...PRESETS[SINE_PRESETS.length], id: 'made-warm-tape-pad', name: 'Warm tape pad' }
+    const presets = render(
+      <PresetBrowser
+        enabled
+        loadedId={PRESETS[0].id}
+        loadingId={null}
+        preview={IDLE_PREVIEW}
+        error={null}
+        onLoad={() => {}}
+        onPreview={() => {}}
+        made={[made]}
+        onDelete={() => {}}
+        previewMode
+        onPreviewModeChange={() => {}}
+      />,
+    )
+    expect(undescribedControls(presets.container)).toEqual([])
+    // A preset picked: the footer with Audition and Load onto Keys.
+    fireEvent.click(screen.getAllByTestId('preset-pick')[0])
+    expect(undescribedControls(presets.container)).toEqual([])
+    presets.unmount()
+
+    // A preset waiting for an instrument that is still loading.
+    const waiting = render(
+      <PresetBrowser
+        enabled
+        canLoad={false}
+        loadedId={null}
+        loadingId={null}
+        preview={IDLE_PREVIEW}
+        error="It would not load"
+        onLoad={() => {}}
+        onPreview={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getAllByTestId('preset-pick')[0])
+    expect(undescribedControls(waiting.container)).toEqual([])
+    waiting.unmount()
+
+    // Onto Keys with a chain loaded there and picked: the Onto bar, the rows, the footer with the chain's effects.
+    const two = CHAINS.find((chain) => chain.effects.length > 1)!
+    chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'instrument', { instrument: two.id })
+    expect(undescribedControls(document.body)).toEqual([])
+    fireEvent.click(
+      within(screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === two.id)!).getByTestId('chain-pick'),
+    )
+    expect(screen.getByTestId('chain-steps')).toBeTruthy()
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+
+    // Onto Strokes with the sound named, onto Mic, and onto Strokes with no sound to go onto.
+    chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'sound')
+    fireEvent.click(screen.getAllByTestId('chain-pick')[0])
+    expect(screen.getByTestId('chain-onto-sound')).toBeTruthy()
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+
+    chains(null, 'input')
+    fireEvent.click(screen.getAllByTestId('chain-pick')[0])
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+
+    chains(null, 'sound')
+    fireEvent.click(screen.getAllByTestId('chain-pick')[0])
+    expect(screen.getByTestId('chain-needs-sound')).toBeTruthy()
+    expect(undescribedControls(document.body)).toEqual([])
   })
 })
 
@@ -1586,6 +1700,67 @@ describe('SampleBrowser with the factory bank', () => {
     fireEvent.click(screen.getByTestId('browser-mode-samples'))
     expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-selected')).toBe('true')
   })
+
+  it('says in the info view what every control does', () => {
+    const [first, second] = FACTORY_SAMPLE_ITEMS
+    // The factory sounds under their kind: one the brush, one sounding, the Preview cell beside the filter.
+    const view = factory({
+      brushSampleId: second.id,
+      brushColours: new Map([[second.id, 3]]),
+      playingSampleId: first.id,
+      previewMode: true,
+      onPreviewModeChange: () => {},
+    })
+    expect(screen.getByTestId('sample-footer')).toBeTruthy()
+    expect(undescribedControls(view.container)).toEqual([])
+    // A group folded, then a filter typed, which holds the folds.
+    fireEvent.click(screen.getAllByTestId('sample-group')[0])
+    expect(undescribedControls(view.container)).toEqual([])
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: first.name } })
+    expect(undescribedControls(view.container)).toEqual([])
+    view.unmount()
+
+    // Before audio has started.
+    const silent = factory({ enabled: false })
+    expect(undescribedControls(silent.container)).toEqual([])
+    silent.unmount()
+
+    // The three lists behind their tabs, with the preset and chain lists the page puts in the pane.
+    const lists = factory({
+      presets: (
+        <PresetBrowser
+          enabled
+          loadedId={null}
+          loadingId={null}
+          preview={IDLE_PREVIEW}
+          error={null}
+          onLoad={() => {}}
+          onPreview={() => {}}
+        />
+      ),
+      chains: (
+        <ChainBrowser
+          enabled
+          channel="master"
+          onChannelChange={() => {}}
+          sound={null}
+          loadedOn={{}}
+          loadingId={null}
+          preview={IDLE_PREVIEW}
+          error={null}
+          onLoad={() => {}}
+          onPreview={() => {}}
+        />
+      ),
+    })
+    expect(undescribedControls(lists.container)).toEqual([])
+    fireEvent.click(screen.getByTestId('browser-mode-presets'))
+    expect(screen.getAllByTestId('preset-row').length).toBeGreaterThan(0)
+    expect(undescribedControls(lists.container)).toEqual([])
+    fireEvent.click(screen.getByTestId('browser-mode-chains'))
+    expect(screen.getAllByTestId('chain-row').length).toBeGreaterThan(0)
+    expect(undescribedControls(lists.container)).toEqual([])
+  })
 })
 
 describe('useFactoryPreview', () => {
@@ -1786,10 +1961,12 @@ describe('useFactory', () => {
   function setup(initial: { channel?: DeviceChannel; sound?: ActiveSound | null } = {}) {
     const engine = fakeEngine()
     const engineRef = { current: engine as unknown as LiveEngine }
+    const instrumentLoaded = vi.fn()
     const calls = {
       onChannelChange: vi.fn(),
       onSoundNeeded: vi.fn(),
-      onInstrumentLoading: vi.fn(),
+      onInstrumentLoading: vi.fn((_deviceId: string) => instrumentLoaded),
+      instrumentLoaded,
       onPresetLoaded: vi.fn(),
       onPreviewStart: vi.fn(),
     }
@@ -1899,10 +2076,12 @@ describe('useFactory', () => {
   })
 
   it('loads a preset, shows the Instrument channel, and unmarks it when the instrument changes', async () => {
-    const { engine, hook, onChannelChange, onInstrumentLoading, onPresetLoaded } = setup()
+    const { engine, hook, onChannelChange, onInstrumentLoading, instrumentLoaded, onPresetLoaded } = setup()
     await act(() => hook.result.current.loadPreset(preset))
     expect(engine.loadPreset).toHaveBeenCalledWith(preset, undefined)
-    expect(onInstrumentLoading.mock.calls).toEqual([[preset.instrument.deviceId], [null]])
+    // The load says which instrument it is loading, and ends the turn it was given.
+    expect(onInstrumentLoading.mock.calls).toEqual([[preset.instrument.deviceId]])
+    expect(instrumentLoaded).toHaveBeenCalledTimes(1)
     expect(onPresetLoaded).toHaveBeenCalledWith()
     expect(onChannelChange).toHaveBeenCalledWith('instrument')
     expect(hook.result.current.presetId).toBe(preset.id)

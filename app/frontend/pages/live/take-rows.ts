@@ -35,6 +35,46 @@ function overlapSec(
   return total
 }
 
+/** A stretch of the loop a stroke would cover. */
+export interface RowSpan {
+  startSec: number
+  durationSec: number
+}
+
+/**
+ * The top row for a phrase that lands as several strokes (it ran past the end
+ * of the loop): the first band free for all of them, so the phrase stays on
+ * one line; on a full field the band with the least in the way. A stroke
+ * that only meets one by `meetSec` or less is not in the way: the two
+ * crossfade there, as sections of one playing are cut to.
+ */
+export function phraseRow(
+  strokes: readonly Placed[],
+  spans: readonly RowSpan[],
+  fieldRows: number = ROOM_ROWS,
+  rows: number = TAKE_ROWS,
+  meetSec = 0,
+): number {
+  const bands = Math.max(1, Math.floor(Math.max(rows, fieldRows) / rows))
+  let best = 0
+  let least = Infinity
+  for (let band = 0; band < bands; band += 1) {
+    const row = band * rows
+    let inTheWay = 0
+    for (const { startSec, durationSec } of spans) {
+      const endSec = Math.min(LOOP_LENGTH_SEC, startSec + Math.max(0, durationSec))
+      const met = overlapSec(strokes, row, rows, startSec, endSec)
+      if (met > meetSec) inTheWay += met
+    }
+    if (inTheWay === 0) return row
+    if (inTheWay < least) {
+      least = inTheWay
+      best = row
+    }
+  }
+  return best
+}
+
 /**
  * The top row for a take that runs from `startSec` for `durationSec`: the
  * first band with nothing in the way, counted in bands of `rows` from the

@@ -1,11 +1,13 @@
 /**
  * Central live-page shortcut map — single source of truth for the handler,
- * the `?` cheat sheet and the keys the buttons' titles name.
+ * the cheat sheet, the keys the buttons' titles name and the key the info
+ * view prints under what a control does.
  *
  * The keys are Ableton Live's wherever Live has a key for what the app does
  * (docs/shortcuts.md lists them side by side). Where Live has none (the
  * select and erase tools, the chord control, the sheet itself) the app keeps
- * a key of its own that Live leaves free.
+ * a key of its own that Live leaves free. `?` shows and hides the info view,
+ * as it does in Live, so the sheet sits on Mod+/.
  *
  * Letters work as they do in Live: with the computer keyboard on (M), the
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
@@ -23,6 +25,7 @@ export type ShortcutAction =
   | 'marker.previous'
   | 'marker.next'
   | 'marker.rename'
+  | 'transport.keep'
   | 'loop.toggle'
   | 'view.follow'
   | 'view.zoomIn'
@@ -32,6 +35,7 @@ export type ShortcutAction =
   | 'view.settings'
   | 'view.midiMap'
   | 'view.keyMap'
+  | 'view.info'
   | 'browser.focusFilter'
   | 'keyboard.toggle'
   | 'keyboard.octaveDown'
@@ -184,6 +188,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'marker.previous': ',',
   'marker.next': '.',
   'marker.rename': 'Mod+R',
+  'transport.keep': 'Mod+Shift+C',
   'loop.toggle': 'Mod+L',
   'view.follow': 'Mod+Shift+F',
   'view.zoomIn': '+',
@@ -193,11 +198,12 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'view.settings': 'Mod+,',
   'view.midiMap': 'Mod+M',
   'view.keyMap': 'Mod+K',
+  'view.info': '?',
   'browser.focusFilter': 'Mod+F',
   'keyboard.toggle': 'M',
   'keyboard.octaveDown': 'Z',
   'keyboard.octaveUp': 'X',
-  'overlay.shortcuts': '?',
+  'overlay.shortcuts': 'Mod+/',
   'overlay.dismiss': 'Esc',
   'tool.select': '1',
   'tool.paint': '2',
@@ -243,6 +249,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Shift+Space', description: 'Continue play / pause at current playhead' },
       { keys: 'Home', description: 'Put the playhead at the start (Fn+← on a Mac laptop)' },
       { keys: 'F9', description: 'Record the live input onto the field / stop recording' },
+      {
+        keys: 'Mod+Shift+C',
+        description: 'Keep what was just played as a stroke, with nothing armed (Live\'s Capture MIDI)',
+      },
+      { keys: '`', description: 'Keep, on one key: the key left of 1', own: true },
       { keys: 'Mod+L', description: 'Toggle arrangement loop' },
       {
         keys: 'Click the ruler or the open field',
@@ -324,7 +335,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         own: true,
       },
       { keys: 'Mod+,', description: 'Open the settings' },
-      { keys: '?', description: 'Show keyboard shortcuts', own: true },
+      { keys: '?', description: 'Show or hide the info view: what the control under the pointer does' },
+      { keys: 'Mod+/', description: 'Show keyboard shortcuts', own: true },
       { keys: 'Esc', description: 'Dismiss overlays / blur active control' },
     ],
   },
@@ -471,6 +483,12 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
 
   // "?" can arrive as Shift+/ depending on layout — accept both key and code.
   if (bareKey(event) && (event.key === '?' || (event.code === 'Slash' && event.shiftKey))) {
+    return 'view.info'
+  }
+  // The sheet is the app's own: Mod+/ is free in Live and in the browsers. On
+  // the layouts that type "/" shifted, shift comes with the key; by place it
+  // must be bare, or Mod+Shift+/ would take the sheet from "?" on a US board.
+  if (mod && !event.altKey && (event.key === '/' || (event.code === 'Slash' && !event.shiftKey))) {
     return 'overlay.shortcuts'
   }
 
@@ -502,6 +520,9 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
   if (bareKey(event) && (event.code === 'Minus' || event.code === 'NumpadSubtract')) {
     return 'view.zoomOut'
   }
+
+  // Keep on one key: the key left of 1, by place, which Live leaves free.
+  if (bareKey(event) && !event.shiftKey && event.code === 'Backquote') return 'transport.keep'
 
   // The tools Live has no key for sit on the digits, which no note key uses;
   // 0 is Live's own, the activator of what is selected.
@@ -553,6 +574,8 @@ export function resolveShortcutAction(event: KeyEventDescriptor): ShortcutAction
       if (letter === 'z') return 'history.redo'
       // Export Audio/Video.
       if (letter === 'r') return 'session.export'
+      // Capture MIDI: what was just played is kept, with nothing armed.
+      if (letter === 'c') return 'transport.keep'
       return null
     }
     switch (letter) {
@@ -647,6 +670,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'transport.continue':
     case 'transport.home':
     case 'transport.record':
+    case 'transport.keep':
     case 'loop.toggle':
     case 'view.follow':
     case 'view.mixer':
@@ -674,6 +698,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'view.zoomIn':
     case 'view.zoomOut':
     case 'view.zoomAll':
+    case 'view.info':
     case 'keyboard.toggle':
     case 'tool.select':
     case 'tool.paint':

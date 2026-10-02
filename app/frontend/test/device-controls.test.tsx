@@ -14,7 +14,10 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defaultLiveControls, liveControl } from '@/audio/live-controls'
-import LiveInputControls, { type LiveInputState } from '@/pages/live/live-input-controls'
+import LiveInputControls, {
+  type LiveInputSource,
+  type LiveInputState,
+} from '@/pages/live/live-input-controls'
 import ReverbControls, {
   DEFAULT_REVERB_SETTINGS,
   MasterControls,
@@ -22,6 +25,8 @@ import ReverbControls, {
   reverbSettingsFrom,
   type ReverbSettings,
 } from '@/pages/live/reverb-controls'
+
+import { undescribedControls } from './info-coverage'
 
 afterEach(cleanup)
 
@@ -175,6 +180,19 @@ describe('ReverbControls (kit Knob + DeviceFrame)', () => {
     expect(slider('reverb-mix').disabled).toBe(false)
     expect(valueOf('reverb-mix')).toBe(0.6)
   })
+
+  it('says in the info view what every control does, on, bypassed and before audio has started', () => {
+    const { container } = render(<Harness />)
+    expect(undescribedControls(container)).toEqual([])
+    // Bypassed: the knobs are locked, and still say what they are.
+    fireEvent.click(screen.getByTestId('device-reverb-power'))
+    expect(slider('reverb-mix').disabled).toBe(true)
+    expect(undescribedControls(container)).toEqual([])
+    cleanup()
+
+    const idle = render(<Harness enabled={false} />)
+    expect(undescribedControls(idle.container)).toEqual([])
+  })
 })
 
 describe('MasterControls (kit Fader)', () => {
@@ -204,6 +222,15 @@ describe('MasterControls (kit Fader)', () => {
 
     fireEvent.doubleClick(fader)
     expect(valueOf('master-gain')).toBe(0.8)
+  })
+
+  it('says in the info view what every control does, with audio and before it has started', () => {
+    const { container } = render(<Harness master />)
+    expect(undescribedControls(container)).toEqual([])
+    cleanup()
+
+    const idle = render(<Harness master enabled={false} />)
+    expect(undescribedControls(idle.container)).toEqual([])
   })
 })
 
@@ -261,6 +288,19 @@ describe('LiveInputControls (kit Knob + DeviceFrame)', () => {
     expect(onLevelChange).toHaveBeenLastCalledWith(0.99)
     fireEvent.keyDown(slider('live-input-pan'), { key: 'ArrowUp' })
     expect(onPanChange).toHaveBeenLastCalledWith(0.01)
+  })
+
+  it('says in the info view what every control does, with the input off and on', () => {
+    const off = renderInput({})
+    expect(undescribedControls(off.container)).toEqual([])
+    cleanup()
+
+    const on = renderInput({ enabled: true, deviceLabel: 'USB Interface' })
+    expect(undescribedControls(on.container)).toEqual([])
+    cleanup()
+
+    const asking = renderInput({ busy: true })
+    expect(undescribedControls(asking.container)).toEqual([])
   })
 })
 
@@ -329,6 +369,51 @@ describe('LiveInputControls monitor, measure and latency readout', () => {
     expect(screen.getByTestId('latency-input').textContent).toBe('—')
     expect(screen.getByTestId('latency-round-trip').textContent).toBe('not measured')
     expect(screen.getByTestId('live-input-error').textContent).toBe('No loopback')
+  })
+
+  it('says in the info view what every control does, with a device to choose and without', () => {
+    const panel = () => screen.getByTestId('device-live-input')
+    renderPanel()
+    expect(undescribedControls(panel())).toEqual([])
+    cleanup()
+
+    renderPanel({ measuring: true, measureError: 'No loopback' })
+    expect(undescribedControls(panel())).toEqual([])
+    cleanup()
+
+    // The page's panel: the device, its channels, how takes are recorded and the tape loop.
+    const source: LiveInputSource = {
+      devices: [{ id: 'usb', label: 'USB Interface' }],
+      deviceId: 'usb',
+      onDeviceChange: vi.fn(),
+      mode: 'stereo',
+      onModeChange: vi.fn(),
+      channelCount: 2,
+      recordWet: true,
+      onRecordWetChange: vi.fn(),
+      layerFadeDb: 0,
+      onLayerFadeChange: vi.fn(),
+      compensation: { sec: 0.0184, source: 'measured' },
+      readLevel: () => 0,
+    }
+    renderPanel({ source })
+    expect(screen.getByTestId('live-input-device-select')).toBeTruthy()
+    expect(undescribedControls(panel())).toEqual([])
+    cleanup()
+
+    // One channel, recorded dry, with the takes placed by an estimate, and the input off.
+    renderPanel({
+      input: { ...on, enabled: false, deviceLabel: null },
+      source: {
+        ...source,
+        channelCount: 1,
+        recordWet: false,
+        layerFadeDb: 3,
+        compensation: { sec: 0.03, source: 'estimated' },
+      },
+    })
+    expect((screen.getByTestId('live-input-mode-left') as HTMLButtonElement).disabled).toBe(true)
+    expect(undescribedControls(panel())).toEqual([])
   })
 })
 

@@ -18,6 +18,11 @@
 // a stroke. Its channels are shaped first (`input-format.ts`): a stereo pair
 // as it is, or one input played from both sides.
 //
+// A second capture is always on (`keep-buffer.ts`): one channel (the synth by
+// default, or the input, the clips group, or the whole mix after the plate)
+// runs into a buffer that holds the last pass of the loop, so what was just
+// played can be kept as a stroke after the fact, with nothing armed.
+//
 // The synth track plays the app's sine core or any instrument in the device
 // registry, and every channel (synth, each brush track, the input, the
 // master) takes a chain of registry effects after the inserts listed above.
@@ -124,6 +129,8 @@ import {
   type InstrumentParams,
 } from './instrument'
 import { InputFormat, type InputMode } from './input-format'
+import { KEEP_SECTION_GAP_SEC } from './keep-plan'
+import { KeepBuffer, type KeepBufferOptions } from './keep-buffer'
 import { describeContextLatency, type ContextLatency } from './latency'
 import {
   measureRoundTrip,
@@ -248,6 +255,21 @@ export type LoopRecordingHandlers = Pick<
   placeOf?: (pass: number, startSec: number) => StandInPlace
 }
 
+/**
+ * The channel the keep buffer listens to: what the keys play (after the
+ * instrument's effects and level), the live input (as takes are recorded), all
+ * painted sound (the clips group, with every stroke's effects and room), or
+ * the whole mix as it leaves the master.
+ */
+export type KeepSource = 'keys' | 'input' | 'strokes' | 'mix'
+export const KEEP_SOURCES: readonly KeepSource[] = ['keys', 'input', 'strokes', 'mix']
+
+/** What the page hands the keep buffer; the engine supplies the rest of `KeepBufferOptions`. */
+export type KeepHandlers = Pick<KeepBufferOptions, 'onGhost'> & {
+  /** The round trip the live input's capture is moved earlier by, as takes are. */
+  inputLatencySec?: () => number
+}
+
 /** A stand-in's place is its stroke's clip's: only these four fields are read. */
 function standInPlace(place: StandInPlace): StandInPlace {
   const { gainDb, pan, lowpassHz, spaceDb } = place
@@ -344,6 +366,12 @@ export class LiveEngine {
   private loopRecorderValue: LoopRecorder | null = null
   // Takes are recorded after the input's effects and level unless asked for dry.
   private recordWetValue = true
+  // The capture that is always on, the buffer it rolls into, and what they listen to.
+  private keepRecorder: TakeRecorder | null = null
+  private keepBufferValue: KeepBuffer | null = null
+  private keepSourceValue: KeepSource = 'keys'
+  // True while the keep capture is one of the master's taps: the master hands out copies of its output itself.
+  private keepTapped = false
   // Layers playing their first repetition in place of their strokes, by take;
   // `strokeId` once the stroke is on the field.
   private readonly standIns = new Map<number, { bridge: TakeBridge; strokeId: string | null }>()
@@ -413,7 +441,7 @@ export class LiveEngine {
     this.stopFollowingPlugins = followNativeEdits(document, renderer, {
       label: (plugin, param) => `${plugin}: ${param}`,
       onStateError: (error) =>
-        console.warn('Ambient Live: a plug-in did not hand over its state', error),
+        console.warn('Ambient Town: a plug-in did not hand over its state', error),
     })
   }
 
@@ -487,7 +515,7 @@ export class LiveEngine {
     const renderer = loadScore(engine, document, {
       instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
       resolveSource: () => undefined,
-      onError: (error) => console.error('Ambient Live: the arrangement did not render', error),
+      onError: (error) => console.error('Ambient Town: the arrangement did not render', error),
     })
     await renderer.whenIdle()
 
@@ -544,6 +572,8 @@ export class LiveEngine {
     // Closed while the graph caught up: there is nothing left to tell of.
     if (this.renderer.isDisposed) return
     this.settleStandIns()
+    // A track that was rebuilt has a strip the keep buffer is not listening to yet.
+    this.tapKeep()
     // An instrument that was not there a moment ago (picked, undone back to) has not heard of the brush.
     const instrument = this.synth.device
     if (instrument !== this.fedInstrument) {
@@ -659,10 +689,16 @@ export class LiveEngine {
   }
 
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
+    // What is played is remembered with its sound, so the field can show the
+    // notes; a Keep waiting for the keys to ring out ends at the next one.
+    if (this.keepSourceValue === 'keys') {
+      this.keepBufferValue?.noteOn(noteId, 69 + 12 * Math.log2(frequency / 440), gain)
+    }
     this.synth.noteOn(noteId, frequency, gain)
   }
 
   noteOff(noteId: number): void {
+    if (this.keepSourceValue === 'keys') this.keepBufferValue?.noteOff(noteId)
     this.synth.noteOff(noteId)
   }
 
@@ -736,11 +772,12 @@ export class LiveEngine {
    * stay. The pick is an edit of the arrangement, so it is saved with it and
    * is one undo step, and the instrument that left rings out behind the new
    * one. Resolves true when this call swapped the instrument, false when it
-   * was the one already playing, a later pick took over, or something else
-   * holds the instrument. `params` are what the instrument starts on, and
-   * `state` a hosted plug-in's own state; without them it starts on its
-   * defaults. `author` is who picked it when that is not the person at the
-   * screen (an agent): the edit is theirs in the arrangement's history.
+   * was the one already playing and nothing comes with it, a later pick took
+   * over, or something else holds the instrument. `params` are what the
+   * instrument starts on, and `state` a hosted plug-in's own state; without
+   * them it starts on its defaults. `author` is who picked it when that is
+   * not the person at the screen (an agent): the edit is theirs in the
+   * arrangement's history.
    */
   async setInstrument(
     id: string,
@@ -748,13 +785,18 @@ export class LiveEngine {
     state?: string,
     author?: Author,
   ): Promise<boolean> {
+    // The instrument already playing is a no-op when the pick is the id
+    // alone; with params or state it still has to land, as a preset of the
+    // instrument coming in is picked while the track holds the one before it
+    // and the pick before it has already put that instrument on the score.
+    const idAlone = params === undefined && state === undefined
     const pick = ++this.instrumentPick
-    if (id === instrumentOf(this.document.score)?.deviceId) return false
+    if (idAlone && id === instrumentOf(this.document.score)?.deviceId) return false
     await this.proveInstrument(id)
     // A later pick was made while this one was tried: that one decides.
     if (pick !== this.instrumentPick) return false
     const playing = instrumentOf(this.document.score)
-    if (!playing || playing.deviceId === id) return false
+    if (!playing || (idAlone && playing.deviceId === id)) return false
     const name = this.engine.devices.describe(id).name
     const label = `Play ${name}`
     const applied = this.write(
@@ -1177,6 +1219,83 @@ export class LiveEngine {
     return this.loopRecorderValue
   }
 
+  // Keeping what was just played ---------------------------------------------------
+
+  /**
+   * The buffer that always holds the last pass of one channel, so what was
+   * just played can be kept after the fact. Made on first use (its capture
+   * worklet has to load) and kept; a second call hands back the same one
+   * with the new handlers ignored.
+   */
+  async keepBuffer(
+    handlers: KeepHandlers = {},
+    devices: TakeRecorderOptions = {},
+  ): Promise<KeepBuffer> {
+    if (this.keepBufferValue) return this.keepBufferValue
+    const recorder = await TakeRecorder.create(this.context, devices)
+    // Another call got there while the worklet loaded.
+    if (this.keepBufferValue) {
+      recorder.dispose()
+      return this.keepBufferValue
+    }
+    this.keepRecorder = recorder
+    this.keepBufferValue = new KeepBuffer({
+      context: this.context,
+      transport: this.engine.transport,
+      recorder,
+      // Sound made in the graph is heard as it is captured; the input arrives a round trip late.
+      latencySec: () =>
+        this.keepSourceValue === 'input' ? (handlers.inputLatencySec?.() ?? 0) : 0,
+      // A fold of the strokes or of the mix is one thing, however it paused.
+      sectionGapSec: () =>
+        this.keepSourceValue === 'strokes' || this.keepSourceValue === 'mix' ? Infinity : KEEP_SECTION_GAP_SEC,
+      ...(handlers.onGhost ? { onGhost: handlers.onGhost } : {}),
+    })
+    this.tapKeep()
+    return this.keepBufferValue
+  }
+
+  /** The channel the keep buffer listens to. */
+  get keepSource(): KeepSource {
+    return this.keepSourceValue
+  }
+
+  /** Points the keep buffer at another channel; what it held of the last one is let go. */
+  setKeepSource(source: KeepSource): void {
+    if (source === this.keepSourceValue) return
+    this.keepSourceValue = source
+    this.tapKeep()
+    this.keepBufferValue?.reset()
+  }
+
+  /** Points the keep capture at its channel, as that channel stands in the graph now. */
+  private tapKeep(): void {
+    const recorder = this.keepRecorder
+    if (!recorder) return
+    const source = this.keepSourceValue
+    if (source === 'mix') {
+      // After the plate and the master's own effects: the master hands out copies of that.
+      recorder.disconnect()
+      if (!this.keepTapped) this.engine.master.addTap(recorder.node)
+      this.keepTapped = true
+      return
+    }
+    if (this.keepTapped) this.engine.master.removeTap(recorder.node)
+    this.keepTapped = false
+    const node =
+      source === 'keys'
+        ? this.synth.strip.fader
+        : source === 'strokes'
+          ? this.clips.strip.fader
+          : !this.inputFormat
+            ? null
+            : this.recordWetValue
+              ? this.input.strip.fader
+              : this.inputFormat.output
+    if (node) recorder.connect(node)
+    else recorder.disconnect()
+  }
+
   /** Whether takes are recorded after the input's effects and level (the default) or as the input comes in. */
   get recordWet(): boolean {
     return this.recordWetValue
@@ -1336,6 +1455,8 @@ export class LiveEngine {
 
   /** Points the take recorder at the live input: after its effects and level, or straight off the input format. */
   private tapInput(): void {
+    // The keep buffer hears the input the way takes do.
+    if (this.keepSourceValue === 'input') this.tapKeep()
     const recorder = this.takeRecorder
     if (!recorder) return
     const format = this.inputFormat
@@ -1432,7 +1553,7 @@ export class LiveEngine {
   capturePluginState(): Promise<number> {
     return captureNativeState(this.document, this.renderer, {
       onError: (error) =>
-        console.warn('Ambient Live: a plug-in did not hand over its state', error),
+        console.warn('Ambient Town: a plug-in did not hand over its state', error),
     })
   }
 
@@ -1451,6 +1572,9 @@ export class LiveEngine {
     this.forgetStrokeEdits()
     this.loopRecorderValue?.dispose()
     this.takeRecorder?.dispose()
+    this.keepBufferValue?.dispose()
+    if (this.keepTapped && this.keepRecorder) this.engine.master.removeTap(this.keepRecorder.node)
+    this.keepRecorder?.dispose()
     for (const { bridge } of this.standIns.values()) bridge.stop()
     this.standIns.clear()
     this.standInHeads?.dispose()

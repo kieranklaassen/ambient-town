@@ -2,6 +2,10 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNo
 
 import { matchRanges } from './pick-search'
 
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { keyLine, keysLine } from './info-keys'
+
 // What the browser's three lists share: the play cell that leads a row, the
 // line that runs along a row while it sounds, the header a group folds under,
 // the search row with the Preview cell, the chips and kind cells under it, the
@@ -27,10 +31,12 @@ interface PlayCellProps {
   label: string
   title?: string
   testId?: string
+  /** What the cell does now, for the info view; its name there is Play, or Stop while the row sounds. */
+  info: string
 }
 
 /** The square cell that leads a row: play, or stop while the row sounds. */
-export function PlayCell({ playing, rendering = false, disabled, onClick, label, title, testId }: PlayCellProps) {
+export function PlayCell({ playing, rendering = false, disabled, onClick, label, title, testId, info }: PlayCellProps) {
   return (
     <button
       type="button"
@@ -45,6 +51,7 @@ export function PlayCell({ playing, rendering = false, disabled, onClick, label,
       className={`al-cell w-5 px-0 ${playing ? 'al-cell--on' : 'border-al-line'}`}
       data-testid={testId}
       data-state={rendering ? 'rendering' : playing ? 'playing' : 'idle'}
+      {...infoProps(playing || rendering ? 'Stop' : 'Play', info)}
     >
       {rendering ? (
         '…'
@@ -83,12 +90,27 @@ interface GroupHeaderProps {
   /** Left out, the group cannot be folded now (a filter shows every match). */
   onToggle?: () => void
   testId?: string
+  /** What the group holds, for the info view: a sentence after the one on folding. */
+  info?: string
 }
 
 /** A group's header: its name, how many rows it holds, and a click to fold it. */
-export function GroupHeader({ label, count, open, onToggle, testId }: GroupHeaderProps) {
+export function GroupHeader({ label, count, open, onToggle, testId, info }: GroupHeaderProps) {
   return (
-    <div className="sticky top-0 z-10 flex h-5 items-stretch border-b border-al-border bg-al-panel text-[10px] text-al-muted">
+    <div
+      className="sticky top-0 z-10 flex h-5 items-stretch border-b border-al-border bg-al-panel text-[10px] text-al-muted"
+      {...infoProps(
+        'Group',
+        infoText(
+          !onToggle
+            ? 'Stays open while a filter is typed, so every match shows. The number counts the matches in this group.'
+            : open
+              ? 'Folds the rows of this group away under its header. The number counts them, folded or not.'
+              : 'Opens this group again to show its rows. The number counts them, folded or not.',
+          info,
+        ),
+      )}
+    >
       <h3 className="flex min-w-0 flex-1 font-normal">
         <button
           type="button"
@@ -137,6 +159,8 @@ interface SearchRowProps extends PreviewModeProps {
   label: string
   testId: string
   countTestId: string
+  /** What the search looks through, for the info view. */
+  info: string
 }
 
 /**
@@ -144,7 +168,7 @@ interface SearchRowProps extends PreviewModeProps {
  * something is typed how many rows it found and the cell that clears it, and
  * the Preview cell last. Escape in the field clears it too.
  */
-export function SearchRow({ value, onChange, placeholder, shown, total, label, testId, countTestId, previewMode = false, onPreviewModeChange }: SearchRowProps) {
+export function SearchRow({ value, onChange, placeholder, shown, total, label, testId, countTestId, info, previewMode = false, onPreviewModeChange }: SearchRowProps) {
   const typed = value !== ''
   return (
     <div className="al-search flex h-5 shrink-0 border-b border-al-border bg-al-sunken" role="search">
@@ -173,10 +197,11 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
         autoComplete="off"
         spellCheck={false}
         data-testid={testId}
+        {...infoProps('Search', infoText(info, typed && 'Escape empties it.', keyLine('browser.focusFilter')))}
       />
       {typed && (
         <>
-          <span className="al-search__count shrink-0 items-center whitespace-nowrap px-1.5 font-mono text-[9px] text-al-muted" title="How many rows the search found, of all there are" data-testid={countTestId}>
+          <span className="al-search__count shrink-0 items-center whitespace-nowrap px-1.5 font-mono text-[9px] text-al-muted" title="How many rows the search found, of all there are" data-testid={countTestId} {...infoProps('Found', 'How many rows the search found, of all the list holds. The chips under the search say how many of them each one shows.')}>
             {shown} of {total}
           </span>
           <button
@@ -186,6 +211,7 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
             title="Clear the search (Escape)"
             className="al-cell w-5 border-l border-r-0 border-al-border px-0"
             data-testid={`${testId}-clear`}
+            {...infoProps('Clear search', infoText('Empties the search, so the list shows everything again.', keysLine('Escape')))}
           >
             ×
           </button>
@@ -199,6 +225,15 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
           title={previewMode ? 'Preview is on: a click on a row plays it as well as picking it. Click to turn it off.' : 'Preview is off: a click on a row only picks it, and its play cell still plays it. Click to turn it on.'}
           className={`al-cell al-search__preview border-l border-r-0 border-al-border text-[10px] ${previewMode ? 'al-cell--on' : ''}`}
           data-testid="preview-mode"
+          {...infoProps(
+            'Preview',
+            infoText(
+              previewMode
+                ? 'Makes a click on a row play it as well as pick it. It is on now: turn it off to pick rows in silence. The play cell at the start of a row plays it either way.'
+                : 'Makes a click on a row play it as well as pick it. It is off now, so a click only picks, and the play cell at the start of a row still plays it.',
+              'One setting for samples, presets and chains, remembered in this browser.',
+            ),
+          )}
         >
           Preview
         </button>
@@ -289,6 +324,13 @@ interface ScopeChipsProps {
   testId: string
 }
 
+/** What a chip's state adds to what it is, for the info view. */
+function scopeStateInfo(on: boolean, count: number, dead: boolean): string {
+  if (on) return `It is on: the list shows its ${countOf(count, 'row')}. One chip is on at a time.`
+  if (dead) return 'Nothing is behind it now, so it cannot be picked.'
+  return 'The number is how many rows it holds for what is typed. One chip is on at a time.'
+}
+
 /** The chips under the search: one is on at a time, each with how many rows it holds. They wrap where the pane is narrow. */
 export function ScopeChips({ chips, value, onChange, label, testId }: ScopeChipsProps) {
   return (
@@ -306,6 +348,7 @@ export function ScopeChips({ chips, value, onChange, label, testId }: ScopeChips
               title={title}
               className={`al-cell al-chip ${on ? 'al-cell--on' : ''}`}
               data-testid={`${testId}-${id}`}
+              {...infoProps(name, infoText(/[.!?]$/.test(title) ? title : `${title}.`, scopeStateInfo(on, count, empty ?? count === 0)))}
             >
               <span className="truncate">{name}</span>
               <span className="font-mono text-[9px] opacity-70" data-testid="chip-count">{count}</span>
@@ -352,6 +395,14 @@ export function KindCells({ kinds, value, onChange, label, testId, cellTestId }:
               title={on ? `Showing ${name} alone. Click to show every kind again.` : count === 0 ? `No ${name} here now` : `Show ${name} alone`}
               className={`al-cell al-kind ${on ? 'al-cell--on' : ''}`}
               data-testid={cellTestId(key)}
+              {...infoProps(
+                name,
+                on
+                  ? `The list shows ${name} alone. Another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`
+                  : count === 0
+                    ? `Nothing of this kind is left by the search and the chip that is on, so there is nothing to show.`
+                    : `Narrows the list to ${name} alone; another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`,
+              )}
             >
               <span className="truncate">{name}</span>
               <span className="font-mono text-[9px] opacity-70" data-testid="kind-count">{count}</span>
@@ -386,6 +437,15 @@ export function StarCell({ on, onToggle, name, testId }: StarCellProps) {
       title={on ? 'Starred: it is listed under Starred. Click to take the star off.' : 'Star it, to find it again under Starred'}
       className={`al-cell al-star w-5 border-r-0 px-0 ${on ? 'al-star--on' : ''}`}
       data-testid={testId}
+      {...infoProps(
+        on ? 'Starred' : 'Star',
+        infoText(
+          on
+            ? `${name} is starred: it is listed under the Starred chip. A press takes the star off.`
+            : `Stars ${name}, to find it again under the Starred chip.`,
+          'The star neither picks the row nor plays it. Stars are remembered in this browser.',
+        ),
+      )}
     >
       <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round">
         <path d="M5 0.9L6.25 3.6L9.2 3.95L7 5.95L7.6 8.9L5 7.4L2.4 8.9L3 5.95L0.8 3.95L3.75 3.6Z" />
@@ -412,6 +472,10 @@ export function MoreRow({ count, where, onShowAll, testId }: MoreRowProps) {
       title="Show every match: switches to All and keeps what is typed"
       className="flex h-5 w-full items-center justify-between gap-1.5 border-b border-al-line pl-[26px] pr-1.5 text-left text-[10px] text-al-dim hover:bg-al-raised hover:text-al-text"
       data-testid={testId}
+      {...infoProps(
+        'More matches',
+        `The search found ${count} more ${where}, which the chip that is on leaves out. A press switches to All and keeps what is typed.`,
+      )}
     >
       <span className="min-w-0 truncate">{count} more {where}</span>
       <span className="al-list__aside shrink-0 text-al-muted">show all</span>
@@ -420,9 +484,9 @@ export function MoreRow({ count, where, onShowAll, testId }: MoreRowProps) {
 }
 
 /** The foot of a list: what the picked row is, under a rule, with its action last. */
-export function ListFooter({ children, testId }: { children: ReactNode; testId?: string }) {
+export function ListFooter({ children, testId, infoTitle, info }: { children: ReactNode; testId?: string; infoTitle: string; info: string }) {
   return (
-    <div className="flex shrink-0 flex-col border-t border-al-rule bg-al-panel" data-testid={testId}>
+    <div className="flex shrink-0 flex-col border-t border-al-rule bg-al-panel" data-testid={testId} {...infoProps(infoTitle, info)}>
       {children}
     </div>
   )

@@ -33,6 +33,7 @@ import SessionControls, { SignInCell, type SessionPanel } from '@/pages/live/ses
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
 
+import { undescribedControls } from './info-coverage'
 import { memoryTakeShelf, tone } from './take-shelf'
 
 afterEach(() => {
@@ -859,6 +860,87 @@ describe('Open', () => {
     kept.delete(1)
     await act(async () => void (await page.sessions.remove(1)))
     expect(page.sessions.sessions.map((saved) => saved.id)).toEqual([2])
+  })
+})
+
+describe('the info view', () => {
+  /** What the info view would say with the pointer on the element with this test id. */
+  const said = (testId: string) => screen.getByTestId(testId).getAttribute('data-lm-info') ?? ''
+  // The page's other button is this file's own, there to be pressed outside a panel.
+  const missing = () =>
+    undescribedControls(document.body).filter((name) => name !== '[data-testid="elsewhere"]')
+
+  it('says what New and the saved mark do where there is no server', () => {
+    setup()
+    expect(missing()).toEqual([])
+    expect(said('session-new')).toMatch(/^Starts a new session/)
+    expect(said('save-state')).toMatch(/^The session is kept in this browser/)
+    fireEvent.click(screen.getByTestId('session-new'))
+    expect(missing()).toEqual([])
+    expect(said('new-session-confirm-button')).toMatch(/This cannot be undone\.$/)
+    cleanup()
+
+    setup({ saveState: 'failed' })
+    expect(missing()).toEqual([])
+    expect(said('save-state')).toMatch(/^The browser would not store the session/)
+  })
+
+  it('says, signed out, that Open and Save ask for a sign-in, and what each field of it is', () => {
+    const { server } = fakeServer({ signedIn: false })
+    setup({ server })
+    expect(missing()).toEqual([])
+    expect(said('session-open')).toMatch(/asks you to sign in first/)
+    expect(said('session-save')).toMatch(/asks you to sign in first/)
+    for (const cell of ['session-open', 'session-save', 'sign-in']) {
+      fireEvent.click(screen.getByTestId(cell))
+      expect(screen.getByTestId('sign-in-form')).toBeTruthy()
+      expect(missing(), cell).toEqual([])
+    }
+  })
+
+  it('says, signed in, what Save, the name, a copy and each row of Open do, and what they ask', async () => {
+    const { server } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    expect(missing()).toEqual([])
+    expect(said('session-save')).toMatch(/^Asks for a name/)
+    expect(said('save-state')).toMatch(/is not in your account yet/)
+
+    // Never saved: Save asks for a name.
+    fireEvent.click(screen.getByTestId('session-save'))
+    expect(missing()).toEqual([])
+    expect(said('save-session-submit')).toMatch(/^Type a name first/)
+    type('save-session-name', 'Rain study')
+    expect(said('save-session-submit')).toMatch(/^Saves what is on the field to your account/)
+    fireEvent.click(screen.getByTestId('save-session-submit'))
+    await waitFor(() => expect(page.sessions.current?.name).toBe('Rain study'))
+
+    // Saved under a name: the cell saves over it, and the name opens the panel to rename or copy.
+    expect(missing()).toEqual([])
+    expect(said('session-save')).toMatch(/^Saves what is on the field over “Rain study”/)
+    expect(said('save-state')).toMatch(/^“Rain study” is saved to your account/)
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    expect(said('save-state')).toMatch(/^“Rain study” has changed since it was saved/)
+    fireEvent.click(screen.getByTestId('save-state'))
+    expect(missing()).toEqual([])
+    expect(said('save-session-copy')).toMatch(/^A copy needs a name of its own/)
+    type('save-session-name', 'Rain, longer')
+    expect(said('save-session-copy')).toMatch(/^Leaves “Rain study” as it was last saved/)
+    expect(said('save-session-submit')).toMatch(/^Renames “Rain study” to this name/)
+    fireEvent.click(screen.getByText('Cancel'))
+
+    // Open: the rows, and what each asks before something is lost.
+    fireEvent.click(screen.getByTestId('session-open'))
+    await settle()
+    expect(missing()).toEqual([])
+    expect(said('saved-session-open')).toMatch(/^The session on the field/)
+    fireEvent.click(screen.getByTestId('saved-session-open'))
+    expect(missing()).toEqual([])
+    expect(said('saved-session-yes')).toMatch(/^Opens “Rain study” in place of what is on the field/)
+    fireEvent.click(screen.getByText('Cancel'))
+    fireEvent.click(screen.getByTestId('saved-session-delete'))
+    expect(missing()).toEqual([])
+    expect(said('saved-session-yes')).toMatch(/^Deletes “Rain study” from your account/)
   })
 })
 

@@ -150,7 +150,7 @@ describe('with the bridge running', () => {
     expect(await stdio.read()).toEqual({
       jsonrpc: '2.0',
       id: 2,
-      error: { code: -32603, message: 'The Ambient Live bridge answered 401.' },
+      error: { code: -32603, message: 'The Ambient Town bridge answered 401.' },
     })
     await stdio.end()
   })
@@ -166,7 +166,7 @@ describe('with no bridge', () => {
       result: {
         protocolVersion: '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ambient-live', title: 'Ambient Live', version: '1' },
+        serverInfo: { name: 'ambient-live', title: 'Ambient Town', version: '1' },
       },
     })
     stdio.send({ jsonrpc: '2.0', method: 'notifications/initialized' })

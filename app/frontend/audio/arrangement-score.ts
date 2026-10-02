@@ -138,7 +138,7 @@ function synthTrack(score: Score): ScoreInstrumentTrack {
 
 /** An arrangement with nothing painted: the clips group, the instrument and the loop. */
 export function createArrangementScore(): Score {
-  const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Live' })
+  const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Town' })
   score.transport.loop = { enabled: true, lengthSec: LOOP_LENGTH_SEC }
   score.transport.seed = NEW_PIECE_SEED
   score.groups = [

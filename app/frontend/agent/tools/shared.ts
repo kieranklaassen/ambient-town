@@ -29,7 +29,7 @@ export const AUDIO_OFF =
   'The audio engine is not there yet: it starts by itself when the page opens. Call start_audio to wait for it, or to try again if it failed.'
 
 export const AUDIO_HELD =
-  'The browser is holding sound back until the person clicks or presses a key anywhere in Ambient Live. Everything works meanwhile, but nothing is heard: ask them to click once.'
+  'The browser is holding sound back until the person clicks or presses a key anywhere in Ambient Town. Everything works meanwhile, but nothing is heard: ask them to click once.'
 
 export function needEngine(host: AgentHost): LiveEngine {
   return host.engine() ?? fail(AUDIO_OFF)

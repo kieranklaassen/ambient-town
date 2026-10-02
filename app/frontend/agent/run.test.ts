@@ -49,7 +49,7 @@ describe('runTool', () => {
   it('says the app is still opening while there is no host', async () => {
     const run = vi.spyOn(tool('set_theme'), 'run')
     const outcome = await runTool(null, 'set_theme', { theme: 'paper' }, 'script')
-    expect(outcome).toEqual({ ok: false, error: 'Ambient Live is still opening. Try again in a moment.' })
+    expect(outcome).toEqual({ ok: false, error: 'Ambient Town is still opening. Try again in a moment.' })
     expect(run).not.toHaveBeenCalled()
   })
 

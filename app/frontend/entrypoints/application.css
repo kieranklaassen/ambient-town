@@ -701,6 +701,100 @@
     border-radius: 999px;
   }
 
+  /* What was just played, still only in the keep buffer: a section's sound
+     drawn faint and dashed where it would land, its notes over it. The select
+     tool presses it anywhere; other tools reach the field through it and keep
+     it by its corner. Pressed, it firms up while its ring dies away. */
+  .al-keep-ghost {
+    position: absolute;
+    z-index: 2;
+    border-radius: 999px;
+    outline: 1px dashed var(--lm-muted);
+    outline-offset: 1px;
+    pointer-events: none;
+  }
+
+  .al-keep-ghost[data-newest='true'] {
+    outline-color: var(--lm-text);
+  }
+
+  .al-keep-ghost[data-pressable='true'] {
+    pointer-events: auto;
+    cursor: pointer;
+  }
+
+  .al-keep-ghost[data-pressable='true']:hover,
+  .al-keep-ghost[data-landing='true'] {
+    outline-style: solid;
+    outline-color: var(--lm-accent);
+  }
+
+  .al-keep-ghost__sound {
+    position: absolute;
+    inset: 0;
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  .al-keep-ghost[data-pressable='true']:hover .al-keep-ghost__sound,
+  .al-keep-ghost[data-landing='true'] .al-keep-ghost__sound {
+    opacity: 0.8;
+  }
+
+  .al-keep-ghost__notes {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  /* The corner that keeps the section, whatever the tool. */
+  .al-keep-ghost__keep {
+    position: absolute;
+    inset-block-start: -1px;
+    inset-inline-start: -1px;
+    display: grid;
+    place-items: center;
+    inline-size: 16px;
+    block-size: 14px;
+    padding: 0;
+    border: 1px solid var(--lm-border);
+    border-radius: 2px;
+    background-color: var(--lm-panel);
+    color: var(--lm-muted);
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .al-keep-ghost__keep:hover:not(:disabled),
+  .al-keep-ghost[data-pressable='true']:hover .al-keep-ghost__keep {
+    border-color: var(--lm-accent);
+    color: var(--lm-accent);
+  }
+
+  .al-keep-ghost__keep:disabled {
+    cursor: default;
+    color: var(--lm-accent);
+  }
+
+  /* The channel Keep listens to: a field one cell high beside its button. */
+  .al-keep-source {
+    inline-size: 4.25rem;
+    padding-inline: 4px 14px;
+    border-inline-end: 1px solid var(--lm-border);
+    background-color: transparent;
+    background-position: right 0 center;
+    background-size: 14px 14px;
+    color: var(--lm-muted);
+    cursor: pointer;
+  }
+
+  .al-keep-source:hover:not(:disabled) {
+    background-color: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
   /* A stroke an agent has proposed: the stroke it would be, as a ghost. A
      dashed ring, no fill and a faint wave say it is not on the field yet; it
      takes no pointer, so the tool in hand decides what a press on it means. */

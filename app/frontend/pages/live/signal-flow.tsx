@@ -4,6 +4,7 @@ import type { ChannelStrip } from '@kieranklaassen/live-mix'
 import {
   DeviceFrame,
   Meter,
+  infoProps,
   useStripMeter,
   type MeterSnapshot,
   type MeterSource,
@@ -24,6 +25,18 @@ export const SILENT_READING: MeterSnapshot = {
   hasLufs: false,
 }
 
+/** What the info view says about a connector, by what travels in it. */
+const FLOW_INFO: Record<FlowKind, { title: string; text: string }> = {
+  notes: {
+    title: 'Notes',
+    text: 'Carries notes from the block on the left to the one on the right: which keys are down and how hard, before any sound is made.',
+  },
+  audio: {
+    title: 'Audio',
+    text: 'Carries audio from the block on the left into the one on the right: the sound itself, as it is at this point of the chain.',
+  },
+}
+
 /**
  * The connector between two blocks: one cell wide, with an arrow in the title
  * row (`al-flow` in the stylesheet). It only points; the legend under the
@@ -35,6 +48,7 @@ export function Flow({ kind }: { kind: FlowKind }) {
       aria-hidden="true"
       className={`al-flow ${kind === 'notes' ? 'al-flow--notes' : ''}`}
       data-testid={`flow-${kind}`}
+      {...infoProps(FLOW_INFO[kind].title, FLOW_INFO[kind].text)}
     />
   )
 }
@@ -50,12 +64,25 @@ export function FlowLegend({ inline = false }: { inline?: boolean }) {
       className={`shrink-0 px-1.5 text-[10px] leading-4 text-al-muted ${inline ? 'flex h-5 items-center gap-1.5' : 'py-0.5'}`}
       data-testid="flow-legend"
       data-inline={inline || undefined}
+      {...infoProps('Arrows', 'What the two kinds of arrow between the blocks of a chain carry: notes or audio.')}
     >
-      <div className="flex h-4 items-center gap-1 overflow-hidden">
+      <div
+        className="flex h-4 items-center gap-1 overflow-hidden"
+        {...infoProps(
+          'Notes arrow',
+          'An arrow like this one carries notes: which keys are down and how hard. Notes run from the keyboard, MIDI, a Push and the chords as far as the instrument.',
+        )}
+      >
         <span className="al-arrow al-arrow--notes" />
         notes
       </div>
-      <div className="flex h-4 items-center gap-1 overflow-hidden">
+      <div
+        className="flex h-4 items-center gap-1 overflow-hidden"
+        {...infoProps(
+          'Audio arrow',
+          'An arrow like this one carries audio: the sound itself, from the instrument or the source of a channel through each effect to Out.',
+        )}
+      >
         <span className="al-arrow text-al-accent" />
         audio
       </div>
@@ -77,10 +104,13 @@ export function useStripLevel(strip: ChannelStrip | null): MeterSource | null {
 export function Level({
   source,
   label,
+  info,
   'data-testid': testId,
 }: {
   source: MeterSource | null
   label: string
+  /** Which signal the bar measures, for the info view. */
+  info?: string
   'data-testid'?: string
 }) {
   const shared = {
@@ -88,6 +118,7 @@ export function Level({
     bars: ['peak'],
     showReadout: false,
     label,
+    info,
     'data-testid': testId,
   } as const
   return source ? <Meter {...shared} source={source} /> : <Meter {...shared} reading={SILENT_READING} />
@@ -104,16 +135,28 @@ export function OutBlock({
   channel,
   name,
   level,
+  sends = `the ${name} channel`,
   onShowMaster,
 }: {
   channel: string
   name: string
   level: MeterSource | null
+  /** Whose audio leaves here, as the info view says it; left out, the channel by its name. */
+  sends?: string
   /** Left out on the Master: its audio goes to the speakers. */
   onShowMaster?: () => void
 }) {
   return (
-    <DeviceFrame title="Out" className="w-[100px] shrink-0" data-testid="device-out">
+    <DeviceFrame
+      title="Out"
+      info={
+        onShowMaster
+          ? 'The end of the chain. What leaves here is added to the other channels in the Master.'
+          : 'The end of the Master chain and of the whole signal path. What leaves here is what you hear.'
+      }
+      className="w-[100px] shrink-0"
+      data-testid="device-out"
+    >
       {onShowMaster ? (
         <button
           type="button"
@@ -121,16 +164,36 @@ export function OutBlock({
           onClick={onShowMaster}
           className={LINK}
           data-testid="flow-to-master"
+          {...infoProps(
+            'To Master',
+            'Shows the Master channel, where this audio goes next: every channel is added together there and passes the reverb.',
+          )}
         >
           To Master
         </button>
       ) : (
-        <p className={`${LINE} text-al-muted`} data-testid="flow-to-speakers">
+        <p
+          className={`${LINE} text-al-muted`}
+          data-testid="flow-to-speakers"
+          {...infoProps(
+            'Speakers',
+            'The Master goes to the audio output of the computer: the speakers or headphones. No block comes after it.',
+          )}
+        >
           Speakers
         </p>
       )}
       <div className="flex h-5 items-center px-1.5">
-        <Level source={level} label={`${name} output level`} data-testid={`out-level-${channel}`} />
+        <Level
+          source={level}
+          label={`${name} output level`}
+          info={
+            onShowMaster
+              ? `The peak level ${sends} sends on to the Master, after its effects.`
+              : 'The peak level of the Master as it leaves for the speakers, after the reverb and the master effects.'
+          }
+          data-testid={`out-level-${channel}`}
+        />
       </div>
     </DeviceFrame>
   )
@@ -145,7 +208,12 @@ export function InBlock<Id extends string>({
   onShow: (id: Id) => void
 }) {
   return (
-    <DeviceFrame title="In" className="w-[100px] shrink-0" data-testid="device-in">
+    <DeviceFrame
+      title="In"
+      info="The start of the Master chain: the audio of every other channel arrives here and is added together."
+      className="w-[100px] shrink-0"
+      data-testid="device-in"
+    >
       {sources.map(({ id, label }) => (
         <button
           key={id}
@@ -154,6 +222,10 @@ export function InBlock<Id extends string>({
           onClick={() => onShow(id)}
           className={LINK}
           data-testid={`flow-in-${id}`}
+          {...infoProps(
+            `${label} channel`,
+            `Shows the ${label} channel with its own chain: one of the channels that play into the Master.`,
+          )}
         >
           {label}
         </button>
@@ -162,7 +234,22 @@ export function InBlock<Id extends string>({
   )
 }
 
-/** The hint a channel shows in place of its blocks. */
-export function Hint({ children }: { children: ReactNode }) {
-  return <p className="w-60 shrink-0 p-1.5 text-[10px] leading-4 text-al-dim">{children}</p>
+/** The hint a channel shows in place of its blocks; `info` is what the info view adds to it. */
+export function Hint({
+  children,
+  infoTitle,
+  info,
+}: {
+  children: ReactNode
+  infoTitle?: string
+  info?: string
+}) {
+  return (
+    <p
+      className="w-60 shrink-0 p-1.5 text-[10px] leading-4 text-al-dim"
+      {...(info ? infoProps(infoTitle ?? null, info) : {})}
+    >
+      {children}
+    </p>
+  )
 }

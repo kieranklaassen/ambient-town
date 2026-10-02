@@ -13,6 +13,8 @@ import { memoryStorage } from '@/agent/testing'
 import { createLiveControlSurface } from '@/audio/live-controls'
 import MidiControls, { ALL_INPUTS, MIDI_STORAGE_KEY } from '@/pages/live/midi-controls'
 
+import { undescribedControls } from './info-coverage'
+
 interface FakePort {
   id: string
   name: string
@@ -258,6 +260,41 @@ describe('a MIDI keyboard', () => {
     send(pads, 0x90, 36, 100)
     expect(played.map((entry) => entry.slice(0, 5))).toEqual(['on 36'])
   })
+
+  it('says in the info view what every control does, before and after MIDI is connected', async () => {
+    const { unplug } = midi([port('1', 'Keystation 61')])
+    const { container } = render(block())
+    expect(screen.getByRole('button', { name: 'Connect MIDI' })).toBeTruthy()
+    expect(undescribedControls(container)).toEqual([])
+    await connect()
+    expect(options()).toEqual(['All inputs', 'Keystation 61', 'None'])
+    expect(undescribedControls(container)).toEqual([])
+    // With nothing plugged in the picker says so, and is still described.
+    await unplug(port('1', 'Keystation 61'))
+    expect(screen.getByText(/plays as soon as it is plugged in/)).toBeTruthy()
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('says in the info view what the button does while audio has not started, and after the browser refused', async () => {
+    midi([port('1', 'Keystation 61')])
+    const { container, rerender } = render(block({ enabled: false }))
+    expect((screen.getByRole('button', { name: 'Connect MIDI' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(undescribedControls(container)).toEqual([])
+
+    Object.defineProperty(navigator, 'requestMIDIAccess', {
+      value: async () => {
+        throw new Error('SecurityError')
+      },
+      configurable: true,
+    })
+    rerender(block())
+    await connect()
+    const refused = screen.getByTestId('midi-status')
+    expect(refused.textContent).toMatch(/MIDI permission denied/)
+    // The note is no control, and has its entry all the same.
+    expect(refused.getAttribute('data-lm-info')).toBeTruthy()
+    expect(undescribedControls(container)).toEqual([])
+  })
 })
 
 describe('coming back', () => {
@@ -317,6 +354,16 @@ describe('coming back', () => {
     expect(allowed.browser.asked).toBe(1)
     expect(picker().value).toBe(ALL_INPUTS)
   })
+
+  it('says in the info view what the picker does when MIDI came back by itself', async () => {
+    const storage = memoryStorage()
+    storage.setItem(MIDI_STORAGE_KEY, JSON.stringify({ connected: true, input: 'Pads' }))
+    midi([port('1', 'Keystation 61'), port('2', 'Pads')], 'granted')
+    const { container } = render(block({ storage }))
+    await settle()
+    expect(picker().value).toBe('2')
+    expect(undescribedControls(container)).toEqual([])
+  })
 })
 
 describe('next to a Push', () => {
@@ -363,5 +410,14 @@ describe('next to a Push', () => {
     await settle()
     expect(picker().value).toBe('1')
     expect(live.onmidimessage).not.toBeNull()
+  })
+
+  it('says in the info view what the picker does, and that a connected Push is left out of it', async () => {
+    midi([port('1', 'Ableton Push 3 Live Port'), port('3', 'Pads')])
+    const { container } = render(block({ hidePort: (name) => parsePushPortName(name) !== null }))
+    await connect()
+    expect(options()).toEqual(['All inputs', 'Pads', 'None'])
+    expect(undescribedControls(container)).toEqual([])
+    expect(picker().getAttribute('data-lm-info')).toMatch(/Push/)
   })
 })

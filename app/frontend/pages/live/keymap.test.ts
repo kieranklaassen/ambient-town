@@ -113,6 +113,26 @@ describe('resolveShortcutAction', () => {
     expect(shouldPreventDefault('view.keyMap')).toBe(true)
   })
 
+  it('keeps what was just played on Live\'s Capture MIDI, and on the key left of 1', () => {
+    expect(
+      resolveShortcutAction(event({ key: 'C', code: 'KeyC', metaKey: true, shiftKey: true })),
+    ).toBe('transport.keep')
+    expect(
+      resolveShortcutAction(event({ key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })),
+    ).toBe('transport.keep')
+    // One key, by its place on the keyboard, whatever the computer keyboard plays.
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: '`', code: 'Backquote', computerKeys }))).toBe('transport.keep')
+    }
+    expect(resolveShortcutAction(event({ key: '§', code: 'Backquote' }))).toBe('transport.keep')
+    // Copy stays the browser's, and a tilde is not Keep.
+    expect(resolveShortcutAction(event({ key: 'c', code: 'KeyC', metaKey: true }))).not.toBe('transport.keep')
+    expect(resolveShortcutAction(event({ key: '~', code: 'Backquote', shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '`', code: 'Backquote', typing: true }))).toBeNull()
+    expect(shouldPreventDefault('transport.keep')).toBe(true)
+    expect(shortcutLabel('transport.keep', true)).toBe('⌘+Shift+C')
+  })
+
   it('loops on Mod+L, and leaves a bare L and F to the notes', () => {
     expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', metaKey: true }))).toBe('loop.toggle')
     expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', ctrlKey: true }))).toBe('loop.toggle')
@@ -300,11 +320,24 @@ describe('resolveShortcutAction', () => {
     )
   })
 
-  it('maps ? and Shift+/ to overlay.shortcuts', () => {
-    expect(resolveShortcutAction(event({ key: '?', code: 'Slash', shiftKey: true }))).toBe(
+  it('maps ? and Shift+/ to view.info, as Live shows and hides its Info View', () => {
+    expect(resolveShortcutAction(event({ key: '?', code: 'Slash', shiftKey: true }))).toBe('view.info')
+    expect(resolveShortcutAction(event({ key: '?', code: 'Slash' }))).toBe('view.info')
+    expect(resolveShortcutAction(event({ key: '?', code: 'Slash', shiftKey: true, typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '?', code: 'Slash', shiftKey: true, overlayOpen: true }))).toBeNull()
+  })
+
+  it('maps Mod+/ to overlay.shortcuts, the app\'s own key for the sheet', () => {
+    expect(resolveShortcutAction(event({ key: '/', code: 'Slash', metaKey: true }))).toBe('overlay.shortcuts')
+    expect(resolveShortcutAction(event({ key: '/', code: 'Slash', ctrlKey: true }))).toBe('overlay.shortcuts')
+    expect(resolveShortcutAction(event({ key: '/', code: 'Slash' }))).not.toBe('overlay.shortcuts')
+    expect(resolveShortcutAction(event({ key: '?', code: 'Slash', ctrlKey: true, shiftKey: true }))).not.toBe(
       'overlay.shortcuts',
     )
-    expect(resolveShortcutAction(event({ key: '?', code: 'Slash' }))).toBe('overlay.shortcuts')
+    // German and the layouts like it type "/" on Shift+7.
+    expect(resolveShortcutAction(event({ key: '/', code: 'Digit7', ctrlKey: true, shiftKey: true }))).toBe(
+      'overlay.shortcuts',
+    )
   })
 
   it('suppresses shortcuts while typing except Escape', () => {
@@ -438,6 +471,7 @@ describe('shouldPreventDefault', () => {
 
   it('leaves the tool and stroke keys their default', () => {
     for (const action of [
+      'view.info',
       'tool.select',
       'tool.paint',
       'tool.erase',
@@ -472,6 +506,7 @@ describe('SHORTCUT_HELP', () => {
       'transport.continue',
       'transport.home',
       'transport.record',
+      'transport.keep',
       'loop.toggle',
       'view.follow',
       'view.zoomAll',
@@ -537,6 +572,14 @@ describe('SHORTCUT_HELP', () => {
     for (const keys of ['1 / 2 / 3 / 4', 'Delete', '0', 'Mod+D', 'Alt+drag']) {
       expect(entry(keys)?.deferred, keys).toBeUndefined()
     }
+  })
+
+  it('lists the info view on ?, and the sheet on a key of the app\'s own', () => {
+    expect(entry('?')?.description).toContain('info view')
+    expect(entry('?')?.own).toBeUndefined()
+    expect(entry('Mod+/')).toMatchObject({ description: 'Show keyboard shortcuts', own: true })
+    expect(shortcutKeys('view.info')).toBe('?')
+    expect(shortcutKeys('overlay.shortcuts')).toBe('Mod+/')
   })
 
   it('shows Mod+D with the platform modifier', () => {
