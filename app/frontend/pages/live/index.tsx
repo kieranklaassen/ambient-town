@@ -123,6 +123,7 @@ import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useRenderCount } from './use-render-count'
+import { useStrokeAge } from './use-stroke-age'
 import { useTakes } from './use-takes'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { paneVars } from './workstation-layout'
@@ -198,6 +199,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     key: scale,
     chords: chordSetup,
     depth,
+    age,
     canUndo,
     canRedo,
     saveState,
@@ -423,6 +425,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     resetSchedule,
     adoptEngine,
   } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+
+  // Strokes left alone sink through the room and fade, a step each time the loop comes round.
+  useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
   // Play picks the view up again: following that was waiting follows from here.
   useEffect(() => {
@@ -1797,6 +1802,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
+              age={age}
+              onAgeChange={(rows) => arrangement.setAge(rows)}
               mixShown={stripView === 'mix'}
               onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
             />

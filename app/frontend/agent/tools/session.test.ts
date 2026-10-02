@@ -49,6 +49,7 @@ describe('get_state', () => {
       strokes: 0,
       fieldRows: 24,
       depth: 1,
+      ageRows: 0,
       sounds: [],
       canUndo: false,
       canRedo: false,

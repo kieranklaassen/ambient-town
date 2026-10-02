@@ -17,11 +17,23 @@
 //   off         a reversed stroke's offset into the sound as it plays (the
 //               clip's own offset names the part of the source instead)
 //   pending     laid down before the sound was decoded
+//   mute        the user muted it (the clip's own `muted` is this, or that
+//               the stroke has aged away)
+//   gone        it aged away (`stroke-age.ts`): off the field and silent,
+//               but still in the document until the next edit takes it out
 //
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
 // stroke moved. So is how much a stroke's height on the field does to its
-// sound (the depth, `paint-depth.ts`).
+// sound (the depth, `paint-depth.ts`), and how fast strokes left alone sink
+// through the room and fade (`stroke-age.ts`).
+//
+// Age is the one thing that changes strokes without anyone's hand on them,
+// so it is written as the app's own amendment: no undo step, and nothing an
+// undo step refers to is taken out by it. A stroke that has aged away stays
+// in the document as a muted clip marked `gone`; the next edit a person
+// makes takes those clips out as part of its own step, and opening a saved
+// arrangement drops them.
 //
 // Some clip fields and one lane are derived from the strokes: the fades
 // after crossfades, the gain from the brush size, the stroke's level and the
@@ -46,6 +58,7 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import {
+  AGE_META,
   CHORDS_META,
   DEPTH_META,
   KEY_META,
@@ -62,6 +75,7 @@ import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
+import { DEFAULT_AGE_ROWS, ageStrokes, clampAgeRows, type AgeRows } from './stroke-age'
 import { applySourceDuration, effectiveFades, type ClipFades } from './timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
@@ -87,6 +101,10 @@ interface Paint {
   pending: boolean
   /** A reversed stroke's own offset; null on a clip that carries none. */
   offsetSec: number | null
+  /** The user muted it. */
+  muted: boolean
+  /** It aged away: not on the field any more. */
+  gone: boolean
 }
 
 function finite(value: JsonValue | undefined, fallback: number): number {
@@ -124,7 +142,14 @@ function paintOf(clip: Clip): Paint {
     fixedLength: paint.fixed === true,
     pending: paint.pending === true,
     offsetSec: typeof paint.off === 'number' ? Math.max(0, paint.off) : null,
+    muted: paint.mute === true,
+    gone: paint.gone === true,
   }
+}
+
+/** True for the clip of a stroke that aged away. */
+function isGone(clip: Clip): boolean {
+  return paintOf(clip).gone
 }
 
 function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined): SampleRegion {
@@ -144,7 +169,8 @@ function strokeOf(clip: Clip, sampleId: number, source: ScoreSource | undefined)
     row: paint.row,
     rows: paint.rows,
     gainDb: paint.gainDb,
-    muted: clip.muted === true,
+    // The field's own word for it: the clip is also muted once its stroke has aged away.
+    muted: paint.muted,
     reversed,
     automation: paint.automation,
     fixedLength: paint.fixedLength,
@@ -172,13 +198,18 @@ function sourceOf(score: Score, sampleId: number): ScoreSource | undefined {
   return score.sources.find((source) => source.id === id)
 }
 
-/** Every stroke in the document, in stacking order: the last one draws on top. */
+/**
+ * Every stroke on the field, in stacking order: the last one draws on top.
+ * One that aged away is not among them.
+ */
 export function strokesOf(score: Score): SampleRegion[] {
   const stacked: { z: number; stroke: SampleRegion }[] = []
   for (const { sampleId, track } of brushTracksOf(score)) {
     const source = sourceOf(score, sampleId)
     for (const clip of track.clips) {
-      stacked.push({ z: paintOf(clip).z, stroke: cachedStroke(clip, sampleId, source) })
+      const paint = paintOf(clip)
+      if (paint.gone) continue
+      stacked.push({ z: paint.z, stroke: cachedStroke(clip, sampleId, source) })
     }
   }
   return stacked
@@ -211,7 +242,7 @@ export function soundsOf(score: Score): ArrangementSound[] {
       colour: meta.colour ?? null,
       local: meta.local === true,
       durationSec: source?.durationSec ?? null,
-      strokes: track.clips.length,
+      strokes: track.clips.filter((clip) => !isGone(clip)).length,
     }
   })
 }
@@ -223,6 +254,13 @@ export function depthAmountOf(score: Score): number {
     return DEFAULT_DEPTH_AMOUNT
   }
   return typeof entry.amount === 'number' ? clampDepthAmount(entry.amount) : DEFAULT_DEPTH_AMOUNT
+}
+
+/** How many rows a stroke left alone sinks each time the loop comes round: none until the piece is told to age. */
+export function ageRowsOf(score: Score): AgeRows {
+  const entry = score.meta?.[AGE_META]
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return DEFAULT_AGE_ROWS
+  return typeof entry.rows === 'number' ? clampAgeRows(entry.rows) : DEFAULT_AGE_ROWS
 }
 
 // Strokes into the document -------------------------------------------------------
@@ -238,6 +276,7 @@ function paintMeta(stroke: SampleRegion, z: number): JsonObject {
   if (stroke.fixedLength) paint.fixed = true
   if (stroke.reversed) paint.off = stroke.offsetSec
   if (stroke.sourceDurationSec == null) paint.pending = true
+  if (stroke.muted) paint.mute = true
   return paint
 }
 
@@ -303,6 +342,19 @@ function sameBreakpoints(a: readonly Breakpoint[], b: readonly Breakpoint[]): bo
   )
 }
 
+/** The clip of a stroke that has just aged away: silent, and off the field. */
+function goneOp(track: string, clip: Clip): Operation {
+  const paint = clip.meta?.paint
+  const kept: JsonObject =
+    typeof paint === 'object' && paint !== null && !Array.isArray(paint) ? paint : {}
+  return {
+    type: 'clip.update',
+    track,
+    id: clip.id,
+    patch: { muted: true, meta: { ...clip.meta, paint: { ...kept, gone: true } } },
+  }
+}
+
 /**
  * The operations that make the document hold exactly `next`: strokes added,
  * removed and changed on their sounds' tracks, with the crossfades and level
@@ -310,11 +362,17 @@ function sameBreakpoints(a: readonly Breakpoint[], b: readonly Breakpoint[]): bo
  * sound in `next` needs its track first (`soundOps`); strokes of a sound
  * without one are left out. `depth` is the depth the clips are written for:
  * the document's own, unless the same edit is changing it.
+ *
+ * `aged` names the strokes missing from `next` because they aged away with
+ * this change: their clips stay, muted and marked `gone`, so an undo step
+ * that names one still finds it. The clips of strokes that aged away earlier
+ * are left as they are (`sweepOps` takes them out).
  */
 export function arrangementOps(
   score: Score,
   next: readonly SampleRegion[],
   depth: number = depthAmountOf(score),
+  aged?: ReadonlySet<string>,
 ): Operation[] {
   const ops: Operation[] = []
   const fades = effectiveFades(next)
@@ -344,7 +402,12 @@ export function arrangementOps(
     const wantedIds = new Set(wanted.map((clip) => clip.id))
     const current = new Map(track.clips.map((clip) => [clip.id, clip]))
     for (const clip of track.clips) {
-      if (!wantedIds.has(clip.id)) ops.push({ type: 'clip.remove', track: track.id, id: clip.id })
+      if (wantedIds.has(clip.id) || isGone(clip)) continue
+      ops.push(
+        aged?.has(clip.id)
+          ? goneOp(track.id, clip)
+          : { type: 'clip.remove', track: track.id, id: clip.id },
+      )
     }
     for (const clip of wanted) {
       const existing = current.get(clip.id)
@@ -361,6 +424,22 @@ export function arrangementOps(
     const breakpoints = laneOrder(automationBreakpoints(strokes))
     if (!sameBreakpoints(lane.breakpoints, breakpoints)) {
       ops.push({ type: 'lane.setBreakpoints', id: lane.id, breakpoints })
+    }
+  }
+  return ops
+}
+
+/**
+ * The operations that take the clips of strokes that aged away out of the
+ * document. They ride in the next step a person makes, where undoing that
+ * step puts them back for the steps before it; the app's own amendments
+ * never remove them.
+ */
+export function sweepOps(score: Score): Operation[] {
+  const ops: Operation[] = []
+  for (const { track } of brushTracksOf(score)) {
+    for (const clip of track.clips) {
+      if (isGone(clip)) ops.push({ type: 'clip.remove', track: track.id, id: clip.id })
     }
   }
   return ops
@@ -392,6 +471,8 @@ export interface ArrangementSnapshot {
   chords: ChordSetup
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
+  /** How many rows a stroke left alone sinks each time the loop comes round; 0 keeps them. */
+  age: AgeRows
   canUndo: boolean
   canRedo: boolean
 }
@@ -441,6 +522,29 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
 /** The gesture depth changes share when no other one is open. */
 const DEPTH_GESTURE = 'depth'
 
+/** True when nothing a person can change on a stroke differs between the two. */
+function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
+  if (a === b) return true
+  return (
+    a.sampleId === b.sampleId &&
+    a.startSec === b.startSec &&
+    a.durationSec === b.durationSec &&
+    a.offsetSec === b.offsetSec &&
+    a.fadeInSec === b.fadeInSec &&
+    a.fadeOutSec === b.fadeOutSec &&
+    a.row === b.row &&
+    a.rows === b.rows &&
+    a.gainDb === b.gainDb &&
+    a.muted === b.muted &&
+    a.reversed === b.reversed &&
+    (a.automation === b.automation ||
+      (a.automation.length === b.automation.length &&
+        a.automation.every(
+          ([t, value], index) => t === b.automation[index][0] && value === b.automation[index][1],
+        )))
+  )
+}
+
 /**
  * The page's handle on the arrangement. Edits hand it the strokes as they
  * should be; it writes the difference to the document. A user's edit is an
@@ -451,6 +555,12 @@ export class Arrangement {
   readonly document: ScoreDocument
   private gesture: string | null = null
   private gestureCount = 0
+  /**
+   * The strokes painted or changed since the loop last came round. They sit
+   * the next pass of age out. Not saved: a piece that is opened starts
+   * with every stroke left alone.
+   */
+  private readonly touched = new Set<string>()
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
@@ -458,6 +568,7 @@ export class Arrangement {
 
   constructor(score: Score = createArrangementScore()) {
     this.document = new ScoreDocument(score)
+    this.tidy()
     this.settle()
   }
 
@@ -491,6 +602,7 @@ export class Arrangement {
       key: this.keyEntry.of(score),
       chords: this.chordsEntry.of(score),
       depth: depthAmountOf(score),
+      age: ageRowsOf(score),
       canUndo,
       canRedo,
     }
@@ -503,6 +615,7 @@ export class Arrangement {
       previous.key === next.key &&
       previous.chords === next.chords &&
       previous.depth === next.depth &&
+      previous.age === next.age &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
     this.snapshotValue = unchanged ? previous : next
@@ -535,10 +648,13 @@ export class Arrangement {
    * undo step; inside one, every commit until `endGesture` is the same step.
    */
   commit(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+    this.touch(this.strokes, next)
     this.prepare(next)
     // `also` rides in the same step: what an edit changes besides the strokes.
-    const ops = [...arrangementOps(this.document.score, next), ...also]
-    if (ops.length === 0) return
+    const changes = [...arrangementOps(this.document.score, next), ...also]
+    if (changes.length === 0) return
+    // And so does clearing out the strokes that have aged away since the last one.
+    const ops = [...changes, ...sweepOps(this.document.score)]
     const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
     if (this.gesture) {
       this.document.apply(op, { gesture: this.gesture, label })
@@ -616,6 +732,43 @@ export class Arrangement {
   }
 
   /**
+   * How fast strokes age: the rows one left alone sinks each time the loop
+   * comes round, 0 to keep them where they are. An undo step, like the depth.
+   */
+  setAge(rows: number): void {
+    const age = clampAgeRows(rows)
+    if (age === ageRowsOf(this.document.score)) return
+    this.setMeta(AGE_META, { rows: age }, 'Change age', true)
+  }
+
+  /**
+   * The loop came round `passes` times: every stroke that was not painted or
+   * changed since it last did sinks a step for each, and one that reaches
+   * the back wall fades there until it is gone (`stroke-age.ts`). Nothing
+   * happens while the piece keeps its strokes. Not an undo step: undo and
+   * redo go on stepping through what a person did, and the strokes they
+   * leave untouched stay as old as they have grown. Returns the ids of the
+   * strokes that aged away.
+   */
+  age(passes = 1): readonly string[] {
+    const whole = Math.floor(passes)
+    if (whole <= 0) return []
+    // The pass is over for a piece that keeps its strokes too: what was
+    // touched during it is not still touched when the piece is told to age.
+    const touched = new Set(this.touched)
+    this.touched.clear()
+    const score = this.document.score
+    const rows = ageRowsOf(score)
+    if (rows <= 0) return []
+    const aged = ageStrokes(settledStrokes(score), rows, touched, whole)
+    this.amend(
+      arrangementOps(score, aged.strokes, depthAmountOf(score), new Set(aged.gone)),
+      'Age',
+    )
+    return aged.gone
+  }
+
+  /**
    * The steps undo would take back, oldest first, each by the number the
    * document gave it. Whoever made a step can find it here again later, and
    * count how many undos reach it.
@@ -626,15 +779,20 @@ export class Arrangement {
 
   undo(): boolean {
     this.endGesture()
+    const before = this.strokes
     const undone = this.document.undo() !== null
     if (undone) this.settle()
+    // What an undo puts back was just handled: it sits the next pass of age out.
+    if (undone) this.touch(before, this.strokes)
     return undone
   }
 
   redo(): boolean {
     this.endGesture()
+    const before = this.strokes
     const redone = this.document.redo() !== null
     if (redone) this.settle()
+    if (redone) this.touch(before, this.strokes)
     return redone
   }
 
@@ -671,12 +829,52 @@ export class Arrangement {
     }
   }
 
+  /** Marks the strokes of `next` that are new or differ from `before` as touched since the loop last came round. */
+  private touch(before: readonly SampleRegion[], next: readonly SampleRegion[]): void {
+    if (before === next) return
+    const was = new Map(before.map((stroke) => [stroke.id, stroke]))
+    for (const stroke of next) {
+      const earlier = was.get(stroke.id)
+      if (!earlier || !sameStroke(earlier, stroke)) this.touched.add(stroke.id)
+    }
+  }
+
+  /**
+   * Run once on a document just opened, before there is anything to undo.
+   * Strokes that had aged away are dropped for good. And a stroke muted in an
+   * arrangement saved before the mute was written with what the field knows
+   * gets it written there, so that from here on a muted clip with no such
+   * word is one that aged away and was brought back.
+   */
+  private tidy(): void {
+    const ops: Operation[] = []
+    for (const { track } of brushTracksOf(this.document.score)) {
+      for (const clip of track.clips) {
+        const paint = paintOf(clip)
+        if (paint.gone) continue
+        if (clip.muted === true && !paint.muted) {
+          const raw = clip.meta?.paint
+          const kept: JsonObject =
+            typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : {}
+          ops.push({
+            type: 'clip.update',
+            track: track.id,
+            id: clip.id,
+            patch: { meta: { ...clip.meta, paint: { ...kept, mute: true } } },
+          })
+        }
+      }
+    }
+    this.amend([...sweepOps(this.document.score), ...ops], 'Open')
+  }
+
   /**
    * Brings the derived parts of the document back in line with its strokes.
    * An undo or redo restores clips as they were written, which can predate
    * what the app has learned since (a decoded length, a neighbour's
-   * crossfade); this re-derives them. It only ever updates clips and lanes
-   * that exist, so it never gets in the way of a later undo.
+   * crossfade, that the stroke had aged away); this re-derives them. It only
+   * ever updates clips and lanes that exist, so it never gets in the way of
+   * a later undo.
    */
   private settle(): void {
     const score = this.document.score
