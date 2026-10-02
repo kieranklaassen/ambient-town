@@ -927,6 +927,93 @@ describe('PatchBrowser', () => {
     // An empty bank.
     expect(undescribedControls(setup({ rows: [] }).container)).toEqual([])
   })
+
+  describe('with more rows than it draws at first', () => {
+    // A first group that fills the first lot of rows exactly, then two small groups.
+    const BROAD = [
+      { id: 'pad', label: 'Pads' },
+      { id: 'keys', label: 'Keys' },
+      { id: 'bell', label: 'Bells' },
+    ]
+    const many = (): PatchRow<Patch>[] => [
+      ...Array.from({ length: ROWS_AT_A_TIME }, (_, at) => ({ patch: patch(`pad-${at}`, 'pad', `Pad ${at}`) })),
+      ...Array.from({ length: 3 }, (_, at) => ({ patch: patch(`key-${at}`, 'keys', `Key ${at}`) })),
+      ...Array.from({ length: 2 }, (_, at) => ({ patch: patch(`bell-${at}`, 'bell', `Bell ${at}`) })),
+    ]
+    const groupsShown = (container: HTMLElement) =>
+      [...container.querySelectorAll<HTMLElement>('section[data-group]')].map((section) => section.dataset.group)
+    const header = (container: HTMLElement, group: string) =>
+      within(container.querySelector<HTMLElement>(`section[data-group="${group}"]`)!).getByTestId('preset-group')
+
+    it('draws the first lot, counts what waits, and a press on the last row draws the next lot', () => {
+      const { container } = setup({ rows: many(), categories: BROAD })
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
+      expect(groupsShown(container)).toEqual(['bank-pad'])
+      expect(screen.getByTestId('preset-rest').textContent).toContain('5 more below')
+
+      fireEvent.click(screen.getByTestId('preset-rest'))
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME + 5)
+      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
+      expect(screen.queryByTestId('preset-rest')).toBeNull()
+    })
+
+    it('still shows a folded group that comes right after the rows that are drawn', () => {
+      const rows = many()
+      const { container, rerender } = setup({ rows, categories: BROAD })
+      fireEvent.click(screen.getByTestId('preset-rest'))
+      fireEvent.click(header(container, 'bank-keys'))
+      expect(header(container, 'bank-keys').getAttribute('aria-expanded')).toBe('false')
+
+      // The same rows handed over anew: the list starts from its first lot again, with Keys still folded.
+      const again = (next: PatchRow<Patch>[]) =>
+        rerender(
+          <PatchBrowser
+            noun="preset"
+            pickKey={soundKey}
+            rows={next}
+            categories={BROAD}
+            enabled
+            loadedOn={NOWHERE}
+            loadingId={null}
+            previewingId={null}
+            renderingId={null}
+            onLoad={() => {}}
+            onPreview={() => {}}
+            onStopPreview={() => {}}
+            loadLabel="Load onto Keys"
+            loadHint="Puts it on Keys"
+          />,
+        )
+      again([...rows])
+      expect(screen.getAllByTestId('preset-row')).toHaveLength(ROWS_AT_A_TIME)
+      // Keys draws no rows of its own, so its header is there; the two bells still wait.
+      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys'])
+      expect(screen.getByTestId('preset-rest').textContent).toContain('2 more below')
+
+      fireEvent.click(screen.getByTestId('preset-rest'))
+      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
+      fireEvent.click(header(container, 'bank-bell'))
+
+      // With both folded nothing waits, and neither header is lost.
+      again([...rows])
+      expect(groupsShown(container)).toEqual(['bank-pad', 'bank-keys', 'bank-bell'])
+      expect(screen.queryByTestId('preset-rest')).toBeNull()
+    })
+
+    it('does not draw a row again when another row is picked', () => {
+      const { container, pick } = setup({ rows: many(), categories: BROAD })
+      const first = container.querySelector<HTMLElement>('[data-patch-id="pad-0"]')!
+      const far = container.querySelector<HTMLElement>('[data-patch-id="pad-150"]')!
+      first.dataset.mark = 'kept'
+      far.dataset.mark = 'kept'
+      pick('pad-150')
+      // The same elements, not new ones, and only the picked one says so.
+      expect(container.querySelector('[data-patch-id="pad-0"]')).toBe(first)
+      expect(first.dataset.mark).toBe('kept')
+      expect(first.dataset.picked).toBeUndefined()
+      expect(container.querySelector<HTMLElement>('[data-patch-id="pad-150"]')!.dataset.picked).toBe('true')
+    })
+  })
 })
 
 describe('the packs in the Presets list', () => {
