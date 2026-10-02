@@ -14,6 +14,26 @@ export const MIN_AGENT_COLS = 12
 export const MIN_DEVICE_ROWS = 2
 export const MIN_TIMELINE_ROWS = 6
 
+/**
+ * A shell fewer cells across than this is narrow (a phone held upright, an
+ * iPad sharing its screen): the browser is a drawer over the field, the info
+ * view a strip above the bottom bar, and the top bar one row with a menu.
+ */
+export const NARROW_COLS = 36
+/**
+ * A shell fewer rows down than this is short (a phone on its side): the top
+ * bar is one row with a menu, and the bottom bar starts folded to one row.
+ */
+export const SHORT_ROWS = 28
+/** The bottom bar folded away: its one row says what it holds and opens it. */
+export const FOLDED_DEVICE_ROWS = 1
+/** The info view as a strip: its title row and three lines of text. */
+export const INFO_STRIP_ROWS = 4
+/** The browser as a drawer is at most this wide, */
+export const MAX_DRAWER_COLS = 16
+/** and leaves this much of the field showing beside it: a press there closes it. */
+export const DRAWER_MARGIN_COLS = 3
+
 export interface WorkstationSize {
   widthPx: number
   heightPx: number
@@ -29,6 +49,21 @@ export interface WorkstationPaneIntent {
   infoView?: boolean
   /** The rows the top bar's cells wrap onto at this width; absent means one. */
   headerRows?: number
+  /** Whether the browser shows: a pane beside the field, or a drawer over it in a narrow shell. Absent means it does. */
+  browser?: boolean
+  /** Whether the bottom bar is open; folded, it is one row. Absent means it is open. */
+  barOpen?: boolean
+}
+
+/** Where the browser is: a pane beside the field, a drawer over it, or put away. */
+export type BrowserPlace = 'pane' | 'drawer' | 'hidden'
+
+/** What kind of screen the shell has to fit. */
+export interface WorkstationForm {
+  /** Too few cells across for the browser beside the field. */
+  narrow: boolean
+  /** Too few rows down for the bottom bar under a field worth painting on. */
+  short: boolean
 }
 
 export interface WorkstationLayout {
@@ -50,6 +85,22 @@ export interface WorkstationLayout {
   infoCols: number
   colCount: number
   rowCount: number
+  narrow: boolean
+  short: boolean
+  /**
+   * The top bar is one row whatever its cells need: the first of them show,
+   * and the rest open under it as a menu, over the field.
+   */
+  menuBar: boolean
+  /** As a drawer the browser takes no columns from the field: `browserCols` is the drawer's width. */
+  browser: BrowserPlace
+  /** The bottom bar is open; folded, `deviceRows` is its one row. */
+  barOpen: boolean
+  /**
+   * The info view as a strip across a narrow shell, right above the bottom
+   * bar: its rows, taken from the field. 0 while it is hidden or in its corner.
+   */
+  infoRows: number
 }
 
 /** Fallback used before the shell is measured (SSR / first layout). */
@@ -66,6 +117,12 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   infoCols: 0,
   colCount: 48,
   rowCount: 30,
+  narrow: false,
+  short: false,
+  menuBar: false,
+  browser: 'pane',
+  barOpen: true,
+  infoRows: 0,
 }
 
 /** The header is one row of the module. */
@@ -142,6 +199,36 @@ export function storeInfoView(storage: StorageLike | null, shown: boolean): void
   }
 }
 
+/**
+ * A choice the person makes with a switch and finds again on the next visit:
+ * `'on'` or `'off'`, and nothing until it is made, so each kind of screen
+ * can start the way that suits it.
+ */
+export function readStoredSwitch(storage: StorageLike | null, key: string): boolean | null {
+  try {
+    const stored = storage?.getItem(key)
+    return stored === 'on' ? true : stored === 'off' ? false : null
+  } catch {
+    return null
+  }
+}
+
+export function storeSwitch(storage: StorageLike | null, key: string, on: boolean): void {
+  try {
+    storage?.setItem(key, on ? 'on' : 'off')
+  } catch {
+    // Storage full or blocked: the choice holds for this visit only.
+  }
+}
+
+/** Whether the browser pane shows beside the field. On a small screen it is not kept: there the browser starts put away. */
+export const BROWSER_STORAGE_KEY = 'ambient-live.browser'
+/** Whether the bottom bar is open, on a screen with the rows for it, and on a short one. */
+export const BAR_STORAGE_KEY = 'ambient-live.bottom-bar'
+export const SHORT_BAR_STORAGE_KEY = 'ambient-live.bottom-bar.short'
+/** Whether the info view shows as a strip in a narrow shell, where it starts hidden. */
+export const NARROW_INFO_STORAGE_KEY = 'ambient-live.info-view.narrow'
+
 /** 380px: a suggestion fits on one row of the agent pane. */
 export const DEFAULT_AGENT_COLS = 19
 
@@ -196,19 +283,45 @@ function clamp(value: number, min: number, max: number): number {
  * render, not a window that turns into one.
  */
 function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
-  const fallback = {
+  const fallback: WorkstationLayout = {
     ...FALLBACK_LAYOUT,
     infoCols: intent.infoView ? Math.min(FALLBACK_LAYOUT.browserCols, MAX_INFO_COLS) : 0,
+  }
+  // A browser that is put away gives the field its columns from the first render too.
+  if (intent.browser === false) {
+    fallback.browser = 'hidden'
+    fallback.timelineCol = 1
+    fallback.timelineCols = fallback.colCount
   }
   if ((intent.agentCols ?? 0) <= 0) return fallback
   const agentCols = clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, fallback.timelineCols - MIN_TIMELINE_COLS)
   return { ...fallback, agentCols, timelineCols: fallback.timelineCols - agentCols }
 }
 
+/** The shell's size in whole cells. A drawer needs no room beside the field, so the field's least is the least. */
+function countCells(size: WorkstationSize): { colCount: number; rowCount: number } {
+  return {
+    colCount: Math.max(MIN_TIMELINE_COLS, Math.floor(size.widthPx / size.cellPx)),
+    rowCount: Math.floor(size.heightPx / size.cellPx),
+  }
+}
+
+/** What kind of screen a shell of this size is. Before it is measured: neither narrow nor short. */
+export function workstationForm(size: WorkstationSize): WorkstationForm {
+  if (size.cellPx <= 0 || size.widthPx <= 0 || size.heightPx <= 0) return { narrow: false, short: false }
+  const { colCount, rowCount } = countCells(size)
+  return { narrow: colCount < NARROW_COLS, short: rowCount < SHORT_ROWS }
+}
+
 /**
  * Integer-cell placement for the shell: header, browser, field and bottom
  * bar, and the agent pane at the right of the field while it is docked.
  * Header + content + devices always consume every complete row in the viewport.
+ *
+ * A narrow or a short shell (a phone, an iPad sharing its screen) keeps the
+ * field in the middle and gives it the room: the top bar is one row with a
+ * menu, the browser is a drawer over the field, the info view a strip, and
+ * the bottom bar folds to one row.
  */
 export function layoutWorkstation(
   size: WorkstationSize,
@@ -217,45 +330,64 @@ export function layoutWorkstation(
   const cellPx = size.cellPx
   if (cellPx <= 0 || size.widthPx <= 0 || size.heightPx <= 0) return fallbackLayout(intent)
 
-  const colCount = Math.max(MIN_BROWSER_COLS + MIN_TIMELINE_COLS, Math.floor(size.widthPx / cellPx))
-  const rowCount = Math.floor(size.heightPx / cellPx)
-  // The top bar is as many rows as its cells wrap onto, while the field keeps its least under it.
-  const headerRows = clamp(
-    Math.round(intent.headerRows ?? HEADER_ROWS),
-    HEADER_ROWS,
-    Math.max(HEADER_ROWS, Math.min(MAX_HEADER_ROWS, rowCount - MIN_TIMELINE_ROWS - MIN_DEVICE_ROWS)),
-  )
-  const minBodyRows = MIN_TIMELINE_ROWS + MIN_DEVICE_ROWS
-  if (rowCount < headerRows + minBodyRows) return fallbackLayout(intent)
+  const { colCount, rowCount } = countCells(size)
+  const { narrow, short } = workstationForm(size)
+  const menuBar = narrow || short
+  // The top bar is as many rows as its cells wrap onto. A shell with rows to spare for that is never short.
+  const headerRows = menuBar
+    ? HEADER_ROWS
+    : clamp(Math.round(intent.headerRows ?? HEADER_ROWS), HEADER_ROWS, MAX_HEADER_ROWS)
+  if (rowCount < headerRows + MIN_TIMELINE_ROWS + FOLDED_DEVICE_ROWS) return fallbackLayout(intent)
+
+  const shown = intent.browser ?? true
+  const browser: BrowserPlace = !shown ? 'hidden' : narrow ? 'drawer' : 'pane'
+  const pane = browser === 'pane'
 
   // The agent pane docks only where the browser and the field keep their least beside it.
   const docked = (intent.agentCols ?? 0) > 0 && agentPaneFits(colCount)
-  const maxBrowserCols = colCount - MIN_TIMELINE_COLS - (docked ? MIN_AGENT_COLS : 0)
+  const maxBrowserCols = narrow
+    ? Math.max(MIN_BROWSER_COLS, Math.min(MAX_DRAWER_COLS, colCount - DRAWER_MARGIN_COLS))
+    : colCount - MIN_TIMELINE_COLS - (docked ? MIN_AGENT_COLS : 0)
   const browserCols = clamp(intent.browserCols, MIN_BROWSER_COLS, maxBrowserCols)
+  const paneCols = pane ? browserCols : 0
   const agentCols = docked
-    ? clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, colCount - MIN_TIMELINE_COLS - browserCols)
+    ? clamp(intent.agentCols ?? 0, MIN_AGENT_COLS, colCount - MIN_TIMELINE_COLS - paneCols)
     : 0
 
-  const maxDeviceRows = rowCount - headerRows - MIN_TIMELINE_ROWS
-  const deviceRows = clamp(intent.deviceRows, MIN_DEVICE_ROWS, maxDeviceRows)
+  // In a narrow shell the info view is a strip above the bottom bar, where there are rows for it.
+  const stripFits = rowCount - headerRows - FOLDED_DEVICE_ROWS - MIN_TIMELINE_ROWS >= INFO_STRIP_ROWS
+  const infoRows = intent.infoView && narrow && stripFits ? INFO_STRIP_ROWS : 0
+
+  // The bar is open only where the field keeps its least over it.
+  const maxDeviceRows = rowCount - headerRows - infoRows - MIN_TIMELINE_ROWS
+  const barOpen = (intent.barOpen ?? true) && maxDeviceRows >= MIN_DEVICE_ROWS
+  const deviceRows = barOpen ? clamp(intent.deviceRows, MIN_DEVICE_ROWS, maxDeviceRows) : FOLDED_DEVICE_ROWS
 
   const contentStart = headerRows + 1
-  const contentRows = rowCount - headerRows - deviceRows
-  const deviceStart = contentStart + contentRows
+  const contentRows = rowCount - headerRows - infoRows - deviceRows
+  const deviceStart = contentStart + contentRows + infoRows
 
   return {
     headerRows,
     browserCols,
-    timelineCol: browserCols + 1,
-    timelineCols: colCount - browserCols - agentCols,
+    timelineCol: paneCols + 1,
+    timelineCols: colCount - paneCols - agentCols,
     agentCols,
     contentStart,
     contentRows,
     deviceStart,
     deviceRows,
-    infoCols: intent.infoView ? Math.min(browserCols, MAX_INFO_COLS) : 0,
+    // The corner needs the bar's rows: beside a folded bar there is no room to say anything.
+    infoCols:
+      intent.infoView && !narrow && barOpen ? Math.min(pane ? browserCols : DEFAULT_BROWSER_COLS, MAX_INFO_COLS) : 0,
     colCount,
     rowCount,
+    narrow,
+    short,
+    menuBar,
+    browser,
+    barOpen,
+    infoRows,
   }
 }
 

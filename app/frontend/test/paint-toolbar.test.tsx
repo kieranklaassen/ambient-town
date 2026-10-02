@@ -92,6 +92,54 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
   return props
 }
 
+describe('PaintToolbar in a narrow shell', () => {
+  it('keeps the tools in one row and folds the piece\'s settings behind Piece', () => {
+    toolbar({ compact: true })
+    const bar = screen.getByTestId('tool-bar')
+    expect(bar.className).toContain('al-wrapbar')
+    for (const { tool } of PAINT_TOOLS) expect(screen.getByTestId(`tool-${tool}`)).toBeTruthy()
+    // Folded until asked for: the field has the rows.
+    const piece = screen.getByTestId('piece-toggle')
+    expect(piece.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByTestId('depth-field')).toBeNull()
+    expect(screen.queryByTestId('vibe-field')).toBeNull()
+    // The bottom bar goes between the Mix and a chain by its own rows there.
+    expect(screen.queryByTestId('mixer-toggle')).toBeNull()
+    expect(infoOf('piece-toggle')?.text).toContain('Opens what belongs to the whole piece')
+
+    fireEvent.click(piece)
+    expect(piece.getAttribute('aria-expanded')).toBe('true')
+    expect(piece.className).toContain('al-cell--on')
+    expect(screen.getByTestId('depth-field')).toBeTruthy()
+    expect(screen.getByTestId('vibe-field')).toBeTruthy()
+    // They start a row of their own under the tools.
+    expect(bar.querySelector('.al-wrapbar__break')).not.toBeNull()
+    expect(infoOf('piece-toggle')?.text).toContain('Folds away')
+    expect(undescribedControls(document.body)).toEqual([])
+
+    fireEvent.click(piece)
+    expect(screen.queryByTestId('depth-field')).toBeNull()
+  })
+
+  it('shows the row of the selected stroke only while there is one', () => {
+    toolbar({ compact: true })
+    expect(screen.queryByTestId('stroke-bar')).toBeNull()
+    cleanup()
+    toolbar({ compact: true, selected: stroke() })
+    expect(screen.getByTestId('stroke-bar')).toBeTruthy()
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is the two rows it always was on a wide one', () => {
+    toolbar()
+    expect(screen.queryByTestId('piece-toggle')).toBeNull()
+    expect(screen.getByTestId('depth-field')).toBeTruthy()
+    expect(screen.getByTestId('mixer-toggle')).toBeTruthy()
+    expect(screen.getByTestId('stroke-bar')).toBeTruthy()
+    expect(screen.getByTestId('tool-bar').querySelector('.al-wrapbar__break')).toBeNull()
+  })
+})
+
 describe('PaintToolbar Mix cell', () => {
   it('asks for the mix in the bottom bar, and is not lit while the chain shows', () => {
     const props = toolbar()
@@ -175,7 +223,9 @@ describe('PaintToolbar hint', () => {
     expect(hint.getAttribute('aria-live')).toBe('polite')
     // Cut short by a narrow bar, the whole line is still there to read.
     expect(hint.getAttribute('title')).toBe(TOOL_HINTS.select)
-    expect(hint.className).toContain('truncate')
+    expect(hint.firstElementChild?.className).toContain('truncate')
+    // With no room for a few words it says nothing, sooner than one letter.
+    expect(hint.firstElementChild?.className).toContain('@max-[79px]:hidden')
   })
 
   it('shows what is under the pointer without reading every move out', () => {

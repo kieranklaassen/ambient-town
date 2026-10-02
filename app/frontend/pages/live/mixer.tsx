@@ -920,11 +920,14 @@ export function MixSide({
   live,
   channels,
   rows,
+  across = false,
 }: {
   live: LiveEngine | null
   channels: readonly MixChannel[]
   /** Rows of the module under the bar's title. */
   rows: number
+  /** In a narrow shell the lines lie side by side in the title's own row, over the strips. */
+  across?: boolean
 }) {
   const strips = useMemo(
     () => [
@@ -936,7 +939,7 @@ export function MixSide({
   const soloed = useSoloCount(strips)
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col"
+      className={across ? 'flex min-w-0 flex-1 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:border-l' : 'flex min-h-0 flex-1 flex-col'}
       data-testid="mix-side"
       {...infoProps('Mix', 'What the mix holds: how many sounds have a strip, and how many strips are soloed.')}
     >
@@ -980,7 +983,7 @@ export function MixSide({
           Clear
         </button>
       </div>
-      {rows >= 2 + HINT_ROWS && (
+      {!across && rows >= 2 + HINT_ROWS && (
         <div
           className="mt-auto flex shrink-0 flex-col gap-1 px-1.5 pb-1 text-[10px] leading-[14px] text-al-dim"
           data-testid="mix-hints"

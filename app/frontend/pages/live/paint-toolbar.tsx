@@ -106,6 +106,12 @@ interface PaintToolbarProps {
   proposed: number;
   onKeepProposed: () => void;
   onDropProposed: () => void;
+  /**
+   * A small screen (a phone, upright or on its side): the tools keep one
+   * row, what belongs to the whole piece folds behind Piece, and the row of
+   * the selected stroke shows only while there is one.
+   */
+  compact?: boolean;
 }
 
 const SIZES = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1);
@@ -496,7 +502,11 @@ export default function PaintToolbar({
   onDropProposed,
   hint,
   hintIsHover,
+  compact = false,
 }: PaintToolbarProps) {
+  // Folded until asked for, where the screen is small: the field has the rows.
+  const [pieceOpen, setPieceOpen] = useState(false);
+  const pieceShown = !compact || pieceOpen;
   return (
     <div
       className="shrink-0 text-[11px]"
@@ -506,8 +516,8 @@ export default function PaintToolbar({
         "The tools for the field, the brush and its size, a line of hints, the depth and the Mix switch. The row below belongs to the selected stroke.",
       )}
     >
-      {/* Two rows, so nothing is pushed off the end when the field is narrow: the tools, then the picked stroke. */}
-      <div className="al-bar flex h-5 items-stretch border-b border-al-border bg-al-panel">
+      {/* The tools, then the picked stroke. Where the field is too narrow for the first in one row its cells go onto the next, so nothing is pushed off the end. */}
+      <div className="al-bar al-wrapbar bg-al-panel" data-testid="tool-bar">
         <div className="flex" role="radiogroup" aria-label="Tool">
           {PAINT_TOOLS.map((entry) => (
             <button
@@ -517,7 +527,7 @@ export default function PaintToolbar({
               aria-checked={tool === entry.tool}
               title={`${entry.hint} (${entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key})`}
               onClick={() => onToolChange(entry.tool)}
-              className={`al-cell w-[60px] ${tool === entry.tool ? "al-cell--on" : ""}`}
+              className={`al-cell ${compact ? "w-[52px]" : "w-[60px]"} ${tool === entry.tool ? "al-cell--on" : ""}`}
               data-testid={`tool-${entry.tool}`}
               {...infoProps(
                 entry.label,
@@ -535,7 +545,8 @@ export default function PaintToolbar({
           ))}
         </div>
         <div
-          className="flex min-w-0 items-center gap-1.5 border-r border-al-border px-1.5"
+          // It gives its room up before a cell goes onto the next row (the dot is enough to know the brush by), and takes what room there is before the hint does.
+          className="flex min-w-0 max-w-max flex-[1000_1_24px] items-center gap-1.5 border-r border-al-border px-1.5"
           data-testid="brush-readout"
           {...infoProps(
             "Brush",
@@ -628,9 +639,27 @@ export default function PaintToolbar({
             </button>
           </div>
         )}
-        {/* The hint takes what room is left and gives it up first when the bar is narrow. */}
+        {compact && (
+          <button
+            type="button"
+            aria-expanded={pieceOpen}
+            onClick={() => setPieceOpen(!pieceOpen)}
+            title={pieceOpen ? "Fold the piece's settings away" : "The piece's settings: length, vibe, depth, age and realign"}
+            className={`al-cell w-10 border-r-0 ${pieceOpen ? "al-cell--on" : ""}`}
+            data-testid="piece-toggle"
+            {...infoProps(
+              "Piece",
+              pieceOpen
+                ? "Folds away what belongs to the whole piece, and the field takes the rows again."
+                : "Opens what belongs to the whole piece, under the tools: its length in bars, its vibe, the depth of the field, how strokes age and when the sounds realign.",
+            )}
+          >
+            Piece
+          </button>
+        )}
+        {/* The hint takes what room is left and gives it up first when the bar is narrow: with no room for a few words it says nothing. */}
         <p
-          className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted"
+          className={`@container min-w-0 flex-1 text-[10px] leading-5 text-al-muted ${compact ? "hidden" : ""}`}
           title={hint}
           aria-live={hintIsHover ? "off" : "polite"}
           data-testid="tool-hint"
@@ -639,28 +668,35 @@ export default function PaintToolbar({
             "One line on what the tool in hand does, or on what a press would do to the part of a stroke under the pointer.",
           )}
         >
-          {hint}
+          <span className="block truncate px-1.5 @max-[79px]:hidden">{hint}</span>
         </p>
-        {length && (
-          <LengthField
-            bars={length.bars}
-            onChange={length.onChange}
-            onDuplicate={length.onDuplicate}
-          />
+        {pieceShown && (
+          <>
+            {/* Folded out under the tools, the piece's settings start a row of their own. */}
+            {compact && <span className="al-wrapbar__break" aria-hidden="true" />}
+            {length && (
+              <LengthField
+                bars={length.bars}
+                onChange={length.onChange}
+                onDuplicate={length.onDuplicate}
+              />
+            )}
+            <VibeField vibe={vibe} onChange={onVibeChange} />
+            <DepthField depth={depth} onChange={onDepthChange} />
+            <AgeField age={age} onChange={onAgeChange} />
+            {realign && (
+              <RealignField
+                realign={realign.value}
+                onChange={realign.onChange}
+                loopEnabled={realign.loopEnabled}
+                meetsInSec={realign.meetsInSec}
+                lanes={realign.lanes}
+              />
+            )}
+          </>
         )}
-        <VibeField vibe={vibe} onChange={onVibeChange} />
-        <DepthField depth={depth} onChange={onDepthChange} />
-        <AgeField age={age} onChange={onAgeChange} />
-        {realign && (
-          <RealignField
-            realign={realign.value}
-            onChange={realign.onChange}
-            loopEnabled={realign.loopEnabled}
-            meetsInSec={realign.meetsInSec}
-            lanes={realign.lanes}
-          />
-        )}
-        <button
+        {/* In a narrow shell the bottom bar's own rows go between the Mix and a chain. */}
+        {!compact && <button
           type="button"
           aria-pressed={mixShown}
           title={
@@ -679,10 +715,10 @@ export default function PaintToolbar({
           )}
         >
           Mix
-        </button>
+        </button>}
       </div>
-      <div
-        className="al-bar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
+      {(!compact || selected) && <div
+        className="al-bar al-scrollbar flex h-5 items-stretch overflow-x-auto border-b border-al-border bg-al-panel"
         data-testid="stroke-bar"
         {...infoProps(
           "Selected stroke",
@@ -843,7 +879,7 @@ export default function PaintToolbar({
             more.
           </p>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -80,6 +80,8 @@ describe('get_state', () => {
       agentPane: 'docked',
       agentCols: 19,
       agentOpen: false,
+      browserShown: true,
+      barOpen: true,
       shortcutsOpen: false,
       browserCols: 12,
       deviceRows: 7,
@@ -421,10 +423,30 @@ describe('set_layout', () => {
       agentPane: 'docked',
       agentCols: 19,
       agentOpen: false,
+      browserShown: true,
+      barOpen: true,
       shortcutsOpen: true,
       browserCols: 18,
       deviceRows: 13,
     })
+  })
+
+  it('puts the browser away and folds the bottom bar, and leaves them alone when not named', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_layout', { browserShown: false })).toMatchObject({ browserShown: false, barOpen: true })
+    expect(host.page.browserShown).toBe(false)
+    expect(await call(host, 'set_layout', { barOpen: false })).toMatchObject({ browserShown: false, barOpen: false })
+    expect(host.page.barOpen).toBe(false)
+    // Their sizes are kept for when they come back.
+    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 7 })
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ browserShown: false, barOpen: false })
+    expect(await call(host, 'set_layout', { browserShown: true, barOpen: true })).toMatchObject({
+      browserShown: true,
+      barOpen: true,
+    })
+    for (const args of [{ browserShown: 'yes' }, { barOpen: 1 }]) {
+      expect(await refusal(host, 'set_layout', args)).toContain('do not fit set_layout')
+    }
   })
 
   it('docks and floats the agent, and sizes its pane, without opening or closing it', async () => {

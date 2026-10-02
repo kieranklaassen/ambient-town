@@ -152,6 +152,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     agentCols: DEFAULT_AGENT_COLS,
     agentOpen: false,
     infoView: true,
+    browserShown: true,
+    barOpen: true,
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
@@ -509,6 +511,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setInfoView: (shown) => {
       page.infoView = shown
+    },
+    setBrowserShown: (shown) => {
+      page.browserShown = shown
+    },
+    setBarOpen: (open) => {
+      page.barOpen = open
     },
     setShortcutsOpen: (open) => {
       page.shortcutsOpen = open

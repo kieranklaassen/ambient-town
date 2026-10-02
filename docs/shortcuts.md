@@ -32,6 +32,8 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | + and - | Zoom in and out | Zoom the timeline in and out |
 | W | Fit the whole song in the window | Show the whole loop |
 | Mod+Alt+M | Show and hide the mixer | The mixer in the bottom bar, or the chain again |
+| Mod+Alt+B | Show and hide the browser | The same: the browser pane at the left of the field, or on a narrow screen the drawer over it |
+| Mod+Alt+L | Show and hide the detail view | Fold the bottom bar down to one row, or open it again |
 | Mod+F | Search in the browser | The cursor goes to the browser's filter |
 | Mod+, | Preferences | The settings |
 | ? | Show and hide the Info View | The same: the info view in the bottom left corner, which says what the control under the pointer does |

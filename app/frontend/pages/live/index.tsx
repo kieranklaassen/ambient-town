@@ -144,6 +144,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
+import { BrowserCell, MenuCell } from './shell-cells'
 import { droppedStroke, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
@@ -573,6 +574,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     agentFits,
     infoView,
     setInfoView,
+    setBrowserShown,
+    barOpen,
+    setBarOpen,
+    menuOpen,
+    setMenuOpen,
     dragging,
     startBrowserDrag,
     moveBrowserDrag,
@@ -1995,6 +2001,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'view.info':
         setInfoView(!infoView)
         return
+      case 'view.browser':
+        setBrowserShown(layout.browser === 'hidden')
+        return
+      case 'view.detail':
+        setBarOpen(!barOpen)
+        return
       case 'transport.record':
         recording.toggle()
         return
@@ -2132,6 +2144,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           setShortcutsOpen(false)
           return
         }
+        if (menuOpen) {
+          setMenuOpen(false)
+          return
+        }
+        if (layout.browser === 'drawer') {
+          setBrowserShown(false)
+          return
+        }
         if (document.activeElement instanceof HTMLElement) {
           document.activeElement.blur()
         }
@@ -2153,6 +2173,30 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
   const [sampleDrag, setSampleDrag] = useState<DraggedSample | null>(null)
+  // A drawer steps aside while a sample is carried out of it, and is shut once the sample has landed.
+  const drawerDrag = useRef(false)
+  useEffect(() => {
+    if (sampleDrag) {
+      drawerDrag.current = layout.browser === 'drawer'
+      return
+    }
+    if (drawerDrag.current) {
+      drawerDrag.current = false
+      setBrowserShown(false)
+    }
+  }, [sampleDrag, layout.browser, setBrowserShown])
+
+  // The open menu of a one-row top bar closes on a press anywhere but in it, or in a panel one of its cells opened.
+  useEffect(() => {
+    if (!menuOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('[data-menu], [role="dialog"]')) return
+      setMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [menuOpen, setMenuOpen])
 
   /** A browser row was pressed: its sound is read now, so a drag that follows carries its waveform. */
   function grabSample(sample: SampleItem) {
@@ -2239,6 +2283,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     agentCols,
     agentOpen: agent.window.open,
     infoView,
+    browserShown: layout.browser !== 'hidden',
+    barOpen,
     shortcutsOpen,
     browser: browserView,
     transport,
@@ -2356,6 +2402,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setStripView,
     setAgentPane,
     setInfoView,
+    setBrowserShown,
+    setBarOpen,
     setShortcutsOpen,
     setOutsideAgent: outsideAgent.setOn,
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
@@ -2461,6 +2509,130 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
   agent.pageRef.current = page
 
+  // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload.
+  const topBarNotes = (
+    <>
+      {audioStatus === 'held' && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-muted"
+          role="status"
+          data-testid="audio-held"
+          {...infoProps(
+            'Sound is waiting',
+            'Browsers do not let a page sound before it is used. A click anywhere, or any key, turns the sound on, and this note goes away.',
+          )}
+        >
+          Click anywhere to turn sound on
+        </p>
+      )}
+      {startError && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-danger"
+          title={startError}
+          role="alert"
+          data-testid="audio-error"
+          {...infoProps(
+            'Audio error',
+            'Why the audio engine did not start. Retry, to the right of this note, tries again.',
+          )}
+        >
+          Audio did not start: {startError}
+        </p>
+      )}
+      {recording.error && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-danger"
+          title={recording.error}
+          role="alert"
+          data-testid="record-error"
+          {...infoProps(
+            'Recording error',
+            'Why the last recording did not start or was cut short. The next recording clears it.',
+          )}
+        >
+          {recording.error}
+        </p>
+      )}
+      {keep.note && (
+        <p
+          className={`truncate px-1.5 text-[10px] ${keep.note.error ? 'text-al-danger' : 'text-al-muted'}`}
+          title={keep.note.text}
+          role="status"
+          data-testid="keep-note"
+          {...infoProps(
+            'Keep',
+            infoText(
+              keep.note.text,
+              keep.note.error
+                ? 'Keep could not take what was played. Nothing on the field changed.'
+                : 'What Keep last did, or why it kept nothing. The line goes after a moment.',
+            ),
+          )}
+        >
+          {keep.note.text}
+        </p>
+      )}
+      {unplayableNote && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-danger"
+          title={unplayableNote}
+          {...infoProps(
+            'Arrangement set aside',
+            'The arrangement saved in this browser could not be played by this version of the page, so the page started on an empty one. A copy of the saved one is kept in the browser.',
+          )}
+        >
+          {unplayableNote}
+        </p>
+      )}
+      {outsideAgent.note && (
+        // An agent from outside has no window to speak in: what it does is said here.
+        <p
+          className="truncate px-1.5 text-[10px] text-al-muted"
+          title={outsideAgent.note}
+          role="status"
+          data-testid="outside-agent-note"
+          {...infoProps(
+            'Outside agent',
+            'What an agent outside the app did a moment ago, by its name: it has no window of its own to say it in. The line goes after a few seconds; the step stays in the agent window.',
+          )}
+        >
+          {outsideAgent.note}
+        </p>
+      )}
+      {sessionError && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-danger"
+          title={sessionError}
+          role="alert"
+          data-testid="session-error"
+          {...infoProps(
+            'Account',
+            'What went wrong saving the session to your account, or signing out. This browser still has the session, and the same press tries again.',
+          )}
+        >
+          {sessionError}
+        </p>
+      )}
+      {exportNote && !exportOpen && (
+        <p
+          className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}
+          title={exportNote.text}
+          role="status"
+          data-testid="export-note"
+          {...infoProps(
+            'Export',
+            exportNote.kind === 'error'
+              ? 'Why the last export stopped. No file was written.'
+              : 'The file the last export wrote, and how long it is. If it says the file clips, lower the master and export again.',
+          )}
+        >
+          {exportNote.text}
+        </p>
+      )}
+      <SoundcloudNote soundcloud={soundcloud} panelOpen={uploadOpen} />
+    </>
+  )
+
   return (
     // With the arbiter the kit's faders, mutes and effect chains write to the
     // arrangement's document too, so they are saved and undone with the strokes.
@@ -2504,16 +2676,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           className="workstation-region sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]"
           style={paneVars({ row: 1, rows: layout.headerRows })}
           data-rows={layout.headerRows}
+          data-menu={layout.menuBar ? (menuOpen ? 'open' : 'closed') : undefined}
           data-testid="top-bar"
           {...infoProps(
             'Top bar',
-            'Playing and recording on the left, then the key, undo and redo, and saving. On the right: the seed, export, upload, the output level, the mapping modes, the info view, the agent and the settings. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
+            layout.menuBar
+              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: the tempo, the key, saving, the seed, export, upload, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.'
+              : 'Playing and recording on the left, then the key, undo and redo, and saving. On the right: the seed, export, upload, the output level, the mapping modes, the info view, the agent and the settings. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.',
           )}
         >
+         {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
+         {layout.menuBar && <div className="al-toasts">{topBarNotes}</div>}
          {/* The cells wrap where the window is too narrow for one row; the bar takes the rows they need. */}
-         <div ref={barRef} className="al-bar al-topbar">
+         <div ref={barRef} id="top-bar-cells" className="al-bar al-topbar">
+          {layout.menuBar && <MenuCell open={menuOpen} onOpenChange={setMenuOpen} />}
+          <BrowserCell place={layout.browser} narrow={layout.narrow} onShownChange={setBrowserShown} />
           <div
-            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1"
+            className={`flex shrink-0 items-center gap-1.5 border-r border-al-border px-1 ${layout.menuBar ? 'w-5 justify-center' : 'w-[90px]'}`}
+            data-lead="first"
             {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
           >
             <span
@@ -2523,7 +2703,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
             <h1
-              className="truncate text-[11px] font-normal text-al-text"
+              className={layout.menuBar ? 'sr-only' : 'truncate text-[11px] font-normal text-al-text'}
               {...infoProps(
                 'Ambient Town',
                 'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
@@ -2577,126 +2757,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPanelChange={setSessionPanel}
             onSave={saveSession}
           />
-          <div className="al-topbar__notes">
-            {audioStatus === 'held' && (
-              <p
-                className="truncate px-1.5 text-[10px] text-al-muted"
-                role="status"
-                data-testid="audio-held"
-                {...infoProps(
-                  'Sound is waiting',
-                  'Browsers do not let a page sound before it is used. A click anywhere, or any key, turns the sound on, and this note goes away.',
-                )}
-              >
-                Click anywhere to turn sound on
-              </p>
-            )}
-            {startError && (
-              <p
-                className="truncate px-1.5 text-[10px] text-al-danger"
-                title={startError}
-                role="alert"
-                data-testid="audio-error"
-                {...infoProps(
-                  'Audio error',
-                  'Why the audio engine did not start. Retry, to the right of this note, tries again.',
-                )}
-              >
-                Audio did not start: {startError}
-              </p>
-            )}
-            {recording.error && (
-              <p
-                className="truncate px-1.5 text-[10px] text-al-danger"
-                title={recording.error}
-                role="alert"
-                data-testid="record-error"
-                {...infoProps(
-                  'Recording error',
-                  'Why the last recording did not start or was cut short. The next recording clears it.',
-                )}
-              >
-                {recording.error}
-              </p>
-            )}
-            {keep.note && (
-              <p
-                className={`truncate px-1.5 text-[10px] ${keep.note.error ? 'text-al-danger' : 'text-al-muted'}`}
-                title={keep.note.text}
-                role="status"
-                data-testid="keep-note"
-                {...infoProps(
-                  'Keep',
-                  infoText(
-                    keep.note.text,
-                    keep.note.error
-                      ? 'Keep could not take what was played. Nothing on the field changed.'
-                      : 'What Keep last did, or why it kept nothing. The line goes after a moment.',
-                  ),
-                )}
-              >
-                {keep.note.text}
-              </p>
-            )}
-            {unplayableNote && (
-              <p
-                className="truncate px-1.5 text-[10px] text-al-danger"
-                title={unplayableNote}
-                {...infoProps(
-                  'Arrangement set aside',
-                  'The arrangement saved in this browser could not be played by this version of the page, so the page started on an empty one. A copy of the saved one is kept in the browser.',
-                )}
-              >
-                {unplayableNote}
-              </p>
-            )}
-            {outsideAgent.note && (
-              // An agent from outside has no window to speak in: what it does is said here.
-              <p
-                className="truncate px-1.5 text-[10px] text-al-muted"
-                title={outsideAgent.note}
-                role="status"
-                data-testid="outside-agent-note"
-                {...infoProps(
-                  'Outside agent',
-                  'What an agent outside the app did a moment ago, by its name: it has no window of its own to say it in. The line goes after a few seconds; the step stays in the agent window.',
-                )}
-              >
-                {outsideAgent.note}
-              </p>
-            )}
-            {sessionError && (
-              <p
-                className="truncate px-1.5 text-[10px] text-al-danger"
-                title={sessionError}
-                role="alert"
-                data-testid="session-error"
-                {...infoProps(
-                  'Account',
-                  'What went wrong saving the session to your account, or signing out. This browser still has the session, and the same press tries again.',
-                )}
-              >
-                {sessionError}
-              </p>
-            )}
-            {exportNote && !exportOpen && (
-              <p
-                className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}
-                title={exportNote.text}
-                role="status"
-                data-testid="export-note"
-                {...infoProps(
-                  'Export',
-                  exportNote.kind === 'error'
-                    ? 'Why the last export stopped. No file was written.'
-                    : 'The file the last export wrote, and how long it is. If it says the file clips, lower the master and export again.',
-                )}
-              >
-                {exportNote.text}
-              </p>
-            )}
-            <SoundcloudNote soundcloud={soundcloud} panelOpen={uploadOpen} />
-          </div>
+          {!layout.menuBar && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (
             <button
               type="button"
@@ -2872,8 +2933,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
          </div>
         </header>
 
+        {layout.browser === 'drawer' && !sampleDrag && (
+          // Beside the drawer the field shows through: a press there closes the drawer and paints nothing.
+          <button
+            type="button"
+            aria-label="Close the browser"
+            onClick={() => setBrowserShown(false)}
+            className="al-scrim sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
+            style={paneVars({ col: 1, row: layout.contentStart, rows: layout.contentRows + layout.infoRows })}
+            data-testid="browser-scrim"
+            {...infoProps('Close the browser', 'The field, under the open browser. A press here closes the browser, and the field is yours to paint on again.')}
+          />
+        )}
         <SampleBrowser
-          className="relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1"
+          // Put away it stays as it is, its list and its search kept, and is back at once.
+          className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
+            layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
+          }`}
           style={paneVars({
             col: 1,
             span: layout.browserCols,
@@ -2950,20 +3026,24 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           <PaneSplitter
             orientation="vertical"
             label="Resize browser"
-            info="Drag left or right to set how wide the browser is. The field takes the room that is left."
+            info={
+              layout.browser === 'drawer'
+                ? 'Drag left or right to set how wide the browser is. It lies over the field here, and a strip of the field always shows beside it.'
+                : 'Drag left or right to set how wide the browser is. The field takes the room that is left.'
+            }
             testId="pane-splitter-browser"
             onPointerDown={startBrowserDrag}
             onPointerMove={moveBrowserDrag}
             onPointerUp={endDrag}
           />
         </SampleBrowser>
-        {mapping.mode !== null && (
+        {mapping.mode !== null && layout.browser !== 'hidden' && (
           <>
             {/* In the browser's place, over it: the browser keeps its list and its search underneath. */}
             <MapPanel
               model={mapping}
               kind={mapping.mode}
-              className="relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1"
+              className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : ''}`}
               style={paneVars({
                 col: 1,
                 span: layout.browserCols,
@@ -3116,9 +3196,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               proposed={proposed.length}
               onKeepProposed={() => keepProposals(proposed.map((proposal) => proposal.id))}
               onDropProposed={() => dropProposals(proposed.map((proposal) => proposal.id))}
+              compact={layout.menuBar}
             />
           }
         />
+        {layout.infoRows > 0 && (
+          // In a narrow shell the corner has no room: the info view is a strip above the bottom bar.
+          <InfoPane
+            root={shellRef}
+            onHide={() => setInfoView(false)}
+            className="sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
+            style={paneVars({ col: 1, row: layout.deviceStart - layout.infoRows, rows: layout.infoRows })}
+          />
+        )}
         {layout.infoCols > 0 && (
           <InfoPane
             root={shellRef}
@@ -3130,6 +3220,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               row: layout.deviceStart,
               rows: layout.deviceRows,
             })}
+            fillsFoot
           >
             <PaneSplitter
               orientation="horizontal"
@@ -3151,6 +3242,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             rows: layout.deviceRows,
           })}
           rows={layout.deviceRows}
+          open={barOpen}
+          onOpenChange={setBarOpen}
+          narrow={layout.narrow}
           enabled={started}
           live={live}
           onSoundNeeded={needSound}

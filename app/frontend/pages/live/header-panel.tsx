@@ -164,7 +164,15 @@ export default function HeaderPanel({
             role="dialog"
             aria-label={name}
             className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
-            style={{ top: anchor.top, left: anchor.left, width }}
+            // No taller than the screen under the bar, no wider than the screen: what does not fit scrolls inside it.
+            style={{
+              top: anchor.top,
+              left: anchor.left,
+              width,
+              maxWidth: '100vw',
+              maxHeight: `calc(100dvh - ${anchor.top}px)`,
+              overflowY: 'auto',
+            }}
             onKeyDown={handleKeyDown}
             data-testid={`${testId}-panel`}
           >

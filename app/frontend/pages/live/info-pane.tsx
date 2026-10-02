@@ -10,6 +10,8 @@ interface InfoPaneProps {
   onHide: () => void
   className?: string
   style?: CSSProperties
+  /** In its corner it runs on to the foot of the page; as a strip above the bottom bar it ends on its last row. */
+  fillsFoot?: boolean
   /** The divider on its top edge. */
   children?: ReactNode
 }
@@ -30,13 +32,13 @@ export const INFO_ABOUT: InfoEntry = {
  * control of the page carries its text (`infoProps`); the kit's knobs, faders
  * and devices bring their own.
  */
-export default function InfoPane({ root, onHide, className = '', style, children }: InfoPaneProps) {
+export default function InfoPane({ root, onHide, className = '', style, fillsFoot = false, children }: InfoPaneProps) {
   return (
     <section
       className={`workstation-region relative border-t border-r border-al-rule bg-al-panel ${className}`}
       style={style}
       data-testid="info-pane"
-      data-fill-block-end=""
+      data-fill-block-end={fillsFoot ? '' : undefined}
       aria-label="Info view"
       {...infoProps(INFO_ABOUT.title, INFO_ABOUT.text)}
     >

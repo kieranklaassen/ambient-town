@@ -714,7 +714,8 @@ function AddEffect({
             id={`${panelId}-list`}
             role="listbox"
             aria-label="Effects"
-            className="al-pick__list w-[320px] shrink-0 border-r border-al-border"
+            // On a panel too narrow for both, the list has the width and the detail waits for a wider screen.
+            className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:border-r-0"
             data-testid="pick-list"
             data-warm-list=""
             {...infoProps(
@@ -841,7 +842,7 @@ function AddEffect({
             )}
           </div>
           <div
-            className="flex min-w-0 flex-1 flex-col overflow-hidden"
+            className="flex min-w-0 flex-1 flex-col overflow-hidden @max-[479px]:hidden"
             data-testid="pick-detail"
             {...infoProps(
               'About the effect',

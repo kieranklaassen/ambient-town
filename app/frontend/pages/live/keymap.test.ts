@@ -237,7 +237,22 @@ describe('resolveShortcutAction', () => {
     expect(
       resolveShortcutAction(event({ key: 'R', code: 'KeyR', ctrlKey: true, shiftKey: true })),
     ).toBe('session.export')
-    for (const action of ['view.mixer', 'view.settings', 'view.midiMap', 'session.export'] as const) {
+    expect(
+      resolveShortcutAction(event({ key: '∫', code: 'KeyB', metaKey: true, altKey: true })),
+    ).toBe('view.browser')
+    expect(
+      resolveShortcutAction(event({ key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })),
+    ).toBe('view.browser')
+    expect(
+      resolveShortcutAction(event({ key: '¬', code: 'KeyL', metaKey: true, altKey: true })),
+    ).toBe('view.detail')
+    expect(
+      resolveShortcutAction(event({ key: 'l', code: 'KeyL', ctrlKey: true, altKey: true })),
+    ).toBe('view.detail')
+    // Mod+L alone stays the loop, and B alone the pencil.
+    expect(resolveShortcutAction(event({ key: 'l', code: 'KeyL', metaKey: true }))).toBe('loop.toggle')
+    expect(resolveShortcutAction(event({ key: 'b', code: 'KeyB' }))).toBe('tool.drawMode')
+    for (const action of ['view.mixer', 'view.browser', 'view.detail', 'view.settings', 'view.midiMap', 'session.export'] as const) {
       // Each is something the browser does too: minimise, its own settings, a hard reload.
       expect(shouldPreventDefault(action), action).toBe(true)
     }
@@ -515,6 +530,8 @@ describe('SHORTCUT_HELP', () => {
       'view.follow',
       'view.zoomAll',
       'view.mixer',
+      'view.browser',
+      'view.detail',
       'view.settings',
       'view.midiMap',
       'view.keyMap',
