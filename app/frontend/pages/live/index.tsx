@@ -60,6 +60,7 @@ import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-br
 import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
+import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import SettingsMenu from './settings-menu'
 import { SILENT_READING } from './signal-flow'
@@ -153,6 +154,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   controlsRef.current = controls
   const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
   const [playingSampleId, setPlayingSampleId] = useState<number | null>(null)
+  // The timer that clears that mark when the sample has played out.
+  const auditionEndRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => clearAuditionEnd, [])
   const [loadingSampleId, setLoadingSampleId] = useState<number | null>(null)
   // Every stroke lives in the arrangement's score document: the engine plays
   // it, the browser saves it, and undo walks back through it.
@@ -220,6 +224,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   brushColoursRef.current = brushColours
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
+  // Whether a click on a row of the browser plays it as well as picking it.
+  const [previewMode, setPreviewMode] = useState(() => readStoredPreviewMode(browserStorage()))
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
@@ -369,7 +375,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   )
 
   const { transport, transportRef, playheadSec, changeTransport, seek, resetSchedule, adoptEngine } =
-    useClipTransport({ engineRef, started, loopEnabled })
+    useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
   const rendered = useRenderCount(started ? engineRef.current : null)
 
   useEffect(() => () => {
@@ -431,6 +437,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   function changeScheme(next: Scheme) {
     setScheme(next)
     storeScheme(browserStorage(), next)
+  }
+
+  function changePreviewMode(on: boolean) {
+    setPreviewMode(on)
+    storePreviewMode(browserStorage(), on)
   }
 
   /**
@@ -737,7 +748,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     try {
       await ensureSampleLoaded(sample.id, sample.url)
       engine.playSample(sample.id)
-      setPlayingSampleId(sample.id)
+      markSamplePlaying(sample.id)
     } catch {
       setPlayingSampleId(null)
     } finally {
@@ -747,7 +758,35 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
 
   function stopSample() {
     engineRef.current?.stopSample()
+    clearAuditionEnd()
     setPlayingSampleId(null)
+  }
+
+  function clearAuditionEnd() {
+    if (auditionEndRef.current !== null) clearTimeout(auditionEndRef.current)
+    auditionEndRef.current = null
+  }
+
+  /**
+   * Marks the sample the audition voice just started. The voice plays it once
+   * and does not say when it is done, so the mark is cleared here when the
+   * sound has run its length: the row's play cell is play again.
+   */
+  function markSamplePlaying(sampleId: number) {
+    clearAuditionEnd()
+    setPlayingSampleId(sampleId)
+    const durationSec = engineRef.current?.sample(sampleId)?.buffer.duration
+    if (!durationSec) return
+    auditionEndRef.current = setTimeout(() => {
+      auditionEndRef.current = null
+      setPlayingSampleId((current) => (current === sampleId ? null : current))
+    }, durationSec * 1000)
+  }
+
+  /** Whatever the browser is auditioning stops: a sample, a preset or a chain. The loop and a stroke being painted are heard on their own. */
+  function stopAuditions() {
+    stopSample()
+    factory.preview.stop()
   }
 
   function forgetSampleInfo(sampleId: number) {
@@ -896,10 +935,11 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   // Painting is playing: the brush sounds while it is held, unless the loop is
   // already running and will play the stroke itself.
   function startPaintAudition(sampleId: number) {
+    stopAuditions()
     const engine = engineRef.current
     if (!engine || transportRef.current === 'playing' || !engine.sample(sampleId)) return
     engine.playSample(sampleId)
-    setPlayingSampleId(sampleId)
+    markSamplePlaying(sampleId)
   }
 
   function addClip(clip: SampleRegion) {
@@ -1090,6 +1130,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
     scheme,
+    previewMode,
     panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows },
     stripView,
     shortcutsOpen,
@@ -1161,6 +1202,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     renderContext: () => ({ sampleRate: engineRef.current?.context.sampleRate ?? 48_000 }),
     startAudio: retryAudio,
     setScheme: changeScheme,
+    setPreviewMode: changePreviewMode,
     setPanes,
     setStripView,
     setShortcutsOpen,
@@ -1366,6 +1408,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onDeleteMade={(sample) => removeMadeSound(sample.id)}
           view={browserView}
           onViewChange={setBrowserView}
+          previewMode={previewMode}
+          onPreviewModeChange={changePreviewMode}
           takes={takes.takes}
           takesInUse={takesInUse}
           takesPersistent={takes.persistent}
@@ -1383,6 +1427,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               onPreview={factory.previewPreset}
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
+              previewMode={previewMode}
+              onPreviewModeChange={changePreviewMode}
             />
           }
           chains={
@@ -1391,7 +1437,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               channel={deviceChannel}
               onChannelChange={setDeviceChannel}
               sound={activeSound}
-              loadedId={factory.chainId}
+              loadedOn={factory.chainsOn}
               loadingId={factory.chainLoadingId}
               preview={factory.preview}
               error={factory.error}
@@ -1399,6 +1445,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
               onPreview={factory.previewChain}
               made={madeLibrary.chains}
               onDelete={(chain) => made.removePatch(chain.id)}
+              previewMode={previewMode}
+              onPreviewModeChange={changePreviewMode}
             />
           }
           localSamples={localSamples}

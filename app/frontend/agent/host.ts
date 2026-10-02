@@ -55,6 +55,8 @@ export interface AgentPageState {
    */
   audio: { started: boolean; status: AudioStatus; error: string | null }
   scheme: Scheme
+  /** Whether a click on a row of the browser plays it as well as picking it. */
+  previewMode: boolean
   /** `deviceRows` is the height of the bottom bar's view that shows; each view keeps its own. */
   panes: { browserCols: number; deviceRows: number }
   /** What the bottom bar shows: one channel as a signal chain, or the mixer. */
@@ -161,6 +163,7 @@ export interface AgentHost {
   /** Audio starts with the page; this tries again after a start that failed. */
   startAudio(): Promise<void>
   setScheme(scheme: Scheme): void
+  setPreviewMode(on: boolean): void
   setPanes(panes: { browserCols?: number; deviceRows?: number }): void
   setStripView(view: StripView): void
   setShortcutsOpen(open: boolean): void

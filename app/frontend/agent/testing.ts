@@ -100,6 +100,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
+    previewMode: true,
     panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
     stripView: 'chain',
     shortcutsOpen: false,
@@ -207,6 +208,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setScheme: (scheme) => {
       page.scheme = scheme
+    },
+    setPreviewMode: (on) => {
+      page.previewMode = on
     },
     setPanes: (panes) => {
       page.panes = { ...page.panes, ...panes }

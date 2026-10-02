@@ -10,6 +10,8 @@ interface UseClipTransportOptions {
   /** Flips when the engine exists; refs do not re-render, this does. */
   started: boolean
   loopEnabled: boolean
+  /** Called as the transport is set playing, so an audition from the browser can stop: the loop is heard on its own. */
+  onPlay?: () => void
 }
 
 /**
@@ -27,7 +29,10 @@ export function useClipTransport({
   engineRef,
   started,
   loopEnabled,
+  onPlay,
 }: UseClipTransportOptions) {
+  const onPlayRef = useRef(onPlay)
+  onPlayRef.current = onPlay
   const [transport, setTransport] = useState<TransportState>('stopped')
   const [playheadSec, setPlayheadSec] = useState(0)
 
@@ -120,6 +125,7 @@ export function useClipTransport({
       transportRef.current = next
       switch (next) {
         case 'playing':
+          onPlayRef.current?.()
           target.start()
           break
         case 'paused':

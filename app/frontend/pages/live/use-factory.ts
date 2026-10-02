@@ -45,6 +45,8 @@ export interface Factory {
   presetLoadingId: string | null
   /** The chain last loaded onto the channel shown, while its effects are still the ones there. */
   chainId: string | null
+  /** The chain on each channel now (on Strokes, the sound's), where one was loaded and is still there. */
+  chainsOn: Readonly<Partial<Record<DeviceChannel, string>>>
   chainLoadingId: string | null
   error: string | null
   loadPreset: (preset: PresetPatch) => Promise<void>
@@ -125,11 +127,15 @@ export function useFactory({
   const [chainLoadingId, setChainLoadingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const chainBusy = useRef(false)
-  const targetKey = chainTargetKey(channel, sound)
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
-  const instrumentEffects = useEffectIds(live, 'instrument', null)
-  const channelEffects = useEffectIds(live, channel, sound?.sampleId ?? null)
+  // Every channel is read, not only the one shown: a row says each place its chain is on.
+  const effectsOn: Record<DeviceChannel, string> = {
+    instrument: useEffectIds(live, 'instrument', null),
+    sound: useEffectIds(live, 'sound', sound?.sampleId ?? null),
+    input: useEffectIds(live, 'input', null),
+    master: useEffectIds(live, 'master', null),
+  }
 
   async function loadPreset(preset: PresetPatch) {
     const engine = engineRef.current
@@ -214,13 +220,18 @@ export function useFactory({
 
   // A row stays marked only while what it loaded is still there: taking an
   // effect out by hand, or undoing the load, unmarks it.
-  const chain = chains.get(targetKey)
+  const chainsOn: Partial<Record<DeviceChannel, string>> = {}
+  for (const id of Object.keys(effectsOn) as DeviceChannel[]) {
+    const chain = chains.get(chainTargetKey(id, sound))
+    if (chain && chain.effects === effectsOn[id]) chainsOn[id] = chain.id
+  }
 
   return {
     preview,
-    presetId: preset && preset.effects === instrumentEffects ? preset.id : null,
+    presetId: preset && preset.effects === effectsOn.instrument ? preset.id : null,
     presetLoadingId,
-    chainId: chain && chain.effects === channelEffects ? chain.id : null,
+    chainId: chainsOn[channel] ?? null,
+    chainsOn,
     chainLoadingId,
     error,
     loadPreset,

@@ -58,6 +58,7 @@ describe('get_state', () => {
     expect(state.view).toEqual({
       theme: 'graphite',
       browser: { mode: 'samples', tab: 'factory' },
+      previewMode: true,
       stripView: 'chain',
       shortcutsOpen: false,
       browserCols: 12,
@@ -347,6 +348,15 @@ describe('set_layout', () => {
     expect((await call(host, 'set_layout', { shortcutsOpen: false })).shortcutsOpen).toBe(false)
   })
 
+  it('turns the browser\u2019s Preview mode off and on, and leaves it alone when not named', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).view.previewMode).toBe(true)
+    expect((await call(host, 'set_layout', { previewMode: false })).previewMode).toBe(false)
+    expect(host.page.previewMode).toBe(false)
+    expect((await call(host, 'set_layout', { browserMode: 'presets' })).previewMode).toBe(false)
+    expect((await call(host, 'set_layout', { previewMode: true })).previewMode).toBe(true)
+  })
+
   it('changes several things in one call and answers with the whole view', async () => {
     const host = createTestHost()
     host.page.scheme = 'water'
@@ -359,6 +369,7 @@ describe('set_layout', () => {
     expect(view).toEqual({
       theme: 'water',
       browser: { mode: 'samples', tab: 'local' },
+      previewMode: true,
       stripView: 'mix',
       shortcutsOpen: true,
       browserCols: 18,

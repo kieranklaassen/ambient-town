@@ -7,7 +7,7 @@ outside, such as Codex.
 
 <!-- summary:start -->
 
-83 things a person can do: 78 an agent can do too, through 77 tools, and 5 only a person can.
+84 things a person can do: 79 an agent can do too, through 77 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -132,6 +132,7 @@ A new control needs its tool and its row:
 | Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
 | Change the colour scheme | Settings menu | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
+| Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the filter | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
 | Resize the browser and the bottom bar | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar, Chain and Mix; paint toolbar, Mix | `set_layout` |  |
 | Open the keyboard-shortcut sheet | ? key; Settings menu | `set_layout` | Every shortcut is one of the tools in this table. |
@@ -154,7 +155,7 @@ A new control needs its tool and its row:
 | --- | --- | --- | --- |
 | Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` |  |
 | Filter the list | Browser filter box | `list_sounds` | The agent filters with query, source and kind. |
-| Play and stop a sound | Sample row, Play | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
+| Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. Rails app only. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. |
 | Open a folder or files from disk | Browser, Local, Open folder | Person only | The browser shows its file picker only to a person. |
@@ -168,9 +169,9 @@ A new control needs its tool and its row:
 | Change a made sound | Agent window | `update_sound` |  |
 | Delete a made sound | Made row, × | `delete_sound` |  |
 | Browse presets and chains | Browser, Presets and Chains | `list_patches`, `get_patch` |  |
-| Hear a preset or chain before loading it | Preset or chain row, Play | `audition_patch`, `stop_audition` |  |
-| Load a preset onto the instrument | Preset row | `load_preset` |  |
-| Load a chain onto a channel | Chain row, with Onto | `load_chain` |  |
+| Hear a preset or chain before loading it | Preset or chain row, its play cell (a click on the row with Preview on); the footer, Audition | `audition_patch`, `stop_audition` |  |
+| Load a preset onto the instrument | Presets footer, Load onto Keys, for the picked row; or a double-click on a row | `load_preset` |  |
+| Load a chain onto a channel | Chains footer, Load onto the channel lit in Onto, for the picked row; or a double-click on a row | `load_chain` |  |
 | Save an instrument preset or an effect chain | Agent window (shows under Presets and Chains, Made) | `save_preset`, `save_chain` | Described outright, or captured from a channel as the person has set it. |
 | Delete a made preset or chain | Made row, × | `delete_patch` |  |
 
