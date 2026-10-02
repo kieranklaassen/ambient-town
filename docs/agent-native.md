@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-185 things a person can do: 176 an agent can do too, through 127 tools, and 9 only a person can.
+187 things a person can do: 178 an agent can do too, through 127 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -420,6 +420,8 @@ A new control needs its tool and its row:
 | Choose what an export writes: a WAV, an MP3 or both | Export panel, Format | `export_audio` | The choice is the export's own argument; it stays set in the panel. |
 | Choose an export's shape: a one shot with its tail, a loop that ends on the loop's edge, or a fade-out that plays on past the last pass and fades to silence | Export panel, Shape | `export_audio` |  |
 | Set how many seconds an export's fade-out takes | Export panel, Fade, with Fade out chosen | `export_audio` | fadeSec. The fade starts where the last pass ends, so the file is its passes and the fade long. |
+| Choose how an export comes in: as the piece is, the whole of it on one slow fade, or layer by layer | Export panel, Fade in | `export_audio` | fadeIn: off, whole or layers. By layer the back of the field comes in first, then the front, then the middle. A loop has no fade in. |
+| Set how many seconds an export takes to come in | Export panel, Fade in, with Whole piece or By layer chosen | `export_audio` | fadeInSec. Never longer than the passes; it adds nothing to the file's length. |
 | Set how many passes an export holds | Export panel, Length | `export_audio` |  |
 | See how far an export is, and how loud the file came out | Export cell and panel | `get_state`, `export_audio` | get_state says whether one is rendering and what the last one measured; the tool returns when the files are written. |
 | Play an exported file back, or save it again | Export panel, a file's Play and Save | Person only | Listening is the person's, and a second download is theirs to ask for. An agent exports again. |

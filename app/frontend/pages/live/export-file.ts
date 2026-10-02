@@ -2,7 +2,7 @@
 // the browser as downloads, and says in a line what was written.
 
 import { levelDb, overLossyCeiling } from '@/audio/loudness'
-import type { ExportSettings } from './export-settings'
+import { fadeInFor, type ExportSettings } from './export-settings'
 
 /** What the header shows after an export: the file that was written, or why none was. */
 export interface ExportNote {
@@ -23,6 +23,8 @@ export interface ExportResult {
   settings: ExportSettings
   /** Length of the sound: a one shot's with its tail, a loop's to the loop's edge. */
   durationSec: number
+  /** How many layers of the field came in one after another; 0 unless the file comes in by layer. */
+  fadeInLayers: number
   /** Highest sample, linear; above 1 the file clips. */
   peak: number
   /** The highest the wave goes between samples, linear. */
@@ -145,12 +147,20 @@ export interface ExportSummary {
   /** What is wrong with the level, if anything; see `levelWarning`. */
   warning: string | null
   tookSec: number
+  /**
+   * How the file comes in, when it does not start as the piece does: as one
+   * fade or layer by layer, over how many seconds, and by layer how many
+   * layers of the field came in one after another.
+   */
+  fadeIn?: { how: 'whole' | 'layers'; sec: number; layers?: number }
 }
 
 const tenth = (value: number): number => Math.round(value * 10) / 10
 
 export function summarizeExport(result: ExportResult): ExportSummary {
   const peakDb = levelDb(result.truePeak)
+  // A loop has no fade in, whatever the panel keeps for the other shapes.
+  const how = fadeInFor(result.settings)
   return {
     files: result.files.map((file) => ({ name: file.name, bytes: file.blob.size })),
     lengthSec: tenth(result.durationSec),
@@ -158,6 +168,15 @@ export function summarizeExport(result: ExportResult): ExportSummary {
     truePeakDb: Number.isFinite(peakDb) ? tenth(peakDb) : null,
     warning: levelWarning(result),
     tookSec: tenth(result.tookMs / 1000),
+    ...(how === 'whole' || how === 'layers'
+      ? {
+          fadeIn: {
+            how,
+            sec: tenth(result.settings.fadeInSec),
+            ...(how === 'layers' ? { layers: result.fadeInLayers } : {}),
+          },
+        }
+      : {}),
   }
 }
 

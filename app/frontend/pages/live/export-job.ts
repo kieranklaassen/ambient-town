@@ -16,8 +16,10 @@ import type { BounceNotes } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
 import { measureLoudness, type Loudness } from '@/audio/loudness'
 import { encodeMp3 } from '@/audio/mp3'
+import { strokesOf } from './arrangement'
 import { EXPORT_MIME, exportFileName, type ExportFile, type ExportResult } from './export-file'
-import { formatFiles, type ExportSettings } from './export-settings'
+import { fadeInFor, formatFiles, type ExportSettings } from './export-settings'
+import { strokeCentreRow } from './paint-depth'
 
 export type ExportPhase = 'rendering' | 'measuring' | 'encoding'
 
@@ -75,10 +77,21 @@ export async function runExport(
   }
 
   tell('rendering', 0)
+  const fadeIn = fadeInFor(settings)
   const rendered = await (deps.render ?? renderBounce)(live, {
     passes: settings.passes,
     shape: settings.shape,
     fadeSec: settings.fadeSec,
+    fadeIn,
+    fadeInSec: settings.fadeInSec,
+    // Where each stroke sits on the field: its height says what layer it comes in with.
+    ...(fadeIn === 'layers'
+      ? {
+          heights: new Map(
+            strokesOf(live.document.score).map((stroke) => [stroke.id, strokeCentreRow(stroke)]),
+          ),
+        }
+      : {}),
     notes,
     onProgress: (progress) => {
       renderedSec = progress.renderedSec
@@ -120,7 +133,10 @@ export async function runExport(
       ...settings,
       passes: rendered.passes,
       ...(rendered.shape === 'fade-out' ? { fadeSec: rendered.fadeSec } : {}),
+      // A fade in is never longer than the passes.
+      ...(rendered.fadeIn === 'off' ? {} : { fadeInSec: rendered.fadeInSec }),
     },
+    fadeInLayers: rendered.fadeInLayers,
     durationSec: rendered.durationSec,
     peak: rendered.peak,
     truePeak: loudness.truePeak,
