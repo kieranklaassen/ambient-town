@@ -22,6 +22,7 @@ import type { AgentHost } from '../host'
 import { boolean, choice, fail, integer, object, type AgentTool } from '../tool'
 import { renderAndKeep } from './making'
 import { SOUND_ID, findSound } from './shared'
+import { describeSound } from './sounds'
 
 export interface GenerateArguments {
   kind?: GeneratedKind
@@ -69,17 +70,21 @@ export async function generateAndKeep(host: AgentHost, args: GenerateArguments) 
       : generated
   const named = { ...recipe, name: freeName(recipe.name, sampleId, host.made.snapshot.sounds) }
   const made = await renderAndKeep(host, named, current !== undefined)
+  // The key moved on while it rendered, after the sounds that were there had followed it: this one follows now.
+  if (!sameKey(pieceKey(host.arrangement.snapshot.key), key)) await followKey(host)
   const entry = findSound(host, sampleId)
   host.showBrowser({ mode: 'samples', tab: 'made' })
   if (args.brush) host.pickBrush(entry)
   if (args.audition && host.engine()) await host.playSample(entry)
   await host.settle()
-  const how = recipe.generated
+  // As it is kept, which is in the key the piece has now.
+  const how = host.made.sound(sampleId)?.generated ?? recipe.generated
   return {
     ...made,
+    ...describeSound(host, findSound(host, sampleId)),
     seed: how?.seed,
     asked: how?.kind,
-    key: chordKeyName(lock),
+    key: chordKeyName(host.arrangement.snapshot.key),
     chord: how?.pitched ? how.chord : null,
     chordNumber: how?.pitched ? how.degree + 1 : null,
     followsKey: how?.pitched ?? false,
@@ -113,7 +118,11 @@ export async function followKey(host: AgentHost): Promise<number> {
     }
     const engine = host.engine()
     const audio = engine?.sample(sampleId) ? await renderMadeSound(recipe, host.renderContext()) : null
-    if (audio && (!current() || !host.made.sound(sampleId))) break
+    // The render took a while. The key moved on: whoever moved it follows it again.
+    if (!current()) break
+    // The sound was deleted, or another was put in its place, meanwhile: this render is of
+    // a sound that is no longer there, and the rest still have to follow.
+    if (host.made.sound(sampleId) !== sound) continue
     host.made.saveSound(recipe)
     host.arrangement.soundRenamed(sampleId, recipe.name)
     if (audio) await host.adoptSample(sampleId, audio, true)

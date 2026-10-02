@@ -366,6 +366,8 @@ export function adoptMadeSounds(
   const ids = new Map<number, number>(moved)
   let next = made.nextSampleId()
   const adopted: MadeSound[] = []
+  // A sound kept here stands in for one recipe of the session: two generated from the same seed stay two.
+  const claimed = new Set<number>()
   for (const recipe of recipes) {
     if (!isMadeSound(recipe) || ids.has(recipe.sampleId)) continue
     // What it is made from may itself have moved: sources come first in the list.
@@ -373,10 +375,15 @@ export function adoptMadeSounds(
     const wanted: MadeSound = { ...recipe, source }
     // Ids taken earlier in this opening are not in the library until the end.
     const here = made.sound(recipe.sampleId) ?? adopted.find((entry) => entry.sampleId === recipe.sampleId)
-    // Under its own id, or under the one an earlier opening gave it.
-    const kept =
-      here && sameSound(here, wanted) ? here : made.snapshot.sounds.find((entry) => sameSound(entry, wanted))
+    // Under its own id, or under the one an earlier opening gave it; the very recipe before a
+    // generated sound that has moved key since.
+    const free = (entry: MadeSound | undefined, same: typeof sameSound): entry is MadeSound =>
+      entry !== undefined && !claimed.has(entry.sampleId) && same(entry, wanted)
+    const kept = [sameRecipe, sameSound]
+      .map((same) => (free(here, same) ? here : made.snapshot.sounds.find((entry) => free(entry, same))))
+      .find((entry) => entry !== undefined)
     if (kept) {
+      claimed.add(kept.sampleId)
       ids.set(recipe.sampleId, kept.sampleId)
       continue
     }

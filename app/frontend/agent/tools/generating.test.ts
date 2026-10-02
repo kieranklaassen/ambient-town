@@ -230,6 +230,45 @@ describe('followKey', () => {
     expect((await ok(host, 'get_sound', { soundId: FIRST })).name).toBe(host.made.sound(FIRST)!.name)
   })
 
+  it('leaves alone a sound that was replaced or deleted while it rendered, and goes on to the rest', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'generate_sound', { kind: 'oneshot', seed: 3, chord: 1 })
+    await ok(host, 'generate_sound', { kind: 'oneshot', seed: 4, chord: 1 })
+    await ok(host, 'generate_sound', { kind: 'oneshot', seed: 5, chord: 1 })
+    expect(engine.sample(FIRST + 2)).toBeDefined()
+    await ok(host, 'set_play_tools', E_MINOR)
+
+    // While the first renders, another is put in its place (in the key the piece has by then).
+    const following = followKey(host)
+    const replacement = { ...host.made.sound(FIRST)!, name: 'Put in its place' }
+    host.made.saveSound(replacement)
+    expect(await following).toBe(2)
+    expect(host.made.sound(FIRST)).toBe(replacement)
+    expect(host.made.sound(FIRST + 1)!.generated!.key).toEqual({ root: 4, mode: 'minor' })
+    expect(host.made.sound(FIRST + 2)!.generated!.key).toEqual({ root: 4, mode: 'minor' })
+
+    // And one deleted while it renders does not stop the ones after it.
+    await ok(host, 'set_play_tools', { root: 0, scale: 'major' })
+    const again = followKey(host)
+    host.made.removeSound(FIRST)
+    expect(await again).toBe(2)
+    expect(host.made.sound(FIRST)).toBeUndefined()
+    expect(host.made.sound(FIRST + 2)!.generated!.key).toEqual({ root: 0, mode: 'major' })
+  })
+
+  it('brings along a sound that was still being made when the key changed', async () => {
+    const host = createTestHost()
+    const making = runTool(host, 'generate_sound', { kind: 'oneshot', seed: 3, chord: 1 }, 'script')
+    host.arrangement.setKey({ root: 4, scale: 'minor' })
+    const outcome = await making
+    if (!outcome.ok) throw new Error(outcome.error)
+    const made = outcome.result as Result
+    expect(made).toMatchObject({ soundId: FIRST, key: 'E minor', chord: 'E', chordNumber: 1 })
+    expect(made.name.endsWith(' E')).toBe(true)
+    expect(host.made.sound(FIRST)!.generated!.key).toEqual({ root: 4, mode: 'minor' })
+    expect(host.made.sound(FIRST)!.name).toBe(made.name)
+  })
+
   it('leaves a sound with no pitch as it is', async () => {
     const host = createTestHost()
     // The first texture among these seeds that is weather, with no pitch to move.

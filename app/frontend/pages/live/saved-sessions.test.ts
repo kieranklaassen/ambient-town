@@ -537,6 +537,38 @@ describe('opening a session saved in another browser', () => {
     }
   })
 
+  it('keeps two sounds generated from the same seed as two', () => {
+    const from = { seed: 42, kind: 'pad', degree: 0, chord: 'C', pitched: true, key: { root: 0, mode: 'major' } } as const
+    const inE = { ...from, chord: 'Em', key: { root: 4, mode: 'minor' } } as const
+    const theirs = [
+      sound(MADE, { name: 'Warm pad C', generated: from }),
+      sound(MADE + 1, { name: 'Warm pad C 2', generated: from }),
+    ]
+    const score = scoreOf(arrangementOf(MADE, MADE + 1))
+    const ids = (opened: unknown) => new Arrangement(parseScore(opened)).strokes.map((entry) => entry.sampleId)
+
+    // This browser has one of the two, in another key and under another id: the other is added.
+    const one = new MadeLibrary()
+    one.saveSound(sound(MADE, { name: 'Made here' }))
+    one.saveSound(sound(MADE + 5, { name: 'Warm pad Em', generated: inE }))
+    expect(ids(adoptMadeSounds(score, theirs, one))).toEqual([MADE + 5, MADE + 1])
+    expect(one.sound(MADE + 1)).toEqual(theirs[1])
+    expect(one.snapshot.sounds).toHaveLength(3)
+
+    // It has the first only, under its own id: the second is not folded onto it.
+    const first = new MadeLibrary()
+    first.saveSound(sound(MADE, { name: 'Warm pad Em', generated: inE }))
+    expect(ids(adoptMadeSounds(score, theirs, first))).toEqual([MADE, MADE + 1])
+    expect(first.sound(MADE + 1)).toEqual(theirs[1])
+
+    // It has both, each moved to another key since: both are found where they are.
+    const both = new MadeLibrary()
+    both.saveSound(sound(MADE, { name: 'Warm pad Em', generated: inE }))
+    both.saveSound(sound(MADE + 1, { name: 'Warm pad Em 2', generated: inE }))
+    expect(adoptMadeSounds(score, theirs, both)).toBe(score)
+    expect(both.snapshot.sounds).toHaveLength(2)
+  })
+
   it('skips what is not a recipe', () => {
     const made = new MadeLibrary()
     const score = scoreOf(arrangementOf(7))

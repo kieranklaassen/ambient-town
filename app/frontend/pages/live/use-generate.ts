@@ -71,7 +71,7 @@ export function useGenerate(
   const factoryRenders = useRef(new Map<number, number>())
   // One key change is followed at a time, in the order the changes came.
   const following = useRef<Promise<void>>(Promise.resolve())
-  useEffect(() => {
+  const follow = useCallback(() => {
     following.current = following.current
       .then(async () => {
         const page = host()
@@ -95,7 +95,8 @@ export function useGenerate(
       })
       // A render that fails leaves the sound as it was; the next key change tries again.
       .catch(() => {})
-  }, [root, mode, host])
+  }, [host])
+  useEffect(follow, [root, mode, follow])
 
   const controls = useMemo<GenerateControls>(() => {
     const key = pieceKey({ root, scale: scale.scale })
@@ -122,8 +123,13 @@ export function useGenerate(
     controls,
     factoryItems: useMemo(() => factorySampleItems(shift), [shift]),
     shift: useCallback(() => shiftRef.current, []),
-    noteFactoryRender: useCallback((sampleId: number, renderedAt: number) => {
-      factoryRenders.current.set(sampleId, renderedAt)
-    }, []),
+    noteFactoryRender: useCallback(
+      (sampleId: number, renderedAt: number) => {
+        factoryRenders.current.set(sampleId, renderedAt)
+        // The key moved on while it rendered, and the change was followed before this sound was there to follow it.
+        if (renderedAt !== shiftRef.current) follow()
+      },
+      [follow],
+    ),
   }
 }

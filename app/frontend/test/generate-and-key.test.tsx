@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { runTool } from '@/agent/run'
 import { createTestHost } from '@/agent/testing'
+import { createAudioTestHost } from '@/agent/testing-engine'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import type { ScaleLock } from '@/audio/play-tools'
@@ -307,6 +308,37 @@ describe('useGenerate', () => {
     await waitFor(() => expect(hook.result.current.controls.busy).toBeNull())
     expect(hook.result.current.controls.error).toBeNull()
     expect(host.made.snapshot.sounds).toHaveLength(1)
+  })
+
+  it('renders again a factory sound that finished loading after the key had moved on', async () => {
+    const { host, engine } = await createAudioTestHost()
+    try {
+      const hook = renderHook(({ lock }) => useGenerate(lock, host.made.snapshot.sounds, () => host), {
+        initialProps: { lock: C_MAJOR },
+      })
+      act(() => host.arrangement.setKey(E_MINOR))
+      hook.rerender({ lock: E_MINOR })
+      // The page rendered it for C major while that change went by, and adopts it only now.
+      const stale = await engine.adoptSample(LOW_DRONE.id, {
+        sampleRate: 48_000,
+        channels: [new Float32Array(4800).fill(0.1)],
+      })
+      act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+      await waitFor(() => expect(engine.sample(LOW_DRONE.id)?.durationSec).toBe(LOW_DRONE.sound.durationSec), {
+        timeout: 10_000,
+      })
+      expect(engine.sample(LOW_DRONE.id)).not.toBe(stale)
+
+      // One rendered where the key is has nothing more to do.
+      const settled = engine.sample(LOW_DRONE.id)
+      act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, hook.result.current.shift()))
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 50))
+      })
+      expect(engine.sample(LOW_DRONE.id)).toBe(settled)
+    } finally {
+      await engine.close()
+    }
   })
 
   it('brings the generated sounds and the names of factory strokes along when the key changes', async () => {

@@ -56,7 +56,7 @@ import {
   type LoadedSample,
 } from '@/audio/live-engine'
 import { renderMadeSound } from '@/audio/made-render'
-import { madeSampleIdFromUrl } from '@/audio/made-sounds'
+import { madeSampleIdFromUrl, type MadeSound } from '@/audio/made-sounds'
 import {
   PerformanceMonitor,
   browserHeapBytes,
@@ -1158,10 +1158,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const takeId = takeSampleIdFromUrl(url)
       let loaded: LoadedSample
       if (recipe) {
-        const audio = await renderMadeSound(recipe, {
-          sampleRate: engine.context.sampleRate,
-          ...(source ? { source: planarFromSample(source.buffer) } : {}),
-        })
+        const render = (from: MadeSound) =>
+          renderMadeSound(from, {
+            sampleRate: engine.context.sampleRate,
+            ...(source ? { source: planarFromSample(source.buffer) } : {}),
+          })
+        // A generated sound follows the key, and only its recipe does while it has no audio:
+        // render the recipe it has by now, and again when the key moved while it rendered.
+        let rendered = (recipe.generated && made.sound(recipe.sampleId)) || recipe
+        let audio = await render(rendered)
+        for (let now = made.sound(recipe.sampleId); now?.generated && now !== rendered; now = made.sound(recipe.sampleId)) {
+          rendered = now
+          audio = await render(rendered)
+        }
         loaded = await engine.adoptSample(sampleId, audio)
       } else if (takeId !== null) {
         const audio = await takes.audio(takeId)
