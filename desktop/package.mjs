@@ -15,6 +15,7 @@
 // signature, which a Mac asks its owner to allow once. desktop/README.md says
 // how.
 
+import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -122,6 +123,12 @@ const targets = {
   win32: () => Platform.WINDOWS.createTarget(values.dir ? 'dir' : 'zip', arch),
 }[process.platform] ?? (() => Platform.LINUX.createTarget(values.dir ? 'dir' : 'tar.gz', arch))
 
+// electron-builder leaves an app unsigned when it is built for a pull request,
+// to keep a certificate away from code nobody has reviewed. The ad-hoc
+// signature below involves no certificate, and without one the app does not
+// start on an Apple chip at all.
+process.env.CSC_FOR_PULL_REQUEST ??= 'true'
+
 const made = await build({
   targets: targets(),
   projectDir: desktop,
@@ -179,6 +186,11 @@ const app = {
   darwin: join(out, folder, 'Ambient Live.app'),
   win32: join(out, folder, 'Ambient Live.exe'),
 }[process.platform] ?? join(out, folder, 'ambient-live')
+
+// A Mac app that came out unsigned is no app to hand on: say so here, not on the machine it is opened on.
+if (process.platform === 'darwin' && existsSync(app)) {
+  execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' })
+}
 
 for (const file of made) console.log(file)
 if (existsSync(app)) console.log(app)
