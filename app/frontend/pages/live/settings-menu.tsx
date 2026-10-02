@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import AudioRows, { type AudioSettings } from './audio-settings'
 import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
 import type { LinkAudioState } from '@/audio/link-sync'
@@ -67,6 +68,8 @@ interface SettingsMenuProps {
    * cannot scale it). `restarts`: a size above 100 starts the page again here, and its info text says so.
    */
   displaySize?: { size: DisplaySize; onChange: (size: DisplaySize) => void; restarts?: boolean }
+  /** The output and input devices and the buffer; left out where there is no audio to set up. */
+  audio?: AudioSettings
 }
 
 /** What the info view says of each size. */
@@ -441,6 +444,7 @@ export default function SettingsMenu({
   onSignOut,
   link,
   displaySize,
+  audio,
 }: SettingsMenuProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -495,8 +499,10 @@ export default function SettingsMenu({
 
   // Tab and the arrows walk the rows and stay in the panel; Escape is the page's own dismiss key.
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    // In a list of devices the arrows pick a device; Tab still moves on.
+    if (event.target instanceof HTMLSelectElement && event.key !== 'Tab') return
     const rows = [
-      ...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)'),
+      ...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)'),
     ]
     const next = panelFocusStep(
       event.key,
@@ -529,7 +535,7 @@ export default function SettingsMenu({
           'Settings',
           open
             ? infoText('Closes the settings panel. A press anywhere outside it does the same.', keyLine('overlay.dismiss'))
-            : 'Opens a panel with the colour scheme, the list of keyboard shortcuts, Clear field and Sign out.',
+            : 'Opens a panel with the colour scheme, the audio devices and buffer, the list of keyboard shortcuts, Clear field and Sign out.',
         )}
       >
         Settings
@@ -547,7 +553,7 @@ export default function SettingsMenu({
             data-testid="settings-panel"
             {...infoProps(
               'Settings',
-              'The colour scheme, the list of keyboard shortcuts, clearing the field and signing out. Tab and the arrow keys move through the rows; Esc or a press outside closes the panel.',
+              'The colour scheme, the audio devices and buffer, the list of keyboard shortcuts, clearing the field and signing out. Tab and the arrow keys move through the rows; Esc or a press outside closes the panel.',
             )}
           >
             <p
@@ -592,6 +598,7 @@ export default function SettingsMenu({
                 </div>
               </>
             )}
+            {audio && <AudioRows audio={audio} />}
             {link && (
               <>
                 <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">

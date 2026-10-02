@@ -122,7 +122,10 @@ function useElapsed(startedAt: number | null): number {
  * round, so the join can be heard, a one shot once. It stops as soon as the
  * files are off the screen, so nothing is left sounding without its Stop.
  */
-function useFilePlayer(shown: boolean): { playing: string | null; toggle: (file: ExportFile, loop: boolean) => void } {
+function useFilePlayer(
+  shown: boolean,
+  outputDeviceId: string | null,
+): { playing: string | null; toggle: (file: ExportFile, loop: boolean) => void } {
   const [playing, setPlaying] = useState<string | null>(null)
   const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null)
 
@@ -151,6 +154,8 @@ function useFilePlayer(shown: boolean): { playing: string | null; toggle: (file:
     const url = URL.createObjectURL(file.blob)
     const audio = new Audio(url)
     audio.loop = loop
+    // The file is heard where the app is: on the output chosen in Settings.
+    if (outputDeviceId !== null) void audio.setSinkId?.(outputDeviceId).catch(() => {})
     audio.onended = () => {
       if (player.current?.audio !== audio) return
       stop()
@@ -189,6 +194,8 @@ interface ExportPanelProps {
   onSave: (file: ExportFile) => void
   /** The rate the engine runs at, which is the rate of the render. */
   sampleRate: number | null
+  /** The output device the app plays to, so a written file plays back there too; null for the system's own. */
+  outputDeviceId?: string | null
   /**
    * With Realign on and sounds on lanes of their own length: the fewest
    * passes after which they are all back at their starts, null when that is
@@ -218,13 +225,14 @@ export default function ExportPanel({
   onExport,
   onSave,
   sampleRate,
+  outputDeviceId = null,
   comesRound,
   fileActions,
 }: ExportPanelProps) {
   const exporting = progress !== null
   const elapsed = useElapsed(exporting ? startedAt : null)
   // The file list, with its Play and Stop, is only there for a finished export on an open panel.
-  const player = useFilePlayer(open && !exporting && result !== null)
+  const player = useFilePlayer(open && !exporting && result !== null, outputDeviceId)
   // What is being typed, while it is not yet a number of passes (an empty field, say).
   const [draft, setDraft] = useState<string | null>(null)
   // Forty, or fewer when the piece is long: an export is one buffer in memory.
