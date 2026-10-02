@@ -143,6 +143,20 @@ describe('keepGhostStrokes', () => {
     expect(KEEP_MEET_SEC).toBeGreaterThan(0.2)
   })
 
+  it('stacks a section that wraps the loop under an earlier one it covers', () => {
+    const drawn = keepGhostStrokes(
+      [ghost(100, 1, 3), ghost(900, 30, 2, { newest: true }), ghost(900, 0, 2, { newest: true })],
+      null,
+      [],
+      1,
+    )
+    expect(drawn.map((stroke) => [stroke.section, stroke.row])).toEqual([
+      [100, 0],
+      [900, 2],
+      [900, 2],
+    ])
+  })
+
   it('has no scale for a section without notes', () => {
     expect(keepGhostStrokes([ghost(1, 0, 1)], null, [], 1)[0]!.pitches).toBeNull()
   })
