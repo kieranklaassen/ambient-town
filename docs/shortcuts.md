@@ -14,14 +14,17 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | F9 | Record | Record the live input onto the field, and stop |
 | Mod+Shift+C | Capture MIDI | Keep what was just played: every section drawn on the field becomes a stroke (`docs/keep.md`) |
 | Mod+L | Loop selection | Loop on and off. The brace along the top of the ruler is the loop: lit while it is on, as long as the piece, and its end drags |
-| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker a beat; with none selected, the playhead |
+| ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker a beat; with none selected, the playhead. Held, it walks on along the grid |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
+| Mod+C | Copy | Copy the selected stroke |
+| Mod+X | Cut | Cut the selected stroke: it is copied and comes off the field |
+| Mod+V | Paste at the insert marker | Paste the copied stroke at the playhead, on the rows it came from. Stopped, the playhead goes to the end of what was pasted, so the next paste lands after it |
 | Mod+D | Duplicate | Duplicate the selected stroke. With no stroke selected, the whole loop, as Mod+Shift+D does |
 | Mod+Shift+D | Duplicate Time | Duplicate the loop: the piece is twice as long, with everything painted again in the second half |
 | Delete | Delete | Remove the selected stroke or marker |
 | Mod+R | Rename | Name the selected marker, typed where it stands |
-| Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same |
+| Mod+Z, Mod+Shift+Z, Ctrl+Y | Undo, redo | The same, and held they step on through the history. What they reach is listed under "What undo takes back" |
 | Mod+N | New Live Set | A new session, after asking. A browser tab keeps this key for a new window: use New in the top bar there |
 | Mod+O | Open Live Set | The list of sessions saved to your account |
 | Mod+S | Save the Set | Save the session to your account when signed in; the browser keeps it by itself either way |
@@ -86,13 +89,35 @@ Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a
 | Playhead to the start | Home or . | Home. The full stop is the next marker now. |
 | The shortcut sheet | ? | Mod+/. ? shows and hides the info view, as in Live. |
 
+## What undo takes back
+
+Undo and redo are one history of the piece, shared with the agent. A press takes back one edit, whoever made it:
+
+- **Strokes**: painted, moved, resized, trimmed, faded, muted, reversed, left to chance, their level and their automation; duplicated, cut, pasted, deleted, erased; the field cleared; a proposal kept; what was played kept.
+- **The piece**: its length in bars and Duplicate, the loop switch, the seed, depth, age, the vibe and its amount, realign, the key and the chords, markers set, moved, named and removed.
+- **The mix**: level, pan, mute, solo and the EQ, Comp and Limit cells of every strip (each painted sound, Keys, the Mic, all painted sound together, the Master), and the master reverb's mix, decay, damping and predelay. A fader or a knob turned is one step for the whole turn, however far it went.
+- **Instrument and effects**: the instrument chosen, its knobs and its preset; on every channel, the Mic's too, an effect added, turned, bypassed, moved or removed, and a chain loaded.
+
+Not on the history, so undo leaves them where they are:
+
+- **The tempo.** It can come from an Ableton Link session, where it is everyone's, so a change of tempo is never undone: undo steps over it and puts what it brings back on its beat at the tempo there is now (`docs/link.md`).
+- **Switches of the instrument you play**: scale lock on or off, latch, and the computer keyboard. They are how the keys are played, not part of the piece.
+- **Key and MIDI mappings**, which input device is picked and its format, the colour scheme, the zoom, Follow, the panes: they belong to the browser, not the piece.
+- **What cannot be brought back**: a new session, a session opened over this one, and a sound, a take, a made preset or a saved session deleted. Each of those asks first.
+- **Age.** A stroke that sank or faded away as the loop came round is not an edit: undo does not bring it back, though setting the age is a step.
+
+Inside a field of text (the tempo, Bars, the seed, a marker's name, a search) Mod+Z is the field's own and takes back what was typed there. Return or Esc leaves a number field, and the next Mod+Z is the piece's again: type a seed, press Return, and Mod+Z takes the seed back. Everywhere else, a list included, it is the piece's.
+
+The app can be shown inside another page. There a press on the paint field used to leave the keyboard with the page around it, so no key reached the app until something else in it was clicked. The app now takes the keyboard at every press.
+
 ## Live keys with nothing behind them yet
 
-The app has no clipboard, no multiple selection and no split, so Mod+C, Mod+X, Mod+V, Mod+A and Mod+E do nothing. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C and V (velocity) are free too: the computer keys play at one level.
+The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C and V (velocity) are free too: the computer keys play at one level.
 
 ## What has not been checked
 
 - The list of Live's keys was written from memory of Live 12's shortcut list; the manual could not be reached from where this was built.
 - Every key was pressed on the built app in headless Chromium on Linux (76 checks, by a script kept with the project's files rather than in the repository), where Mod is Ctrl. Nothing was pressed on a Mac.
 - A browser keeps some keys for itself. Chromium hands Ctrl+L, Ctrl+M, Ctrl+, and Ctrl+Shift+R to the page first, which is what the check saw; Safari keeps Cmd+L for its address bar. In the desktop app the keys are all the app's: its menu holds none of them (Minimize and Reload are there without Cmd+M and Cmd+R, and a test reads the menu to keep it so). Ctrl+K and Ctrl+R reached the page in the same headless Chromium; a browser that keeps Ctrl+R for reloading will reload instead of naming a marker, and the Key cell in the top bar does what Ctrl+K does.
+- Undo was checked the same way: after 85 kinds of change a script pressed Ctrl+Z and Ctrl+Shift+Z and read the piece back, and further checks pressed the keys held down, from a list and a field, on a copied stroke, after a fader was dragged with the mouse, on a piece saved by the build before, and with the app inside another page's frame, with a mouse and with a finger. All of it in headless Chromium on Linux: not in Safari, not on an iPad with a keyboard, and not on the page that hosts the try-it build.
 - F1 to F8 and F9 need Fn on a Mac laptop unless the function keys are set to be function keys.

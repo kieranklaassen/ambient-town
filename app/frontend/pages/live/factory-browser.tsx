@@ -296,11 +296,7 @@ export function ChainBrowser({
             ? 'Eight seconds of the chain at work on a dry electric piano, as there is no sound to hear it on.'
             : 'Eight seconds of the chain at work on a dry electric piano. With Onto on Strokes, it is heard on the painted sound instead.'
       }
-      loadInfo={`Replaces the effects on ${onto} with the effects of this chain. ${
-        channel === 'input'
-          ? `On ${target} the chain is not saved with the arrangement, and undo does not take it back.`
-          : 'Undo takes it back.'
-      }`}
+      loadInfo={`Replaces the effects on ${onto} with the effects of this chain. Undo takes it back.`}
       holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}
       detailInfo="The chips on the row name its effects, in the order the signal runs through them."
       error={error ?? preview.error}

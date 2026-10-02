@@ -86,6 +86,7 @@ import {
   brushTrackName,
   brushTracksOf,
   createArrangementScore,
+  mixUpgradeOps,
   sampleSourceId,
   soundMeta,
   soundOps,
@@ -96,6 +97,15 @@ import {
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
+import {
+  LIVE_CONTROLS,
+  liveControl,
+  liveControlLabel,
+  liveControlOps,
+  liveControlsOf,
+  type LiveControlId,
+  type LiveControlValues,
+} from '@/audio/live-controls'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan } from '@/audio/realign'
@@ -717,9 +727,18 @@ export interface ArrangementSnapshot {
   bpm: number
   /** The vibe of the piece: which one, and how much of it. */
   vibe: VibeSetting
+  /** Where the workstation's own knobs and faders stand: the master reverb, the Master, the keys, all painted sound, the live input. */
+  controls: LiveControlValues
   canUndo: boolean
   canRedo: boolean
 }
+
+function sameControls(a: LiveControlValues, b: LiveControlValues): boolean {
+  return LIVE_CONTROLS.every((spec) => a[spec.id] === b[spec.id])
+}
+
+/** A turn of the master reverb's knobs with no more than this between two moves is one undo step. */
+export const CONTROL_TURN_MS = 500
 
 /** A value read from a `meta` entry, rebuilt only when the entry's JSON changed. */
 /**
@@ -854,6 +873,9 @@ export class Arrangement {
    */
   private lengthBase: { bpm: number; strokes: readonly SampleRegion[]; markers: readonly Marker[] } | null =
     null
+  // The turn of a reverb knob that is going on: its moves are one undo step.
+  private controlTurn: { id: LiveControlId; gesture: string; atMs: number } | null = null
+  private controlTurns = 0
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
@@ -871,6 +893,7 @@ export class Arrangement {
     const bpm = tempoOf(this.document.score)
     setFieldTempo(bpm)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
+    this.amend(mixUpgradeOps(this.document.score), 'Mix')
     this.tidy()
     this.settle()
   }
@@ -898,6 +921,7 @@ export class Arrangement {
     }
     const strokes = strokesOf(score)
     const sounds = soundsOf(score)
+    const controls = liveControlsOf(score)
     const next: ArrangementSnapshot = {
       strokes: previous && sameList(previous.strokes, strokes) ? previous.strokes : strokes,
       sounds: previous && sameSounds(previous.sounds, sounds) ? previous.sounds : sounds,
@@ -913,6 +937,7 @@ export class Arrangement {
       bpm: tempoOf(score),
       vibe: this.vibeEntry.of(score),
       bars: barsOf(score),
+      controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
       canRedo,
     }
@@ -933,6 +958,7 @@ export class Arrangement {
       previous.bpm === next.bpm &&
       previous.vibe === next.vibe &&
       previous.bars === next.bars &&
+      previous.controls === next.controls &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
     this.snapshotValue = unchanged ? previous : next
@@ -1030,11 +1056,47 @@ export class Arrangement {
     )
   }
 
+  /** The loop switch: an undo step. */
   setLoopEnabled(enabled: boolean): void {
     if (this.document.score.transport.loop.enabled === enabled) return
-    this.amend([{ type: 'transport.loop', enabled }], 'Loop')
-    // Played through once, the lanes have nothing to come round to.
+    this.step({ type: 'transport.loop', enabled }, enabled ? 'Loop on' : 'Loop off')
+    // Played through once, the lanes have nothing to come round to. Derived:
+    // an undo of the switch works them out again (`settle`).
     this.amend(laneOps(this.document.score), 'Lane lengths')
+  }
+
+  /**
+   * One of the workstation's own knobs and faders (`audio/live-controls.ts`):
+   * the master reverb, the Master, the level and pan of the keys, of all
+   * painted sound and of the live input, and its monitor switch. An edit of
+   * the document like any other, which the engine follows. A whole turn is
+   * one undo step: a fader's moves fold together by themselves (the
+   * document's history does that for a strip), and a reverb knob's are joined
+   * while no more than `CONTROL_TURN_MS` passes between two of them.
+   */
+  setControl(id: LiveControlId, value: number, nowMs: number = Date.now()): void {
+    const ops = liveControlOps(this.document.score, id, value)
+    if (ops.length === 0) return
+    const label = liveControlLabel(id)
+    if (this.gesture) {
+      this.document.apply(ops[0], { gesture: this.gesture, label, atMs: nowMs })
+      return
+    }
+    if (liveControl(id).target.kind !== 'device') {
+      this.controlTurn = null
+      this.document.apply(ops[0], { label, atMs: nowMs })
+      return
+    }
+    const turn = this.controlTurn
+    if (!turn || turn.id !== id || nowMs - turn.atMs > CONTROL_TURN_MS) {
+      this.controlTurns += 1
+      this.controlTurn = { id, gesture: `control-${this.controlTurns}`, atMs: nowMs }
+      // Sealed in front: the turn does not join whatever came before it.
+      this.document.endGesture()
+    } else {
+      turn.atMs = nowMs
+    }
+    this.document.apply(ops[0], { gesture: this.controlTurn!.gesture, label, atMs: nowMs })
   }
 
   /** The key of the scale bar, and with it of the chords: an undo step. */
@@ -1305,6 +1367,7 @@ export class Arrangement {
 
   undo(): boolean {
     this.endGesture()
+    this.controlTurn = null
     const before = this.strokes
     const undone = this.document.undo() !== null
     if (undone) this.settle()
@@ -1315,6 +1378,7 @@ export class Arrangement {
 
   redo(): boolean {
     this.endGesture()
+    this.controlTurn = null
     const before = this.strokes
     const redone = this.document.redo() !== null
     if (redone) this.settle()
@@ -1335,6 +1399,7 @@ export class Arrangement {
    */
   replace(score: Score = createArrangementScore()): void {
     this.gesture = null
+    this.controlTurn = null
     this.touched.clear()
     this.held.clear()
     this.owed = []
@@ -1346,6 +1411,8 @@ export class Arrangement {
     const bpm = tempoOf(this.document.score)
     setFieldTempo(bpm)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
+    // A piece from before the document kept the mix gets its strips now, before anything is turned.
+    this.amend(mixUpgradeOps(this.document.score), 'Mix')
     this.tidy()
     this.settle()
   }
@@ -1355,8 +1422,8 @@ export class Arrangement {
    * changes with every edit a person or an agent makes and comes back to what
    * it was when that edit is undone, so two readings that match mean nothing
    * was changed in between. What the app works out for itself (a decoded
-   * length) leaves it alone, as does the loop switch. A change of tempo moves
-   * it for good: undo does not take the tempo back.
+   * length) leaves it alone. A change of tempo moves it for good: undo does
+   * not take the tempo back.
    */
   get editMark(): number {
     // A tempo change is no undo step and still an edit: it counts in the fraction.

@@ -1,16 +1,23 @@
 // The workstation's controllable parameters, described once as live-mix
 // `ControlTarget`s with what the knobs need (label, group, range, default).
+// Where each one stands is the arrangement's: the levels, pans and the
+// monitor switch are their strips' own in the document, and the master
+// reverb's knobs an entry of its `meta`. Turning one is an edit of the
+// arrangement, saved with it and one undo step for the whole turn.
 // The mapping layer — table, learn, resolution, persistence — is the library's
 // `ControlSurface` (U36); this module maps U27's control ids onto targets so
 // stored format-1 tables keep working, and builds the surface over the engine.
 // Pure apart from the surface factory — no React, no Web Audio, no window.
 
 import {
+  CONTROLLER_AUTHOR,
   ControlSurface,
   DEFAULT_LEVEL_MAX,
+  MASTER_OWNER,
   ambientLiveMidiMapMigration,
   arbitratedControlWriter,
   controlTargetKey,
+  findStripHost,
   isActionTarget,
   isBooleanTarget,
   loadMappingTable,
@@ -20,14 +27,18 @@ import {
   type ControlTarget,
   type ControlWriteHook,
   type Device,
+  type JsonObject,
   type MappingMode,
   type MappingRange,
   type MappingTable,
+  type Operation,
+  type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 import { DATTORRO_PARAMS, type DattorroParamName } from '@kieranklaassen/live-mix/dsp'
 
-import { DEFAULT_MASTER_GAIN, type LiveEngine } from './live-engine'
+import { DEFAULT_MASTER_GAIN, REVERB_META } from './arrangement-score'
+import type { LiveEngine } from './live-engine'
 
 export type LiveControlId =
   | 'reverb.mix'
@@ -201,6 +212,108 @@ function clampUnit(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
+// Where the arrangement keeps them ------------------------------------------------
+
+/** The master reverb's knobs, by the plate's own parameter names. */
+export const REVERB_PARAMS = ['mix', 'decay', 'damping', 'predelayMs'] as const
+export type ReverbParam = (typeof REVERB_PARAMS)[number]
+export type ReverbValues = Readonly<Record<ReverbParam, number>>
+
+const REVERB_CONTROL: Readonly<Record<ReverbParam, LiveControlSpec>> = Object.fromEntries(
+  LIVE_CONTROLS.flatMap((spec) =>
+    spec.target.kind === 'device' ? [[spec.target.param as ReverbParam, spec] as const] : [],
+  ),
+) as Record<ReverbParam, LiveControlSpec>
+
+function reverbEntry(score: Score): JsonObject {
+  const entry = score.meta?.[REVERB_META]
+  return typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
+}
+
+/** Where the document puts the master reverb's knobs; one it does not name is at the plate's default. */
+export function reverbOf(score: Score): ReverbValues {
+  const entry = reverbEntry(score)
+  const values = {} as Record<ReverbParam, number>
+  for (const param of REVERB_PARAMS) {
+    const spec = REVERB_CONTROL[param]
+    const value = entry[param]
+    values[param] = typeof value === 'number' ? clampLiveControl(spec, value) : spec.default
+  }
+  return values
+}
+
+/** The edit that turns one knob of the master reverb, or none when it already stands there. */
+export function reverbOps(score: Score, param: ReverbParam, value: number): Operation[] {
+  const next = clampLiveControl(REVERB_CONTROL[param], value)
+  if (reverbOf(score)[param] === next) return []
+  return [{ type: 'score.setMeta', patch: { [REVERB_META]: { ...reverbEntry(score), [param]: next } } }]
+}
+
+/** Where the document puts a control. A strip it does not have yet (an older save, before audio) reads as the default. */
+export function liveControlOf(score: Score, spec: LiveControlSpec): number {
+  const { target } = spec
+  switch (target.kind) {
+    case 'device':
+      return reverbOf(score)[target.param as ReverbParam]
+    case 'master':
+      return clampLiveControl(spec, score.master.level)
+    case 'strip': {
+      const strip = findStripHost(score, target.track)?.strip
+      if (!strip) return spec.default
+      if (target.control === 'mute') return strip.mute ? spec.scale.max : spec.scale.min
+      if (target.control === 'level' || target.control === 'pan') {
+        return clampLiveControl(spec, strip[target.control])
+      }
+      return spec.default
+    }
+    default:
+      return spec.default
+  }
+}
+
+/** Every control as the document has it. */
+export function liveControlsOf(score: Score): LiveControlValues {
+  const values = {} as Record<LiveControlId, number>
+  for (const spec of LIVE_CONTROLS) values[spec.id] = liveControlOf(score, spec)
+  return values
+}
+
+/**
+ * The edit of the document that puts a control at `value`: nothing when it is
+ * there already, or when the document has no such strip.
+ */
+export function liveControlOps(score: Score, id: LiveControlId, value: number): Operation[] {
+  const spec = liveControl(id)
+  const next = clampLiveControl(spec, value)
+  if (liveControlOf(score, spec) === next) return []
+  const { target } = spec
+  switch (target.kind) {
+    case 'device':
+      return reverbOps(score, target.param as ReverbParam, next)
+    case 'master':
+      return [{ type: 'strip.set', owner: MASTER_OWNER, param: 'level', value: next }]
+    case 'strip': {
+      if (!findStripHost(score, target.track)) return []
+      if (target.control === 'mute') {
+        // The monitor switch is the strip's mute turned round.
+        return [{ type: 'strip.mute', owner: target.track, mute: unitFromLiveControl(spec, next) >= 0.5 }]
+      }
+      if (target.control === 'level' || target.control === 'pan') {
+        return [{ type: 'strip.set', owner: target.track, param: target.control, value: next }]
+      }
+      return []
+    }
+    default:
+      return []
+  }
+}
+
+/** The name the history keeps for a turn of a control. */
+export function liveControlLabel(id: LiveControlId): string {
+  const spec = liveControl(id)
+  return `${spec.group} ${spec.label.toLowerCase()}`
+}
+
 /** The control's value → the target's normalised position (what `surface.set` takes). */
 export function unitFromLiveControl(spec: LiveControlSpec, value: number): number {
   const clamped = clampLiveControl(spec, value)
@@ -293,16 +406,31 @@ function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
 }
 
 /**
- * What a controller writes to a control the arrangement holds (a painted
- * sound's strip, an effect's knob) is an edit of the arrangement, as the same
- * move on screen is: saved with it and shown by the knob. The workstation's
- * own controls are the engine's and go straight to it.
+ * What a controller writes is an edit of the arrangement, as the same move on
+ * screen is: saved with it, shown by the knob and undone in one step. That
+ * goes for a painted sound's strip and an effect's knob, and for the
+ * workstation's own controls too: its levels are strips of the document, and
+ * the master reverb's knobs an entry of its `meta`, which the engine follows.
  */
 function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
   const writers = new WeakMap<LiveEngine, ControlWriteHook>()
   return (write) => {
     const engine = live()
-    if (!engine || liveControlFor(write.target)) return false
+    if (!engine) return false
+    const spec = liveControlFor(write.target)
+    if (spec && spec.target.kind === 'device') {
+      // The plate is the engine's own device: the document keeps its knobs in `meta`.
+      const param = spec.target.param as ReverbParam
+      const ops = reverbOps(engine.arbiter.score, param, write.value)
+      if (ops.length > 0) {
+        engine.arbiter.apply(ops[0], {
+          author: CONTROLLER_AUTHOR,
+          gesture: write.gesture,
+          label: liveControlLabel(spec.id),
+        })
+      }
+      return true
+    }
     let writer = writers.get(engine)
     if (!writer) {
       writer = arbitratedControlWriter(engine.arbiter)

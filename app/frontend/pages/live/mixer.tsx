@@ -885,9 +885,8 @@ function useSoloCount(strips: readonly ChannelStrip[]): number {
 }
 
 /**
- * Takes every solo off. A painted sound's solo and the keys' are in the
- * arrangement, so those go through it as one undo step; the mic's is the
- * engine's own.
+ * Takes every solo off. A painted sound's solo, the keys' and the mic's are
+ * in the arrangement, so they go through it as one undo step.
  */
 function clearSolo(live: LiveEngine, strips: readonly ChannelStrip[]) {
   const ops: Operation[] = []

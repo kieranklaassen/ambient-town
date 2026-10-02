@@ -677,7 +677,7 @@ describe('load_chain', () => {
     expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
   })
 
-  it('puts a chain on the live input, which is not on the undo history', async () => {
+  it('puts a chain on the live input, each load one undo step', async () => {
     const { host } = await audioHost('dattorro', 'tape-echo', 'fdn-reverb')
     expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'input' })).toEqual({
       loaded: 'Tape echo wash',
@@ -688,7 +688,10 @@ describe('load_chain', () => {
       effects: ['dattorro'],
     })
     expect(await effectIds(host, 'input')).toEqual(['dattorro'])
-    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+    await ok(host, 'undo')
+    expect(await effectIds(host, 'input')).toEqual(['tape-echo', 'fdn-reverb'])
+    await ok(host, 'undo')
+    expect(await effectIds(host, 'input')).toEqual([])
     expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
   })
 

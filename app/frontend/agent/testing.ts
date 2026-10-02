@@ -18,7 +18,6 @@ import {
   KEY_MAP_STORAGE_KEY,
   LIVE_CONTROLS,
   createLiveControlSurface,
-  defaultLiveControls,
 } from '@/audio/live-controls'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
@@ -195,7 +194,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     instrumentId: BUILT_IN_INSTRUMENT,
     instrumentLoadingId: null,
     instrumentError: null,
-    controls: defaultLiveControls(),
+    // The workstation's own controls are the arrangement's, as on the page.
+    get controls() {
+      return arrangement.snapshot.controls
+    },
     latch: false,
     scaleOn: false,
     // The key and the chord loop are the arrangement's, as on the page.
@@ -745,7 +747,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.previewingId = null
     },
     setControl: (id, value) => {
-      page.controls = { ...page.controls, [id]: value }
+      arrangement.setControl(id, value)
     },
     setMapMode: (mode) => {
       surface.cancelLearn()

@@ -7,8 +7,8 @@ import type { LiveEngine } from '@/audio/live-engine'
 
 /**
  * Flips a strip's mute or solo, as its M or S cell does: an edit of the
- * arrangement where the strip is in it (a painted sound's, the keys'), and
- * the engine's own otherwise.
+ * arrangement where the strip is in it (a painted sound's, the keys', the
+ * mic's), and the engine's own otherwise.
  */
 export function toggleStrip(live: LiveEngine, strip: ChannelStrip, flag: 'mute' | 'solo'): void {
   const scored = findStripHost(live.arbiter.score, strip.name)

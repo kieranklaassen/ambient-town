@@ -5,11 +5,17 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { LOCAL_AUTHOR, findStripHost, patchDeviceParams, type MeteredDevice } from '@kieranklaassen/live-mix'
+import {
+  LOCAL_AUTHOR,
+  findStripHost,
+  parseScore,
+  patchDeviceParams,
+  type MeteredDevice,
+} from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
-import { LIVE_CONTROLS } from '@/audio/live-controls'
+import { LIVE_CONTROLS, liveControlsOf } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 
@@ -364,10 +370,19 @@ describe('set_channel_mix', () => {
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
-  it('leaves the mic off the undo history: it is not in the arrangement', async () => {
-    const { host } = await audioHost()
-    await ok(host, 'set_channel_mix', { channel: 'input', solo: true })
+  it('saves the mic\'s mute and solo with the arrangement too, each call one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_channel_mix', { channel: 'input', mute: true, solo: true })
+    const track = engine.document.score.tracks.find((entry) => entry.id === 'input')!
+    expect(track.strip).toMatchObject({ mute: true, solo: true })
+    await ok(host, 'undo')
+    expect(engine.input.strip.mute).toBe(false)
+    expect(engine.input.strip.solo).toBe(false)
+    expect(host.state().controls['input.monitor']).toBe(1)
     expect(host.arrangement.snapshot.canUndo).toBe(false)
+    await ok(host, 'redo')
+    expect(engine.input.strip.mute).toBe(true)
+    expect(engine.input.strip.solo).toBe(true)
   })
 
   it('refuses a call that sets nothing, and a strip there is not', async () => {
@@ -462,16 +477,18 @@ describe('set_strip_tools', () => {
     expect(engine.effectIds('master')).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
   })
 
-  it('is one undo step on the keys and the master, and none on the mic', async () => {
+  it('is one undo step on the mic, the keys and the master', async () => {
     const { host } = await audioHost()
     await ok(host, 'set_strip_tools', { channel: 'input', eq: true })
-    expect(host.arrangement.snapshot.canUndo).toBe(false)
     await ok(host, 'set_strip_tools', { channel: 'master', limit: true })
     await ok(host, 'set_strip_tools', { channel: 'instrument', eq: true, comp: true })
     await ok(host, 'undo')
     expect((await ok(host, 'get_channel', { channel: 'instrument' })).effects).toEqual([])
     await ok(host, 'undo')
     expect((await ok(host, 'get_mix')).master).toEqual(NO_MASTER_TOOLS)
+    expect((await ok(host, 'get_channel', { channel: 'input' })).effects).toHaveLength(1)
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', { channel: 'input' })).effects).toEqual([])
     expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 
@@ -573,9 +590,11 @@ describe('set_control', () => {
   it.each(CONTROL_ROWS)('sets $controlId and returns the control as get_mix lists it', async (row) => {
     const { host } = await audioHost()
     const before = await controlValues(host)
-    const value = row.min + (row.max - row.min) * 0.25
+    const asked = row.min + (row.max - row.min) * 0.25
+    // The monitor is a switch: a value between its ends lands on the nearer one.
+    const value = row.controlId === 'input.monitor' ? Math.round(asked) : asked
 
-    expect(await ok(host, 'set_control', { controlId: row.controlId, value })).toEqual({ ...row, value })
+    expect(await ok(host, 'set_control', { controlId: row.controlId, value: asked })).toEqual({ ...row, value })
     expect(await controlValues(host)).toEqual({ ...before, [row.controlId]: value })
     // Both ends of the range are values.
     expect(await ok(host, 'set_control', { controlId: row.controlId, value: row.max })).toEqual({ ...row, value: row.max })
@@ -636,16 +655,46 @@ describe('set_control', () => {
     expect((await ok(host, 'get_state')).liveInput.monitor).toBe(true)
   })
 
-  it('is not on the undo history, and leaves the sounds\' rows alone', async () => {
+  it('is an edit of the arrangement: saved with it, and each control turned one undo step', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_control', { controlId: 'clips.level', value: 0.25 })
+    await ok(host, 'set_control', { controlId: 'reverb.decay', value: 0.9 })
+    await ok(host, 'set_control', { controlId: 'master.gain', value: 1.2 })
+    expect(engine.clips.strip.level).toBe(0.25)
+    expect(liveControlsOf(parseScore(host.arrangement.serialize()))).toMatchObject({
+      'clips.level': 0.25,
+      'reverb.decay': 0.9,
+      'master.gain': 1.2,
+    })
+
+    await ok(host, 'undo')
+    expect(await controlValues(host)).toMatchObject({ 'clips.level': 0.25, 'reverb.decay': 0.9, 'master.gain': 0.8 })
+    await ok(host, 'undo')
+    expect(await controlValues(host)).toMatchObject({ 'clips.level': 0.25, 'reverb.decay': 0.7 })
+    await ok(host, 'undo')
+    expect(await controlValues(host)).toMatchObject({ 'clips.level': 1, 'reverb.decay': 0.7 })
+    expect(engine.clips.strip.level).toBe(1)
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+
+    await ok(host, 'redo')
+    await ok(host, 'redo')
+    await ok(host, 'redo')
+    expect(await controlValues(host)).toMatchObject({ 'clips.level': 0.25, 'reverb.decay': 0.9, 'master.gain': 1.2 })
+    expect(engine.clips.strip.level).toBe(0.25)
+  })
+
+  it('writes nothing for a value the control already has', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'set_control', { controlId: 'master.gain', value: 0.8 })
+    await ok(host, 'set_control', { controlId: 'reverb.mix', value: 0.35 })
+    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
+  })
+
+  it('leaves the sounds\' rows alone', async () => {
     const { host } = await audioHost()
     await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 0.5 })
-    await ok(host, 'undo')
     await ok(host, 'set_control', { controlId: 'clips.level', value: 0.25 })
     await ok(host, 'set_control', { controlId: 'master.gain', value: 1.2 })
-    expect((await ok(host, 'get_state')).timeline.canUndo).toBe(false)
-    // Redo is still there: a control is not an edit of the arrangement.
-    await ok(host, 'redo')
     expect((await ok(host, 'get_mix')).sounds).toEqual([{ ...untouched(RAIN, 0), level: 0.5 }])
-    expect(await controlValues(host)).toMatchObject({ 'clips.level': 0.25, 'master.gain': 1.2 })
   })
 })

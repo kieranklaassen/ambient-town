@@ -318,7 +318,10 @@ describe('get_live_input', () => {
   it('follows the panel: the device, monitoring, level and pan', async () => {
     const host = createTestHost()
     host.page.input = { ...host.page.input, enabled: true, error: null, deviceLabel: 'Scarlett 2i2' }
-    host.page.controls = { ...host.page.controls, 'input.monitor': 0, 'input.level': 0.6254, 'input.pan': -0.5 }
+    // The strip's own settings are the arrangement's, as on the page.
+    host.setControl('input.monitor', 0)
+    host.setControl('input.level', 0.6254)
+    host.setControl('input.pan', -0.5)
     expect(await call(host, 'get_live_input')).toMatchObject({
       enabled: true,
       device: 'Scarlett 2i2',

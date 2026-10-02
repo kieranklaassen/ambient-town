@@ -373,8 +373,79 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'Escape', overlayOpen: true }))).toBe('overlay.dismiss')
   })
 
-  it('ignores key repeat', () => {
+  it('ignores key repeat, except for undo and redo and the nudge, which step on while their keys are held', () => {
     expect(resolveShortcutAction(event({ key: ' ', code: 'Space', repeat: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'ArrowLeft', code: 'ArrowLeft', repeat: true }))).toBe('nudge.left')
+    expect(resolveShortcutAction(event({ key: 'ArrowRight', code: 'ArrowRight', repeat: true }))).toBe('nudge.right')
+    expect(resolveShortcutAction(event({ key: 'Escape', repeat: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD', metaKey: true, repeat: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, repeat: true }))).toBe(
+      'history.undo',
+    )
+    expect(
+      resolveShortcutAction(event({ key: 'Z', code: 'KeyZ', ctrlKey: true, shiftKey: true, repeat: true })),
+    ).toBe('history.redo')
+    expect(resolveShortcutAction(event({ key: 'y', code: 'KeyY', ctrlKey: true, repeat: true }))).toBe(
+      'history.redo',
+    )
+    // Held with the computer keyboard on, bare Z does not run down the octaves.
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', repeat: true }))).toBeNull()
+  })
+
+  it('keeps undo and redo on their keys in a list, which has no undo of its own, and leaves a text field its own', () => {
+    const list = { typing: true, textEntry: false }
+    const field = { typing: true, textEntry: true }
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, ...list }))).toBe('history.undo')
+    expect(resolveShortcutAction(event({ key: 'Z', code: 'KeyZ', ctrlKey: true, shiftKey: true, ...list }))).toBe(
+      'history.redo',
+    )
+    expect(resolveShortcutAction(event({ key: 'y', code: 'KeyY', ctrlKey: true, ...list }))).toBe('history.redo')
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, ...field }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'Z', code: 'KeyZ', metaKey: true, shiftKey: true, ...field }))).toBeNull()
+    // A typing target that does not say is taken to hold text.
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', ctrlKey: true, typing: true }))).toBeNull()
+    // Nothing else gets through to the list: its letters pick a row, its arrows move through it.
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', ...list }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD', metaKey: true, ...list }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: ' ', code: 'Space', ...list }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, altKey: true, ...list }))).toBeNull()
+    // Under an open overlay undo waits, in a list as anywhere.
+    expect(
+      resolveShortcutAction(event({ key: 'z', code: 'KeyZ', metaKey: true, overlayOpen: true, ...list })),
+    ).toBeNull()
+  })
+
+  it('maps Mod+C, Mod+X and Mod+V to the selected stroke, and leaves them the browser’s without one', () => {
+    const copy = { key: 'c', code: 'KeyC', metaKey: true }
+    const cut = { key: 'x', code: 'KeyX', ctrlKey: true }
+    const paste = { key: 'v', code: 'KeyV', metaKey: true }
+    expect(resolveShortcutAction(event({ ...copy, strokeSelected: true }))).toBe('stroke.copy')
+    expect(resolveShortcutAction(event({ ...cut, strokeSelected: true }))).toBe('stroke.cut')
+    expect(resolveShortcutAction(event({ ...paste, strokeCopied: true }))).toBe('stroke.paste')
+    // No stroke to copy, none copied: the keys do what the browser does with them.
+    expect(resolveShortcutAction(event(copy))).toBeNull()
+    expect(resolveShortcutAction(event(cut))).toBeNull()
+    expect(resolveShortcutAction(event(paste))).toBeNull()
+    expect(resolveShortcutAction(event({ ...paste, strokeSelected: true }))).toBeNull()
+    // Text selected on the page is what Copy and Cut are about; Paste still lays the stroke down.
+    expect(resolveShortcutAction(event({ ...copy, strokeSelected: true, textSelected: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...cut, strokeSelected: true, textSelected: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...paste, strokeCopied: true, textSelected: true }))).toBe('stroke.paste')
+    // A text field keeps all three, and a held key acts once.
+    for (const keys of [copy, cut, paste]) {
+      const ready = { strokeSelected: true, strokeCopied: true }
+      expect(resolveShortcutAction(event({ ...keys, ...ready, typing: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ ...keys, ...ready, repeat: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ ...keys, ...ready, overlayOpen: true }))).toBeNull()
+    }
+    // Mod+Shift+C is still Keep, with or without a stroke selected.
+    expect(resolveShortcutAction(event({ ...copy, shiftKey: true, strokeSelected: true }))).toBe('transport.keep')
+    // Bare X and Z are the octave keys, a stroke selected or not.
+    expect(resolveShortcutAction(event({ key: 'x', code: 'KeyX', strokeSelected: true }))).toBe('keyboard.octaveUp')
+    for (const action of ['stroke.copy', 'stroke.cut', 'stroke.paste'] as const) {
+      expect(shouldPreventDefault(action)).toBe(true)
+      expect(shortcutKeys(action)).toMatch(/^Mod\+[CXV]$/)
+    }
   })
 
   it('maps the digits 1-4 to the paint tools', () => {
@@ -549,6 +620,9 @@ describe('SHORTCUT_HELP', () => {
       'stroke.mute',
       'stroke.reverse',
       'stroke.duplicate',
+      'stroke.copy',
+      'stroke.cut',
+      'stroke.paste',
       'nudge.left',
       'nudge.right',
       'mixer.solo',

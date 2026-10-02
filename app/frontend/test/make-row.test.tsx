@@ -35,6 +35,8 @@ import { undescribedControls } from './info-coverage'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
+vi.setConfig({ testTimeout: 30_000 })
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -148,7 +150,13 @@ const picked = () => MAKE_KINDS.map(({ id }) => id).filter((id) => kind(id).getA
 const write = (text: string) => fireEvent.change(words(), { target: { value: text } })
 /** Enter in the field: the form is submitted. */
 const enter = () => fireEvent.submit(words().closest('form')!)
-const settled = () => waitFor(() => expect(root().dataset.state).not.toBe('making'))
+/**
+ * A save renders a trial of the patch, which is real work: a third of a
+ * second alone, and more beside the rest of the suite. So what waits on one
+ * waits longer than the second `waitFor` gives.
+ */
+const eventually = (check: () => void) => waitFor(check, { timeout: 20_000 })
+const settled = () => eventually(() => expect(root().dataset.state).not.toBe('making'))
 
 const content = (request: TurnRequest, index = 0) => (request.messages[index] as { content: string }).content
 
@@ -222,7 +230,7 @@ describe('Make: the agent makes it', () => {
     enter()
 
     // While the agent works the row is held, says how far it is, and offers Stop.
-    await waitFor(() => expect(requests).toHaveLength(2))
+    await eventually(() => expect(requests).toHaveLength(2))
     expect(root().dataset.state).toBe('making')
     expect(words().disabled).toBe(true)
     expect(kind('effect').disabled).toBe(true)
@@ -375,7 +383,7 @@ describe('Make: when nothing is made', () => {
     fireEvent.click(kind('effect'))
     write('a dark echo')
     enter()
-    await waitFor(() => expect(requests).toHaveLength(2))
+    await eventually(() => expect(requests).toHaveLength(2))
     // save_chain turned the browser to Chains while the row was still making.
     expect(view.page!.page.browser.mode).toBe('chains')
     view.showList('chains')
@@ -390,7 +398,7 @@ describe('Make: when nothing is made', () => {
     const view = setup({ mode: 'presets', send })
     write('a warm tape piano')
     enter()
-    await waitFor(() => expect(root().dataset.state).toBe('making'))
+    await eventually(() => expect(root().dataset.state).toBe('making'))
     expect(line()!.textContent).toBe('Thinking')
     fireEvent.click(screen.getByTestId('make-stop'))
     await settled()
@@ -404,7 +412,7 @@ describe('Make: when nothing is made', () => {
     const view = setup({ mode: 'presets', send })
     write('a warm tape piano')
     enter()
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    await eventually(() => expect(send).toHaveBeenCalledTimes(2))
     fireEvent.click(screen.getByTestId('make-stop'))
     await settled()
     expect(line()!.textContent).toBe('Made “Tape piano”. It is under Presets, Made.')
@@ -429,7 +437,7 @@ describe('Make: when it cannot be used', () => {
     expect(undescribedControls(view.container)).toEqual([])
 
     await act(async () => other.answer(says('It is light now.')))
-    await waitFor(() => expect(start().disabled).toBe(false))
+    await eventually(() => expect(start().disabled).toBe(false))
     expect(line()).toBeNull()
   })
 

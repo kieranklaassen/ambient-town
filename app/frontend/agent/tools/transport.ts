@@ -255,7 +255,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_loop',
     title: 'Loop on or off',
-    description: 'Whether the timeline starts over when it reaches the end of its bars (on by default; set_length says how many), or plays through once and stops.',
+    description: 'Whether the timeline starts over when it reaches the end of its bars (on by default; set_length says how many), or plays through once and stops. Saved with the arrangement, and one undo step.',
     area: 'transport',
     input: object({ enabled: boolean('Loop the timeline.') }, ['enabled']),
     run: async (args: { enabled: boolean }, host) => {
@@ -371,7 +371,7 @@ export const transportTools: AgentTool[] = [
     name: 'undo',
     title: 'Undo',
     description:
-      'Takes back the last edit to the arrangement: strokes, their fades, levels and chance, the seed, when the piece comes round (realign), the mixer of painted sounds, the instrument with its settings, and effects on the instrument, a sound or the master. Yours and the person\'s edits are on the same history. Not undoable: the live input and its effects, the master reverb, what was made or deleted in the library.',
+      'Takes back the last edit to the arrangement: strokes, their fades, levels and chance, the seed, the length, the loop switch, markers, the key and the chords, depth, age and the vibe, when the piece comes round (realign), every mixer strip (a painted sound\'s, the keys\', the mic\'s, all painted sound together and the master), the master reverb, the instrument with its settings, and effects on any channel, the live input\'s among them. A fader or knob turned is one step for the whole turn. Yours and the person\'s edits are on the same history. Not undoable: the tempo, the scale lock, latch and computer-keys switches, key and MIDI mappings, which input device is picked, the view, and what was made or deleted in the library, the takes or the saved sessions.',
     area: 'transport',
     input: object({ steps: integer('How many edits to take back (default 1).', { minimum: 1, maximum: 50 }) }),
     run: async (args: { steps?: number }, host) => {

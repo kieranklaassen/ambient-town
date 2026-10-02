@@ -4,6 +4,7 @@ import {
   DeviceRegistry,
   ScoreDocument,
   createScore,
+  defaultStrip,
   devices as libraryDevices,
   findTrack,
   parseScore,
@@ -17,10 +18,13 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import {
   BUILT_IN_INSTRUMENT,
   CLIPS_GROUP,
+  DEFAULT_MASTER_GAIN,
+  INPUT_TRACK,
   LOOP_LENGTH_SEC,
   MASTER_LIMITER,
   MASTER_LIMITER_META,
   MASTER_LIMITER_PARAMS,
+  MIX_META,
   SYNTH_TRACK,
   addedEffectIndex,
   brushLaneId,
@@ -107,6 +111,8 @@ describe('arrangement score', () => {
         destination: { kind: 'master' },
         device: { id: 'sine-1', deviceId: BUILT_IN_INSTRUMENT, params: {}, bypass: false },
       }),
+      // The live input, beside it: a strip of its own and no effects yet.
+      { kind: 'live', id: INPUT_TRACK, name: 'Live input', destination: { kind: 'master' }, strip: defaultStrip() },
     ])
     expect(instrumentOf(score)).toBe(findTrack(score, SYNTH_TRACK)?.device)
     expect(instrumentOf(createScore())).toBeNull()
@@ -119,7 +125,7 @@ describe('arrangement score', () => {
     const score = createArrangementScore()
     expect(score.master.inserts).toEqual([LIMITER])
     expect(masterLimiterOf(score)).toEqual(LIMITER)
-    expect(score.meta).toEqual({ [MASTER_LIMITER_META]: { given: true } })
+    expect(score.meta).toEqual({ [MASTER_LIMITER_META]: { given: true }, [MIX_META]: { held: true } })
     // What the Limit cell of the Master strip sets it to: the device's own "Master".
     expect(MASTER_LIMITER_PARAMS).toEqual(
       patchDeviceParams(limiterDescriptor, { deviceId: MASTER_LIMITER, preset: 'Master' }),
@@ -252,12 +258,12 @@ describe('arrangement score', () => {
   it('gives an arrangement saved before the instrument was in it the same track, first', () => {
     const saved = withSound(7)
     const old = parseScore(serializeScore(saved.score))
-    old.tracks = old.tracks.filter((track) => track.id !== SYNTH_TRACK)
+    old.tracks = old.tracks.filter((track) => track.id !== SYNTH_TRACK && track.id !== INPUT_TRACK)
     const document = new ScoreDocument(old)
     expect(instrumentOf(document.score)).toBeNull()
 
     for (const op of upgradeOps(document.score)) document.apply(op)
-    expect(document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, 'brush-7'])
+    expect(document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK, 'brush-7'])
     expect(instrumentOf(document.score)).toEqual({
       id: 'sine-1',
       deviceId: BUILT_IN_INSTRUMENT,
@@ -266,6 +272,44 @@ describe('arrangement score', () => {
     })
     expect(validateScore(document.score, { devices })).toEqual([])
     expect(upgradeOps(document.score)).toEqual([])
+  })
+
+  it('gives an arrangement saved before the live input was in it a track for it, after the keys', () => {
+    const old = parseScore(serializeScore(withSound(7).score))
+    old.tracks = old.tracks.filter((track) => track.id !== INPUT_TRACK)
+    const document = new ScoreDocument(old)
+
+    for (const op of upgradeOps(document.score)) document.apply(op)
+    expect(document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK, 'brush-7'])
+    expect(findTrack(document.score, INPUT_TRACK)).toEqual({
+      kind: 'live',
+      id: INPUT_TRACK,
+      name: 'Live input',
+      destination: { kind: 'master' },
+      strip: defaultStrip(),
+    })
+    expect(validateScore(document.score, { devices })).toEqual([])
+    expect(upgradeOps(document.score)).toEqual([])
+  })
+
+  it('starts with the Master fader where the app has always had it, and writes that into a piece saved before it was kept', () => {
+    expect(createArrangementScore().master.level).toBe(DEFAULT_MASTER_GAIN)
+
+    // Such a piece has the library's own level, which the app never played it at.
+    const old = parseScore(serializeScore(withSound(7).score))
+    old.master.level = 1
+    delete old.meta![MIX_META]
+    const document = new ScoreDocument(old)
+    for (const op of upgradeOps(document.score)) document.apply(op)
+    expect(document.score.master.level).toBe(DEFAULT_MASTER_GAIN)
+    expect(document.score.meta?.[MIX_META]).toEqual({ held: true })
+    expect(upgradeOps(document.score)).toEqual([])
+
+    // Once: a fader pushed all the way up afterwards stays there when the piece is opened again.
+    document.apply({ type: 'strip.set', owner: 'master', param: 'level', value: 1 })
+    const reopened = new ScoreDocument(parseScore(serializeScore(document.score)))
+    expect(upgradeOps(reopened.score)).toEqual([])
+    expect(reopened.score.master.level).toBe(1)
   })
 
   it('finds an instance id no device in the arrangement has', () => {

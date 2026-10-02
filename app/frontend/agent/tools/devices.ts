@@ -1,8 +1,8 @@
 // The device strip: the instrument and its settings, and the chain of
 // effects on each channel. The instrument, its effects and the effects on a
-// sound or the master belong to the arrangement, so there an edit is an
-// operation on its document (saved, undoable), as it is when the person uses
-// the strip; the input's chain is changed on the graph, as the strip does too.
+// sound, the live input or the master belong to the arrangement, so an edit
+// is an operation on its document (saved, undoable), as it is when the person
+// uses the strip; a chain the arrangement does not hold is changed on the graph.
 
 import {
   AGENT_AUTHOR,
@@ -202,7 +202,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_channel',
     title: 'Read a channel',
     description:
-      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. "undoable" says whether edits to this chain are on the undo history (the instrument\'s, a sound\'s and the master\'s are; the live input\'s is not).',
+      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. "undoable" says whether edits to this chain are on the undo history: every channel\'s are, the live input\'s too, as long as the arrangement holds the chain.',
     area: 'devices',
     input: object(CHANNEL_ARGUMENTS, ['channel']),
     readOnly: true,
@@ -492,7 +492,7 @@ export const deviceTools: AgentTool[] = [
   {
     name: 'remove_effect',
     title: 'Remove an effect',
-    description: 'Takes an effect off a channel: the × on its panel. On the instrument, a sound or the master, undo brings it back.',
+    description: 'Takes an effect off a channel: the × on its panel. Undo brings it back.',
     area: 'devices',
     input: object({ ...CHANNEL_ARGUMENTS, index: EFFECT_INDEX }, ['channel', 'index']),
     needsAudio: true,
