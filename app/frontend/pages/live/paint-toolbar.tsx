@@ -545,6 +545,12 @@ export default function PaintToolbar({
       before: tool,
       presses: penWatch.presses,
     };
+    // The cell is a small one: a finger that slips off it is still holding on.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // No capture for this pointer; the lift on the cell itself still gives the tool back.
+    }
     onToolChange(held);
   }
 

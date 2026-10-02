@@ -22,6 +22,7 @@ import { PALM_AFTER_PEN_MS, penWatch, pressureLevel } from '@/pages/live/pen-inp
 import Timeline, { fieldInfo } from '@/pages/live/timeline'
 import { eraseSpan } from '@/pages/live/timeline-clips'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+import type { KeepGhostStroke } from '@/pages/live/use-keep'
 
 import { undescribedControls } from './info-coverage'
 
@@ -92,6 +93,24 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
   }
 }
 
+/** A section just played and not kept yet, drawn from 8 s to 12 s on row 3. */
+function playedSection(): KeepGhostStroke {
+  return {
+    key: '3-0',
+    section: 3,
+    colour: 1,
+    row: 3,
+    rows: 2,
+    startSec: 8,
+    durationSec: 4,
+    peaks: { min: new Float32Array(4), max: new Float32Array(4) } as KeepGhostStroke['peaks'],
+    notes: [],
+    pitches: null,
+    newest: true,
+    landing: false,
+  }
+}
+
 interface Spies {
   onSeek: ReturnType<typeof vi.fn>
   onSelect: ReturnType<typeof vi.fn>
@@ -103,6 +122,7 @@ interface Spies {
   onPaintStart: ReturnType<typeof vi.fn>
   onPaintEnd: ReturnType<typeof vi.fn>
   onFollowHold: ReturnType<typeof vi.fn>
+  onKeepPlayed: ReturnType<typeof vi.fn>
 }
 
 /** The field with strokes that change as the page would change them. */
@@ -111,12 +131,14 @@ function Field({
   tool,
   pencil,
   zoom: initialZoom,
+  played,
   spies,
 }: {
   initial: readonly SampleRegion[]
   tool: PaintTool
   pencil: boolean
   zoom: number
+  played: readonly KeepGhostStroke[]
   spies: Spies
 }) {
   const [regions, setRegions] = useState(initial)
@@ -166,6 +188,8 @@ function Field({
         onGestureEnd={spies.onGestureEnd}
         onPaintStart={spies.onPaintStart}
         onPaintEnd={spies.onPaintEnd}
+        played={played}
+        onKeepPlayed={spies.onKeepPlayed}
       />
       <output data-testid="selected">{selectedId ?? ''}</output>
     </>
@@ -177,7 +201,14 @@ function field({
   tool = 'select',
   pencil = true,
   zoom = 1,
-}: { initial?: readonly SampleRegion[]; tool?: PaintTool; pencil?: boolean; zoom?: number } = {}) {
+  played = [],
+}: {
+  initial?: readonly SampleRegion[]
+  tool?: PaintTool
+  pencil?: boolean
+  zoom?: number
+  played?: readonly KeepGhostStroke[]
+} = {}) {
   const spies: Spies = {
     onSeek: vi.fn(),
     onSelect: vi.fn(),
@@ -189,8 +220,11 @@ function field({
     onPaintStart: vi.fn(),
     onPaintEnd: vi.fn(),
     onFollowHold: vi.fn(),
+    onKeepPlayed: vi.fn(),
   }
-  const view = render(<Field initial={initial} tool={tool} pencil={pencil} zoom={zoom} spies={spies} />)
+  const view = render(
+    <Field initial={initial} tool={tool} pencil={pencil} zoom={zoom} played={played} spies={spies} />,
+  )
   return { spies, view, surface: screen.getByTestId('timeline-surface') }
 }
 
@@ -422,6 +456,17 @@ describe('The hand selects', () => {
     fireEvent.pointerUp(surface, { ...FINGER, clientX: 203, clientY: 52 })
     expect(spies.onSeek).toHaveBeenCalledWith(8)
     expect(spies.onSelect).toHaveBeenLastCalledWith(null)
+    expect(spies.onClipAdd).not.toHaveBeenCalled()
+  })
+
+  it('keeps a section that was played where a finger taps it, with Paint picked', () => {
+    const { spies, surface } = field({ tool: 'paint', played: [playedSection()] })
+    act(penSeen)
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 220, clientY: 70 })
+    clock += 120
+    fireEvent.pointerUp(surface, { ...FINGER, clientX: 220, clientY: 70 })
+    expect(spies.onKeepPlayed).toHaveBeenCalledWith(3)
+    expect(spies.onSeek).not.toHaveBeenCalled()
     expect(spies.onClipAdd).not.toHaveBeenCalled()
   })
 
@@ -1053,8 +1098,11 @@ describe('The Pencil cell and the tools a finger lends the pen', () => {
     toolbar({ onToolChange, pencil: { seen: true, on: true, onChange: vi.fn() } })
     const erase = screen.getByTestId('tool-erase')
     expect(resolveInfo(erase, document.body)?.text).toContain('Held down with a finger, the pencil has this tool')
+    const capture = vi.spyOn(HTMLElement.prototype, 'setPointerCapture')
     fireEvent.pointerDown(erase, { ...FINGER })
     expect(onToolChange).toHaveBeenLastCalledWith('erase')
+    // The cell keeps the finger, so a slip off it still gives the tool back.
+    expect(capture).toHaveBeenCalledWith(FINGER.pointerId)
     // The pen works on the field while the finger holds on.
     penWatch.note({ type: 'pointerdown', ...PEN }, clock)
     penWatch.note({ type: 'pointerup', ...PEN }, clock + 400)

@@ -178,6 +178,8 @@ type Gesture =
       at: number
       sec: number
       proposalId: string | null
+      /** The piece of what was played that the press landed on, which a press keeps. */
+      playedKey: string | null
     }
   /** A finger dragging the open field while zoomed in: the loop moves along under it. */
   | { kind: 'pan'; pointerId: number; lastX: number }
@@ -1361,6 +1363,7 @@ export default function Timeline({
         at: performance.now(),
         sec: at.sec,
         proposalId: proposed?.id ?? null,
+        playedKey: playedAt(playedRef.current, at.sec, at.row),
       }
       return
     }
@@ -1505,8 +1508,14 @@ export default function Timeline({
       const wandered =
         Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) > TAP_SLOP_PX
       if (wandered || performance.now() - gesture.at > TAP_MS) return
-      // What a press with the select tool does: a ghost is listened to, and the
-      // open field lets go of the selection and takes the playhead.
+      // What a press with the select tool does: a section played is kept, a
+      // ghost is listened to, and the open field lets go of the selection and
+      // takes the playhead.
+      const ghost = playedRef.current.find((piece) => piece.key === gesture.playedKey)
+      if (ghost) {
+        if (!ghost.landing) onKeepPlayed(ghost.section)
+        return
+      }
       const proposed = proposalsRef.current.find((proposal) => proposal.id === gesture.proposalId)
       if (proposed) {
         onProposalPress?.(proposed)
