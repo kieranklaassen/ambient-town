@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
@@ -6,11 +6,16 @@ import { takeSampleId, takeUrl } from '@/audio/takes'
 
 import {
   SAMPLE_DRAG_MIME,
+  dropPlace,
+  droppedStroke,
+  hideDragImage,
   isAllowedSampleUrl,
   parseSampleDrag,
   readSampleDragData,
   serializeSampleDrag,
 } from './sample-drag'
+import { MIN_CLIP_SEC } from './timeline-clips'
+import { LOOP_LENGTH_SEC, PLACEHOLDER_DURATION_SEC, ROOM_ROWS } from './timeline-model'
 
 describe('serializeSampleDrag / parseSampleDrag', () => {
   it('round-trips a sample id payload', () => {
@@ -103,5 +108,96 @@ describe('readSampleDragData', () => {
     const serialized = serializeSampleDrag(payload)
     expect(readSampleDragData(fakeDataTransfer({ 'text/plain': serialized }))).toBeNull()
     expect(readSampleDragData(fakeDataTransfer({ [SAMPLE_DRAG_MIME]: serialized }))).toEqual(payload)
+  })
+})
+
+describe('dropPlace', () => {
+  // A field 640 px wide (20 px a second) and 24 rows of 20 px, seen whole.
+  const lane = { left: 100, right: 740, top: 50, bottom: 530, width: 640 }
+  const at = (clientX: number, clientY: number) => ({ clientX, clientY })
+
+  it('is the snapped second and the row a stroke of that size is centred on', () => {
+    expect(dropPlace(at(100, 50), lane, lane, 1, 20)).toEqual({ startSec: 0, row: 0 })
+    // 8.3 s snaps to the half second; a stroke two rows tall has its top row at the pointer.
+    expect(dropPlace(at(266, 255), lane, lane, 2, 20)).toEqual({ startSec: 8.5, row: 10 })
+    // Three rows tall, it sits a row higher, around the pointer.
+    expect(dropPlace(at(266, 255), lane, lane, 3, 20)).toEqual({ startSec: 8.5, row: 9 })
+  })
+
+  it('keeps a tall stroke inside the room at its bottom edge', () => {
+    expect(dropPlace(at(300, 529), lane, lane, 4, 20)).toEqual({ startSec: 10, row: ROOM_ROWS - 4 })
+  })
+
+  it('is nowhere off the field', () => {
+    expect(dropPlace(at(99, 100), lane, lane, 2, 20)).toBeNull()
+    expect(dropPlace(at(741, 100), lane, lane, 2, 20)).toBeNull()
+    expect(dropPlace(at(300, 49), lane, lane, 2, 20)).toBeNull()
+    expect(dropPlace(at(300, 531), lane, lane, 2, 20)).toBeNull()
+  })
+
+  it('is nowhere on the part of the field that is scrolled out of its pane', () => {
+    // The field is zoomed to twice the pane and scrolled 200 px along.
+    const wide = { left: -100, right: 1180, top: 50, bottom: 530, width: 1280 }
+    const view = { left: 100, right: 740, top: 50, bottom: 530, width: 640 }
+    expect(dropPlace(at(60, 100), wide, view, 2, 20)).toBeNull()
+    expect(dropPlace(at(900, 100), wide, view, 2, 20)).toBeNull()
+    // In the pane, the place counts from the field's own left edge: 300 px in, at 40 px a second.
+    expect(dropPlace(at(200, 100), wide, view, 2, 20)).toEqual({ startSec: 7.5, row: 2 })
+  })
+
+  it('is nowhere on a field that has not been laid out', () => {
+    expect(dropPlace(at(0, 0), { left: 0, right: 0, top: 0, bottom: 0, width: 0 }, lane, 2, 20)).toBeNull()
+  })
+})
+
+describe('droppedStroke', () => {
+  const sample = { sampleId: 7, name: 'Warm pad', url: '/warm-pad' }
+  const place = { startSec: 4, row: 6, rows: 3 }
+
+  it('is the sample at the place, at the brush size', () => {
+    const stroke = droppedStroke(sample, place, { decodedSec: null, knownSec: null })
+    expect(stroke).toMatchObject({ sampleId: 7, name: 'Warm pad', url: '/warm-pad', startSec: 4, row: 6, rows: 3 })
+  })
+
+  it('takes its real length once the sound has been read', () => {
+    const stroke = droppedStroke(sample, place, { decodedSec: 12.25, knownSec: 16 })
+    expect(stroke.durationSec).toBe(12.25)
+    expect(stroke.sourceDurationSec).toBe(12.25)
+  })
+
+  it('takes the length known for it before it has been read, and still waits for its source', () => {
+    const stroke = droppedStroke(sample, place, { decodedSec: null, knownSec: 16 })
+    expect(stroke.durationSec).toBe(16)
+    // The source's length is set when the audio arrives, which is what shows its waveform.
+    expect(stroke.sourceDurationSec).toBeNull()
+  })
+
+  it('is cut to the room the loop has left, read or not', () => {
+    const late = { ...place, startSec: LOOP_LENGTH_SEC - 5 }
+    expect(droppedStroke(sample, late, { decodedSec: null, knownSec: 16 }).durationSec).toBe(5)
+    expect(droppedStroke(sample, late, { decodedSec: 16, knownSec: null }).durationSec).toBe(5)
+    const end = { ...place, startSec: LOOP_LENGTH_SEC }
+    expect(droppedStroke(sample, end, { decodedSec: null, knownSec: 16 }).durationSec).toBe(MIN_CLIP_SEC)
+  })
+
+  it('is a placeholder when nothing is known of its length', () => {
+    expect(droppedStroke(sample, place, { decodedSec: null, knownSec: null }).durationSec).toBe(PLACEHOLDER_DURATION_SEC)
+  })
+
+  it('keeps the id it is given, and has its own otherwise', () => {
+    expect(droppedStroke(sample, place, { decodedSec: null, knownSec: null }, 'dragged').id).toBe('dragged')
+    const one = droppedStroke(sample, place, { decodedSec: null, knownSec: null })
+    const two = droppedStroke(sample, place, { decodedSec: null, knownSec: null })
+    expect(one.id).not.toBe(two.id)
+  })
+})
+
+describe('hideDragImage', () => {
+  it('does nothing where there is no image to put in its place', () => {
+    // Node has no Image: the drag keeps the browser's own picture.
+    const setDragImage = vi.fn()
+    hideDragImage({ setDragImage } as unknown as DataTransfer)
+    expect(setDragImage).not.toHaveBeenCalled()
+    expect(() => hideDragImage({} as DataTransfer)).not.toThrow()
   })
 })

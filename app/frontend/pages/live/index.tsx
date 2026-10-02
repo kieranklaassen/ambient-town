@@ -129,7 +129,7 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
-import { isAllowedSampleUrl, type SampleDragPayload } from './sample-drag'
+import { droppedStroke, isAllowedSampleUrl, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
@@ -150,7 +150,6 @@ import SettingsMenu from './settings-menu'
 import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
-  applySourceDuration,
   duplicateClip,
   effectiveFades,
   eraseSpan,
@@ -166,7 +165,6 @@ import {
   SNAP_SEC,
   clampRow,
   clampRows,
-  createSampleRegion,
   snapSec,
   type SampleRegion,
 } from './timeline-model'
@@ -1967,23 +1965,62 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     takeKey: mapping.takeKey,
   })
 
-  function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
-    const info = sampleInfo.get(sample.sampleId)
-    const region = createSampleRegion({
-      sampleId: sample.sampleId,
+  // A sample being dragged out of the browser: the field draws it as the stroke it will be.
+  const [sampleDrag, setSampleDrag] = useState<DraggedSample | null>(null)
+
+  /** A browser row was pressed: its sound is read now, so a drag that follows carries its waveform. */
+  function grabSample(sample: SampleItem) {
+    void ensureSampleLoaded(sample.id, sample.url).catch(() => {
+      // Unreachable sample: it can still be dragged, at the length known for it.
+    })
+  }
+
+  function changeSampleDrag(dragged: { sample: SampleItem; durationSec: number | null } | null) {
+    if (!dragged) {
+      setSampleDrag(null)
+      return
+    }
+    const { sample, durationSec } = dragged
+    grabSample(sample)
+    setSampleDrag({
+      sampleId: sample.id,
       name: sample.name,
       url: sample.url,
-      startSec,
-      row,
+      durationSec,
       rows: brushRows,
+      // The colour is the sound's from here on, as when it is picked as the brush.
+      colour: colourSample(sample.id),
     })
-    ensureSound(sample.sampleId, sample.name, sample.url)
-    // A sample decoded earlier lands at its real length straight away.
-    arrangement.commit(
-      [...arrangement.strokes, info ? applySourceDuration(region, info.durationSec) : region],
-      'Drop sample',
+  }
+
+  // A drag can end where the row that started it never hears of it (the list
+  // changed under it, the drop landed in another window): the page's own end.
+  useEffect(() => {
+    if (!sampleDrag) return
+    const end = () => setSampleDrag(null)
+    window.addEventListener('dragend', end)
+    window.addEventListener('drop', end)
+    return () => {
+      window.removeEventListener('dragend', end)
+      window.removeEventListener('drop', end)
+    }
+  }, [sampleDrag])
+
+  function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
+    // A sample decoded earlier lands at its real length straight away, and one
+    // whose length is known from its recipe or its recording at that length.
+    const region = droppedStroke(
+      sample,
+      { startSec, row, rows: sampleDrag?.sampleId === sample.sampleId ? sampleDrag.rows : brushRows },
+      {
+        decodedSec: sampleInfo.get(sample.sampleId)?.durationSec ?? null,
+        knownSec: soundEntries.find((entry) => entry.id === sample.sampleId)?.durationSec ?? null,
+      },
     )
+    ensureSound(sample.sampleId, sample.name, sample.url)
+    arrangement.commit([...arrangement.strokes, region], 'Drop sample')
     setSelectedId(region.id)
+    setSampleDrag(null)
   }
 
   // The ref does not re-render; `started` flips once the engine exists.
@@ -2661,6 +2698,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onStop={stopSample}
           brushSampleId={brushSample?.id ?? null}
           onPickBrush={pickBrush}
+          onGrab={grabSample}
+          onDragChange={changeSampleDrag}
           brushColours={brushColours}
           inPiece={samplesInPiece}
           sampleInfo={sampleInfo}
@@ -2729,6 +2768,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           playing={transport === 'playing'}
           onFollowHold={holdFollow}
           onDropSample={handleDropSample}
+          dragged={sampleDrag}
           onClipAdd={addClip}
           onClipChange={changeClip}
           onClipRemove={removeClip}
