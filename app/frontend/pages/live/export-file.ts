@@ -1,7 +1,7 @@
 // What the page does with a finished export: names its files, hands them to
 // the browser as downloads, and says in a line what was written.
 
-import { LOSSY_PEAK_CEILING_DB, levelDb } from '@/audio/loudness'
+import { levelDb, overLossyCeiling } from '@/audio/loudness'
 import type { ExportSettings } from './export-settings'
 
 /** What the header shows after an export: the file that was written, or why none was. */
@@ -92,7 +92,8 @@ export function overFullScaleDb(peak: number): number {
  * What is wrong with a file's level, if anything, and what to do about it.
  * A file over full scale clips in any format. An MP3 is also told when its
  * peaks are within a decibel of full scale: encoding moves them, and what
- * goes over is clipped by whatever plays the file.
+ * goes over is clipped by whatever plays the file. A piece held at that
+ * decibel by the master's limiter is not told.
  */
 export function levelWarning(
   result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'>,
@@ -100,7 +101,7 @@ export function levelWarning(
   const over = overFullScaleDb(result.peak)
   if (over > 0) return `Clips by ${over.toFixed(1)} dB: lower the master and export again.`
   const lossy = result.files.some((file) => file.format === 'mp3')
-  if (lossy && levelDb(result.truePeak) > LOSSY_PEAK_CEILING_DB) {
+  if (lossy && overLossyCeiling(result.truePeak)) {
     return `Peaks reach ${formatDb(levelDb(result.truePeak))}: the MP3 may clip. Lower the master a little.`
   }
   return null

@@ -626,6 +626,11 @@ describe('export file', () => {
     expect(levelWarning({ peak: 0.5, truePeak: 0.5, files: both })).toBeNull()
     expect(levelWarning({ peak: 0.95, truePeak: 0.99, files: wav })).toBeNull()
     expect(levelWarning({ peak: 0.95, truePeak: 0.99, files: both })).toContain('the MP3 may clip')
+    // A piece resting on the master's limiter sits at -1 dB, give or take a meter: that is where it should be.
+    const ceiling = 10 ** (-1 / 20)
+    expect(levelWarning({ peak: 0.88, truePeak: ceiling, files: both })).toBeNull()
+    expect(levelWarning({ peak: 0.88, truePeak: ceiling * 10 ** (0.05 / 20), files: both })).toBeNull()
+    expect(levelWarning({ peak: 0.88, truePeak: ceiling * 10 ** (0.2 / 20), files: both })).toContain('the MP3 may clip')
     // Clipping is the louder problem, and is said alone.
     expect(levelWarning({ peak: 1.5, truePeak: 1.6, files: both })).toBe(
       'Clips by 3.5 dB: lower the master and export again.',

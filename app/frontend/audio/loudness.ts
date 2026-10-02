@@ -19,6 +19,19 @@ export interface Loudness {
 /** What a file that will be turned into an MP3 or streamed keeps under, in dB: encoding lifts peaks. */
 export const LOSSY_PEAK_CEILING_DB = -1
 
+/**
+ * How far over that ceiling a peak may read before it is called over. The
+ * master's limiter holds a loud piece at this same ceiling, and two meters do
+ * not agree to the hundredth of a dB: a piece resting on its limiter is as
+ * it should be, not a warning.
+ */
+export const LOSSY_PEAK_TOLERANCE_DB = 0.1
+
+/** A true peak, linear, is high enough that an MP3 of the file may clip. */
+export function overLossyCeiling(truePeak: number): boolean {
+  return levelDb(truePeak) > LOSSY_PEAK_CEILING_DB + LOSSY_PEAK_TOLERANCE_DB
+}
+
 /** How much is handed to the analyser at a time: a second at 48 kHz. */
 const CHUNK_FRAMES = 48000
 /** How long the analyser runs before the page gets a turn to draw. */
