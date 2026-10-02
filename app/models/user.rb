@@ -11,6 +11,10 @@ class User < ApplicationRecord
 
   normalizes :email_address, with: ->(e) { e.strip.downcase }
 
+  # A new password signs every browser and device out. A token is good for as
+  # long as its session is, so this is what ends the one on a lost laptop.
+  after_update -> { sessions.destroy_all }, if: :saved_change_to_password_digest?
+
   # The single account this app belongs to. Seeding and dev auto-login share it so a
   # fresh checkout works without a manual `db:seed`.
   def self.owner

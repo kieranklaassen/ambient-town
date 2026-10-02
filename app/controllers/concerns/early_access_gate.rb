@@ -17,7 +17,9 @@ module EarlyAccessGate
 
   private
     def require_early_access
-      request_early_access unless early_access?
+      return if early_access?
+
+      device_token? ? request_device_sign_in : request_early_access
     end
 
     # The desktop app has no page to give the password on. It signs in as the
@@ -33,6 +35,18 @@ module EarlyAccessGate
         format.html { redirect_to new_early_access_path }
         format.any { render json: { error: LOCKED }, status: :forbidden }
       end
+    end
+
+    def device_token?
+      ActionController::HttpAuthentication::Token.token_and_options(request).present?
+    end
+
+    # A device signs in instead of giving the password, so one whose token has
+    # ended is told what a signed-out device is told anywhere else. It has no
+    # page to give the password on: the app signs its person out and they sign
+    # in again.
+    def request_device_sign_in
+      render json: { error: AccountEndpoint::SIGN_IN }, status: :unauthorized
     end
 
     def grant_early_access

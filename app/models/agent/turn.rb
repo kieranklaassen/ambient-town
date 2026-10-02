@@ -5,7 +5,10 @@ class Agent::Turn
   include ActiveModel::Model
 
   MAX_MESSAGES = 200
-  MAX_TOOLS = 128
+  # The page sends every tool it has, one for each thing a person can do in the app, and the
+  # list grows with the app. This is a ceiling for a request that is not the page's: a test of
+  # the page's (app/frontend/agent/coverage.test.ts) fails before its list outgrows it.
+  MAX_TOOLS = 256
   MAX_OUTPUT_TOKENS = 16_000
 
   PREAMBLE = <<~TEXT

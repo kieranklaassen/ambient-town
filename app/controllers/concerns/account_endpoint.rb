@@ -4,13 +4,15 @@
 module AccountEndpoint
   extend ActiveSupport::Concern
 
+  SIGN_IN = "Sign in to save sessions and open them again."
+
   included do
     rescue_from(ActionController::InvalidAuthenticityToken) { render_error "This page is out of date. Reload it and try again.", :unprocessable_entity }
   end
 
   private
     def request_authentication
-      render_error "Sign in to save sessions and open them again.", :unauthorized
+      render_error SIGN_IN, :unauthorized
     end
 
     def render_error(message, status)

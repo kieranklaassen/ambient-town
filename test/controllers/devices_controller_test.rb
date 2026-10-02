@@ -134,15 +134,38 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
       post device_path, params: { email_address: @user.email_address, password: "wrong" }, as: :json
       assert_response :unauthorized
 
-      [ {}, bearer("nonsense") ].each do |headers|
-        get device_path, headers: headers, as: :json
-        assert_response :forbidden
-        assert_equal EarlyAccessGate::LOCKED, response.parsed_body["error"]
+      get device_path, as: :json
+      assert_response :forbidden
+      assert_equal EarlyAccessGate::LOCKED, response.parsed_body["error"]
 
-        get arrangements_path, headers: headers, as: :json
-        assert_response :forbidden
+      get arrangements_path, as: :json
+      assert_response :forbidden
+    end
+  end
+
+  test "in early access a device whose sign-in has ended is told to sign in again, not asked for the password" do
+    with_early_access do
+      token = device_token
+      delete device_path, headers: bearer(token)
+      assert_response :no_content
+
+      [ token, "nonsense" ].each do |ended|
+        [ device_path, arrangements_path, root_path ].each do |path|
+          get path, headers: bearer(ended)
+          assert_response :unauthorized
+          assert_equal AccountEndpoint::SIGN_IN, response.parsed_body["error"]
+        end
       end
     end
+  end
+
+  test "a new password ends every device's token" do
+    token = device_token
+    @user.update!(password: "another password")
+
+    get device_path, headers: bearer(token)
+    assert_response :unauthorized
+    assert_nil Session.for_device(token)
   end
 
   private
