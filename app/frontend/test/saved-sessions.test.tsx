@@ -577,12 +577,14 @@ describe('Save', () => {
 
     fireEvent.click(screen.getByTestId('session-save'))
     expect(screen.queryByTestId('save-session-form')).toBeNull()
-    await waitFor(() => expect(calls).toContain('update 1'))
-    await settle()
+    // The request going out is not the save having landed: the mark going is.
+    await waitFor(() =>
+      expect(screen.getByTestId('save-state').getAttribute('data-session-edited')).toBe('false'),
+    )
 
+    expect(calls).toContain('update 1')
     expect(kept.size).toBe(1)
     expect(new Arrangement(parseScore(kept.get(1)!.score)).strokes).toHaveLength(2)
-    expect(screen.getByTestId('save-state').getAttribute('data-session-edited')).toBe('false')
   })
 
   it('renames it, or saves a copy under another name, from the name in the header', async () => {
@@ -843,7 +845,12 @@ describe('Open', () => {
     expect(kept.size).toBe(2)
 
     fireEvent.click(screen.getByTestId('saved-session-yes'))
-    await waitFor(() => expect(screen.getAllByTestId('saved-session')).toHaveLength(1))
+    // The row that asks is not one of the list's rows, so the list is one row
+    // long before the answer too: it is the asking row going that says it is done.
+    await waitFor(() => expect(screen.queryByTestId('saved-session-ask')).toBeNull())
+    expect(screen.getAllByTestId('saved-session-open').map((row) => row.textContent?.replace(/\d.*$/, ''))).toEqual([
+      'One',
+    ])
     expect([...kept.keys()]).toEqual([1])
     expect(screen.getByTestId('saved-sessions')).toBeTruthy()
 
