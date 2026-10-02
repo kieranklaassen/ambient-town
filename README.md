@@ -83,10 +83,13 @@ The standalone build swaps Inertia for a stub and starts with an empty server li
 
 ### Desktop app: VST3 and Audio Unit plug-ins
 
+The Mac app to download is on the [Releases page](https://github.com/kieranklaassen/ambient-live/releases/tag/desktop-latest) (`Ambient-Live-mac-universal.dmg`; unsigned, so the Mac asks once: [desktop/README.md](desktop/README.md#download)). From a checkout:
+
 ```bash
 npm run desktop:install   # Electron, once
 npm run desktop:host      # the plug-in host, once per live-mix version (needs CMake and a C++ compiler)
 npm run desktop           # build the page and open it in its own window
+npm run desktop:package   # the app to hand on, with the page and the host inside (desktop/build/dist)
 ```
 
 A browser tab cannot load a plug-in, so hosting lives in a desktop build: an Electron window on the standalone page, with live-mix's plug-in host (a JUCE program) running beside it. There the device strip has a **Plug-ins** tab, scanned plug-ins are offered under **Plug-ins** when adding an effect and in the instrument list, each has an **Edit** button for its own window, and Export renders through them. A plug-in on the instrument, a sound or the master is saved with the arrangement, with its parameters and its own internal state (the sample it loaded, the program it is on); opened where the plug-in is missing, the arrangement keeps its place and settings, passes the sound through, and as an instrument plays nothing. [desktop/README.md](desktop/README.md) has the steps, the limits and what has and has not been checked on a Mac.
