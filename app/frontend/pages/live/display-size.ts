@@ -11,7 +11,8 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
  *
  * Only a page that is the whole tab on a touch screen can be scaled this
  * way: a desktop browser takes no notice of the viewport, and a page shown
- * inside another page has none of its own.
+ * inside another page has none of its own. Inside another page something
+ * else has to draw it larger: a display host (below), where there is one.
  */
 export const DISPLAY_SIZES = [100, 125, 150] as const
 export type DisplaySize = (typeof DISPLAY_SIZES)[number]
@@ -43,24 +44,55 @@ export function storeDisplaySize(storage: StorageLike | null, size: DisplaySize)
   }
 }
 
+/**
+ * What draws the page larger where the viewport cannot: the static build,
+ * shown inside another page, shows the app in a frame of its own and scales
+ * that frame (`standalone/display-host.ts`). Inside the frame the page is
+ * laid out in fewer, larger pixels, just as under a scaled viewport, so
+ * nothing in the app has to know here either.
+ */
+export interface DisplayHost {
+  /** Draws the page at this size. */
+  setSize: (size: DisplaySize) => void
+  /** A size above 100 starts the page again, inside the host's frame: true until it has. */
+  restarts?: boolean
+  /** The size the host draws at already: what the page starts from where no storage holds the choice. */
+  size?: DisplaySize
+}
+
+/** Where a host leaves itself for the page to find, on the page's own window. */
+export const DISPLAY_HOST_KEY = '__ambientTownDisplayHost'
+
+type HostWindow = Window & { [DISPLAY_HOST_KEY]?: DisplayHost }
+
+export function findDisplayHost(win: Window = window): DisplayHost | null {
+  return (win as HostWindow)[DISPLAY_HOST_KEY] ?? null
+}
+
 /** What decides whether the page can be scaled, and what it starts at. */
 export interface ScreenFacts {
   /** The screen is worked with a finger: its main pointer is coarse. */
   coarse: boolean
   /** The page is shown inside another page. */
   embedded: boolean
+  /** A display host draws this page, so it can be scaled though it is inside another page. */
+  hosted?: boolean
   /** The screen's short side, in its own pixels. */
   shortSidePx: number
 }
 
 /** Whether a size other than 100 does anything here. */
 export function displaySizeApplies(facts: ScreenFacts): boolean {
-  return facts.coarse && !facts.embedded
+  return facts.coarse && (!facts.embedded || facts.hosted === true)
 }
 
-/** A phone starts at 125: a row is 25px, which a finger finds. An iPad has the room and the pencil, and starts at 100. */
+/**
+ * A phone starts at 125: a row is 25px, which a finger finds. An iPad has the
+ * room and the pencil, and starts at 100. So does a page inside another page:
+ * its host starts it again to draw it larger, which is for the person to ask for.
+ */
 export function defaultDisplaySize(facts: ScreenFacts): DisplaySize {
-  return displaySizeApplies(facts) && facts.shortSidePx < PHONE_SHORT_SIDE_PX ? 125 : 100
+  return displaySizeApplies(facts) && !facts.embedded && facts.shortSidePx < PHONE_SHORT_SIDE_PX ? 125 : 100
 }
 
 /**
@@ -86,6 +118,7 @@ export function screenFacts(win: Window = window): ScreenFacts {
   return {
     coarse: win.matchMedia?.('(pointer: coarse)').matches ?? false,
     embedded,
+    hosted: findDisplayHost(win) !== null,
     shortSidePx: Math.min(win.screen?.width ?? Infinity, win.screen?.height ?? Infinity),
   }
 }
@@ -104,20 +137,25 @@ export interface DisplaySizeState {
   size: DisplaySize
   /** Whether the size can be changed here: the settings show their Size row only then. */
   applies: boolean
+  /** A size above 100 starts the page again here, to draw it inside a frame that can be scaled. */
+  restarts: boolean
   setSize: (size: DisplaySize) => void
 }
 
 /** The page's size on this screen: the person's choice, or what the screen starts at. */
 export function useDisplaySize(storage: StorageLike | null): DisplaySizeState {
   const facts = useMemo(() => (typeof window === 'undefined' ? null : screenFacts()), [])
+  const host = useMemo(() => (typeof window === 'undefined' ? null : findDisplayHost()), [])
   const applies = facts !== null && displaySizeApplies(facts)
-  const [chosen, setChosen] = useState<DisplaySize | null>(() => readStoredDisplaySize(storage))
+  const [chosen, setChosen] = useState<DisplaySize | null>(() => readStoredDisplaySize(storage) ?? host?.size ?? null)
   const size: DisplaySize = applies ? (chosen ?? defaultDisplaySize(facts)) : 100
 
   // Before the first paint, so a phone is not drawn small and then again larger.
   useLayoutEffect(() => {
-    if (applies) applyDisplaySize(document, size)
-  }, [applies, size])
+    if (!applies) return
+    if (host) host.setSize(size)
+    else applyDisplaySize(document, size)
+  }, [applies, host, size])
 
   const setSize = useCallback(
     (next: DisplaySize) => {
@@ -127,5 +165,5 @@ export function useDisplaySize(storage: StorageLike | null): DisplaySizeState {
     [storage],
   )
 
-  return { size, applies, setSize }
+  return { size, applies, restarts: applies && host?.restarts === true, setSize }
 }

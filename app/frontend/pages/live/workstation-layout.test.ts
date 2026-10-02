@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   AGENT_PANE_STORAGE_KEY,
+  BAR_SIDE_ROWS,
   BROWSER_STORAGE_KEY,
   DEFAULT_AGENT_COLS,
   DEFAULT_AGENT_PANE,
@@ -410,6 +411,34 @@ describe('a small screen', () => {
     const low = layoutWorkstation({ ...phone, heightPx: 220 }, { browserCols: 12, deviceRows: 2, infoView: true })
     expect(low.infoRows).toBe(0)
     expect(low.contentRows).toBeGreaterThanOrEqual(6)
+  })
+
+  it('makes the open bar a row taller in a narrow shell, for its side, so its view keeps its rows', () => {
+    // A device is seven rows high: under the side's row it has all seven on a phone too.
+    const chain = layoutWorkstation(phone, { browserCols: 12, deviceRows: DEFAULT_DEVICE_ROWS })
+    expect(chain.barSideRows).toBe(BAR_SIDE_ROWS)
+    expect(chain.deviceRows - chain.barSideRows).toBe(DEFAULT_DEVICE_ROWS)
+    expect(chain.headerRows + chain.contentRows + chain.infoRows + chain.deviceRows).toBe(chain.rowCount)
+    expect(layoutWorkstation(ipadShared, { browserCols: 12, deviceRows: DEFAULT_MIX_ROWS }).deviceRows).toBe(
+      DEFAULT_MIX_ROWS + BAR_SIDE_ROWS,
+    )
+
+    // Folded, the bar is its one row, and that row is the side.
+    const folded = layoutWorkstation(phone, { browserCols: 12, deviceRows: DEFAULT_DEVICE_ROWS, barOpen: false })
+    expect(folded.deviceRows).toBe(FOLDED_DEVICE_ROWS)
+    expect(folded.barSideRows).toBe(0)
+
+    // Where the side stands at the bar's left, the bar is the view's rows and no more.
+    for (const wide of [phoneOnItsSide, ipad, ipadOnItsSide]) {
+      const layout = layoutWorkstation(wide, { browserCols: 12, deviceRows: DEFAULT_DEVICE_ROWS })
+      expect(layout.barSideRows).toBe(0)
+      expect(layout.deviceRows).toBe(DEFAULT_DEVICE_ROWS)
+    }
+
+    // The field keeps its least whatever is asked for.
+    const tall = layoutWorkstation(phone, { browserCols: 12, deviceRows: 400 })
+    expect(tall.contentRows).toBeGreaterThanOrEqual(6)
+    expect(tall.headerRows + tall.contentRows + tall.deviceRows).toBe(tall.rowCount)
   })
 
   it('falls back with the browser put away when the shell has not been measured', () => {

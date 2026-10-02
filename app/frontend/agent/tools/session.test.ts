@@ -474,6 +474,21 @@ describe('set_layout', () => {
     }
   })
 
+  it('leaves a size that would start the page again to the person', async () => {
+    const host = createTestHost()
+    // Inside another page, before the app has been started again in the frame that is scaled.
+    host.page.displaySize = { size: 100, applies: true, restarts: true }
+    expect(await refusal(host, 'set_layout', { displaySize: 125, barOpen: false })).toContain('would end this conversation')
+    expect(host.page.barOpen).toBe(true)
+    expect(host.page.displaySize.size).toBe(100)
+    // Its own size starts nothing again.
+    expect((await call(host, 'set_layout', { displaySize: 100 })).displaySize).toBe(100)
+
+    // In the frame every size is a change of scale.
+    host.page.displaySize = { size: 125, applies: true, restarts: false }
+    expect((await call(host, 'set_layout', { displaySize: 150 })).displaySize).toBe(150)
+  })
+
   it('docks and floats the agent, and sizes its pane, without opening or closing it', async () => {
     const host = createTestHost()
     expect(await call(host, 'set_layout', { agentPane: 'floating' })).toMatchObject({ agentPane: 'floating', agentOpen: false })

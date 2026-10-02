@@ -157,7 +157,7 @@ A new control needs its tool and its row:
 | Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Header, Info; ? key; the box's own close cell | `set_layout` | What a control does is the agent's through get_guide and each tool's own description. |
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B | `set_layout` |  |
 | Fold the bottom bar down to one row, and open it again | Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot | `set_layout` |  |
-| Draw the whole page larger on a touch screen, for a finger | Settings menu, Size (on a touch screen, where the page is the whole tab) | `set_layout` |  |
+| Draw the whole page larger on a touch screen, for a finger | Settings menu, Size (on a touch screen) | `set_layout` |  |
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, New, which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |

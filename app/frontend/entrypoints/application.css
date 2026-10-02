@@ -320,6 +320,22 @@
 }
 
 /*
+  Under a finger those cells are a whole row high and a cell wide. The preset
+  list was 11px high there: the dense shell's rule for a device's title row
+  (as high as its row) reaches it too, and a plate's tools have no row height
+  to be as high as.
+*/
+@media (pointer: coarse) {
+  .workstation-shell .lm-plate__tools .lm-device__presets {
+    height: 20px;
+  }
+
+  .workstation-shell .lm-plate__tools .lm-button {
+    min-width: 20px;
+  }
+}
+
+/*
   Under a finger a strip's fader and its pan line take a press that lands
   just beside them: the track is 14px or 8px across, and a finger is not that
   exact. The room is the track's own, so the press is the track's and the

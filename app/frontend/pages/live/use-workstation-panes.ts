@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import {
+  BAR_SIDE_ROWS,
   BAR_STORAGE_KEY,
   BROWSER_STORAGE_KEY,
   DEFAULT_AGENT_COLS,
@@ -287,9 +288,10 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
         return
       }
       if (!barWanted) setBarOpen(true)
-      setDeviceRows(rows)
+      // What is kept is the view's rows: across a narrow shell the bar's side has a row of its own over them.
+      setDeviceRows(Math.max(MIN_DEVICE_ROWS, rows - (form.narrow ? BAR_SIDE_ROWS : 0)))
     },
-    [cellPx, setDeviceRows, barWanted, setBarOpen],
+    [cellPx, setDeviceRows, barWanted, setBarOpen, form.narrow],
   )
 
   // The agent pane's divider is its left edge: its width is measured from the shell's right.
