@@ -83,6 +83,8 @@ export interface PluginsProps {
   onScan: (fresh: boolean) => void
   /** Give one plug-in a scan could not load, or left out, another go. */
   onRetry: (file: string) => void
+  /** End the scan that is running, keeping what it found. */
+  onStop: () => void
   onBufferChange: (buffer: PluginBuffer) => void
 }
 

@@ -506,6 +506,7 @@ const HOST_READY: PluginHostState = {
   crashed: [],
   names: {},
   scanning: null,
+  stopped: false,
   error: null,
   buffer: 'auto',
 }
@@ -513,14 +514,16 @@ const HOST_READY: PluginHostState = {
 function hostProps(state: Partial<PluginHostState> = {}) {
   const onScan = vi.fn()
   const onRetry = vi.fn()
+  const onStop = vi.fn()
   const onBufferChange = vi.fn()
   const plugins: PluginsProps = {
     state: { ...HOST_READY, ...state },
     onScan,
     onRetry,
+    onStop,
     onBufferChange,
   }
-  return { plugins, onScan, onRetry, onBufferChange }
+  return { plugins, onScan, onRetry, onStop, onBufferChange }
 }
 
 describe('Plug-ins in the desktop app', () => {
@@ -606,6 +609,21 @@ describe('Plug-ins in the desktop app', () => {
     expect((screen.getByTestId('plugin-host-scan') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByTestId('plugin-list').textContent).toContain(
       'Looking through the plug-in folders.',
+    )
+    // While it runs, Stop stands where Rescan all does, and ends it.
+    expect(screen.queryByTestId('plugin-host-rescan')).toBeNull()
+    expect(screen.queryByTestId('plugin-host-stopped')).toBeNull()
+    const stop = screen.getByTestId('plugin-host-stop')
+    expect(infoOf(stop)).toBe('Stop scan')
+    fireEvent.click(stop)
+    expect(scanning.onStop).toHaveBeenCalledTimes(1)
+
+    // A scan that was stopped says so, and how to carry on.
+    rerender(<Strip plugins={hostProps({ stopped: true }).plugins} />)
+    expect(screen.queryByTestId('plugin-host-stop')).toBeNull()
+    expect(screen.getByTestId('plugin-host-rescan')).toBeTruthy()
+    expect(screen.getByTestId('plugin-host-stopped').textContent).toBe(
+      'The scan was stopped. Scan carries on from there.',
     )
 
     rerender(<Strip plugins={hostProps({ failed: ['/plugins/Broken.vst3'] }).plugins} />)
