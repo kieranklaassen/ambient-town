@@ -148,8 +148,12 @@ describe('list_devices', () => {
       params: { mix: { min: 0, max: 1, default: 0.5 } },
     })
     const { total, devices } = await ok(host, 'list_devices')
-    expect(total).toBe(1 + engine.engine.devices.list().length)
+    // The engine's own list has the sine core in it: it is listed once, first.
+    expect(engine.engine.devices.has('sine')).toBe(true)
+    expect(total).toBe(engine.engine.devices.list().length)
     expect(devices[0].deviceId).toBe('sine')
+    const ids = devices.map((device: Result) => device.deviceId)
+    expect(ids).toEqual([...new Set(ids)])
     expect(devices.find((device: Result) => device.deviceId === 'native:test-verb')).toEqual({
       deviceId: 'native:test-verb',
       name: 'Test Verb',
