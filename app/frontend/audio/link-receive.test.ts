@@ -44,7 +44,23 @@ describe('a Link channel as an input device', () => {
 
   it('takes a name the encoder would refuse, with the broken character replaced', () => {
     const id = linkInputId({ name: 'Ma\uD800in', peerName: 'Live' })
-    expect(parseLinkInputId(id)).toEqual({ name: 'Ma�in', peerName: 'Live' })
+    expect(parseLinkInputId(id)).toEqual({ name: 'Ma\uFFFDin', peerName: 'Live' })
+  })
+
+  it('leaves the broken character out where the browser has no toWellFormed', () => {
+    const own = Object.getOwnPropertyDescriptor(String.prototype, 'toWellFormed')
+    Reflect.deleteProperty(String.prototype, 'toWellFormed')
+    try {
+      const id = linkInputId({ name: 'Ma\uD800in', peerName: 'Li\uDC00ve' })
+      expect(parseLinkInputId(id)).toEqual({ name: 'Main', peerName: 'Live' })
+      // A whole pair is a character, and stays.
+      expect(parseLinkInputId(linkInputId({ name: 'Drums \uD83E\uDD41', peerName: 'Live' }))).toEqual({
+        name: 'Drums \uD83E\uDD41',
+        peerName: 'Live',
+      })
+    } finally {
+      if (own) Object.defineProperty(String.prototype, 'toWellFormed', own)
+    }
   })
 
   it('names no channel for a device of the browser’s, or an id that is not whole', () => {
