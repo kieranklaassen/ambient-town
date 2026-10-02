@@ -20,6 +20,7 @@ import {
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { isTakeSampleId } from '@/audio/takes'
+import { vibeOf, vibeStrength, type VibeSetting } from '@/audio/vibes'
 import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
 
 import type { AgentHost, SoundEntry } from '../host'
@@ -33,6 +34,21 @@ export const AUDIO_HELD =
 
 export function needEngine(host: AgentHost): LiveEngine {
   return host.engine() ?? fail(AUDIO_OFF)
+}
+
+// The vibe ------------------------------------------------------------------------
+
+/** The vibe as the paint toolbar shows it, with whether it is doing anything. */
+export function describeVibe(setting: VibeSetting) {
+  const vibe = vibeOf(setting.id)
+  return {
+    id: vibe.id,
+    name: vibe.name,
+    amount: setting.amount,
+    // Clean at any amount, and any vibe at 0, is the piece as it is.
+    heard: vibeStrength(setting) > 0,
+    medium: vibe.medium?.medium ?? null,
+  }
 }
 
 // Sounds --------------------------------------------------------------------------

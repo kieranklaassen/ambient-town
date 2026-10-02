@@ -8,7 +8,7 @@
 //   synth (InstrumentTrack) ──────────────────────┐
 //   brush tracks (one AudioTrack per sample,      │
 //     each with a level-automation insert)        │
-//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → limiter → meter → destination
+//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → Dattorro plate → vibe stage → limiter → meter → destination
 //   live input (LiveInputTrack) ──────────────────┤  (getUserMedia, monitoring through the same mix)
 //   sample audition (a sine core of its own) ─────┘
 //
@@ -51,6 +51,13 @@
 // is an edit of the document, on the live input it is done to the graph. A
 // preview of a preset or a chain is rendered elsewhere and played straight
 // into the master, beside the session.
+//
+// The piece has a vibe (`vibes.ts`), kept in the document: the room strokes
+// further back are sent into, and a medium (tape, a record, a radio) the
+// whole mix is put on after the plate (`vibe-stage.ts`). The engine follows
+// the document's choice, so picking a vibe, undoing it and opening a saved
+// session all sound the same way, and a bounce built on the same document
+// has it too.
 //
 // The timeline can run a little fast or slow against the clock (`setSpeed`):
 // a hand on the tape (`tape.ts`). The strokes are what is on the tape, so
@@ -151,6 +158,16 @@ import {
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { StrokeEdits } from './stroke-edits'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
+import { VibeStage } from './vibe-stage'
+import {
+  MEDIUM_DEVICE,
+  NO_VIBE,
+  sameVibe,
+  vibeMedium,
+  vibeRoom,
+  vibeSettingOf,
+  type VibeSetting,
+} from './vibes'
 
 export type { LoadedSample }
 export { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
@@ -182,8 +199,17 @@ export const HELD_NOTICE =
   'The person is holding that control right now, so the change was not made. Try again in a moment.'
 /** A brush track's first insert is its level-automation trim; device chains start after it. */
 export const BRUSH_PINNED_INSERTS = 1
-/** The master's first insert is the plate the Reverb panel and the MIDI map drive. */
-export const MASTER_PINNED_INSERTS = 1
+/**
+ * The master's first insert is the plate the Reverb panel and the MIDI map
+ * drive; its second is the stage a vibe's medium sits in.
+ */
+export const MASTER_PINNED_INSERTS = 2
+/**
+ * How long the vibe has to rest before the room is made again for it. Each
+ * room is a new impulse and a convolver on every track that sounds, so an
+ * amount stepped through ten values makes one room, where it comes to rest.
+ */
+export const VIBE_ROOM_SETTLE_MS = 150
 
 /** How long the audio thread gets to answer `notesDelivered` before it counts as gone. */
 export const SYNC_TIMEOUT_MS = 5_000
@@ -341,6 +367,8 @@ export class LiveEngine {
   /** Live input (mic/instrument); node-free until a stream is attached. */
   readonly input: LiveInputTrack
   readonly plate: DattorroReverb
+  /** Where a vibe's medium sits on the master, after the plate. */
+  readonly vibeStage: VibeStage
   // A sine core of the engine's own, straight into the master: its sample
   // voice auditions a sound whatever instrument the keys play.
   private readonly audition: InstrumentDevice
@@ -402,6 +430,11 @@ export class LiveEngine {
   private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
   private readonly stopFollowingPlugins: () => void
   private readonly stopFollowingTransport: () => void
+  // The vibe the graph was last told to be, and the room waiting for it to rest.
+  private vibeValue: VibeSetting = NO_VIBE
+  private vibeRoomTimer: ReturnType<typeof setTimeout> | null = null
+  private vibeRoomWaiting: (() => void) | null = null
+  private vibeSettled: Promise<void> = Promise.resolve()
 
   private constructor(
     context: AudioContext,
@@ -411,6 +444,7 @@ export class LiveEngine {
     unplayable: string | null,
     input: LiveInputTrack,
     plate: DattorroReverb,
+    vibeStage: VibeStage,
     audition: InstrumentDevice,
   ) {
     this.context = context
@@ -422,6 +456,7 @@ export class LiveEngine {
     this.clips = renderer.group(CLIPS_GROUP)
     this.input = input
     this.plate = plate
+    this.vibeStage = vibeStage
     this.audition = audition
     this.fedInstrument = this.synth.device
     this.strokeEdits = new StrokeEdits(document.score)
@@ -429,6 +464,7 @@ export class LiveEngine {
     // asks, the render the change caused is already queued.
     this.stopFollowing = document.onChange(() => {
       this.noteStrokeEdits()
+      this.followVibe()
       void this.announceRender()
     })
     // Play and a jump both enter everything under the playhead as it now is:
@@ -511,6 +547,10 @@ export class LiveEngine {
     registerMissingNativeDevices(document.score, engine.devices)
     audition.output.connect(engine.master.input)
     engine.master.addInsert(plate)
+    const vibeStage = new VibeStage(context, (params) =>
+      engine.devices.create(MEDIUM_DEVICE, context, { params: { ...params } }),
+    )
+    engine.master.addInsert(vibeStage)
     const input = engine.addLiveInputTrack('input')
 
     const unplayable = makePlayable(document, engine)
@@ -531,9 +571,13 @@ export class LiveEngine {
       unplayable,
       input,
       plate,
+      vibeStage,
       audition,
     )
     if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
+    // The vibe the arrangement was saved with is there before the first sound.
+    live.followVibe({ settle: false })
+    await live.whenVibeSettled()
     return live
   }
 
@@ -1081,6 +1125,65 @@ export class LiveEngine {
     this.engine.master.setLevel(value)
   }
 
+  // The vibe -------------------------------------------------------------------
+
+  /** The vibe the graph is in, or is on its way to: the document's. */
+  get vibe(): VibeSetting {
+    return this.vibeValue
+  }
+
+  /** Resolves once the room and the medium are as the vibe says, as far as they could be made. */
+  whenVibeSettled(): Promise<void> {
+    return this.vibeSettled
+  }
+
+  /**
+   * The document's vibe may have changed: the medium takes it at once, and
+   * the room once the vibe has rested (`VIBE_ROOM_SETTLE_MS`), or straight
+   * away when asked not to wait.
+   */
+  private followVibe(options: { settle?: boolean } = {}): void {
+    const vibe = vibeSettingOf(this.document.score)
+    if (sameVibe(vibe, this.vibeValue)) return
+    this.vibeValue = vibe
+    const medium = this.vibeStage.set(vibeMedium(vibe)).catch((error: unknown) => {
+      // The piece plays without its medium: the room still says which vibe it is.
+      console.warn('Ambient Town: the vibe\u2019s medium could not be made', error)
+    })
+    this.dropVibeRoomTimer()
+    const room = (): void => {
+      this.engine.setSpace(vibeRoom(this.vibeValue))
+      // Tracks the engine made by hand are not on its list.
+      this.standInHeads?.refreshSpace()
+      for (const { track } of this.standInTails.values()) track.refreshSpace()
+    }
+    if (options.settle === false) {
+      room()
+      this.vibeSettled = medium
+      return
+    }
+    this.vibeSettled = Promise.all([
+      medium,
+      new Promise<void>((resolve) => {
+        this.vibeRoomWaiting = resolve
+        this.vibeRoomTimer = setTimeout(() => {
+          this.vibeRoomTimer = null
+          this.vibeRoomWaiting = null
+          room()
+          resolve()
+        }, VIBE_ROOM_SETTLE_MS)
+      }),
+    ]).then(() => undefined)
+  }
+
+  /** A room that was waiting for the vibe to rest is not made; whoever waited on it is let go. */
+  private dropVibeRoomTimer(): void {
+    if (this.vibeRoomTimer !== null) clearTimeout(this.vibeRoomTimer)
+    this.vibeRoomTimer = null
+    this.vibeRoomWaiting?.()
+    this.vibeRoomWaiting = null
+  }
+
   // Brush tracks -------------------------------------------------------------
 
   /**
@@ -1417,6 +1520,7 @@ export class LiveEngine {
       samples: this.engine.samples,
       now: () => this.context.currentTime,
       spaceImpulse: () => this.engine.spaceImpulse(),
+      spaceColour: () => this.engine.spaceColour(),
     })
   }
 
@@ -1591,12 +1695,15 @@ export class LiveEngine {
     for (const { timer } of this.syncs.values()) clearTimeout(timer)
     this.syncs.clear()
     this.stopFollowing()
+    this.dropVibeRoomTimer()
     this.stopFollowingPlugins()
     this.stopFollowingTransport()
     this.renderListeners.clear()
     this.arbiter.dispose()
-    // The audition core is no track's, so the engine does not take it down.
+    // The audition core is no track's, so the engine does not take it down;
+    // nor does a bus take down its inserts, and the vibe's stage holds a device.
     this.audition.dispose()
+    this.vibeStage.dispose()
     this.engine.dispose()
   }
 

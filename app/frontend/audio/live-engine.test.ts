@@ -225,17 +225,18 @@ describe('LiveEngine graph', () => {
       params: {},
       bypass: false,
     })
-    // master fader → plate (post-fader insert) → the limiter every piece starts with → analyser meter → destination
+    // master fader → plate → the vibe's stage (post-fader inserts) → the limiter every piece starts with → analyser meter → destination
     const meter = ctx.analysers[0]
     expect(meter.fftSize).toBe(2048)
     expect(master.isConnectedTo(plateNode)).toBe(true)
-    const [, limiter] = live.engine.master.inserts
-    expect(live.engine.master.inserts).toHaveLength(2)
+    expect(plateNode.isConnectedTo(asNode(live.vibeStage.input))).toBe(true)
+    const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
+    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 1)
     expect(limiter.id).toBe(MASTER_LIMITER)
     // On, and very soft: nothing pushed into it, a ceiling 1 dB under full scale.
     expect(limiter.bypass).toBe(false)
     expect([limiter.getParam('gain'), limiter.getParam('ceiling')]).toEqual([0, -1])
-    expect(plateNode.isConnectedTo(asNode(limiter.input))).toBe(true)
+    expect(asNode(live.vibeStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
     expect(asNode(limiter.output).isConnectedTo(meter)).toBe(true)
     expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
     // It was there from the start: nothing to undo.
@@ -754,14 +755,15 @@ describe('LiveEngine instruments', () => {
     expect(made[0].device.dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the plate first on the master so added effects follow it', async () => {
+  it('keeps the plate and the vibe first on the master so added effects follow them', async () => {
     const { ctx, live } = await build()
-    expect(live.engine.master.inserts.slice(0, MASTER_PINNED_INSERTS)).toEqual([live.plate])
-    const [, limiter] = live.engine.master.inserts
+    expect(live.engine.master.inserts.slice(0, MASTER_PINNED_INSERTS)).toEqual([live.plate, live.vibeStage])
+    const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
     const effect = fakeInstrument(ctx, 'echo', []).device
     live.engine.master.addInsert(effect)
-    expect(live.engine.master.inserts).toEqual([live.plate, limiter, effect])
-    expect(asNode(live.plate.output).isConnectedTo(asNode(limiter.input))).toBe(true)
+    expect(live.engine.master.inserts).toEqual([live.plate, live.vibeStage, limiter, effect])
+    expect(asNode(live.plate.output).isConnectedTo(asNode(live.vibeStage.input))).toBe(true)
+    expect(asNode(live.vibeStage.output).isConnectedTo(asNode(limiter.input))).toBe(true)
     expect(asNode(limiter.output).isConnectedTo(asNode(effect.input))).toBe(true)
   })
 })
@@ -1229,7 +1231,7 @@ describe('LiveEngine follows the arrangement', () => {
     const { live } = await build(undefined, new ScoreDocument(old))
     expect(live.unplayable).toBeNull()
     expect(live.effectIds('master')).toEqual(['utility', MASTER_LIMITER])
-    expect(live.engine.master.inserts[2].bypass).toBe(false)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1].bypass).toBe(false)
     // Not something to undo, and opened a second time nothing is added.
     expect(live.document.canUndo).toBe(false)
     const again = live.playable(parseScore(live.document.serialize()))!
@@ -2378,14 +2380,14 @@ describe('LiveEngine chains', () => {
     registerRecorded(live, ctx, 'hall', 'reverb')
     registerRecorded(live, ctx, 'echo', 'delay')
     const wash = chain('wash', [{ deviceId: 'echo' }, { deviceId: 'hall', bypass: true }])
-    const [, limiter] = live.engine.master.inserts
+    const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS]
 
     expect(await live.loadChain('master', wash)).toBe(true)
     expect(live.engine.master.inserts[0]).toBe(live.plate)
     expect(live.effectIds('master')).toEqual(['echo', 'hall', MASTER_LIMITER])
-    expect(live.engine.master.inserts[2].bypass).toBe(true)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1].bypass).toBe(true)
     // The limiter is the one that was there, still on: the chain went in front of it.
-    expect(live.engine.master.inserts[3]).toBe(limiter)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 2]).toBe(limiter)
     expect(limiter.bypass).toBe(false)
     expect(live.document.score.master.inserts.map((device) => device.id)).toEqual([
       'echo-1',
@@ -2396,20 +2398,20 @@ describe('LiveEngine chains', () => {
     // A second chain takes the first one's place, and the limiter stays again.
     expect(await live.loadChain('master', chain('dry-hall', [{ deviceId: 'hall' }]))).toBe(true)
     expect(live.effectIds('master')).toEqual(['hall', MASTER_LIMITER])
-    expect(live.engine.master.inserts[2]).toBe(limiter)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1]).toBe(limiter)
     // Each load is one undo step.
     live.document.undo()
     live.document.undo()
     await live.whenRendered()
     expect(live.effectIds('master')).toEqual([MASTER_LIMITER])
-    expect(live.engine.master.inserts[1]).toBe(limiter)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS]).toBe(limiter)
 
     // A chain that brings a limiter puts its own there, set as the chain says.
     const ceiling = chain('ceiling', [{ deviceId: 'echo' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }])
     expect(await live.loadChain('master', ceiling)).toBe(true)
     expect(live.effectIds('master')).toEqual(['echo', MASTER_LIMITER])
-    expect(live.engine.master.inserts[2]).not.toBe(limiter)
-    expect(live.engine.master.inserts[2].getParam('ceiling')).toBe(-2)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1]).not.toBe(limiter)
+    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS + 1].getParam('ceiling')).toBe(-2)
     await live.close()
   })
 

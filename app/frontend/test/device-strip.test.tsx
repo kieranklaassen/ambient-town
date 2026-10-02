@@ -32,7 +32,7 @@ import { voiceChords } from '@/audio/lilt/music'
 import { standIn, standInFor } from '@/agent/testing-engine'
 import { MASTER_LIMITER, soundOps } from '@/audio/arrangement-score'
 import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
-import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { BUILT_IN_INSTRUMENT, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
@@ -2153,7 +2153,7 @@ describe('The mix', () => {
       expect(live.effectIds('master')).toEqual(['ambient-eq', 'ambient-limiter'])
 
       // A click switches the limiter off and keeps it; one more, or an undo, has it on again.
-      const [, , limiter] = live.engine.master.inserts
+      const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS + 1]
       fireEvent.click(part('master', 'limit'))
       await waitFor(() => expect(state('master', 'limit')).toBe('off'))
       expect(limiter.bypass).toBe(true)

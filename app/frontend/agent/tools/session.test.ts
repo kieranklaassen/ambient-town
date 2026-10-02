@@ -58,6 +58,7 @@ describe('get_state', () => {
       fieldRows: 24,
       depth: 1,
       ageRows: 0,
+      vibe: { id: 'clean', name: 'Clean', amount: 0.7, heard: false, medium: null },
       sounds: [],
       canUndo: false,
       canRedo: false,

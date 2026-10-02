@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { soundingPasses } from '@/audio/passes'
+import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
@@ -12,6 +13,7 @@ import {
 } from '@/pages/live/timeline-model'
 
 import { runTool } from '../run'
+import { AGENT_TOOLS } from '.'
 import { createTestHost, type TestHost, type TestHostOptions } from '../testing'
 
 type Row = Record<string, any>
@@ -1262,6 +1264,72 @@ describe('set_age', () => {
     expect(await refusal(host, 'set_age', { rows: 3 })).toMatch(/rows/)
     expect(await refusal(host, 'set_age', {})).toMatch(/rows/)
     expect(host.arrangement.snapshot.age).toBe(0)
+  })
+})
+
+describe('set_vibe', () => {
+  it('picks the vibe of the piece and how much of it, as Vibe in the toolbar does', async () => {
+    const { host } = await setup()
+    expect((await call(host, 'get_state')).timeline.vibe).toEqual({
+      id: 'clean',
+      name: 'Clean',
+      amount: DEFAULT_VIBE_AMOUNT,
+      heard: false,
+      medium: null,
+    })
+
+    const tape = await call(host, 'set_vibe', { id: 'tape' })
+    expect(tape).toEqual({ id: 'tape', name: 'Tape', amount: DEFAULT_VIBE_AMOUNT, heard: true, medium: 'Reel' })
+    expect(host.arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: DEFAULT_VIBE_AMOUNT })
+
+    // What is left out stays.
+    expect((await call(host, 'set_vibe', { amount: 0.25 })).id).toBe('tape')
+    expect(host.arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: 0.25 })
+    const fog = await call(host, 'set_vibe', { id: 'fog', amount: 1 })
+    expect(fog).toEqual({ id: 'fog', name: 'Fog', amount: 1, heard: true, medium: null })
+    expect((await call(host, 'get_state')).timeline.vibe).toEqual(fog)
+  })
+
+  it('says a vibe is not heard at nothing, and never while the piece is clean', async () => {
+    const { host } = await setup()
+    expect((await call(host, 'set_vibe', { id: 'grit', amount: 0 })).heard).toBe(false)
+    expect((await call(host, 'set_vibe', { id: 'clean', amount: 1 })).heard).toBe(false)
+  })
+
+  it('leaves the strokes where they are', async () => {
+    const { host, long } = await setup()
+    const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, durationSec: 4, row: 12 }])
+    await call(host, 'set_vibe', { id: 'cassette', amount: 1 })
+    expect((await call(host, 'list_strokes')).strokes[0]).toEqual(stroke)
+  })
+
+  it('is an undo step for each vibe picked, and one for an amount stepped to where it sounds right', async () => {
+    const { host } = await setup()
+    await call(host, 'set_vibe', { id: 'tape' })
+    await call(host, 'set_vibe', { amount: 0.5 })
+    await call(host, 'set_vibe', { amount: 0.3 })
+    await call(host, 'set_vibe', { id: 'dust' })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: 0.3 })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.vibe).toEqual({ id: 'tape', amount: DEFAULT_VIBE_AMOUNT })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.vibe.id).toBe('clean')
+    await call(host, 'redo')
+    expect(host.arrangement.snapshot.vibe.id).toBe('tape')
+  })
+
+  it('names every vibe it can be set to', () => {
+    const tool = AGENT_TOOLS.find((candidate) => candidate.name === 'set_vibe')!
+    for (const vibe of VIBES) expect(tool.description, vibe.id).toContain(`"${vibe.id}"`)
+  })
+
+  it('refuses a vibe there is none of, an amount out of range, and a call with neither', async () => {
+    const { host } = await setup()
+    expect(await refusal(host, 'set_vibe', { id: 'vaporwave' })).toMatch(/id/)
+    expect(await refusal(host, 'set_vibe', { amount: 1.5 })).toMatch(/amount/)
+    expect(await refusal(host, 'set_vibe', {})).toMatch(/id, amount or both/)
+    expect(host.arrangement.snapshot.vibe.id).toBe('clean')
   })
 })
 
