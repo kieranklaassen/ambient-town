@@ -20,6 +20,7 @@ import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
+import { PushConnection } from '@/push/connection'
 
 import type { AgentHost, AgentPageState, SoundEntry } from './host'
 
@@ -187,7 +188,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     page.latched = noteRouter.latched
   })
 
-  return {
+  const host: TestHost = {
     page,
     log,
     server: options.server ?? library.length > 0,
@@ -196,6 +197,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     surface: createLiveControlSurface(() => engine),
     noteRouter,
     plugins: null,
+    // No MIDI under Node: a test that wants a Push puts a connection with a stand-in device here.
+    push: new PushConnection({ host: { page: () => host, chords: () => null }, storage: null, usb: null }),
     engine: () => engine,
     state: () => ({ ...page, sounds: sounds() }),
     settle: () => Promise.resolve(),
@@ -378,4 +381,5 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.audio = { started: true, status: 'live', error: null }
     },
   }
+  return host
 }

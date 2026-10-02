@@ -86,6 +86,7 @@ import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { useChords } from './use-chords'
+import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
 import { useFactory } from './use-factory'
 import { useLiveInput } from './use-live-input'
@@ -280,6 +281,9 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     noteOn: (note, share) => noteRouter.start(note, share),
     noteOff: (note) => noteRouter.stop(note),
   })
+  // An Ableton Push 2 or 3 plays and turns the page through the same
+  // functions the agent's tools use, read off the page as it stands.
+  const push = usePush({ pageRef: agent.pageRef, chords: chords.tools, storage: browserStorage() })
 
   const {
     shellRef,
@@ -545,6 +549,13 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
   )
   const midiNoteOff = useCallback(
     (noteId: number) => noteRouter.release('midi', noteId),
+    [noteRouter],
+  )
+  // The pedal holds whatever the keys play, on screen and off.
+  const midiSustain = useCallback(
+    (down: boolean) => {
+      noteRouter.sustain = down
+    },
     [noteRouter],
   )
 
@@ -1206,6 +1217,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     surface,
     noteRouter,
     plugins: pluginHost,
+    push: push.connection,
     engine: () => engineRef.current,
     state: () => pageState,
     settle: agent.settle,
@@ -1619,6 +1631,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           onMidiNoteOn={midiNoteOn}
           onNoteOff={noteOff}
           onMidiNoteOff={midiNoteOff}
+          onMidiSustain={midiSustain}
+          storage={browserStorage()}
           play={{
             latch,
             onLatchChange: setLatch,
@@ -1630,6 +1644,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           }}
           chords={chords.tools}
           surface={surface}
+          push={push}
           liveInput={{
             input: liveInput,
             latency: input.latency,

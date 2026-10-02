@@ -1,0 +1,285 @@
+// @vitest-environment jsdom
+//
+// The MIDI block as a keyboard player meets it: connect once and whatever is
+// plugged in plays, the sustain pedal holds, the choice is back on the next
+// visit, and a connected Push is left to its own block.
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { parsePushPortName, type StorageLike } from '@kieranklaassen/live-mix'
+
+import { memoryStorage } from '@/agent/testing'
+import { createLiveControlSurface } from '@/audio/live-controls'
+import MidiControls, { ALL_INPUTS, MIDI_STORAGE_KEY } from '@/pages/live/midi-controls'
+
+interface FakePort {
+  id: string
+  name: string
+  manufacturer: string
+  state: string
+  type: 'input'
+  onmidimessage: ((event: { data: Uint8Array }) => void) | null
+}
+
+const port = (id: string, name: string): FakePort => ({
+  id,
+  name,
+  manufacturer: 'Fakes',
+  state: 'connected',
+  type: 'input',
+  onmidimessage: null,
+})
+
+/** The browser's MIDI with these keyboards plugged in; `asked` counts requests for access. */
+function midi(ports: FakePort[], permission: 'granted' | 'prompt' = 'prompt') {
+  const access = {
+    inputs: new Map(ports.map((entry) => [entry.id, entry])),
+    outputs: new Map(),
+    onstatechange: null as (() => void) | null,
+  }
+  const browser = { asked: 0 }
+  Object.defineProperty(navigator, 'requestMIDIAccess', {
+    value: async () => {
+      browser.asked += 1
+      return access
+    },
+    configurable: true,
+  })
+  Object.defineProperty(navigator, 'permissions', {
+    value: { query: async () => ({ state: permission }) },
+    configurable: true,
+  })
+  return {
+    access,
+    browser,
+    plug: (entry: FakePort) =>
+      act(() => {
+        access.inputs.set(entry.id, entry)
+        access.onstatechange?.()
+      }),
+    unplug: (entry: FakePort) =>
+      act(() => {
+        entry.state = 'disconnected'
+        access.inputs.delete(entry.id)
+        access.onstatechange?.()
+      }),
+  }
+}
+
+let played: string[]
+
+beforeEach(() => {
+  played = []
+})
+
+afterEach(() => {
+  cleanup()
+  delete (navigator as { requestMIDIAccess?: unknown }).requestMIDIAccess
+  delete (navigator as { permissions?: unknown }).permissions
+})
+
+function block(options: { storage?: StorageLike | null; hidePort?: (name: string) => boolean; enabled?: boolean } = {}) {
+  const surface = createLiveControlSurface(() => null, { storage: null })
+  return (
+    <MidiControls
+      enabled={options.enabled ?? true}
+      surface={surface}
+      onNoteOn={(note, _frequency, gain) => played.push(`on ${note} ${gain.toFixed(2)}`)}
+      onNoteOff={(note) => played.push(`off ${note}`)}
+      onSustain={(down) => played.push(down ? 'pedal down' : 'pedal up')}
+      storage={options.storage}
+      hidePort={options.hidePort}
+    />
+  )
+}
+
+const connect = () =>
+  act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Connect MIDI' }))
+  })
+const picker = () => screen.getByTestId('midi-input-select') as HTMLSelectElement
+const options = () => Array.from(picker().options).map((option) => option.textContent)
+const pick = (value: string) =>
+  act(async () => {
+    fireEvent.change(picker(), { target: { value } })
+  })
+const send = (from: FakePort, ...bytes: number[]) => act(() => from.onmidimessage?.({ data: new Uint8Array(bytes) }))
+/** Lets what a mount started (the permission check, the connection) run to its end. */
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+
+describe('a MIDI keyboard', () => {
+  it('plays as soon as MIDI is connected, with every keyboard listened to', async () => {
+    const keys = port('1', 'Keystation 61')
+    const pads = port('2', 'Pads')
+    midi([keys, pads])
+    render(block())
+    await connect()
+    expect(options()).toEqual(['All inputs', 'Keystation 61', 'Pads', 'None'])
+    expect(picker().value).toBe(ALL_INPUTS)
+    send(keys, 0x90, 60, 127)
+    send(pads, 0x90, 36, 64)
+    send(keys, 0x80, 60, 0)
+    send(pads, 0x80, 36, 0)
+    // How hard a key is hit is how loud it is.
+    expect(played).toEqual(['on 60 0.80', 'on 36 0.40', 'off 60', 'off 36'])
+  })
+
+  it('plays when it is plugged in later, and the others go on playing', async () => {
+    const keys = port('1', 'Keystation 61')
+    const { plug, unplug } = midi([keys])
+    render(block())
+    await connect()
+    const late = port('2', 'Piano')
+    await plug(late)
+    expect(options()).toEqual(['All inputs', 'Keystation 61', 'Piano', 'None'])
+    send(late, 0x90, 48, 100)
+    send(keys, 0x90, 60, 100)
+    expect(played.filter((entry) => entry.startsWith('on')).map((entry) => entry.slice(0, 5))).toEqual(['on 48', 'on 60'])
+    await unplug(late)
+    expect(options()).toEqual(['All inputs', 'Keystation 61', 'None'])
+    send(keys, 0x90, 62, 100)
+    expect(played.at(-1)).toMatch(/^on 62/)
+  })
+
+  it('waits with nothing plugged in, and takes the first keyboard that is', async () => {
+    const { plug } = midi([])
+    render(block())
+    await connect()
+    expect(picker().value).toBe(ALL_INPUTS)
+    expect(screen.getByText(/plays as soon as it is plugged in/)).toBeTruthy()
+    const keys = port('1', 'Keystation 61')
+    await plug(keys)
+    send(keys, 0x90, 60, 100)
+    expect(played.at(-1)).toMatch(/^on 60/)
+  })
+
+  it('holds with the sustain pedal, and lets go when its keyboard is no longer listened to', async () => {
+    const keys = port('1', 'Keystation 61')
+    midi([keys])
+    render(block())
+    await connect()
+    played.length = 0
+    send(keys, 0xb0, 64, 127)
+    send(keys, 0xb0, 64, 0)
+    // Another controller is no pedal.
+    send(keys, 0xb0, 1, 127)
+    expect(played).toEqual(['pedal down', 'pedal up'])
+    send(keys, 0xb0, 64, 100)
+    await pick('')
+    expect(played).toEqual(['pedal down', 'pedal up', 'pedal down', 'pedal up'])
+  })
+
+  it('listens to one keyboard alone when that is picked', async () => {
+    const keys = port('1', 'Keystation 61')
+    const pads = port('2', 'Pads')
+    midi([keys, pads])
+    render(block())
+    await connect()
+    await pick('2')
+    played.length = 0
+    send(keys, 0x90, 60, 100)
+    send(pads, 0x90, 36, 100)
+    expect(played.map((entry) => entry.slice(0, 5))).toEqual(['on 36'])
+  })
+})
+
+describe('coming back', () => {
+  it('connects by itself and picks the same keyboard, once the browser no longer asks', async () => {
+    const storage = memoryStorage()
+    const pads = port('2', 'Pads')
+    const first = midi([port('1', 'Keystation 61'), pads], 'granted')
+    const { unmount } = render(block({ storage }))
+    await settle()
+    // Never connected: nothing happens by itself.
+    expect(first.browser.asked).toBe(0)
+    await connect()
+    await pick('2')
+    expect(JSON.parse(storage.data.get(MIDI_STORAGE_KEY)!)).toEqual({ connected: true, input: 'Pads' })
+    unmount()
+
+    // The next visit: the same keyboard under another id.
+    const again = port('9', 'Pads')
+    const second = midi([port('8', 'Keystation 61'), again], 'granted')
+    render(block({ storage }))
+    await settle()
+    expect(second.browser.asked).toBe(1)
+    expect(picker().value).toBe('9')
+    send(again, 0x90, 36, 100)
+    expect(played.at(-1)).toMatch(/^on 36/)
+  })
+
+  it('plays every keyboard while the one picked earlier is away, and remembers it', async () => {
+    const storage = memoryStorage()
+    storage.setItem(MIDI_STORAGE_KEY, JSON.stringify({ connected: true, input: 'Pads' }))
+    const keys = port('1', 'Keystation 61')
+    midi([keys], 'granted')
+    render(block({ storage }))
+    await settle()
+    expect(picker().value).toBe(ALL_INPUTS)
+    send(keys, 0x90, 60, 100)
+    expect(played.at(-1)).toMatch(/^on 60/)
+    expect(JSON.parse(storage.data.get(MIDI_STORAGE_KEY)!)).toEqual({ connected: true, input: 'Pads' })
+  })
+
+  it('does not ask for MIDI by itself, and waits for audio', async () => {
+    const storage = memoryStorage()
+    storage.setItem(MIDI_STORAGE_KEY, JSON.stringify({ connected: true, input: ALL_INPUTS }))
+    const asking = midi([port('1', 'Keystation 61')], 'prompt')
+    const { unmount } = render(block({ storage }))
+    await settle()
+    expect(asking.browser.asked).toBe(0)
+    expect(screen.getByRole('button', { name: 'Connect MIDI' })).toBeTruthy()
+    unmount()
+
+    const allowed = midi([port('1', 'Keystation 61')], 'granted')
+    const { rerender } = render(block({ storage, enabled: false }))
+    await settle()
+    expect(allowed.browser.asked).toBe(0)
+    rerender(block({ storage }))
+    await settle()
+    expect(allowed.browser.asked).toBe(1)
+    expect(picker().value).toBe(ALL_INPUTS)
+  })
+})
+
+describe('next to a Push', () => {
+  it('leaves a connected Push out, and offers it again once it is let go of', async () => {
+    const live = port('1', 'Ableton Push 3 Live Port')
+    const pads = port('3', 'Pads')
+    midi([live, port('2', 'Ableton Push 3 User Port'), pads])
+    const isPush = (name: string) => parsePushPortName(name) !== null
+    const { rerender } = render(block())
+    await connect()
+    expect(options()).toEqual(['All inputs', 'Ableton Push 3 Live Port', 'Ableton Push 3 User Port', 'Pads', 'None'])
+    // As a plain keyboard the Push's pads are notes like any other.
+    send(live, 0x90, 36, 100)
+    expect(played.at(-1)).toMatch(/^on 36/)
+
+    // Connected as a Push, its own block plays it: here it is neither listed nor heard.
+    rerender(block({ hidePort: isPush }))
+    await settle()
+    expect(options()).toEqual(['All inputs', 'Pads', 'None'])
+    expect(picker().value).toBe(ALL_INPUTS)
+    expect(live.onmidimessage).toBeNull()
+    send(pads, 0x90, 40, 100)
+    expect(played.at(-1)).toMatch(/^on 40/)
+
+    rerender(block())
+    await settle()
+    expect(options()).toEqual(['All inputs', 'Ableton Push 3 Live Port', 'Ableton Push 3 User Port', 'Pads', 'None'])
+    expect(live.onmidimessage).not.toBeNull()
+  })
+
+  it('lets go of a Push that was picked by name when it is connected as a Push', async () => {
+    const live = port('1', 'Ableton Push 3 Live Port')
+    midi([live, port('3', 'Pads')])
+    const { rerender } = render(block())
+    await connect()
+    await pick('1')
+    rerender(block({ hidePort: (name) => parsePushPortName(name) !== null }))
+    await settle()
+    expect(picker().value).toBe('')
+    expect(live.onmidimessage).toBeNull()
+  })
+})

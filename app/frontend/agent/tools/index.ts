@@ -8,6 +8,7 @@ import { makingTools } from './making'
 import { mixTools } from './mix'
 import { patchTools } from './patches'
 import { playingTools } from './playing'
+import { pushTools } from './push'
 import { sessionTools } from './session'
 import { soundTools } from './sounds'
 import { strokeTools } from './strokes'
@@ -24,6 +25,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...deviceTools,
   ...playingTools,
   ...ioTools,
+  ...pushTools,
 ]
 
 const byName = new Map(AGENT_TOOLS.map((tool) => [tool.name, tool]))

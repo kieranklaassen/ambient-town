@@ -1,4 +1,38 @@
-# MIDI pass-through and mapping
+# MIDI: keyboards, pass-through and mapping
+
+## Playing from a keyboard
+
+**Connect MIDI** in the MIDI block of the Keys channel (`midi-controls.tsx`)
+asks the browser once. From then on:
+
+- **Every keyboard plays.** The picker starts on **All inputs**: whatever is
+  plugged in is listened to, and one plugged in later is taken up when it
+  appears. Picking one port listens to that one alone; **None** to nothing.
+- **How hard a key is hit is how loud it is** (`velocityToGain`). Every MIDI
+  channel is heard. Keys go through the same router as the on-screen keys,
+  so **latch** and **scale lock** apply to them.
+- **The sustain pedal holds** (controller 64, down at 64 and up). While it is
+  down a key that comes up keeps its note, a key struck again sounds again,
+  and letting the pedal go ends what it held (`NoteRouter.sustain` in
+  `audio/play-tools.ts`). It holds the on-screen keys and a Push's pads too.
+  A pedal mapped to a control (below) is that control instead.
+- **It comes back by itself.** That MIDI was connected, and the input by
+  name, are kept in `localStorage` (`ambient-live:midi`). On the next visit
+  the block connects once audio runs, provided the browser hands MIDI over
+  without asking again; while the keyboard picked last time is unplugged
+  every input plays, and its name stays kept.
+- **The wheels are for mapping.** The mod wheel, pitch bend, aftertouch and
+  any knob or fader can drive a control through **Map** (below). Pitch bend
+  does not bend the notes: the instruments take a pitch when a note starts
+  and have no way to move it afterwards. That needs work in the instruments
+  and is not built.
+- An Ableton Push connected in its own block (`docs/push.md`) leaves this
+  list while it is.
+
+Web MIDI is in Chrome, Edge, Firefox and the desktop app; Safari has none,
+and the try-it page (a Claude artifact) is not allowed it.
+
+## Pass-through and mapping
 
 Notes keep playing the synth. Control changes — and notes you choose — drive
 the workstation's controls through live-mix's `ControlSurface` (library unit
@@ -10,13 +44,14 @@ surface over its engine; the mapping code that U27 kept in the app
 ## Flow
 
 ```
-MIDIInput (the port picked in the MIDI panel)
+MIDIInput (every port, or the one picked in the MIDI panel)
   → MidiInput (live-mix): running status, 14-bit pairs, ControlEvents
       ├─ surface.connect(input)      learn armed? → bind, consume
       │                              mapped?      → resolve → binding.write (ramped)
       │                              → surface.onChange('applied') → the knobs follow
       └─ input.onMessage             notes: mapped or being learned → skipped
-                                     otherwise → InstrumentTrack.noteOn/off
+                                     otherwise → NoteRouter → InstrumentTrack.noteOn/off
+                                     controller 64, unless mapped → NoteRouter.sustain
 Knobs and faders → Live page changeControl → surface.set(target, unit)
 ```
 

@@ -108,6 +108,9 @@ export class NoteRouter {
   private readonly latchedGains = new Map<number, number | null>()
   /** Notes the app itself is playing (the chord player), and each one's share of the key level. */
   private readonly started = new Map<number, number>()
+  private sustainValue = false
+  /** Notes whose keys came up under the sustain pedal, and how many presses of each it still holds. */
+  private readonly sustained = new Map<number, number>()
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly sink: NoteSink) {}
@@ -130,6 +133,21 @@ export class NoteRouter {
     if (this.latchValue === on) return
     this.latchValue = on
     if (!on) this.releaseLatched()
+  }
+
+  get sustain(): boolean {
+    return this.sustainValue
+  }
+
+  /**
+   * A sustain pedal. While it is down a key that comes up keeps its note;
+   * when it comes up, those notes end. Keys still held stay, and so do
+   * latched notes and the app's own.
+   */
+  set sustain(down: boolean) {
+    if (this.sustainValue === down) return
+    this.sustainValue = down
+    if (!down) this.releaseSustained()
   }
 
   /** The notes the latch is holding. */
@@ -159,6 +177,8 @@ export class NoteRouter {
     this.presses.set(key, stack)
     if (!this.latchValue) {
       stack.push(sounding)
+      // A key struck again under the pedal sounds again, as on a piano.
+      this.releaseSustained(sounding)
       this.hold(sounding, gain)
       return
     }
@@ -183,7 +203,19 @@ export class NoteRouter {
     if (!stack) return
     const sounding = stack.pop()
     if (stack.length === 0) this.presses.delete(key)
-    if (sounding !== null && sounding !== undefined) this.drop(sounding)
+    if (sounding === null || sounding === undefined) return
+    if (this.sustainValue) this.sustained.set(sounding, (this.sustained.get(sounding) ?? 0) + 1)
+    else this.drop(sounding)
+  }
+
+  /** Ends what the pedal holds: one note, or all of them. */
+  private releaseSustained(only?: number): void {
+    const notes = only === undefined ? [...this.sustained.keys()] : [only]
+    for (const note of notes) {
+      const count = this.sustained.get(note) ?? 0
+      this.sustained.delete(note)
+      for (let index = 0; index < count; index += 1) this.drop(note)
+    }
   }
 
   releaseLatched(): void {
@@ -219,6 +251,7 @@ export class NoteRouter {
   handOver(): void {
     this.presses.clear()
     this.holders.clear()
+    this.sustained.clear()
     for (const [note, gain] of this.latchedGains) this.hold(note, gain)
     for (const [note, share] of this.started) this.hold(note, null, share)
   }
