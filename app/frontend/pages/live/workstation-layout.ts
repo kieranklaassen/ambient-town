@@ -80,7 +80,7 @@ export const DEFAULT_DEVICE_ROWS = 7
 export const STRIP_VIEWS = ['chain', 'mix'] as const
 export type StripView = (typeof STRIP_VIEWS)[number]
 
-export const DEFAULT_STRIP_VIEW: StripView = 'chain'
+export const DEFAULT_STRIP_VIEW: StripView = 'mix'
 /** Seven one-row lines of a mixer strip around a fader six rows long. */
 export const DEFAULT_MIX_ROWS = 13
 /** The bar's height in rows for each view, until its divider is dragged. */

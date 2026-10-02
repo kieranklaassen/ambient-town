@@ -56,8 +56,8 @@ describe('defaults', () => {
 })
 
 describe('the bottom bar\'s view', () => {
-  it('starts on the chain at its height, and gives the mix room for a long fader', () => {
-    expect(DEFAULT_STRIP_VIEW).toBe('chain')
+  it('starts on the mix with room for a long fader, and keeps the chain at its height', () => {
+    expect(DEFAULT_STRIP_VIEW).toBe('mix')
     expect(DEFAULT_VIEW_ROWS).toEqual({ chain: DEFAULT_DEVICE_ROWS, mix: DEFAULT_MIX_ROWS })
     expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(260)
   })
@@ -69,18 +69,18 @@ describe('the bottom bar\'s view', () => {
 
   it('is kept in the browser\'s storage and read back on the next visit', () => {
     const kept = storage()
-    expect(readStoredStripView(kept)).toBe('chain')
-    storeStripView(kept, 'mix')
-    expect(kept.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
     expect(readStoredStripView(kept)).toBe('mix')
     storeStripView(kept, 'chain')
+    expect(kept.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('chain')
     expect(readStoredStripView(kept)).toBe('chain')
+    storeStripView(kept, 'mix')
+    expect(readStoredStripView(kept)).toBe('mix')
   })
 
-  it('falls back to the chain on a value it does not know, and without storage', () => {
-    expect(readStoredStripView(storage({ [STRIP_VIEW_STORAGE_KEY]: 'grid' }))).toBe('chain')
-    expect(readStoredStripView(null)).toBe('chain')
-    expect(readStoredStripView(storage({ [STRIP_VIEW_STORAGE_KEY]: 'mix' }, true))).toBe('chain')
+  it('falls back to the mix on a value it does not know, and without storage', () => {
+    expect(readStoredStripView(storage({ [STRIP_VIEW_STORAGE_KEY]: 'grid' }))).toBe('mix')
+    expect(readStoredStripView(null)).toBe('mix')
+    expect(readStoredStripView(storage({ [STRIP_VIEW_STORAGE_KEY]: 'chain' }, true))).toBe('mix')
     expect(() => storeStripView(storage({}, true), 'mix')).not.toThrow()
     expect(() => storeStripView(null, 'mix')).not.toThrow()
   })
