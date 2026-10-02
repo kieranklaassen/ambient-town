@@ -1720,7 +1720,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   function pasteCopied() {
     const stroke = copiedStroke.current
     if (!stroke) return
-    const pasted = pasteClip(stroke, snapSec(playheadSec))
+    const pasted = pasteClip(stroke, snapSec(playhead.get()))
     // Its sound may have left the field since it was copied.
     ensureSound(pasted.sampleId, pasted.name, pasted.url)
     arrangement.commit([...arrangement.strokes, pasted], 'Paste stroke')
