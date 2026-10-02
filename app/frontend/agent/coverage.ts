@@ -55,6 +55,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Have the timeline follow the playhead, or stay put', where: 'Header transport, Follow; Mod+Shift+F', tools: ['set_timeline_view'], note: 'Scrolling by hand or editing while it plays makes following wait until the next play.' },
       { action: 'Zoom the timeline in and out, and scroll along it', where: 'Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad', tools: ['set_timeline_view'], note: 'The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view.' },
       { action: 'Loop on or off', where: 'Header transport; Mod+L', tools: ['set_loop'] },
+      { action: 'Choose how long before the piece comes round to the same place: every pass, a time, or never', where: 'Header transport, Realign', tools: ['set_realign'], note: 'Each sound then loops at a length of its own, picked from that one choice. get_state lists the lengths, where each lane is, and when they next all meet, as the bar\'s "meets in" does.' },
       { action: 'Undo and redo', where: 'Header; Mod+Z, Mod+Shift+Z', tools: ['undo', 'redo'], note: 'One history, shared with the person.' },
       { action: 'Take back a step the agent took', where: 'Agent pane, Undo on a step', tools: ['undo'], note: 'The same history: a step goes with every change made after it, so it is undo as many times as that.' },
     ],

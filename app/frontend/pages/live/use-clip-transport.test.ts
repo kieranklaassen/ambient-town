@@ -34,6 +34,38 @@ describe('useClipTransport', () => {
     expect(hook.result.current.playheadSec).toBeLessThan(before + 0.03 + 0.04)
   })
 
+  it('counts how long the timeline has run since Stop: through the loop, a pause and a click', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    const run = (ms: number) => {
+      act(() => void vi.advanceTimersByTime(ms))
+      act(() => vi.advanceTimersToNextFrame())
+    }
+    expect(hook.result.current.elapsedSec).toBe(0)
+
+    act(() => hook.result.current.changeTransport('playing'))
+    run(40_000)
+    // Once round the 32 s loop and 8 s on.
+    expect(hook.result.current.playheadSec).toBeCloseTo(8, 0)
+    expect(hook.result.current.elapsedSec).toBeCloseTo(40, 0)
+    expect(hook.result.current.elapsedSec - hook.result.current.playheadSec).toBe(32)
+
+    // A pause keeps the count, and so does putting the playhead elsewhere in the pass.
+    act(() => hook.result.current.changeTransport('paused'))
+    run(5_000)
+    expect(hook.result.current.elapsedSec).toBeCloseTo(40, 0)
+    act(() => hook.result.current.locate(20))
+    expect(hook.result.current.playheadSec).toBe(20)
+    expect(hook.result.current.elapsedSec).toBe(52)
+
+    // Stop starts the count again, from where the playhead was put.
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(hook.result.current.elapsedSec).toBe(20)
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(hook.result.current.elapsedSec).toBe(0)
+  })
+
   it('says when the transport is set playing, so an audition from the browser can stop', () => {
     const onPlay = vi.fn()
     const engineRef = { current: null as LiveEngine | null }

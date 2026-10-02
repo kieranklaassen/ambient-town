@@ -20,6 +20,7 @@ import {
   type AgentTool,
 } from '../tool'
 import { AUDIO_HELD, AUDIO_OFF, describeDevice } from './shared'
+import { realignOf } from './transport'
 
 /** How long `start_audio` waits for the engine to be built. */
 export const START_AUDIO_TIMEOUT_MS = 6_000
@@ -55,6 +56,7 @@ export function describeState(host: AgentHost) {
       follow: state.follow,
       zoom: round(state.zoom, 2),
     },
+    realign: realignOf(host),
     timeline: {
       strokes: strokes.length,
       fieldRows: ROOM_ROWS,
@@ -134,7 +136,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, how much is on the timeline, the tool and brush, the instrument and effects, scale lock and chords, the live input, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline, the tool and brush, the instrument and effects, scale lock and chords, the live input, what has been made, and the layout. Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,

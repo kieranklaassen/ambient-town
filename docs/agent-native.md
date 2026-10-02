@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-94 things a person can do: 89 an agent can do too, through 81 tools, and 5 only a person can.
+95 things a person can do: 90 an agent can do too, through 82 tools, and 5 only a person can.
 
 <!-- summary:end -->
 
@@ -158,6 +158,7 @@ A new control needs its tool and its row:
 | Have the timeline follow the playhead, or stay put | Header transport, Follow; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | Header transport, zoom; + and -; W for the whole loop; Mod+wheel; wheel or trackpad | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` |  |
+| Choose how long before the piece comes round to the same place: every pass, a time, or never | Header transport, Realign | `set_realign` | Each sound then loops at a length of its own, picked from that one choice. get_state lists the lengths, where each lane is, and when they next all meet, as the bar's "meets in" does. |
 | Undo and redo | Header; Mod+Z, Mod+Shift+Z | `undo`, `redo` | One history, shared with the person. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
@@ -300,6 +301,7 @@ A new control needs its tool and its row:
 | `seek` | Move the playhead | needs audio |
 | `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
+| `set_realign` | Choose when the piece comes round |  |
 | `undo` | Undo |  |
 | `redo` | Redo |  |
 

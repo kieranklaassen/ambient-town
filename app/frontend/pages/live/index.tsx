@@ -44,6 +44,7 @@ import {
 import { renderMadeSound } from '@/audio/made-render'
 import { madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { NoteRouter } from '@/audio/play-tools'
+import { nextMeetSec } from '@/audio/realign'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import type { TakeSummary } from '@/audio/take-store'
@@ -59,6 +60,7 @@ import {
   mixerMuteIndex,
   type ShortcutAction,
 } from './keymap'
+import { lanePlayheads } from './lane-playheads'
 import { type LiveInputState } from './live-input-controls'
 import { revokeLocalSampleUrls } from './local-folder'
 import { MadeLibrary, madeSampleItem } from './made-library'
@@ -110,7 +112,7 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport from './transport'
+import Transport, { type TransportLane } from './transport'
 import { useAgent, type AgentServer } from './use-agent'
 import { useArrangement } from './use-arrangement'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
@@ -198,6 +200,8 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     key: scale,
     chords: chordSetup,
     depth,
+    realign,
+    meetsEverySec,
     canUndo,
     canRedo,
     saveState,
@@ -416,6 +420,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     transport,
     transportRef,
     playheadSec,
+    elapsedSec,
     startSec,
     changeTransport,
     locate,
@@ -423,6 +428,21 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     resetSchedule,
     adoptEngine,
   } = useClipTransport({ engineRef, started, loopEnabled, onPlay: stopAuditions })
+
+  // Loops that never line up: where each sound that loops at a length of its
+  // own is, the lanes the transport bar lists, and when they next all meet.
+  const laneHeads = useMemo(
+    () => lanePlayheads(sounds, brushColours, elapsedSec),
+    [sounds, brushColours, elapsedSec],
+  )
+  const transportLanes: readonly TransportLane[] = useMemo(
+    () =>
+      sounds
+        .filter((sound) => sound.strokes > 0 && sound.laneSec !== LOOP_LENGTH_SEC)
+        .map((sound) => ({ name: sound.name, lengthSec: sound.laneSec })),
+    [sounds],
+  )
+  const meetsInSec = nextMeetSec(meetsEverySec, elapsedSec)
 
   // Play picks the view up again: following that was waiting follows from here.
   useEffect(() => {
@@ -1362,6 +1382,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
     browser: browserView,
     transport,
     playheadSec,
+    elapsedSec,
     startSec,
     zoom,
     follow: followState,
@@ -1554,6 +1575,10 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
             loopEnabled={loopEnabled}
             onTransportChange={changeTransport}
             onLoopEnabledChange={(enabled) => arrangement.setLoopEnabled(enabled)}
+            realign={realign}
+            onRealignChange={(next) => arrangement.setRealign(next)}
+            lanes={transportLanes}
+            meetsInSec={meetsInSec}
             recording={recording.state}
             recordEnabled={started}
             onRecordToggle={recording.toggle}
@@ -1749,6 +1774,7 @@ export default function Live({ samples, agent: agentServer }: LiveProps) {
           depth={depth}
           playheadSec={playheadSec}
           startSec={startSec}
+          lanePlayheads={laneHeads}
           onSeek={placePlayhead}
           zoom={zoom}
           onZoomChange={changeZoom}

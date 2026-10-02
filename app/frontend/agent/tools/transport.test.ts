@@ -253,6 +253,83 @@ describe('set_loop', () => {
   })
 })
 
+describe('set_realign', () => {
+  async function paintTwo(host: TestHost) {
+    const [first, second] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: first.id, startSec: 0, durationSec: 2 },
+        { soundId: second.id, startSec: 4, durationSec: 2 },
+      ],
+    })
+    return [first.id, second.id]
+  }
+
+  it('reads as off on a fresh session: every lane is the field', async () => {
+    const host = createTestHost()
+    const [first, second] = await paintTwo(host)
+    const { realign } = await call(host, 'get_state')
+    expect(realign).toMatchObject({
+      every: 'off',
+      inForce: false,
+      ranSec: 0,
+      meetsEverySec: LOOP_LENGTH_SEC,
+      meetsInSec: LOOP_LENGTH_SEC,
+    })
+    expect(realign.lanes.map((lane: { soundId: number; lengthSec: number }) => [lane.soundId, lane.lengthSec])).toEqual([
+      [first, LOOP_LENGTH_SEC],
+      [second, LOOP_LENGTH_SEC],
+    ])
+  })
+
+  it('gives each painted sound a lane of its own length that all meet at the time asked for', async () => {
+    const host = createTestHost()
+    const [first, second] = await paintTwo(host)
+    const realign = await call(host, 'set_realign', { every: '10m' })
+    expect(realign).toMatchObject({ every: '10m', inForce: true, meetsEverySec: 608, meetsInSec: 608, meetsIn: '10:08' })
+    expect(realign.lanes).toHaveLength(2)
+    expect(realign.lanes[0]).toMatchObject({ soundId: first, lengthSec: LOOP_LENGTH_SEC, positionSec: 0 })
+    expect(realign.lanes[1].soundId).toBe(second)
+    expect(realign.lanes[1].lengthSec).toBeGreaterThan(LOOP_LENGTH_SEC)
+    expect(realign.lanes[1].lengthSec).toBeLessThanOrEqual(40)
+    expect(host.arrangement.snapshot.realign).toBe('10m')
+    expect((await call(host, 'get_state')).realign).toEqual(realign)
+  })
+
+  it('says where each lane is and when they next meet, from how long the timeline has run', async () => {
+    const host = createTestHost()
+    await paintTwo(host)
+    const { lanes } = await call(host, 'set_realign', { every: '10m' })
+    // 40 s since stop: 8 s into the field's second pass.
+    host.page.elapsedSec = 40
+    host.page.playheadSec = 8
+    const realign = (await call(host, 'get_state')).realign
+    expect(realign).toMatchObject({ ranSec: 40, meetsInSec: 568, meetsIn: '9:28' })
+    expect(realign.lanes[0].positionSec).toBe(8)
+    expect(realign.lanes[1].positionSec).toBeCloseTo(40 - lanes[1].lengthSec, 2)
+  })
+
+  it('is one step on the undo history', async () => {
+    const host = createTestHost()
+    await paintTwo(host)
+    await call(host, 'set_realign', { every: 'never' })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.realign).toBe('off')
+    expect(host.arrangement.snapshot.strokes).toHaveLength(2)
+  })
+
+  it('wants the loop on, and one of its choices', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_realign', {})).toContain('every is required')
+    expect(await refusal(host, 'set_realign', { every: '2h' })).toContain('every')
+    await call(host, 'set_loop', { enabled: false })
+    expect(await refusal(host, 'set_realign', { every: '1h' })).toContain('set_loop')
+    expect(host.arrangement.snapshot.realign).toBe('off')
+    // Off is always there to go back to.
+    expect((await call(host, 'set_realign', { every: 'off' })).every).toBe('off')
+  })
+})
+
 describe('undo', () => {
   it('takes back the last edit', async () => {
     const host = createTestHost()

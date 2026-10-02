@@ -113,6 +113,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     browser: { mode: 'samples', tab: 'factory' },
     transport: 'stopped',
     playheadSec: 0,
+    elapsedSec: 0,
     startSec: 0,
     zoom: 1,
     follow: 'on',
@@ -246,16 +247,21 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (next === 'stopped') {
         if (page.transport === 'stopped') page.startSec = 0
         page.playheadSec = page.startSec
+        // Stop starts the lanes together again.
+        page.elapsedSec = page.startSec
       }
       if (next === 'playing' && page.follow === 'held') page.follow = 'on'
       page.transport = next
     },
     seek: (sec) => {
+      // The run moves by as much as the playhead: the pass it is in stays.
+      page.elapsedSec = Math.max(0, page.elapsedSec + sec - page.playheadSec)
       page.playheadSec = sec
       page.startSec = sec
       if (page.follow === 'held') page.follow = 'on'
     },
     playFromStart: () => {
+      page.elapsedSec = Math.max(0, page.elapsedSec + page.startSec - page.playheadSec)
       page.playheadSec = page.startSec
       page.transport = 'playing'
       if (page.follow === 'held') page.follow = 'on'

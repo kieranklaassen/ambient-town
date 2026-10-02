@@ -1,3 +1,5 @@
+import { REALIGN_CHOICES, REALIGN_LABELS, formatSpan, type Realign } from '@/audio/realign'
+
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { LOOP_LENGTH_SEC } from './timeline-model'
 import { ZOOM_MAX, ZOOM_MIN, stepZoom, zoomLabel, type FollowState } from './timeline-view'
@@ -11,6 +13,13 @@ interface TransportProps {
   loopEnabled: boolean
   onTransportChange: (next: TransportState) => void
   onLoopEnabledChange: (enabled: boolean) => void
+  /** How long before the piece comes round to the same place; left out, the bar has no realign. */
+  realign?: Realign
+  onRealignChange?: (realign: Realign) => void
+  /** The sounds whose lanes have a length of their own, with that length: what the readout's hint lists. */
+  lanes?: readonly TransportLane[]
+  /** How long until the lanes are all at their start together again, in seconds. */
+  meetsInSec?: number
   /** Recording the live input; left out, the bar has no record button. */
   recording?: RecordingState
   /** Audio has started, so there is something to record with. */
@@ -22,6 +31,38 @@ interface TransportProps {
   /** How far the timeline is zoomed in; left out, the bar has no zoom. */
   zoom?: number
   onZoomChange?: (zoom: number) => void
+}
+
+/** One sound's lane, as the bar names it. */
+export interface TransportLane {
+  name: string
+  lengthSec: number
+}
+
+/** A lane length as the bar writes it: `32 s`, `36.94 s`. */
+export function laneLengthLabel(lengthSec: number): string {
+  return `${Number(lengthSec.toFixed(2))} s`
+}
+
+/** What the realign choice says, by what is chosen and whether the loop is on. */
+export function realignTitle(realign: Realign, loopEnabled: boolean): string {
+  if (!loopEnabled) return 'Realign needs the loop on: played through once, there is nothing to come round to'
+  if (realign === 'off') {
+    return 'Realign: how long before the piece comes round to the same place. Every pass, each sound repeats with the field. Pick a time and each sound loops at a length of its own, so they slide apart and only meet again then'
+  }
+  if (realign === 'never') {
+    return 'Realign never: each sound loops at a length of its own, chosen so they do not all meet again while anyone is listening. Stop starts them together again'
+  }
+  return `Realign in ${REALIGN_LABELS[realign]}: each sound loops at a length of its own, chosen so they all come round together in that time, to the nearest whole pass. Stop starts them together again`
+}
+
+/** What the "meets in" readout says when hovered: every lane and its length. */
+export function meetsTitle(lanes: readonly TransportLane[]): string {
+  if (lanes.length === 0) {
+    return 'When every sound is next at its start together. Each sound gets a loop length of its own as it is painted; the first keeps the field\u2019s'
+  }
+  const listed = lanes.map((lane) => `${lane.name} ${laneLengthLabel(lane.lengthSec)}`).join(', ')
+  return `When every sound is next at its start together. Loop lengths: ${listed}. A sound not listed loops with the field`
 }
 
 /** What the record button says it will do, by where the recording stands. */
@@ -47,13 +88,19 @@ export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform(
   }
 }
 
-/** Play/stop/record/loop, follow, zoom and the playhead readout; sits centered in the control bar. */
+const NO_LANES: readonly TransportLane[] = []
+
+/** Play/stop/record/loop, realign, follow, zoom and the playhead readout; sits centered in the control bar. */
 export default function Transport({
   transport,
   playheadSec,
   loopEnabled,
   onTransportChange,
   onLoopEnabledChange,
+  realign,
+  onRealignChange,
+  lanes = NO_LANES,
+  meetsInSec,
   recording,
   recordEnabled = false,
   onRecordToggle,
@@ -153,6 +200,38 @@ export default function Transport({
         <span className="px-1 text-al-dim">/</span>
         {LOOP_LENGTH_SEC}s
       </span>
+      {realign !== undefined && onRealignChange && (
+        <label
+          className="flex items-stretch border-r border-al-border text-[10px] text-al-muted"
+          title={realignTitle(realign, loopEnabled)}
+        >
+          <span className="flex items-center pl-1.5 pr-1 text-al-dim">Realign</span>
+          <select
+            aria-label="Realign"
+            value={realign}
+            disabled={!loopEnabled}
+            onChange={(event) => onRealignChange(event.target.value as Realign)}
+            className="al-field w-[5.5rem] bg-transparent px-1 disabled:opacity-45"
+            data-testid="realign"
+          >
+            {REALIGN_CHOICES.map((choice) => (
+              <option key={choice} value={choice}>
+                {REALIGN_LABELS[choice]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {realign !== undefined && realign !== 'off' && loopEnabled && meetsInSec !== undefined && (
+        <span
+          className="flex items-center border-r border-al-border bg-al-sunken px-1.5 font-mono text-[10px] tabular-nums text-al-muted"
+          title={meetsTitle(lanes)}
+          data-testid="realign-meets"
+        >
+          <span className="pr-1 text-al-dim">meets in</span>
+          <span className="text-al-control-value">{formatSpan(meetsInSec)}</span>
+        </span>
+      )}
       {zoom !== undefined && onZoomChange && (
         <>
           <button

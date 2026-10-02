@@ -5,10 +5,15 @@ import { parseScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/li
 import { brushLaneId, createArrangementScore, soundOps } from '@/audio/arrangement-score'
 import { DEFAULT_CHORDS, driftChords, withChord } from '@/audio/chords'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
+import { realignHorizonSec, realignPlan } from '@/audio/realign'
+import { takeSampleId } from '@/audio/takes'
 import {
   Arrangement,
   arrangementOps,
   depthAmountOf,
+  laneOps,
+  meetsEverySecOf,
+  realignOf,
   settledStrokes,
   soundsOf,
   strokeClip,
@@ -513,9 +518,9 @@ describe('Arrangement', () => {
     arrangement.ensureSound({ sampleId: 7, name: 'Other', colour: 5 })
     arrangement.ensureSound({ sampleId: -1, name: 'kick.wav', url: 'blob:abc', colour: 1 })
     expect(soundsOf(arrangement.score)).toEqual([
-      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0 },
+      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0, laneSec: 32 },
       // A local file's object URL means nothing after a reload, so it is not kept.
-      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0 },
+      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0, laneSec: 32 },
     ])
     // After the instrument's own track, which every arrangement starts with.
     expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['synth', 'brush-7', 'brush--1'])
@@ -743,6 +748,139 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.loopEnabled).toBe(false)
     expect(arrangement.snapshot.canUndo).toBe(false)
     expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.loopEnabled).toBe(false)
+  })
+
+  describe('realign', () => {
+    const LOOP = 32
+    /** An arrangement with one stroke of each sound, the sounds first used in this order. */
+    function painted(...sampleIds: number[]): Arrangement {
+      const arrangement = new Arrangement()
+      arrangement.commit(
+        sampleIds.map((sampleId, index) => stroke({ id: `s${index}`, sampleId, startSec: index * 4 })),
+        'Paint',
+      )
+      return arrangement
+    }
+    const lanes = (arrangement: Arrangement) =>
+      soundsOf(arrangement.score).map((sound) => sound.laneSec)
+
+    it('starts off: every lane is the field, and no track carries a length', () => {
+      const arrangement = painted(7, 8, 9)
+      expect(arrangement.snapshot.realign).toBe('off')
+      expect(arrangement.snapshot.meetsEverySec).toBe(LOOP)
+      expect(lanes(arrangement)).toEqual([LOOP, LOOP, LOOP])
+      expect(track(arrangement.score, 8).loopLengthSec).toBeUndefined()
+    })
+
+    it('gives every sound the lane length the choice asks for, in one undo step', () => {
+      const arrangement = painted(7, 8, 9)
+      const steps = arrangement.undoSteps.length
+      arrangement.setRealign('1h')
+      const plan = realignPlan('1h', 3, LOOP)
+      expect(arrangement.snapshot.realign).toBe('1h')
+      expect(lanes(arrangement)).toEqual(plan.lengthsSec)
+      // The first sound keeps the field's loop, so it carries no length of its own.
+      expect(track(arrangement.score, 7).loopLengthSec).toBeUndefined()
+      expect(track(arrangement.score, 8).loopLengthSec).toBe(plan.lengthsSec[1])
+      expect(arrangement.snapshot.meetsEverySec).toBe(realignHorizonSec('1h', LOOP))
+      expect(arrangement.undoSteps.length).toBe(steps + 1)
+
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.snapshot.realign).toBe('off')
+      expect(lanes(arrangement)).toEqual([LOOP, LOOP, LOOP])
+      expect(arrangement.redo()).toBe(true)
+      expect(lanes(arrangement)).toEqual(plan.lengthsSec)
+    })
+
+    it('leaves every stroke as it was painted', () => {
+      const arrangement = painted(7, 8, 9)
+      const before = arrangement.strokes
+      arrangement.setRealign('never')
+      expect(arrangement.strokes).toEqual(before)
+    })
+
+    it('gives a sound first used later its length without moving the others', () => {
+      const arrangement = painted(7, 8)
+      arrangement.setRealign('8h')
+      const two = lanes(arrangement)
+      const steps = arrangement.undoSteps.length
+      arrangement.ensureSound({ sampleId: 9, name: 'Bells' })
+      expect(lanes(arrangement)).toEqual(realignPlan('8h', 3, LOOP).lengthsSec)
+      expect(lanes(arrangement).slice(0, 2)).toEqual(two)
+      // Not an edit of its own.
+      expect(arrangement.undoSteps.length).toBe(steps)
+    })
+
+    it('keeps a recorded take on the field\u2019s loop, and out of the count', () => {
+      const take = takeSampleId(1)
+      const arrangement = painted(7, take, 8)
+      arrangement.setRealign('8h')
+      const plan = realignPlan('8h', 2, LOOP)
+      expect(lanes(arrangement)).toEqual([plan.lengthsSec[0], LOOP, plan.lengthsSec[1]])
+      expect(track(arrangement.score, take).loopLengthSec).toBeUndefined()
+    })
+
+    it('meets when the painted lanes do: a sound with no strokes left does not count', () => {
+      const arrangement = painted(7, 8, 9)
+      arrangement.setRealign('never')
+      const plan = realignPlan('never', 3, LOOP)
+      expect(meetsEverySecOf(arrangement.score)).toBe(plan.meetsEverySec([0, 1, 2]))
+      arrangement.commit(
+        arrangement.strokes.filter((item) => item.sampleId !== 9),
+        'Delete',
+      )
+      expect(arrangement.snapshot.meetsEverySec).toBe(plan.meetsEverySec([0, 1]))
+      // Its lane keeps its length for when it is painted again.
+      expect(lanes(arrangement)).toEqual(plan.lengthsSec)
+    })
+
+    it('goes back to the field with the loop off, and comes back with it', () => {
+      const arrangement = painted(7, 8)
+      arrangement.setRealign('10m')
+      const lengths = lanes(arrangement)
+      arrangement.setLoopEnabled(false)
+      expect(lanes(arrangement)).toEqual([LOOP, LOOP])
+      expect(arrangement.snapshot.realign).toBe('10m')
+      arrangement.setLoopEnabled(true)
+      expect(lanes(arrangement)).toEqual(lengths)
+    })
+
+    it('is saved with the arrangement, lengths and all', () => {
+      const arrangement = painted(7, 8, 9)
+      arrangement.setRealign('never')
+      const reopened = new Arrangement(parseScore(arrangement.serialize()))
+      expect(reopened.snapshot.realign).toBe('never')
+      expect(lanes(reopened)).toEqual(lanes(arrangement))
+      expect(laneOps(reopened.score)).toEqual([])
+    })
+
+    it('settles the lanes of a sound that an undo knew nothing of', () => {
+      const arrangement = painted(7, 8)
+      arrangement.setRealign('1h')
+      arrangement.setRealign('8h')
+      arrangement.ensureSound({ sampleId: 9, name: 'Bells' })
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.snapshot.realign).toBe('1h')
+      expect(lanes(arrangement)).toEqual(realignPlan('1h', 3, LOOP).lengthsSec)
+    })
+
+    it('writes nothing when the choice is what it already was', () => {
+      const arrangement = painted(7, 8)
+      arrangement.setRealign('1h')
+      const steps = arrangement.undoSteps.length
+      const score = arrangement.score
+      arrangement.setRealign('1h')
+      expect(arrangement.score).toBe(score)
+      expect(arrangement.undoSteps.length).toBe(steps)
+    })
+
+    it('reads an entry it cannot make sense of as off', () => {
+      const score = createArrangementScore()
+      score.meta = { realign: { every: 'fortnight' } }
+      expect(realignOf(score)).toBe('off')
+      score.meta = { realign: 'never' }
+      expect(realignOf(score)).toBe('off')
+    })
   })
 
   it('starts with all of the depth, and turning it down is one undo step that rewrites every stroke', () => {
