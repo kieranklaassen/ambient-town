@@ -2179,6 +2179,20 @@ describe('LiveEngine hosted plug-ins', () => {
     expect(live.document.serialize()).toBe(before)
     await close()
   })
+
+  it('takes a preset back when its plug-in instrument does not load, and says why', async () => {
+    const { live, close } = await buildWithHost()
+    await live.setInstrument(SYNTH_ID)
+    const before = live.document.serialize()
+
+    await expect(
+      live.loadPreset(preset('ghostly', { deviceId: `native:${GHOST.id}` }, [{ deviceId: REVERB_ID }])),
+    ).rejects.toThrow(/Ghost Synth did not load: .*It plays nothing and its settings are kept\./)
+    // The instrument it had goes on playing, with the effects it had.
+    expect(live.instrumentId).toBe(SYNTH_ID)
+    expect(live.document.serialize()).toBe(before)
+    await close()
+  })
 })
 
 describe('LiveEngine previews and rendered samples', () => {
