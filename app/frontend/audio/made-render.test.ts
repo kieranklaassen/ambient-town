@@ -121,11 +121,16 @@ describe('checkPatch', () => {
     ])
   })
 
+  it('takes the name a preset had before it was renamed', () => {
+    expect(checkPatch({ effects: [{ deviceId: 'tape-echo', preset: 'Space echo' }] })).toEqual([])
+    expect(checkPatch({ effects: [{ deviceId: 'tape-echo', preset: 'Warm repeats' }] })).toEqual([])
+  })
+
   it('names a preset the device does not have, and the ones it has', () => {
     expect(checkPatch({ effects: [{ deviceId: 'stereo-widener', preset: 'Wider' }] })).toEqual([
       {
         path: 'effects[0].preset',
-        message: '"stereo-widener" has no preset "Wider"; it has "Mono", "Normal", "Wide", "Ultra wide"',
+        message: '"stereo-widener" has no preset "Wider"; it has "Mono", "Normal", "Wide", "Ultra wide", "Narrow", "Gently wide"',
       },
     ])
     // The sine core has none.

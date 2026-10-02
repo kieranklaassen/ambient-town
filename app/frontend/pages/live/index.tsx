@@ -208,6 +208,7 @@ import { useClipTransport } from './use-clip-transport'
 import { useTape } from './use-tape'
 import { useLink } from './use-link'
 import { useFactory } from './use-factory'
+import { effectPresetPatch } from './effect-presets'
 import { devicePresetPatch } from './instrument-presets'
 import { useSampleLoader, type SampleLoading } from './use-sample-loader'
 import { useWarmIntent } from './use-warm-intent'
@@ -1456,6 +1457,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         const at = key.indexOf(':')
         const device = describeFactoryDevice(key.slice(0, at))
         if (at > 0 && device) factory.warmPreset(devicePresetPatch(device, key.slice(at + 1)), urgency)
+      },
+      // An effect on one of its own presets, as its preset list has it: "<device>:<preset>".
+      'effect-preset': (key, urgency) => {
+        const at = key.indexOf(':')
+        const device = describeFactoryDevice(key.slice(0, at))
+        if (at > 0 && device) factory.warmChain(effectPresetPatch(device, key.slice(at + 1)), urgency)
       },
       device: (key) => warmDevice(key),
     },
@@ -3557,6 +3564,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             playingId: factory.preview.previewingId,
             renderingId: factory.preview.renderingId,
             play: factory.previewPreset,
+            stop: factory.preview.stop,
+          }}
+          effectPreview={{
+            playingId: factory.preview.previewingId,
+            renderingId: factory.preview.renderingId,
+            play: factory.previewChain,
             stop: factory.preview.stop,
           }}
           plugins={

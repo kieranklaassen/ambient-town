@@ -2108,6 +2108,31 @@
     white-space: nowrap;
   }
 
+  /* A tag that is pressed to choose it: a preset an effect can be added on. */
+  button.al-tag {
+    border-radius: 0;
+    background: transparent;
+    font: inherit;
+    font-size: 9px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  button.al-tag:hover {
+    border-color: var(--lm-text);
+  }
+
+  button.al-tag:focus-visible {
+    outline: 1px solid var(--lm-accent);
+    outline-offset: 1px;
+  }
+
+  button.al-tag[aria-pressed='true'] {
+    border-color: var(--lm-accent);
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
   /* The chain's last block: the Add effect cell in the title row, and room under it for what it says. */
   .al-add {
     display: flex;
@@ -2196,6 +2221,118 @@
   .al-inst[data-open] .al-inst__head {
     background: var(--lm-accent-soft);
     box-shadow: inset 0 1px 0 var(--lm-accent);
+  }
+
+  /*
+    An effect's preset cell (`al-fxp`): the preset's name and the two cells
+    that step through the rest, in one outlined tag on the effect itself. It
+    takes the colours of where it stands: a plate's ink on a plate, the
+    theme's text on a plain panel.
+  */
+  .al-fxp {
+    --al-fxp-ink: var(--lm-plate-ink, var(--lm-text));
+    --al-fxp-ground: var(--lm-plate, var(--lm-panel));
+
+    display: flex;
+    flex: 0 1 auto;
+    align-items: stretch;
+    box-sizing: border-box;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    block-size: 20px;
+    border: 1px solid color-mix(in srgb, var(--al-fxp-ink) 60%, transparent);
+    /* Its own ground, so a plate's drawing never runs behind the name. */
+    background: var(--al-fxp-ground);
+    color: var(--al-fxp-ink);
+  }
+
+  .al-fxp__name,
+  .al-fxp__step {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 10px;
+    line-height: 1;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-fxp__name {
+    flex: 1 1 auto;
+    gap: 3px;
+    justify-content: space-between;
+    min-inline-size: 16px;
+    padding-inline: 5px 3px;
+    white-space: nowrap;
+  }
+
+  .al-fxp__label {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .al-fxp__step {
+    flex: 0 0 16px;
+    border-inline-start: 1px solid color-mix(in srgb, var(--al-fxp-ink) 35%, transparent);
+  }
+
+  .al-fxp__name:hover,
+  .al-fxp__step:hover,
+  .al-fxp[data-open] .al-fxp__name {
+    background: var(--al-fxp-ink);
+    color: var(--al-fxp-ground);
+  }
+
+  .al-fxp__name:focus-visible,
+  .al-fxp__step:focus-visible {
+    outline: 1px solid var(--al-fxp-ink);
+    outline-offset: 1px;
+  }
+
+  /*
+    On a plate the cell has the room the plate's name leaves. Under 84px the
+    preset's name goes and the chevron alone opens the list; where the step
+    cells do not fit beside it they go too, and the chevron is a cell wide.
+  */
+  @container lm-plate-presets (max-width: 83px) {
+    .al-fxp {
+      min-inline-size: 20px;
+    }
+
+    .al-fxp__label {
+      display: none;
+    }
+
+    .al-fxp__name {
+      justify-content: center;
+      padding-inline: 3px;
+    }
+  }
+
+  @container lm-plate-presets (max-width: 51px) {
+    .al-fxp__step {
+      display: none;
+    }
+  }
+
+  /* Under a finger the step cells are a cell wide, as a plate's other tools are. */
+  @media (pointer: coarse) {
+    .al-fxp__step {
+      flex-basis: 20px;
+    }
+
+    @container lm-plate-presets (max-width: 59px) {
+      .al-fxp__step {
+        display: none;
+      }
+    }
   }
 }
 

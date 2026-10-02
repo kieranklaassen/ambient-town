@@ -1,0 +1,508 @@
+import { useId, useMemo, useRef, useState } from 'react'
+
+import type { Device, DeviceRegistry } from '@kieranklaassen/live-mix'
+import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
+
+import { describeFactoryDevice, type ChainPatch } from '@/audio/factory'
+import { LOADED_ROW, PlayCell } from './browser-list'
+import { keysLine } from './info-keys'
+import { atDefaults, currentPreset, presetSlug, stepPreset } from './instrument-presets'
+import { RECENT_LIMIT, presetKey } from './pick-prefs'
+import { matchRanges, searchScore } from './pick-search'
+import {
+  ActionCell,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Chip,
+  ChipRow,
+  Highlight,
+  PickGroup,
+  PickerPanel,
+  PickerSearch,
+  StarCell,
+  cursorStep,
+  useRowInView,
+} from './picker'
+import { usePickPrefs } from './use-pick-prefs'
+import { warmTarget } from './warm-intent'
+
+// An effect's own presets, on the effect itself: the name of the one it is
+// on, the two cells that step to the one before and after, and the list the
+// name opens, to search, hear and star them. It is the Instrument block's
+// preset row and picker, for one effect of a chain.
+
+const PANEL = { width: 300, height: 340 } as const
+
+/** Hearing an effect on a preset before it is loaded: the page's chain preview. */
+export interface EffectPreview {
+  /** The preview sounding now, and the one being rendered before it sounds. */
+  playingId: string | null
+  renderingId: string | null
+  play: (chain: ChainPatch) => void
+  stop: () => void
+}
+
+/** The id a preview of an effect's own preset goes by: what its play cell lights up for. */
+export function effectPresetPreviewId(deviceId: string, preset: string): string {
+  return `effect-preset:${deviceId}:${preset}`
+}
+
+/** One effect on one of its own presets as a chain: what the preview renders. */
+export function effectPresetPatch(device: { id: string; name: string }, preset: string): ChainPatch {
+  return {
+    id: effectPresetPreviewId(device.id, preset),
+    name: `${device.name} · ${preset}`,
+    category: 'preview',
+    description: '',
+    effects: [{ deviceId: device.id, preset }],
+  }
+}
+
+/** Whether a preview can render the effect: the library's own devices can, a hosted plug-in or a browser node cannot. */
+export function effectCanPreview(deviceId: string): boolean {
+  return describeFactoryDevice(deviceId) !== undefined
+}
+
+/** What narrows the list besides the search; null narrows nothing. */
+export type EffectPresetFilter = 'recent' | 'starred' | null
+
+export interface EffectPresetRow {
+  preset: string
+  /** The search found it; the rest follow, dimmed. */
+  match: boolean
+}
+
+interface EffectPresetRowsInput {
+  deviceId: string
+  presets: readonly string[]
+  query: string
+  filter: EffectPresetFilter
+  starred: ReadonlySet<string>
+  recent: readonly string[]
+}
+
+/** An effect's presets as its list shows them: what the search found first, then the rest in their own order. */
+export function effectPresetRows({
+  deviceId,
+  presets,
+  query,
+  filter,
+  starred,
+  recent,
+}: EffectPresetRowsInput): EffectPresetRow[] {
+  const kept = new Set(filter === 'recent' ? recent : filter === 'starred' ? starred : [])
+  const listed = filter ? presets.filter((preset) => kept.has(presetKey(deviceId, preset))) : presets
+  const searching = query.trim() !== ''
+  const rows = listed.map((preset) => ({
+    preset,
+    match:
+      !searching || (searchScore({ name: preset, more: [] }, query) !== null && matchRanges(preset, query).length > 0),
+  }))
+  return [...rows.filter((row) => row.match), ...rows.filter((row) => !row.match)]
+}
+
+interface EffectPresetsProps {
+  device: Device
+  registry: DeviceRegistry | null
+  /** The channel the effect is on, as the person knows it. */
+  channelLabel: string
+  /** Left out, the rows have no play cell. */
+  preview?: EffectPreview | null
+  /** The cell's test id; its parts are `<id>-name`, `<id>-previous`, `<id>-next`. */
+  testId: string
+}
+
+/**
+ * The preset cell of one effect: nothing for an effect with no presets of
+ * its own (a hosted plug-in keeps its own in its window).
+ */
+export default function EffectPresets({ device, registry, channelLabel, preview = null, testId }: EffectPresetsProps) {
+  const d = useDevice(device, registry ? { registry } : {})
+  const { starred, recent, prefs } = usePickPrefs()
+  const panelId = useId()
+  const anchorRef = useRef<HTMLButtonElement | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  // The preset picked last, for telling two presets apart that put the knobs in the same place.
+  const [last, setLast] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<EffectPresetFilter>(null)
+  const [cursor, setCursor] = useState<string | null>(null)
+
+  const name = d.descriptor?.name ?? device.id
+  const names = useMemo(() => d.presets.map((preset) => preset.name), [d.presets])
+  const rows = useMemo(
+    () => (open ? effectPresetRows({ deviceId: device.id, presets: names, query, filter, starred, recent }) : []),
+    [open, device.id, names, query, filter, starred, recent],
+  )
+
+  const on = currentPreset(d.presets, d.values, device.params, last)
+  const onAt = on ? names.indexOf(on.name) : -1
+  const label = on?.name ?? (atDefaults(d.values, device.params) ? 'Default' : 'No preset')
+  const position = `${onAt >= 0 ? onAt + 1 : '–'} of ${names.length}`
+  const canPreview = preview !== null && effectCanPreview(device.id)
+
+  const at = Math.max(
+    0,
+    cursor === null ? rows.findIndex((row) => row.match) : rows.findIndex((row) => row.preset === cursor),
+  )
+  const target = rows[at] ?? null
+  const rowId = (index: number) => `${panelId}-preset-${index}`
+  const activeId = target ? rowId(at) : undefined
+  useRowInView(activeId, open)
+
+  const found = rows.filter((row) => row.match).length
+  const searching = query.trim() !== ''
+  const keptCount = (keys: Iterable<string>) => {
+    const kept = new Set(keys)
+    return names.filter((preset) => kept.has(presetKey(device.id, preset))).length
+  }
+
+  function apply(preset: string) {
+    // Every knob in one step: through the arrangement where the effect is in it, so one undo takes it back.
+    d.applyPreset(preset)
+    setLast(preset)
+    prefs.noteRecent(presetKey(device.id, preset))
+  }
+
+  function close() {
+    setOpen(false)
+  }
+
+  function toggle() {
+    if (open) {
+      close()
+      return
+    }
+    // Each opening starts on the preset the effect is on.
+    setQuery('')
+    setFilter(null)
+    setCursor(on?.name ?? null)
+    setOpen(true)
+  }
+
+  function load(row: EffectPresetRow | null, keepOpen: boolean) {
+    if (!row) return
+    preview?.stop()
+    apply(row.preset)
+    if (!keepOpen) close()
+  }
+
+  const filterChip = (id: Exclude<EffectPresetFilter, null>, chip: string, title: string, count: number) => (
+    <Chip
+      key={id}
+      label={chip}
+      count={count || undefined}
+      on={filter === id}
+      onClick={() => {
+        setFilter(filter === id ? null : id)
+        setCursor(null)
+      }}
+      title={title}
+      testId={`${testId}-filter-${id}`}
+      info={infoProps(
+        chip,
+        id === 'recent'
+          ? infoText(
+              filter === id
+                ? `On now: only the presets of ${name} loaded lately are listed. A press lists them all again.`
+                : count === 0
+                  ? `No preset of ${name} was loaded lately, so it would list nothing.`
+                  : `Narrows the list to the presets of ${name} loaded lately.`,
+              count > 0 && `The number counts them. The page remembers its last ${RECENT_LIMIT} picks, in this browser.`,
+            )
+          : infoText(
+              filter === id
+                ? `On now: only the starred presets of ${name} are listed. A press lists them all again.`
+                : count === 0
+                  ? `No preset of ${name} is starred yet, so it would list nothing. The star on a row keeps the row under it.`
+                  : `Narrows the list to the presets of ${name} you starred.`,
+              count > 0 && 'The number counts them.',
+            ),
+      )}
+    />
+  )
+
+  if (d.presets.length === 0) return null
+
+  return (
+    <>
+      <div
+        className="al-fxp"
+        data-open={open || undefined}
+        data-testid={testId}
+        {...infoProps(
+          'Presets',
+          `The preset ${name} is on, and the two cells that step through its ${names.length} presets. The name opens the list, to search them, hear them and star them.`,
+        )}
+      >
+        <button
+          ref={anchorRef}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          aria-label={`${name} preset: ${label}`}
+          onClick={toggle}
+          title={`${label}: the preset ${name} is on (${position}). Click to see them all.`}
+          className="al-fxp__name"
+          data-testid={`${testId}-name`}
+          {...infoProps(
+            'Preset',
+            open
+              ? `Names the preset ${name} is on. The list is open: a press on the name closes it.`
+              : `Names the preset ${name} is on, ${position}: Default while every knob is where the effect starts, No preset when the knobs fit none. A press opens the list of them.`,
+          )}
+        >
+          <span className="al-fxp__label">{label}</span>
+          <ChevronDown />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const next = stepPreset(d.presets, on?.name ?? null, -1)
+            if (next) apply(next.name)
+          }}
+          aria-label={`Previous preset of ${name}`}
+          title="Step to the preset before this one, without opening the list"
+          className="al-fxp__step"
+          data-testid={`${testId}-previous`}
+          {...infoProps(
+            'Previous preset',
+            `Steps ${name} to the preset before this one, without opening the list. From the first it goes round to the last, and with no preset on it takes the last.`,
+          )}
+        >
+          <ChevronLeft />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const next = stepPreset(d.presets, on?.name ?? null, 1)
+            if (next) apply(next.name)
+          }}
+          aria-label={`Next preset of ${name}`}
+          title="Step to the next preset, without opening the list"
+          className="al-fxp__step"
+          data-testid={`${testId}-next`}
+          {...infoProps(
+            'Next preset',
+            `Steps ${name} to the next preset, without opening the list. From the last it goes round to the first, and with no preset on it takes the first.`,
+          )}
+        >
+          <ChevronRight />
+        </button>
+      </div>
+      <PickerPanel
+        open={open}
+        anchorRef={anchorRef}
+        onClose={close}
+        label={`Presets of ${name}`}
+        id={panelId}
+        width={PANEL.width}
+        height={PANEL.height}
+        align="end"
+        searchRef={searchRef}
+        onType={(char) => {
+          setQuery(query + char)
+          setCursor(null)
+        }}
+        onMove={(delta) => {
+          const next = rows[cursorStep(at, delta, rows.length)]
+          if (next) setCursor(next.preset)
+        }}
+        onEnter={(keepOpen) => load(target, keepOpen)}
+        testId={`${testId}-picker`}
+        info={infoProps(
+          'Preset list',
+          `The presets of ${name} on ${channelLabel}, to search, hear and star. Return puts the one the cursor is on onto the effect. Escape or a press outside closes the list.`,
+        )}
+      >
+        <PickerSearch
+          inputRef={searchRef}
+          value={query}
+          onChange={(value) => {
+            setQuery(value)
+            setCursor(null)
+          }}
+          placeholder={`Search presets of ${name}`}
+          label={`Search presets of ${name}`}
+          hint="Type part of a preset's name. Up and down move, return loads."
+          shown={searching || filter ? found : names.length}
+          total={names.length}
+          controls={`${panelId}-presets`}
+          activeId={activeId}
+          testId={`${testId}-search`}
+          info={infoProps(
+            'Search',
+            `Finds presets of ${name} by name as you type and lights the letters it found. The ones found lead the list and the cursor goes to the first. Up and Down move it, Return loads.`,
+          )}
+          countInfo={infoProps(
+            'Count',
+            searching || filter
+              ? `How many presets of ${name} the search and the lit chip leave, out of the ${names.length} it has.`
+              : `How many presets ${name} has: ${names.length}. With a search typed or a chip lit it counts the ones they leave.`,
+          )}
+        />
+        <ChipRow
+          label="What to list"
+          info={infoProps(
+            'What to list',
+            'Chips for what the list shows. One is on at a time, and a second press puts it out and lists every preset again.',
+          )}
+        >
+          {filterChip('recent', 'Recent', 'Only the presets loaded lately', keptCount(recent))}
+          {filterChip('starred', 'Starred', 'Only the presets you starred', keptCount(starred))}
+        </ChipRow>
+        <div
+          id={`${panelId}-presets`}
+          role="listbox"
+          aria-label={`Presets of ${name}`}
+          className="al-pick__list min-h-0 flex-1"
+          data-testid={`${testId}-list`}
+          data-warm-list=""
+          {...infoProps(
+            'Presets',
+            `The presets of ${name}. With a search typed the ones it found lead and the rest follow dimmed. A press puts the cursor on a row; a double-click loads it.`,
+          )}
+        >
+          <PickGroup
+            label={name}
+            count={rows.length}
+            info={infoProps(
+              'Effect',
+              `Heads the presets of ${name} listed now: all of them, or what a lit chip leaves. The number counts them.`,
+            )}
+          />
+          {rows.map((row, index) => {
+            const { preset } = row
+            const key = presetKey(device.id, preset)
+            const slug = presetSlug(preset)
+            const previewId = effectPresetPreviewId(device.id, preset)
+            const playing = preview?.playingId === previewId
+            const rendering = preview?.renderingId === previewId
+            const selected = index === at
+            const loaded = preset === on?.name
+            return (
+              <div
+                key={preset}
+                id={rowId(index)}
+                role="option"
+                aria-selected={selected}
+                title={`${name} · ${preset}. Click to pick it, double-click to load it.`}
+                onClick={() => setCursor(preset)}
+                onDoubleClick={(event) => {
+                  if (!(event.target as HTMLElement).closest('button')) load(row, false)
+                }}
+                className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? LOADED_ROW : ''}`}
+                data-testid={`${testId}-row-${slug}`}
+                data-warm={canPreview ? warmTarget('effect-preset', `${device.id}:${preset}`) : undefined}
+                {...infoProps(
+                  'Preset',
+                  infoText(
+                    loaded
+                      ? `${name} is on ${preset} now.`
+                      : selected
+                        ? `The cursor is on ${preset}: Return puts it on ${name} at once, every knob in one step that one undo takes back, and closes the list. A double-click does the same.`
+                        : `Puts the cursor on ${preset}. A double-click puts it on ${name} at once, every knob in one step that one undo takes back, and closes the list.`,
+                    !row.match && 'Dimmed: the search did not find it.',
+                  ),
+                )}
+              >
+                {canPreview && preview && (
+                  <PlayCell
+                    playing={playing || rendering}
+                    rendering={rendering}
+                    onClick={() =>
+                      playing || rendering
+                        ? preview.stop()
+                        : preview.play(effectPresetPatch({ id: device.id, name }, preset))
+                    }
+                    label={playing || rendering ? `Stop ${preset}` : `Play ${preset}`}
+                    title={playing || rendering ? 'Stop' : `Hear ${name} on ${preset} for a few seconds, without loading it`}
+                    testId={`${testId}-play-${slug}`}
+                    info={
+                      rendering
+                        ? 'Calls the preview off while it is still being rendered.'
+                        : playing
+                          ? 'Stops the preview. Nothing else changes.'
+                          : `Plays a few seconds through ${name} on ${preset} beside the session, without loading it: on the picked sound in the Strokes channel, else on a dry electric piano.`
+                    }
+                  />
+                )}
+                <span className={`min-w-0 flex-1 truncate px-1.5 ${row.match ? 'text-al-text' : 'text-al-muted'}`}>
+                  <Highlight text={preset} query={query} />
+                </span>
+                {loaded && <span className="shrink-0 pr-1.5 text-[9px] text-al-accent">on now</span>}
+                <StarCell
+                  on={starred.has(key)}
+                  onToggle={() => prefs.toggleStar(key)}
+                  name={`${name} · ${preset}`}
+                  testId={`${testId}-star-${slug}`}
+                  className="border-r-0 border-l"
+                />
+              </div>
+            )
+          })}
+          {rows.length === 0 && (
+            <p
+              className="p-1.5 text-[10px] leading-4 text-al-dim"
+              data-testid={`${testId}-empty`}
+              {...(filter === 'starred'
+                ? infoProps(
+                    'Nothing starred',
+                    `No preset of ${name} is starred yet. The star on a row keeps the row under the Starred chip; a second press on the chip lists every preset again.`,
+                  )
+                : infoProps(
+                    'Nothing recent',
+                    `No preset of ${name} was loaded lately. What is loaded from this list, or stepped to with the two cells, shows under the Recent chip; a second press on the chip lists every preset again.`,
+                  ))}
+            >
+              {filter === 'starred'
+                ? 'Nothing starred yet. The star on a row keeps it here.'
+                : 'Nothing loaded yet. What you load from here shows under Recent.'}
+            </p>
+          )}
+        </div>
+        <div className="flex h-5 shrink-0 items-stretch justify-between border-t border-al-rule bg-al-panel">
+          <p
+            className="flex min-w-0 items-center px-1.5 text-[9px] text-al-dim"
+            {...infoProps(
+              'Keys of the list',
+              'Up and Down move the cursor. Return loads the preset it is on and closes the list; with Shift held the list stays open, to try one after another. A letter typed anywhere goes to the search, and Escape closes the list.',
+            )}
+          >
+            <span className="truncate">Up and down move, return loads.</span>
+          </p>
+          <ActionCell
+            onClick={() => load(target, false)}
+            disabled={!target || target.preset === on?.name}
+            title={
+              target
+                ? target.preset === on?.name
+                  ? `${name} is on ${target.preset} already`
+                  : `Put ${target.preset} on ${name} and close this`
+                : 'Nothing to load'
+            }
+            testId={`${testId}-action`}
+            className="max-w-[70%] shrink-0"
+            info={infoProps(
+              'Load',
+              infoText(
+                target
+                  ? target.preset === on?.name
+                    ? `${name} is on ${target.preset} already, so there is nothing to load. Move the cursor to another preset.`
+                    : `Puts the preset ${target.preset} on ${name}, every knob in one step, and closes the list.`
+                  : 'Nothing is listed, so there is nothing to load.',
+                target && target.preset !== on?.name && `${keysLine('Enter')} With Shift held the list stays open.`,
+              ),
+            )}
+          >
+            {target ? (target.preset === on?.name ? `On ${target.preset}` : `Load ${target.preset}`) : 'Nothing to load'}
+          </ActionCell>
+        </div>
+      </PickerPanel>
+    </>
+  )
+}

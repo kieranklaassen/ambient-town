@@ -393,6 +393,18 @@ describe('arrangement score', () => {
     ])
   })
 
+  it('leaves alone a device saved under the name its preset had before it was renamed', () => {
+    const tapeEcho = STOCK_WASM_DEVICES.find((device) => device.id === 'tape-echo')!
+    expect(tapeEcho.presets).not.toHaveProperty('Space echo')
+    const withEcho = new DeviceRegistry([...devices.list(), tapeEcho])
+    const document = withSound(7)
+    const echo = { id: 'echo', deviceId: 'tape-echo', preset: 'Space echo', params: { mix: 0.2 }, bypass: false }
+    document.apply({ type: 'device.add', owner: 'master', device: echo })
+    expect(isRenderable(document.score, withEcho)).toBe(true)
+    expect(repairOps(document.score, withEcho)).toEqual([])
+    expect(document.score.master.inserts).toContainEqual(echo)
+  })
+
   it('takes the limiter out for a build that has none, and plays the rest', () => {
     const without = new DeviceRegistry([...libraryDevices.list(), instrument(BUILT_IN_INSTRUMENT)])
     const document = withSound(7)
