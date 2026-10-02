@@ -111,8 +111,10 @@ export const START_SPACES: readonly StartSpace[] = [
     name: 'Wash',
     deviceId: 'ether-reverb',
     weight: 2,
+    // Mixed in less the larger it is: this reverb grows louder the longer it
+    // rings, and under a held pad at 0.38 it came out 4 dB over what went in.
     small: { mix: 0.25, decay: 1.2, damping: 0.55, predelayMs: 10, size: 0.3 },
-    large: { mix: 0.38, decay: 16, damping: 0.25, predelayMs: 40, size: 0.9 },
+    large: { mix: 0.16, decay: 16, damping: 0.25, predelayMs: 40, size: 0.9 },
     ratio: ['decay'],
   },
   {
@@ -139,7 +141,7 @@ export const START_SPACES: readonly StartSpace[] = [
     deviceId: 'shimmer',
     weight: 1,
     small: { mix: 0.25, decay: 4, shimmer: 0.15, interval: 0, size: 0.4, tone: 6000, modulation: 0.3, predelay: 15 },
-    large: { mix: 0.36, decay: 14, shimmer: 0.35, interval: 0, size: 0.85, tone: 4800, modulation: 0.3, predelay: 40 },
+    large: { mix: 0.3, decay: 14, shimmer: 0.3, interval: 0, size: 0.85, tone: 4800, modulation: 0.3, predelay: 40 },
     ratio: ['decay', 'tone'],
     steps: ['interval'],
   },
@@ -457,8 +459,16 @@ export function startOps(score: Score, start: PieceStart, options: StartOpsOptio
     })
   }
 
+  // A piece with no start yet (a plain one, or one put back to plain) is
+  // given all of a start, its tools switched on. On a piece that has one the
+  // tools are the person's by now: one they switched off stays off.
+  const first = startOf(score) === null
   for (const [order, tool] of START_TOOLS.entries()) {
-    if (chain.includes(tool.deviceId)) continue
+    if (chain.includes(tool.deviceId)) {
+      const there = inserts.find((device) => device.deviceId === tool.deviceId)
+      if (first && there?.bypass) ops.push({ type: 'device.bypass', device: there.id, bypass: false })
+      continue
+    }
     // In front of the tools after it, and of the limiter.
     const later = [...tools.slice(order + 1), MASTER_LIMITER]
     const before = chain.findIndex((deviceId) => later.includes(deviceId))

@@ -16,7 +16,7 @@ import {
   type Patch,
   type Score,
 } from '@kieranklaassen/live-mix'
-import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
+import { STOCK_WASM_DEVICES, renderPatch, type PlanarAudio } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId, registerMissingNativeDevices } from '@kieranklaassen/live-mix/native'
 
 import { compileFromDisk } from '@/agent/testing'
@@ -30,7 +30,7 @@ import {
   masterLimiterOf,
 } from './arrangement-score'
 import { reverbOf } from './live-controls'
-import { SINE_DESCRIPTOR } from './factory'
+import { SINE_DESCRIPTOR, describeFactoryDevice } from './factory'
 import { SEED_MAX, SEED_MIN, seedOf } from './passes'
 import { DRY_CHAIN, chainEffect, chainProblems, readTrial, renderTrial, trialReleaseSec } from './patch-meter'
 import {
@@ -387,6 +387,33 @@ describe('a plain start', () => {
     expect(plainOps(score)).toEqual([])
     expect(chainOf(score)).toEqual([MASTER_LIMITER])
   })
+
+  it('is given all of a start when one is drawn for it again: the tools it switched off come back on', () => {
+    const score = startedScore(start({ space: 'expanse' }))
+    const plain = apply(score, plainOps(score))
+    const again = apply(plain, startOps(plain, start({ space: 'cavern', size: 0.2 })))
+    expect(chainOf(again)).toEqual(['swarm-reverb', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(again.master.inserts.map((device) => device.bypass)).toEqual([false, false, false, false])
+    // The piece a new one on that start would be.
+    expect(isUntouchedStart(again)).toBe(true)
+  })
+
+  it('switches on the tools of a piece that never had a start, at the settings they stand on', () => {
+    let score = createArrangementScore()
+    score = apply(score, [
+      {
+        type: 'device.add',
+        owner: MASTER_OWNER,
+        device: { id: 'eq-own', deviceId: 'ambient-eq', params: { air: 3 }, bypass: true },
+        index: 0,
+      },
+    ])
+    const started = apply(score, startOps(score, start({ space: PLATE_SPACE })))
+    expect(chainOf(started)).toEqual(['ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    const eq = started.master.inserts[0]
+    expect(eq.bypass).toBe(false)
+    expect(eq.params.air).toBe(3)
+  })
 })
 
 describe('isUntouchedStart', () => {
@@ -464,6 +491,70 @@ describe('what a start does to the sound', () => {
       { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS } },
     ],
   }
+
+  /** Ten seconds of a held chord with a slow start and end: what a painted pad or drone feeds the master. */
+  function heldPad(sampleRate: number, seconds: number): PlanarAudio {
+    const frames = Math.round(seconds * sampleRate)
+    const notes = [110, 164.81, 220, 277.18, 329.63]
+    const side = (detune: number) => {
+      const out = new Float32Array(frames)
+      for (const [k, hz] of notes.entries()) {
+        for (let harmonic = 1; harmonic <= 4; harmonic += 1) {
+          const step = (2 * Math.PI * hz * harmonic * (1 + detune * (k + 1) * 0.0007)) / sampleRate
+          const level = 0.05 / harmonic
+          for (let i = 0; i < frames; i += 1) out[i] += level * Math.sin(step * i + k + harmonic)
+        }
+      }
+      for (let i = 0; i < sampleRate; i += 1) {
+        out[i] *= i / sampleRate
+        out[frames - 1 - i] *= i / sampleRate
+      }
+      return out
+    }
+    return { sampleRate, channels: [side(1), side(-1)] }
+  }
+
+  /** The level of a stretch of a render, dB. */
+  function levelDb(audio: PlanarAudio, fromSec: number, toSec: number): number {
+    let sum = 0
+    let count = 0
+    for (const channel of audio.channels) {
+      const end = Math.min(channel.length, Math.round(toSec * audio.sampleRate))
+      for (let i = Math.round(fromSec * audio.sampleRate); i < end; i += 1) {
+        sum += channel[i] * channel[i]
+        count += 1
+      }
+    }
+    return 10 * Math.log10(sum / count)
+  }
+
+  it(
+    'leaves a held pad about as loud as it went in, in every space at every size',
+    async () => {
+      // A phrase of short notes does not show what a long reverb does to a
+      // sound that is held: there the reverb fills up. Painted pads and drones
+      // are held, so this is the level a piece is heard at.
+      const HOLD = 10
+      const input = heldPad(context.sampleRate, HOLD)
+      const options = { ...context, describe: describeFactoryDevice, durationSec: HOLD + 2, input }
+      const held = (audio: PlanarAudio) => levelDb(audio, HOLD - 5, HOLD - 1)
+      const dry = held(await renderPatch(DRY_CHAIN, options))
+      const plain = held(await renderPatch(PLAIN, options))
+      // The plain start is the plate at its own mix: a little under what went in.
+      expect(plain - dry).toBeGreaterThan(-3)
+      expect(plain - dry).toBeLessThan(0)
+      for (const space of START_SPACES) {
+        for (const size of [0, 0.25, 0.5, 0.75, 1]) {
+          const label = `${space.id} at ${size}`
+          const level = held(await renderPatch(startChain(space, size), options))
+          expect(level - dry, label).toBeLessThan(1.5)
+          expect(level - dry, label).toBeGreaterThan(-3.5)
+          expect(level - plain, label).toBeLessThan(3.5)
+        }
+      }
+    },
+    180_000,
+  )
 
   it(
     'keeps every space, small to large, inside what the factory chains are held to and near the plain start',

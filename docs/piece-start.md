@@ -61,11 +61,31 @@ and can be turned up.
 
 ## Loudness
 
-Every space at its small, middle and large setting is rendered with the real
-modules in `piece-start.test.ts` and held to what the factory chains are held
-to (`CHAIN_LIMITS`), and closer: within 4 dB of the dry phrase, under 3.5 dB
-louder than a plain start, peaks under -6 dBFS. A hosted plug-in cannot be
-rendered there; its Mix range is what keeps it in bounds.
+A start may not make a piece loud. Two measures in `piece-start.test.ts`, both
+on the real modules:
+
+- **A held pad.** Painted pads and drones are held, and a long reverb fills up
+  under a held sound in a way a phrase of short notes does not show. Ten
+  seconds of a held chord go through every space at five sizes: what comes out
+  is never more than 1.5 dB over what went in, and never more than 3.5 dB over
+  the plain start (which is the plate at its own mix, about 2 dB under what
+  went in).
+- **A phrase.** Every space at its small, middle and large setting is held to
+  what the factory chains are held to (`CHAIN_LIMITS`), and closer: within
+  4 dB of the dry phrase, peaks under -6 dBFS.
+
+How far a space is mixed in does little to the level (as the reverb comes up
+the dry sound goes down); what a long decay adds does. That is why Wash, the
+one space whose reverb grows louder the longer it rings, is mixed in less the
+larger it is (25% small, 16% large).
+
+In the built app (headless Chromium, three painted factory sounds, a one-pass
+export of each space small and large): every start between 2.3 LU under and
+0.1 LU over the same piece with no reverb at all, true peaks under -4.7 dBTP;
+the plain start 2.0 LU under.
+
+A hosted plug-in cannot be rendered in a test; its Mix range is what keeps it
+in bounds.
 
 ## For a run that has to repeat
 
