@@ -2227,9 +2227,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             'Playing and recording on the left, then undo and redo. On the right: export, the output level, the info view, the agent and the settings. Notes about the audio and about exports show in between.',
           )}
         >
-          {/* Under 1680 px the bar is full: the name gives its place to Link and the tempo, and the light stays. */}
+          {/* Under 1840 px the bar is full: the name gives its place to Link and the tempo, and the light stays. */}
           <div
-            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1 max-[1680px]:w-auto"
+            className="flex w-[90px] shrink-0 items-center gap-1.5 border-r border-al-border px-1 max-[1840px]:w-auto"
             {...infoProps('Audio', AUDIO_STATUS_INFO[audioStatus])}
           >
             <span
@@ -2239,7 +2239,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               title={AUDIO_STATUS_TITLES[audioStatus]}
             />
             <h1
-              className="truncate text-[11px] font-normal text-al-text max-[1680px]:hidden"
+              className="truncate text-[11px] font-normal text-al-text max-[1840px]:hidden"
               {...infoProps(
                 'Ambient Town',
                 'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',

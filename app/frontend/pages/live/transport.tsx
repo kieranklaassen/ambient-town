@@ -141,7 +141,7 @@ function TempoField({ bpm, onChange }: TempoFieldProps) {
   const shown = draft ?? bpmLabel(bpm)
   return (
     <label
-      className="flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim max-[1680px]:pr-0"
+      className="flex shrink-0 items-center border-r border-al-border bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim max-[1840px]:pr-0"
       title={`Tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute. The field is ${FIELD_BARS} bars, so the loop is ${formatSeconds(loopLengthAt(bpm))} seconds long at this tempo. Strokes keep their bar and beat when it changes, and play at their own speed`}
       {...infoProps(
         'Tempo',
@@ -176,7 +176,7 @@ function TempoField({ bpm, onChange }: TempoFieldProps) {
         data-testid="tempo"
       />
       {/* The unit gives way first where the bar is full: the number is the tempo with or without it. */}
-      <span className="pl-1 max-[1680px]:hidden">bpm</span>
+      <span className="pl-1 max-[1840px]:hidden">bpm</span>
     </label>
   )
 }
@@ -335,7 +335,7 @@ export default function Transport({
           type="button"
           onClick={onLinkToggle}
           disabled={!linkable}
-          className={`al-cell min-w-10 border-l border-al-border max-[1680px]:min-w-0 ${link.status === 'on' ? 'al-cell--on' : ''} ${
+          className={`al-cell min-w-10 border-l border-al-border max-[1840px]:min-w-0 ${link.status === 'on' ? 'al-cell--on' : ''} ${
             link.status === 'on' && (link.unfollowedBpm !== null || link.offsetBeats !== 0) ? 'al-cell--target' : ''
           }`}
           aria-pressed={link.status === 'on'}

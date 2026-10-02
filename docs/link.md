@@ -35,7 +35,7 @@ back the strokes and leaves the tempo, as in Live. Arrangements saved before
 there was a tempo open at 120, exactly as they were.
 
 In the top bar the tempo sits beside **Link**, first on the left. A window
-under 1680 px wide has no room for those two and the app's name, so there
+under 1840 px wide has no room for those two and the app's name, so there
 the name gives them its place; the window's own title still says it.
 
 For the agent: `set_tempo`, and every state says `bpm`, `loopLengthSec` and
