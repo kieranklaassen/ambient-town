@@ -2470,3 +2470,18 @@
 .al-surface {
   box-shadow: inset 0 2px 4px var(--lm-shade-in);
 }
+
+/*
+  The grit of a theme (`grit.tsx`): still pictures over the whole shell. They
+  take no pointer, and the shell's own stacking keeps them over the panes.
+*/
+.workstation-shell.sg-grid > .al-grit,
+.al-grit > i {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid > .al-grit {
+  z-index: 5;
+}

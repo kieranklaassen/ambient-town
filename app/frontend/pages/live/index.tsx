@@ -151,6 +151,7 @@ import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { useDisplaySize } from './display-size'
+import Grit from './grit'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -3506,6 +3507,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             onPointerUp={endDrag}
           />
         </DeviceStrip>
+        <Grit scheme={scheme} />
       </main>
     </LiveMixProvider>
   )
