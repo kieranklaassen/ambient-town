@@ -18,7 +18,7 @@ import {
 import type { ScaleLock } from '@/audio/play-tools'
 import { keyLine, keysLine } from './info-keys'
 import { LIST_FRAME } from './instrument-rack'
-import { LOOP_LENGTH_SEC } from './timeline-model'
+import { FIELD_BARS } from '@/audio/tempo'
 
 /** The chord control's state, as the page holds it and the panel shows it. */
 export interface ChordTools {
@@ -197,8 +197,8 @@ export default function ChordsPanel({
       feel ? `${feel.label}: ${feel.description}. ` : ''
     }Choosing a feel brings its own rhythm with it.`,
     rhythm:
-      'Whether each chord sounds for its whole length (Sustain) or is struck again and again: in halves, quarters or eighths of a two-second bar, or on the offbeats.',
-    length: `How long each chord lasts before the next one starts. At 8 seconds each, the four chords fill the ${LOOP_LENGTH_SEC} seconds of the field once.`,
+      'Whether each chord sounds for its whole length (Sustain) or is struck again and again: in halves, quarters or eighths of a bar, or on the offbeats.',
+    length: `How long each chord lasts before the next one starts, in bars. At 4 bars each, the four chords fill the ${FIELD_BARS} bars of the field once.`,
     octave: 'How high the chords sit: the octave they are built in, from 2 (low) to 5 (high).',
     colour: `Which notes all four chords are made of: ${colours
       .map(({ label }) => label)
@@ -552,9 +552,9 @@ export default function ChordsPanel({
               data-testid="chords-length"
               {...infoProps('Each chord', settingInfo.length)}
             >
-              {CHORD_LENGTHS.map(({ value, seconds }) => (
+              {CHORD_LENGTHS.map(({ value, bars }) => (
                 <option key={value} value={value}>
-                  {seconds} s
+                  {bars === 1 ? '1 bar' : `${bars} bars`}
                 </option>
               ))}
             </select>

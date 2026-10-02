@@ -360,6 +360,25 @@ describe('Ambient Town desktop', { skip }, () => {
     assert.deepEqual(seen, { usb: 'function', allowed: 0 })
   })
 
+  it('joins an Ableton Link session through the plug-in host, and leaves it', async () => {
+    // The host is the Link peer, so the cell is live here; in a browser tab it is not.
+    const cell = page.getByTestId('transport-link')
+    await page.locator('[data-testid="transport-link"][data-link="off"]').waitFor()
+    await cell.click()
+    await page.locator('[data-testid="transport-link"][data-link="on"]').waitFor()
+
+    // Alone in the session, the field's tempo is the session's.
+    await page.getByTestId('tempo').fill('96')
+    await page.waitForFunction(async () => {
+      const answer = await globalThis.ambientLive.call('set_link', {})
+      return answer.ok && answer.result.link.sessionBpm === 96
+    })
+    await page.getByTestId('tempo').fill('120')
+
+    await cell.click()
+    await page.locator('[data-testid="transport-link"][data-link="off"]').waitFor()
+  })
+
   it('finds the plug-ins in the person’s plug-in folder', async () => {
     await waitForPlugins(page)
     const rows = await page.getByTestId('plugin-row').allTextContents()
@@ -595,6 +614,8 @@ describe('Ambient Town desktop without its plug-in host', { skip: skip || Boolea
         /has not been built.*npm run desktop:host/,
       )
       assert.equal(await page.getByTestId('plugin-host-scan').isDisabled(), true)
+      // No host, no Link peer: the cell says so and does nothing.
+      assert.equal(await page.getByTestId('transport-link').isDisabled(), true)
       // The rest of the app is as in a browser tab.
       // Audio starts with the app; the header's dot says when it is running.
       await page.getByTestId('audio-started').waitFor()

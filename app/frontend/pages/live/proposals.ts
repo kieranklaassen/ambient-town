@@ -6,6 +6,7 @@
 // the eraser drops it. Either answer is kept in a short list, so the agent
 // that proposed can read what the person made of it.
 
+import { beatSecAt, roundBeat } from '@/audio/tempo'
 import { applySourceDuration, clipEndSec } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
 
@@ -115,6 +116,20 @@ export class Proposals {
       return { ...proposal, stroke: applySourceDuration(proposal.stroke, durationSec) }
     })
     if (changed) this.set({ ...this.current, waiting })
+  }
+
+  /** The field's tempo changed: a ghost stays on its beat, as a stroke does. */
+  tempoChanged(fromBpm: number, toBpm: number): void {
+    if (fromBpm === toBpm || this.current.waiting.length === 0) return
+    const beat = beatSecAt(toBpm)
+    const waiting = this.current.waiting.map((proposal) => ({
+      ...proposal,
+      stroke: {
+        ...proposal.stroke,
+        startSec: roundBeat(proposal.stroke.startSec / beatSecAt(fromBpm)) * beat,
+      },
+    }))
+    this.set({ ...this.current, waiting })
   }
 
   /** A sound was deleted: what was proposed with it goes too. */

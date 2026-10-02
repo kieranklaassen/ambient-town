@@ -166,6 +166,15 @@ export class PluginHost {
     return this.address !== null
   }
 
+  /**
+   * The connection to the host while there is one: what else the host does
+   * besides plug-ins (Ableton Link, `link-sync.ts`) talks over it. Null before
+   * it is open and after it is lost; `state.status` changing says when to ask again.
+   */
+  get connection(): NativeHostClient | null {
+    return this.client && !this.client.closed ? this.client : null
+  }
+
   onChange(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => {

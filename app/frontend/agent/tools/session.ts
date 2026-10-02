@@ -163,11 +163,12 @@ export function describeState(host: AgentHost) {
       placedSec: round(state.startSec, 2),
       tapeSpeed: round(state.tapeSpeed, 3),
       loop: loopEnabled,
-      loopLengthSec: LOOP_LENGTH_SEC,
+      bpm: host.arrangement.bpm,
+      loopLengthSec: round(LOOP_LENGTH_SEC, 4),
       // Counted from Stop; with the seed it fixes everything the piece leaves to chance (set_pass, set_seed).
       pass: state.pass + 1,
       seed,
-      snapSec: SNAP_SEC,
+      snapSec: round(SNAP_SEC, 4),
       follow: state.follow,
       zoom: round(state.zoom, 2),
       // Places to send the playhead to, counted from the left (set_marker, go_to_marker).
