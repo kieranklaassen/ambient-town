@@ -151,6 +151,35 @@ describe('useClipTransport', () => {
     expect(hook.result.current.pass).toBe(0)
   })
 
+  it('takes the run of the timeline with the pass it is put on, playing or not', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    const run = (seconds: number) => {
+      const end = performance.now() + seconds * 1000
+      while (performance.now() < end) act(() => vi.advanceTimersToNextFrame())
+    }
+    /** How far the timeline had run when the pass it is in began. */
+    const passStart = () => hook.result.current.elapsedSec - hook.result.current.playheadSec
+
+    // Stopped: the run is at the start of that pass at once, with no frame drawn.
+    act(() => hook.result.current.setPass(13))
+    expect(hook.result.current.elapsedSec).toBe(13 * LOOP_LENGTH_SEC)
+
+    // Playing: the same moment the pass changes, before the next frame.
+    act(() => hook.result.current.changeTransport('playing'))
+    run(5)
+    expect(passStart()).toBeCloseTo(13 * LOOP_LENGTH_SEC, 6)
+    act(() => hook.result.current.setPass(4))
+    expect(passStart()).toBeCloseTo(4 * LOOP_LENGTH_SEC, 6)
+
+    // Paused: a lane placed by the run is where it is on that pass.
+    act(() => hook.result.current.changeTransport('paused'))
+    act(() => hook.result.current.setPass(9))
+    expect(passStart()).toBeCloseTo(9 * LOOP_LENGTH_SEC, 6)
+    expect(hook.result.current.elapsedSec).toBeCloseTo(9 * LOOP_LENGTH_SEC + 5, 0)
+  })
+
   it('pushes the drawn playhead before audio has started, and hands the push to the engine when it has', () => {
     vi.useFakeTimers({ toFake: ['performance', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     try {
