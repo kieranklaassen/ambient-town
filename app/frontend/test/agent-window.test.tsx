@@ -595,6 +595,8 @@ describe('AgentWindow place', () => {
   it('opens in the top right corner under the header, on the grid', () => {
     show()
     expect(place()).toEqual({ left: '620px', top: '40px', width: '380px' })
+    // On a screen narrower than the window it is the screen's width, not cut off at its edge.
+    expect(screen.getByTestId('agent-window').style.maxWidth).toBe('100vw')
   })
 
   it('opens where it was left, snapped to the grid and kept on screen', () => {

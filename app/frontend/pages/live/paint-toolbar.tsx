@@ -633,7 +633,7 @@ export default function PaintToolbar({
         )}
         <div
           // It gives room up before a cell goes onto the next row: down to a few letters of the name, or on a small screen to the dot, which is enough to know the brush by. It takes what room there is before the hint does.
-          className={`flex min-w-0 max-w-max ${compact ? "flex-[1000_1_24px]" : "flex-[1000_1_96px]"} items-center gap-1.5 border-r border-al-border px-1.5`}
+          className={`flex min-w-0 max-w-max ${compact ? "flex-[1000_1_24px]" : "flex-[1000_1_96px]"} items-center gap-1.5 overflow-hidden border-r border-al-border px-1.5`}
           data-testid="brush-readout"
           {...infoProps(
             "Brush",

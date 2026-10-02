@@ -17,8 +17,12 @@ export type AudioStatus = 'starting' | 'held' | 'live' | 'failed'
  */
 export const HELD_AFTER_MS = 400
 
-/** What a browser counts as using the page: any of these lets a held context run. */
-export const WAKE_EVENTS = ['pointerdown', 'pointerup', 'keydown'] as const
+/**
+ * What a browser counts as using the page: any of these lets a held context
+ * run. A touch counts when the finger lifts, and Safari on a phone is only
+ * sure to count it by `touchend` and the `click` that follows.
+ */
+export const WAKE_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const
 
 export interface AudioProgress {
   /** The engine exists. */
@@ -130,8 +134,15 @@ export function useAudioStart({ engineRef, document, devices, onEngine }: UseAud
       void context.resume().catch(() => {})
     }
     for (const type of WAKE_EVENTS) window.addEventListener(type, wake, true)
+    // A phone suspends the context when the page goes to the back, or a call comes in; coming back asks again at once.
+    const page = window.document
+    const back = () => {
+      if (page.visibilityState === 'visible') wake()
+    }
+    page.addEventListener('visibilitychange', back)
     return () => {
       for (const type of WAKE_EVENTS) window.removeEventListener(type, wake, true)
+      page.removeEventListener('visibilitychange', back)
     }
   }, [suspended])
 
