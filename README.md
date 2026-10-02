@@ -53,11 +53,11 @@ Only the loop's own end coming round to its start is a pass: nothing ages while 
 
 ### Realign: loops that never line up
 
-The field is 32 seconds wide, and with **Realign** on the transport bar that is all it is: the width of the view, not the period of the music. Each sound's lane loops at a length of its own, between 32 and 40 seconds, the way tape loops of unequal length do. The sounds start together, slide apart, and are all back at their start together only after a long time.
+The field is sixteen bars wide (32 seconds at 120 bpm), and with **Realign**, beside Depth and Age above the ruler, that is all it is: the width of the view, not the period of the music. Each sound's lane loops at a length of its own, between the field's and a quarter longer (32 to 40 seconds at 120 bpm), the way tape loops of unequal length do. The sounds start together, slide apart, and are all back at their start together only after a long time.
 
 The player does not set the lengths. They set one thing, how long before the piece comes round to the same place: **Every pass** (off, the default), **10 minutes**, **1 hour**, **8 hours** or **Never**. The app picks lane lengths that reach it (`app/frontend/audio/realign.ts`), and the bar says when the lanes next meet. Painting stays as it is.
 
-- A time is rounded to whole passes of the field (10:08, 1:00:16, 8:00:00). Every lane makes a whole number of passes in it, and those numbers share no factor where that can be had, so no two sounds meet early.
+- A time is rounded to whole passes of the field (10:08, 1:00:16 and 8:00:00 at 120 bpm). The lanes are planned over the field as the tempo makes it, and again when the tempo changes. Every lane makes a whole number of passes in it, and those numbers share no factor where that can be had, so no two sounds meet early.
 - **Never** gives lengths in whole milliseconds with no factor in common. Two sounds meet after about two weeks, three after more than a thousand years, and the bar says so.
 - A lane is never shorter than the field, so every stroke still plays whole once per pass of its lane; a longer lane is silent between the field's end and its own.
 - The first sound used keeps the field's 32 seconds, so the main playhead is its playhead. Every other painted sound has a playhead of its own on the field, a line in its colour: its strokes sound as that line crosses them. Recorded takes stay on the field's loop, where they were played.
