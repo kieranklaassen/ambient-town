@@ -102,11 +102,12 @@ describe('renderJobKey', () => {
     const plain = renderJobKey({ kind: 'made', recipe: recipe() })
     expect(plain).toBe(renderJobKey({ kind: 'made', recipe: recipe() }))
     expect(plain).not.toBe(renderJobKey({ kind: 'made', recipe: recipe({ durationSec: 5 }) }))
-    expect(plain).not.toBe(renderJobKey({ kind: 'made', recipe: recipe({ sampleId: 2_000_000_002 }) }))
-    // What the render does not read changes nothing: a sound renamed or filed under another kind is the same audio.
+    // What the render does not read changes nothing: a sound renamed or filed under another kind is the same audio,
+    // and so is the same recipe kept as another sound.
     expect(plain).toBe(
       renderJobKey({ kind: 'made', recipe: recipe({ name: 'Renamed', kind: 'drone', description: 'Said anew.' }) }),
     )
+    expect(plain).toBe(renderJobKey({ kind: 'made', recipe: recipe({ sampleId: 2_000_000_002 }) }))
   })
 
   it('gives no name to a job on audio that has none: it is rendered each time', () => {

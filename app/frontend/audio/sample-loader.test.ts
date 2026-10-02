@@ -332,7 +332,7 @@ describe('SampleLoader', () => {
     expect(job.source?.audio.channels[0]).toHaveLength(FRAMES)
     // Made from a factory sound, it has a name: it is kept between visits.
     expect(job.source?.key).toBe(loader.audioKey(pad.id))
-    expect(loader.audioKey(madeId)).toMatch(/^made:2000000001:/)
+    expect(loader.audioKey(madeId)).toMatch(new RegExp(`^made:[^:]+:${loader.audioKey(pad.id)}$`))
   })
 
   it('names a made sound only when what it is made from has a name', () => {

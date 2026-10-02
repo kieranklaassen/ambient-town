@@ -58,8 +58,9 @@ function soundStamp(sound: FactorySound): string {
 
 /**
  * What of a recipe its render reads (made-render.ts). A sound that was
- * renamed, described anew or filed under another kind is the same audio, and
- * a field added to a recipe that the render does not read changes no key.
+ * renamed, described anew or filed under another kind is the same audio, so
+ * is the same recipe kept as another sound, and a field added to a recipe
+ * that the render does not read changes no key.
  */
 function recipeStamp(recipe: MadeSound): string {
   const { patch, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb } = recipe
@@ -85,7 +86,7 @@ export function renderJobKey(job: RenderJob): string | null {
       return `chain:${patchStamp(job.patch)}:${job.input?.key ?? 'piano'}`
     case 'made':
       if (job.source && job.source.key === null) return null
-      return `made:${job.recipe.sampleId}:${recipeStamp(job.recipe)}:${job.source?.key ?? 'none'}`
+      return `made:${recipeStamp(job.recipe)}:${job.source?.key ?? 'none'}`
   }
 }
 
