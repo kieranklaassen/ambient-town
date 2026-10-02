@@ -8,7 +8,7 @@ import { renderJobKey, type RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
 import { MemoryRenderStore, type RenderStore, type SoundLook } from './render-store'
 import { NotInBackground, Renders } from './renders'
-import { knownLook, withLook } from './sound-look'
+import { READ_ELSEWHERE_FROM, READ_ELSEWHERE_UP_TO, knownLook, withLook } from './sound-look'
 import { Warmer } from './warmer'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -31,15 +31,28 @@ function setup(
       channels: [new Float32Array(8).fill(0.5)],
     }),
   )
-  const runner: RenderRunner = { lanes, offThread, run, dispose: () => {} }
+  const read = vi.fn(
+    async (audio: PlanarAudio): Promise<SoundLook> => ({
+      peaks: null,
+      analysis: null,
+      durationSec: audio.channels[0].length / audio.sampleRate,
+    }),
+  )
+  const runner: RenderRunner = { lanes, offThread, run, read, dispose: () => {} }
   const renders = new Renders({
     runner,
     store: Promise.resolve(store),
     warmer: new Warmer({ lanes, maxNear }),
     sampleRate,
   })
-  return { renders, run, store }
+  return { renders, run, read, store }
 }
+
+/** Audio as long as a worker is worth for: `READ_ELSEWHERE_FROM` samples over its two channels. */
+const longAudio = (): PlanarAudio => ({
+  sampleRate: 48000,
+  channels: [new Float32Array(READ_ELSEWHERE_FROM / 2).fill(0.25), new Float32Array(READ_ELSEWHERE_FROM / 2)],
+})
 
 describe('Renders', () => {
   it('renders a job once, keeps it, and reads it back from then on', async () => {
@@ -338,4 +351,60 @@ describe('Renders', () => {
     expect((await loaded).channels[0]).toHaveLength(8)
     expect(renders.lanes).toBe(3)
   })
+  it('has long audio that was not rendered read by a worker, from a copy, and then knows its look', async () => {
+    const { renders, read } = setup()
+    const file = longAudio()
+    const look = await renders.read(file, 'now')
+    expect(look?.durationSec).toBeCloseTo(READ_ELSEWHERE_FROM / 2 / 48000)
+    expect(knownLook(file)).toBe(look)
+    // The worker is given a copy to keep: the audio itself is still whole here.
+    const given = read.mock.calls[0][0]
+    expect(given === file).toBe(false)
+    expect(given.channels[0].buffer === file.channels[0].buffer).toBe(false)
+    expect(given.channels[0][7]).toBe(0.25)
+    expect(file.channels[0]).toHaveLength(READ_ELSEWHERE_FROM / 2)
+    // Asked again, the look is known: nothing is read twice.
+    expect(await renders.read(file, 'now')).toBe(look)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads audio once when it is asked for again while being read, at the higher urgency', async () => {
+    const { renders, read } = setup(new MemoryRenderStore(), 48000, true, 1)
+    // The one lane is taken by a render somebody waits for.
+    void renders.audio(job(pad.id), 'now')
+    const file = longAudio()
+    const guess = renders.read(file, 'idle')
+    expect(renders.warmer.urgencyOf('read:1')).toBe('idle')
+    const asked = renders.read(file, 'now')
+    expect(renders.warmer.urgencyOf('read:1')).toBe('now')
+    expect(await guess).toBe(await asked)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves audio to be read where it is taken in when a worker would spare the page nothing', async () => {
+    const short = { sampleRate: 48000, channels: [new Float32Array(48000)] }
+    const { renders, read } = setup()
+    expect(await renders.read(short, 'now')).toBeUndefined()
+    // Too long to hold a second copy of.
+    const endless = { sampleRate: 48000, channels: [{ length: READ_ELSEWHERE_UP_TO + 1 } as Float32Array] }
+    expect(await renders.read(endless, 'now')).toBeUndefined()
+    expect(read).not.toHaveBeenCalled()
+    // No workers: reading it here first would hold the page twice.
+    const page = setup(new MemoryRenderStore(), 48000, false)
+    expect(await page.renders.read(longAudio(), 'now')).toBeUndefined()
+    expect(page.read).not.toHaveBeenCalled()
+    // A look that came with the audio is its look, however short the audio.
+    const look: SoundLook = { peaks: null, analysis: null, durationSec: 1 }
+    expect(await renders.read(withLook(short, look), 'now')).toBe(look)
+  })
+
+  it('says nothing of audio whose read failed, and tries again when asked again', async () => {
+    const { renders, read } = setup()
+    read.mockRejectedValueOnce(new Error('The worker that was to read this sound was lost.'))
+    const file = longAudio()
+    expect(await renders.read(file, 'now')).toBeUndefined()
+    expect(knownLook(file)).toBeUndefined()
+    expect((await renders.read(file, 'now'))?.durationSec).toBeGreaterThan(0)
+  })
+
 })
