@@ -23,8 +23,10 @@ import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaa
 
 import { clampBpm } from '@/audio/tempo'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
-import { createArrangementScore, isArrangementScore } from '@/audio/arrangement-score'
+import { isArrangementScore } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
+import { PLUGIN_CHANCE, hostedStart, isUntouchedStart, newPieceScore } from '@/audio/piece-start'
+import { startChance } from '@/audio/start-chance'
 import { timelineSeconds } from '@/audio/chord-player'
 import { chordNames } from '@/audio/chords'
 import {
@@ -203,6 +205,7 @@ import { useArrangement } from './use-arrangement'
 import { useAudioOutput } from './use-audio-output'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
+import { StartNote } from './start-note'
 import { useChords } from './use-chords'
 import { usePush } from './use-push'
 import { useClipTransport } from './use-clip-transport'
@@ -222,6 +225,7 @@ import { useKeep, type KeepChannel } from './use-keep'
 import { useLiveRecording } from './use-live-recording'
 import { usePluginHost } from './use-plugin-host'
 import { decodeSoundFile } from './session-audio-files'
+import { useStartPlugins } from './use-start-plugins'
 import { useSavedSessions } from './use-saved-sessions'
 import { useLiveShortcuts } from './use-live-shortcuts'
 import { useMapping } from './use-mapping'
@@ -343,11 +347,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     bpm,
     bars,
     vibe,
+    start,
     controls,
     canUndo,
     canRedo,
     saveState,
     saveNow,
+    drawnAtOpen,
   } = useArrangement(browserStorage())
   // The workstation's own knobs and faders are the arrangement's: turned, they are saved and undone with it.
   const controlsRef = useRef(controls)
@@ -559,6 +565,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       deviceId,
     [pluginList],
   )
+  // The hosted reverbs a new piece can start in: none in a browser tab.
+  const startPlugins = useStartPlugins(pluginList, started ? engineRef.current : null, browserStorage())
+  // The piece the app opened on was drawn before the host had said which
+  // plug-ins are here. Once it has, and while nobody has touched the piece,
+  // the draw gets the chance it would have had: a hosted reverb now and then.
+  const hostListIn = pluginState ? pluginState.status === 'ready' || pluginState.status === 'scanning' : false
+  const openingDraw = useRef(drawnAtOpen)
+  useEffect(() => {
+    if (!openingDraw.current || !hostListIn) return
+    openingDraw.current = false
+    const random = startChance()
+    const drawn = arrangement.snapshot.start
+    if (!random || !drawn || random() >= PLUGIN_CHANCE || !isUntouchedStart(arrangement.score)) return
+    const hosted = hostedStart(drawn, startPlugins, random)
+    if (hosted) arrangement.redrawStart(hosted)
+  }, [hostListIn, startPlugins, arrangement])
   // Every key and MIDI note reaches the instrument through this router, which
   // snaps it to the scale lock and holds it while the latch is on. A null
   // gain becomes the level the instrument under the keys wants, or a chord
@@ -1913,7 +1935,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       throw new Error('A take is being recorded. Stop recording first.')
     }
     const engine = engineRef.current
-    const next = score ?? createArrangementScore()
+    // A new session starts somewhere of its own: another space, key and seed (`audio/piece-start.ts`).
+    const next = score ?? newPieceScore({ plugins: startPlugins })
     // Before audio has started the engine checks it when it is built, like one read from storage.
     const playable = engine ? engine.playable(next) : isArrangementScore(next) ? next : null
     if (!playable) {
@@ -2686,6 +2709,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     keySurface,
     noteRouter,
     plugins: pluginHost,
+    startPlugins: () => startPlugins,
     picks: pickPrefs(),
     push: push.connection,
     soundcloud,
@@ -3501,6 +3525,14 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onProposalDrop={(id) => dropProposals([id])}
           onProposalPress={hearProposal}
           onProposalHover={setProposalHover}
+          emptyNote={
+            <StartNote
+              start={start}
+              pressable={brush === null}
+              onAnother={() => arrangement.anotherStart({ plugins: startPlugins })}
+              onPlain={() => arrangement.plainStart()}
+            />
+          }
           markers={{
             list: markers,
             selectedId: selectedMarker?.id ?? null,

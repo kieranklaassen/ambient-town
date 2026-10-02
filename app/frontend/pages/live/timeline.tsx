@@ -518,6 +518,8 @@ interface TimelineProps {
   onBarsChange?: (bars: number) => void
   /** The tool row above the ruler. */
   toolbar?: ReactNode
+  /** What an empty field says under its first line: where this piece starts. */
+  emptyNote?: ReactNode
   /** The markers, in their lane under the ruler; left out, the timeline has no lane. */
   markers?: TimelineMarkers
   className?: string
@@ -578,6 +580,7 @@ export default function Timeline({
   loopEnabled = true,
   onBarsChange,
   toolbar,
+  emptyNote,
   markers,
   className = '',
   style,
@@ -2017,7 +2020,12 @@ export default function Timeline({
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
                   {regions.length === 0 && recording.length === 0 && proposals.length === 0 && !carried.place && (
-                    <EmptyFieldHint scroll={scroll} played={played} widthPx={Math.min(loopPx, size.width / zoom)}>
+                    <EmptyFieldHint
+                      scroll={scroll}
+                      played={played}
+                      widthPx={Math.min(loopPx, size.width / zoom)}
+                      note={emptyNote}
+                    >
                       <span className="bg-al-sunken px-2">
                         {brush
                           ? 'Drag across the field to paint the brush onto the loop'
@@ -2251,11 +2259,14 @@ function EmptyFieldHint({
   scroll,
   played,
   widthPx,
+  note,
   children,
 }: {
   scroll: ValueStore<number>
   played: ReadableValue<readonly KeepGhostStroke[]>
   widthPx: number
+  /** What stands under the line: where this piece starts. */
+  note?: ReactNode
   children: ReactNode
 }) {
   const scrollPx = useValue(scroll)
@@ -2268,7 +2279,14 @@ function EmptyFieldHint({
       style={{ left: scrollPx, width: widthPx }}
       data-testid="timeline-empty"
     >
-      {children}
+      {note ? (
+        <span className="flex flex-col items-center gap-2">
+          {children}
+          {note}
+        </span>
+      ) : (
+        children
+      )}
     </p>
   )
 }

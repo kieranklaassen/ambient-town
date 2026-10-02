@@ -74,8 +74,11 @@ export const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
  * A page on the built app. `init` runs in the page before any of its script.
  * `start` loads it, clicks once (a browser keeps a page silent until then) and
  * waits for audio; it answers with how long the page and the audio took.
+ * The app draws every new piece a start of its own (a reverb, a key, a seed);
+ * here a new piece is the plain one, so that two runs measure the same thing,
+ * unless `plain` is false.
  */
-export async function open({ root = DIST, viewport = { width: 1440, height: 900 }, init } = {}) {
+export async function open({ root = DIST, viewport = { width: 1440, height: 900 }, init, plain = true } = {}) {
   if (!fs.existsSync(path.join(root, 'index.html'))) throw new Error(`No build at ${root}: run "npm run standalone" first.`)
   const { server, url } = await serve(root)
   const browser = await playwright().launch({
@@ -84,6 +87,7 @@ export async function open({ root = DIST, viewport = { width: 1440, height: 900 
   })
   const context = await browser.newContext({ viewport })
   const page = await context.newPage()
+  if (plain) await page.addInitScript(`localStorage.setItem('ambient-live.start', 'plain')`)
   if (init) await page.addInitScript(init)
   const errors = []
   page.on('pageerror', (error) => errors.push(String(error)))

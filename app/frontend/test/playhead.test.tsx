@@ -218,6 +218,21 @@ describe('Following the playhead', () => {
     expect(strokes.renders).toBe(before)
   })
 
+  it('shows a note it is given under the hint on an empty field, and neither once there is a stroke', () => {
+    const emptyNote = <span data-testid="note">Starts in E minor</span>
+    const { again } = timeline({ regions: [], emptyNote })
+    const hint = screen.getByTestId('timeline-empty')
+    expect(hint.parentElement).toBe(screen.getByTestId('timeline-surface'))
+    expect(hint.contains(screen.getByTestId('note'))).toBe(true)
+    // The line first, the note under it.
+    expect(hint.textContent).toBe('Pick a sample as your brush, or drag one hereStarts in E minor')
+    expect(hint.firstElementChild?.className).toContain('flex-col')
+
+    again({ regions: [createSampleRegion({ id: 'a', sampleId: 1, name: 'pad', startSec: 2, durationSec: 4, row: 3 })], emptyNote })
+    expect(screen.queryByTestId('timeline-empty')).toBeNull()
+    expect(screen.queryByTestId('note')).toBeNull()
+  })
+
   it('moves that line and the hint on an empty field with a scroll by hand, which following still waits for', () => {
     const { onFollowHold } = timeline({ zoom: 4, follow: true, regions: [] })
     const hint = screen.getByTestId('timeline-empty')
