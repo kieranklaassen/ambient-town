@@ -24,7 +24,7 @@ node script/perf/bench.mjs --nodes   # adds the audio thread's time by node type
 | `rest_*` | The same with the piece stopped and everything still loaded. |
 | `engine_load_percent` | The engine's own figure (the header's CPU cell): the WASM devices alone. |
 
-The audio thread's figure comes from Chromium's trace of each render block, so it has the browser's own nodes in it (sample playback, gains, filters, the rooms' convolvers). The header's CPU cell cannot see those (`docs/performance-meter.md`); on the piece here they are about three quarters of the audio thread's work.
+The audio thread's figure comes from Chromium's trace of each render block, so it has the browser's own nodes in it (sample playback, gains, filters, the rooms' convolvers). The header's CPU cell cannot see those (`docs/performance-meter.md`); on the piece here they are about two thirds of the audio thread's work.
 
 ## What it is not
 
