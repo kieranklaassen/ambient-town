@@ -3252,10 +3252,14 @@
   flex: 1 1 28px;
 }
 
-/* On a narrow screen a slot has room for an icon and two short lines of its name. */
+/* On a narrow screen Play and Any give way to the slots, and a slot has room for an icon and two short lines of its name. */
+.al-hand[data-compact] .al-hand__square {
+  flex-basis: 30px;
+}
+
 .al-hand[data-compact] .al-hand__sound {
   gap: 2px;
-  padding: 0 3px;
+  padding: 0 2px;
 }
 
 .al-hand[data-compact] .al-hand__name {
