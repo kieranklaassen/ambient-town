@@ -3443,7 +3443,7 @@ describe('the Space dial of a performance', () => {
 
   const mixes = (plateNode: MockAudioWorkletNode) =>
     setParams(plateNode)
-      .filter(({ paramId }) => paramId === DATTORRO_PARAMS.mix.id)
+      .filter(({ paramId }) => paramId === PLATE_REVERB_PARAMS.mix.id)
       .map(({ value }) => value)
 
   it('leaves a reverb that is off or all the way down out, wherever it stands', () => {

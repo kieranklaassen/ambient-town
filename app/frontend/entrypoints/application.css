@@ -3600,6 +3600,10 @@
   align-items: stretch;
   gap: 4px;
   min-block-size: 0;
+  /* A scene's settings keep their width: what does not fit beside them is a scroll to the side away. */
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lm-hairline) transparent;
   background: var(--lm-bar);
 }
 
@@ -3613,10 +3617,12 @@
 
 .al-deck__scenes {
   flex: 2 1 300px;
+  min-inline-size: 180px;
 }
 
 .al-deck__sounds {
   flex: 1.5 1 240px;
+  min-inline-size: 180px;
 }
 
 .al-deck__dials {
@@ -3625,10 +3631,11 @@
 
 .al-deck__cues {
   flex: 1 1 180px;
+  min-inline-size: 96px;
 }
 
 .al-deck__form {
-  flex: 1 1 220px;
+  flex: 1 0 220px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--lm-hairline) transparent;
@@ -4181,6 +4188,19 @@
   background: var(--lm-panel);
   color: var(--lm-text);
   box-shadow: inset 0 -2px 0 var(--lm-accent);
+}
+
+/* Under a finger the tab is as tall as the bar's own cells and wide enough to land on. */
+@media (pointer: coarse) {
+  .al-hand__notes > .al-stage__tab {
+    block-size: 40px;
+  }
+
+  .al-stage__tab > .al-cell {
+    block-size: 40px;
+    min-inline-size: 64px;
+    font-size: 11px;
+  }
 }
 
 /* ---- end of the perform deck ---- */

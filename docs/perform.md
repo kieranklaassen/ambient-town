@@ -58,7 +58,10 @@ Under it, four blocks:
 
 ### Editing a scene
 
-With **Edit** on, a press on a pad picks the scene without going to it:
+With **Edit** on, a press on a pad picks the scene without going to it, and
+its settings take the place of the sounds and the dials. The cues stay beside
+them, each with an **×** that takes it away. On a bar too narrow for all of
+it, the rest is a scroll to the side away.
 
 - its name, and the bars it takes to come in (its own, or the set's);
 - each sound: in, out, or left alone (a press goes round the three);
@@ -86,7 +89,10 @@ that turns to the next dial.
 
 With the perform bar up, **a press on a stroke takes its sound out**, and a
 press on it again brings it back. Nothing is selected, moved or erased while
-the bar is up: the field is the instrument.
+the bar is up, a double press is two presses, and a press on the open field
+does nothing: the field is the instrument.
+
+Under a finger the Draw and Perform tab is two cells tall.
 
 ## What is kept, and what is not
 
@@ -98,7 +104,7 @@ the bar is up: the field is the instrument.
   play, a sound taken out by hand, where a dial was left. It is not saved
   and it is no undo step. Opening another piece resets it.
 - An **export** is the piece as composed. What is being performed is not in
-  the file.
+  the file: not a sound that is out, and not where Space or Tone stand.
 - A scene that names a sound the piece no longer has skips it.
 
 ## Keys and controllers
