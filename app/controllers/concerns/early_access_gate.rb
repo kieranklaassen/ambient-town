@@ -28,13 +28,22 @@ module EarlyAccessGate
       !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access]) || find_session_by_token.present?
     end
 
-    # A page goes to the one that asks for the password. A fetch has no use for
-    # that redirect and is told in words the page can show.
+    # A page goes to the one that asks for the password, which brings its visitor
+    # back here once they have given it. A fetch has no use for that redirect and
+    # is told in words the page can show.
     def request_early_access
       respond_to do |format|
-        format.html { redirect_to new_early_access_path }
+        format.html do
+          session[:return_to_after_early_access] = after_early_access_url if request.get? || request.head?
+          redirect_to new_early_access_path
+        end
         format.any { render json: { error: LOCKED }, status: :forbidden }
       end
+    end
+
+    # Where a visitor who was asked for the password here goes once they have given it.
+    def after_early_access_url
+      request.url
     end
 
     def device_token?

@@ -68,6 +68,19 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "the password leads back to the page that was asked for" do
+    with_early_access do
+      get new_session_path
+      assert_redirected_to new_early_access_path
+
+      post early_access_path, params: { password: PASSWORD }
+      assert_redirected_to new_session_url
+
+      post early_access_path, params: { password: PASSWORD }
+      assert_redirected_to root_url
+    end
+  end
+
   test "a wrong password leaves it locked and says so" do
     with_early_access do
       post early_access_path, params: { password: "let me out" }

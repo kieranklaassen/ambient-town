@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_02_233000) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_03_013000) do
   create_table "active_storage_attachments", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -51,6 +51,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_02_233000) do
     t.integer "user_id", null: false
     t.index ["user_id", "name"], name: "index_arrangements_on_user_id_and_name", unique: true
     t.index ["user_id"], name: "index_arrangements_on_user_id"
+  end
+
+  create_table "desktop_builds", force: :cascade do |t|
+    t.string "arch", null: false
+    t.bigint "byte_size", null: false
+    t.bigint "bytes_received", default: 0, null: false
+    t.string "commit"
+    t.datetime "created_at", null: false
+    t.string "filename", null: false
+    t.boolean "notarized", default: false, null: false
+    t.datetime "published_at"
+    t.string "sha256", null: false
+    t.datetime "updated_at", null: false
+    t.string "version", null: false
+    t.index ["sha256"], name: "index_desktop_builds_on_sha256", unique: true
   end
 
   create_table "samples", force: :cascade do |t|
