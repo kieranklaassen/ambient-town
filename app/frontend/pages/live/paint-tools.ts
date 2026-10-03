@@ -3,7 +3,7 @@
 
 import { automationPositions } from '@kieranklaassen/live-mix/react'
 
-import { dragCopyLabel } from './keymap'
+import { dragCopyLabel, dragSketchLabel } from './keymap'
 import {
   LOOP_LENGTH_SEC,
   ROW_PX,
@@ -15,7 +15,7 @@ import {
 } from './timeline-model'
 import type { ClipDragTarget } from './use-clip-drag'
 
-export type PaintTool = 'select' | 'paint' | 'erase' | 'automate'
+export type PaintTool = 'select' | 'paint' | 'erase' | 'automate' | 'sketch'
 
 /**
  * `key` is the app's own digit for the tool; `liveKey` is the letter Ableton
@@ -38,6 +38,7 @@ export const PAINT_TOOLS: readonly {
     liveKey: 'A with the computer keyboard off',
     hint: 'Click a stroke to draw its level',
   },
+  { tool: 'sketch', label: 'Sketch', key: '5', hint: 'Draw where a sound should be, then say what it is' },
 ]
 
 /** How close a press has to be to an automation node to grab it, in px. */
@@ -55,6 +56,12 @@ export const TOOL_HINTS: Record<PaintTool, string> = {
   paint: 'Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.',
   erase: 'Drag across a stroke to cut a gap. Click a stroke to remove it.',
   automate: 'Click a stroke to add a level point. Drag points to shape it. Alt-click removes one.',
+  sketch: 'Drag from where a sound should start to where it ends, up for loud and down for soft. Then say what it is.',
+}
+
+/** What the sketch key does, as the Paint and Select tools say it: the key is the platform's own. */
+export function sketchKeyHint(): string {
+  return `${dragSketchLabel()}+drag sketches a sound to be made instead.`
 }
 
 const NO_BRUSH_HINT = 'Pick a sound in the browser to paint with, or drag one onto the field.'
@@ -106,7 +113,7 @@ export function strokeCursor(
   dragTarget: ClipDragTarget | null = null,
 ): string {
   if (tool === 'erase') return 'cell'
-  if (tool === 'paint') return 'crosshair'
+  if (tool === 'paint' || tool === 'sketch') return 'crosshair'
   if (tool === 'automate') return hover === 'point' ? 'pointer' : 'crosshair'
   switch (dragTarget ?? hover) {
     case 'trim-start':

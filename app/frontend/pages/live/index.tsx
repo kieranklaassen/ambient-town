@@ -142,6 +142,7 @@ import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { usePlayheadSelector } from './playhead-store'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
+import { Sketches } from './sketches'
 import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
@@ -235,6 +236,7 @@ import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
+import { useSketchFill } from './use-sketch-fill'
 import { recordRefusal } from './live-input-settings'
 import { useLiveInput } from './use-live-input'
 import { useKeep, type KeepChannel } from './use-keep'
@@ -486,6 +488,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const make = useMake({ agent: agent.window, mode: browserView.mode, onMade: setMadeInWords })
   // Its list picks what was made once: on another list it is let go, so coming back picks nothing.
   useEffect(() => setMadeInWords(null), [browserView.mode])
+  // Sketches: sounds drawn on the field before they exist. Held beside the
+  // arrangement as the proposals are, until a sound fills one and it is a stroke.
+  const [sketches] = useState(() => new Sketches())
+  const sketchFill = useSketchFill({ sketches, agent: agent.window, host: agent.host, loopSec: LOOP_LENGTH_SEC })
   // New sounds from the browser's Generate row, and the key of the piece as
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
@@ -956,10 +962,11 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       else arrangement.setTempo(wanted)
       retime(ratio)
       proposals.tempoChanged(before, wanted)
+      sketches.tempoChanged(before, wanted)
       if (from === 'here') linkRef.current?.tempoChanged(wanted)
       return wanted
     },
-    [arrangement, linkRef, proposals, retime],
+    [arrangement, linkRef, proposals, retime, sketches],
   )
   changeTempoRef.current = changeTempo
 
@@ -1961,6 +1968,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     [proposals],
   )
 
+  /**
+   * A sketch is filled: it goes, and the stroke of its new sound stands where
+   * it was drawn, selected. One undo step; the sketch itself was none.
+   */
+  const fillSketch = useCallback(
+    (sketchId: string, stroke: SampleRegion) => {
+      if (sketches.take([sketchId]).length === 0) return
+      ensureSound(stroke.sampleId, stroke.name, stroke.url)
+      arrangement.commit([...arrangement.strokes, stroke], 'Fill sketch')
+      setSelectedId(stroke.id)
+    },
+    [arrangement, ensureSound, sketches],
+  )
+
   /** A click on a ghost with the select tool: its sound is heard, as from the browser. */
   function hearProposal(proposal: Proposal) {
     const { sampleId, name, url } = proposal.stroke
@@ -2068,6 +2089,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       'dropped',
       'person',
     )
+    // What was sketched was drawn on the piece that is leaving.
+    sketchFill.drop(sketches.snapshot.open.map((sketch) => sketch.id))
     // And so was what was played and not kept: the ghosts go, and a Keep that waits keeps nothing.
     keep.clear()
     setSelectedId(null)
@@ -2478,6 +2501,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         return
       case 'tool.erase':
         setTool('erase')
+        return
+      case 'tool.sketch':
+        setTool('sketch')
         return
       case 'tool.automate':
         setTool('automate')
@@ -3189,6 +3215,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     ensureSound,
     keepProposals,
     dropProposals,
+    sketches,
+    fillSketch,
+    dropSketches: sketchFill.drop,
     // A channel is shown as a chain: the mix gives way to it, and a folded bar opens.
     showChannel: showChain,
     changeInstrument: (id) => changeInstrument(id, AGENT_AUTHOR),
@@ -4022,6 +4051,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               />
             )
           }
+          sketches={sketchFill.open}
+          onSketchDraw={(drawn) => void sketches.add(drawn)}
+          onSketchAsk={sketchFill.ask}
+          onSketchDrop={(id) => sketchFill.drop([id])}
+          onSketchStop={sketchFill.stop}
+          sketchHeld={sketchFill.held}
           emptyNote={
             <StartNote
               start={start}

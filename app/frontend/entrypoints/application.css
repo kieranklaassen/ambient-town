@@ -1184,6 +1184,82 @@
     opacity: 0.7;
   }
 
+  /* A sketch: where a sound is to be, drawn before the sound exists. A dashed
+     box in the accent with the line that was drawn as its level, and what is
+     under the line filled in. It takes no pointer; its question does. */
+  .al-sketch {
+    position: absolute;
+    z-index: 3;
+    box-sizing: border-box;
+    border: 1px dashed var(--lm-accent);
+    color: var(--lm-accent);
+    pointer-events: none;
+  }
+
+  .al-sketch__fill {
+    fill: currentColor;
+    opacity: 0.16;
+  }
+
+  .al-sketch__line {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .al-sketch__label {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    max-inline-size: 100%;
+    padding: 0 4px;
+    overflow: hidden;
+    background: var(--lm-sunken);
+    color: var(--lm-text);
+    font-size: 10px;
+    line-height: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* While its sound is made the box breathes; nothing moves for those who asked for less. */
+  .al-sketch[data-state='making'] .al-sketch__fill {
+    animation: al-sketch-making 1.6s ease-in-out infinite;
+  }
+
+  .al-sketch[data-state='waiting'] {
+    opacity: 0.6;
+  }
+
+  .al-sketch[data-state='failed'] {
+    border-color: var(--lm-danger);
+    color: var(--lm-danger);
+  }
+
+  @keyframes al-sketch-making {
+    50% {
+      opacity: 0.4;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .al-sketch[data-state='making'] .al-sketch__fill {
+      animation: none;
+      opacity: 0.3;
+    }
+  }
+
+  /* The question a sketch asks: a row of cells hung from it, over the strokes. */
+  .al-sketch-question {
+    position: absolute;
+    z-index: 6;
+    background: var(--lm-panel);
+    /* A ring that takes no room: the row stays on the grid. */
+    box-shadow: 0 0 0 1px var(--lm-accent);
+    font-size: 10px;
+  }
+
   /* A row in a vertical list of tabs: one cell high, the selected one lit. */
   .al-tab {
     display: flex;

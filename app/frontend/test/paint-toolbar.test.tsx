@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NO_VIBE, VIBES } from '@/audio/vibes'
 import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth-ruler'
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
-import PaintToolbar, { inHandOf } from '@/pages/live/paint-toolbar'
+import PaintToolbar, { inHandOf, toolCellWidth } from '@/pages/live/paint-toolbar'
 import { PAINT_TOOLS, TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
 import { proposalHint, type Proposal } from '@/pages/live/proposals'
 import StrokeHandles, {
@@ -170,6 +170,22 @@ describe('PaintToolbar in a narrow shell', () => {
     expect(screen.queryByTestId('tool-hint')).toBeNull()
     expect(bar.querySelector('.al-wrapbar__break')).toBeNull()
     expect(screen.getByTestId('paint-toolbar').children).toHaveLength(1)
+  })
+})
+
+describe('PaintToolbar, the tool cells', () => {
+  // Tailwind's w-10 is 40px; the others say their px.
+  const px = (width: string) => (width === 'w-10' ? 40 : Number(/^w-\[(\d+)px\]$/.exec(width)?.[1]))
+
+  it('are as wide as their names need, so five take no more of the row than four of one width did', () => {
+    const wide = PAINT_TOOLS.map((entry) => px(toolCellWidth(entry.tool, false)))
+    const small = PAINT_TOOLS.map((entry) => px(toolCellWidth(entry.tool, true)))
+    expect(PAINT_TOOLS).toHaveLength(5)
+    expect(wide).toEqual([40, 40, 40, 60, 40])
+    // Four cells of 60px, as the row had them before there was a fifth tool.
+    expect(wide.reduce((sum, width) => sum + width)).toBeLessThanOrEqual(4 * 60)
+    // And on a small screen four of 52px, with the few px one more border takes.
+    expect(small.reduce((sum, width) => sum + width)).toBeLessThanOrEqual(4 * 52 + 4)
   })
 })
 

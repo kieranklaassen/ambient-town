@@ -53,6 +53,7 @@ export type ShortcutAction =
   | 'tool.paint'
   | 'tool.erase'
   | 'tool.automate'
+  | 'tool.sketch'
   | 'tool.drawMode'
   | 'tool.automationMode'
   | 'stroke.delete'
@@ -240,6 +241,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'tool.paint': '2',
   'tool.erase': '3',
   'tool.automate': '4',
+  'tool.sketch': '5',
   'tool.drawMode': 'B',
   'tool.automationMode': 'A',
   'stroke.delete': 'Delete',
@@ -386,7 +388,13 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       { keys: 'B', description: 'Draw mode: the paint tool, or back to select' },
       { keys: 'A', description: 'Automation mode: the automate tool, or back to select', keysOff: true },
-      { keys: '1 / 2 / 3 / 4', description: 'Select, paint, erase or automate', own: true },
+      { keys: '1 / 2 / 3 / 4 / 5', description: 'Select, paint, erase, automate or sketch', own: true },
+      {
+        keys: 'Mod+drag on the field',
+        description:
+          'With Paint, or with Select on the open field: sketch a sound to be made. From its start to its end, up for loud and down for soft; then say what it is',
+        own: true,
+      },
     ],
   },
   {
@@ -499,6 +507,25 @@ export function dragCopies(event: DragKeys, isMac: boolean = isMacPlatform()): b
  */
 export function dragMovesFree(event: DragKeys, isMac: boolean = isMacPlatform()): boolean {
   return event.metaKey === true || (!isMac && event.altKey)
+}
+
+/**
+ * The modifier that makes a press of the brush, or of the select tool on the
+ * open field, draw a sketch: a sound to be made, not one to be laid down.
+ * Cmd on a Mac, Ctrl elsewhere. Live has nothing like it, so the key is the
+ * app's own; it takes Cmd from leaving the grid while painting, which Alt
+ * still does. (Ctrl on a Mac is the other mouse button.)
+ */
+export const DRAG_SKETCH_KEYS = 'Mod'
+
+/** A press on the field with this held draws a sketch. */
+export function dragSketches(event: DragKeys, isMac: boolean = isMacPlatform()): boolean {
+  return isMac ? event.metaKey === true : event.ctrlKey === true
+}
+
+/** The sketch modifier as this platform prints it: "⌘" on a Mac, "Ctrl" elsewhere. */
+export function dragSketchLabel(isMac: boolean = isMacPlatform()): string {
+  return formatShortcutKeys(DRAG_SKETCH_KEYS, isMac)
 }
 
 /** The copy modifier as this platform prints it: "⌥" on a Mac, "Ctrl" elsewhere. */
@@ -699,6 +726,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         return 'tool.erase'
       case 'Digit4':
         return 'tool.automate'
+      case 'Digit5':
+        return 'tool.sketch'
       case 'Digit0':
         return 'stroke.mute'
       case 'Delete':
@@ -896,6 +925,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'tool.paint':
     case 'tool.erase':
     case 'tool.automate':
+    case 'tool.sketch':
     case 'tool.drawMode':
     case 'tool.automationMode':
     case 'stroke.delete':

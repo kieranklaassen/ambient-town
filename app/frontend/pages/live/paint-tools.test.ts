@@ -41,8 +41,8 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
 }
 
 describe('PAINT_TOOLS', () => {
-  it('lists select, paint, erase and automate on the keys the keymap gives them', () => {
-    expect(PAINT_TOOLS.map((entry) => entry.tool)).toEqual(['select', 'paint', 'erase', 'automate'])
+  it('lists select, paint, erase, automate and sketch on the keys the keymap gives them', () => {
+    expect(PAINT_TOOLS.map((entry) => entry.tool)).toEqual(['select', 'paint', 'erase', 'automate', 'sketch'])
     for (const { tool, key } of PAINT_TOOLS) {
       const pressed = {
         key,

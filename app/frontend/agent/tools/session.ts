@@ -256,6 +256,12 @@ export function describeState(host: AgentHost) {
       `${proposed} proposed ${proposed === 1 ? 'stroke waits' : 'strokes wait'} on the field as ${proposed === 1 ? 'a ghost' : 'ghosts'} for the person's answer (list_proposals).`,
     )
   }
+  const sketched = host.sketches.snapshot.open.length
+  if (sketched > 0) {
+    hints.push(
+      `${sketched} ${sketched === 1 ? 'sketch is' : 'sketches are'} on the field: ${sketched === 1 ? 'a sound' : 'sounds'} drawn and not made yet (list_sketches, fill_sketch).`,
+    )
+  }
   const uploading = soundcloudHint(host)
   if (uploading) hints.push(uploading)
   return {
@@ -283,6 +289,7 @@ export function describeState(host: AgentHost) {
       strokes: strokes.length,
       strokesLeftToChance: strokes.filter((stroke) => stroke.chance < 1).length,
       proposals: proposed,
+      sketches: sketched,
       fieldRows: ROOM_ROWS,
       depth,
       ageRows: age,

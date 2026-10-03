@@ -487,12 +487,13 @@ describe('resolveShortcutAction', () => {
     }
   })
 
-  it('maps the digits 1-4 to the paint tools', () => {
+  it('maps the digits 1-5 to the paint tools', () => {
     expect(resolveShortcutAction(event({ key: '1', code: 'Digit1' }))).toBe('tool.select')
     expect(resolveShortcutAction(event({ key: '2', code: 'Digit2' }))).toBe('tool.paint')
     expect(resolveShortcutAction(event({ key: '3', code: 'Digit3' }))).toBe('tool.erase')
     expect(resolveShortcutAction(event({ key: '4', code: 'Digit4' }))).toBe('tool.automate')
-    expect(resolveShortcutAction(event({ key: '5', code: 'Digit5' }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '5', code: 'Digit5' }))).toBe('tool.sketch')
+    expect(resolveShortcutAction(event({ key: '6', code: 'Digit6' }))).toBeNull()
   })
 
   it('reads the digit row by position, whatever the layout prints on it', () => {
@@ -605,6 +606,7 @@ describe('shouldPreventDefault', () => {
       'tool.paint',
       'tool.erase',
       'tool.automate',
+      'tool.sketch',
       'tool.drawMode',
       'tool.automationMode',
       'stroke.delete',
@@ -622,9 +624,12 @@ describe('SHORTCUT_HELP', () => {
   const entry = (keys: string) => SHORTCUT_HELP.find((help) => help.keys === keys)
 
   it('lists the tool keys', () => {
-    expect(entry('1 / 2 / 3 / 4')?.description).toBe('Select, paint, erase or automate')
-    // Live has no key for these four: the sheet says they are the app's own.
-    expect(entry('1 / 2 / 3 / 4')?.own).toBe(true)
+    expect(entry('1 / 2 / 3 / 4 / 5')?.description).toBe('Select, paint, erase, automate or sketch')
+    // Live has no key for these five: the sheet says they are the app's own.
+    expect(entry('1 / 2 / 3 / 4 / 5')?.own).toBe(true)
+    // Nor for a sound drawn before it exists: the sketch key is the app's own too.
+    expect(entry('Mod+drag on the field')?.description).toMatch(/sketch a sound to be made/)
+    expect(entry('Mod+drag on the field')?.own).toBe(true)
     expect(entry('B')?.own).toBeUndefined()
   })
 

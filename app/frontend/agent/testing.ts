@@ -29,6 +29,7 @@ import { Arrangement } from '@/pages/live/arrangement'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { Proposals } from '@/pages/live/proposals'
+import { Sketches } from '@/pages/live/sketches'
 import type { SampleItem } from '@/pages/live/sample-library'
 import { ServerError, packSession, sessionName, unpackSession } from '@/pages/live/saved-sessions'
 import { packSessionFile, readSessionFile } from '@/pages/live/session-file'
@@ -113,6 +114,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const arrangement = new Arrangement()
   const made = new MadeLibrary(options.storage ?? null)
   const proposals = new Proposals()
+  const sketches = new Sketches()
   const log: string[] = []
   let engine = options.engine ?? null
   const library = options.library ?? []
@@ -525,6 +527,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     arrangement,
     made,
     proposals,
+    sketches,
     surface,
     keySurface,
     noteRouter,
@@ -845,6 +848,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       )
     },
     dropProposals: (ids, by) => void proposals.answer(ids, 'dropped', by),
+    // As on the page: the sketch goes and its stroke is laid in one commit.
+    fillSketch: (sketchId, stroke) => {
+      if (sketches.take([sketchId]).length === 0) return
+      host.ensureSound(stroke.sampleId, stroke.name, stroke.url)
+      arrangement.commit([...arrangement.strokes, stroke], 'Fill sketch')
+      page.selectedId = stroke.id
+    },
+    dropSketches: (ids) => void sketches.take(ids),
     showChannel: (channel) => {
       page.deviceChannel = channel
       showView('chain')

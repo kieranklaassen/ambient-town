@@ -223,7 +223,7 @@ export function pressureVaries(trace: PressureTrace): boolean {
 }
 
 /** Drops the points a straight line between their neighbours already draws, within `slack` of level. */
-function thinned(points: readonly AutomationPoint[], slack: number): AutomationPoint[] {
+export function thinned(points: readonly AutomationPoint[], slack: number): AutomationPoint[] {
   if (points.length <= 2) return [...points]
   const keep = new Array<boolean>(points.length).fill(false)
   keep[0] = true

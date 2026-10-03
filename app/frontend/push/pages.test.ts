@@ -267,11 +267,11 @@ describe('the piece page', () => {
       '‹ Marker',
       'Marker ›',
       'To start',
-      null,
       'Select',
       'Paint',
       'Erase',
       'Automate',
+      'Sketch',
     ])
     push.tap('upper1')
     expect(host.arrangement.snapshot.loopEnabled).toBe(false)
@@ -302,13 +302,15 @@ describe('the piece page', () => {
     expect(host.page.playheadSec).toBe(20)
     push.tap('lower3')
     expect(host.page.playheadSec).toBe(0)
-    push.tap('lower7')
-    expect(host.page.tool).toBe('erase')
     push.tap('lower8')
+    expect(host.page.tool).toBe('sketch')
+    push.tap('lower6')
+    expect(host.page.tool).toBe('erase')
+    push.tap('lower7')
     expect(host.page.tool).toBe('automate')
     script.render()
     expect(push.button('automate').rgb).toEqual(PUSH_LED_COLORS.record)
-    push.tap('lower5')
+    push.tap('lower4')
     expect(host.page.tool).toBe('select')
   })
 

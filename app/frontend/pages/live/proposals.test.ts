@@ -269,6 +269,13 @@ describe('what the toolbar says', () => {
     expect(proposalHint(noted, 'select')).toBe(
       'Claude Code: a swell into the second half. Click to hear its sound. Paint over it to keep it, erase it to drop it.',
     )
+    // The Sketch tool does neither: it says what a drag here does, then how to answer the ghost.
+    expect(proposalHint(noted, 'sketch')).toBe(
+      'Claude Code: a swell into the second half. A drag here draws a sketch. Paint over it to keep it, erase it to drop it.',
+    )
+    expect(proposalHint(noted, 'automate')).toBe(
+      'Claude Code: a swell into the second half. Paint over it to keep it, erase it to drop it.',
+    )
   })
 
   it('does not double the full stop of a note that brings its own', () => {

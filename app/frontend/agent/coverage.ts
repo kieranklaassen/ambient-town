@@ -139,7 +139,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
     title: 'Painting',
     rows: [
       { action: 'Read the field, and where each row sits in its depth', where: 'Timeline; depth ruler', tools: ['list_strokes'] },
-      { action: 'Pick the tool: select, paint, erase, automate', where: 'Paint toolbar; 1 2 3 4; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts', tools: ['set_paint_tool'] },
+      { action: 'Pick the tool: select, paint, erase, automate, sketch', where: 'Paint toolbar; 1 2 3 4 5; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts', tools: ['set_paint_tool'] },
       { action: 'Have a pen paint whatever tool is picked while a finger selects, or have both use the tool', where: 'Paint toolbar, Pencil: shown once a pen has touched the screen', tools: ['set_paint_tool'], note: 'With pencil. The pen and the hand are the person\'s own; the agent paints with add_strokes, whatever the switch says.' },
       { action: 'Pick the brush and its size', where: 'Sample row; mixer strip name; toolbar size', tools: ['set_brush'] },
       { action: 'Paint a stroke; drop a sound on the field', where: 'Timeline drag, with a mouse, a finger or a pen; drag from browser', tools: ['add_strokes'] },
@@ -165,6 +165,10 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Hear a proposed stroke\'s sound', where: 'Click a ghost with the select tool', tools: ['audition_sound'], note: 'The agent cannot hear; get_sound with analyze measures instead.' },
       { action: 'Keep a proposed stroke, or all of them', where: 'Paint over the ghost, or drag the brush across several; paint toolbar, Keep all', tools: ['resolve_proposals'], note: 'The answer is the person\'s: the agent keeps only on their word.' },
       { action: 'Drop a proposed stroke, or all of them', where: 'Erase the ghost; paint toolbar, Drop all', tools: ['resolve_proposals'] },
+      { action: 'Sketch a sound that does not exist yet: draw where it should be and how loud along the way', where: 'Sketch tool (5), a drag on the field from the sound\'s start to its end, up for loud and down for soft; with Paint, or with Select on the open field, Cmd+drag on a Mac and Ctrl+drag elsewhere; a click sketches one bar', tools: ['sketch_sound'], note: 'A sketch does not sound, is not saved and is no undo step until a sound fills it. The agent gives the line as level points.' },
+      { action: 'See the sketches on the field: what was drawn, what was said of each and how far its sound is', where: 'Dashed boxes on the field, each with its question under it', tools: ['list_sketches'] },
+      { action: 'Say what a sketch should sound like and have that sound made and put there', where: 'The sketch\'s question: write a few words, press Make or Enter; Stop halts it', tools: ['fill_sketch', 'create_sound', 'generate_sound'], note: 'The question hands the words to the agent with a brief for the sketch; the agent makes the sound and fills the sketch, which is then a stroke with the drawn line as its level: one undo step. An agent from outside is the one asked, so it calls the same tools itself. Without the agent\'s model (the static build, no key, signed out) the words pick a generated sound instead.' },
+      { action: 'Let a sketch go', where: 'The sketch\'s question, its close cell; Esc in the question', tools: ['drop_sketches'] },
     ],
   },
   {
