@@ -13,7 +13,6 @@ import type { PresetPreview } from './instrument-picker'
 import InstrumentRack, { CHAIN_PANEL, LIST_FRAME, instrumentChoices } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
-import type { DesktopApp } from './mac-app-link'
 import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixSide, type MixProps } from './mixer'
@@ -88,8 +87,6 @@ export interface PluginsProps {
   /** End the scan that is running, keeping what it found. */
   onStop: () => void
   onBufferChange: (buffer: PluginBuffer) => void
-  /** Where the Mac app is downloaded, said after the line of a host that is not there; null or left out where the site has none. */
-  desktopApp?: DesktopApp | null
 }
 
 /** The painted sound the Sound channel edits: the selected stroke's, else the brush's. */

@@ -5,7 +5,7 @@ export interface DesktopApp {
   url: string
 }
 
-/** What the info view says of the way to the Mac app, wherever the link stands. */
+/** What the info view says of the way to the Mac app. */
 export const MAC_APP_INFO =
   'Opens the page where Ambient Town for the Mac is downloaded, in a new tab. The Mac app is the same instrument in a window of its own; it also loads VST3 and Audio Unit plug-ins, takes Ableton Link, and keeps a session as a file. What is playing here carries on.'
 
