@@ -147,7 +147,7 @@ export default function FocusStrip({
     onHoldRef.current(slot, !slotsRef.current[slot]?.held)
   }
 
-  function pressSlot(event: ReactPointerEvent, slot: number) {
+  function pressSlot(event: ReactPointerEvent<HTMLElement>, slot: number) {
     if (event.button !== 0 || !slots[slot]?.sound) return
     clearTimer()
     const press: Press = { pointerId: event.pointerId, slot, x: event.clientX, y: event.clientY, timer: null, spent: false }
@@ -161,6 +161,12 @@ export default function FocusStrip({
       }, HOLD_PRESS_MS)
     }
     pressRef.current = press
+    // A mouse moved fast is off the slot before it has gone far enough to carry: its moves still come here.
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // No such pointer to hold (a press made by a script): the moves over the slot are enough.
+    }
   }
 
   function moveSlot(event: ReactPointerEvent) {

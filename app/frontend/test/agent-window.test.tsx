@@ -599,6 +599,28 @@ describe('AgentWindow docked', () => {
     return { model, onDockedChange }
   }
 
+  it('is put away while focus mode has the shell: still there, with its conversation, and not shown', () => {
+    const model = buildModel()
+    const view = render(
+      <AgentWindow model={model} storage={null} docked away canDock onDockedChange={() => {}} style={{}}>
+        <button type="button" data-testid="divider" />
+      </AgentWindow>,
+    )
+    const pane = screen.getByTestId('agent-window')
+    expect(pane.dataset.pane).toBe('docked')
+    expect(pane.hasAttribute('data-away')).toBe(true)
+    expect(pane.className.split(' ')).toContain('hidden')
+    expect(pane.className.split(' ')).not.toContain('flex')
+    view.rerender(
+      <AgentWindow model={model} storage={null} docked canDock onDockedChange={() => {}} style={{}}>
+        <button type="button" data-testid="divider" />
+      </AgentWindow>,
+    )
+    expect(screen.getByTestId('agent-window')).toBe(pane)
+    expect(pane.hasAttribute('data-away')).toBe(false)
+    expect(pane.className.split(' ')).toContain('flex')
+  })
+
   it('is a pane of the shell where the shell puts it, with its divider, and not a dialog', () => {
     dock()
     const pane = screen.getByTestId('agent-window')

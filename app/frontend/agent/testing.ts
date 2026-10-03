@@ -25,7 +25,10 @@ import { NoteRouter } from '@/audio/play-tools'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
+import { beatSecAt } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
+import { Hand } from '@/pages/live/focus-hand'
+import { scatterHand } from '@/pages/live/focus-scatter'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { Proposals } from '@/pages/live/proposals'
@@ -115,7 +118,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const made = new MadeLibrary(options.storage ?? null)
   const proposals = new Proposals()
   const sketches = new Sketches()
+  // Always the same hand: its lots are drawn by this seed.
+  const hand = new Hand(null, () => 7)
   const log: string[] = []
+  // The undo steps there were before the last throw of the hand, and how many throws there have been.
+  let lastThrow: readonly number[] | null = null
+  let throws = 0
   let engine = options.engine ?? null
   const library = options.library ?? []
   const takes = options.takes ?? []
@@ -168,6 +176,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     infoView: true,
     browserShown: true,
     barOpen: true,
+    // A window on a desktop: it can have the whole screen, and a test says when the browser refuses.
+    focus: { on: false, fullScreen: false, canFullScreen: true },
     displaySize: { size: 100, applies: false },
     shortcutsOpen: false,
     browser: { mode: 'samples', tab: 'factory' },
@@ -528,6 +538,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     made,
     proposals,
     sketches,
+    hand,
     surface,
     keySurface,
     noteRouter,
@@ -540,7 +551,20 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     soundcloudRun,
     engine: () => engine,
     state: () => ({ ...page, sounds: sounds() }),
-    settle: () => Promise.resolve(),
+    // As the page does when it is drawn again: the hand hears of the sounds there are now.
+    settle: () => {
+      hand.setSounds(
+        sounds().map(({ id, name, url, source, kind, durationSec, description }) => ({
+          id,
+          name,
+          url,
+          kind: (source === 'factory' || source === 'made') && kind ? kind : null,
+          durationSec,
+          description,
+        })),
+      )
+      return Promise.resolve()
+    },
     renderContext: () => ({
       sampleRate: engine?.context.sampleRate ?? 48_000,
       compile: compileFromDisk,
@@ -581,6 +605,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setBarOpen: (open) => {
       page.barOpen = open
+    },
+    setFocus: (on) => {
+      page.focus = { ...page.focus, on }
+      // As on the page: entering it is picking up the brush.
+      if (on) page.tool = 'paint'
+    },
+    setFullScreen: async (on) => {
+      if (!page.focus.canFullScreen) return false
+      page.focus = { ...page.focus, fullScreen: on }
+      return true
     },
     setDisplaySize: (size) => {
       page.displaySize = { ...page.displaySize, size }
@@ -856,6 +890,31 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.selectedId = stroke.id
     },
     dropSketches: (ids) => void sketches.take(ids),
+    dealHand: () => hand.deal(),
+    // As on the page: one commit, and the throw before it taken back first where that was asked for.
+    scatterHand: ({ throw: nth, again = false } = {}) => {
+      const tookBack = again && lastThrow !== null && arrangement.undoSince(lastThrow)
+      const throwNumber = nth ?? (throws += 1)
+      const before = arrangement.undoSteps
+      const laid = scatterHand({
+        sounds: hand.hand(),
+        strokes: arrangement.strokes,
+        seed: hand.snapshot.seed,
+        throw: throwNumber,
+        loopSec: LOOP_LENGTH_SEC,
+        beatSec: beatSecAt(arrangement.bpm),
+        decodedSec: () => null,
+      })
+      lastThrow = null
+      if (laid.length > 0) {
+        for (const stroke of laid) host.ensureSound(stroke.sampleId, stroke.name, stroke.url)
+        arrangement.commit([...arrangement.strokes, ...laid], 'Scatter the hand')
+        lastThrow = before
+        page.selectedId = null
+        page.transport = 'playing'
+      }
+      return { laid, again: tookBack, throw: throwNumber }
+    },
     showChannel: (channel) => {
       page.deviceChannel = channel
       showView('chain')

@@ -52,16 +52,21 @@ export function createFocusKeys(host: FocusKeysHost): FocusKeys {
     pending = null
   }
 
+  /** Asks for the screen only where it is not that already: the first press of a double press has asked. */
+  function screenTo(on: boolean) {
+    if (host.fullScreen() !== on) host.setFullScreen(on)
+  }
+
   function toggleFocus(wasFullScreen: boolean) {
     if (host.focus()) {
       host.setFocus(false)
-      host.setFullScreen(before ?? wasFullScreen)
+      screenTo(before ?? wasFullScreen)
       before = null
       return
     }
     before = wasFullScreen
     host.setFocus(true)
-    host.setFullScreen(true)
+    screenTo(true)
   }
 
   return {

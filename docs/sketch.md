@@ -25,6 +25,9 @@ brush it now sketches, and Alt is the key that leaves the grid there. For a
 stroke dragged by its body, a trim and the eraser, Cmd is what it was
 (`docs/shortcuts.md`).
 
+In focus mode (`docs/focus.md`) the Sketch tool is on the hand's bar, and a
+sketch left without words is filled by the hand: see "In focus mode" below.
+
 ## What the line means
 
 The line you draw is the stroke's level line (`drawnSketch` in
@@ -120,6 +123,16 @@ Four tools, in the strokes area (`agent/tools/sketches.ts`):
 
 `get_state` counts the sketches under `timeline.sketches` and says so in its
 hints. `set_paint_tool` takes `sketch`.
+
+## In focus mode
+
+Focus mode draws with a hand of five sounds, one of each kind. There a
+sketch need not be given words: sent without any, the hand's sound of the kind the
+sketch's shape names fills it at once (`fillSketchWith`, the same fill an
+agent's `fill_sketch` does), and the cell that sends it reads Hand while
+the words are empty. A sketch sent with words is made as described above,
+and its new sound then takes the hand's slot of its kind, unless that slot
+is held or the sound is in the hand already.
 
 ## Not checked
 

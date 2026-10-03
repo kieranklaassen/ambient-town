@@ -104,6 +104,8 @@ describe('get_state', () => {
       agentOpen: false,
       browserShown: true,
       barOpen: true,
+      focus: false,
+      fullScreen: false,
       shortcutsOpen: false,
       browserCols: 12,
       deviceRows: 7,
@@ -469,10 +471,48 @@ describe('set_layout', () => {
       agentOpen: false,
       browserShown: true,
       barOpen: true,
+      focus: false,
+      fullScreen: false,
       shortcutsOpen: true,
       browserCols: 18,
       deviceRows: 13,
     })
+  })
+
+  it('enters focus mode and leaves it, and says so in what get_state hints', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).view).toMatchObject({ focus: false, fullScreen: false })
+    expect(await call(host, 'set_layout', { focus: true })).toMatchObject({ focus: true, fullScreen: false })
+    expect(host.page.focus.on).toBe(true)
+    // Entering it is picking up the brush.
+    expect(host.page.tool).toBe('paint')
+    const state = await call(host, 'get_state')
+    expect(state.hints.some((hint: string) => hint.includes('Focus mode is on') && hint.includes('get_hand'))).toBe(true)
+    // Not named, it stays.
+    expect((await call(host, 'set_layout', { infoView: false })).focus).toBe(true)
+    expect((await call(host, 'set_layout', { focus: false })).focus).toBe(false)
+    expect((await call(host, 'get_state')).hints.some((hint: string) => hint.includes('Focus mode'))).toBe(false)
+  })
+
+  it('takes the whole screen and gives it back, and says when the browser will not', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_layout', { fullScreen: true })).toMatchObject({ fullScreen: true })
+    expect((await call(host, 'set_layout', { fullScreen: false })).fullScreen).toBe(false)
+
+    // A browser that wants a press of the person's own: the rest of the call still happens.
+    host.setFullScreen = async () => false
+    const refused = await call(host, 'set_layout', { fullScreen: true, focus: true })
+    expect(refused).toMatchObject({ fullScreen: false, focus: true })
+    expect(refused.fullScreenRefused).toContain('Shift+F')
+    // Asked for what it already is, nothing is asked of the browser.
+    expect((await call(host, 'set_layout', { fullScreen: false })).fullScreenRefused).toBeUndefined()
+
+    // Inside another page, or on a phone: refused before anything is changed.
+    host.page.focus = { on: false, fullScreen: false, canFullScreen: false }
+    const error = await refusal(host, 'set_layout', { fullScreen: true, infoView: false })
+    expect(error).toContain('cannot have the whole screen')
+    expect(error).toContain('Nothing was changed')
+    expect(host.page.infoView).toBe(true)
   })
 
   it('puts the browser away and folds the bottom bar, and leaves them alone when not named', async () => {

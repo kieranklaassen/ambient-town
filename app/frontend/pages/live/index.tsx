@@ -22,6 +22,7 @@ import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
 import { generateAndKeep } from '@/agent/tools/generating'
+import { fillSketchWith } from '@/agent/tools/sketches'
 import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
 import { beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
 import CommandPalette from './command-palette'
@@ -142,7 +143,8 @@ import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { usePlayheadSelector } from './playhead-store'
 import { Proposals, proposalHint, type Proposal, type ProposalAnswerer } from './proposals'
-import { Sketches } from './sketches'
+import type { SketchBlank } from './sketch-stroke'
+import { Sketches, sketchKind, type Sketch } from './sketches'
 import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
@@ -296,6 +298,13 @@ const AUDIO_STATUS_INFO: Record<AudioStatus, string> = {
 const BRUSH_COLOURS = 6
 /** How long the bar under the field in focus mode says what a press did. */
 const HAND_SAY_MS = 4500
+
+/** What a sketch left without words gets in focus mode: the hand answers it. */
+const HAND_ANSWERS: SketchBlank = {
+  label: 'Hand',
+  placeholder: 'Say what it is, or leave it to the hand',
+  says: 'Left empty, the hand answers: the shape you drew names a kind (short and loud at once a hit, wavering a phrase, long and level a drone, anything else a pad), and the hand\'s sound of that kind fills the sketch at once.',
+}
 
 /** What the info view says the header's meter measures. */
 const OUTPUT_LEVEL_INFO =
@@ -2644,7 +2653,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onReseed: () => arrangement.setSeed(anotherSeed(seed)),
     onExportPanel: () => setExportOpen(!exportOpen),
     onUploadPanel: () => setUploadOpen(!uploadOpen),
-    onAgent: () => agent.window.setOpen(!agent.window.open),
+    onAgent: toggleAgent,
     onStripView: setStripView,
     onFocus: () => setFocusMode(!focus.on),
     onDeal: dealHand,
@@ -2881,10 +2890,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
    * Scatter: the hand thrown onto the field (`focus-scatter.ts`), one undo
    * step, and the loop starts if it was stopped. `nth` names the throw, for
    * whoever wants the same one again; left out, each throw is a new one.
+   * Pressed again straight away the bar's cell throws the last one another
+   * way; an agent says whether it wants that (`takeBack`).
    */
-  function scatterTheHand(nth?: number) {
+  function scatterTheHand(nth?: number, takeBack = true) {
     const last = lastThrowRef.current
-    const again = last !== null && arrangement.undoSince(last.before)
+    const again = takeBack && last !== null && arrangement.undoSince(last.before)
     const throwNumber = nth ?? (throwsRef.current += 1)
     const before = arrangement.undoSteps
     const laid = scatterHand({
@@ -2933,6 +2944,67 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     } finally {
       setMakingHandSound(false)
     }
+  }
+
+  /**
+   * A sketch's question was answered. In focus mode one left without words is
+   * the hand's: the shape that was drawn names a kind, and the hand's sound of
+   * that kind fills it at once, with the line as its level. With words, or
+   * with no sound of that kind in the hand, it is made as any sketch is.
+   */
+  function askSketch(id: string, words: string) {
+    const sketch = sketches.find(id)
+    const host = agent.host()
+    if (focus.on && words.trim() === '' && sketch && host) {
+      const kind = sketchKind('', sketch, bpm)
+      const sound = hand.sound(HAND_KINDS.indexOf(kind))
+      if (sound) {
+        const label = GENERATED_KIND_LABELS[kind].toLowerCase()
+        sketches.making(id, 'Reading')
+        fillSketchWith(host, id, sound.id).then(
+          () => sayOfHand(`Sketch: ${sound.name}, the ${label} of the hand`),
+          (failure: unknown) => sketches.failed(id, failure instanceof Error ? failure.message : String(failure)),
+        )
+        return
+      }
+    }
+    sketchFill.ask(id, words)
+  }
+
+  // A sketch that was given words and has its sound: in focus mode that sound joins the hand, in the slot
+  // of its kind, so there is more to draw of what was asked for. A held slot keeps what it holds.
+  const sketchesSeen = useRef<ReadonlyMap<string, Sketch>>(new Map())
+  useEffect(() => {
+    const before = sketchesSeen.current
+    sketchesSeen.current = new Map(sketchFill.open.map((sketch) => [sketch.id, sketch]))
+    if (!focus.on) return
+    for (const [id, sketch] of before) {
+      if (sketchesSeen.current.has(id) || sketch.words === '') continue
+      const stroke = arrangement.strokes.find((entry) => entry.id === id)
+      const sound = stroke && handSounds.find((entry) => entry.id === stroke.sampleId)
+      const slot = sound?.kind ? (HAND_KINDS as readonly string[]).indexOf(sound.kind) : -1
+      if (!sound || slot < 0 || hand.snapshot.held[slot] || hand.snapshot.ids.includes(sound.id)) continue
+      if (hand.put(slot, sound.id)) {
+        sayOfHand(`${sound.name} is the ${GENERATED_KIND_LABELS[HAND_KINDS[slot]].toLowerCase()} of the hand now`)
+      }
+    }
+    // Only a sketch coming or going: the hand and the piece are read as they are then.
+  }, [sketchFill.open])
+
+  // A docked agent is put away with the other panes. Asked for in focus mode (from Find), it comes as a
+  // window over the field for as long as the mode lasts, and docks again where it was after.
+  const [agentSummoned, setAgentSummoned] = useState(false)
+  useEffect(() => {
+    if (!focus.on) setAgentSummoned(false)
+  }, [focus.on])
+  function toggleAgent() {
+    if (!layout.focus || agentPane !== 'docked') {
+      agent.window.setOpen(!agent.window.open)
+      return
+    }
+    const showing = agent.window.open && agentSummoned
+    setAgentSummoned(!showing)
+    agent.window.setOpen(!showing)
   }
 
   /** Focus mode on or off, by a control or an agent. */
@@ -2995,6 +3067,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     infoView,
     browserShown: layout.browser !== 'hidden',
     barOpen,
+    focus: { on: focus.on, fullScreen: focus.fullScreen, canFullScreen: focus.canFullScreen },
     displaySize: { size: displaySize.size, applies: displaySize.applies, restarts: displaySize.restarts },
     shortcutsOpen,
     browser: browserView,
@@ -3173,6 +3246,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setInfoView,
     setBrowserShown,
     setBarOpen,
+    setFocus: setFocusMode,
+    setFullScreen: focus.setFullScreen,
     setDisplaySize: displaySize.setSize,
     setShortcutsOpen,
     setOutsideAgent: outsideAgent.setOn,
@@ -3218,6 +3293,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     sketches,
     fillSketch,
     dropSketches: sketchFill.drop,
+    hand,
+    dealHand,
+    scatterHand: (options = {}) => scatterTheHand(options.throw, options.again === true),
     // A channel is shown as a chain: the mix gives way to it, and a folded bar opens.
     showChannel: showChain,
     changeInstrument: (id) => changeInstrument(id, AGENT_AUTHOR),
@@ -3584,7 +3662,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
 
   // In focus mode a docked agent is put away with the other panes, and is back as it was on leaving;
   // one that floats is a window of the person's own placing, and stays.
-  const agentAway = layout.focus && agentPane === 'docked'
+  const agentAway = layout.focus && agentPane === 'docked' && !agentSummoned
 
   return (
     // With the arbiter the kit's faders, mutes and effect chains write to the
@@ -3613,7 +3691,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           storage={browserStorage()}
           docked={layout.agentCols > 0 || agentAway}
           away={agentAway}
-          canDock={agentFits}
+          canDock={agentFits && !layout.focus}
           onDockedChange={(docked) => setAgentPane(docked ? 'docked' : 'floating')}
           style={paneVars({
             col: layout.timelineCol + layout.timelineCols,
@@ -3794,7 +3872,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {layout.menuBar && infoCell}
           <button
             type="button"
-            onClick={() => agent.window.setOpen(!agent.window.open)}
+            onClick={toggleAgent}
             aria-pressed={agent.window.open}
             title="The agent: ask for sounds and changes in words"
             className={`al-cell w-[60px] border-l ${agent.window.open ? 'al-cell--on' : ''}`}
@@ -4053,7 +4131,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           }
           sketches={sketchFill.open}
           onSketchDraw={(drawn) => void sketches.add(drawn)}
-          onSketchAsk={sketchFill.ask}
+          onSketchAsk={askSketch}
+          sketchBlank={layout.focus ? HAND_ANSWERS : null}
           onSketchDrop={(id) => sketchFill.drop([id])}
           onSketchStop={sketchFill.stop}
           sketchHeld={sketchFill.held}

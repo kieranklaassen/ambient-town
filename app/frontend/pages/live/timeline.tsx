@@ -65,7 +65,7 @@ import ProposedStroke from './proposed-stroke'
 import { proposalAt, proposalHint, proposalsUnderErase, type Proposal } from './proposals'
 import { readSampleDragData, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { DraggedStroke, FloatingStroke, useSampleDragGhost } from './sample-drag-ghost'
-import { SketchQuestion, SketchStroke } from './sketch-stroke'
+import { SketchQuestion, SketchStroke, type SketchBlank } from './sketch-stroke'
 import {
   SKETCH_CLICK_BEATS,
   createSketchTrace,
@@ -557,6 +557,8 @@ interface TimelineProps {
   onSketchStop?: (sketchId: string) => void
   /** Why a sketch's words go to the generator here and not to the agent's model; null where the model answers. */
   sketchHeld?: string | null
+  /** What a sketch left without words gets, where it is not a new sound: in focus mode, the hand's. */
+  sketchBlank?: SketchBlank | null
   /** How many bars the piece is: the ruler, the grid and the brace along the top of the ruler run to its end. */
   bars?: number
   /** The loop is on: the brace is lit. */
@@ -646,6 +648,7 @@ export default function Timeline({
   onSketchDrop = NO_SKETCH,
   onSketchStop = NO_SKETCH,
   sketchHeld = null,
+  sketchBlank = null,
   bars = FIELD_BARS,
   loopEnabled = true,
   onBarsChange,
@@ -1332,6 +1335,8 @@ export default function Timeline({
   // The whole room in the pane, however tall the pane is: nothing painted is ever under its edge.
   const rowPx = rowPxFor(size.height)
   const fieldPx = ROOM_ROWS * rowPx
+  // The room is whole rows tall: what is left of its pane lies under the last one.
+  const footSparePx = Math.max(0, Math.round(size.height - fieldPx))
   // The place the playhead was put shows once it has run on from there.
   const startMarked = usePlayheadSelector(playhead, (sec) => Math.abs(startSec - sec) > 0.005)
   const startPx = startSec * pxPerSec
@@ -2010,7 +2015,8 @@ export default function Timeline({
   return (
     <section
       className={`workstation-region lm-pane al-field-pane flex flex-col border-l border-al-border bg-al-chrome ${className}`}
-      style={style}
+      // What the room has left under its last whole row: in focus mode the bar on the foot takes it up.
+      style={focus && footSparePx > 0 ? { ...style, ['--al-foot-spare' as string]: `${footSparePx}px`, ['--al-foot-spare-half' as string]: `${Math.floor(footSparePx / 2)}px` } : style}
       data-testid="paint-timeline"
       data-focus={focus ? '' : undefined}
       // In focus mode it is the shell's last pane: it takes the part of a row left over at the foot.
@@ -2339,6 +2345,7 @@ export default function Timeline({
                         fieldPx={fieldPx}
                         bpm={TEMPO_BPM}
                         held={sketchHeld}
+                        blank={sketchBlank}
                         onAsk={onSketchAsk}
                         onDrop={onSketchDrop}
                         onStop={onSketchStop}

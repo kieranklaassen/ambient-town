@@ -37,6 +37,7 @@ import type { SaveState } from '@/pages/live/arrangement-storage'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
 import type { ExportNote, ExportSummary } from '@/pages/live/export-file'
 import type { ExportSettings } from '@/pages/live/export-settings'
+import type { Hand } from '@/pages/live/focus-hand'
 import type { LayerFadeDb } from '@/pages/live/layer-fade'
 import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
@@ -130,6 +131,12 @@ export interface AgentPageState {
   browserShown: boolean
   /** Whether the bottom bar is open; folded, it is one row. */
   barOpen: boolean
+  /**
+   * Focus mode: the field alone, with the hand under it. And the whole
+   * screen: whether the page has it, and whether it can here at all (not
+   * inside another page's frame, nor in a phone's browser).
+   */
+  focus: { on: boolean; fullScreen: boolean; canFullScreen: boolean }
   /**
    * How large the page is drawn, in percent, and whether that can be changed here: only on a touch screen, in a page
    * that is the whole tab or one the static build scales itself. `restarts`: a size above 100 starts the page again.
@@ -368,6 +375,8 @@ export interface AgentHost {
   readonly proposals: Proposals
   /** Sounds drawn on the field before they exist: each waits for a sound to fill it. */
   readonly sketches: Sketches
+  /** The hand: the five sounds focus mode draws with. Read after `settle()`, it knows the sounds as the page lists them. */
+  readonly hand: Hand
   /** Where MIDI control events land; its table is the MIDI map. */
   readonly surface: ControlSurface
   /** Where the computer's mapped keys land; its table is the key map. */
@@ -422,6 +431,13 @@ export interface AgentHost {
   setInfoView(shown: boolean): void
   setBrowserShown(shown: boolean): void
   setBarOpen(open: boolean): void
+  /** Focus mode on or off: what the cell at the end of the tool row and Leave do. */
+  setFocus(on: boolean): void
+  /**
+   * Asks for the whole screen, or gives it back. False where the browser
+   * refuses: it gives the screen only on a press of the person's own.
+   */
+  setFullScreen(on: boolean): Promise<boolean>
   setDisplaySize(size: DisplaySize): void
   setShortcutsOpen(open: boolean): void
   /** Looks for the local bridge an outside agent comes in over, or stops looking. */
@@ -510,6 +526,19 @@ export interface AgentHost {
   fillSketch(sketchId: string, stroke: SampleRegion): void
   /** Takes sketches off the field; one whose sound is being made stops being made. */
   dropSketches(ids: readonly string[]): void
+  /** Deal: every slot of the hand that is not held gets the next sound of its kind. */
+  dealHand(): void
+  /**
+   * Scatter: the hand thrown onto the field, in one undo step, and the loop
+   * starts if it was stopped. `again` first takes back the throw before it,
+   * where that is still the last thing done; `throw` names the throw, for the
+   * same one again. Answers with the strokes it laid.
+   */
+  scatterHand(options?: { throw?: number; again?: boolean }): {
+    laid: readonly SampleRegion[]
+    again: boolean
+    throw: number
+  }
 
   // Devices -----------------------------------------------------------------------
   showChannel(channel: DeviceChannel): void

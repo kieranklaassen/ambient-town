@@ -19,6 +19,18 @@ const SKETCH_WAITING_PX = 100
 /** How tall one row of it is: a cell. */
 const QUESTION_ROW_PX = 20
 
+/**
+ * What a sketch left without words gets, where that is not the shape and the
+ * piece deciding on a new sound: in focus mode the hand answers it.
+ */
+export interface SketchBlank {
+  /** What Make reads while the words are empty. */
+  label: string
+  placeholder: string
+  /** What happens then, in a sentence for the info view. */
+  says: string
+}
+
 /** What the question says where no model reads the words, in the room a row has. */
 export const NO_MODEL_LINE = 'No model here: the words pick a generated sound.'
 
@@ -88,6 +100,8 @@ interface SketchQuestionProps {
   bpm: number
   /** Why the words go to the generator here and not to the agent's model; null where the model answers. */
   held: string | null
+  /** What a sketch left without words gets, where it is not a new sound. */
+  blank?: SketchBlank | null
   /** The words, with Enter or Make: the sketch is to be made. */
   onAsk: (id: string, words: string) => void
   /** The sketch is let go: Esc, or its close cell. */
@@ -111,6 +125,7 @@ export function SketchQuestion({
   fieldPx,
   bpm,
   held,
+  blank = null,
   onAsk,
   onDrop,
   onStop,
@@ -143,6 +158,8 @@ export function SketchQuestion({
   const left = Math.max(0, Math.min(box.left, loopPx - width))
   const top = under ? box.top + box.height : Math.max(0, box.top - rows * QUESTION_ROW_PX)
   // The row has room for how long it is; how its level moves is on the sketch itself, and in what the info view says.
+  // With no words it is not made at all, where something else answers it.
+  const answered = blank !== null && words.trim() === ''
   const length = sketchLength(sketch.durationSec, bpm)
   const drawn = `${length}${sketch.levels.length > 0 ? `, ${sketchShape(sketch.levels)}` : ''}`
   const how =
@@ -190,14 +207,14 @@ export function SketchQuestion({
               onDrop(id)
             }}
             maxLength={SKETCH_WORDS_MAX}
-            placeholder="Describe the sound"
+            placeholder={blank?.placeholder ?? 'Describe the sound'}
             aria-label="What the sketch should sound like"
             className="al-field min-w-0 flex-1"
             data-testid="sketch-words"
             {...infoProps(
               'Describe the sound',
               infoText(
-                'Say in a few words what the sketch should sound like: a distant bell, warm low strings, rain. Left empty, the shape you drew and the piece decide.',
+                `Say in a few words what the sketch should sound like: a distant bell, warm low strings, rain. ${blank?.says ?? 'Left empty, the shape you drew and the piece decide.'}`,
                 how,
                 keysLine('Enter'),
                 'Esc lets the sketch go.',
@@ -238,16 +255,18 @@ export function SketchQuestion({
             className="al-cell al-cell--on w-10 border-l border-r-0"
             data-testid="sketch-make"
             {...infoProps(
-              'Make',
+              answered ? blank.label : 'Make',
               infoText(
-                held === null
-                  ? 'Hands the sketch and your words to the agent. Each thing it does is a step in the agent pane.'
-                  : 'Makes a generated sound for the sketch from your words and puts it there.',
+                answered
+                  ? blank.says
+                  : held === null
+                    ? 'Hands the sketch and your words to the agent. Each thing it does is a step in the agent pane.'
+                    : 'Makes a generated sound for the sketch from your words and puts it there.',
                 keysLine('Enter'),
               ),
             )}
           >
-            Make
+            {answered ? blank.label : 'Make'}
           </button>
         ) : (
           state === 'making' &&

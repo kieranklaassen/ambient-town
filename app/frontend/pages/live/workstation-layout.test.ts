@@ -12,6 +12,7 @@ import {
   DEFAULT_STRIP_VIEW,
   DEFAULT_VIEW_ROWS,
   FALLBACK_LAYOUT,
+  FOCUS_STORAGE_KEY,
   FOLDED_DEVICE_ROWS,
   HEADER_ROWS,
   INFO_STRIP_ROWS,
@@ -459,5 +460,87 @@ describe('a small screen', () => {
   it('falls back with the browser put away when the shell has not been measured', () => {
     const layout = layoutWorkstation({ widthPx: 0, heightPx: 0, cellPx: 20 }, { browserCols: 12, deviceRows: 6, browser: false })
     expect(layout).toEqual({ ...FALLBACK_LAYOUT, browser: 'hidden', timelineCol: 1, timelineCols: FALLBACK_LAYOUT.colCount })
+  })
+})
+
+describe('focus mode', () => {
+  const screens = {
+    desktop: { widthPx: 1440, heightPx: 900, cellPx: 20 },
+    ipad: { widthPx: 1180, heightPx: 820, cellPx: 20 },
+    phone: { widthPx: 393, heightPx: 740, cellPx: 20 },
+    phoneOnItsSide: { widthPx: 852, heightPx: 360, cellPx: 20 },
+  }
+
+  it('gives the field the whole shell on any screen: no top bar, browser, agent, bottom bar or status bar', () => {
+    for (const [name, size] of Object.entries(screens)) {
+      const layout = layoutWorkstation(size, {
+        browserCols: 12,
+        deviceRows: DEFAULT_DEVICE_ROWS,
+        agentCols: DEFAULT_AGENT_COLS,
+        infoView: true,
+        headerRows: 2,
+        focus: true,
+      })
+      expect(layout.focus, name).toBe(true)
+      expect(layout, name).toMatchObject({
+        headerRows: 0,
+        statusRows: 0,
+        deviceRows: 0,
+        barSideRows: 0,
+        infoRows: 0,
+        infoCols: 0,
+        agentCols: 0,
+        browser: 'hidden',
+        barOpen: false,
+        timelineCol: 1,
+        contentStart: 1,
+      })
+      expect(layout.timelineCols, name).toBe(layout.colCount)
+      expect(layout.contentRows, name).toBe(layout.rowCount)
+      // What is put away starts past the last row, so nothing of it is on the grid.
+      expect(layout.deviceStart, name).toBe(layout.rowCount + 1)
+      expect(layout.statusStart, name).toBe(layout.rowCount + 1)
+    }
+  })
+
+  it('still says what kind of screen it is, for the bar under the field', () => {
+    const intent = { browserCols: 12, deviceRows: 6, focus: true }
+    expect(layoutWorkstation(screens.desktop, intent)).toMatchObject({ narrow: false, short: false })
+    expect(layoutWorkstation(screens.phone, intent)).toMatchObject({ narrow: true, short: false })
+    expect(layoutWorkstation(screens.phoneOnItsSide, intent)).toMatchObject({ narrow: false, short: true })
+  })
+
+  it('fits a shell too small for the full layout', () => {
+    const tiny = { widthPx: 300, heightPx: 120, cellPx: 20 }
+    expect(layoutWorkstation(tiny, { browserCols: 12, deviceRows: 6 }).focus).toBe(false)
+    const focused = layoutWorkstation(tiny, { browserCols: 12, deviceRows: 6, focus: true })
+    expect(focused.focus).toBe(true)
+    expect(focused.contentRows).toBe(6)
+  })
+
+  it('is off unless asked for, and the layout is what it was', () => {
+    const size = screens.desktop
+    const plain = layoutWorkstation(size, { browserCols: 12, deviceRows: 6 })
+    expect(plain.focus).toBe(false)
+    expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, focus: false })).toEqual(plain)
+    expect(FALLBACK_LAYOUT.focus).toBe(false)
+  })
+
+  it('falls back, still in focus, before the shell is measured', () => {
+    const layout = layoutWorkstation({ widthPx: 0, heightPx: 0, cellPx: 20 }, { browserCols: 12, deviceRows: 6, focus: true })
+    expect(layout.focus).toBe(true)
+    expect(layout.headerRows).toBe(0)
+    expect(layout.browser).toBe('hidden')
+  })
+
+  it('is kept as a switch of its own, unset until it has been switched by hand', () => {
+    const kept = storage()
+    expect(readStoredSwitch(kept, FOCUS_STORAGE_KEY)).toBeNull()
+    storeSwitch(kept, FOCUS_STORAGE_KEY, true)
+    expect(kept.items.get('ambient-live.focus')).toBe('on')
+    expect(readStoredSwitch(kept, FOCUS_STORAGE_KEY)).toBe(true)
+    storeSwitch(kept, FOCUS_STORAGE_KEY, false)
+    expect(kept.items.get('ambient-live.focus')).toBe('off')
+    expect(readStoredSwitch(kept, FOCUS_STORAGE_KEY)).toBe(false)
   })
 })

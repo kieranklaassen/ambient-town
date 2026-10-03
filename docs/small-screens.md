@@ -14,6 +14,8 @@ The shell is laid out in 20px cells (`workstation-layout.ts`). Two things make a
 
 An iPad on its own, upright or on its side, is neither: it has the desktop shell.
 
+That shell is what Leave brings back. A touch screen opens in **focus mode** (`docs/focus.md`): the field alone, with a bar of five sounds to draw with on the foot, in one row on an iPad on its side and two on an upright iPad and on a phone. Leave, the last cell of that bar, shows the shell described here, and the app opens with it from then on.
+
 Two switches are on every screen, with Live's keys: the browser (Mod+Alt+B) and the bottom bar's fold (Mod+Alt+L). An agent has both in `set_layout` (`browserShown`, `barOpen`).
 
 A new cell in the top bar needs nothing for a phone: it lands in the menu. Give it `data-lead=""` only if it has to stay in the one row.

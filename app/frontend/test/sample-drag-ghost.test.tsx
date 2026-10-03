@@ -142,14 +142,16 @@ function Field({
   dragged,
   decodedSec = null,
   onDropBeside,
+  onPointerDrop,
 }: {
   dragged: DraggedSample | null
   decodedSec?: number | null
   onDropBeside?: (event: DragEvent, place: DropPlace) => void
+  onPointerDrop?: (place: DropPlace | null) => void
 }) {
   const laneRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<HTMLDivElement>(null)
-  const carried = useSampleDragGhost({ dragged, decodedSec, laneRef, viewRef, rowPx: ROW_PX, onDropBeside })
+  const carried = useSampleDragGhost({ dragged, decodedSec, laneRef, viewRef, rowPx: ROW_PX, onDropBeside, onPointerDrop })
   const stroke = carried.stroke
   return (
     <div className="workstation-shell" data-testid="shell">
@@ -374,5 +376,72 @@ describe('a sample let go beside the field', () => {
     expect(send('dragover', document.body, 70, 255).defaultPrevented).toBe(false)
     send('drop', document.body, 70, 255)
     expect(onDropBeside).not.toHaveBeenCalled()
+  })
+})
+
+// A sound carried off the hand of focus mode: no drag of the browser's, but a pointer held down and moved.
+const CARRIED: DraggedSample = { ...DRAGGED, byPointer: true }
+const point = (type: 'pointermove' | 'pointerup' | 'pointercancel', clientX: number, clientY: number) =>
+  act(() => void document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY })))
+
+describe('a sound carried by a pointer held down', () => {
+  it('hangs from the pointer off the field and stands on the grid over it', () => {
+    showField({ dragged: CARRIED })
+    expect(hanging()!.style.visibility).toBe('hidden')
+    point('pointermove', 20, 300)
+    expect(hanging()!.style.transform).toBe('translate(20px, 290px)')
+    expect(hanging()!.style.visibility).toBe('visible')
+    point('pointermove', 266, 255)
+    expect(hanging()).toBeNull()
+    expect(onField()!.dataset.start).toBe('8.5')
+    expect(onField()!.dataset.row).toBe('10')
+  })
+
+  it('lands only on the field itself: the hand it came from lies right under the field\'s edge', () => {
+    showField({ dragged: CARRIED })
+    // Just under the field, where the bar is: a drag of the browser's would still land here.
+    point('pointermove', 266, 531)
+    expect(onField()).toBeNull()
+    expect(hanging()).not.toBeNull()
+    point('pointermove', 99, 255)
+    expect(onField()).toBeNull()
+    point('pointermove', 100, 529)
+    expect(onField()!.dataset.row).toBe('22')
+  })
+
+  it('is let go on the field at the place it stood, and off it nowhere', () => {
+    const onPointerDrop = vi.fn<(place: DropPlace | null) => void>()
+    showField({ dragged: CARRIED, onPointerDrop })
+    point('pointermove', 266, 255)
+    point('pointerup', 266, 255)
+    expect(onPointerDrop).toHaveBeenCalledExactlyOnceWith({ startSec: 8.5, row: 10 })
+    point('pointerup', 266, 560)
+    expect(onPointerDrop).toHaveBeenLastCalledWith(null)
+    // A touch the browser took away lands nowhere either.
+    point('pointercancel', 266, 255)
+    expect(onPointerDrop).toHaveBeenLastCalledWith(null)
+    expect(onPointerDrop).toHaveBeenCalledTimes(3)
+  })
+
+  it('follows no drag of the browser\'s meanwhile, and a drag of the browser\'s follows no pointer', () => {
+    const onPointerDrop = vi.fn<(place: DropPlace | null) => void>()
+    const view = showField({ dragged: CARRIED, onPointerDrop })
+    dragTo(266, 255)
+    expect(onField()).toBeNull()
+    view.rerender(<Field dragged={DRAGGED} onPointerDrop={onPointerDrop} />)
+    point('pointermove', 266, 255)
+    expect(onField()).toBeNull()
+    point('pointerup', 266, 255)
+    expect(onPointerDrop).not.toHaveBeenCalled()
+  })
+
+  it('is gone when the carry ends', () => {
+    const view = showField({ dragged: CARRIED })
+    point('pointermove', 266, 255)
+    view.rerender(<Field dragged={null} />)
+    expect(onField()).toBeNull()
+    expect(hanging()).toBeNull()
+    point('pointermove', 266, 255)
+    expect(onField()).toBeNull()
   })
 })

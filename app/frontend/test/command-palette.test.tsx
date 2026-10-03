@@ -320,6 +320,10 @@ describe('usePaletteCommands', () => {
       onExportPanel: vi.fn(),
       onUploadPanel: vi.fn(),
       onAgent: vi.fn(),
+      onFocus: vi.fn(),
+      onDeal: vi.fn(),
+      onScatter: vi.fn(),
+      onNewInHand: vi.fn(),
       onStripView: vi.fn(),
       loopEnabled: true,
       strokeSelected: true,
@@ -370,6 +374,10 @@ describe('usePaletteCommands', () => {
       'Show or hide the export panel',
       'Show or hide the upload panel',
       'Show or hide the agent',
+      'Focus mode on or off',
+      'Deal the hand: five other sounds',
+      'Scatter the hand onto the field',
+      'New sound in the hand',
       'Show the mix in the bottom bar',
       'Show the chain in the bottom bar',
     ])
@@ -391,6 +399,10 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Show or hide the export panel').run()
     byTitle(list, 'Show or hide the upload panel').run()
     byTitle(list, 'Show or hide the agent').run()
+    byTitle(list, 'Focus mode on or off').run()
+    byTitle(list, 'Deal the hand: five other sounds').run()
+    byTitle(list, 'Scatter the hand onto the field').run()
+    byTitle(list, 'New sound in the hand').run()
     byTitle(list, 'Show the mix in the bottom bar').run()
     byTitle(list, 'Show the chain in the bottom bar').run()
     expect(page.onShortcut).toHaveBeenCalledWith('loop.toggle')
