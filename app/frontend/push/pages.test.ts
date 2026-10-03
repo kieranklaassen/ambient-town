@@ -513,6 +513,24 @@ describe('recording and keeping', () => {
     expect(said(made)).toBe('The live input could not be opened. The Input tab says why.')
   })
 
+  it('says why even where the page only shows a refusal once it has drawn again', async () => {
+    const made = await rig()
+    const { push, host } = made
+    // The page in a browser: the refusal is in its state, and reads back after the next render.
+    let refusal: string | null = null
+    host.startRecording = async () => {
+      refusal = 'The microphone is not allowed on this page.'
+    }
+    host.settle = async () => {
+      if (refusal) host.page.recording = { state: 'idle', error: refusal }
+      refusal = null
+    }
+    push.tap('device')
+    push.tap('record')
+    await settle()
+    expect(said(made)).toBe('The microphone is not allowed on this page.')
+  })
+
   it('records under a foot with the second pedal', async () => {
     const made = await rig()
     const { device, host } = made

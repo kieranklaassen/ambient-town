@@ -565,9 +565,12 @@ export class PushScript {
     if (page.state().recording.state === 'idle') {
       page
         .startRecording()
+        // A refusal is the page's own state: it reads back once the page has drawn again.
+        .then(() => page.settle())
         .then(() => {
-          const { error } = page.state().recording
-          if (error) this.say(error)
+          const { recording, input } = page.state()
+          const why = recording.error ?? (recording.state === 'idle' ? input.error : null)
+          if (why) this.say(why)
         })
         .catch(failed)
     } else void page.stopRecording().catch(failed)
