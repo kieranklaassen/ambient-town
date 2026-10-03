@@ -61,6 +61,7 @@ describe('get_state', () => {
       strokes: 0,
       strokesLeftToChance: 0,
       proposals: 0,
+      sketches: 0,
       fieldRows: 24,
       depth: 1,
       ageRows: 0,

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-194 things a person can do: 185 an agent can do too, through 130 tools, and 9 only a person can.
+198 things a person can do: 189 an agent can do too, through 134 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -358,7 +358,7 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Read the field, and where each row sits in its depth | Timeline; depth ruler | `list_strokes` |  |
-| Pick the tool: select, paint, erase, automate | Paint toolbar; 1 2 3 4; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts | `set_paint_tool` |  |
+| Pick the tool: select, paint, erase, automate, sketch | Paint toolbar; 1 2 3 4 5; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts | `set_paint_tool` |  |
 | Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | Paint toolbar, Pencil: shown once a pen has touched the screen | `set_paint_tool` | With pencil. The pen and the hand are the person's own; the agent paints with add_strokes, whatever the switch says. |
 | Pick the brush and its size | Sample row; mixer strip name; toolbar size | `set_brush` |  |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
@@ -384,6 +384,10 @@ message.
 | Hear a proposed stroke's sound | Click a ghost with the select tool | `audition_sound` | The agent cannot hear; get_sound with analyze measures instead. |
 | Keep a proposed stroke, or all of them | Paint over the ghost, or drag the brush across several; paint toolbar, Keep all | `resolve_proposals` | The answer is the person's: the agent keeps only on their word. |
 | Drop a proposed stroke, or all of them | Erase the ghost; paint toolbar, Drop all | `resolve_proposals` |  |
+| Sketch a sound that does not exist yet: draw where it should be and how loud along the way | Sketch tool (5), a drag on the field from the sound's start to its end, up for loud and down for soft; with Paint, or with Select on the open field, Cmd+drag on a Mac and Ctrl+drag elsewhere; a click sketches one bar | `sketch_sound` | A sketch does not sound, is not saved and is no undo step until a sound fills it. The agent gives the line as level points. |
+| See the sketches on the field: what was drawn, what was said of each and how far its sound is | Dashed boxes on the field, each with its question under it | `list_sketches` |  |
+| Say what a sketch should sound like and have that sound made and put there | The sketch's question: write a few words, press Make or Enter; Stop halts it | `fill_sketch`, `create_sound`, `generate_sound` | The question hands the words to the agent with a brief for the sketch; the agent makes the sound and fills the sketch, which is then a stroke with the drawn line as its level: one undo step. An agent from outside is the one asked, so it calls the same tools itself. Without the agent's model (the static build, no key, signed out) the words pick a generated sound instead. |
+| Let a sketch go | The sketch's question, its close cell; Esc in the question | `drop_sketches` |  |
 
 ### Mixing
 
@@ -608,6 +612,10 @@ message.
 | `propose_strokes` | Propose strokes |  |
 | `list_proposals` | Read the proposals | reads only |
 | `resolve_proposals` | Keep or drop proposals |  |
+| `sketch_sound` | Sketch a sound to be made |  |
+| `list_sketches` | Read the sketches | reads only |
+| `fill_sketch` | Fill a sketch with a sound |  |
+| `drop_sketches` | Let sketches go |  |
 
 ### Mixing
 

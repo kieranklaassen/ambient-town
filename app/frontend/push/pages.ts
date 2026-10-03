@@ -1109,8 +1109,9 @@ export class PushPages {
     bottom[0] = { label: '‹ Marker', press: () => this.stepMarker(page, -1), does: 'Sends the playhead to the marker before it' }
     bottom[1] = { label: 'Marker ›', press: () => this.stepMarker(page, 1), does: 'Sends the playhead to the next marker' }
     bottom[2] = { label: 'To start', press: () => page.seek(0), does: 'Sends the playhead to the start of the piece' }
+    // The tools take the right end of the row, however many there are.
     PAINT_TOOLS.forEach((tool, i) => {
-      bottom[4 + i] = {
+      bottom[bottom.length - PAINT_TOOLS.length + i] = {
         label: tool.label,
         on: state.tool === tool.tool,
         press: () => page.setTool(tool.tool),

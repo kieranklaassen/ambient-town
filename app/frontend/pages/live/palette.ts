@@ -112,6 +112,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'tool.paint': { title: 'Paint tool', group: TOOLS, words: 'draw pencil brush' },
   'tool.erase': { title: 'Erase tool', group: TOOLS, words: 'rubber' },
   'tool.automate': { title: 'Automate tool', group: TOOLS, words: 'automation level curve' },
+  'tool.sketch': { title: 'Sketch tool', group: TOOLS, words: 'draw describe make sound agent magic' },
   'view.follow': { title: 'Follow on or off', group: VIEW, words: 'scroll playhead' },
   'view.zoomIn': { title: 'Zoom in', group: VIEW, words: 'timeline closer' },
   'view.zoomOut': { title: 'Zoom out', group: VIEW, words: 'timeline further' },

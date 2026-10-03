@@ -51,6 +51,7 @@ const EVERY_ACTION: Record<ShortcutAction, true> = {
   'tool.paint': true,
   'tool.erase': true,
   'tool.automate': true,
+  'tool.sketch': true,
   'tool.drawMode': true,
   'tool.automationMode': true,
   'stroke.delete': true,

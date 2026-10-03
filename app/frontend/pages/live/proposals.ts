@@ -197,7 +197,7 @@ export function proposedLabel(count: number): string {
 }
 
 /** The hint line over a ghost: who proposed it, why, and what the tool in hand does to it. */
-export function proposalHint(proposal: Proposal, tool: 'select' | 'paint' | 'erase' | 'automate'): string {
+export function proposalHint(proposal: Proposal, tool: 'select' | 'paint' | 'erase' | 'automate' | 'sketch'): string {
   // The note is the agent's own; its full stop, if it brought one, would double up.
   const note = proposal.note?.replace(/[.\s]+$/, '')
   const said = note ? `${proposal.by}: ${note}` : `Proposed by ${proposal.by}`
@@ -208,6 +208,8 @@ export function proposalHint(proposal: Proposal, tool: 'select' | 'paint' | 'era
         ? 'Click or drag over it to drop it.'
         : tool === 'select'
           ? 'Click to hear its sound. Paint over it to keep it, erase it to drop it.'
-          : 'Paint over it to keep it, erase it to drop it.'
+          : tool === 'sketch'
+            ? 'A drag here draws a sketch. Paint over it to keep it, erase it to drop it.'
+            : 'Paint over it to keep it, erase it to drop it.'
   return `${said}. ${act}`
 }
