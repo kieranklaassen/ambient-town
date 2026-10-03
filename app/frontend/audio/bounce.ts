@@ -720,13 +720,17 @@ function checkInstrument(registry: DeviceRegistry, state: InstrumentState): void
  * stops and says so, as it does for an effect, rather than rendering a
  * silent stand-in.
  */
-async function applyInstrument(offline: LiveEngine, state: InstrumentState): Promise<void> {
+async function applyInstrument(
+  offline: LiveEngine,
+  state: InstrumentState,
+  made: Device[],
+): Promise<void> {
   const { engine, context } = offline
   const device = offline.synth.device
   if (isMissingNativeDevice(device)) throw new Error(`The export stopped: ${device.notice}`)
-  for (const effect of await createEffects(engine.devices, context, state.effects)) {
-    offline.synth.strip.addInsert(effect)
-  }
+  const effects = await createEffects(engine.devices, context, state.effects)
+  made.push(...effects)
+  for (const effect of effects) offline.synth.strip.addInsert(effect)
   if (state.sample) {
     await engine.samples.load(String(state.sample.id), state.sample.buffer)
     offline.setInstrumentSample(state.sample.id)
@@ -737,31 +741,35 @@ async function applyInstrument(offline: LiveEngine, state: InstrumentState): Pro
  * Makes `offline`, a freshly built engine, the mix that was captured; the
  * plate's values and the Master fader go in when it is built, from its document. The instrument is set up only when
  * `withInstrument` says something will play it.
+ *
+ * The effects are put on the strips by hand, and a strip does not dispose its
+ * inserts: each one made is added to `made`, for the caller to dispose when
+ * the render is done, also when this throws half-way.
  */
 export async function applyMix(
   offline: LiveEngine,
   mix: MixState,
   withInstrument = false,
+  made: Device[] = [],
 ): Promise<void> {
   const { engine, context } = offline
+  const make = async (effects: readonly DeviceState[]): Promise<Device[]> => {
+    const devices = await createEffects(engine.devices, context, effects)
+    made.push(...devices)
+    return devices
+  }
   offline.plate.bypass = mix.plateBypass
   // The document first: nothing changes it after this, so what is added to
   // the strips by hand below is not something a later render would take off.
   await arrange(offline, mix.brushes, withInstrument ? mix.instrument.fadeIn : undefined)
-  for (const device of await createEffects(engine.devices, context, mix.masterEffects)) {
-    engine.master.addInsert(device)
-  }
-  for (const device of await createEffects(engine.devices, context, mix.clips.effects)) {
-    offline.clips.strip.addInsert(device)
-  }
+  for (const device of await make(mix.masterEffects)) engine.master.addInsert(device)
+  for (const device of await make(mix.clips.effects)) offline.clips.strip.addInsert(device)
   for (const brush of mix.brushes) {
     const { track } = brushOf(offline, brush.sampleId)
-    for (const device of await createEffects(engine.devices, context, brush.effects)) {
-      track.strip.addInsert(device)
-    }
+    for (const device of await make(brush.effects)) track.strip.addInsert(device)
     if (brush.buffer) await engine.samples.load(String(brush.sampleId), brush.buffer)
   }
-  if (withInstrument) await applyInstrument(offline, mix.instrument)
+  if (withInstrument) await applyInstrument(offline, mix.instrument, made)
   // Mixer settings last: a strip that joins after a solo is gated with the
   // usual ramp, and every track exists by now.
   if (withInstrument) applyStrip(offline.synth.strip, mix.instrument.strip)
@@ -1134,6 +1142,8 @@ export async function renderBounce(
     : null
 
   const built: { offline?: LiveEngine } = {}
+  // The effects the render makes by hand, which no strip disposes.
+  const made: Device[] = []
   let failure: unknown = null
   const hold = options.hold ?? holdRender((error) => (failure ??= error))
   try {
@@ -1162,7 +1172,7 @@ export async function renderBounce(
           new ScoreDocument(onePassScore(mix, playing ? mix.instrument : undefined)),
         )
         built.offline = offline
-        await applyMix(offline, mix, playing)
+        await applyMix(offline, mix, playing, made)
         await scheduleNotes(offline, events, durationSec, hold)
       },
     })
@@ -1194,8 +1204,12 @@ export async function renderBounce(
     }
   } finally {
     if (ticking !== null) clearInterval(ticking)
-    // Also on a failed build, so nothing it made is left behind.
+    // Also on a failed build, so nothing it made is left behind. A render's
+    // context never runs again, so a device that is not disposed keeps its
+    // memory for as long as the page lives, and a browser has room for about
+    // 120 of them: past that an effect cannot start and the file is silent.
     built.offline?.dispose()
+    for (const device of made) device.dispose()
   }
 }
 
