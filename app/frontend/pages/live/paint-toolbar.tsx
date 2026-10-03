@@ -116,7 +116,7 @@ interface PaintToolbarProps {
   compact?: boolean;
   /** The piece's seed, a cell among the piece's settings; left out, the bar has none (a small screen keeps it in the menu). */
   seed?: ReactNode;
-  /** What is in view, at the end of the row: focus mode's cell, and where there is room Follow and the zoom; left out, the bar has none. */
+  /** What is in view, at the end of the row: Follow and the zoom where there is room, and focus mode's cell on a screen with no status bar; left out, the bar has none. */
   view?: ReactNode;
   /**
    * The pencil: whether a pen has been seen this visit, and whether it paints

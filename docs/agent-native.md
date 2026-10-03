@@ -269,7 +269,7 @@ message.
 | Fold the bottom bar down to one row, and open it again | Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot | `set_layout` |  |
 | Draw the whole page larger on a touch screen, for a finger | Settings menu, Size (on a touch screen) | `set_layout` |  |
 | Go full screen, and back to the window | Shift+F; F with the computer keyboard off; Find | `set_layout` | With fullScreen. A browser gives the whole screen only on a press of the person's own: where it refuses, the answer says so and the person presses Shift+F. |
-| Enter focus mode, the field alone with a hand of five sounds under it, and leave it | Shift+F twice; the cell at the end of the tool row; Find; in focus mode, Leave or Esc. A phone and an iPad start in it | `set_layout` | With focus. The panes come back as they were. |
+| Enter focus mode, the field alone with a hand of five sounds under it, and leave it | Shift+F twice; the Focus cell in the status bar (the tool row on a small screen); Find; in focus mode, Leave or Esc. A phone and an iPad start in it | `set_layout` | With focus. The panes come back as they were. |
 | Find anything the app can do by its name, and do it or read where it is done | Mod+K; status bar, Find | `find_tools` | find_tools is the agent's way to the same list: it searches these rows by the words for a thing and answers with the tool that does it. |
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |

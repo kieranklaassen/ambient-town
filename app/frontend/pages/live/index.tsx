@@ -4319,8 +4319,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                   <FocusCell on={focus.on} onChange={setFocusMode} className="border-l border-r-0" />
                 ) : (
                   <>
-                    <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />
-                    <FollowCell follow={followState} onToggle={toggleFollow} />
+                    {/* The row is full at 1280 px: the way into focus mode is in the status bar, and here only where there is none. */}
+                    {layout.statusRows === 0 && <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
+                    <FollowCell follow={followState} onToggle={toggleFollow} className={layout.statusRows === 0 ? '' : 'al-gap'} />
                     <ZoomCells zoom={zoom} onZoomChange={changeZoom} bars={bars} lead={false} />
                   </>
                 )
@@ -4502,6 +4503,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             hintIsHover={strokeHover !== null || proposalHover !== null}
             mixShown={stripView === 'mix'}
             onMixShownChange={(shown) => setStripView(shown ? 'mix' : 'chain')}
+            view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
           >
             {perfCell}
             {mapCells}

@@ -14,7 +14,8 @@ keep what you like and paint over the rest.
 - **Shift+F**, twice quickly: focus mode, on the whole screen. Twice again
   leaves both. Once is full screen only, and once again gives the window
   back (see "The key" below).
-- The **Focus** cell at the end of the tool row, and **Focus mode on or
+- The **Focus** cell in the status bar, beside Mix (on a small screen, which
+  has no status bar, at the end of the tool row), and **Focus mode on or
   off** in Find (Mod+K), where Deal, Scatter and New are too.
 - **Leave**, the last cell of the hand's bar, and **Esc**, bring the rest
   of the app back as it was. The piece stays as it is.
@@ -88,8 +89,9 @@ own full screen and knows nothing of this key.
 
 | Width of the field | The bar |
 |---|---|
-| 948 px and more | One row: Play, Any, the five slots, then Deal to Leave |
-| Under 948 px (an iPad upright) | Two rows: the sounds over the rest, which fills its row |
+| 1340 px and more | One row: Play, Any, the five slots, then Deal to Leave |
+| 1000 to 1340 px (an iPad on its side) | The same row; a name that does not fit on one line has two. Under 1100 px the cells with a word are a little narrower |
+| Under 1000 px (an iPad upright) | Two rows: the sounds over the rest, which fills its row |
 | Under 720 px (a phone) | Two rows; the tools are glyphs, a slot has an icon over two short lines of its name and no Hold cell (press and hold the slot instead) |
 
 A row is two cells of the grid tall (40 px). The field is whole rows tall,
