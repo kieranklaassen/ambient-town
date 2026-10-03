@@ -17,4 +17,9 @@ class DownloadsController < InertiaController
         commit: build.commit.to_s.first(7).presence, chips: build.chips, notarized: build.notarized,
         published_at: build.published_at.iso8601 }
     end
+
+    # Someone sent a link to this page is brought back to it by the password.
+    def after_early_access_url
+      download_url
+    end
 end

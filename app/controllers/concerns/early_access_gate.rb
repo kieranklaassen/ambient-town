@@ -28,9 +28,8 @@ module EarlyAccessGate
       !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access]) || find_session_by_token.present?
     end
 
-    # A page goes to the one that asks for the password, which brings its visitor
-    # back here once they have given it. A fetch has no use for that redirect and
-    # is told in words the page can show.
+    # A page goes to the one that asks for the password. A fetch has no use for
+    # that redirect and is told in words the page can show.
     def request_early_access
       respond_to do |format|
         format.html do
@@ -41,9 +40,10 @@ module EarlyAccessGate
       end
     end
 
-    # Where a visitor who was asked for the password here goes once they have given it.
+    # Where a visitor who was asked for the password here goes once they have
+    # given it: the instrument, unless the controller names a page of its own.
+    # The last page asked for decides, so one that names none forgets the rest.
     def after_early_access_url
-      request.url
     end
 
     def device_token?

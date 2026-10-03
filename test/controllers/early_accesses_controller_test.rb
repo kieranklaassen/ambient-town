@@ -68,13 +68,24 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "the password leads back to the page that was asked for" do
+  test "the password leads back to the download page for someone who asked for it, and only then" do
     with_early_access do
-      get new_session_path
+      get download_path
       assert_redirected_to new_early_access_path
 
       post early_access_path, params: { password: PASSWORD }
-      assert_redirected_to new_session_url
+      assert_redirected_to download_url
+
+      post early_access_path, params: { password: PASSWORD }
+      assert_redirected_to root_url
+    end
+  end
+
+  test "the last page asked for decides where the password leads" do
+    with_early_access do
+      get download_path
+      get new_session_path
+      assert_redirected_to new_early_access_path
 
       post early_access_path, params: { password: PASSWORD }
       assert_redirected_to root_url
