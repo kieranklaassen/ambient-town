@@ -20,7 +20,7 @@ import { PUSH_LED_COLORS } from './colors'
 import { PushConnection, type PushMidiAccess } from './connection'
 import type { PushSettings } from './model'
 import type { PushCanvas } from './screen'
-import { PushScript } from './script'
+import { PushScript, type PushHands } from './script'
 
 /** The chord control over a test page: the page's state, and edits through its own functions. */
 export function testChordTools(host: TestHost): ChordTools {
@@ -54,12 +54,26 @@ export function testChordTools(host: TestHost): ChordTools {
   }
 }
 
+/** The person's hand over a test page: straight onto the engine, in nobody's name. */
+export function testHands(host: TestHost): PushHands {
+  return {
+    changeInstrument: (id) => void host.engine()?.setInstrument(id),
+    loadPreset: (preset) => void host.engine()?.loadPreset(preset),
+    loadChain: (chain) => {
+      const { deviceChannel, activeSound } = host.state()
+      void host.engine()?.loadChain(deviceChannel, chain, activeSound?.sampleId ?? null)
+    },
+  }
+}
+
 export interface PushRig extends AudioTestHost {
   push: VirtualPush
   device: PushDevice
   script: PushScript
   /** The settings the script last asked to have stored. */
   stored: PushSettings[]
+  /** The script's clock: what it says for a moment and its taps are timed by it. */
+  clock: { ms: number }
 }
 
 /** A Push plugged into a page whose audio runs, opened and with the script on it. */
@@ -74,12 +88,13 @@ export async function createPushRig(
   const device = new PushDevice({ ...ports, replyTimeoutMs: 20 })
   await device.open({ colors: PUSH_LED_COLORS, touchStrip: { hostLeds: true } })
   const stored: PushSettings[] = []
+  const clock = { ms: 0 }
   const script = new PushScript(
     device,
-    { page: () => audio.host, chords: () => testChordTools(audio.host) },
-    { settings, onSettingsChange: (next) => stored.push(next) },
+    { page: () => audio.host, chords: () => testChordTools(audio.host), hands: () => testHands(audio.host) },
+    { settings, onSettingsChange: (next) => stored.push(next), now: () => clock.ms },
   )
-  return { ...audio, push, device, script, stored }
+  return { ...audio, push, device, script, stored, clock }
 }
 
 // The connection -----------------------------------------------------------------
@@ -115,7 +130,11 @@ export async function createConnectionRig(
   const ticks: (() => void)[] = []
   const drawn = recorder()
   const connection = new PushConnection({
-    host: { page: () => audio.host, chords: () => testChordTools(audio.host) },
+    host: {
+      page: () => audio.host,
+      chords: () => testChordTools(audio.host),
+      hands: () => testHands(audio.host),
+    },
     storage,
     requestMidiAccess: (request) => {
       asked.push(request)

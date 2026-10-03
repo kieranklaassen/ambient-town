@@ -1439,6 +1439,16 @@ export class Arrangement {
     return this.document.history.undoStack.map((entry) => entry.seq)
   }
 
+  /** What the next undo would take back, as its step was named; null when it has no name or there is none. */
+  get undoLabel(): string | null {
+    return this.document.history.peekUndo()?.label ?? null
+  }
+
+  /** What the next redo would bring back. */
+  get redoLabel(): string | null {
+    return this.canRedo ? (this.document.history.peekRedo()?.label ?? null) : null
+  }
+
   undo(): boolean {
     this.endGesture()
     this.controlTurn = null

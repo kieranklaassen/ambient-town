@@ -4,6 +4,7 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import type { AgentHost } from '@/agent/host'
 import { PushConnection, type PushStatus } from '@/push/connection'
+import type { PushHands } from '@/push/script'
 
 import type { ChordTools } from './chords-panel'
 
@@ -11,6 +12,8 @@ export interface UsePushOptions {
   /** The page as the agent's tools hold it: the Push acts through the same functions. */
   pageRef: RefObject<AgentHost | null>
   chords: ChordTools
+  /** Loading an instrument, a preset or a chain as the person's own hand does on the page. */
+  hands: PushHands
   storage: StorageLike | null
 }
 
@@ -25,15 +28,23 @@ export interface PushHandle {
  * connected on an earlier visit is taken up again when the browser still
  * allows it without asking.
  */
-export function usePush({ pageRef, chords, storage }: UsePushOptions): PushHandle {
+export function usePush({ pageRef, chords, hands, storage }: UsePushOptions): PushHandle {
   const chordsRef = useRef(chords)
   useEffect(() => {
     chordsRef.current = chords
   }, [chords])
+  const handsRef = useRef(hands)
+  useEffect(() => {
+    handsRef.current = hands
+  }, [hands])
   const [connection] = useState(
     () =>
       new PushConnection({
-        host: { page: () => pageRef.current, chords: () => chordsRef.current },
+        host: {
+          page: () => pageRef.current,
+          chords: () => chordsRef.current,
+          hands: () => handsRef.current,
+        },
         storage,
       }),
   )

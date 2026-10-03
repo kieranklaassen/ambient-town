@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { PUSH_SCREEN_COLORS } from './colors'
 import { emptyColumns, pushSettingsFrom, type PushScreen, type PushScreenButton, type PushScreenCell } from './model'
-import { drawPushScreen, fitText } from './screen'
+import { drawPushScreen, fitText, wrapText } from './screen'
 import { recorder } from './testing'
 
 function screen(patch: Partial<PushScreen> = {}): PushScreen {
@@ -69,6 +69,55 @@ describe('the Push display', () => {
     expect(texts.find((entry) => entry.text === 'Audio is starting')).toMatchObject({ x: 480, align: 'center' })
   })
 
+  it('draws a row of a list as what it is and its name, the row the cursor is on lifted with a mark', () => {
+    const { context, rects, texts } = recorder()
+    const cells = emptyColumns<PushScreenCell>()
+    cells[0] = { label: 'drone', value: 'Low drone D', bar: null, row: true }
+    cells[1] = { label: 'pad', value: 'Warm pad', bar: null, row: true, picked: true }
+    cells[2] = { label: 'Take', value: 'Keys 1', bar: null, row: true, color: '#5a9ac0' }
+    drawPushScreen(context, screen({ cells }))
+    expect(texts.find((entry) => entry.text === 'drone')).toMatchObject({ x: 8, fill: PUSH_SCREEN_COLORS.dim })
+    expect(texts.find((entry) => entry.text === 'Low drone D')).toMatchObject({ x: 8, fill: PUSH_SCREEN_COLORS.muted })
+    // The picked row: its cell on the panel colour, a mark down its left edge, its name bright.
+    expect(rects).toContainEqual({ x: 121, y: 42, w: 119, h: 76, fill: PUSH_SCREEN_COLORS.panel })
+    expect(rects).toContainEqual({ x: 121, y: 42, w: 3, h: 76, fill: PUSH_SCREEN_COLORS.accent })
+    expect(texts.find((entry) => entry.text === 'Warm pad')).toMatchObject({ x: 128, fill: PUSH_SCREEN_COLORS.text })
+    // A sound's colour is a mark before what it is; a list has no bars.
+    expect(rects).toContainEqual({ x: 248, y: 52, w: 6, h: 6, fill: '#5a9ac0' })
+    expect(texts.find((entry) => entry.text === 'Take')).toMatchObject({ x: 258 })
+    expect(rects.some((rect) => rect.y === 100 && rect.h === 6)).toBe(false)
+  })
+
+  it('breaks a long name over up to three lines at its spaces, and cuts only the last', () => {
+    const { context, texts } = recorder()
+    context.font = '14px sans-serif'
+    expect(wrapText(context, 'Rain', 104, 3)).toEqual(['Rain'])
+    const lines = wrapText(context, 'A slow rain over the harbour at night in late autumn', 104, 3)
+    expect(lines).toHaveLength(3)
+    expect(lines[2].endsWith('…')).toBe(true)
+    for (const line of lines) expect(context.measureText(line).width).toBeLessThanOrEqual(104)
+    expect(lines.join(' ').startsWith('A slow rain over')).toBe(true)
+    const cells = emptyColumns<PushScreenCell>()
+    cells[0] = { label: 'pad', value: 'Harmonium drone G sharp', bar: null, row: true }
+    drawPushScreen(context, screen({ cells }))
+    const drawn = texts.filter((entry) => entry.x === 8 && entry.y >= 74 && entry.y <= 106)
+    expect(drawn.length).toBeGreaterThan(1)
+    expect(drawn.map((entry) => entry.text).join(' ')).toBe('Harmonium drone G sharp')
+  })
+
+  it('says something across the title line for a moment, in place of the title and the status', () => {
+    const { context, texts } = recorder()
+    drawPushScreen(context, screen({ message: 'Marker 1 set at 5.1' }))
+    expect(texts.find((entry) => entry.text === 'Marker 1 set at 5.1')).toMatchObject({
+      x: 8,
+      y: 31,
+      align: 'left',
+      fill: PUSH_SCREEN_COLORS.accent,
+    })
+    expect(texts.some((entry) => entry.text === 'Keys · Tape Echo')).toBe(false)
+    expect(texts.some((entry) => entry.text === 'C Major · Stopped')).toBe(false)
+  })
+
   it('cuts text that does not fit its column', () => {
     const { context, texts } = recorder()
     expect(fitText(context, 'Short', 100)).toBe('Short')
@@ -91,6 +140,9 @@ describe('Push settings', () => {
       layout: 'chromatic',
       octave: 4,
       accent: true,
+      beat: false,
+      ledBrightness: null,
+      displayBrightness: null,
     })
     expect(pushSettingsFrom(null)).toEqual({
       pads: 'notes',
@@ -98,7 +150,14 @@ describe('Push settings', () => {
       layout: 'in-key',
       octave: 2,
       accent: false,
+      beat: false,
+      ledBrightness: null,
+      displayBrightness: null,
     })
+    // The field on the pads, the pages added since, the beat light and the lights' brightness are kept too.
+    expect(
+      pushSettingsFrom({ pads: 'field', page: 'browse', beat: true, ledBrightness: 0.4, displayBrightness: 7 }),
+    ).toMatchObject({ pads: 'field', page: 'browse', beat: true, ledBrightness: 0.4, displayBrightness: 1 })
     expect(pushSettingsFrom({ pads: 'drums', octave: 40, layout: 7 })).toMatchObject({
       pads: 'notes',
       octave: 7,

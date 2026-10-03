@@ -6,21 +6,33 @@
 // and undone with the arrangement wherever the page's is.
 
 import {
+  MASTER_OWNER,
   findDevice,
   findStripHost,
+  listPresets,
   normalizeParam,
   denormalizeParam,
+  presetParams,
+  scoreDeviceFromPatch,
   type Device,
   type ParamSpec,
   type ParamTarget,
 } from '@kieranklaassen/live-mix'
-import { formatControlValue, formatParamValue, isChoiceParam } from '@kieranklaassen/live-mix/react'
+import {
+  formatControlValue,
+  formatParamValue,
+  isChoiceParam,
+  isInsertDevice,
+} from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost } from '@/agent/host'
+import { INPUT_TRACK, SYNTH_TRACK, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
 import { describeFactoryDevice } from '@/audio/factory'
 import { STRIP_LEVEL_MAX, liveControl, type LiveControlId } from '@/audio/live-controls'
 import { brushTrackName, type LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
+import { CHANNEL_FITS, effectRows } from '@/pages/live/effect-picker'
+import { currentPreset } from '@/pages/live/instrument-presets'
 
 export interface PushParam {
   /** Stable while the device stays on its channel: what a held encoder is remembered by. */
@@ -33,6 +45,8 @@ export interface PushParam {
   set(unit: number, gesture: string): void
   /** A parameter with a few named values steps through them instead. */
   steps?: number
+  /** Encoder steps from one of those values to the next, where the usual sixteen would be too slow (a place on the grid). */
+  detents?: number
   /** 0.5 for a parameter that rests in the middle (a pan). */
   from?: number
   /** A finger came onto the encoder, or left it. */
@@ -46,6 +60,17 @@ export interface PushDeviceEntry {
   params: readonly PushParam[]
   /** An effect can be switched off without being removed. */
   power?: { on(): boolean; toggle(): void }
+  /** The device's own presets: their names, the one its knobs are on, and loading one. */
+  presets?: PushPresets
+  /** An effect can be taken out of its chain: one undo step. */
+  remove?(): void
+}
+
+export interface PushPresets {
+  names(): readonly string[]
+  /** The preset the knobs are on, or null once one of them has been turned. */
+  current(): string | null
+  load(name: string): void
 }
 
 function words(name: string): string {
@@ -88,12 +113,50 @@ function deviceParam(engine: LiveEngine, device: Device, key: string, name: stri
   }
 }
 
+/** A device's own presets, loaded the way its panel loads one: every knob in one edit, one undo step. */
+function devicePresets(engine: LiveEngine, device: Device): PushPresets | null {
+  const descriptor = describeFactoryDevice(device.id) ?? engine.engine.devices.get(device.id)
+  if (!descriptor) return null
+  const presets = listPresets(descriptor)
+  if (presets.length === 0) return null
+  const values = () => Object.fromEntries(Object.keys(device.params).map((name) => [name, device.getParam(name)]))
+  return {
+    names: () => presets.map((preset) => preset.name),
+    current: () => currentPreset(presets, values(), device.params)?.name ?? null,
+    load: (name) => {
+      const preset = presets.find((entry) => entry.name === name)
+      if (!preset) return
+      // A preset lists only what it changes; what it leaves out goes back to where the device starts it.
+      const params = Object.fromEntries(
+        Object.entries(presetParams(descriptor, preset)).filter(([param]) => param in device.params),
+      )
+      const id = engine.arbiter.deviceIdFor(device)
+      if (id === undefined) {
+        for (const [param, value] of Object.entries(params)) device.setParam(param, value)
+        return
+      }
+      engine.arbiter.apply({ type: 'device.setParams', device: id, params })
+      engine.arbiter.endGesture()
+    },
+  }
+}
+
 function deviceEntry(engine: LiveEngine, device: Device, key: string, title: string, effect: boolean): PushDeviceEntry {
   const id = engine.arbiter.deviceIdFor(device)
+  const presets = devicePresets(engine, device)
   return {
     key,
     title,
     params: Object.entries(device.params).map(([name, spec]) => deviceParam(engine, device, key, name, spec)),
+    ...(presets ? { presets } : {}),
+    ...(effect && id !== undefined
+      ? {
+          remove: () => {
+            engine.arbiter.apply({ type: 'device.remove', id })
+            engine.arbiter.endGesture()
+          },
+        }
+      : {}),
     ...(effect
       ? {
           power: {
@@ -274,4 +337,66 @@ export function channelDevices(page: AgentHost, channel: DeviceChannel): PushDev
         ...effects,
       ]
   }
+}
+
+// Adding an effect -------------------------------------------------------------------
+
+/** One effect the browser on the device lists. */
+export interface PushEffectChoice {
+  id: string
+  name: string
+  /** The kit's name for its kind: Reverb, Delay… */
+  kind: string
+}
+
+/**
+ * The effects there are to put on a channel, the kinds that suit it first, as
+ * the effect picker on screen orders them. Empty until audio has started.
+ */
+export function effectChoices(page: AgentHost, channel: DeviceChannel): PushEffectChoice[] {
+  const engine = page.engine()
+  if (!engine) return []
+  const rows = effectRows(
+    engine.engine.devices.list().filter((descriptor) => isInsertDevice(descriptor) && !descriptor.unavailable),
+  )
+  const fits = CHANNEL_FITS[channel]
+  const rank = (category: (typeof rows)[number]['category']) => {
+    const at = fits.indexOf(category)
+    return at < 0 ? fits.length : at
+  }
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => rank(a.row.category) - rank(b.row.category) || a.index - b.index)
+    .map(({ row }) => ({ id: row.id, name: row.name, kind: row.kind }))
+}
+
+function channelOwner(page: AgentHost, channel: DeviceChannel): string | null {
+  const engine = page.engine()
+  if (!engine) return null
+  if (channel === 'master') return MASTER_OWNER
+  const sound = page.state().activeSound
+  if (channel === 'sound' && !sound) return null
+  const owner =
+    channel === 'instrument' ? SYNTH_TRACK : channel === 'input' ? INPUT_TRACK : brushTrackName(sound!.sampleId)
+  return findStripHost(engine.arbiter.score, owner) ? owner : null
+}
+
+/**
+ * Puts an effect at the end of a channel's chain, as the effect picker's Add
+ * does: an edit of the arrangement in the person's name, one undo step.
+ * False when the channel has nowhere to put it (no sound is picked).
+ */
+export function addEffect(page: AgentHost, channel: DeviceChannel, deviceId: string): boolean {
+  const engine = page.engine()
+  const owner = channelOwner(page, channel)
+  if (!engine || owner === null) return false
+  const index = addedEffectIndex(engine.arbiter.score, owner)
+  engine.arbiter.apply({
+    type: 'device.add',
+    owner,
+    device: scoreDeviceFromPatch(freshDeviceId(engine.arbiter.score, deviceId), { deviceId }),
+    ...(index !== undefined ? { index } : {}),
+  })
+  engine.arbiter.endGesture()
+  return true
 }

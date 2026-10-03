@@ -5,14 +5,43 @@
 
 import type { PushNoteLayout } from '@kieranklaassen/live-mix'
 
-/** What the 64 pads are: notes of the key, or the chord grid over four rows of notes. */
-export type PushPadMode = 'notes' | 'chords'
+/**
+ * What the 64 pads are: notes of the key, the chord grid over four rows of
+ * notes, or the paint field (the whole piece across, the room's rows down).
+ */
+export type PushPadMode = 'notes' | 'chords' | 'field'
 
-/** What the display and the eight encoders work on. */
-export type PushPage = 'device' | 'mix' | 'chords' | 'scale'
+/**
+ * What the display and the eight encoders work on: a device of the channel in
+ * view, the mixer, the selected stroke, the chord loop, the key, the piece
+ * (tempo, length, markers), the browser, the live input and the device's own
+ * settings, the saved sessions, or the export.
+ */
+export type PushPage =
+  | 'device'
+  | 'mix'
+  | 'stroke'
+  | 'chords'
+  | 'scale'
+  | 'piece'
+  | 'browse'
+  | 'setup'
+  | 'sets'
+  | 'export'
 
-export const PUSH_PAD_MODES: readonly PushPadMode[] = ['notes', 'chords']
-export const PUSH_PAGES: readonly PushPage[] = ['device', 'mix', 'chords', 'scale']
+export const PUSH_PAD_MODES: readonly PushPadMode[] = ['notes', 'chords', 'field']
+export const PUSH_PAGES: readonly PushPage[] = [
+  'device',
+  'mix',
+  'stroke',
+  'chords',
+  'scale',
+  'piece',
+  'browse',
+  'setup',
+  'sets',
+  'export',
+]
 export const PUSH_LAYOUTS: readonly PushNoteLayout[] = ['in-key', 'chromatic']
 
 /** The choices the device remembers between visits. */
@@ -25,6 +54,12 @@ export interface PushSettings {
   octave: number
   /** Every pad plays at full level, however softly it is hit. */
   accent: boolean
+  /** The beat light: Tap Tempo blinks on every beat while the piece plays. Nothing is heard. */
+  beat: boolean
+  /** How bright the pads and buttons are, 0 to 1; null leaves the device as it is set. */
+  ledBrightness: number | null
+  /** The same for the display. */
+  displayBrightness: number | null
 }
 
 export const DEFAULT_PUSH_SETTINGS: PushSettings = {
@@ -33,10 +68,17 @@ export const DEFAULT_PUSH_SETTINGS: PushSettings = {
   layout: 'in-key',
   octave: 2,
   accent: false,
+  beat: false,
+  ledBrightness: null,
+  displayBrightness: null,
 }
 
 export const PUSH_OCTAVE_MIN = -1
 export const PUSH_OCTAVE_MAX = 7
+
+function brightness(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0.05, Math.min(1, value)) : null
+}
 
 /** Settings read back from where they were stored; anything unreadable is the default. */
 export function pushSettingsFrom(value: unknown): PushSettings {
@@ -54,6 +96,9 @@ export function pushSettingsFrom(value: unknown): PushSettings {
     layout: one(PUSH_LAYOUTS, stored.layout, DEFAULT_PUSH_SETTINGS.layout),
     octave,
     accent: stored.accent === true,
+    beat: stored.beat === true,
+    ledBrightness: brightness(stored.ledBrightness),
+    displayBrightness: brightness(stored.displayBrightness),
   }
 }
 
@@ -80,6 +125,10 @@ export interface PushScreenCell {
   /** A finger is on the encoder. */
   touched?: boolean
   color?: string
+  /** A row of a list: `value` is a name, drawn smaller and over as many lines as it needs. */
+  row?: boolean
+  /** The row of a list the cursor is on. */
+  picked?: boolean
 }
 
 export interface PushScreen {
@@ -94,6 +143,12 @@ export interface PushScreen {
   progress: number | null
   /** Shown across the columns when there are none: "Audio is starting". */
   note?: string
+  /**
+   * Said for a moment in place of the title and the status: what a press came
+   * to ("Kept 2 sections"), what one would do (Help), or what it waits for
+   * ("New again starts a new piece").
+   */
+  message?: string
 }
 
 export const PUSH_SCREEN_COLUMNS = 8

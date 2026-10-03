@@ -577,6 +577,8 @@ export interface AgentHost {
   saveTake(sampleId: number): Promise<boolean>
   /** Exports as `settings` say, which the export panel then shows; what is left out is as the panel has it. */
   exportAudio(settings?: Partial<ExportSettings>): Promise<void>
+  /** Sets what the export panel is set to and exports nothing: what its own cells do. What is left out stays. */
+  setExportSettings(settings: Partial<ExportSettings>): void
   /** Hands the cover as it stands to the person's browser as a JPEG file, and says what it is called: Download cover. */
   saveCover(): Promise<string>
   /**

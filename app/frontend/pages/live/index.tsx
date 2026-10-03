@@ -664,7 +664,17 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   })
   // An Ableton Push 2 or 3 plays and turns the page through the same
   // functions the agent's tools use, read off the page as it stands.
-  const push = usePush({ pageRef: agent.pageRef, chords: chords.tools, storage: browserStorage() })
+  const push = usePush({
+    pageRef: agent.pageRef,
+    chords: chords.tools,
+    // The person's own hand: the page's pickers, not the agent's (which load in its name).
+    hands: {
+      changeInstrument: (id) => void changeInstrument(id),
+      loadPreset: (preset) => void factory.loadPreset(preset),
+      loadChain: (chain) => void factory.loadChain(chain),
+    },
+    storage: browserStorage(),
+  })
 
   const {
     shellRef,
@@ -2941,6 +2951,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       const take = takes.takes.find((item) => item.id === sampleId)
       return take ? saveTake(take) : false
     },
+    setExportSettings: changeExportSettings,
     exportAudio: async (settings = {}) => {
       changeExportSettings(settings)
       await exportAudio({
