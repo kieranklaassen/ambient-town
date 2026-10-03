@@ -31,6 +31,8 @@ inside the page from the click to the row's play cell saying it sounds.
 | Play on a chain | 141 to 299 ms | 9 to 28 ms likewise |
 | All 34 factory sounds ready, first visit | never (each on first use) | 13.5 s after audio starts |
 | All 34 ready, later visits | never | 0.7 to 1.0 s after audio starts |
+| All 100 factory sounds rendered and kept, first visit | | 39.5 s after audio starts (the 34 took 15.8 s the same hour) |
+| Play on any of the 100, later visits | | 17 to 29 ms held in memory, 27 to 67 ms read back from the store |
 
 What still waits: a click on a sound in the first seconds of the very first
 visit, before the background reached it. It then takes what the render takes
@@ -45,6 +47,21 @@ look of a sound was worked out in the worker (see below) the same three
 runs had 5, 3 and 2 such tasks on a first visit, 116 to 293 ms of them, and
 up to 3 on a later one. A later visit has every sound back 0.7 to 1.0 s
 after audio starts (it was 1.3 to 1.8 s).
+
+The bank went from 34 sounds to 100 on 2026-10-03 (410 s of audio to
+1,006 s), and the last two rows of the table are from then: the same build
+and machine, timed by `first-visit.mjs` and `play-latency.mjs` in
+`/mnt/project-files/ambient-live/more-samples/`. The first visit renders two
+and a half times as much and takes two and a half times as long; what a
+click waits for in that time is still one render. On a later visit every
+sound is back from the store. Play on fourteen rows from the top of the
+list to its end, with no pointer near them first, took 17 to 29 ms for the
+eight among the first sixty, which were held in memory, and 27 to 67 ms for
+the six after them, which were read back from the store (the two longest
+were sounds made from other sounds). All 100 were listed under the kind their
+recipe names, and each of the 47 new loops was laid across a 7 bar piece and
+played round: no wrap stepped more than the sound steps by itself
+(`wrap-steps.mjs`, `wrap-steps.txt`).
 
 None of it was heard: no cloud machine has ears. Not run: Firefox, Safari,
 the desktop app, a real Mac.
@@ -172,17 +189,20 @@ may take 256 MB where the browser reports 8 GB or more, 128 MB at 4 GB, 64 MB
 below, 192 MB where it does not say (`predictedBudgetBytes`). Past that the
 prediction made longest ago is let go, never a sound that was asked for or
 that the piece or the brush uses. A sound that was let go is read back from
-the store when it is wanted. The 34 factory sounds are 138 MB decoded at
-44.1 kHz (150 MB at 48 kHz), and show in the RAM cell under Sounds.
+the store when it is wanted. The 100 factory sounds are 338 MB decoded at
+44.1 kHz (368 MB at 48 kHz), which is more than predictions may hold: where
+the browser reports 8 GB, 61 of them are held (232 MB, in the RAM cell under
+Sounds) and the other 39 are rendered and kept in the store only: the last
+of the list, since the bank is made ready in its own order. The 34 the bank began with were 138 MB and all held.
 
-The store keeps up to 512 MB of rendered audio (`RENDER_STORE_BUDGET_BYTES`)
+The store keeps up to 1 GB of rendered audio (`RENDER_STORE_BUDGET_BYTES`)
 and drops what was used longest ago.
 
 ## The key of the piece
 
 Factory sounds are rendered in the key of the piece, so the key is part of a
 factory sound's render (`transpose` on the job, the last part of its key in
-the store). Every key is its own set of 34 renders, about 140 MB: the store
+the store). Every key is its own set of 100 renders, about 340 MB: the store
 holds the three or so keys used last, and going back to one of them reads
 its sounds back instead of rendering them.
 
