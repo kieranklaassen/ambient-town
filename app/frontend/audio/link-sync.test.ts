@@ -59,6 +59,8 @@ interface Setup {
   storage?: ReturnType<typeof memory>
   /** False for a plug-in host built before it could receive Link Audio. Default true. */
   receives?: boolean
+  /** How far ahead of the clock the transport pins a start or a jump, as on a device. Default 0. */
+  leadSec?: number
 }
 
 /** A receiver a test plays the library's part of: its delay settles and its connection closes by hand. */
@@ -110,6 +112,7 @@ async function open(options: Setup = {}) {
   const transport = new Transport({
     now: () => w.context.currentTime,
     loop: { enabled: true, lengthSec: 32 },
+    startLeadSec: options.leadSec,
   })
   const master = { addTap: vi.fn(), removeTap: vi.fn() }
   // What the master's own chain holds everything back by; a test sets it.
@@ -440,6 +443,50 @@ describe('LinkSync', () => {
     expect(shortWayRound(phases().field - phases().session)).toBeCloseTo(0, 6)
     // Within half a bar of where it was put.
     expect(Math.abs(transport.position().positionSec - 10.2)).toBeLessThanOrEqual(1 + 1e-6)
+  })
+
+  it('lands a jump on the bar at once where the transport pins it a moment ahead, as on a device', async () => {
+    const { sync, transport, phases, time, settle } = await open({ leadSec: 0.012 })
+    await sync.setEnabled(true)
+    expect(sync.play(transport)).toBe(true)
+    await settle()
+    time.ms += 1000
+    sync.correct()
+    const changes: string[] = []
+    transport.onChange((change) => changes.push(change.reason))
+    transport.seek(10.2)
+    await settle()
+    // The jump and the one onto the bar, in the same moment: not one now and one at the next look.
+    expect(changes).toEqual(['seek', 'seek'])
+    const pinnedAt = transport.anchor?.contextTime ?? 0
+    expect(shortWayRound(phases(pinnedAt).field - phases(pinnedAt).session)).toBeCloseTo(0, 6)
+    // In step from where it runs on, with nothing more to put right.
+    time.ms += 500
+    sync.correct()
+    expect(changes).toEqual(['seek', 'seek'])
+    expect(shortWayRound(phases().field - phases().session)).toBeCloseTo(0, 6)
+    expect(Math.abs(transport.position().positionSec - 10.7)).toBeLessThanOrEqual(1 + 1e-6)
+  })
+
+  it('aims a jump back into step at where such a transport takes it up', async () => {
+    const { sync, transport, phases, time, settle } = await open({ leadSec: 0.012 })
+    await sync.setEnabled(true)
+    expect(sync.play(transport)).toBe(true)
+    await settle()
+    time.ms += 1000
+    sync.correct()
+    // A tenth of a second late: too far to slide.
+    transport.nudge(-0.1)
+    const changes: string[] = []
+    transport.onChange((change) => changes.push(change.reason))
+    sync.correct()
+    expect(changes).toEqual(['seek'])
+    const pinnedAt = transport.anchor?.contextTime ?? 0
+    expect(shortWayRound(phases(pinnedAt).field - phases(pinnedAt).session)).toBeCloseTo(0, 6)
+    time.ms += 200
+    sync.correct()
+    expect(changes).toEqual(['seek'])
+    expect(shortWayRound(phases().field - phases().session)).toBeCloseTo(0, 6)
   })
 
   it('leaves a hand on the tape alone, and keeps what it moved once it lets go', async () => {

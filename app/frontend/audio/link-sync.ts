@@ -534,8 +534,13 @@ export class LinkSync {
     const state = this.link.state
     if (!state.enabled || transport.state !== 'playing') return
     const now = context.currentTime
-    // Pinned ahead of the clock: still waiting for its bar.
-    if ((transport.anchor?.contextTime ?? 0) > now) return
+    // A start or a jump is pinned a moment ahead of the clock, the transport's
+    // own lead, so that what sounds there starts on the frame. Further ahead
+    // than that, it is still waiting for its bar.
+    const leadSec = transport.startLeadSec
+    const pinnedAt = transport.anchor?.contextTime ?? 0
+    // (A microsecond over: a sum of clock times does not come back to the lead exactly.)
+    if (pinnedAt - now > leadSec + 1e-6) return
     if (this.waiting) {
       this.waiting = false
       this.announce()
@@ -545,9 +550,11 @@ export class LinkSync {
       this.held = true
       return
     }
-    // The session's beat when what the transport plays now is heard: past the output and the master's chain.
-    const sessionBeat = this.link.beatAt(clock.localMsAt(now) + masterLatencyMs(engine))
-    const fieldBeat = transport.position(now).positionSec / BEAT_SEC
+    // Within its lead the transport stands where it was put: it is judged as of the moment it runs from.
+    const at = Math.max(now, pinnedAt)
+    // The session's beat when what the transport plays then is heard: past the output and the master's chain.
+    const sessionBeat = this.link.beatAt(clock.localMsAt(at) + masterLatencyMs(engine))
+    const fieldBeat = transport.position(at).positionSec / BEAT_SEC
     const ahead = shortWayRound(fieldBeat - sessionBeat, state.quantum)
     if (this.held) {
       // The hand let go: where it left the field is where the field stays.
@@ -564,7 +571,8 @@ export class LinkSync {
     }
     this.jumping = true
     try {
-      transport.seek(transport.position(now).positionSec + behindSec)
+      // The jump takes hold the transport's lead from now: the place that is in step then.
+      transport.seek(transport.position(at).positionSec + behindSec + (now + leadSec - at))
     } finally {
       this.jumping = false
     }
