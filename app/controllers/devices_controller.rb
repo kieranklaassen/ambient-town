@@ -19,7 +19,7 @@ class DevicesController < ApplicationController
   end
 
   def create
-    if user = User.authenticate_by(params.permit(:email_address, :password))
+    if user = User.authenticate_by(credentials)
       device = user.sessions.create!(user_agent: request.user_agent, ip_address: request.remote_ip)
       render json: { account: user.account, token: device.device_token }, status: :created
     else
