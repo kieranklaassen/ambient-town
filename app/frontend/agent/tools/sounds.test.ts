@@ -91,7 +91,7 @@ function ids(result: Row): number[] {
 
 describe('list_sounds', () => {
   it('lists the factory sounds with id, kind, length and how many strokes each has', async () => {
-    const result = await call(createTestHost(), 'list_sounds')
+    const result = await call(createTestHost(), 'list_sounds', { limit: 200 })
     expect(result.total).toBe(FACTORY_SAMPLES.length)
     expect(ids(result)).toEqual(FACTORY_SAMPLES.map((sample) => sample.id))
     const [first] = FACTORY_SAMPLES
@@ -104,6 +104,19 @@ describe('list_sounds', () => {
       description: first.sound.description,
       strokes: 0,
     })
+  })
+
+  it('gives the first sixty when nothing narrows the list, and says how many there are', async () => {
+    const result = await call(createTestHost(), 'list_sounds')
+    expect(FACTORY_SAMPLES.length).toBeGreaterThan(60)
+    expect(result.total).toBe(FACTORY_SAMPLES.length)
+    expect(ids(result)).toEqual(FACTORY_SAMPLES.slice(0, 60).map((sample) => sample.id))
+    // A kind is short enough to come back whole.
+    for (const kind of ['drone', 'pad', 'texture', 'oneshot', 'melodic']) {
+      const ofKind = await call(createTestHost(), 'list_sounds', { kind })
+      expect(ofKind.total, kind).toBe(FACTORY_SAMPLES.filter((sample) => sample.sound.kind === kind).length)
+      expect(ofKind.sounds, kind).toHaveLength(ofKind.total)
+    }
   })
 
   it('lists made sounds, library uploads and local files after them, each with where it is from', async () => {
