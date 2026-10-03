@@ -7,7 +7,8 @@
  * (docs/shortcuts.md lists them side by side). Where Live has none (the
  * select and erase tools, the chord control, the sheet itself) the app keeps
  * a key of its own that Live leaves free. `?` shows and hides the info view,
- * as it does in Live, so the sheet sits on Mod+/.
+ * as it does in Live, so the sheet sits on Mod+/. One of Live's keys is moved:
+ * Mod+K finds things by name here (`palette.ts`), so Key Map is on Mod+Shift+K.
  *
  * Letters work as they do in Live: with the computer keyboard on (M), the
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
@@ -44,6 +45,7 @@ export type ShortcutAction =
   | 'keyboard.octaveDown'
   | 'keyboard.octaveUp'
   | 'overlay.shortcuts'
+  | 'overlay.palette'
   | 'overlay.dismiss'
   | 'tool.select'
   | 'tool.paint'
@@ -220,7 +222,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'view.mixer': 'Mod+Alt+M',
   'view.settings': 'Mod+,',
   'view.midiMap': 'Mod+M',
-  'view.keyMap': 'Mod+K',
+  'view.keyMap': 'Mod+Shift+K',
   'view.info': '?',
   'view.browser': 'Mod+Alt+B',
   'view.detail': 'Mod+Alt+L',
@@ -229,6 +231,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'keyboard.octaveDown': 'Z',
   'keyboard.octaveUp': 'X',
   'overlay.shortcuts': 'Mod+/',
+  'overlay.palette': 'Mod+K',
   'overlay.dismiss': 'Esc',
   'tool.select': '1',
   'tool.paint': '2',
@@ -305,7 +308,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       },
       { keys: 'Mod+R', description: 'Name the selected marker' },
       {
-        keys: 'Mod+K, then a marker, then a key',
+        keys: 'Mod+Shift+K, then a marker, then a key',
         description: 'Give a marker a key of its own: the key then sends the playhead there',
       },
     ],
@@ -402,6 +405,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Mod+,', description: 'Open the settings' },
       { keys: '?', description: 'Show or hide the info view: what the control under the pointer does' },
       { keys: 'Mod+/', description: 'Show keyboard shortcuts', own: true },
+      {
+        keys: 'Mod+K',
+        description: 'Find: type a few letters of anything the app does, and Enter does it or says where it is done',
+        own: true,
+      },
       { keys: 'Esc', description: 'Dismiss overlays / blur active control' },
     ],
   },
@@ -416,9 +424,9 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
           'MIDI Map mode: click a control, then move a knob or hit a pad to give it that; Mod+M or Esc to leave',
       },
       {
-        keys: 'Mod+K',
+        keys: 'Mod+Shift+K',
         description:
-          'Key Map mode: click a control, then press a key to give it that; a mapped key is no longer its shortcut',
+          'Key Map mode: click a control, then press a key to give it that; a mapped key is no longer its shortcut. Live has it without Shift, on the key that is Find here',
       },
     ],
   },
@@ -724,6 +732,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       if (letter === 'd') return 'loop.duplicate'
       // Save Live Set As.
       if (letter === 's') return 'session.saveAs'
+      // Key Map Mode, which Live has on Mod+K: that key finds things here.
+      if (letter === 'k') return 'view.keyMap'
       return null
     }
     switch (letter) {
@@ -740,7 +750,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       case 'f':
         return 'browser.focusFilter'
       case 'k':
-        return 'view.keyMap'
+        // The app's own: the list of everything it does, found by name.
+        return 'overlay.palette'
       case 'l':
         return 'loop.toggle'
       case 'm':
@@ -836,6 +847,7 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'keyboard.octaveDown':
     case 'keyboard.octaveUp':
     case 'overlay.shortcuts':
+    case 'overlay.palette':
     case 'overlay.dismiss':
     case 'stroke.duplicate':
     case 'stroke.copy':

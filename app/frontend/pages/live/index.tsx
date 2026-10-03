@@ -22,6 +22,9 @@ import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
 import { clampBpm } from '@/audio/tempo'
+import CommandPalette from './command-palette'
+import { palettePlaces } from './palette'
+import { usePaletteCommands } from './use-palette-commands'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { isArrangementScore } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
@@ -503,6 +506,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     onEngine: adoptAudio,
   })
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  // Find: the list of everything the app does, over the field.
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // What the header's CPU and memory cell reads; the agent's tool reads the same figures.
   const [performanceOpen, setPerformanceOpen] = useState(false)
@@ -1196,6 +1201,19 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   /** Gives the sound the strip's Sound channel shows its track, so effects can go on before a stroke does. */
   function needSound(sound: ActiveSound) {
     ensureSound(sound.sampleId, sound.name, sampleUrl(sound.sampleId) ?? '')
+  }
+
+  /**
+   * The brush's size. In select mode the size buttons resize the selected
+   * stroke; while painting they only set the next stroke's size. A stroke
+   * grown at the back wall comes up to stay whole inside the room.
+   */
+  function changeBrushRows(rows: number) {
+    const brush = clampRows(rows)
+    setBrushRows(brush)
+    if (selected && tool === 'select') {
+      changeClip({ ...selected, row: clampRow(selected.row, brush), rows: brush })
+    }
   }
 
   function changeScheme(next: Scheme) {
@@ -2267,7 +2285,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || settingsOpen || sessionPanel !== null || uploadOpen
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || uploadOpen
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -2406,6 +2424,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       case 'overlay.shortcuts':
         setShortcutsOpen(true)
         return
+      case 'overlay.palette':
+        setPaletteOpen(true)
+        return
       case 'tool.select':
         setTool('select')
         return
@@ -2481,6 +2502,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
         chords.tools.onNudge(1)
         return
       case 'overlay.dismiss':
+        if (paletteOpen) {
+          setPaletteOpen(false)
+          return
+        }
         if (sessionPanel !== null) {
           setSessionPanel(null)
           return
@@ -2532,6 +2557,23 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     strokeSelected: selected !== null,
     strokeCopied: () => copiedStroke.current !== null,
     takeKey: mapping.takeKey,
+  })
+
+  // What Find can do with one press: every shortcut, and the settings that are a choice among a few.
+  const paletteCommands = usePaletteCommands({
+    onShortcut: handleShortcut,
+    onScheme: changeScheme,
+    onVibe: (id) => arrangement.setVibe({ id }),
+    onAge: (rows) => arrangement.setAge(rows),
+    onRealign: (next) => arrangement.setRealign(next),
+    onBrushRows: changeBrushRows,
+    onReseed: () => arrangement.setSeed(anotherSeed(seed)),
+    onExportPanel: () => setExportOpen(!exportOpen),
+    onUploadPanel: () => setUploadOpen(!uploadOpen),
+    onAgent: () => agent.window.setOpen(!agent.window.open),
+    onStripView: setStripView,
+    loopEnabled,
+    strokeSelected: selected !== null,
   })
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
@@ -3280,6 +3322,12 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           onClose={() => setShortcutsOpen(false)}
           computerKeys={computerKeys}
         />
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          commands={paletteCommands}
+          places={palettePlaces()}
+        />
         <AgentWindow
           model={agent.window}
           storage={browserStorage()}
@@ -3728,16 +3776,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
                 brushSample ? (sampleInfo.get(brushSample.id)?.analysis?.kind ?? null) : null
               }
               brushRows={brushRows}
-              onBrushRowsChange={(rows) => {
-                const brush = clampRows(rows)
-                setBrushRows(brush)
-                // In select mode the size buttons resize the selected stroke; while
-                // painting they only set the next stroke's size. A stroke grown at
-                // the back wall comes up to stay whole inside the room.
-                if (selected && tool === 'select') {
-                  changeClip({ ...selected, row: clampRow(selected.row, brush), rows: brush })
-                }
-              }}
+              onBrushRowsChange={changeBrushRows}
               selected={selected}
               onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}
               onReverseSelected={() => selected && changeClip(reverseClip(selected))}

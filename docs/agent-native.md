@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-193 things a person can do: 184 an agent can do too, through 130 tools, and 9 only a person can.
+194 things a person can do: 185 an agent can do too, through 130 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -268,6 +268,7 @@ message.
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B | `set_layout` |  |
 | Fold the bottom bar down to one row, and open it again | Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot | `set_layout` |  |
 | Draw the whole page larger on a touch screen, for a finger | Settings menu, Size (on a touch screen) | `set_layout` |  |
+| Find anything the app can do by its name, and do it or read where it is done | Mod+K; status bar, Find | `find_tools` | find_tools is the agent's way to the same list: it searches these rows by the words for a thing and answers with the tool that does it. |
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, File, New session (the New cell with an account), which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
@@ -465,7 +466,7 @@ message.
 | Save a take as a WAV file | Takes row, ↓ | `save_take` | The file lands in the person's downloads. |
 | Delete a take | Takes row, × | `delete_take` | Cannot be undone; the agent is told to ask first. |
 | Connect MIDI keyboards, choose which is listened to, and hold notes with the sustain pedal | Device strip, MIDI | Person only | The browser asks the person for MIDI access, and the keyboard and its pedal are in their hands. The agent plays with note_on and play_notes and holds with the latch (set_play_tools). |
-| Turn Key Map or MIDI Map mode on and off, and pick a control in it | Header, Key and MIDI; Mod+K and Mod+M; Esc leaves. In a mode, a click on a boxed control or on a row of the list picks it | `set_map_mode` | As in Ableton Live. Shift and a click works a control as usual while a mode is on. |
+| Turn Key Map or MIDI Map mode on and off, and pick a control in it | Header, Key and MIDI; Mod+Shift+K and Mod+M; Esc leaves. In a mode, a click on a boxed control or on a row of the list picks it | `set_map_mode` | As in Ableton Live. Shift and a click works a control as usual while a mode is on. |
 | Give a button, a marker, or a mixer or device knob a key of the computer keyboard or a controller; take it off; clear all | In a map mode: pick the control, then press the key or move the controller. Delete, the × on a row and Clear all remove; "1–9 to markers" gives the digits to markers 1 to 9 | `get_map`, `map_control`, `unmap_control` | The agent maps outright and needs no mode; only the person can move their own controller for a learn. A button is pressed only while it is on the page; markers and the mixer's and devices' controls work from anywhere. A mapped key is no longer a shortcut or a note. |
 | Map a controller to one of the workstation's fixed controls by name: learn, unmap, clear all | MIDI Map mode, as any other control | `get_midi_map`, `map_midi_control`, `unmap_midi_control` | The reverb, master, keys, clips and input controls, named by id. The agent can also bind a message outright, without learn. |
 | Connect and disconnect an Ableton Push 2 or 3, and its screen | Chain, Keys, Push | `set_push`, `get_push` | The first time, the browser asks the person for MIDI, and for the screen they click Connect screen: a browser shows its USB chooser only on a click. |

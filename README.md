@@ -181,7 +181,7 @@ Whatever plays the instrument (the computer keys, a MIDI keyboard, a Push, the c
 
 ### Keyboard shortcuts
 
-The keys are Ableton Live's wherever Live has one for what the app does: Space and Shift+Space, F9 to record, Mod+L for the loop, R to reverse, 0 to mute, B for the paint tool, F1 to F8 on the mixer's strips, Mod+Shift+R to export, and the rest. **M** switches the computer keyboard as it does in Live: on, the letters A to L and the row above play the instrument; off, they are shortcuts (A automate, S solo, W the whole loop). **?** shows the sheet. The whole list beside Live's, the app's own keys, and what has not been checked: `docs/shortcuts.md`.
+The keys are Ableton Live's wherever Live has one for what the app does: Space and Shift+Space, F9 to record, Mod+L for the loop, R to reverse, 0 to mute, B for the paint tool, F1 to F8 on the mixer's strips, Mod+Shift+R to export, and the rest. **M** switches the computer keyboard as it does in Live: on, the letters A to L and the row above play the instrument; off, they are shortcuts (A automate, S solo, W the whole loop). **?** shows the sheet. One key is the app's own where Live has another use for it: **Mod+K** opens Find, a list of everything the app does, where a few letters and Enter do a thing or say where it is done; Live's Key Map is on **Mod+Shift+K**. The whole list beside Live's, the app's own keys, and what has not been checked: `docs/shortcuts.md`.
 
 ### Tempo and Ableton Link
 

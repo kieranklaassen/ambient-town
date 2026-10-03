@@ -2842,3 +2842,156 @@
   color: var(--lm-meter-warm);
   font-weight: 700;
 }
+
+/* ---- Find (`command-palette.tsx`): the list of everything the app does, over the field ---- */
+
+/*
+  The page behind takes the press that closes the list. The list hangs four
+  rows down, in the middle, and is never wider than the window.
+*/
+.al-palette-page {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(80px, 10dvh) 20px 20px;
+}
+
+.al-palette {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(480px, 100%);
+  max-block-size: 100%;
+  background: var(--lm-panel);
+  border: 1px solid var(--lm-accent);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  font-size: 11px;
+  color: var(--lm-text);
+}
+
+.al-palette__in {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  block-size: 40px;
+  padding: 0 10px;
+  background: var(--lm-bg);
+  border-block-end: 1px solid var(--lm-border);
+  font-size: 14px;
+}
+
+/* The list is ringed in the accent while it is open: the field in it has no ring of its own. */
+.al-palette__field,
+.al-palette__field:focus {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  caret-color: var(--lm-accent);
+}
+
+.al-palette__field::placeholder {
+  color: var(--lm-muted);
+}
+
+.al-palette__k {
+  flex: none;
+  padding: 1px 4px;
+  border: 1px solid var(--lm-border);
+  color: var(--lm-muted);
+  font: 400 10px var(--font-mono);
+}
+
+/* Twelve rows show, and the rest scroll. */
+.al-palette__list {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  max-block-size: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.al-palette__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 20px;
+  padding: 0 10px;
+  border-block-end: 1px solid var(--lm-border);
+  line-height: 19px;
+  cursor: default;
+}
+
+.al-palette__row:hover {
+  background: var(--lm-raised);
+}
+
+.al-palette__row--on,
+.al-palette__row--on:hover {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+.al-palette__row--off > * {
+  opacity: 0.45;
+}
+
+.al-palette__t,
+.al-palette__w {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-palette__t {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.al-palette__w {
+  flex: 0 1 auto;
+  max-inline-size: 45%;
+  color: var(--lm-muted);
+  font-size: 10px;
+}
+
+.al-palette__row--on .al-palette__w,
+.al-palette__row--on .al-palette__k {
+  border-color: currentcolor;
+  color: inherit;
+  opacity: 0.75;
+}
+
+/* A lit place is read whole: what it is, and under that where it is done, on as many lines as each takes. */
+.al-palette__row--open {
+  display: block;
+}
+
+.al-palette__row--open > * {
+  display: block;
+  max-inline-size: none;
+  white-space: normal;
+}
+
+.al-palette__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  block-size: 20px;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* ---- end of Find ---- */
