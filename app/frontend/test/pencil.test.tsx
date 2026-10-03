@@ -1068,6 +1068,17 @@ describe('Fingers tapped together', () => {
     expect(onField).toHaveLength(0)
   })
 
+  it('are no tap when the first was on its way before the second landed', () => {
+    const { spies, surface } = field({ tool: 'paint', pencil: false })
+    fireEvent.pointerDown(surface, { ...FINGER, clientX: 300, clientY: 100 })
+    clock += 30
+    // Away from where it landed: its press goes ahead, and the second finger taking it back is no tap.
+    fireEvent.pointerMove(surface, { ...FINGER, clientX: 340, clientY: 100 })
+    fireEvent.pointerDown(surface, { ...PALM, clientX: 420, clientY: 100 })
+    lift(surface, 340, 420, 100)
+    expect(spies.onFingerTap).not.toHaveBeenCalled()
+  })
+
   it('are no tap when they stay: a hand laid on the field', () => {
     const { spies, surface } = field({ tool: 'paint', pencil: false })
     land(surface)

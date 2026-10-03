@@ -1073,7 +1073,12 @@ export default function Timeline({
     const pinch = pinchOf(firstId, event.pointerId)
     if (!pinch) return
     // Two that are both new to the field may be a tap; one that stayed down from a pinch before is not.
-    if (!first.spent) fingerTapRef.current = startFingerTap(first.at, firstId, event.pointerId)
+    if (!first.spent) {
+      const tap = startFingerTap(first.at, firstId, event.pointerId)
+      // The first one may have been on its way somewhere already: a tap stays where it landed.
+      strayFingerTap(tap, firstId, Math.hypot(first.x - first.startX, first.y - first.startY))
+      fingerTapRef.current = tap
+    }
     takeBack(firstId)
     pinchRef.current = pinch
     first.spent = true
