@@ -23,6 +23,7 @@ import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaa
 
 import { clampBpm } from '@/audio/tempo'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
+import { layPreset } from '@/agent/tools/laying'
 import { isArrangementScore } from '@/audio/arrangement-score'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
@@ -38,7 +39,7 @@ import {
   storeExportPasses,
   strokeSounds,
 } from '@/audio/passes'
-import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
+import { chainById, describeFactoryDevice, presetById, type PresetPatch } from '@/audio/factory'
 import { loadPacks } from '@/audio/factory-packs'
 import {
   KEY_MAP_STORAGE_KEY,
@@ -63,6 +64,7 @@ import {
 import { NoteRouter } from '@/audio/play-tools'
 import { isLinkInputId, linkInputId } from '@/audio/link-receive'
 import { NO_LINK_CHANNELS } from '@/audio/link-sync'
+import { playsSample } from '@/audio/made-render'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentWindow from './agent-window'
 import MakeRow from './make-row'
@@ -2602,6 +2604,40 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSelectedId(region.id)
   }
 
+  // The preset being rendered for the field, and why the last one could not be laid.
+  const [layingPresetId, setLayingPresetId] = useState<string | null>(null)
+  const [layError, setLayError] = useState<string | null>(null)
+
+  /**
+   * Return on a preset of the browser: the preset loaded onto Keys, then the
+   * instrument rendered playing the chords of the piece and laid as one
+   * stroke across the whole of it. What the agent's lay_preset does with
+   * `load`.
+   */
+  async function layPresetAcross(preset: PresetPatch) {
+    const page = agent.host()
+    if (!page || layingPresetId !== null) return
+    setLayingPresetId(preset.id)
+    setLayError(null)
+    // The stroke is about to sound: a preview still playing would be heard on top of it.
+    factory.preview.stop()
+    try {
+      // Loaded first, so the stroke is the step an undo takes back; a preset
+      // that is on Keys already is not loaded a second time.
+      if (factory.presetId !== preset.id) await factory.loadPreset(preset)
+      // A sample instrument plays the brush, and there is none to play.
+      if (playsSample(preset) && !brushSample) {
+        setLayError(`${preset.name} plays a sample: pick one under Samples first, and Return lays it playing that.`)
+        return
+      }
+      await layPreset(page, preset.id)
+    } catch (failure) {
+      setLayError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setLayingPresetId(null)
+    }
+  }
+
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
 
@@ -3471,8 +3507,10 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
               instrumentId={instrumentId}
               loadingId={factory.presetLoadingId}
               preview={factory.preview}
-              error={factory.error}
+              error={factory.error ?? layError}
               onLoad={(preset) => void factory.loadPreset(preset)}
+              onLayAcross={(preset) => void layPresetAcross(preset)}
+              layingId={layingPresetId}
               onPreview={factory.previewPreset}
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}

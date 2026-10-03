@@ -130,6 +130,10 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   /** How long the preview that sounds is: the length of the line along its row. */
   previewSec?: number | null
   onLoad: (patch: T) => void
+  /** What Return does with the picked row in place of only loading it (whoever gives it loads the row as well); `enterInfo` says it. Left out, Return loads. */
+  onEnter?: (patch: T) => void
+  /** For the info view and the list's label, what Return does when it does more than load: "loads the picked preset and lays it across the whole piece". */
+  enterInfo?: string
   onPreview: (patch: T) => void
   onStopPreview: () => void
   /** The footer's one action, saying what it does: "Load onto Keys". */
@@ -405,6 +409,8 @@ export default function PatchBrowser<T extends Patch>({
   renderingId,
   previewSec,
   onLoad,
+  onEnter,
+  enterInfo,
   onPreview,
   onStopPreview,
   loadLabel,
@@ -593,7 +599,10 @@ export default function PatchBrowser<T extends Patch>({
       onPreview(entry.row.patch)
     },
     onEnter: ({ row: { patch } }) => {
-      if (loadable) load(patch)
+      if (!loadable) return
+      if (!onEnter) return load(patch)
+      prefs.noteRecent(pickKey(patch.id))
+      onEnter(patch)
     },
   })
 
@@ -699,7 +708,7 @@ export default function PatchBrowser<T extends Patch>({
       <div
         ref={list}
         {...listKeys}
-        aria-label={`The ${plural}: up and down pick, Space plays and stops, Return loads`}
+        aria-label={`The ${plural}: up and down pick, Space plays and stops, Return ${onEnter && enterInfo ? enterInfo : 'loads'}`}
         className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
         data-testid={`${noun}-list`}
         data-warm-list=""
@@ -707,7 +716,7 @@ export default function PatchBrowser<T extends Patch>({
           `${rowTitle}s`,
           infoText(
             `The ${plural} the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space plays and stops it.`,
-            `${keysLine('Enter')} It loads the picked ${noun}.`,
+            `${keysLine('Enter')} It ${onEnter && enterInfo ? enterInfo : `loads the picked ${noun}`}.`,
           ),
         )}
       >
