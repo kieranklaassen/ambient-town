@@ -370,18 +370,30 @@ export interface UnreadSound {
   uid: string
 }
 
+/** A carried sound that could not be read here, as the person is told of it: which, and why. */
+export type SilentSound = Pick<UnreadSound, 'name' | 'why'>
+
 /**
- * One line for the person about the carried sounds that could not be read:
- * which, and why. It leads with the name, since the place it is shown in is
- * short and cuts it off.
+ * The carried sounds that could not be read, in one line: which, and why. It
+ * is what an agent is told. A person reads the same in the panel the top bar
+ * opens, a sound to a line, since the bar itself has room for a few words.
  */
-export function unreadSoundsNote(unread: readonly Pick<UnreadSound, 'name' | 'why'>[]): string | null {
+export function unreadSoundsNote(unread: readonly SilentSound[]): string | null {
   if (unread.length === 0) return null
   const why = (sound: Pick<UnreadSound, 'why'>) => sound.why.replace(/\.$/, '')
   if (unread.length === 1) return `“${unread[0].name}” is silent here: ${why(unread[0])}.`
   const told = unread.slice(0, 3).map((sound) => `“${sound.name}”: ${why(sound)}`)
   const more = unread.length - told.length
   return `${unread.length} sounds are silent here. ${told.join('. ')}.${more > 0 ? ` And ${more} more.` : ''}`
+}
+
+/**
+ * The few words the top bar has room for. What matters comes first, so a
+ * long name that is cut off takes none of it away.
+ */
+export function silentSoundsLabel(silent: readonly SilentSound[]): string | null {
+  if (silent.length === 0) return null
+  return silent.length === 1 ? `Silent here: “${silent[0].name}”` : `Silent here: ${silent.length} sounds`
 }
 
 function idsNamedBy(saved: { score: unknown; made: readonly unknown[] }): number[] {

@@ -32,7 +32,12 @@ import {
   type TakeShelf,
 } from '@/pages/live/saved-sessions'
 import { decodeSoundFile, soundFileUid, type SoundFileHost } from '@/pages/live/session-audio-files'
-import SessionControls, { SignInCell, type SessionPanel } from '@/pages/live/session-controls'
+import SessionControls, {
+  SignInCell,
+  SilentSoundsNote,
+  useSilentSoundsPanel,
+  type SessionPanel,
+} from '@/pages/live/session-controls'
 import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
@@ -399,6 +404,8 @@ function setup({
       if (newerId !== null) setPanelState('newer')
       else setPanelState((open) => (open === 'newer' ? null : open))
     }, [newerId])
+    // The session just opened carries sounds that could not be read: the panel says which and why.
+    useSilentSoundsPanel(sessions.silent, setPanelState)
     const openFile = (path?: string) => {
       setPanel(null)
       setError(null)
@@ -444,7 +451,7 @@ function setup({
             onSaveToAccount={saveToAccount}
           />
           {error && <span data-testid="session-error">{error}</span>}
-          {!error && sessions.note && <span data-testid="session-note">{sessions.note}</span>}
+          {!error && <SilentSoundsNote sessions={sessions} onShow={() => setPanel('silent')} />}
           {!menu && <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />}
         </header>
         <button type="button" data-testid="elsewhere">
@@ -478,6 +485,16 @@ function setup({
 }
 
 /** Lets the requests a render started be answered. */
+/** What the panel about silent sounds says, a sound to a line. */
+function silentSounds(): (string | null)[] {
+  return [...screen.getByTestId('session-silent-sounds').children].map((sound) => sound.textContent)
+}
+
+/** The few words the top bar says of them, beside Why. */
+function silentLine(): string | null {
+  return screen.getByTestId('session-note').firstElementChild?.textContent ?? null
+}
+
 async function settle() {
   await act(async () => {
     await Promise.resolve()
@@ -1762,10 +1779,59 @@ describe('a session in a file, in the desktop app', () => {
       ])
       expect(page.arrangement.snapshot.sounds[0]).toMatchObject({ sampleId: LOCAL, local: true })
       expect([...mine.summaries.values()].map((take) => take.uid)).toEqual([uids.rain])
-      // It says which sound is silent, and why, in the decoder's own words.
-      expect(screen.getByTestId('session-note').textContent).toBe(
-        '“drums/kick.mp3” is silent here: Unable to decode audio data.',
-      )
+      // It says which sound is silent, and why, in the decoder's own words: whole, in a panel that opens by
+      // itself, with the few words the top bar has room for beside it.
+      await waitFor(() => expect(silentSounds()).toEqual(['“drums/kick.mp3” Unable to decode audio data.']))
+      expect(screen.getByTestId('session-silent').textContent).toContain('One sound is silent here')
+      expect(silentLine()).toBe('Silent here: “drums/kick.mp3”')
+      expect(page.sessions.note).toBe('“drums/kick.mp3” is silent here: Unable to decode audio data.')
+    })
+
+    it('shows the panel about silent sounds again from the top bar, and once more for each open', async () => {
+      const { disk } = await savedWithBoth()
+      const page = setup({ files: disk.files, soundFiles: fakeSoundFiles({ undecodable: [MP3] }).host })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      expect(silentSounds()).toHaveLength(1)
+
+      // Read: OK shuts it, and the line stays in the bar.
+      fireEvent.click(screen.getByTestId('session-silent-close'))
+      expect(screen.queryByTestId('session-silent')).toBeNull()
+      expect(silentLine()).toBe('Silent here: “drums/kick.mp3”')
+      // Why brings it back, under File, where the lines of the menu would be.
+      fireEvent.click(screen.getByTestId('session-silent-show'))
+      expect(silentSounds()).toEqual(['“drums/kick.mp3” Unable to decode audio data.'])
+      expect(screen.queryByTestId('session-menu-lines')).toBeNull()
+      // A press elsewhere shuts it, as it does any panel.
+      fireEvent.pointerDown(screen.getByTestId('elsewhere'))
+      expect(screen.queryByTestId('session-silent')).toBeNull()
+
+      // The same file opened again says it again: it is a new open.
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile(PLACE)))
+      expect(silentSounds()).toHaveLength(1)
+
+      // Saved, nothing is silent that the person was not told of: the panel and the line go together.
+      await act(async () => void (await page.sessions.saveFile()))
+      expect(screen.queryByTestId('session-silent')).toBeNull()
+      expect(screen.queryByTestId('session-note')).toBeNull()
+    })
+
+    it('gives every silent sound a line of its own, and the top bar how many', async () => {
+      const { disk } = await savedWithBoth()
+      const page = setup({ files: disk.files, soundFiles: fakeSoundFiles({ undecodable: [MP3, WAV] }).host })
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.openFile()))
+      expect(silentSounds()).toEqual([
+        '“drums/kick.mp3” Unable to decode audio data.',
+        '“Rain” Unable to decode audio data.',
+      ])
+      expect(screen.getByTestId('session-silent').textContent).toContain('2 sounds are silent here')
+      expect(silentLine()).toBe('Silent here: 2 sounds')
+      expect(page.sessions.silent).toEqual([
+        { name: 'drums/kick.mp3', why: 'Unable to decode audio data' },
+        { name: 'Rain', why: 'Unable to decode audio data' },
+      ])
     })
 
     it('says nothing when every file it carries could be read, and no longer once another session is on the field', async () => {
@@ -2555,7 +2621,9 @@ describe('sounds that are audio files, in the account', () => {
     const opened = await act(async () => page.sessions.open(1))
     const said = '“drums/kick.mp3” is silent here: Unable to decode audio data.'
     expect(opened.note).toBe(said)
-    expect(screen.getByTestId('session-note').textContent).toBe(said)
+    // Where New, Open and Save are cells of their own, the panel hangs under Open.
+    expect(silentSounds()).toEqual(['“drums/kick.mp3” Unable to decode audio data.'])
+    expect(silentLine()).toBe('Silent here: “drums/kick.mp3”')
     // The sound is still the session's, with nothing here to play it.
     expect(page.arrangement.strokes.map((entry) => [entry.id, entry.sampleId])).toEqual([
       ['kick', LOCAL],
@@ -2577,6 +2645,29 @@ describe('sounds that are audio files, in the account', () => {
       { sampleId: LOCAL, uid: uids.kick, name: 'drums/kick.mp3', type: 'audio/mpeg', file: `audio/files/${uids.kick}.mp3` },
     ])
     expect(account.soundFiles.get(uids.kick)).toEqual(MP3)
+  })
+
+  it('say so in the panel when the session is opened from the list of the account’s, in that list’s place', async () => {
+    const { account, writer } = await savedWithBoth()
+    writer.unmount()
+    cleanup()
+
+    setup({ server: account.server, account: OWNER, soundFiles: fakeSoundFiles({ undecodable: [MP3] }).host })
+    await settle()
+    fireEvent.click(screen.getByTestId('session-open'))
+    await waitFor(() => expect(screen.getByTestId('saved-session-open').textContent).toContain('Rain study'))
+    fireEvent.click(screen.getByTestId('saved-session-open'))
+    await waitFor(() => expect(silentSounds()).toEqual(['“drums/kick.mp3” Unable to decode audio data.']))
+    await settle()
+    // The list has gone and the panel has not gone with it.
+    expect(screen.queryByTestId('saved-sessions')).toBeNull()
+    expect(screen.getByTestId('session-silent')).toBeTruthy()
+    // A press on Open, which it hangs under, shuts it; the next one is Open again.
+    fireEvent.click(screen.getByTestId('session-open'))
+    expect(screen.queryByTestId('session-silent')).toBeNull()
+    expect(silentLine()).toBe('Silent here: “drums/kick.mp3”')
+    fireEvent.click(screen.getByTestId('session-open'))
+    await waitFor(() => expect(screen.getByTestId('saved-sessions')).toBeTruthy())
   })
 
   it('say that a file the account no longer has is not with the session', async () => {

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-191 things a person can do: 182 an agent can do too, through 129 tools, and 9 only a person can.
+192 things a person can do: 183 an agent can do too, through 129 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -228,6 +228,7 @@ A new control needs its tool and its row:
 | Delete a saved session | Header, Open, × on a row, which asks first | `delete_saved_session` | Cannot be undone; the agent is told to ask first. |
 | Save the session to a file on disk, and as another file | Header, File, Save and Save As (a row of the Save panel with an account), and the session's name beside it; Mod+S and Mod+Shift+S; the File menu in the desktop app | `save_session_file` | The person picks the place in the system's dialog; the agent cannot. In the desktop app the session stays on its file; in a browser the file is a copy to keep. |
 | Open a session from a file | Header, File, Open and the recent files under it (a row of the Open panel with an account); Mod+O; the File menu and its Open Recent in the desktop app | `open_session_file` | Opening replaces what is on the field; the agent is told to ask first when there are unsaved changes. The agent can name only a file saved or opened there before. |
+| Read which sounds of the opened session are silent here, and why | The panel that opens under File when the session does (under Open with an account); Why, beside the few words of it in the top bar | `get_state`, `open_session`, `open_session_file` | session.silentSounds in get_state has every one with its reason in one line, and either open answers with the same as note. |
 | Keep a session that is on a file in the account too, so one press saves both | Desktop app: File, Save to account; Save from then on | `save_session_file` | save_session_file with account. When the account cannot be reached the file is still written, and the account is given the save at the next chance. |
 | See whether the account has a newer save of the session than the one here, from another machine or a browser | By itself when the app starts, at sign-in and when its window comes forward; File, In your account | `sync_session` | At the start a newer save is opened by itself when nothing here would be lost; otherwise it is asked about. |
 | Choose between the session here and a newer save of it in the account | The panel under File (under Save in the Rails app): Open it, Keep mine | `settle_newer_save` | One of the two is lost either way; the agent is told to ask first. |

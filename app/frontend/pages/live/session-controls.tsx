@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -7,11 +7,12 @@ import HeaderPanel, { PanelNote } from './header-panel'
 import { keyLine, keysLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform } from './keymap'
 import { SESSION_NAME_LENGTH, savedWhen, sessionName, type SavedSummary } from './saved-sessions'
+import { silentSoundsLabel, type SilentSound } from './session-audio-files'
 import { SESSION_FILE_EXTENSION, sessionNameOfFile } from './session-file'
 import type { SavedSessions } from './use-saved-sessions'
 
 /** Which of the session panels is open; the page holds it so a shortcut can open one. */
-export type SessionPanel = 'file' | 'new' | 'open' | 'save' | 'sign-in' | 'account' | 'newer'
+export type SessionPanel = 'file' | 'new' | 'open' | 'save' | 'sign-in' | 'account' | 'newer' | 'silent'
 
 interface PanelState {
   panel: SessionPanel | null
@@ -421,9 +422,11 @@ function OpenPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
   async function run(action: () => Promise<unknown>, close: boolean) {
     setError(null)
     try {
-      await action()
+      const done = await action()
       setAsking(null)
-      if (close) onClose()
+      // A session that opened with sounds silent here has the panel that says so in this one's place.
+      const silent = typeof done === 'object' && done !== null && 'note' in done
+      if (close && !silent) onClose()
     } catch (failure) {
       setAsking(null)
       setError(messageOf(failure))
@@ -540,6 +543,108 @@ function NewerPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: (
           </button>
         )}
       </PanelActions>
+    </div>
+  )
+}
+
+/**
+ * The sounds the opened session carries that could not be read here, a sound
+ * to a line with why, in whole sentences: the top bar has room for a few
+ * words. Nothing is asked; it is there to be read.
+ */
+function SilentPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () => void }) {
+  const { silent } = sessions
+  if (silent.length === 0) return null
+  return (
+    <div data-testid="session-silent">
+      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">
+        {silent.length === 1 ? 'One sound is silent here' : `${silent.length} sounds are silent here`}
+      </p>
+      <ul className="max-h-[160px] overflow-y-auto" data-testid="session-silent-sounds">
+        {silent.map((sound, index) => (
+          <li
+            key={index}
+            className="border-b border-al-border px-1.5 text-[10px] leading-5 text-al-muted [overflow-wrap:anywhere]"
+          >
+            <span className="text-al-danger">“{sound.name}”</span> {sound.why.replace(/\.$/, '')}.
+          </li>
+        ))}
+      </ul>
+      <PanelNote>
+        {silent.length === 1 ? 'Its strokes stay' : 'Their strokes stay'} on the field and make no sound. The session still
+        names {silent.length === 1 ? 'it' : 'them'}, and a save keeps the audio it came with.
+      </PanelNote>
+      <div className="al-bar flex h-5">
+        <button
+          type="button"
+          onClick={onClose}
+          className="al-cell al-cell--on flex-1 border-r-0"
+          data-testid="session-silent-close"
+          {...infoProps(
+            'OK',
+            infoText(
+              'Shuts the panel. The line in the top bar stays until the session is saved or another is opened, and Why beside it shows this again.',
+              keyLine('overlay.dismiss'),
+            ),
+          )}
+        >
+          OK
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A session just opened carries sounds that could not be read here: the panel
+ * that says which and why opens by itself, once for each open, and shuts when
+ * there are none any more. The question of a newer save stays in front of it;
+ * the line in the top bar leads back to it afterwards.
+ */
+export function useSilentSoundsPanel(
+  silent: readonly SilentSound[],
+  setPanel: Dispatch<SetStateAction<SessionPanel | null>>,
+) {
+  useEffect(() => {
+    if (silent.length > 0) setPanel((panel) => (panel === 'newer' ? panel : 'silent'))
+    else setPanel((panel) => (panel === 'silent' ? null : panel))
+  }, [silent, setPanel])
+}
+
+/**
+ * One of the top bar's notes: sounds of the opened session are silent here.
+ * The bar has room to say how many, or which one; Why opens the panel that
+ * says the rest.
+ */
+export function SilentSoundsNote({ sessions, onShow }: { sessions: SavedSessions; onShow: () => void }) {
+  const label = silentSoundsLabel(sessions.silent)
+  if (label === null) return null
+  const one = sessions.silent.length === 1
+  return (
+    <div
+      className="al-note-cells gap-1 pl-1.5 text-[10px] text-al-danger"
+      role="alert"
+      data-testid="session-note"
+      {...infoProps(
+        'Silent sounds',
+        `${one ? 'A sound' : 'Sounds'} the opened session carries could not be read here: ${one ? 'its' : 'their'} strokes are silent. The session still names ${one ? 'it' : 'them'}, and a save keeps the audio it came with. Why says which and why. The line goes once the session is saved, or another is opened.`,
+      )}
+    >
+      <span className="truncate" title={sessions.note ?? undefined}>
+        {label}
+      </span>
+      <button
+        type="button"
+        onClick={onShow}
+        className="al-cell border-l border-r-0 text-al-accent"
+        data-testid="session-silent-show"
+        {...infoProps(
+          'Why',
+          `Shows which ${one ? 'sound is' : 'sounds are'} silent and why, a sound to a line. It opened by itself when the session did.`,
+        )}
+      >
+        Why
+      </button>
     </div>
   )
 }
@@ -720,7 +825,7 @@ export default function SessionControls({
   }
 
   function pressOpen() {
-    if (panel === 'open') close()
+    if (panel === 'open' || panel === 'silent') close()
     else onOpen()
   }
 
@@ -922,6 +1027,8 @@ export default function SessionControls({
             <FileAskPanel path={fileAsk.path} onOpen={onOpenFile} onClose={close} />
           ) : panel === 'newer' && sessions.newer ? (
             <NewerPanel sessions={sessions} onClose={close} />
+          ) : panel === 'silent' && sessions.silent.length > 0 ? (
+            <SilentPanel sessions={sessions} onClose={close} />
           ) : panel === 'sign-in' && available && !account ? (
             <SignInForm
               sessions={sessions}
@@ -1074,9 +1181,10 @@ export default function SessionControls({
         <NewPanel sessions={sessions} onClose={close} />
       </HeaderPanel>
       <HeaderPanel
-        open={panel === 'open'}
+        open={panel === 'open' || panel === 'silent'}
         onOpenChange={toggle('open')}
         onCellPress={pressOpen}
+        showing={panel ?? undefined}
         disabled={sessions.busy === 'opening'}
         label="Open"
         title={`Open a session (${formatShortcutKeys('Mod+O', mac)})`}
@@ -1086,7 +1194,9 @@ export default function SessionControls({
         testId="session-open"
         info={infoProps('Open', infoText(openInfo, keyLine('session.open')))}
       >
-        {fileAsk ? (
+        {panel === 'silent' && sessions.silent.length > 0 ? (
+          <SilentPanel sessions={sessions} onClose={close} />
+        ) : fileAsk ? (
           <FileAskPanel path={fileAsk.path} onOpen={onOpenFile} onClose={close} />
         ) : (
           <>

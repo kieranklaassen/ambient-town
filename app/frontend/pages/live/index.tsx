@@ -148,7 +148,12 @@ import KeyControl from './key-control'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { railsSessionServer, type Account } from './saved-sessions'
 import { findDesktopAccount, useDesktopAccount } from './session-account'
-import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
+import SessionControls, {
+  SignInCell,
+  SilentSoundsNote,
+  useSilentSoundsPanel,
+  type SessionPanel,
+} from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
 import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
@@ -428,6 +433,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     if (newerSaveId !== null) setSessionPanel('newer')
     else setSessionPanel((panel) => (panel === 'newer' ? null : panel))
   }, [newerSaveId])
+  // The session just opened carries sounds that could not be read here: the panel says which and why.
+  useSilentSoundsPanel(saved.silent, setSessionPanel)
   // Back at the window after a while away: the session may have been saved from another machine meanwhile.
   // Nothing is opened by itself while the app is in use; a newer save is asked about.
   const syncSession = saved.sync
@@ -3055,20 +3062,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           {sessionError}
         </p>
       )}
-      {!sessionError && saved.note && (
-        <p
-          className="truncate px-1.5 text-[10px] text-al-danger"
-          title={saved.note}
-          role="alert"
-          data-testid="session-note"
-          {...infoProps(
-            'Silent sounds',
-            'Which of the sounds the opened session carries could not be read here, and why: their strokes are silent. The session still names them, and a save keeps the audio it came with. The line goes once the session is saved, or another is opened.',
-          )}
-        >
-          {saved.note}
-        </p>
-      )}
+      {!sessionError && <SilentSoundsNote sessions={saved} onShow={() => setSessionPanel('silent')} />}
       {exportNote && !exportOpen && (
         <p
           className={`truncate px-1.5 text-[10px] ${exportNote.kind === 'error' ? 'text-al-danger' : 'text-al-muted'}`}
