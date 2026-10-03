@@ -151,7 +151,7 @@ import { findDesktopAccount, useDesktopAccount } from './session-account'
 import SessionControls, { SignInCell, type SessionPanel } from './session-controls'
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { BrowserCell, MenuCell } from './shell-cells'
-import { droppedStroke, type DraggedSample, type SampleDragPayload } from './sample-drag'
+import { droppedStroke, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleItem } from './sample-library'
 import ShortcutOverlay from './shortcut-overlay'
@@ -2580,6 +2580,25 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setSampleDrag(null)
   }
 
+  /**
+   * Return on a row of the browser: its sound as one stroke across the whole
+   * piece, on the first rows free from the start to the end, at the brush's
+   * size. One undo step. With the loop running it sounds from where the
+   * playhead is.
+   */
+  function layAcross(sample: SampleItem) {
+    if (brushSample?.id !== sample.id) pickBrush(sample)
+    const region = strokeAcross(
+      { sampleId: sample.id, name: sample.name, url: sample.url },
+      arrangement.strokes,
+      brushRows,
+      sampleInfo.get(sample.id)?.durationSec ?? null,
+    )
+    ensureSound(sample.id, sample.name, sample.url)
+    arrangement.commit([...arrangement.strokes, region], 'Lay across the piece')
+    setSelectedId(region.id)
+  }
+
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
 
@@ -3476,6 +3495,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             if (brushSample?.id !== sample.id) pickBrush(sample)
             showChain('sound')
           }}
+          onLayAcross={layAcross}
           onGrab={grabSample}
           onDragChange={changeSampleDrag}
           brushColours={brushColours}

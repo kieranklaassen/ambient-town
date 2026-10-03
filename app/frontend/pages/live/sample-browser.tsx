@@ -199,6 +199,8 @@ interface SampleBrowserProps extends PreviewModeProps {
   onPickBrush: (sample: SampleItem) => void
   /** A row was double-clicked: the effects of that sound are asked for. It is the brush by then. */
   onOpenChain?: (sample: SampleItem) => void
+  /** Return on the picked row: that sound is to lie across the whole piece. It is the brush by then. */
+  onLayAcross?: (sample: SampleItem) => void
   /** A row was pressed and may be dragged next: its sound is read now, if it has not been. */
   onGrab?: (sample: SampleItem) => void
   /**
@@ -255,7 +257,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAMPLES, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, localSamples, localFolderName, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -335,6 +337,8 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       if (brushSampleId !== sample.id) onPickBrush(sample)
       onPlay(sample)
     },
+    // One that could not be read has nothing to lay.
+    onEnter: onLayAcross && ((sample) => { if (!sampleFaults.has(sample.id)) { prefs.noteRecent(sampleKey(sample.id, sample.name)); onLayAcross(sample) } }),
   })
   // The row painting is done with, when this list has it: the footer says what it is.
   const brush = brushSampleId === null ? undefined : activeList.find((sample) => sample.id === brushSampleId)
@@ -432,7 +436,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
         data-unreadable={fault ? '' : undefined}
         {...(fault
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
-          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`)))}
+          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? ' Return lays it across the whole piece.' : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
         <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) onStop(); else onPlay(sample) }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : 'Plays this sound once without making it the brush. Anything else being auditioned stops.'} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
@@ -557,7 +561,7 @@ export default function SampleBrowser({ samples, factorySamples = NO_FACTORY_SAM
       {kinds && kinds.length > 1 && (
         <KindCells kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))} value={narrowed} onChange={(key) => setKind(key as SoundKind | null)} label="Kinds of samples" testId="sample-kinds" cellTestId={(key) => `sample-kind-${key}`} />
       )}
-      <div ref={list} {...listKeys} aria-label="The samples: up and down pick, Space plays and stops" className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', 'The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it.')}>
+      <div ref={list} {...listKeys} aria-label={`The samples: up and down pick, Space plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space plays and stops it${onLayAcross ? ', Return lays it across the whole piece' : ''}.`)}>
         {visible.length === 0 ? (
           <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : EMPTY_LIST_INFO[tab]) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (tab === 'made' ? emptyMadeHint(madeWays) : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
