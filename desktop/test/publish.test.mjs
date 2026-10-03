@@ -83,7 +83,12 @@ function standIn() {
 
   const server = createServer(async (request, response) => {
     const chunks = []
-    for await (const chunk of request) chunks.push(chunk)
+    try {
+      for await (const chunk of request) chunks.push(chunk)
+    } catch {
+      // The sender let go in the middle of a request.
+      return
+    }
     const body = Buffer.concat(chunks)
     const url = new URL(request.url, 'http://stand-in')
     state.asked.push({ method: request.method, path: request.url, headers: request.headers, body })
