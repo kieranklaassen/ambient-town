@@ -225,12 +225,12 @@ describe('Key Map mode', () => {
     expect(done).toEqual([])
   })
 
-  it('leaves a press with a modifier to the shortcuts, so Mod+K still leaves the mode', () => {
+  it('leaves a press with a modifier to the shortcuts, so Mod+Shift+K still leaves the mode', () => {
     const { model, keys } = setup()
     act(() => model().toggle('key'))
     act(() => model().select(LOOP))
-    expect(model().takeKey(press('KeyK', { ctrlKey: true }))).toBe(false)
-    expect(model().takeKey(press('KeyK', { metaKey: true }))).toBe(false)
+    expect(model().takeKey(press('KeyK', { ctrlKey: true, shiftKey: true }))).toBe(false)
+    expect(model().takeKey(press('KeyK', { metaKey: true, shiftKey: true }))).toBe(false)
     expect(keys.table).toEqual([])
   })
 

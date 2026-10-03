@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NO_VIBE, VIBES } from '@/audio/vibes'
 import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth-ruler'
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
-import PaintToolbar from '@/pages/live/paint-toolbar'
+import PaintToolbar, { inHandOf } from '@/pages/live/paint-toolbar'
 import { PAINT_TOOLS, TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
 import { proposalHint, type Proposal } from '@/pages/live/proposals'
 import StrokeHandles, {
@@ -55,12 +55,41 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
   }
 }
 
+/** A toolbar's props with nothing picked and nothing listening. */
+const BARE: ComponentProps<typeof PaintToolbar> = {
+  tool: 'select',
+  onToolChange: () => {},
+  brushName: 'pad',
+  brushColour: 1,
+  brushKind: null,
+  brushRows: 2,
+  onBrushRowsChange: () => {},
+  selected: null,
+  onMuteSelected: () => {},
+  onReverseSelected: () => {},
+  onDuplicateSelected: () => {},
+  onDeleteSelected: () => {},
+  onClearAutomation: () => {},
+  onFadeInSelected: () => {},
+  onFadeOutSelected: () => {},
+  onChanceSelected: () => {},
+  onLevelSelected: () => {},
+  onAutomateSelected: () => {},
+  depth: 1,
+  onDepthChange: () => {},
+  vibe: NO_VIBE,
+  onVibeChange: () => {},
+  age: 0,
+  onAgeChange: () => {},
+  proposed: 0,
+  onKeepProposed: () => {},
+  onDropProposed: () => {},
+}
+
 function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
   const props: ComponentProps<typeof PaintToolbar> = {
     tool: 'select',
     onToolChange: vi.fn(),
-    hint: TOOL_HINTS.select,
-    hintIsHover: false,
     brushName: 'pad',
     brushColour: 1,
     brushKind: null,
@@ -82,8 +111,6 @@ function toolbar(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
     onVibeChange: vi.fn(),
     age: 0,
     onAgeChange: vi.fn(),
-    mixShown: false,
-    onMixShownChange: vi.fn(),
     proposed: 0,
     onKeepProposed: vi.fn(),
     onDropProposed: vi.fn(),
@@ -131,46 +158,100 @@ describe('PaintToolbar in a narrow shell', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('is the two rows it always was on a wide one', () => {
+  it('is one row on a wide one, with the piece in hand while nothing else is', () => {
     toolbar()
-    expect(screen.queryByTestId('piece-toggle')).toBeNull()
+    const bar = screen.getByTestId('tool-bar')
+    expect(bar.dataset.inHand).toBe('piece')
+    expect(screen.getByTestId('piece-toggle').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('depth-field')).toBeTruthy()
-    expect(screen.getByTestId('mixer-toggle')).toBeTruthy()
-    expect(screen.getByTestId('stroke-bar')).toBeTruthy()
-    expect(screen.getByTestId('tool-bar').querySelector('.al-wrapbar__break')).toBeNull()
+    // The stroke has no row of its own, and the Mix and the hint are the status bar's.
+    expect(screen.queryByTestId('stroke-bar')).toBeNull()
+    expect(screen.queryByTestId('mixer-toggle')).toBeNull()
+    expect(screen.queryByTestId('tool-hint')).toBeNull()
+    expect(bar.querySelector('.al-wrapbar__break')).toBeNull()
+    expect(screen.getByTestId('paint-toolbar').children).toHaveLength(1)
   })
 })
 
-describe('PaintToolbar Mix cell', () => {
-  it('asks for the mix in the bottom bar, and is not lit while the chain shows', () => {
-    const props = toolbar()
-    const cell = screen.getByTestId('mixer-toggle')
-    expect(cell.textContent).toBe('Mix')
-    expect(cell.getAttribute('aria-pressed')).toBe('false')
-    expect(cell.className).not.toContain('al-cell--on')
-    fireEvent.click(cell)
-    expect(props.onMixShownChange).toHaveBeenCalledWith(true)
+describe('PaintToolbar, what is in hand', () => {
+  it('is the brush with the Paint tool, the picked stroke with another, and the piece otherwise', () => {
+    expect(inHandOf('select', false, false)).toBe('piece')
+    expect(inHandOf('erase', false, false)).toBe('piece')
+    expect(inHandOf('paint', false, false)).toBe('brush')
+    expect(inHandOf('paint', true, false)).toBe('brush')
+    expect(inHandOf('select', true, false)).toBe('stroke')
+    expect(inHandOf('automate', true, false)).toBe('stroke')
+    // Piece, pressed, keeps the piece's settings up over either.
+    expect(inHandOf('paint', true, true)).toBe('piece')
+    expect(inHandOf('select', true, true)).toBe('piece')
   })
 
-  it('is lit while the mix shows, and a click brings the chain back', () => {
-    const props = toolbar({ mixShown: true })
-    const cell = screen.getByTestId('mixer-toggle')
-    expect(cell.getAttribute('aria-pressed')).toBe('true')
-    expect(cell.className).toContain('al-cell--on')
-    fireEvent.click(cell)
-    expect(props.onMixShownChange).toHaveBeenCalledWith(false)
-  })
-
-  it('says in the info view what every control does, and what the Mix cell would show now', () => {
-    toolbar()
+  it('shows the brush and its sizes while painting, and nothing of the piece', () => {
+    toolbar({ tool: 'paint' })
+    expect(screen.getByTestId('tool-bar').dataset.inHand).toBe('brush')
+    expect(screen.getByTestId('brush-readout').textContent).toBe('pad')
+    expect(screen.getByTestId('brush-size-2').getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByTestId('depth-field')).toBeNull()
+    expect(screen.queryByTestId('selection-actions')).toBeNull()
+    expect(screen.getByTestId('piece-toggle').getAttribute('aria-pressed')).toBe('false')
     expect(undescribedControls(document.body)).toEqual([])
-    expect(infoOf('mixer-toggle')?.text).toMatch(/^Shows the mix in the bottom bar/)
+  })
+
+  it('shows the picked stroke, with the sizes that set how tall it is under Select only', () => {
+    toolbar({ selected: stroke() })
+    expect(screen.getByTestId('tool-bar').dataset.inHand).toBe('stroke')
+    expect(screen.getByTestId('selection-actions')).toBeTruthy()
+    expect(screen.getByTestId('brush-size-3')).toBeTruthy()
+    expect(screen.queryByTestId('brush-readout')).toBeNull()
+    expect(screen.queryByTestId('depth-field')).toBeNull()
     cleanup()
-    toolbar({ mixShown: true })
-    expect(undescribedControls(document.body)).toEqual([])
-    expect(infoOf('mixer-toggle')?.text).toMatch(/shows the chain again/)
+    toolbar({ selected: stroke(), tool: 'automate' })
+    expect(screen.getByTestId('selection-actions')).toBeTruthy()
+    expect(screen.queryByTestId('brush-size-3')).toBeNull()
   })
 
+  it('has Piece bring the piece\'s settings up over the brush or a stroke, and give the row back', () => {
+    toolbar({ selected: stroke() })
+    const piece = screen.getByTestId('piece-toggle')
+    expect(infoOf('piece-toggle')?.text).toMatch(/^Shows the piece's settings in this row, in place of the picked stroke/)
+    fireEvent.click(piece)
+    expect(screen.getByTestId('tool-bar').dataset.inHand).toBe('piece')
+    expect(piece.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('depth-field')).toBeTruthy()
+    expect(screen.queryByTestId('selection-actions')).toBeNull()
+    expect(infoOf('piece-toggle')?.text).toMatch(/A press gives the row back to the picked stroke\.$/)
+    expect(undescribedControls(document.body)).toEqual([])
+    fireEvent.click(piece)
+    expect(screen.getByTestId('tool-bar').dataset.inHand).toBe('stroke')
+  })
+
+  it('lets go of Piece when another tool or another stroke is picked', () => {
+    const props: ComponentProps<typeof PaintToolbar> = { ...BARE, selected: stroke({ id: 'a' }) }
+    const view = render(<PaintToolbar {...props} />)
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    expect(screen.getByTestId('tool-bar').dataset.inHand).toBe('piece')
+    view.rerender(<PaintToolbar {...props} selected={stroke({ id: 'b' })} />)
+    expect(screen.getByTestId('tool-bar').dataset.inHand).toBe('stroke')
+    // And over a stroke, it goes when the Paint tool is picked up.
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    view.rerender(<PaintToolbar {...props} selected={stroke({ id: 'b' })} tool="paint" />)
+    expect(screen.getByTestId('tool-bar').dataset.inHand).toBe('brush')
+  })
+
+  it('has the seed among the piece\'s settings and the view at the end of the row, where it is handed them', () => {
+    toolbar({ seed: <span data-testid="the-seed" />, view: <span data-testid="the-view" /> })
+    const bar = screen.getByTestId('tool-bar')
+    expect(bar.lastElementChild).toBe(screen.getByTestId('the-view'))
+    expect(screen.getByTestId('age-field').compareDocumentPosition(screen.getByTestId('the-seed')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    cleanup()
+    // The seed is the piece's: it goes with the piece's cells.
+    toolbar({ tool: 'paint', seed: <span data-testid="the-seed" />, view: <span data-testid="the-view" /> })
+    expect(screen.queryByTestId('the-seed')).toBeNull()
+    expect(screen.getByTestId('the-view')).toBeTruthy()
+  })
+})
+
+describe('PaintToolbar info', () => {
   it('says what the count of ghosts and Keep all and Drop all do, while ghosts wait', () => {
     toolbar({ proposed: 3 })
     expect(undescribedControls(document.body)).toEqual([])
@@ -216,26 +297,7 @@ describe('PaintToolbar proposals', () => {
   })
 })
 
-describe('PaintToolbar hint', () => {
-  it('shows what the tool does and reads it out when it changes', () => {
-    toolbar()
-    const hint = screen.getByTestId('tool-hint')
-    expect(hint.textContent).toBe(TOOL_HINTS.select)
-    expect(hint.getAttribute('aria-live')).toBe('polite')
-    // Cut short by a narrow bar, the whole line is still there to read.
-    expect(hint.getAttribute('title')).toBe(TOOL_HINTS.select)
-    expect(hint.firstElementChild?.className).toContain('truncate')
-    // With no room for a few words it says nothing, sooner than one letter.
-    expect(hint.firstElementChild?.className).toContain('@max-[79px]:hidden')
-  })
-
-  it('shows what is under the pointer without reading every move out', () => {
-    toolbar({ hint: toolHint('select', 'fade-in'), hintIsHover: true })
-    const hint = screen.getByTestId('tool-hint')
-    expect(hint.textContent).toBe('Drag to fade in. Double-click resets.')
-    expect(hint.getAttribute('aria-live')).toBe('off')
-  })
-
+describe('PaintToolbar brush', () => {
   it('says in the info view what every control does, with a brush and without one', () => {
     toolbar({ tool: 'paint' })
     expect(undescribedControls(document.body)).toEqual([])
@@ -245,7 +307,6 @@ describe('PaintToolbar hint', () => {
       expect(infoOf(`tool-${tool}`)).toEqual({ title: label, text: `${TOOL_HINTS[tool]}\nKey: ${keys}.` })
     }
     expect(infoOf('brush-readout')?.text).toMatch(/^The sample the Paint tool lays down/)
-    expect(infoOf('tool-hint')?.title).toBe('Hint')
     cleanup()
     toolbar({ tool: 'paint', brushName: null, brushColour: null })
     expect(undescribedControls(document.body)).toEqual([])
@@ -256,7 +317,7 @@ describe('PaintToolbar hint', () => {
   })
 
   it('says how loud each brush size paints, and when it resizes the selected stroke', () => {
-    toolbar()
+    toolbar({ tool: 'paint' })
     expect(infoOf('brush-size-1')).toEqual({
       title: 'Brush size',
       text: "Sets the brush 1 row tall. Height is loudness: a stroke this tall plays at -6 dB against the sample's own level.",
@@ -278,18 +339,24 @@ describe('PaintToolbar selection', () => {
     toolbar()
     expect(screen.queryByTestId('selection-actions')).toBeNull()
     expect(screen.queryByTestId('fade-in-field')).toBeNull()
-    // The stroke's row stays, so the field does not jump when one is picked.
-    expect(screen.getByTestId('stroke-bar-empty').textContent).toMatch(/No stroke picked/)
+    // The row is the piece's meanwhile, so the field does not jump when a stroke is picked.
+    expect(screen.getByTestId('tool-bar').dataset.inHand).toBe('piece')
   })
 
-  it('names the picked stroke on a row of its own, under the tools, the depth and the mix', () => {
+  it('names the picked stroke in the row of the tools, in place of the piece', () => {
     toolbar({ selected: stroke({ name: 'Organ drone C' }) })
-    const row = screen.getByTestId('stroke-bar')
+    const row = screen.getByTestId('tool-bar')
     expect(screen.getByTestId('stroke-name').textContent).toBe('Organ drone C')
     expect(row.contains(screen.getByTestId('selection-actions'))).toBe(true)
-    for (const id of ['tool-hint', 'depth-field', 'mixer-toggle']) {
-      expect(row.contains(screen.getByTestId(id)), id).toBe(false)
-    }
+    expect(screen.queryByTestId('depth-field')).toBeNull()
+  })
+
+  it('keeps the picked stroke on a row of its own on a small screen', () => {
+    toolbar({ compact: true, selected: stroke({ name: 'Organ drone C' }) })
+    const row = screen.getByTestId('stroke-bar')
+    expect(row.contains(screen.getByTestId('stroke-name'))).toBe(true)
+    expect(row.contains(screen.getByTestId('selection-actions'))).toBe(true)
+    expect(infoOf('stroke-bar')?.text).toMatch(/^What can be set on the selected stroke/)
   })
 
   it('shows the selected stroke’s fades in seconds, stepped by half a second up to the room it has', () => {
@@ -375,8 +442,12 @@ describe('PaintToolbar selection', () => {
     expect(props.onFadeInSelected).not.toHaveBeenCalled()
   })
 
-  it('switches to the automate tool for the selected stroke', () => {
-    const props = toolbar({ selected: stroke() })
+  it('switches to the automate tool for the selected stroke, from its own row on a small screen', () => {
+    // In the one row the Automate tool is beside it, and the row does not say it twice.
+    toolbar({ selected: stroke() })
+    expect(screen.queryByTestId('automate-stroke')).toBeNull()
+    cleanup()
+    const props = toolbar({ compact: true, selected: stroke() })
     const automate = screen.getByTestId('automate-stroke')
     expect(automate.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(automate)
@@ -403,21 +474,17 @@ describe('PaintToolbar selection', () => {
   it('says in the info view what every control does, with no stroke selected and with one', () => {
     toolbar()
     expect(undescribedControls(document.body)).toEqual([])
-    // The empty row says why it is empty.
-    expect(resolveInfo(screen.getByTestId('stroke-bar-empty'), document.body)).toMatchObject({
-      title: 'Selected stroke',
-      text: expect.stringMatching(/^No stroke is selected/),
-    })
+    // The row says what is in hand.
+    expect(infoOf('paint-toolbar')).toMatchObject({ title: 'In hand', text: expect.stringMatching(/\nThe piece is in hand/) })
     cleanup()
     toolbar({ selected: stroke() })
     expect(undescribedControls(document.body)).toEqual([])
-    expect(infoOf('stroke-bar')?.text).toMatch(/^What can be set on the selected stroke/)
+    expect(infoOf('paint-toolbar')?.text).toMatch(/\nThe picked stroke is in hand/)
     for (const [id, title] of [
       ['stroke-name', 'Stroke name'],
       ['fade-in-field', 'Fade in'],
       ['fade-out-field', 'Fade out'],
       ['level-field', 'Level'],
-      ['automate-stroke', 'Automate'],
       ['reverse-stroke', 'Reverse'],
     ] as const) {
       expect(infoOf(id)?.title, id).toBe(title)
@@ -434,13 +501,13 @@ describe('PaintToolbar selection', () => {
 
   it('has the info view follow what a click on a lit cell would do', () => {
     const text = (name: string) => resolveInfo(screen.getByRole('button', { name }), document.body)?.text
-    toolbar({ selected: stroke() })
+    toolbar({ compact: true, selected: stroke() })
     expect(text('Mute')).toMatch(/^Silences the selected stroke.*\nKey: 0\.$/)
     expect(text('Reverse')).toMatch(/^Plays the selected stroke backwards.*\nKey: R\.$/)
     expect(text('Automate')).toMatch(/^Switches to the Automate tool.*\nKey: 4\.$/)
     expect(text('Delete')).toMatch(/\nKey: Delete\.$/)
     cleanup()
-    toolbar({ tool: 'automate', selected: stroke({ muted: true, reversed: true }) })
+    toolbar({ compact: true, tool: 'automate', selected: stroke({ muted: true, reversed: true }) })
     expect(text('Mute')).toMatch(/^The selected stroke is muted/)
     expect(text('Reverse')).toMatch(/plays it forwards again/)
     expect(text('Automate')).toMatch(/^The Automate tool is on/)
@@ -763,7 +830,7 @@ describe('AutomationGuide', () => {
 })
 
 describe('PaintToolbar depth', () => {
-  it('shows the depth in percent whatever is selected, stepped by ten', () => {
+  it('shows the depth in percent, stepped by ten', () => {
     toolbar({ depth: 0.5 })
     const field = screen.getByTestId<HTMLInputElement>('depth-field')
     expect(field.value).toBe('50')
@@ -771,7 +838,10 @@ describe('PaintToolbar depth', () => {
     expect(field.max).toBe('100')
     expect(field.step).toBe('10')
     cleanup()
+    // With a stroke picked the row is the stroke's; Piece brings the depth back.
     toolbar({ depth: 1, selected: stroke() })
+    expect(screen.queryByTestId('depth-field')).toBeNull()
+    fireEvent.click(screen.getByTestId('piece-toggle'))
     expect(screen.getByTestId<HTMLInputElement>('depth-field').value).toBe('100')
   })
 
@@ -812,7 +882,7 @@ describe('PaintToolbar vibe', () => {
     expect(screen.getByTestId('vibe-field').dataset.vibe).toBe('clean')
     expect(screen.getByRole('combobox', { name: 'Vibe' })).toBe(select())
     cleanup()
-    toolbar({ vibe: { id: 'dust', amount: 0.4 }, selected: stroke() })
+    toolbar({ vibe: { id: 'dust', amount: 0.4 } })
     expect(select().value).toBe('dust')
     expect(screen.getByTestId('vibe-field').dataset.vibe).toBe('dust')
   })
@@ -884,7 +954,7 @@ describe('PaintToolbar age', () => {
       '4',
     ])
     cleanup()
-    toolbar({ age: 2, selected: stroke() })
+    toolbar({ age: 2 })
     expect(screen.getByTestId('age-2').getAttribute('aria-checked')).toBe('true')
     expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('false')
     expect(screen.getByRole('radio', { name: '2 rows a pass' })).toBe(screen.getByTestId('age-2'))
@@ -1268,7 +1338,7 @@ describe('The field in the info view', () => {
 })
 
 describe('PaintToolbar Realign', () => {
-  it('sits with Depth and Age, and hands over the choice picked', () => {
+  it('sits with the piece\'s length, before Depth and Age, and hands over the choice picked', () => {
     const onChange = vi.fn()
     toolbar({ realign: { value: '10m', onChange, loopEnabled: true, playhead: createPlayheadStore(18.6), meetsEverySec: 600, lanes: [] } })
     const select = screen.getByTestId('realign') as HTMLSelectElement
@@ -1276,10 +1346,10 @@ describe('PaintToolbar Realign', () => {
     expect(screen.getByTestId('realign-meets').textContent).toBe('meets in9:41')
     fireEvent.change(select, { target: { value: 'never' } })
     expect(onChange).toHaveBeenCalledWith('never')
-    // After the age, before the Mix cell.
+    // How long the piece is and when it comes round stand together, before its sound.
     const order = (testId: string) => screen.getByTestId(testId).compareDocumentPosition(select)
-    expect(order('age-field') & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(order('mixer-toggle') & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(order('piece-toggle') & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(order('age-field') & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     expect(undescribedControls(document.body)).toEqual([])
   })
 

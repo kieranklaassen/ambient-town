@@ -420,7 +420,7 @@
     where the window is wide enough. Where it is not, the right half
     (`al-topbar__end`) goes onto a second row as one, and in a window
     narrower still the cells wrap one by one. The notes between the halves
-    keep at least six cells of their row. A hairline closes every row,
+    keep at least three cells of their row. A hairline closes every row,
     drawn over the cells so a lit cell does not cover it.
   */
   .al-topbar,
@@ -465,7 +465,7 @@
 
   .al-topbar__notes {
     display: flex;
-    flex: 1 1 120px;
+    flex: 1 1 60px;
     align-items: center;
     justify-content: flex-end;
     min-inline-size: 0;
@@ -2445,11 +2445,69 @@
   before it (`al-gap`), except where the bar folds into a menu.
 */
 .al-top.workstation-region,
+.al-foot.workstation-region,
 .al-toolbar {
   background: var(--lm-bar);
 }
 
+/*
+  The status bar at the foot: one row of cells that never wraps. Its hint
+  gives way first, then the load readout. Under its row lies what is left of
+  the screen after the last whole cell, in the bar's ground.
+*/
+.al-statusbar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  block-size: 20px;
+  overflow: hidden;
+}
+
+.al-statusbar > * {
+  box-sizing: border-box;
+  block-size: 20px;
+}
+
+.al-statusbar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/*
+  A window a little too narrow for the top bar's one row: the app's name gives
+  up its place and its dot stays, and the output level keeps half its width.
+  So the bar is still one row down to a window 1280 wide.
+*/
+@media (max-width: 1379px) {
+  .al-top:not([data-menu]) .al-topbar__name {
+    justify-content: center;
+    inline-size: 20px;
+  }
+
+  .al-top:not([data-menu]) .al-topbar__name > h1 {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .al-top:not([data-menu]) .al-topbar__meter {
+    inline-size: 40px;
+  }
+}
+
+/* What room a row has left, between its cells: the bar's ground shows there. */
+.al-toolbar__space {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
 .al-top .al-topbar::after,
+.al-statusbar::after,
 .al-toolbar.al-wrapbar::after {
   background: repeating-linear-gradient(
     to bottom,
@@ -2462,7 +2520,8 @@
 .al-top .al-topbar > :not(.al-topbar__cells, .al-topbar__end, .al-topbar__notes),
 .al-top .al-topbar__cells > *,
 .al-top .al-topbar__end > *,
-.al-toolbar > :not(p) {
+.al-statusbar > :not(p),
+.al-toolbar > :not(p, .al-toolbar__space) {
   background-color: var(--lm-panel);
   box-shadow:
     inset 0 3px 0 var(--lm-light),
@@ -2482,6 +2541,7 @@
 }
 
 .al-top:not([data-menu]) .al-gap,
+.al-statusbar .al-gap,
 .al-toolbar .al-gap {
   --al-gap-cut: 4px;
 
@@ -2501,7 +2561,8 @@
   Three ways to be on. Here: the tool in hand and the channel you are in keep
   the accent (`al-cell--here`, `al-here`). Chosen: a tab, a value picked from
   a row of values, the name of the view: the text ink and a line under it.
-  Switched on: a toggle, a tint of the accent and the text ink.
+  Switched on: a toggle, or a cell whose panel is open, a tint of the accent
+  and the text ink.
 */
 .workstation-shell [role='tab'].al-cell--on,
 .workstation-shell [role='tab'].al-cell--on:hover:not(:disabled),
@@ -2536,13 +2597,27 @@
 }
 
 .al-top [aria-pressed='true'].al-cell--on,
-.al-toolbar [aria-pressed='true'].al-cell--on {
+.al-statusbar [aria-pressed='true'].al-cell--on,
+.al-toolbar [aria-pressed='true'].al-cell--on,
+.al-top [aria-expanded='true'].al-cell--on,
+.al-statusbar [aria-expanded='true'].al-cell--on,
+.al-toolbar [aria-expanded='true'].al-cell--on {
   background:
     linear-gradient(
       color-mix(in srgb, var(--lm-accent) 26%, transparent),
       color-mix(in srgb, var(--lm-accent) 26%, transparent)
     ),
     var(--lm-panel);
+}
+
+/* In a bar a cell whose panel is open is switched on the same way: on the panel's ground the accent's own ink would not read. */
+.al-top [aria-expanded='true'].al-cell--on,
+.al-statusbar [aria-expanded='true'].al-cell--on,
+.al-toolbar [aria-expanded='true'].al-cell--on {
+  color: var(--lm-text);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 1px 2px var(--lm-shade-in);
 }
 
 /* The head of a pane: its first row, a ground of its own and small capitals. */
@@ -2781,3 +2856,156 @@
   color: var(--lm-meter-warm);
   font-weight: 700;
 }
+
+/* ---- Find (`command-palette.tsx`): the list of everything the app does, over the field ---- */
+
+/*
+  The page behind takes the press that closes the list. The list hangs four
+  rows down, in the middle, and is never wider than the window.
+*/
+.al-palette-page {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(80px, 10dvh) 20px 20px;
+}
+
+.al-palette {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(480px, 100%);
+  max-block-size: 100%;
+  background: var(--lm-panel);
+  border: 1px solid var(--lm-accent);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  font-size: 11px;
+  color: var(--lm-text);
+}
+
+.al-palette__in {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  block-size: 40px;
+  padding: 0 10px;
+  background: var(--lm-bg);
+  border-block-end: 1px solid var(--lm-border);
+  font-size: 14px;
+}
+
+/* The list is ringed in the accent while it is open: the field in it has no ring of its own. */
+.al-palette__field,
+.al-palette__field:focus {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  caret-color: var(--lm-accent);
+}
+
+.al-palette__field::placeholder {
+  color: var(--lm-muted);
+}
+
+.al-palette__k {
+  flex: none;
+  padding: 1px 4px;
+  border: 1px solid var(--lm-border);
+  color: var(--lm-muted);
+  font: 400 10px var(--font-mono);
+}
+
+/* Twelve rows show, and the rest scroll. */
+.al-palette__list {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  max-block-size: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.al-palette__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 20px;
+  padding: 0 10px;
+  border-block-end: 1px solid var(--lm-border);
+  line-height: 19px;
+  cursor: default;
+}
+
+.al-palette__row:hover {
+  background: var(--lm-raised);
+}
+
+.al-palette__row--on,
+.al-palette__row--on:hover {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+.al-palette__row--off > * {
+  opacity: 0.45;
+}
+
+.al-palette__t,
+.al-palette__w {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-palette__t {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.al-palette__w {
+  flex: 0 1 auto;
+  max-inline-size: 45%;
+  color: var(--lm-muted);
+  font-size: 10px;
+}
+
+.al-palette__row--on .al-palette__w,
+.al-palette__row--on .al-palette__k {
+  border-color: currentcolor;
+  color: inherit;
+  opacity: 0.75;
+}
+
+/* A lit place is read whole: what it is, and under that where it is done, on as many lines as each takes. */
+.al-palette__row--open {
+  display: block;
+}
+
+.al-palette__row--open > * {
+  display: block;
+  max-inline-size: none;
+  white-space: normal;
+}
+
+.al-palette__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  block-size: 20px;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* ---- end of Find ---- */

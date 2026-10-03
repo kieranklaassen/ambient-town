@@ -1,0 +1,132 @@
+import { useMemo, useRef } from 'react'
+
+import { REALIGN_CHOICES, REALIGN_LABELS, type Realign } from '@/audio/realign'
+import { VIBES } from '@/audio/vibes'
+
+import type { ShortcutAction } from './keymap'
+import { shortcutCommands, type PaletteCommand } from './palette'
+import { SCHEMES, type Scheme } from './scheme-switch'
+import { AGE_ROWS, type AgeRows } from './stroke-age'
+import { MAX_STROKE_ROWS } from './timeline-model'
+
+/** What the commands call: each is the function the control on the page calls for the same thing. */
+export interface PaletteActions {
+  onShortcut: (action: ShortcutAction) => void
+  onScheme: (scheme: Scheme) => void
+  onVibe: (id: string) => void
+  onAge: (rows: AgeRows) => void
+  onRealign: (realign: Realign) => void
+  onBrushRows: (rows: number) => void
+  onReseed: () => void
+  onExportPanel: () => void
+  onUploadPanel: () => void
+  onAgent: () => void
+  onStripView: (view: 'mix' | 'chain') => void
+  /** The loop is on: played through once there is nothing to come round to, and Realign is locked. */
+  loopEnabled: boolean
+  /** A stroke is selected: muting, reversing, copying and cutting are about it. */
+  strokeSelected: boolean
+}
+
+/** The shortcuts that do nothing without a stroke selected. */
+const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.reverse', 'stroke.copy', 'stroke.cut'])
+
+/**
+ * The commands of Find (`command-palette.tsx`): the shortcuts, then the
+ * settings that are a choice among a few, each as a row of its own. The list
+ * is built once and each row calls whatever the page handed over last, so
+ * typing in the list does not build it again.
+ */
+export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
+  const latest = useRef(actions)
+  latest.current = actions
+  const { loopEnabled, strokeSelected } = actions
+
+  return useMemo(() => {
+    const now = () => latest.current
+    const shortcuts = shortcutCommands((action) => now().onShortcut(action)).map((command) =>
+      NEEDS_STROKE.has(command.id) ? { ...command, disabled: !strokeSelected } : command,
+    )
+    const settings: PaletteCommand[] = [
+      ...SCHEMES.map(({ scheme, label }) => ({
+        id: `scheme.${scheme}`,
+        title: `Theme: ${label.toLowerCase()}`,
+        group: 'Colour scheme',
+        words: 'colors',
+        run: () => now().onScheme(scheme),
+      })),
+      ...VIBES.map((vibe) => ({
+        id: `vibe.${vibe.id}`,
+        title: `Vibe: ${vibe.name.toLowerCase()}`,
+        group: 'Piece',
+        words: 'room medium sound',
+        run: () => now().onVibe(vibe.id),
+      })),
+      ...AGE_ROWS.map((rows) => ({
+        id: `age.${rows}`,
+        title: rows === 0 ? 'Age: keep the strokes' : `Age: ${rows} ${rows === 1 ? 'row' : 'rows'} a pass`,
+        group: 'Piece',
+        words: 'off sink fade',
+        run: () => now().onAge(rows),
+      })),
+      ...REALIGN_CHOICES.map((choice) => ({
+        id: `realign.${choice}`,
+        title: `Realign: ${REALIGN_LABELS[choice].toLowerCase()}`,
+        group: 'Piece',
+        words: 'come round meet phase',
+        disabled: !loopEnabled,
+        run: () => now().onRealign(choice),
+      })),
+      {
+        id: 'seed.another',
+        title: 'Reseed',
+        group: 'Piece',
+        words: 'seed another take',
+        run: () => now().onReseed(),
+      },
+      ...Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1).map((rows) => ({
+        id: `brush.${rows}`,
+        title: `Brush size ${rows}`,
+        group: 'Tools',
+        words: 'rows stroke height',
+        run: () => now().onBrushRows(rows),
+      })),
+      {
+        id: 'panel.export',
+        title: 'Show or hide the export panel',
+        group: 'Panels',
+        words: 'audio file render',
+        run: () => now().onExportPanel(),
+      },
+      {
+        id: 'panel.upload',
+        title: 'Show or hide the upload panel',
+        group: 'Panels',
+        words: 'cover publish share',
+        run: () => now().onUploadPanel(),
+      },
+      {
+        id: 'panel.agent',
+        title: 'Show or hide the agent',
+        group: 'Panels',
+        words: 'ask chat words',
+        run: () => now().onAgent(),
+      },
+      {
+        id: 'strip.mix',
+        title: 'Show the mix in the bottom bar',
+        group: 'Panels',
+        words: 'mixer faders strips',
+        run: () => now().onStripView('mix'),
+      },
+      {
+        id: 'strip.chain',
+        title: 'Show the chain in the bottom bar',
+        group: 'Panels',
+        words: 'effects devices instrument',
+        run: () => now().onStripView('chain'),
+      },
+    ]
+    return [...shortcuts, ...settings]
+  }, [loopEnabled, strokeSelected])
+}

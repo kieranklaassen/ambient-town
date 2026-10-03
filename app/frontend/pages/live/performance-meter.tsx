@@ -22,7 +22,7 @@ import {
   type PerformanceMonitor,
   type PerformanceReading,
 } from '@/audio/performance'
-import { panelFit, panelPlace, type PanelAnchor } from './settings-menu'
+import { panelBlock, panelLift, panelPlace, type PanelAnchor } from './settings-menu'
 
 interface PerformanceMeterProps {
   monitor: PerformanceMonitor
@@ -264,7 +264,11 @@ export default function PerformanceMeter({
         bottom: bar.getBoundingClientRect().bottom,
         right: button.getBoundingClientRect().right,
       }
-      setAnchor({ host, ...panelPlace(cell, document.documentElement.clientWidth, PANEL_WIDTH) })
+      setAnchor({
+        host,
+        ...panelPlace(cell, document.documentElement.clientWidth, PANEL_WIDTH),
+        lift: panelLift(bar, document.documentElement.clientHeight),
+      })
     }
     place()
     window.addEventListener('resize', place)
@@ -368,7 +372,7 @@ export default function PerformanceMeter({
             role="dialog"
             aria-label="Processor and memory"
             className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
-            style={{ top: anchor.top, right: anchor.right, width: PANEL_WIDTH, ...panelFit(anchor.top) }}
+            style={{ right: anchor.right, width: PANEL_WIDTH, ...panelBlock(anchor) }}
             data-testid="performance-panel"
             {...infoProps(
               'Processor and memory',

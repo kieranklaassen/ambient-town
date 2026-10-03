@@ -87,7 +87,7 @@ export const mappingTools: AgentTool[] = [
     name: 'set_map_mode',
     title: 'Key or MIDI Map mode',
     description:
-      'Turns Key Map mode (Mod+K, the Key cell) or MIDI Map mode (Mod+M, the MIDI cell) on, or both off, as in Ableton Live. In a mode every mappable control is boxed, a click picks a control instead of working it, and the next key the person presses (Key Map) or the next thing they move on their controller (MIDI Map) is given to it. With pick, a control is picked for them, so they only have to press or move. The mode is for a person learning from their own hands: an agent that knows the key or the message maps it outright with map_control and needs no mode.',
+      'Turns Key Map mode (Mod+Shift+K, the Key cell) or MIDI Map mode (Mod+M, the MIDI cell) on, or both off, as in Ableton Live. In a mode every mappable control is boxed, a click picks a control instead of working it, and the next key the person presses (Key Map) or the next thing they move on their controller (MIDI Map) is given to it. With pick, a control is picked for them, so they only have to press or move. The mode is for a person learning from their own hands: an agent that knows the key or the message maps it outright with map_control and needs no mode.',
     area: 'input',
     input: object(
       {

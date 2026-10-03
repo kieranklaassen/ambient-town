@@ -179,6 +179,8 @@ interface DeviceStripProps {
   narrow?: boolean
   className?: string
   style?: CSSProperties
+  /** The strip takes what is left under its last whole row: so wherever no status bar lies under it. */
+  fillsFoot?: boolean
   children?: ReactNode
 }
 
@@ -312,6 +314,7 @@ export default function DeviceStrip({
   narrow = false,
   className = '',
   style,
+  fillsFoot = true,
   children,
 }: DeviceStripProps) {
   const [ownChannel, setOwnChannel] = useState<DeviceChannel>('instrument')
@@ -420,7 +423,7 @@ export default function DeviceStrip({
       className={`workstation-region lm-pane al-bottom border-t border-al-rule bg-al-panel ${className}`}
       style={style}
       data-testid="device-strip"
-      data-fill-block-end=""
+      data-fill-block-end={fillsFoot ? '' : undefined}
       aria-label="Devices"
       {...infoProps(
         'Bottom bar',

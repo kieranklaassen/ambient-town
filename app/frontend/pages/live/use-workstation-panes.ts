@@ -13,6 +13,7 @@ import {
   MIN_DEVICE_ROWS,
   NARROW_INFO_STORAGE_KEY,
   SHORT_BAR_STORAGE_KEY,
+  STATUS_ROWS,
   WORKSTATION_CELL,
   agentPaneFits,
   layoutWorkstation,
@@ -282,7 +283,8 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
       if (!drag || drag.pane !== 'devices' || drag.pointerId !== event.pointerId || !shell) return
       const style = getComputedStyle(shell)
       const foot = shell.getBoundingClientRect().bottom - (Number.parseFloat(style.paddingBottom) || 0)
-      const rows = snapCount(foot - event.clientY, cellPx)
+      // The status bar lies under the bottom bar: the bar's rows are counted from its top.
+      const rows = snapCount(foot - event.clientY, cellPx) - (small ? 0 : STATUS_ROWS)
       if (rows < MIN_DEVICE_ROWS) {
         if (barWanted) setBarOpen(false)
         return
@@ -291,7 +293,7 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
       // What is kept is the view's rows: across a narrow shell the bar's side has a row of its own over them.
       setDeviceRows(Math.max(MIN_DEVICE_ROWS, rows - (form.narrow ? BAR_SIDE_ROWS : 0)))
     },
-    [cellPx, setDeviceRows, barWanted, setBarOpen, form.narrow],
+    [cellPx, setDeviceRows, barWanted, setBarOpen, form.narrow, small],
   )
 
   // The agent pane's divider is its left edge: its width is measured from the shell's right.

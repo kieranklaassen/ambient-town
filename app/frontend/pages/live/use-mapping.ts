@@ -205,7 +205,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
         }
         if (kind !== 'key') return false
         const code = mappableKeyCode(event)
-        // With a modifier held the press is a shortcut still: Mod+K leaves the mode.
+        // With a modifier held the press is a shortcut still: Mod+Shift+K leaves the mode.
         if (code === null) return false
         if (!event.repeat) map('key', { kind: 'key', code }, picked)
         return true

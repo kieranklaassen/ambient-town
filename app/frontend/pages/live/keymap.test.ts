@@ -109,13 +109,27 @@ describe('resolveShortcutAction', () => {
     expect(shouldPreventDefault('marker.rename')).toBe(true)
   })
 
-  it('opens Key Map on Mod+K, as Live does', () => {
-    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', metaKey: true }))).toBe('view.keyMap')
-    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true }))).toBe('view.keyMap')
+  it('opens Key Map on Mod+Shift+K: Live\'s Mod+K is Find here', () => {
+    expect(resolveShortcutAction(event({ key: 'K', code: 'KeyK', metaKey: true, shiftKey: true }))).toBe('view.keyMap')
+    expect(resolveShortcutAction(event({ key: 'K', code: 'KeyK', ctrlKey: true, shiftKey: true }))).toBe('view.keyMap')
     // A bare K is a note, or nothing.
     expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK' }))).toBeNull()
-    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', metaKey: true, shiftKey: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'K', code: 'KeyK', shiftKey: true }))).toBeNull()
+    expect(shortcutKeys('view.keyMap')).toBe('Mod+Shift+K')
     expect(shouldPreventDefault('view.keyMap')).toBe(true)
+  })
+
+  it('opens Find on Mod+K, the app\'s own key for it', () => {
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', metaKey: true }))).toBe('overlay.palette')
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true }))).toBe('overlay.palette')
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true, altKey: true }))).toBeNull()
+    // A field of text keeps the key, and so does a sheet that is open: Find among them.
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true, typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'k', code: 'KeyK', ctrlKey: true, overlayOpen: true }))).toBeNull()
+    expect(shortcutKeys('overlay.palette')).toBe('Mod+K')
+    // The browser has a search of its own on this key.
+    expect(shouldPreventDefault('overlay.palette')).toBe(true)
+    expect(SHORTCUT_HELP.find((help) => help.keys === 'Mod+K')).toMatchObject({ own: true })
   })
 
   it('keeps what was just played on Live\'s Capture MIDI, and on the key left of 1', () => {
@@ -628,6 +642,7 @@ describe('SHORTCUT_HELP', () => {
       'keyboard.octaveDown',
       'keyboard.octaveUp',
       'overlay.shortcuts',
+      'overlay.palette',
       'overlay.dismiss',
       'tool.drawMode',
       'tool.automationMode',

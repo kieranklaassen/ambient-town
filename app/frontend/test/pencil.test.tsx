@@ -1090,8 +1090,6 @@ describe('The Pencil cell and the tools a finger lends the pen', () => {
     const props: ComponentProps<typeof PaintToolbar> = {
       tool: 'select',
       onToolChange: vi.fn(),
-      hint: TOOL_HINTS.select,
-      hintIsHover: false,
       brushName: 'pad',
       brushColour: 1,
       brushKind: null,
@@ -1114,8 +1112,6 @@ describe('The Pencil cell and the tools a finger lends the pen', () => {
       onAgeChange: vi.fn(),
       vibe: NO_VIBE,
       onVibeChange: vi.fn(),
-      mixShown: false,
-      onMixShownChange: vi.fn(),
       proposed: 0,
       onKeepProposed: vi.fn(),
       onDropProposed: vi.fn(),

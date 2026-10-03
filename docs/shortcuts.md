@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-The keys are Ableton Live's wherever Live has a key for something the app does. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
+The keys are Ableton Live's wherever Live has a key for something the app does, bar one: **Mod+K** is the app's own, and Live's Key Map key moved to **Mod+Shift+K** because of it. The map is one file, `app/frontend/pages/live/keymap.ts`: the key handler, the shortcut sheet (**Mod+/**), the info view and the keys the buttons' titles name all read from it. `shortcutLabel(action)` gives an action's keys as the platform prints them.
 
 **Mod** is Cmd on a Mac and Ctrl elsewhere.
 
@@ -45,7 +45,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does. 
 | F1 to F8 | Track activators of tracks 1 to 8 | Mute or unmute strips 1 to 8 of the mixer, in the order it draws them: each painted sound, then the keys, then the mic |
 | S | Solo the selected tracks | Solo the selected sound |
 | Mod+M | MIDI Map Mode | MIDI Map mode: click a control or a marker, then move a knob or fader or hit a pad |
-| Mod+K | Key Map Mode | Key Map mode: click a control or a marker, then press the key it should have |
+| Mod+Shift+K (Mod+K in Live) | Key Map Mode | Key Map mode: click a control or a marker, then press the key it should have. Live has it on Mod+K, which is Find here (see the app's own keys) |
 | M | Computer MIDI Keyboard on and off | The same |
 | A S D F G H J K L, W E T Y U O P | Notes, while the computer keyboard is on | The same: A is C3 |
 | Z and X | Octave down and up, while the computer keyboard is on | The same |
@@ -65,7 +65,7 @@ As in Live, the letters do one of two jobs, and **M** switches between them:
 
 ## The app's own keys
 
-Live has no key for these, and leaves the keys free:
+Live has no key for these, and leaves the keys free, bar Mod+K:
 
 | Key | What it does |
 |---|---|
@@ -74,12 +74,13 @@ Live has no key for these, and leaves the keys free:
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
 | Mod+/ | The shortcut sheet |
+| Mod+K | Find: a list of everything the app does opens over the field. A few letters narrow it, the arrow keys move the lit row, Enter does it, and Esc or Mod+K again closes the list. A row that cannot be done with one press says where in the app it is done. This is the one key taken from Live, where Mod+K is Key Map Mode: Key Map is on Mod+Shift+K here |
 | Shift+M | Set a marker where the playhead is, or remove the one it stands on. (Live has a Set button for its locators and no key.) |
 | , and . | The playhead to the marker before it, and to the next one. (In Live these two are only reached by mapping them.) |
 
 ## Keys you map yourself
 
-In Key Map mode (**Mod+K**, or **Key** in the top bar) any button, marker, or mixer or device knob can be given a key, as in Live: click the control, press the key. From then on that key does that and nothing else. It is no longer its shortcut and no longer a note, whether the computer keyboard is on or off, until the mapping is removed. **1–9 to markers** in the Key Map list gives the digits to markers 1 to 9 in one go, which takes 1 to 4 from the tools.
+In Key Map mode (**Mod+Shift+K**, or **Key** in the top bar) any button, marker, or mixer or device knob can be given a key, as in Live: click the control, press the key. From then on that key does that and nothing else. It is no longer its shortcut and no longer a note, whether the computer keyboard is on or off, until the mapping is removed. **1–9 to markers** in the Key Map list gives the digits to markers 1 to 9 in one go, which takes 1 to 4 from the tools.
 
 Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a shortcut, and Esc, Enter, Tab and Delete stay the app's. See `docs/markers-and-mapping.md`.
 
@@ -92,6 +93,7 @@ Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a
 | Reverse | 9 | R |
 | Playhead to the start | Home or . | Home. The full stop is the next marker now. |
 | The shortcut sheet | ? | Mod+/. ? shows and hides the info view, as in Live. |
+| Key Map mode | Mod+K | Mod+Shift+K. Mod+K opens Find, the list of everything the app does. |
 
 ## What undo takes back
 
@@ -122,6 +124,6 @@ The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. C
 
 - The list of Live's keys was written from memory of Live 12's shortcut list; the manual could not be reached from where this was built.
 - Every key was pressed on the built app in headless Chromium on Linux (76 checks, by a script kept with the project's files rather than in the repository), where Mod is Ctrl. Nothing was pressed on a Mac.
-- A browser keeps some keys for itself. Chromium hands Ctrl+L, Ctrl+M, Ctrl+, and Ctrl+Shift+R to the page first, which is what the check saw; Safari keeps Cmd+L for its address bar. In the desktop app the keys are all the app's: its menu holds none of them (Minimize and Reload are there without Cmd+M and Cmd+R, and a test reads the menu to keep it so). Ctrl+K and Ctrl+R reached the page in the same headless Chromium; a browser that keeps Ctrl+R for reloading will reload instead of naming a marker, and the Key cell in the top bar does what Ctrl+K does.
+- A browser keeps some keys for itself. Chromium hands Ctrl+L, Ctrl+M, Ctrl+, and Ctrl+Shift+R to the page first, which is what the check saw; Safari keeps Cmd+L for its address bar. In the desktop app the keys are all the app's: its menu holds none of them (Minimize and Reload are there without Cmd+M and Cmd+R, and a test reads the menu to keep it so). Ctrl+K, Ctrl+Shift+K and Ctrl+R reached the page in the same headless Chromium; a browser that keeps Ctrl+R for reloading will reload instead of naming a marker, and the Key cell in the top bar does what Ctrl+Shift+K does. A browser that keeps Ctrl+K or Cmd+K for its own search will not hand it over.
 - Undo was checked the same way: after 85 kinds of change a script pressed Ctrl+Z and Ctrl+Shift+Z and read the piece back, and further checks pressed the keys held down, from a list and a field, on a copied stroke, after a fader was dragged with the mouse, on a piece saved by the build before, and with the app inside another page's frame, with a mouse and with a finger. All of it in headless Chromium on Linux: not in Safari, not on an iPad with a keyboard, and not on the page that hosts the try-it build.
 - F1 to F8 and F9 need Fn on a Mac laptop unless the function keys are set to be function keys.

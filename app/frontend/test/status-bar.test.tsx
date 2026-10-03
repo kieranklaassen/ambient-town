@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+//
+// The status bar at the foot of the shell: the info view's switch, Find, the
+// hint for the tool in hand, and the Mix switch, with the readouts and the
+// mapping modes it is handed in between.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { shortcutLabel } from '@/pages/live/keymap'
+import { TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
+import StatusBar from '@/pages/live/status-bar'
+
+import { undescribedControls } from './info-coverage'
+
+afterEach(cleanup)
+
+/** What the info view would say with the pointer on the element with this test id. */
+function infoOf(testId: string) {
+  return resolveInfo(screen.getByTestId(testId), document.body)
+}
+
+function bar(overrides: Partial<ComponentProps<typeof StatusBar>> = {}) {
+  const props: ComponentProps<typeof StatusBar> = {
+    infoView: false,
+    onInfoViewChange: vi.fn(),
+    onFind: vi.fn(),
+    hint: TOOL_HINTS.select,
+    hintIsHover: false,
+    mixShown: false,
+    onMixShownChange: vi.fn(),
+    children: <span data-testid="readouts" />,
+    ...overrides,
+  }
+  render(<StatusBar {...props} />)
+  return props
+}
+
+describe('StatusBar', () => {
+  it('is one row at the foot: Info, Find, the hint, what it is handed, and Mix last', () => {
+    bar()
+    const row = screen.getByTestId('status-bar').firstElementChild!
+    expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid)).toEqual([
+      'info-toggle',
+      'find-toggle',
+      'tool-hint',
+      'readouts',
+      'mixer-toggle',
+    ])
+    // Its panels have no room under it: they open upward.
+    expect(screen.getByTestId('status-bar').dataset.panels).toBe('up')
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('shows and hides the info view', () => {
+    const props = bar()
+    const cell = screen.getByTestId('info-toggle')
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf('info-toggle')?.text).toMatch(/^Shows a box in the bottom left corner/)
+    fireEvent.click(cell)
+    expect(props.onInfoViewChange).toHaveBeenCalledWith(true)
+    cleanup()
+    const shown = bar({ infoView: true })
+    expect(screen.getByTestId('info-toggle').className).toContain('al-cell--on')
+    expect(infoOf('info-toggle')?.text).toMatch(/^Hides the box/)
+    fireEvent.click(screen.getByTestId('info-toggle'))
+    expect(shown.onInfoViewChange).toHaveBeenCalledWith(false)
+  })
+
+  it('opens Find, and names its key', () => {
+    const props = bar()
+    const cell = screen.getByTestId('find-toggle')
+    expect(cell.textContent).toBe(`Find${shortcutLabel('overlay.palette')}`)
+    expect(infoOf('find-toggle')).toMatchObject({
+      title: 'Find',
+      text: expect.stringMatching(/^Opens a list of everything the app does.*\nKey: /s),
+    })
+    fireEvent.click(cell)
+    expect(props.onFind).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('StatusBar hint', () => {
+  it('shows what the tool does and reads it out when it changes', () => {
+    bar()
+    const hint = screen.getByTestId('tool-hint')
+    expect(hint.textContent).toBe(TOOL_HINTS.select)
+    expect(hint.getAttribute('aria-live')).toBe('polite')
+    // Cut short by a narrow bar, the whole line is still there to read.
+    expect(hint.getAttribute('title')).toBe(TOOL_HINTS.select)
+    expect(hint.firstElementChild?.className).toContain('truncate')
+    // With no room for a few words it says nothing, sooner than one letter.
+    expect(hint.firstElementChild?.className).toContain('@max-[79px]:hidden')
+    expect(infoOf('tool-hint')?.title).toBe('Hint')
+  })
+
+  it('shows what is under the pointer without reading every move out', () => {
+    bar({ hint: toolHint('select', 'fade-in'), hintIsHover: true })
+    const hint = screen.getByTestId('tool-hint')
+    expect(hint.textContent).toBe('Drag to fade in. Double-click resets.')
+    expect(hint.getAttribute('aria-live')).toBe('off')
+  })
+})
+
+describe('StatusBar Mix cell', () => {
+  it('asks for the mix in the bottom bar, and is not lit while the chain shows', () => {
+    const props = bar()
+    const cell = screen.getByTestId('mixer-toggle')
+    expect(cell.textContent).toBe('Mix')
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(cell.className).not.toContain('al-cell--on')
+    expect(infoOf('mixer-toggle')?.text).toMatch(/^Shows the mix in the bottom bar/)
+    fireEvent.click(cell)
+    expect(props.onMixShownChange).toHaveBeenCalledWith(true)
+  })
+
+  it('is lit while the mix shows, and a click brings the chain back', () => {
+    const props = bar({ mixShown: true })
+    const cell = screen.getByTestId('mixer-toggle')
+    expect(cell.getAttribute('aria-pressed')).toBe('true')
+    expect(cell.className).toContain('al-cell--on')
+    expect(infoOf('mixer-toggle')?.text).toMatch(/shows the chain again/)
+    fireEvent.click(cell)
+    expect(props.onMixShownChange).toHaveBeenCalledWith(false)
+  })
+})
