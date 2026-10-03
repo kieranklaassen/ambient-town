@@ -265,6 +265,15 @@ describe('PaintToolbar, what is in hand', () => {
     expect(screen.queryByTestId('the-seed')).toBeNull()
     expect(screen.getByTestId('the-view')).toBeTruthy()
   })
+
+  it('has the view at the end of its row on a narrow screen too: the way into focus mode is there', () => {
+    toolbar({ compact: true, view: <span data-testid="the-view" /> })
+    const view = screen.getByTestId('the-view')
+    expect(view).toBeTruthy()
+    // After every tool cell, across what room the row has left.
+    expect(screen.getByTestId('tool-sketch').compareDocumentPosition(view) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(view.previousElementSibling?.className).toContain('al-toolbar__space')
+  })
 })
 
 describe('PaintToolbar info', () => {

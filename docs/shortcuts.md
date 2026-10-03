@@ -61,7 +61,7 @@ As in Live, the letters do one of two jobs, and **M** switches between them:
 - **On** (the Computer keys cell in the Keys chain is lit): the home row and the row above play the instrument, and Z and X shift the octave.
 - **Off**: those letters are shortcuts. That is where **A** (automate), **S** (solo) and **W** (whole loop) are, since each of them is a note while the keyboard is on.
 
-**B**, **M** and **R** are no note keys, so they work either way. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme. (Live opens with it off.)
+**B**, **M** and **R** are no note keys, so they work either way. So does **Shift+F**, full screen and focus mode: a bare **F** is a note while the keyboard is on (F3) and the same key as Shift+F while it is off. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme. (Live opens with it off.)
 
 ## The app's own keys
 
@@ -72,6 +72,8 @@ Live has no key for these, and leaves the keys free, bar Mod+K:
 | 1 2 3 4 5 | Select, paint, erase, automate, sketch |
 | Mod+drag on the field | With the Paint tool, or with Select on the open field: sketch a sound to be made, from where it starts to where it ends, up for loud and down for soft; then say what it is (docs/sketch.md). Cmd on a Mac, Ctrl elsewhere. A Mod+click sketches one bar. The Sketch tool does the same with no key held |
 | ` (the key left of 1) | Keep what was just played, on one key |
+| Shift+F (F too, with the computer keyboard off) | Full screen, and the window again. Pressed twice quickly: focus mode, the field alone with a hand of five sounds under it, and twice again out of it (docs/focus.md). Where the page cannot have the screen (inside another page), one press is focus mode. Live's F shows fade handles, which the app has no key for |
+| Esc, in focus mode | Leaves focus mode, once nothing else is open |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
 | Mod+/ | The shortcut sheet |
@@ -128,3 +130,4 @@ The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. C
 - A browser keeps some keys for itself. Chromium hands Ctrl+L, Ctrl+M, Ctrl+, and Ctrl+Shift+R to the page first, which is what the check saw; Safari keeps Cmd+L for its address bar. In the desktop app the keys are all the app's: its menu holds none of them (Minimize and Reload are there without Cmd+M and Cmd+R, and a test reads the menu to keep it so). Ctrl+K, Ctrl+Shift+K and Ctrl+R reached the page in the same headless Chromium; a browser that keeps Ctrl+R for reloading will reload instead of naming a marker, and the Key cell in the top bar does what Ctrl+Shift+K does. A browser that keeps Ctrl+K or Cmd+K for its own search will not hand it over.
 - Undo was checked the same way: after 85 kinds of change a script pressed Ctrl+Z and Ctrl+Shift+Z and read the piece back, and further checks pressed the keys held down, from a list and a field, on a copied stroke, after a fader was dragged with the mouse, on a piece saved by the build before, and with the app inside another page's frame, with a mouse and with a finger. All of it in headless Chromium on Linux: not in Safari, not on an iPad with a keyboard, and not on the page that hosts the try-it build.
 - F1 to F8 and F9 need Fn on a Mac laptop unless the function keys are set to be function keys.
+- Shift+F was pressed in headless Chromium, which gives a script the whole screen as it gives it to a key. Not pressed in Safari, nor in the desktop app, whose View menu has the window's own full screen on Ctrl+Cmd+F.

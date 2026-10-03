@@ -53,6 +53,20 @@ describe('searchTools', () => {
     expect(found('plugins').slice(0, 3)).toEqual(['get_plugins', 'scan_plugins', 'stop_plugin_scan'])
   })
 
+  it('finds focus mode and the hand by the words a person has for them', () => {
+    expect(found('focus mode')[0]).toBe('set_layout')
+    expect(found('full screen')[0]).toBe('set_layout')
+    expect(found('fullscreen')[0]).toBe('set_layout')
+    expect(found('deal')[0]).toBe('deal_hand')
+    expect(found('shuffle')[0]).toBe('deal_hand')
+    expect(found('scatter')[0]).toBe('scatter_hand')
+    expect(found('hold a sound')[0]).toBe('set_hand')
+    expect(found('the hand')[0]).toBe('get_hand')
+    // And what was found before is found still.
+    expect(found('draw a sound')[0]).toBe('sketch_sound')
+    expect(found('paint a stroke')[0]).toBe('add_strokes')
+  })
+
   it('puts a tool named whole first', () => {
     expect(found('set_vibe')[0]).toBe('set_vibe')
     expect(found('  Undo ')[0]).toBe('undo')

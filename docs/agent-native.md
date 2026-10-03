@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-198 things a person can do: 189 an agent can do too, through 134 tools, and 9 only a person can.
+209 things a person can do: 200 an agent can do too, through 138 tools, and 9 only a person can.
 
 <!-- summary:end -->
 
@@ -268,6 +268,8 @@ message.
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B | `set_layout` |  |
 | Fold the bottom bar down to one row, and open it again | Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot | `set_layout` |  |
 | Draw the whole page larger on a touch screen, for a finger | Settings menu, Size (on a touch screen) | `set_layout` |  |
+| Go full screen, and back to the window | Shift+F; F with the computer keyboard off; Find | `set_layout` | With fullScreen. A browser gives the whole screen only on a press of the person's own: where it refuses, the answer says so and the person presses Shift+F. |
+| Enter focus mode, the field alone with a hand of five sounds under it, and leave it | Shift+F twice; the cell at the end of the tool row; Find; in focus mode, Leave or Esc. A phone and an iPad start in it | `set_layout` | With focus. The panes come back as they were. |
 | Find anything the app can do by its name, and do it or read where it is done | Mod+K; status bar, Find | `find_tools` | find_tools is the agent's way to the same list: it searches these rows by the words for a thing and answers with the tool that does it. |
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings menu | `set_layout` | The keys are Ableton Live's where Live has one for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
@@ -295,7 +297,7 @@ message.
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Play, pause, stop | Header transport; Space, Shift+Space | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
+| Play, pause, stop | Header transport; Space, Shift+Space; in focus mode, Play on the bar under the field | `set_transport` | Play starts inside whatever stroke the playhead is in. Space plays from where the playhead was last put, and Stop returns to it. |
 | Put the playhead somewhere, and it stays there | Timeline ruler; the open field with the select tool; Home; left and right arrows with no stroke selected | `seek` |  |
 | Push and pull the tape: play a little faster or slower, by hand | Header transport: hold Play and drag right or left | `set_tape_speed` | A hand lets go and the tape comes back up to speed; the agent holds a speed until it sets 1 again. Not while a take is recorded. |
 | Have the timeline follow the playhead, or stay put | The row over the field, Follow at its end; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
@@ -313,7 +315,7 @@ message.
 | Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
 | Share play and stop with Link peers | Settings menu, Link (the desktop app) | `set_link` |  |
 | Send the master to Link peers as audio | Settings menu, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
-| Undo and redo | Header; Mod+Z, Mod+Shift+Z or Ctrl+Y; held, the keys step on | `undo`, `redo` | One history, shared with the person: strokes, the piece, markers, every mixer strip, the master reverb, the instrument and every channel's effects. Not on it: the tempo, the scale lock, latch and computer-keys switches, mappings, the view. In a text field the keys are the field's own. |
+| Undo and redo | Header; Mod+Z, Mod+Shift+Z or Ctrl+Y; held, the keys step on; in focus mode, the bar under the field | `undo`, `redo` | One history, shared with the person: strokes, the piece, markers, every mixer strip, the master reverb, the instrument and every channel's effects. Not on it: the tempo, the scale lock, latch and computer-keys switches, mappings, the view. In a text field the keys are the field's own. |
 | Take back a step the agent took | Agent pane, Undo on a step | `undo` | The same history: a step goes with every change made after it, so it is undo as many times as that. |
 
 ### Sounds
@@ -358,7 +360,7 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Read the field, and where each row sits in its depth | Timeline; depth ruler | `list_strokes` |  |
-| Pick the tool: select, paint, erase, automate, sketch | Paint toolbar; 1 2 3 4 5; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts | `set_paint_tool` |  |
+| Pick the tool: select, paint, erase, automate, sketch | Paint toolbar; 1 2 3 4 5; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts; in focus mode, the bar under the field (all but automate) | `set_paint_tool` |  |
 | Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | Paint toolbar, Pencil: shown once a pen has touched the screen | `set_paint_tool` | With pencil. The pen and the hand are the person's own; the agent paints with add_strokes, whatever the switch says. |
 | Pick the brush and its size | Sample row; mixer strip name; toolbar size | `set_brush` |  |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
@@ -388,6 +390,15 @@ message.
 | See the sketches on the field: what was drawn, what was said of each and how far its sound is | Dashed boxes on the field, each with its question under it | `list_sketches` |  |
 | Say what a sketch should sound like and have that sound made and put there | The sketch's question: write a few words, press Make or Enter; Stop halts it | `fill_sketch`, `create_sound`, `generate_sound` | The question hands the words to the agent with a brief for the sketch; the agent makes the sound and fills the sketch, which is then a stroke with the drawn line as its level: one undo step. An agent from outside is the one asked, so it calls the same tools itself. Without the agent's model (the static build, no key, signed out) the words pick a generated sound instead. |
 | Let a sketch go | The sketch's question, its close cell; Esc in the question | `drop_sketches` |  |
+| See the hand: the five sounds focus mode draws with, one of each kind | Focus mode, the bar under the field | `get_hand` | The hand is the person's own, like the brush: kept in the browser, not in the piece. |
+| Pick a sound of the hand as the brush, or Any, which takes each in turn | Focus mode, a slot of the hand; Any | `set_hand` | With pick. A press on a slot also plays it: audition_sound plays a sound for the person, since an agent cannot hear. |
+| Skip the sound Any has come to | Focus mode, Any pressed again | `set_hand` | With skip. |
+| Hold a sound of the hand, so Deal leaves it where it is | Focus mode, the cell beside a slot; a finger or a pen held on the slot; Alt+click or the other button | `set_hand` | With slot and held. |
+| Deal the hand: five other sounds at random, one of each kind | Focus mode, Deal; Find | `deal_hand` |  |
+| Scatter the hand onto the field, and throw it again another way | Focus mode, Scatter; Find | `scatter_hand` | One undo step. again takes the last throw back first, as Scatter pressed twice does. |
+| Make a new sound in the place of the one in hand | Focus mode, New; Find | `generate_sound`, `set_hand` | generate_sound with the kind of the slot, then set_hand with that slot and the new soundId. |
+| Drag a sound of the hand onto the field | Focus mode, a slot dragged with a finger, a pen or the mouse | `get_hand`, `add_strokes` | add_strokes with the soundId get_hand names. |
+| Leave a sketch without words in focus mode, so the hand fills it | Focus mode, a sketch's question, Hand | `get_hand`, `fill_sketch` | The shape names a kind and the hand's sound of that kind fills the sketch: fill_sketch with that soundId. A sketch given words is made as anywhere, and in focus mode its new sound then takes the slot of its kind. |
 
 ### Mixing
 
@@ -616,6 +627,10 @@ message.
 | `list_sketches` | Read the sketches | reads only |
 | `fill_sketch` | Fill a sketch with a sound |  |
 | `drop_sketches` | Let sketches go |  |
+| `get_hand` | Read the hand | reads only |
+| `deal_hand` | Deal the hand |  |
+| `set_hand` | Pick, hold or fill a slot of the hand |  |
+| `scatter_hand` | Scatter the hand on the field |  |
 
 ### Mixing
 

@@ -82,11 +82,14 @@ function findSketch(host: AgentHost, id: string): Sketch {
 /**
  * Fills a sketch with a sound: the sketch goes and a stroke of the sound
  * stands where it was drawn, with the drawn line as its level. One undo step.
+ * Null, with nothing done, when `stopped` says it was called off meanwhile.
  */
-export async function fillSketchWith(host: AgentHost, sketchId: string, soundId: number) {
+export async function fillSketchWith(host: AgentHost, sketchId: string, soundId: number, stopped?: () => boolean) {
   findSketch(host, sketchId)
   const sound = findSound(host, soundId)
   const durationSec = await sourceDuration(host, sound)
+  // Called off while the sound was measured (Stop on the sketch's question): nothing is put on the field.
+  if (stopped?.()) return null
   // A made sound says whether it comes round; of the others, a single hit ends.
   const made = host.made.sound(sound.id)
   const kind = host.state().sampleInfo.get(sound.id)?.analysis?.kind ?? sound.kind

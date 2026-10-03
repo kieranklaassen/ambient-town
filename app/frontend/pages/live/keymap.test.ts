@@ -345,9 +345,24 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'F', code: 'KeyF', metaKey: true, shiftKey: true }))).toBe('view.follow')
     expect(resolveShortcutAction(event({ key: 'Ï', code: 'KeyF', altKey: true, shiftKey: true }))).toBe('view.follow')
     expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF', ctrlKey: true }))).toBe('browser.focusFilter')
-    // Bare and shifted F stay the synth's.
+    // Bare F stays the synth's while the computer keyboard is on.
     expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF' }))).toBeNull()
-    expect(resolveShortcutAction(event({ key: 'F', code: 'KeyF', shiftKey: true }))).toBeNull()
+  })
+
+  it('maps Shift+F to view.fullScreen always, and bare F only with the computer keyboard off', () => {
+    for (const computerKeys of [true, false]) {
+      expect(resolveShortcutAction(event({ key: 'F', code: 'KeyF', shiftKey: true, computerKeys }))).toBe('view.fullScreen')
+    }
+    expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF', computerKeys: false }))).toBe('view.fullScreen')
+    expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF', computerKeys: true }))).toBeNull()
+    // In a field of text the letter is typed.
+    expect(resolveShortcutAction(event({ key: 'F', code: 'KeyF', shiftKey: true, typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: 'f', code: 'KeyF', computerKeys: false, typing: true }))).toBeNull()
+    // While a sheet or the list is open only Escape acts.
+    expect(resolveShortcutAction(event({ key: 'F', code: 'KeyF', shiftKey: true, overlayOpen: true }))).toBeNull()
+    // The browser's own full screen is left to it: a second press has to reach the page.
+    expect(shouldPreventDefault('view.fullScreen')).toBe(false)
+    expect(shortcutKeys('view.fullScreen')).toBe('Shift+F')
   })
 
   it('zooms the timeline on + and -, shifted or not, and on the numpad', () => {
@@ -687,7 +702,7 @@ describe('SHORTCUT_HELP', () => {
 
   it('marks the letters that need the computer keyboard off', () => {
     const asleep = SHORTCUT_HELP.filter((help) => help.keysOff).map((help) => help.keys)
-    expect(asleep).toEqual(['A', 'W', 'S'])
+    expect(asleep).toEqual(['A', 'F', 'W', 'S'])
     for (const keys of asleep) expect(isNoteKey(keys), keys).toBe(true)
   })
 

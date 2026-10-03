@@ -262,6 +262,11 @@ export function describeState(host: AgentHost) {
       `${sketched} ${sketched === 1 ? 'sketch is' : 'sketches are'} on the field: ${sketched === 1 ? 'a sound' : 'sounds'} drawn and not made yet (list_sketches, fill_sketch).`,
     )
   }
+  if (state.focus.on) {
+    hints.push(
+      'Focus mode is on: the person sees the field alone, with the hand under it, five sounds they draw with (get_hand). The top bar, the browser, the bottom bar and the status bar are put away; set_layout with focus false brings them back.',
+    )
+  }
   const uploading = soundcloudHint(host)
   if (uploading) hints.push(uploading)
   return {
@@ -420,6 +425,9 @@ export function describeState(host: AgentHost) {
       infoView: state.infoView,
       browserShown: state.browserShown,
       barOpen: state.barOpen,
+      // The field alone, with the hand under it (get_hand); and whether the page has the whole screen.
+      focus: state.focus.on,
+      fullScreen: state.focus.fullScreen,
       // Only where it can be changed: a touch screen, in a page that is the whole tab or scales itself.
       ...(state.displaySize.applies ? { displaySize: state.displaySize.size } : {}),
       shortcutsOpen: state.shortcutsOpen,
@@ -533,7 +541,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
-      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row (what a phone or an iPad starts with to leave the field the room), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back), that bar\'s height in 20px cells (what dragging the dividers does; Chain and Mix each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row, focus mode (focus: the top bar, the browser, the bottom bar and the status bar are put away and the field is left with one bar under it, the hand, five sounds to draw with, see get_hand; a phone or an iPad starts in it, and leaving it brings the panes back as they were), full screen (fullScreen: the page takes the whole screen; a browser gives that only on a press of the person\'s own, so the answer says when it was refused), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
       browserMode: choice('What the browser lists.', ['samples', 'presets', 'chains']),
@@ -547,6 +555,8 @@ export const sessionTools: AgentTool[] = [
       infoView: boolean('Show the info view in the bottom left corner: it names the control under the pointer and says what it does. The person\'s own setting, kept across visits.'),
       browserShown: boolean('Show the browser: a pane at the left of the field, or on a narrow screen a drawer over it, which starts shut. Put away, the field takes its columns.'),
       barOpen: boolean('Open the bottom bar, or fold it down to one row so the field takes its rows. What plays through it goes on playing.'),
+      focus: boolean('Focus mode: the field alone, with the hand under it. Off, the panes come back as they were. The person\'s own setting, kept across visits.'),
+      fullScreen: boolean('The page on the whole screen (true), or back in its window (false). Refused where the page is inside another page or in a phone\'s browser, and where the browser wants a press of the person\'s own for it.'),
       displaySize: choice('How large the whole page is drawn, in percent: 100 is a 20-point row, 125 what a phone starts at, 150 the easiest for a finger. Only on a touch screen, in a page that is the whole tab or that scales itself inside another: elsewhere it is refused.', DISPLAY_SIZES),
       shortcutsOpen: boolean('Show the keyboard-shortcut sheet.'),
     }),
@@ -563,11 +573,16 @@ export const sessionTools: AgentTool[] = [
         infoView?: boolean
         browserShown?: boolean
         barOpen?: boolean
+        focus?: boolean
+        fullScreen?: boolean
         displaySize?: DisplaySize
         shortcutsOpen?: boolean
       },
       host,
     ) => {
+      if (args.fullScreen === true && !host.state().focus.canFullScreen) {
+        fail('This page cannot have the whole screen: it is inside another page, or in a phone\'s browser. Focus mode (focus true) is what leaves the field the room there. Nothing was changed.')
+      }
       if (args.displaySize !== undefined && !host.state().displaySize.applies) {
         fail('The page can be drawn larger only on a touch screen, where it is the whole tab or scales itself: not on a desktop, and not inside a page that leaves it no way to. Nothing was changed.')
       }
@@ -596,10 +611,29 @@ export const sessionTools: AgentTool[] = [
       if (args.infoView !== undefined) host.setInfoView(args.infoView)
       if (args.browserShown !== undefined) host.setBrowserShown(args.browserShown)
       if (args.barOpen !== undefined) host.setBarOpen(args.barOpen)
+      if (args.focus !== undefined && args.focus !== host.state().focus.on) {
+        // Leaving a mode the key entered gives the window back: what is read and asked below is the screen after that.
+        await host.setFocus(args.focus)
+        await host.settle()
+      }
       if (args.displaySize !== undefined) host.setDisplaySize(args.displaySize)
       if (args.shortcutsOpen !== undefined) host.setShortcutsOpen(args.shortcutsOpen)
+      // Last, and it may be refused: a browser gives the whole screen only on a press of the person's own.
+      const refused =
+        args.fullScreen !== undefined &&
+        args.fullScreen !== host.state().focus.fullScreen &&
+        !(await host.setFullScreen(args.fullScreen))
       await host.settle()
-      return describeState(host).view
+      return {
+        ...describeState(host).view,
+        ...(refused
+          ? {
+              fullScreenRefused: args.fullScreen
+                ? 'The browser gives the whole screen only on a press of the person\'s own, so it is still in its window: ask them to press Shift+F. Whatever else was asked for was changed.'
+                : 'The whole screen is not the page\'s own to give back (the browser or the system made the window full screen): the person leaves it as they entered it. Whatever else was asked for was changed.',
+            }
+          : {}),
+      }
     },
   },
   {

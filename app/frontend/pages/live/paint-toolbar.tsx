@@ -116,7 +116,7 @@ interface PaintToolbarProps {
   compact?: boolean;
   /** The piece's seed, a cell among the piece's settings; left out, the bar has none (a small screen keeps it in the menu). */
   seed?: ReactNode;
-  /** What of the piece is in view, Follow and the zoom, at the end of the row; left out, the bar has none. */
+  /** What is in view, at the end of the row: focus mode's cell, and where there is room Follow and the zoom; left out, the bar has none. */
   view?: ReactNode;
   /**
    * The pencil: whether a pen has been seen this visit, and whether it paints
@@ -1072,6 +1072,7 @@ export default function PaintToolbar({
           Piece
         </button>
         <span className="al-toolbar__space" aria-hidden="true" />
+        {view}
         {pieceOpen && (
           <>
             {/* Folded out under the tools, the piece's settings start a row of their own. */}

@@ -3105,3 +3105,327 @@
 }
 
 /* ---- end of Find ---- */
+
+/*
+  Focus mode's one bar, under the field: the hand (`focus-strip.tsx`). It is
+  a bar like the others (cells in blocks on the bar's ground, a gap between
+  unlike groups), and its rows are two cells of the module tall, so a finger
+  finds every cell. The sounds keep the first row and take what room there
+  is; the rest follows on the same row where the pane is wide enough, and has
+  a row of its own where it is not. Unlayered, as the bars' own rules are.
+
+  The field over it is whole rows tall, and what its pane has left under the
+  last one (`--al-foot-spare`, under one row's height) is the bar's: its rows
+  are that much taller, so the bar stands against the field's last row.
+*/
+.al-hand {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: stretch;
+  margin-block-start: calc(-1 * var(--al-foot-spare, 0px));
+  background: var(--lm-bar);
+  font-size: 11px;
+  container: hand / inline-size;
+}
+
+/* A row: two pixels of the bar's ground over it and under it, so two rows, and the field and the bar, stand four apart. */
+.al-hand__group {
+  box-sizing: border-box;
+  display: flex;
+  align-items: stretch;
+  min-inline-size: 0;
+  block-size: calc(40px + var(--al-foot-spare, 0px));
+  padding-block: 2px;
+}
+
+.al-hand__sounds {
+  flex: 1 1 460px;
+}
+
+.al-hand__acts {
+  flex: 0 1 auto;
+}
+
+.al-hand__slots,
+.al-hand__tools {
+  display: flex;
+  min-inline-size: 0;
+}
+
+.al-hand__slots {
+  flex: 1 1 0;
+}
+
+.al-hand .al-cell {
+  background-color: var(--lm-panel);
+  box-shadow:
+    inset 0 3px 0 var(--lm-light),
+    inset 0 -3px 0 var(--lm-shade-in);
+}
+
+.al-hand .al-cell:hover:not(:disabled) {
+  background-color: var(--lm-raised);
+}
+
+/* A group stands four pixels of the bar's ground after the one before it. */
+.al-hand__gap {
+  margin-inline-start: 4px;
+}
+
+.al-hand__square {
+  flex: 0 0 40px;
+}
+
+.al-hand__slot {
+  display: flex;
+  flex: 1 1 44px;
+  min-inline-size: 0;
+}
+
+/* A slot of the hand: its kind over its name. It is pressed, held down and dragged off, so no touch on it is the browser's. */
+.al-hand__sound {
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 6px;
+  overflow: hidden;
+  text-align: start;
+  touch-action: none;
+  -webkit-user-select: none;
+}
+
+.al-hand__kind {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+  font-size: 9px;
+  line-height: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.al-hand__name {
+  overflow: hidden;
+  color: var(--lm-text);
+  line-height: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-hand__sound:disabled .al-hand__name {
+  color: inherit;
+}
+
+.al-hand__dot {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+}
+
+/* Held, on a slot that has no cell beside it to say so. */
+.al-hand__pin {
+  flex: none;
+  inline-size: 4px;
+  block-size: 4px;
+  margin-inline-start: auto;
+  background: currentColor;
+}
+
+/* The sound in hand, and Any while it is: the one fill. */
+.al-hand .al-cell--here.al-cell--on,
+.al-hand .al-cell--here.al-cell--on:hover:not(:disabled) {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+  box-shadow: none;
+}
+
+.al-hand .al-cell--here.al-cell--on .al-hand__name {
+  color: inherit;
+}
+
+/* The slot Any has come to: the next stroke is this sound. */
+.al-hand .al-hand__sound[data-next]:not(.al-cell--on) {
+  box-shadow:
+    inset 0 3px 0 var(--lm-accent),
+    inset 0 -3px 0 var(--lm-shade-in);
+}
+
+/* Its sound is playing. */
+.al-hand .al-hand__sound[data-sounding]:not(.al-cell--on) {
+  background-color: var(--lm-raised);
+}
+
+.al-hand__sound[data-reading] {
+  cursor: progress;
+}
+
+.al-hand__hold {
+  flex: 0 0 20px;
+  padding: 0;
+  color: var(--lm-dim);
+}
+
+/* The tool picked: the text ink and a line under it, on the block's own ground. */
+.al-hand [role='radio'].al-cell--on:not(.al-cell--here),
+.al-hand [role='radio'].al-cell--on:not(.al-cell--here):hover:not(:disabled) {
+  background: var(--lm-panel);
+  box-shadow: inset 0 -4px 0 var(--lm-accent);
+}
+
+/* Switched on: Play while it plays, a hold while it holds. */
+.al-hand [aria-pressed='true'].al-cell--on,
+.al-hand [aria-pressed='true'].al-cell--on:hover:not(:disabled) {
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--lm-accent) 26%, transparent),
+      color-mix(in srgb, var(--lm-accent) 26%, transparent)
+    ),
+    var(--lm-panel);
+  color: var(--lm-text);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+.al-hand__act {
+  flex: 0 0 48px;
+}
+
+.al-hand__act--wide {
+  flex-basis: 60px;
+}
+
+.al-hand__tool {
+  flex: 0 0 52px;
+}
+
+.al-hand__glyph {
+  flex: 0 0 30px;
+  padding: 0;
+}
+
+.al-hand__leave {
+  border-inline-end: 0;
+}
+
+/*
+  Too narrow for the sounds beside the rest (460 and 488 px): the rest has a
+  row of its own and fills it, each cell by its share, and the two rows share
+  what the field left over.
+*/
+@container hand (width < 948px) {
+  .al-hand__acts {
+    flex: 1 1 100%;
+    block-size: calc(40px + var(--al-foot-spare-half, 0px));
+  }
+
+  .al-hand__sounds {
+    block-size: calc(40px + var(--al-foot-spare, 0px) - var(--al-foot-spare-half, 0px));
+  }
+
+  .al-hand__acts > .al-cell:first-child {
+    margin-inline-start: 0;
+  }
+
+  .al-hand__act,
+  .al-hand__tool,
+  .al-hand__glyph {
+    flex-grow: 1;
+  }
+
+  .al-hand__tools {
+    flex-grow: 4;
+  }
+
+  .al-hand__act--wide {
+    flex-grow: 1.4;
+  }
+}
+
+/* The second row of a narrow screen: ten cells share it, the ones with a word a little wider than the glyphs. */
+.al-hand[data-compact] .al-hand__tools {
+  flex: 4 1 104px;
+}
+
+.al-hand[data-compact] .al-hand__act {
+  flex: 1.2 1 30px;
+  padding-inline: 2px;
+}
+
+.al-hand[data-compact] .al-hand__act--wide {
+  flex: 1.6 1 42px;
+}
+
+.al-hand[data-compact] .al-hand__glyph,
+.al-hand[data-compact] .al-hand__tool {
+  flex: 1 1 26px;
+}
+
+/* On a narrow screen Play and Any give way to the slots, and a slot has room for an icon and two short lines of its name. */
+.al-hand[data-compact] .al-hand__square {
+  flex-basis: 30px;
+}
+
+.al-hand[data-compact] .al-hand__sound {
+  gap: 2px;
+  padding: 0 2px;
+}
+
+.al-hand[data-compact] .al-hand__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 9px;
+  line-height: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* What the bar has to say stands on its top edge, over the field's last row, and is never in the way of a stroke. */
+.al-hand__over {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline: 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  pointer-events: none;
+}
+
+.al-hand__say,
+.al-hand__notes > * {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 6px;
+  overflow: hidden;
+  background: var(--lm-panel);
+  box-shadow: 0 0 0 1px var(--lm-bar);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-hand__say {
+  flex: 0 1 auto;
+  color: var(--lm-text);
+}
+
+.al-hand__notes {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  min-inline-size: 0;
+  margin-inline-start: auto;
+  pointer-events: auto;
+}

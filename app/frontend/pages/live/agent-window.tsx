@@ -25,6 +25,11 @@ interface AgentWindowProps {
   storage: StorageLike | null
   /** A pane of the shell at the right of the field, placed by `style`; otherwise a window over the page. */
   docked?: boolean
+  /**
+   * Put away while focus mode has the shell: nothing of the pane shows, and
+   * it keeps its transcript and what is being typed for when it is back.
+   */
+  away?: boolean
   /** False where the shell is too narrow for the pane: the window stays a window. */
   canDock?: boolean
   onDockedChange?: (docked: boolean) => void
@@ -416,6 +421,7 @@ export default function AgentWindow({
   model,
   storage,
   docked = false,
+  away = false,
   canDock = true,
   onDockedChange,
   style,
@@ -503,7 +509,7 @@ export default function AgentWindow({
       aria-label="Agent"
       className={
         docked
-          ? 'workstation-region lm-pane relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex flex-col border-l border-al-rule bg-al-panel text-[11px]'
+          ? `workstation-region lm-pane relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1 flex-col border-l border-al-rule bg-al-panel text-[11px] ${away ? 'hidden' : 'flex'}`
           : 'fixed z-40 flex flex-col border border-al-rule bg-al-panel text-[11px]'
       }
       style={
@@ -520,6 +526,7 @@ export default function AgentWindow({
       }
       data-testid="agent-window"
       data-pane={docked ? 'docked' : 'floating'}
+      data-away={away ? '' : undefined}
       {...infoProps(
         'Agent',
         'Say in words what you want, a sound, a layout or a change, and the agent does it with the same controls you use. Each thing it does shows as a step.',

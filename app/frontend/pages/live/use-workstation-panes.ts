@@ -106,8 +106,14 @@ interface StripPane {
  * `storage` is where the picked view and the agent's place are kept between
  * visits; null keeps them for this one. `agentOpen` is whether the agent
  * shows at all: only an open, docked agent takes columns from the field.
+ * `focus` is focus mode: the field has the whole shell, and each pane keeps
+ * what it was set to for when the mode is left.
  */
-export function useWorkstationPanes(storage: StorageLike | null = null, agentOpen = false): WorkstationPanes {
+export function useWorkstationPanes(
+  storage: StorageLike | null = null,
+  agentOpen = false,
+  focus = false,
+): WorkstationPanes {
   const shellRef = useRef<HTMLElement | null>(null)
   const barRef = useRef<HTMLDivElement | null>(null)
   const [headerRows, setHeaderRows] = useState(HEADER_ROWS)
@@ -238,6 +244,7 @@ export function useWorkstationPanes(storage: StorageLike | null = null, agentOpe
       headerRows,
       browser: browserShown,
       barOpen: barWanted,
+      focus,
     },
   )
 

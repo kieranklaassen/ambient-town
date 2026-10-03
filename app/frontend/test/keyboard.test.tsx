@@ -42,6 +42,19 @@ describe('Keyboard under fingers', () => {
     expect(onNoteOff.mock.calls.map(([note]) => note)).toEqual([48, 55])
   })
 
+  it('plays F from the computer\'s F, and nothing from Shift+F: that is full screen', () => {
+    const onNoteOn = vi.fn()
+    render(<Keyboard enabled onNoteOn={onNoteOn} onNoteOff={() => {}} />)
+    fireEvent.keyDown(window, { key: 'F', code: 'KeyF', shiftKey: true })
+    fireEvent.keyUp(window, { key: 'F', code: 'KeyF', shiftKey: true })
+    expect(onNoteOn).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: 'f', code: 'KeyF' })
+    expect(onNoteOn.mock.calls.map(([note]) => note)).toEqual([53])
+    // Shift with another note letter is still that note.
+    fireEvent.keyDown(window, { key: 'G', code: 'KeyG', shiftKey: true })
+    expect(onNoteOn.mock.calls.map(([note]) => note)).toEqual([53, 55])
+  })
+
   it('lets go of a note whose touch the browser took away', () => {
     const onNoteOff = vi.fn()
     render(<Keyboard enabled compact onNoteOn={vi.fn()} onNoteOff={onNoteOff} />)

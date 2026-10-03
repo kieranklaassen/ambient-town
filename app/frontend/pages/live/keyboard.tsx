@@ -118,6 +118,8 @@ export default function Keyboard({
         setOctaveOffset((current) => shiftKeyboardOctave(current, 1))
         return
       }
+      // A note letter held with Shift can be a shortcut of its own (Shift+F is full screen): it is not a note then.
+      if (action !== null) return
 
       const baseNote = byKey.get(event.key.toLowerCase())
       if (baseNote === undefined) return

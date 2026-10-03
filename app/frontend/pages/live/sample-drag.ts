@@ -94,6 +94,14 @@ export interface DraggedSample extends SampleDragPayload {
   rows: number
   /** The brush colour its stroke will have, 1 … 6. */
   colour: number
+  /**
+   * Carried by a pointer held down, not by the browser's own drag: a sound
+   * of the hand in focus mode, which a pen and a finger take hold of too.
+   * It lands where the pointer lifts, if that is on the field.
+   */
+  byPointer?: boolean
+  /** The pointer that carries it, where it is carried by one: no other pointer moves it or lets it go. */
+  pointerId?: number
 }
 
 /** A place on the field: where a stroke starts and its top row. */
