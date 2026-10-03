@@ -1201,7 +1201,7 @@ describe('saving and the sessions page', () => {
 describe('the export page', () => {
   it('sets how much of the piece and in what shape, and renders it', async () => {
     const made = await rig()
-    const { push, host, script } = made
+    const { push, host, script, clock } = made
     push.tap('convert')
     expect(script.render()?.title).toBe('Export · 32 s')
     expect(names(made)).toEqual(['Passes', 'Shape', 'Format', null, 'Fade in', null, null, null])
@@ -1233,7 +1233,10 @@ describe('the export page', () => {
     expect(said(made)).toBe('Rendering the piece: the file comes to this computer')
     expect(host.log).toEqual(['export mp3 fade 25 s in 30 s 2 passes'])
     host.page.exporting = true
-    script.render()
+    clock.ms += 5000
+    // Long after the line that announced it has gone, the title still says a render is under way.
+    expect(script.render()).toMatchObject({ title: 'Export · 64 s · rendering' })
+    expect(script.render()?.message).toBeUndefined()
     expect(push.button('upper1').rgb).toEqual(PUSH_LED_COLORS.record)
     push.tap('upper1')
     expect(said(made)).toBe('The export is still rendering')

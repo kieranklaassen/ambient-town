@@ -1851,7 +1851,8 @@ export class PushPages {
     bottom[0] = { label: 'Sessions', press: () => this.owner.set({ page: 'sets' }), does: 'Shows the saved sessions' }
     const total = state.exportPasses * LOOP_LENGTH_SEC
     return {
-      title: `Export · ${seconds(total)}${state.exportNote ? ` · ${state.exportNote.text}` : ''}`,
+      // A render takes a while and the line that announced it is gone in a moment: the title holds it.
+      title: `Export · ${seconds(total)}${state.exporting ? ' · rendering' : state.exportNote ? ` · ${state.exportNote.text}` : ''}`,
       top,
       bottom,
       params,
