@@ -51,7 +51,7 @@ import {
 import type { ChordTools } from '@/pages/live/chords-panel'
 import { DEVICE_CHANNELS, type DeviceChannel } from '@/pages/live/device-strip'
 import { markerByNumber, removeMarker } from '@/pages/live/markers'
-import { clipEndSec, duplicateClip, openRow, rowLimit } from '@/pages/live/timeline-clips'
+import { clipEndSec, duplicateClip, isClipLooping, openRow, passLengthSec, rowLimit } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
   clampRows,
@@ -932,7 +932,7 @@ export class PushScript {
       },
     })
     jobs.set('quantize', {
-      does: 'Moves the selected stroke onto the beat: its start and its end. With Shift, onto the bar',
+      does: 'Moves the selected stroke onto the beat: its start, and its end where that does not make its sound start over. With Shift, onto the bar',
       led: selected ? 'ready' : 0,
       press: () => {
         if (!selected) {
@@ -942,7 +942,13 @@ export class PushScript {
         const grid = shift ? BEAT_SEC * BEATS_PER_BAR : BEAT_SEC
         const moved = this.editSelected(page, 'Quantize stroke', (stroke) => {
           const startSec = clamp(snapSec(stroke.startSec, grid), 0, LOOP_LENGTH_SEC - grid)
-          const endSec = clamp(snapSec(clipEndSec(stroke), grid), startSec + grid, LOOP_LENGTH_SEC)
+          let endSec = clamp(snapSec(clipEndSec(stroke), grid), startSec + grid, LOOP_LENGTH_SEC)
+          // A take that plays once is not stretched to the beat: it would start over for the sliver
+          // past its own end. It keeps its length there, and only its start moves.
+          const pass = passLengthSec(stroke)
+          if (pass !== null && !isClipLooping(stroke) && endSec - startSec > pass + 1e-6) {
+            endSec = Math.min(LOOP_LENGTH_SEC, startSec + Math.min(stroke.durationSec, pass))
+          }
           return startSec === stroke.startSec && endSec === clipEndSec(stroke)
             ? stroke
             : { ...stroke, startSec, durationSec: endSec - startSec, fixedLength: true }

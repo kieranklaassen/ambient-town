@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { isClipLooping } from '@/pages/live/timeline-clips'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { PUSH_LED_COLORS } from './colors'
@@ -322,6 +323,26 @@ describe('the field on the pads', () => {
     push.tap('quantize')
     push.release('shift')
     expect(host.arrangement.strokes[0]).toMatchObject({ startSec: 2, durationSec: 2 })
+  })
+
+  it('does not stretch a take to the beat with Quantize: it would start over for the sliver past its end', async () => {
+    const made = await rig()
+    const { push, host } = made
+    // A take 9.363 seconds long, played once, a little after the bar.
+    const take = createSampleRegion({ sampleId: RAIN.id, name: 'Take 1', url: RAIN.url, startSec: 0.2, row: 0, rows: 2, sourceDurationSec: 9.363 })
+    paint(made, take)
+    host.select(take.id)
+    push.tap('quantize')
+    const moved = host.arrangement.strokes[0]
+    expect(moved).toMatchObject({ startSec: 0, durationSec: 9.363 })
+    expect(isClipLooping(moved)).toBe(false)
+    expect(said(made)).toBe('On the beat')
+    // One that already repeats its sound is a loop: its end goes to the beat as before.
+    const loop = createSampleRegion({ sampleId: SEA.id, name: 'Sea', url: SEA.url, startSec: 16, durationSec: 5.3, row: 6, rows: 2, sourceDurationSec: 2 })
+    paint(made, loop)
+    host.select(loop.id)
+    push.tap('quantize')
+    expect(host.arrangement.strokes.find((entry) => entry.id === loop.id)).toMatchObject({ startSec: 16, durationSec: 5.5 })
   })
 
   it('shows the piece on the display with a second press of Session', async () => {
