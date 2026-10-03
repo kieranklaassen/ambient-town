@@ -18,6 +18,13 @@ class TakeTest < ActiveSupport::TestCase
   test "needs a uid of the right shape, used once per account" do
     assert_not build("take-1").valid?
     assert_not build("").valid?
+    assert_not build("../#{UID}").valid?
+
+    # A take that came in as an audio file a session carried goes by the file's uid.
+    assert build("9f86d081884c7d659a2feaa0c55ad015").valid?
+    assert build("9f86d081884c7d659a2feaa0c55ad015-2").valid?
+    assert build("crc-0a1b2c3d-4f00").valid?
+    assert_not build("9f86d081884c7d659a2feaa0c55ad015-two").valid?
 
     upload(UID)
     assert_not build(UID).valid?

@@ -46,7 +46,7 @@ A session file is a zip, written without compression, so any unzip program opens
 
 The bytes are read from where the sound is when Save is pressed: a Local sound from its file in the open folder, a Library sound from the Rails app. Two sounds with the same audio are two entries of `files` and one entry of the zip. A session that uses no such sound is written without `files`.
 
-Without `files` and its audio, that is what a session saved to the account holds (`saved-sessions.ts`), with the takes' audio in the file instead of uploaded.
+That is what a session saved to the account holds too (`saved-sessions.ts`), with the audio of takes and the audio files uploaded instead of in the file (`docs/cloud-sync.md`).
 
 ## Opening a file with audio files in it
 
@@ -59,8 +59,8 @@ What follows from that:
 - **A plain WAV keeps its samples and its rate.** Anything else is decoded by the browser, which gives the audio at the rate the audio engine runs at (48 kHz when audio has not started yet).
 - **Any kind the Local tab reads is carried and opens again**: the file goes in as it is, under the ending it came with, and is decoded where it is opened by the same reader the browser pane uses (`app/frontend/audio/audio-file.ts`). So an AIFF or a CAF opens anywhere, and an M4A opens where the browser decodes AAC: Chrome and the desktop app, and not a Chromium built without it, where the sound stays as it was saved, a Local sound with no audio there.
 - **Under a realign a take stays on the field's loop.** While a piece realigns, the lane of a Local or a Library sound has a length of its own; as a take it follows the field, as every take does. The lane lengths are given to the sounds that are not takes, in order, so the sounds after it can get other lengths the next time the lanes are worked out. With no realign set, which is how a piece starts, nothing changes.
-- **A file that cannot be decoded** in the browser opening it (a kind of audio it does not know, a damaged file) is left alone: its strokes stay as they were saved and are silent, and the rest of the session opens.
-- **A sound whose file cannot be read when Save is pressed is left out**, and the save goes on: a Local sound after a reload, until its folder is opened again, or a Library sound the server no longer hands over. Its strokes are silent wherever the file is opened, as they are in the browser that saved it.
+- **A file that cannot be decoded** in the browser opening it (a kind of audio it does not know, a damaged file) is left alone: its strokes stay as they were saved and are silent, and the rest of the session opens. A line beside the top bar says which sounds are silent and why, in the reader's own words, until the next save or open; an agent gets the same as `note` from `open_session_file` and `open_session`, and as `session.silentSounds` in `get_state`.
+- **A sound whose file cannot be read when Save is pressed is left out**, and the save goes on: a Local sound after a reload, until its folder is opened again, or a Library sound the server no longer hands over. Its strokes are silent wherever the file is opened, as they are in the browser that saved it. **Saving over the session's own file keeps what that file had for it**: a sound that was silent where the file was opened (it could not be decoded there) is still in the file after a save from there, for a machine that can read it.
 
 The app as it was before a file carried audio files opens such a file too: it passes over `files`, and those strokes are silent there as they were. A file it wrote, with no `files`, opens as before. So `version` is still 1.
 

@@ -1,0 +1,107 @@
+require "test_helper"
+
+class SoundFilesControllerTest < ActionDispatch::IntegrationTest
+  UID = "9f86d081884c7d659a2feaa0c55ad015".freeze
+
+  setup { @user = users(:owner) }
+
+  test "everything needs a sign-in, and says so as JSON" do
+    get sound_files_path
+    assert_response :unauthorized
+    assert_equal "Sign in to save sessions and open them again.", response.parsed_body["error"]
+
+    post sound_files_path, params: { uid: UID, audio: audio }
+    assert_response :unauthorized
+
+    get sound_file_path(UID)
+    assert_response :unauthorized
+    assert_equal 0, SoundFile.count
+  end
+
+  test "create keeps the file and index lists what the account has" do
+    sign_in_as(@user)
+
+    assert_difference -> { @user.sound_files.count }, +1 do
+      post sound_files_path, params: { uid: UID, audio: audio }
+    end
+    assert_response :created
+    assert_equal({ "uid" => UID }, response.parsed_body)
+
+    get sound_files_path
+    assert_equal({ "sound_files" => [ UID ] }, response.parsed_body)
+  end
+
+  test "create again with the same uid changes nothing" do
+    sign_in_as(@user)
+    post sound_files_path, params: { uid: UID, audio: audio }
+
+    assert_no_difference -> { SoundFile.count } do
+      post sound_files_path, params: { uid: UID, audio: audio }
+    end
+    assert_response :ok
+    assert_equal({ "uid" => UID }, response.parsed_body)
+  end
+
+  test "create refuses what has no file, and a uid that is not one" do
+    sign_in_as(@user)
+
+    assert_no_difference -> { SoundFile.count } do
+      post sound_files_path, params: { uid: UID }
+      assert_response :unprocessable_entity
+      assert_equal "Audio must be attached", response.parsed_body["error"]
+
+      post sound_files_path, params: { uid: UID, audio: "not a file" }
+      assert_response :unprocessable_entity
+
+      post sound_files_path, params: { uid: "../etc", audio: audio }
+      assert_response :unprocessable_entity
+      assert_equal "Uid is not a sound file's id", response.parsed_body["error"]
+
+      post sound_files_path, params: { audio: audio }
+      assert_response :unprocessable_entity
+    end
+  end
+
+  test "show hands the bytes back as they came, as something to save and not to play in place" do
+    sign_in_as(@user)
+    # Whatever it is said to be, and whatever it is: the page knows the kind from the session.
+    post sound_files_path, params: { uid: UID, audio: fixture_file_upload("not_audio.txt", "text/html") }
+    assert_response :created
+
+    get sound_file_path(UID)
+    assert_response :success
+    assert_equal "application/octet-stream", response.media_type
+    assert_match(/\Aattachment/, response.headers["Content-Disposition"])
+    assert_equal file_fixture("not_audio.txt").binread, response.body
+  end
+
+  test "show cannot reach another account's file, or one that is not there" do
+    sign_in_as(users(:other))
+    post sound_files_path, params: { uid: UID, audio: audio }
+
+    sign_in_as(@user)
+    get sound_file_path(UID)
+    assert_response :not_found
+    assert_equal "That sound's file is not in your account.", response.parsed_body["error"]
+
+    get sound_files_path
+    assert_equal [], response.parsed_body["sound_files"]
+  end
+
+  test "a device's token reaches them as the cookie does" do
+    post device_path, params: { email_address: @user.email_address, password: "password" }, as: :json
+    headers = { "Authorization" => "Bearer #{response.parsed_body["token"]}" }
+
+    post sound_files_path, params: { uid: UID, audio: audio }, headers: headers
+    assert_response :created
+
+    get sound_file_path(UID), headers: headers
+    assert_response :success
+    assert_equal file_fixture("tone.wav").binread, response.body
+  end
+
+  private
+    def audio
+      fixture_file_upload("tone.wav", "audio/wav")
+    end
+end

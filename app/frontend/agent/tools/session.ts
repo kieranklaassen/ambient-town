@@ -312,6 +312,8 @@ export function describeState(host: AgentHost) {
             },
           }
         : {}),
+      // Sounds the opened session carries that could not be read here: their strokes are silent.
+      ...(state.session.note ? { silentSounds: state.session.note } : {}),
       ...(state.session.recentFiles.length > 0
         ? { recentFiles: state.session.recentFiles.map((recent) => recent.path) }
         : {}),
@@ -769,7 +771,7 @@ export const sessionTools: AgentTool[] = [
     name: 'save_session',
     title: 'Save the session',
     description:
-      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds it uses and the audio of any recorded takes it uses, which is uploaded the first time. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar and Mod+S in the Rails app, Save to account under File in the desktop app. The server refuses when the account\'s copy was saved from somewhere else since this one started from it: get_state then has session.newerInAccount, for settle_newer_save. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
+      'Saves the whole session to the person\'s account: the strokes, the sounds and their mix, the instrument with its effects, the key and the chords, the recipes of any made sounds it uses, the audio of any recorded takes it uses and the audio files of the Local and Library sounds it uses, each uploaded the first time. With a saved session on the field it saves over that one (name renames it); a session never saved needs a name. copy saves it as a new session under the name given and leaves the old one as it was. The Save cell in the top bar and Mod+S in the Rails app, Save to account under File in the desktop app. The server refuses when the account\'s copy was saved from somewhere else since this one started from it: get_state then has session.newerInAccount, for settle_newer_save. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
     area: 'session',
     input: object({
       name: string('What to call it. Needed for a session that has never been saved, and with copy.', {
@@ -797,7 +799,7 @@ export const sessionTools: AgentTool[] = [
     name: 'open_session',
     title: 'Open a saved session',
     description:
-      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Takes it uses that this browser lacks are fetched and listed with the takes, perhaps under other sound ids than they were saved with. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
+      'Puts a session saved to the account on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords. Takes it uses that this browser lacks are fetched and listed with the takes, perhaps under other sound ids than they were saved with, and the Local and Library sounds it carries the audio files of are kept here as takes. note names a carried sound that could not be read here, and why: its strokes are silent. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save_session first. sessionId comes from list_saved_sessions. Needs an account (the Rails app, or the desktop app once its server has answered) and the person signed in.',
     area: 'session',
     input: object({ sessionId: integer('The saved session, as list_saved_sessions gives it.') }, ['sessionId']),
     consequential: true,
@@ -806,7 +808,12 @@ export const sessionTools: AgentTool[] = [
       const opened = await asked(host.openSession(args.sessionId))
       await host.settle()
       const { strokes, sounds } = host.arrangement.snapshot
-      return { ...describeSaved(opened), strokes: strokes.length, sounds: sounds.length }
+      return {
+        ...describeSaved(opened),
+        strokes: strokes.length,
+        sounds: sounds.length,
+        ...(opened.note ? { note: opened.note } : {}),
+      }
     },
   },
   {
@@ -885,7 +892,7 @@ export const sessionTools: AgentTool[] = [
     name: 'open_session_file',
     title: 'Open a session file',
     description:
-      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser, and the Local and Library sounds the file carries kept here as takes (list_sounds has them under take). Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. Open under File in the top bar (a row of the Open panel where there is an account), and Mod+O. Answers cancelled when the person closes the dialog.',
+      'Puts a session from an .ambient file on the field in place of what is there: its strokes, sounds, mix, instrument, effects, key and chords, with its made sounds and recorded takes brought into this browser, and the Local and Library sounds the file carries kept here as takes (list_sounds has them under take). note names a carried sound that could not be read here, and why: its strokes are silent. Without path the system\'s Open dialog shows for the person to pick the file (say that it is open). path opens a file saved or opened in the desktop app before, as get_state lists them under session.recentFiles; no other path is read. Playback stops and the playhead goes to the start. What was on the field goes, and undo does not bring it back, so when get_state shows session.unsavedChanges, ask the person or save first. Open under File in the top bar (a row of the Open panel where there is an account), and Mod+O. Answers cancelled when the person closes the dialog.',
     area: 'session',
     input: object({ path: string('A file from session.recentFiles in get_state. The desktop app only.') }),
     consequential: true,

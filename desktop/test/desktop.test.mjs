@@ -1679,6 +1679,7 @@ async function standInAccount({ email, password }) {
       score: sent.score,
       made: sent.made ?? [],
       takes: sent.takes ?? [],
+      files: sent.files ?? [],
       revision,
       updatedAt: new Date(Date.UTC(2026, 9, 2, 12, 0, revision)).toISOString(),
     }
@@ -1712,13 +1713,16 @@ async function standInAccount({ email, password }) {
         return answer(200, { account: { email } })
       }
       if (url === '/takes') return answer(200, { takes: [] })
+      if (url === '/sound_files') return answer(200, { sound_files: [] })
       if (url === '/arrangements') {
         if (method === 'POST') return answer(201, summary(keep((made += 1), sent, 0)))
         return answer(200, { arrangements: [...sessions.values()].map(summary) })
       }
       const kept = sessions.get(Number(/^\/arrangements\/(\d+)$/.exec(url)?.[1]))
       if (!kept) return answer(404, { error: 'That saved session is no longer there.' })
-      if (method === 'GET') return answer(200, { ...summary(kept), score: kept.score, made: kept.made, takes: kept.takes })
+      if (method === 'GET') {
+        return answer(200, { ...summary(kept), score: kept.score, made: kept.made, takes: kept.takes, files: kept.files })
+      }
       if (method === 'PATCH') {
         if (typeof sent.revision === 'number' && sent.revision !== kept.revision) {
           return answer(409, {

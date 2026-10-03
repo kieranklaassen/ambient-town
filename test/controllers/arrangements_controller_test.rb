@@ -190,6 +190,37 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     get arrangement_path(save_arrangement("Dusk"))
 
     assert_equal [], response.parsed_body["takes"]
+    assert_equal [], response.parsed_body["files"]
+  end
+
+  test "a session names the audio files it uses once they are in the account" do
+    uid = "9f86d081884c7d659a2feaa0c55ad015"
+    files = [ { "sampleId" => -1, "uid" => uid, "name" => "Rain.mp3", "file" => "audio/files/#{uid}.mp3", "type" => "audio/mpeg" } ]
+
+    assert_no_difference -> { Arrangement.count } do
+      post arrangements_path, params: { name: "Dusk", score: SCORE, files: files }, as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_equal "1 audio file was not uploaded", response.parsed_body["error"]
+
+    post sound_files_path, params: { uid: uid, audio: fixture_file_upload("tone.wav", "audio/wav") }
+    post arrangements_path, params: { name: "Dusk", score: SCORE, files: files }, as: :json
+    assert_response :created
+
+    get arrangement_path(response.parsed_body["id"])
+    assert_equal files, response.parsed_body["files"]
+  end
+
+  test "a save that says nothing of audio files leaves none behind" do
+    uid = "9f86d081884c7d659a2feaa0c55ad015"
+    post sound_files_path, params: { uid: uid, audio: fixture_file_upload("tone.wav", "audio/wav") }
+    arrangement = save_arrangement("Dusk")
+    arrangement.update!(files: [ { "sampleId" => -1, "uid" => uid, "name" => "Rain.mp3" } ])
+
+    # From an app that does not know of them: its sound -1 may be another sound altogether.
+    patch arrangement_path(arrangement), params: { name: "Dusk", score: SCORE.merge("bpm" => 90), made: [] }, as: :json
+    assert_response :success
+    assert_equal [], arrangement.reload.files
   end
 
   test "a session too large for the account is refused in words" do

@@ -17,6 +17,11 @@
 // strokes are moved to that take. Saved to a file again from there, the
 // sound travels as the take it has become.
 //
+// A session saved to the account carries them the same way: the account is
+// given each file once, as it is, under the same uid (`keepSoundFiles`), the
+// saved session says the same of it, and where the session is opened the
+// files are fetched and kept as takes as those of a session file are.
+//
 // Factory, generated and made sounds are not files: they are rendered again
 // from what the session says of them, and are never carried.
 
@@ -30,7 +35,7 @@ import { nextTakeSampleId, takeUrl } from '@/audio/takes'
 import { soundsOf } from './arrangement'
 import type { MadeLibrary } from './made-library'
 import { isAllowedSampleUrl } from './sample-drag'
-import { isRecord, madeSoundsIn, type TakeShelf } from './saved-sessions'
+import { isRecord, madeSoundsIn, type SessionServer, type TakeShelf } from './saved-sessions'
 import { crc32 } from './zip'
 
 /**
@@ -101,6 +106,10 @@ export function soundFileType(name: string, served: string): string {
 export function soundFileExtension(sound: Pick<SavedSoundFile, 'name' | 'type'>): string {
   return audioExtension(sound.name) ?? audioExtensionOf(sound.type) ?? 'bin'
 }
+
+/** Where a session file has a carried file's bytes; a session in the account says the same of it. */
+export const soundFileEntry = (sound: Pick<SavedSoundFile, 'uid' | 'name' | 'type'>): string =>
+  `audio/files/${sound.uid}.${soundFileExtension(sound)}`
 
 /** How much of the hash is the uid: 32 hex digits, half of a SHA-256. */
 const UID_LENGTH = 32
@@ -244,9 +253,137 @@ export async function readSoundFiles(
   return files
 }
 
+/** The sounds none of `files` is the file of: the ones that could not be read. */
+export function soundsWithoutFile(
+  sounds: readonly SoundToCarry[],
+  files: readonly Pick<SavedSoundFile, 'sampleId'>[],
+): SoundToCarry[] {
+  return sounds.filter((sound) => !files.some((file) => file.sampleId === sound.sampleId))
+}
+
+/**
+ * What an earlier save of the session says of sounds that cannot be read
+ * now: `before` is that save's `files`. A sound is known again by its number
+ * and its name together, since another machine's save may have given the
+ * number to a sound of its own.
+ */
+export function savedBefore(missing: readonly SoundToCarry[], before: readonly unknown[]): SavedSoundFile[] {
+  return missing.flatMap((sound) => {
+    const entry = before.find(
+      (saved): saved is SavedSoundFile =>
+        isSavedSoundFile(saved) && saved.sampleId === sound.sampleId && saved.name === sound.name,
+    )
+    return entry ? [entry] : []
+  })
+}
+
+/**
+ * The files an earlier copy of the session carries for sounds that cannot be
+ * read now, with their bytes: a Local sound after a restart, before its
+ * folder is opened again, is silent here and still has its audio in the file
+ * the session was last saved to. Saving over that file keeps it.
+ */
+export function carriedBefore(
+  missing: readonly SoundToCarry[],
+  before: { files: readonly unknown[]; soundFile(uid: string): ArrayBuffer | null },
+): CarriedSoundFile[] {
+  return savedBefore(missing, before.files).flatMap(({ file: _file, ...said }) => {
+    const bytes = before.soundFile(said.uid)
+    return bytes && bytes.byteLength > 0 ? [{ ...said, bytes: new Uint8Array(bytes) }] : []
+  })
+}
+
+// Into the account --------------------------------------------------------------------
+
+/**
+ * Sees to it that the account has the audio files of these sounds, uploading
+ * the ones it lacks as they are, and answers what the saved session says of
+ * each: the same as a session file does. `read` is what could be read of
+ * them here (`readSoundFiles`). A sound that could not be read keeps the file
+ * the account was given for it before, when `before` (the `files` of the
+ * account's copy, asked for only then) still names one. Null from a server
+ * that keeps no audio files: the session is saved without them.
+ */
+export async function keepSoundFiles(
+  server: Pick<SessionServer, 'soundFiles' | 'uploadSoundFile'>,
+  sounds: readonly SoundToCarry[],
+  read: readonly CarriedSoundFile[],
+  before: () => Promise<readonly unknown[]> = async () => [],
+): Promise<SavedSoundFile[] | null> {
+  if (sounds.length === 0) return []
+  const listed = await server.soundFiles()
+  if (listed === null) return null
+  const inAccount = new Set(listed)
+  const files: SavedSoundFile[] = []
+  for (const { bytes, ...said } of read) {
+    if (!inAccount.has(said.uid)) {
+      const type = said.type || 'application/octet-stream'
+      await server.uploadSoundFile(said.uid, new Blob([bytes as Uint8Array<ArrayBuffer>], { type }))
+      inAccount.add(said.uid)
+    }
+    files.push({ ...said, file: soundFileEntry(said) })
+  }
+  const missing = soundsWithoutFile(sounds, read)
+  // Only a file the account has can be kept: with none there, its copy is not asked for.
+  if (missing.length > 0 && inAccount.size > 0) {
+    let earlier: readonly unknown[] = []
+    try {
+      earlier = await before()
+    } catch {
+      // The account's copy cannot be read right now: those sounds go without a file.
+    }
+    for (const entry of savedBefore(missing, earlier)) if (inAccount.has(entry.uid)) files.push(entry)
+  }
+  return files
+}
+
+/**
+ * The audio files a session opened from the account needs, fetched as they
+ * are: what `adoptSoundFiles` asks a session file for. One that cannot be
+ * fetched is left out, and its sound is told of as one that could not be
+ * read.
+ */
+export async function fetchSoundFiles(
+  server: Pick<SessionServer, 'soundFile'>,
+  files: readonly unknown[],
+): Promise<(uid: string) => ArrayBuffer | null> {
+  const fetched = new Map<string, ArrayBuffer>()
+  for (const entry of files) {
+    if (!isSavedSoundFile(entry) || fetched.has(entry.uid)) continue
+    try {
+      fetched.set(entry.uid, await server.soundFile(entry.uid))
+    } catch {
+      // Not in the account any more, or the account cannot be reached for it.
+    }
+  }
+  return (uid) => fetched.get(uid) ?? null
+}
+
 // Out of a session file ---------------------------------------------------------------
 
-/** The sample ids a saved session names: its sources, and what its made sounds are and are made from. */
+/** A sound a session carries the file of whose audio could not be had where it was opened. */
+export interface UnreadSound {
+  name: string
+  /** Why, as a sentence for the person. */
+  why: string
+  /** The file that was to be its audio. */
+  uid: string
+}
+
+/**
+ * One line for the person about the carried sounds that could not be read:
+ * which, and why. It leads with the name, since the place it is shown in is
+ * short and cuts it off.
+ */
+export function unreadSoundsNote(unread: readonly Pick<UnreadSound, 'name' | 'why'>[]): string | null {
+  if (unread.length === 0) return null
+  const why = (sound: Pick<UnreadSound, 'why'>) => sound.why.replace(/\.$/, '')
+  if (unread.length === 1) return `“${unread[0].name}” is silent here: ${why(unread[0])}.`
+  const told = unread.slice(0, 3).map((sound) => `“${sound.name}”: ${why(sound)}`)
+  const more = unread.length - told.length
+  return `${unread.length} sounds are silent here. ${told.join('. ')}.${more > 0 ? ` And ${more} more.` : ''}`
+}
+
 function idsNamedBy(saved: { score: unknown; made: readonly unknown[] }): number[] {
   const ids: number[] = []
   const sources = isRecord(saved.score) && Array.isArray(saved.score.sources) ? saved.score.sources : []
@@ -326,21 +463,27 @@ export async function adoptSoundFiles(
   decode: SoundFileHost['decode'],
   moved: ReadonlyMap<number, number> = new Map(),
   now: number = Date.now(),
-): Promise<{ score: unknown; made: readonly unknown[]; moved: Map<number, number> }> {
+): Promise<{ score: unknown; made: readonly unknown[]; moved: Map<number, number>; unread: UnreadSound[] }> {
   const named = idsNamedBy(file)
   // The takes of this session as they are numbered here: no two of its sounds share one.
   const claimed = new Set(moved.values())
   const decoded = new Map<string, PlanarAudio | null>()
+  // Why a file gave no audio, by uid, for the person to be told.
+  const why = new Map<string, string>()
   const audioOf = async (uid: string): Promise<PlanarAudio | null> => {
     if (!decoded.has(uid)) {
       const bytes = file.soundFile(uid)
       let audio: PlanarAudio | null = null
+      if (!bytes) why.set(uid, 'Its audio is not with the session')
       try {
         audio = bytes ? await decode(bytes) : null
-      } catch {
+      } catch (error) {
         // Not audio this browser can read.
+        why.set(uid, error instanceof Error && error.message ? error.message : 'It is not audio this app can read')
       }
-      decoded.set(uid, audio && audio.channels.length > 0 && audio.channels[0].length > 0 ? audio : null)
+      const sounds = audio !== null && audio.channels.length > 0 && audio.channels[0].length > 0
+      if (bytes && audio && !sounds) why.set(uid, 'There is no sound in it')
+      decoded.set(uid, sounds ? audio : null)
     }
     return decoded.get(uid) ?? null
   }
@@ -376,11 +519,17 @@ export async function adoptSoundFiles(
 
   // Where each carried sound is here: the sample id the saved score names it by, to its take.
   const here = new Map<number, number>()
+  const unread: UnreadSound[] = []
+  const told = new Set<number>()
   for (const entry of file.files) {
     // Only a sound the session names, and once: a file it has no use for is not kept.
     if (!isSavedSoundFile(entry) || !named.includes(entry.sampleId) || here.has(entry.sampleId)) continue
     const take = await takeOf(entry)
     if (take !== null) here.set(entry.sampleId, take)
+    else if (!told.has(entry.sampleId)) {
+      told.add(entry.sampleId)
+      unread.push({ name: entry.name, why: why.get(entry.uid) ?? 'It is not audio this app can read', uid: entry.uid })
+    }
   }
 
   // In the saved score each of them becomes a take, under a take number the session has free, and
@@ -392,8 +541,9 @@ export async function adoptSoundFiles(
     takes.set(sampleId, saved)
     all.set(saved, take)
   }
-  if (takes.size === 0) return { score: file.score, made: file.made, moved: all }
+  if (takes.size === 0) return { score: file.score, made: file.made, moved: all, unread }
   return {
+    unread,
     score: soundsAsTakes(file.score, takes),
     // A made sound that was made from one of them is made from the take.
     made: file.made.map((recipe) =>
