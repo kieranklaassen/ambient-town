@@ -31,6 +31,16 @@ class TakesControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "takes" => [ UID ] }, response.parsed_body)
   end
 
+  test "create keeps the audio without a job that reads it through again" do
+    sign_in_as(@user)
+
+    assert_no_enqueued_jobs only: ActiveStorage::AnalyzeJob do
+      post takes_path, params: { uid: UID, audio: wav }
+    end
+    assert_response :created
+    assert_equal "audio/x-wav", @user.takes.sole.audio.content_type
+  end
+
   test "create again with the same uid changes nothing" do
     sign_in_as(@user)
     post takes_path, params: { uid: UID, audio: wav }
