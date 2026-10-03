@@ -338,6 +338,12 @@ export interface AgentPageState {
    * anywhere but the desktop app, where the key is the server's or there is no chat.
    */
   agentKey: AgentKeyStatus | 'looking' | null
+  /**
+   * Where the Mac app is downloaded: the address of the site's page for it,
+   * as the site gave it. Null where the site has no app to download, in the
+   * static build, and in the desktop app, which is that app already.
+   */
+  desktopApp: { url: string } | null
 }
 
 /**

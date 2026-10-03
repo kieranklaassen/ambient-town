@@ -82,7 +82,8 @@ if (desktop) {
         }
       : {}),
     // What the File menu asks of the page (`{ action }`: new, open, save,
-    // save-as) and a file to open (`{ action: 'open-file', path }`): one
+    // save-as, and for the account sign-in, open-account, save-account,
+    // sign-out) and a file to open (`{ action: 'open-file', path }`): one
     // picked under Open Recent, or one the app was opened with. Returns the
     // function that stops listening.
     onFileRequest: (listener) => {

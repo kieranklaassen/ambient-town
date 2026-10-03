@@ -1,0 +1,60 @@
+require "test_helper"
+require "test_helpers/desktop_build_test_helper"
+
+class DownloadsControllerTest < ActionDispatch::IntegrationTest
+  include DesktopBuildTestHelper
+
+  test "the page offers the published build to anyone" do
+    build = publish_build(notarized: true)
+
+    get download_path
+
+    assert_response :success
+    props = inertia_props
+    assert_equal "download/show", props["component"]
+    assert_equal({ "url" => "/desktop_builds/#{build.id}", "filename" => "Ambient-Town-mac-universal.dmg", "byte_size" => IMAGE.bytesize,
+      "version" => "0.1.0", "commit" => "1739dd4", "chips" => "Apple and Intel chips", "notarized" => true,
+      "published_at" => build.published_at.iso8601 }, props["props"]["build"])
+    assert_equal false, props["props"]["owner"]
+  end
+
+  test "with nothing published the page says so, and a build still arriving is not offered" do
+    announce_build
+
+    get download_path
+
+    assert_response :success
+    assert_nil inertia_props["props"]["build"]
+  end
+
+  test "the page knows the owner, to say how a build gets here" do
+    sign_in_as(User.owner)
+    get download_path
+    assert_equal true, inertia_props["props"]["owner"]
+
+    sign_in_as(users(:other))
+    get download_path
+    assert_equal false, inertia_props["props"]["owner"]
+  end
+
+  test "the page is behind early access, and the password leads back to it" do
+    with_early_access do
+      get download_path
+      assert_redirected_to new_early_access_path
+
+      post early_access_path, params: { password: "let me in" }
+      assert_redirected_to download_url
+
+      follow_redirect!
+      assert_response :success
+      assert_equal "download/show", inertia_props["component"]
+    end
+  end
+
+  test "with the login page in front of everything, the page is behind it too" do
+    with_owner_only do
+      get download_path
+      assert_redirected_to new_session_path
+    end
+  end
+end

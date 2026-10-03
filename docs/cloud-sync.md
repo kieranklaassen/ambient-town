@@ -12,6 +12,8 @@ A session can be kept in the account at `ambient.town` as well as in its file, s
 - **Open from account…** lists what is saved there, latest first, to open or delete. A session opened this way is the account's until it is given a file: Save keeps it in the account, and **Save As** puts it on a file as well.
 - **Sign out** signs this app out. Sessions stay in their files and in the account.
 
+**File** in the menu bar has the same, under the same conditions: **Sign In to ambient.town…** once the server has answered, and signed in **Open from Account…**, **Save to Account** and **Sign Out** in its place. Each asks the page for what the cell's line does, so the form and the panels are the ones above. They carry no keys.
+
 **Save As** on a session that is in the account moves it to a new file that is not in the account yet; the account keeps the one saved under the first.
 
 The file is written first, always. When the account cannot be reached, or the sign-in has ended, the save is in the file, a line says so, and the account is given it at the next save, or by itself the next time the app looks and nothing has changed since.
@@ -52,7 +54,7 @@ The app is no page of the site: it has no cookie and no forgery token. It signs 
 - **The token is in `account.json`** in the app's own folder, readable by the person alone, beside the server it is for. It is not in the system's keychain: an app that is rebuilt often would be asked for it at every build. The password is sent once and kept nowhere.
 - **A token is a session of the account** like a browser's (`Session#device_token`, a signed id made for this purpose alone). Signing out ends it on the server, so a copy of the file is no good after; a new password for the account ends every one.
 - **The server** is `https://ambient.town`; `AMBIENT_LIVE_SERVER` names another (a local `http://localhost:3000` while developing), and set to nothing switches the account off. A sign-in is to one server: pointed at another, the app starts signed out.
-- **Early access.** While `EARLY_ACCESS_PASSWORD` is set the app does not give that password: signing in as the owner says more, so `/device` takes a sign-in without it and a request with a good token passes. A token that has ended is answered 401 like anywhere else, not 403 with the request for the password, so the app signs its person out.
+- **Early access.** While `EARLY_ACCESS_PASSWORD` is set the app does not give that password: signing in as the owner says more, so `/device` takes a sign-in without it and a request with a good token passes. A token that has ended is answered 401 like anywhere else, not 403 with the request for the password, so the app signs its person out. That holds for a save as for a look (a device has no page to reload, so it is not told its page is out of date): the save is in its file, the line says to sign in again, and signing in gives the account what the file has.
 
 ## On the server
 
@@ -78,7 +80,7 @@ A request with a token needs no forgery token: a header no other site can add fo
 | `app/controllers/arrangements_controller.rb` | The revision check |
 | `app/controllers/sound_files_controller.rb`, `app/models/sound_file.rb` | The audio files of Local and Library sounds, by uid; one no saved session names goes after an hour |
 | `app/frontend/pages/live/session-audio-files.ts` | `keepSoundFiles` (up, at a save), `fetchSoundFiles` and `adoptSoundFiles` (down, at an open), `unreadSoundsNote` |
-| `desktop/account.mjs` | The shell's side: sign-in, the kept token, the requests |
+| `desktop/account.mjs` | The shell's side: sign-in, the kept token, the requests; `onChange` tells the menu bar who is signed in |
 | `app/frontend/pages/live/session-account.ts` | The shell's account as the server the page knows |
 | `app/frontend/pages/live/use-saved-sessions.ts` | `saveFile` (file, then account), `sync`, `settle` |
 | `app/frontend/pages/live/session-controls.tsx` | The lines under File, and the panel that asks |

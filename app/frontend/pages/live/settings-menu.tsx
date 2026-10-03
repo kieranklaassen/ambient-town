@@ -14,6 +14,7 @@ import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
 import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
+import MacAppLink, { type DesktopApp } from './mac-app-link'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import type { KeyPassed, KeySource } from '@/agent/desktop'
 import type { AgentKey } from './use-agent-key'
@@ -75,6 +76,8 @@ interface SettingsMenuProps {
   onSchemeChange: (scheme: Scheme) => void
   /** Opens the keyboard shortcut sheet. */
   onShortcuts: () => void
+  /** Where the Mac app is downloaded; null or left out in the desktop app, and where the site has none to hand out. */
+  desktopApp?: DesktopApp | null
   /** The local bridge an agent outside the app comes in over. */
   outsideAgent: OutsideAgent
   /** The API key the agent window runs on; left out where the app does not hold it (anywhere but the desktop app). */
@@ -485,7 +488,8 @@ function AgentKeyRows({ agentKey }: { agentKey: AgentKey }) {
 
 /**
  * The header's last cell and the panel it opens: the colour scheme, the
- * shortcut sheet, the outside agent, clearing the field and, signed in, signing out. The header clips what
+ * shortcut sheet, in a browser the way to the Mac app, the outside agent,
+ * clearing the field and, signed in, signing out. The header clips what
  * hangs out of it, so the panel is rendered into the shell beside it, where
  * the scheme's colours still reach it.
  */
@@ -495,6 +499,7 @@ export default function SettingsMenu({
   scheme,
   onSchemeChange,
   onShortcuts,
+  desktopApp = null,
   outsideAgent,
   agentKey,
   canClear,
@@ -560,8 +565,12 @@ export default function SettingsMenu({
   function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     // In a list of devices the arrows pick a device; Tab still moves on.
     if (event.target instanceof HTMLSelectElement && event.key !== 'Tab') return
+    // The way to the Mac app is a link, and a row like the others. One selector and not a list of three:
+    // the tests' DOM hands a list back kind by kind, and the rows are walked in the order they are drawn.
     const rows = [
-      ...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)'),
+      ...event.currentTarget.querySelectorAll<HTMLElement>(
+        ':is(button:not(:disabled), select:not(:disabled), a[href])',
+      ),
     ]
     const next = panelFocusStep(
       event.key,
@@ -732,6 +741,15 @@ export default function SettingsMenu({
               Keyboard shortcuts
               <kbd className="font-mono text-[10px] text-al-dim">?</kbd>
             </button>
+            {desktopApp && (
+              // Leaving for another tab shuts the panel, as every row that goes somewhere does.
+              <MacAppLink
+                url={desktopApp.url}
+                className="al-tab w-full"
+                onClick={() => onOpenChange(false)}
+                testId="settings-mac-app"
+              />
+            )}
             <OutsideAgentRows agent={outsideAgent} />
             {agentKey && <AgentKeyRows agentKey={agentKey} />}
             <button

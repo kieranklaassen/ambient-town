@@ -7,6 +7,12 @@ Rails.application.routes.draw do
   resources :takes, only: %i[ index show create ], param: :uid
   resources :sound_files, only: %i[ index show create ], param: :uid
 
+  # The desktop app: the page that offers it, its file, and the owner's machine sending a new one.
+  resource :download, only: :show
+  resources :desktop_builds, only: %i[ show create ] do
+    member { put :file }
+  end
+
   namespace :agent do
     resources :turns, only: :create
   end

@@ -170,6 +170,29 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a device that saves with a sign-in that has ended is told to sign in again, not to reload a page" do
+    token = device_token
+    post arrangements_path, params: { name: "Dusk", score: SCORE, made: [] }, headers: bearer(token), as: :json
+    arrangement = @user.arrangements.sole
+    delete device_path, headers: bearer(token)
+
+    with_forgery_protection do
+      assert_no_changes -> { [ Arrangement.count, arrangement.reload.updated_at, @user.takes.count ] } do
+        [
+          -> { post arrangements_path, params: { name: "Dawn", score: SCORE, made: [] }, headers: bearer(token), as: :json },
+          -> { patch arrangement_path(arrangement), params: { name: "Dusk", score: SCORE, made: [] }, headers: bearer(token), as: :json },
+          -> { delete arrangement_path(arrangement), headers: bearer(token), as: :json },
+          -> { post takes_path, params: { uid: "0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11", audio: fixture_file_upload("tone.wav", "audio/wav") }, headers: bearer(token) },
+          -> { post sound_files_path, params: { audio: fixture_file_upload("tone.wav", "audio/wav") }, headers: bearer(token) }
+        ].each do |save|
+          save.call
+          assert_response :unauthorized
+          assert_equal AccountEndpoint::SIGN_IN, response.parsed_body["error"]
+        end
+      end
+    end
+  end
+
   test "a new password ends every device's token" do
     token = device_token
     @user.update!(password: "another password")

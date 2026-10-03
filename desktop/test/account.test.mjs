@@ -316,6 +316,15 @@ describe('signed in', () => {
     assert.equal(account.status().account, null)
   })
 
+  it('is signed out here when it is a save the server refuses for the token', async () => {
+    rails.state.tokens.clear()
+    const answer = await account.request({ method: 'POST', path: '/arrangements', json: { name: 'Dusk' } })
+    assert.equal(answer.status, 401)
+    assert.match(Buffer.from(answer.body).toString(), /Sign in/)
+    assert.equal(account.status().account, null)
+    assert.equal(readFileSync(join(dir, ACCOUNT_FILE), 'utf8').includes('made-up-token'), false)
+  })
+
   it('signs out here and on the server', async () => {
     assert.deepEqual(await account.signOut(), { server: new URL(url).host, available: true, account: null })
     assert.equal(rails.state.tokens.size, 0)
@@ -325,6 +334,37 @@ describe('signed in', () => {
     rails.state.asked.length = 0
     await account.signOut()
     assert.deepEqual(rails.state.asked, [])
+  })
+})
+
+describe('what the menu bar is told', () => {
+  it('hears of each change in who is signed in and whether there is a server, once, and of nothing else', async () => {
+    const heard = []
+    const account = make({ onChange: (status) => heard.push(status) })
+    const server = new URL(url).host
+    const out = { server, available: true, account: null }
+    const signedIn = { server, available: true, account: { email: EMAIL } }
+
+    // The server answers for the first time; a second look finds nothing new.
+    await account.look()
+    await account.look()
+    assert.deepEqual(heard, [out])
+
+    assert.equal((await account.signIn(EMAIL, 'not it')).status, 401)
+    await account.signIn(EMAIL, PASSWORD)
+    await account.look()
+    await account.request({ method: 'GET', path: '/arrangements' })
+    assert.deepEqual(heard, [out, signedIn])
+
+    await account.signOut()
+    await account.signOut()
+    assert.deepEqual(heard, [out, signedIn, out])
+
+    // A sign-in the server ended is heard of when the app finds out.
+    await account.signIn(EMAIL, PASSWORD)
+    rails.state.tokens.clear()
+    await account.request({ method: 'GET', path: '/arrangements' })
+    assert.deepEqual(heard, [out, signedIn, out, signedIn, out])
   })
 })
 

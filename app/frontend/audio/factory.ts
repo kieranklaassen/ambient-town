@@ -79,7 +79,7 @@ export const SINE_PRESETS: readonly FactoryPreset[] = [
     description: 'Plain sine tones, widened a little and set in a concert hall.',
     instrument: SINE,
     effects: [
-      { deviceId: 'chorus', preset: 'Subtle Widener' },
+      { deviceId: 'chorus', preset: 'Subtle widener' },
       { deviceId: 'zita-rev1', preset: 'Hall', params: { mix: 0.4 } },
     ],
   },
@@ -112,7 +112,7 @@ export const SINE_PRESETS: readonly FactoryPreset[] = [
     description: 'Sines that detune slowly against themselves and pan across a large space.',
     instrument: SINE,
     effects: [
-      { deviceId: 'chorus', preset: 'Slow Drift', params: { mix: 0.5 } },
+      { deviceId: 'chorus', preset: 'Slow drift', params: { mix: 0.5 } },
       { deviceId: 'tremolo', preset: 'Slow pan', params: { depth: 0.5 } },
       { deviceId: 'expanse', preset: 'Open space', params: { mix: 0.45, decay: 14 } },
     ],

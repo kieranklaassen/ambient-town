@@ -1,0 +1,621 @@
+#!/usr/bin/env node
+// Sends the packaged app to the site, where it is the download at `/download`.
+//
+//   npm run desktop:publish                      the app `npm run desktop:package` made
+//   node desktop/publish.mjs path/to/file.dmg    another disk image
+//   node desktop/publish.mjs --account <dir>     with the sign-in kept in that folder
+//
+// The site keeps one Mac build, and only its owner may replace it. The file
+// goes up in slices, each read from the disk as it is sent, so a build of a
+// few hundred megabytes is never in memory whole, and a run that was cut off
+// carries on from the bytes the server holds. The server works out the
+// SHA-256 of what arrived itself and publishes only the file that was
+// announced.
+//
+// Who is publishing: the desktop app's own sign-in, when the app on this
+// machine is signed in to the same server (`account.json`, account.mjs).
+// Otherwise it asks for the email address and the password in the terminal,
+// signs in as a device for the length of the run and signs that device out
+// again. The password is sent once and kept nowhere, and neither it nor a
+// token is ever printed.
+//
+// The build's manifest (`build.json`, beside the app in desktop/build/dist) is
+// written and read here too. package.mjs writes it, but package.mjs runs when
+// it is imported, so what a test has to reach is kept in this file.
+//
+// `publishBuild` knows nothing of the terminal: `fetch` is handed in, so it
+// runs in a test against a server of the test's own.
+
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { open, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import { Writable } from 'node:stream'
+import { setTimeout as wait } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+
+import { ACCOUNT_FILE, DEFAULT_SERVER, serverName, serverOrigin } from './account.mjs'
+
+/** What `npm run desktop:package` leaves beside the app it made, saying what it is. */
+export const BUILD_MANIFEST = 'build.json'
+/** How much of the file one request carries. */
+export const SLICE_BYTES = 8 * 1024 * 1024
+/** The server takes no slice over 16 MB, however a megabyte is counted. */
+const MAX_SLICE_BYTES = 16 * 1000 * 1000
+/** How often a request is made again, or the server is out of step, before the run gives up. */
+const TRIES = 5
+const BACKOFF_MS = 500
+/** What this program calls itself to the server: it is kept with a sign-in made here. */
+const DEVICE = 'Ambient Town publish'
+const CHIPS = ['universal', 'arm64', 'x64']
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+/**
+ * What went wrong, as a sentence, with the status the server gave (0 when it
+ * was not the server's to say). `stopped` is set when the person stopped it.
+ */
+export class PublishError extends Error {
+  constructor(message, status = 0, { stopped = false } = {}) {
+    super(message)
+    this.name = 'PublishError'
+    this.status = status
+    this.stopped = stopped
+  }
+}
+
+/** The SHA-256 of a file in hex, read through as a stream. */
+export async function sha256Of(file) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024 })) hash.update(chunk)
+  return hash.digest('hex')
+}
+
+/** Fills the buffer from one place in the file. A read may hand over less than it was asked for. */
+async function readSlice(handle, buffer, length, offset) {
+  let filled = 0
+  while (filled < length) {
+    const { bytesRead } = await handle.read(buffer, filled, length - filled, offset + filled)
+    if (bytesRead === 0) break
+    filled += bytesRead
+  }
+  return filled
+}
+
+/**
+ * Publishes one file: announces it, sends what the server does not hold yet,
+ * and answers the server's summary of the published build. Throws a
+ * `PublishError` with the server's own sentence when it refuses.
+ *
+ * @param {object} options
+ * @param {string} options.file  The disk image.
+ * @param {{ version: string, commit?: string, arch: string, notarized?: boolean }} options.manifest
+ * @param {string} options.server  The site's address.
+ * @param {string} options.token  A device token of the owner's account.
+ * @param {typeof fetch} [options.fetch]
+ * @param {number} [options.sliceBytes]
+ * @param {(progress: { sent: number, total: number }) => void} [options.onProgress]  Told where the
+ *   server stands before the first slice and after each one. Not called when there was nothing to send.
+ * @param {number} [options.backoffMs]  The first wait before a request is made again; each later one is twice as long.
+ * @param {AbortSignal} [options.signal]  Stops the run.
+ */
+export async function publishBuild({
+  file,
+  manifest,
+  server,
+  token,
+  fetch = globalThis.fetch,
+  sliceBytes = SLICE_BYTES,
+  onProgress = () => {},
+  backoffMs = BACKOFF_MS,
+  signal,
+}) {
+  const origin = serverOrigin(server)
+  if (!origin) throw new PublishError(`${server} is not the address of a server.`)
+  const name = serverName(origin)
+  const slice = Math.max(1, Math.min(MAX_SLICE_BYTES, Math.floor(sliceBytes)))
+
+  const { size } = await stat(file)
+  if (size === 0) throw new PublishError(`${file} is empty.`)
+  const sha256 = await sha256Of(file)
+
+  /**
+   * One request. It is made again after a short wait when the network lost
+   * it or the server stumbled: announcing a file twice makes one build, and a
+   * slice the server already has is answered as if it had just been written.
+   */
+  const ask = async (method, path, { type, body }) => {
+    for (let tries = 1; ; tries += 1) {
+      let response
+      try {
+        response = await fetch(`${origin}${path}`, {
+          method,
+          headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, 'Content-Type': type, 'User-Agent': DEVICE },
+          body,
+          redirect: 'error',
+          signal,
+        })
+      } catch {
+        if (signal?.aborted) {
+          throw new PublishError('Stopped. Run it again to carry on from what the server holds.', 0, { stopped: true })
+        }
+        if (tries >= TRIES) throw new PublishError(`${name} could not be reached.`)
+        await wait(backoffMs * 2 ** (tries - 1))
+        continue
+      }
+      const answer = await response.json().catch(() => null)
+      if (response.status >= 500 && tries < TRIES) {
+        await wait(backoffMs * 2 ** (tries - 1))
+        continue
+      }
+      return { status: response.status, answer }
+    }
+  }
+  const refused = (status, answer) =>
+    new PublishError(typeof answer?.error === 'string' ? answer.error : `${name} answered ${status}.`, status)
+  const summary = (answer) => {
+    if (!Number.isInteger(answer?.id) || !['receiving', 'published'].includes(answer.status)) {
+      throw new PublishError(`${name} did not answer as a site that keeps the app does.`, 502)
+    }
+    return answer
+  }
+  /** Where in the file the server says it is. */
+  const place = (bytes) => {
+    if (!Number.isInteger(bytes) || bytes < 0 || bytes > size) {
+      throw new PublishError(`${name} did not say how much of the file it holds.`, 502)
+    }
+    return bytes
+  }
+
+  const announced = await ask('POST', '/desktop_builds', {
+    type: 'application/json',
+    body: JSON.stringify({
+      filename: basename(file),
+      byte_size: size,
+      sha256,
+      version: String(manifest.version ?? ''),
+      commit: String(manifest.commit ?? ''),
+      arch: manifest.arch,
+      notarized: manifest.notarized === true,
+    }),
+  })
+  if (announced.status !== 200 && announced.status !== 201) throw refused(announced.status, announced.answer)
+  let build = summary(announced.answer)
+  // The site has exactly this file already.
+  if (build.status === 'published') return build
+
+  let offset = place(build.bytes_received)
+  onProgress({ sent: offset, total: size })
+  const handle = await open(file, 'r')
+  try {
+    // The one slice that is in memory: each is read into it over the last.
+    const buffer = Buffer.allocUnsafe(Math.min(slice, size))
+    let stalled = 0
+    while (build.status !== 'published') {
+      // Nothing is left to send that would make the server look at the file again.
+      if (offset >= size) throw new PublishError(`${name} holds every byte of the file and has not published it.`, 502)
+      const length = Math.min(slice, size - offset)
+      if ((await readSlice(handle, buffer, length, offset)) !== length) {
+        throw new PublishError(`${file} changed while it was being sent.`)
+      }
+      const { status, answer } = await ask('PUT', `/desktop_builds/${build.id}/file?offset=${offset}`, {
+        type: 'application/octet-stream',
+        body: buffer.subarray(0, length),
+      })
+      let next
+      if (status === 409) {
+        // Out of step with the server, after a slice whose answer was lost or a run beside this one.
+        next = place(answer?.bytes_received)
+      } else if (status === 200) {
+        build = summary(answer)
+        next = place(build.bytes_received)
+      } else {
+        throw refused(status, answer)
+      }
+      stalled = next > offset ? 0 : stalled + 1
+      if (stalled >= TRIES) throw new PublishError(`${name} is not taking the file: it stays at ${next} bytes.`, 502)
+      offset = next
+      onProgress({ sent: offset, total: size })
+    }
+    return build
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Signs in as a device with the account's email address and password, the
+ * way the desktop app does (account.mjs), and answers `{ email, token }`.
+ */
+export async function signIn({ server, email, password, fetch = globalThis.fetch }) {
+  const name = serverName(server)
+  let response
+  try {
+    response = await fetch(`${server}/device`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': DEVICE },
+      body: JSON.stringify({ email_address: email, password }),
+      redirect: 'error',
+    })
+  } catch {
+    throw new PublishError(`${name} could not be reached.`)
+  }
+  const answer = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new PublishError(typeof answer?.error === 'string' ? answer.error : `${name} answered ${response.status}.`, response.status)
+  }
+  if (typeof answer?.token !== 'string' || answer.token === '') throw new PublishError(`${name} did not say who signed in.`, 502)
+  return { email: typeof answer.account?.email === 'string' ? answer.account.email : email, token: answer.token }
+}
+
+/** Ends a token's session on the server. Answers whether the server said it had. */
+export async function signOut({ server, token, fetch = globalThis.fetch }) {
+  try {
+    const response = await fetch(`${server}/device`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, 'User-Agent': DEVICE },
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    })
+    // A token that has ended already is as signed out as one that just was.
+    return response.ok || response.status === 401
+  } catch {
+    return false
+  }
+}
+
+/** Whether the server still takes a token. One that cannot be asked is taken to: the publish will say so itself. */
+async function stillSignedIn({ server, token, fetch = globalThis.fetch }) {
+  try {
+    const response = await fetch(`${server}/device`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, 'User-Agent': DEVICE },
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    })
+    return response.status !== 401
+  } catch {
+    return true
+  }
+}
+
+/**
+ * The folders the desktop app keeps `account.json` in (main.mjs): the
+ * packaged app's, which kept its first name, and the one Electron gives a run
+ * from a checkout, named after `desktop/package.json`. Both are under what
+ * Electron calls `appData`, worked out here as Electron does so that Electron
+ * need not be started to ask.
+ */
+export function accountFolders({ platform = process.platform, env = process.env, home = homedir() } = {}) {
+  const appData =
+    platform === 'darwin'
+      ? join(home, 'Library', 'Application Support')
+      : platform === 'win32'
+        ? env.APPDATA || join(home, 'AppData', 'Roaming')
+        : env.XDG_CONFIG_HOME || join(home, '.config')
+  return [join(appData, 'Ambient Live'), join(appData, 'ambient-live-desktop')]
+}
+
+/**
+ * The app's sign-in to this server, from the first of the folders that has
+ * one: `{ email, token, dir }`, or null. The file is only read. A sign-in is
+ * to one server, so one to another server is nobody's here.
+ */
+export function keptSignIn(dirs, server) {
+  for (const dir of dirs) {
+    let kept
+    try {
+      kept = JSON.parse(readFileSync(join(dir, ACCOUNT_FILE), 'utf8'))
+    } catch {
+      // No file there, or one that cannot be read.
+      continue
+    }
+    if (kept?.server !== server || typeof kept.token !== 'string' || kept.token === '') continue
+    return { email: typeof kept.email === 'string' ? kept.email : null, token: kept.token, dir }
+  }
+  return null
+}
+
+/** The commit a checkout is at, as git names it in full, or nothing where that cannot be told. */
+export function gitCommit(dir) {
+  try {
+    const said = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    return /^[0-9a-f]{40}$/.test(said) ? said : ''
+  } catch {
+    // Not a checkout, or no git on this machine.
+    return ''
+  }
+}
+
+/** Which chips a file is for, read from its name (`Ambient-Town-mac-universal.dmg`), or null. */
+export function archOf(name) {
+  const words = basename(name).toLowerCase().split(/[^a-z0-9]+/)
+  return CHIPS.find((chip) => words.includes(chip)) ?? null
+}
+
+/**
+ * Writes `build.json` into the folder the build is in and answers its path.
+ * `file` is the archive to hand on (null when only the app in a folder was
+ * made), `signed` is `developer-id`, `ad-hoc` or `none`, and `notarized` is
+ * true only when the notary's ticket was found on the app.
+ */
+export function writeBuildManifest(dir, { file = null, version, commit = '', arch, notarized = false, signed = 'none', builtAt = new Date() }) {
+  const path = join(dir, BUILD_MANIFEST)
+  const manifest = {
+    file: file ? basename(file) : null,
+    version,
+    commit,
+    arch,
+    notarized: notarized === true,
+    signed,
+    built_at: builtAt.toISOString(),
+  }
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`)
+  return path
+}
+
+/** What `build.json` in a folder says, or null when there is none to read. */
+export function readBuildManifest(dir) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(dir, BUILD_MANIFEST), 'utf8'))
+    return manifest !== null && typeof manifest === 'object' ? manifest : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The file to publish from a build folder: the one its `build.json` names,
+ * else the one disk image in it. Answers `{ file }`, or `{ error }` with a
+ * sentence.
+ */
+export function builtFile(dist) {
+  const named = readBuildManifest(dist)?.file
+  if (typeof named === 'string' && existsSync(join(dist, basename(named)))) return { file: join(dist, basename(named)) }
+  let images = []
+  try {
+    images = readdirSync(dist).filter((entry) => entry.toLowerCase().endsWith('.dmg'))
+  } catch {
+    // No build folder yet.
+  }
+  if (images.length === 1) return { file: join(dist, images[0]) }
+  return images.length === 0
+    ? { error: `There is no disk image in ${dist}. Run npm run desktop:package first.` }
+    : { error: `There are ${images.length} disk images in ${dist}. Name the one to publish.` }
+}
+
+/**
+ * What is said of a file when it is announced: from the `build.json` beside
+ * it when that names this file, and otherwise from what can be told without
+ * one, which never includes that it was notarized.
+ */
+export function manifestFor(file, { repo = resolve(here, '..'), packageFile = join(here, 'package.json') } = {}) {
+  const built = readBuildManifest(dirname(file))
+  if (built?.file === basename(file)) {
+    return { version: built.version, commit: built.commit ?? '', arch: built.arch, notarized: built.notarized === true }
+  }
+  return {
+    version: JSON.parse(readFileSync(packageFile, 'utf8')).version,
+    commit: gitCommit(repo),
+    arch: archOf(file),
+    notarized: false,
+  }
+}
+
+/** `251.3`: a number of bytes in megabytes, as the Finder counts them. */
+export const megabytes = (bytes) => (bytes / 1e6).toFixed(1)
+
+/** How much has gone, as a line. */
+export function progressLine({ sent, total }) {
+  return `Sent ${megabytes(sent)} of ${megabytes(total)} MB (${Math.floor((sent / total) * 100)}%)`
+}
+
+/**
+ * Says how much has gone. A terminal has one line that is written over; a
+ * file or a pipe gets a line for every tenth of the file, so a log is not a
+ * line for every slice.
+ */
+function progressPrinter(out) {
+  let tenth = -1
+  let open = false
+  return {
+    show(progress) {
+      if (out.isTTY) {
+        out.write(`\r${progressLine(progress)}\x1b[K`)
+        open = true
+      } else if (Math.floor((progress.sent / progress.total) * 10) > tenth) {
+        tenth = Math.floor((progress.sent / progress.total) * 10)
+        out.write(`${progressLine(progress)}\n`)
+      }
+    },
+    /** Ends the line being written over, before anything else is said. */
+    end() {
+      if (open) out.write('\n')
+      open = false
+    },
+  }
+}
+
+/** Asks one question in the terminal. A hidden answer is not shown as it is typed. */
+function askInTerminal(question, { hidden = false } = {}) {
+  return new Promise((answered, stopped) => {
+    let quiet = false
+    const output = new Writable({
+      write(chunk, encoding, done) {
+        if (!quiet) process.stdout.write(chunk, encoding)
+        done()
+      },
+    })
+    const lines = createInterface({ input: process.stdin, output, terminal: true })
+    let answer = null
+    // Ctrl+C at a question is the line's to hear, not the process's. Ctrl+D closes the line too.
+    lines.on('SIGINT', () => lines.close())
+    lines.on('close', () => {
+      // The line end went unseen with a hidden answer, and was never typed when the question was left.
+      if (hidden || answer === null) process.stdout.write('\n')
+      if (answer === null) stopped(new PublishError('Stopped.', 0, { stopped: true }))
+      else answered(answer)
+    })
+    lines.question(question, (typed) => {
+      answer = typed
+      lines.close()
+    })
+    // The question is on the screen by now: from here on nothing typed is.
+    quiet = hidden
+  })
+}
+
+const HELP = `Usage: npm run desktop:publish -- [file.dmg] [options]
+
+Sends the packaged Mac app to the site, where it becomes the download.
+
+  file.dmg         the disk image to publish (default: the one npm run
+                   desktop:package made, in desktop/build/dist)
+  --account <dir>  the folder with the desktop app's account.json, when it is
+                   not where the app keeps it
+  --help           this
+
+AMBIENT_LIVE_SERVER names another site than ${DEFAULT_SERVER}.
+`
+
+async function main(argv) {
+  let args
+  try {
+    args = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: { account: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+    })
+  } catch (error) {
+    console.error(`${error.message}\n\n${HELP}`)
+    return 1
+  }
+  if (args.values.help) {
+    process.stdout.write(HELP)
+    return 0
+  }
+  if (args.positionals.length > 1) {
+    console.error(`One file at a time: the site keeps one build.\n\n${HELP}`)
+    return 1
+  }
+
+  let file
+  if (args.positionals.length === 1) {
+    file = resolve(args.positionals[0])
+    if (!existsSync(file)) {
+      console.error(`There is no file at ${file}.`)
+      return 1
+    }
+  } else {
+    const built = builtFile(join(here, 'build', 'dist'))
+    if (built.error) {
+      console.error(built.error)
+      return 1
+    }
+    file = built.file
+  }
+
+  const manifest = manifestFor(file)
+  if (!CHIPS.includes(manifest.arch)) {
+    console.error(`The name of ${basename(file)} does not say which chips it is for (universal, arm64 or x64), and no build.json beside it does.`)
+    return 1
+  }
+
+  // Unlike the app, this never falls back to the real site: a mistyped address must not publish there.
+  const server = serverOrigin(process.env.AMBIENT_LIVE_SERVER ?? DEFAULT_SERVER)
+  if (!server) {
+    console.error(`AMBIENT_LIVE_SERVER is "${process.env.AMBIENT_LIVE_SERVER}", which is not the address of a site.`)
+    return 1
+  }
+  const name = serverName(server)
+  const howToSignIn = `Sign in in the app (File, Sign in to ${name}…), or run this in a terminal, where it asks for the email address and the password.`
+
+  // Who publishes: the app's sign-in when it still holds, else one made here for this run alone.
+  const folders = args.values.account === undefined ? accountFolders() : [resolve(args.values.account)]
+  let signedIn = keptSignIn(folders, server)
+  if (signedIn && !(await stillSignedIn({ server, token: signedIn.token }))) signedIn = null
+  const ownSignIn = signedIn === null
+  if (ownSignIn) {
+    if (!process.stdin.isTTY) {
+      console.error(`The desktop app on this machine is not signed in to ${name}. ${howToSignIn}`)
+      return 1
+    }
+    console.log(`The desktop app on this machine is not signed in to ${name}. Sign in for this one run:`)
+    try {
+      const email = (await askInTerminal('Email address: ')).trim()
+      const password = await askInTerminal('Password: ', { hidden: true })
+      signedIn = await signIn({ server, email, password })
+    } catch (error) {
+      console.error(error.message)
+      return error.stopped ? 130 : 1
+    }
+  }
+
+  const { size } = await stat(file)
+  console.log(
+    `Publishing ${basename(file)} (${manifest.version}, ${manifest.arch}, ${megabytes(size)} MB) to ${name}` +
+      `${signedIn.email ? ` as ${signedIn.email}` : ''}.`,
+  )
+
+  const progress = progressPrinter(process.stdout)
+  let first = true
+  // Ctrl+C lets go of the request on its way and stops the run here, not the
+  // process, so a sign-in made for the run is still ended below.
+  const stop = new AbortController()
+  const interrupt = () => stop.abort()
+  process.once('SIGINT', interrupt)
+  try {
+    const build = await publishBuild({
+      file,
+      manifest,
+      server,
+      token: signedIn.token,
+      signal: stop.signal,
+      onProgress: (now) => {
+        if (first && now.sent > 0) console.log(`An earlier run got ${megabytes(now.sent)} MB there. Carrying on from that.`)
+        first = false
+        progress.show(now)
+      },
+    })
+    progress.end()
+    console.log(first ? `${name} has exactly this file already: nothing was sent.` : `Published ${build.filename ?? basename(file)}.`)
+    console.log(`It can be downloaded at ${server}/download`)
+    if (!manifest.notarized) {
+      console.log('This build is not notarized: a Mac asks its owner to allow it once. docs/desktop-download.md says how.')
+    }
+    return 0
+  } catch (error) {
+    progress.end()
+    if (!(error instanceof PublishError)) throw error
+    if (error.stopped) {
+      console.error(error.message)
+      return 130
+    }
+    if (error.status === 401) console.error(`The sign-in to ${name} has ended. ${howToSignIn}`)
+    else if (error.status === 403) {
+      console.error(`Only the owner's account can publish the app${signedIn.email ? `, and ${signedIn.email} is not it` : ''}.`)
+    } else console.error(error.message)
+    return 1
+  } finally {
+    process.off('SIGINT', interrupt)
+    // A sign-in made for this run ends with it, whether or not the file got there.
+    if (ownSignIn && !(await signOut({ server, token: signedIn.token }))) {
+      console.error(`${name} could not be told to end the sign-in made for this run. A new password for the account ends it.`)
+    }
+  }
+}
+
+/** Whether this file is the program that was started, not a module something else imported. */
+function startedAsProgram() {
+  try {
+    return process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (startedAsProgram()) process.exit(await main(process.argv.slice(2)))

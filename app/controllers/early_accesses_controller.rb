@@ -15,7 +15,7 @@ class EarlyAccessesController < ApplicationController
   def create
     if EarlyAccess.unlocked_by?(params[:password])
       grant_early_access
-      redirect_to root_url
+      redirect_to session.delete(:return_to_after_early_access) || root_url
     else
       refuse WRONG
     end
