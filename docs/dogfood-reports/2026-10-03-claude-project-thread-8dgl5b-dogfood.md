@@ -397,5 +397,8 @@ release (now anything pressed or turned under a hold makes it no tap), and Clear
 the stroke without its `automation` list where everything else expects an empty one.
 
 Automated suite, run once after the last fix and again after bringing `main` in: `npm run check` (TypeScript)
-clean; `npm test` passed, 5,014 tests in 207 files before the merge and 5,030 in 208 after. The Ruby tests were not run: the branch changes no Ruby. GitHub Actions starts no
+clean; `npm test` passed, 5,014 tests in 207 files before the merge and 5,030 in 208 after, and 5,033 with the two
+fixes above. One whole run in between had a single failure, `bridge/server.test.mjs` ("goes round: hello,
+initialize, list, call, reply"), in a file this branch does not touch; it passed four times by itself and in the
+whole run after. The Ruby tests were not run: the branch changes no Ruby. GitHub Actions starts no
 jobs on this repository, so these local runs are the record.
