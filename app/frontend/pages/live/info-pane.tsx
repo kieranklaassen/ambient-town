@@ -21,7 +21,7 @@ export const INFO_ABOUT: InfoEntry = {
   title: 'Info',
   text: infoText(
     'Point at a button, a knob or anything on the field, and this box says what it is and what it does.',
-    'Info in the top bar hides the box and shows it again.',
+    'The Info cell hides the box and shows it again: at the left of the status bar, or in the menu on a small screen.',
     keyLine('view.info'),
   ),
 }
@@ -58,7 +58,7 @@ export default function InfoPane({ root, onHide, className = '', style, fillsFoo
             {...infoProps(
               'Hide info',
               infoText(
-                'Hides this box and gives its room to the bottom bar. Info in the top bar shows it again.',
+                'Hides this box and gives its room to the bottom bar. The Info cell shows it again: at the left of the status bar, or in the menu on a small screen.',
                 keyLine('view.info'),
               ),
             )}
