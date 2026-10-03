@@ -39,6 +39,7 @@ import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeUrl } from '@/audio/takes'
 
 import { isMadeSound, type MadeLibrary } from './made-library'
+import type { SavedSoundFile } from './session-audio-files'
 
 /** Who is signed in, as the page shows it. */
 export interface Account {
@@ -72,6 +73,8 @@ export interface SavedSession extends SavedSummary {
   score: unknown
   made: readonly unknown[]
   takes: readonly unknown[]
+  /** The audio files of its Local and Library sounds that the account has (session-audio-files.ts); none from a server that keeps none. */
+  files: readonly unknown[]
 }
 
 /** What is sent to be saved: over the session `id` names, or as a new one without it. */
@@ -87,6 +90,8 @@ export interface SessionDraft {
   score: unknown
   made: readonly MadeSound[]
   takes: readonly SavedTake[]
+  /** What it says of the audio files it carries; left out for a server that keeps none. */
+  files?: readonly SavedSoundFile[]
 }
 
 /** The longest name the server takes. */
@@ -133,6 +138,12 @@ export interface SessionServer {
   uploadTake(uid: string, wav: Blob): Promise<void>
   /** A take's audio as it was uploaded. */
   takeAudio(uid: string): Promise<ArrayBuffer>
+  /** The uids of the audio files the account has. Null from a server that keeps none: one from before it did. */
+  soundFiles(): Promise<string[] | null>
+  /** Puts an audio file in the account as it is. One it already has is left as it is. */
+  uploadSoundFile(uid: string, file: Blob): Promise<void>
+  /** An audio file's bytes as they were uploaded. */
+  soundFile(uid: string): Promise<ArrayBuffer>
 }
 
 /** The token Rails wants on every request that changes something. */
@@ -224,8 +235,8 @@ export function railsSessionServer(
     async open(id) {
       const answer = await request('GET', `/arrangements/${id}`)
       const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
-      const { score, made, takes } = isRecord(answer) ? answer : {}
-      return { ...summaryFrom(answer), score, made: list(made), takes: list(takes) }
+      const { score, made, takes, files } = isRecord(answer) ? answer : {}
+      return { ...summaryFrom(answer), score, made: list(made), takes: list(takes), files: list(files) }
     },
     async save({ id, ...draft }) {
       return summaryFrom(
@@ -250,6 +261,27 @@ export function railsSessionServer(
     },
     async takeAudio(uid) {
       return (await ask('GET', `/takes/${encodeURIComponent(uid)}`)).arrayBuffer()
+    },
+    async soundFiles() {
+      let answer: unknown
+      try {
+        answer = await request('GET', '/sound_files')
+      } catch (error) {
+        // A server from before it kept audio files has no such place.
+        if (error instanceof ServerError && error.status === 404) return null
+        throw error
+      }
+      const listed = isRecord(answer) && Array.isArray(answer.sound_files) ? answer.sound_files : []
+      return listed.filter((uid): uid is string => typeof uid === 'string')
+    },
+    async uploadSoundFile(uid, file) {
+      const form = new FormData()
+      form.set('uid', uid)
+      form.set('audio', file, uid)
+      await ask('POST', '/sound_files', form)
+    },
+    async soundFile(uid) {
+      return (await ask('GET', `/sound_files/${encodeURIComponent(uid)}`)).arrayBuffer()
     },
   }
 }

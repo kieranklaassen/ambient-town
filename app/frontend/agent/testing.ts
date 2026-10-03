@@ -121,12 +121,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let picked: number | null = null
   // Who is signed in, the saved session on the field and what the account holds,
   // and the arrangement's edit mark when it last matched what was saved.
-  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'saved' | 'recentFiles' | 'newer'> = {
+  let kept: Pick<AgentPageState['session'], 'account' | 'current' | 'saved' | 'recentFiles' | 'newer' | 'note'> = {
     account: options.account ?? null,
     current: null,
     saved: [],
     recentFiles: [],
     newer: null,
+    note: null,
   }
   let savedMark = 0
 
@@ -190,6 +191,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         current,
         unsaved: current ? edited : (strokes.length > 0 || sounds.length > 0 || canUndo) && edited,
         newer: kept.newer,
+        note: kept.note,
         saved: kept.saved,
         files: options.files ? { keepsPaths: options.files.keepsPaths } : null,
         recentFiles: kept.recentFiles,
@@ -202,6 +204,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         saved: next.saved,
         recentFiles: next.recentFiles,
         newer: next.newer,
+        note: next.note,
       }
     },
     unplayable: null,

@@ -48,7 +48,7 @@ import type { BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 import type { SavedSummary, SessionLink } from '@/pages/live/saved-sessions'
 import type { RecentFile } from '@/pages/live/session-files'
-import type { NewerSave, SessionFile } from '@/pages/live/use-saved-sessions'
+import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { DisplaySize } from '@/pages/live/display-size'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
@@ -164,6 +164,8 @@ export interface AgentPageState {
     unsaved: boolean
     /** The account's copy of the session on the field was saved from somewhere else since it was opened or saved here; null while they are in step. */
     newer: NewerSave | null
+    /** Which of the sounds the session opened last carries could not be read here, and why; null when all could. */
+    note: string | null
     /** The account's saved sessions as the page last read them, latest first. */
     saved: readonly SavedSummary[]
     /** A session can be saved to a file and opened from one; `keepsPaths` in the desktop app, where a session stays on its file. Null where it cannot. */
@@ -430,7 +432,7 @@ export interface AgentHost {
   /** Saves the session to the account: over the one on the field, or as a new one (no name yet, or `copy`). */
   saveSession(name?: string, copy?: boolean): Promise<SavedSummary>
   /** Puts a saved session on the field in place of what is there. */
-  openSession(id: number): Promise<SavedSummary>
+  openSession(id: number): Promise<OpenedSession>
   deleteSession(id: number): Promise<void>
   /**
    * Writes the session to its file, or to one the person picks (`as`, or no

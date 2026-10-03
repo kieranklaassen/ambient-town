@@ -34,15 +34,21 @@ The panel has **Open it**, which puts the account's save on the field and into t
 
 ## What travels
 
-What a session saved to the account holds: the whole score document, the recipes of the made sounds it uses, and the audio of the recorded takes it uses, uploaded once each as 32-bit float WAV. Factory and generated sounds are made again on the machine that opens it, and a plug-in is named with its state, not carried.
+What a session saved to the account holds: the whole score document, the recipes of the made sounds it uses, the audio of the recorded takes it uses, uploaded once each as 32-bit float WAV, and the audio files of the sounds it uses from a folder on this computer (Local) and from the Rails app's library, uploaded once each as they are. Factory and generated sounds are made again on the machine that opens it, and a plug-in is named with its state, not carried.
 
-**A sound from a folder on this computer (Local) is in the file and not yet in the account.** It reaches the account once it is a take: open the session's file, which keeps each carried sound as a take (`docs/session-files.md`), and save.
+**An audio file goes up byte for byte**: an MP3 stays an MP3, under a name worked out from its bytes, so the same file used in ten sessions is in the account once. The saved session says of each what a session file says (`files`, `docs/session-files.md`). Opened from the account, each is fetched, decoded and kept on that machine as a take, as the files of a session file are, and the strokes play the take. A Library sound stays a Library sound on a page that lists it itself (the Rails app, signed in to the same server).
+
+- **A sound that could not be read where the session is opened** (a kind of audio that machine cannot decode, a file the account no longer has) is silent there, and a line beside the top bar says which and why. The session still names it.
+- **A sound that cannot be read when Save is pressed** (a Local sound after a restart, before its folder is opened again; one that machine could not decode) keeps the file the account already has for it. Saving from a machine that cannot play a sound does not take it from the ones that can.
+- **From the machine that opened it on, a sound that came this way is a take**, and goes back to the account as one: a WAV, which is larger than an MP3 was (about 23 MB a minute in stereo). The file as it was stays in the account for an hour after no saved session names it.
+- **A server from before it kept audio files** has no `/sound_files`: the session is saved without them, as it was before, and nothing is said.
+- An audio file is at most 200 MB.
 
 ## How the desktop app signs in
 
 The app is no page of the site: it has no cookie and no forgery token. It signs in at `/device` with the email address and password and is handed a token, which it sends with every request from then on.
 
-- **The shell makes the requests, not the page** (`desktop/account.mjs`). The page says what it wants; it never sees the token and cannot pick the server. What it may ask for is the saved sessions and the audio of takes, nothing else on that server.
+- **The shell makes the requests, not the page** (`desktop/account.mjs`). The page says what it wants; it never sees the token and cannot pick the server. What it may ask for is the saved sessions, the audio of takes and the audio files of sounds, nothing else on that server.
 - **The token is in `account.json`** in the app's own folder, readable by the person alone, beside the server it is for. It is not in the system's keychain: an app that is rebuilt often would be asked for it at every build. The password is sent once and kept nowhere.
 - **A token is a session of the account** like a browser's (`Session#device_token`, a signed id made for this purpose alone). Signing out ends it on the server, so a copy of the file is no good after; a new password for the account ends every one.
 - **The server** is `https://ambient.town`; `AMBIENT_LIVE_SERVER` names another (a local `http://localhost:3000` while developing), and set to nothing switches the account off. A sign-in is to one server: pointed at another, the app starts signed out.
@@ -56,7 +62,10 @@ The app is no page of the site: it has no cookie and no forgery token. It signs 
 | `GET /device` | With the token: who it is signed in as; 401 once it has ended |
 | `DELETE /device` | Ends the token's session |
 | `GET /arrangements`, `GET /arrangements/:id` | As for the page; each has `revision` |
-| `PATCH /arrangements/:id` | With `revision`: goes in only over that one. When another save went in since, `409 { error, current }` with what is there now |
+| `PATCH /arrangements/:id` | With `revision`: goes in only over that one. When another save went in since, `409 { error, current }` with what is there now. `files` names the audio files it carries, each of which has to be in the account; a save without `files` leaves none |
+| `GET /sound_files` | The uids of the audio files the account has |
+| `POST /sound_files` | `uid`, `audio`: keeps the file as it is; 200 when the account has it already |
+| `GET /sound_files/:uid` | The file as it was uploaded |
 
 A request with a token needs no forgery token: a header no other site can add for the person is the device's own. A cookie without the page's forgery token is refused as before. The count is `lock_version` on `arrangements`; a save that changes nothing leaves it where it was.
 
@@ -67,6 +76,8 @@ A request with a token needs no forgery token: a header no other site can add fo
 | `app/controllers/devices_controller.rb`, `app/models/session.rb` | Signing a device in and out; the token |
 | `app/controllers/concerns/authentication.rb` | A token stands in for the cookie |
 | `app/controllers/arrangements_controller.rb` | The revision check |
+| `app/controllers/sound_files_controller.rb`, `app/models/sound_file.rb` | The audio files of Local and Library sounds, by uid; one no saved session names goes after an hour |
+| `app/frontend/pages/live/session-audio-files.ts` | `keepSoundFiles` (up, at a save), `fetchSoundFiles` and `adoptSoundFiles` (down, at an open), `unreadSoundsNote` |
 | `desktop/account.mjs` | The shell's side: sign-in, the kept token, the requests |
 | `app/frontend/pages/live/session-account.ts` | The shell's account as the server the page knows |
 | `app/frontend/pages/live/use-saved-sessions.ts` | `saveFile` (file, then account), `sync`, `settle` |
@@ -76,6 +87,6 @@ An agent has `sync_session` (look at the account now) and `settle_newer_save` (`
 
 ## What has been checked, and what has not
 
-Checked on one machine: two desktop apps with homes of their own and the Rails app run locally with early access on (sign in, save to both, open on the other, a newer save opened, a clash asked about and settled, a take's audio up and down, sign out), and the Rails page in headless Chromium against saves made with a device's token. `desktop/test/desktop.test.mjs` drives the real app against a stand-in for the server.
+Checked on one machine: two desktop apps with homes of their own and the Rails app run locally with early access on (sign in, save to both, open on the other, a newer save opened, a clash asked about and settled, a take's audio and a Local MP3 up and down, sign out), and the Rails page in headless Chromium against saves made with a device's token. `desktop/test/desktop.test.mjs` drives the real app against a stand-in for the server.
 
 Not checked: the deployed server, two real machines, a real Mac, and a large session over a slow connection.

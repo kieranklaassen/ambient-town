@@ -2659,6 +2659,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       current: saved.current,
       unsaved: saved.unsaved,
       newer: saved.newer,
+      note: saved.note,
       saved: saved.sessions,
       files: saved.files,
       recentFiles: saved.recentFiles,
@@ -3043,6 +3044,20 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           )}
         >
           {sessionError}
+        </p>
+      )}
+      {!sessionError && saved.note && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-danger"
+          title={saved.note}
+          role="alert"
+          data-testid="session-note"
+          {...infoProps(
+            'Silent sounds',
+            'Which of the sounds the opened session carries could not be read here, and why: their strokes are silent. The session still names them, and a save keeps the audio it came with. The line goes at the next save or open.',
+          )}
+        >
+          {saved.note}
         </p>
       )}
       {exportNote && !exportOpen && (

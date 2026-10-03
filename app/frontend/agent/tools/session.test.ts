@@ -1122,6 +1122,22 @@ describe('saving to the account', () => {
     expect((await call(host, 'get_state')).session.newerInAccount).toBeUndefined()
   })
 
+  it('says which sounds of the opened session are silent here, in the state and in what Open answers', async () => {
+    const host = createTestHost({ account: 'kieran@example.com' })
+    const [sound] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', { strokes: [{ soundId: sound.id, startSec: 0 }] })
+    const saved = await call(host, 'save_session', { name: 'Rain study' })
+    expect((await call(host, 'get_state')).session.silentSounds).toBeUndefined()
+
+    // The page could not read one of the audio files the session carries.
+    const note = '“drums/kick.m4a” is silent here: This app cannot read its kind of audio.'
+    const open = host.openSession
+    host.openSession = async (id) => ({ ...(await open(id)), note })
+    expect(await call(host, 'open_session', { sessionId: saved.sessionId })).toMatchObject({ name: 'Rain study', note })
+    host.page.session = { ...host.page.session, note }
+    expect((await call(host, 'get_state')).session.silentSounds).toBe(note)
+  })
+
   it('saves a session under a name, then over itself, and lists it latest first', async () => {
     const host = createTestHost({ account: 'kieran@example.com' })
     const [sound] = FACTORY_SAMPLES

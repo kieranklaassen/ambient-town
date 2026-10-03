@@ -28,9 +28,17 @@ import {
 import {
   adoptSoundFiles,
   browserSoundFiles,
+  carriedBefore,
+  fetchSoundFiles,
+  isSavedSoundFile,
+  keepSoundFiles,
   readSoundFiles,
   soundFilesIn,
+  soundsWithoutFile,
+  unreadSoundsNote,
+  type CarriedSoundFile,
   type SoundFileHost,
+  type SoundToCarry,
 } from './session-audio-files'
 import { packSessionFile, readSessionFile } from './session-file'
 import type { RecentFile, SessionFiles } from './session-files'
@@ -52,7 +60,26 @@ export interface SessionFile {
    * has to choose. Absent for a session that is in no account.
    */
   account?: 'saved' | 'behind' | 'newer'
+  /** Something the person should be told: why the account lacks a save, or which carried sounds are silent where a file was opened. */
   note?: string
+}
+
+/** A saved session opened from the account. */
+export type OpenedSession = SavedSummary & {
+  /** Which of the sounds it carries are silent here, and why. */
+  note?: string
+}
+
+/** The audio files an earlier copy of the session has: its own file, or what the account sent. */
+interface EarlierCopy {
+  files: readonly unknown[]
+  soundFile(uid: string): ArrayBuffer | null
+}
+
+/** The audio files a save is to carry: the sounds that have one, and what could be read of them. */
+interface Carried {
+  sounds: readonly SoundToCarry[]
+  read: readonly CarriedSoundFile[]
 }
 
 /**
@@ -145,7 +172,13 @@ export interface SavedSessions {
   sync: (options?: { pull?: boolean }) => Promise<'pulled' | 'pushed' | 'newer' | null>
   /** Answers `newer`: `theirs` opens the account's copy in place of this one, `mine` saves this one over it. */
   settle: (keep: 'theirs' | 'mine') => Promise<void>
-  open: (id: number) => Promise<SavedSummary>
+  open: (id: number) => Promise<OpenedSession>
+  /**
+   * What the last session opened here has to tell the person: which of the
+   * sounds it carries could not be read, and why. Null when there is nothing
+   * to tell; the next open, save or new session clears it.
+   */
+  note: string | null
   remove: (id: number) => Promise<void>
   /**
    * Writes the session to a file: over its own, or to one the person picks
@@ -234,6 +267,10 @@ export function useSavedSessions({
   const busyRef = useRef(busy)
   busyRef.current = busy
   const [newer, setNewer] = useState<NewerSave | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  // Of the audio files the session last opened from the account came with, the ones that could
+  // not be read here, as they came: the session's file is given them all the same.
+  const unreadRef = useRef<EarlierCopy | null>(null)
 
   /** The one place the link changes: state, the ref the callbacks read, and storage. */
   const relink = useCallback(
@@ -317,16 +354,31 @@ export function useSavedSessions({
    * `id` names, which the server refuses when it has been saved from somewhere
    * else since `revision` (`newer` then says so), or as a new one.
    */
+  /** The audio files of the Local and Library sounds a save needs, read as they are where they can be. */
+  const readCarried = useCallback(
+    async (serialized: string): Promise<Carried> => {
+      const sounds = soundFilesIn(parseScore(serialized), made)
+      return { sounds, read: await readSoundFiles(sounds, { ...browserSoundFiles, ...soundFilesRef.current }) }
+    },
+    [made],
+  )
+
   const push = useCallback(
     async (
       target: SessionServer,
       serialized: string,
       name: string,
-      { id, revision }: { id?: number; revision?: number | null } = {},
+      { id, revision, carried }: { id?: number; revision?: number | null; carried?: Carried } = {},
     ): Promise<SavedSummary> => {
       // The audio of its takes goes first: the session is saved once the account has it.
       const kept = await keepTakes(target, takesRef.current, takesIn(parseScore(serialized), made))
-      const packed = packSession(serialized, made, kept)
+      // So do the audio files of its Local and Library sounds, as they are. One that cannot be read
+      // here now keeps the file the account's copy names for it.
+      const { sounds, read } = carried ?? (await readCarried(serialized))
+      const files = await keepSoundFiles(target, sounds, read, async () =>
+        id === undefined ? [] : (await target.open(id)).files,
+      )
+      const packed = { ...packSession(serialized, made, kept), ...(files === null ? {} : { files }) }
       let saved: SavedSummary
       try {
         saved = await target.save({
@@ -344,7 +396,7 @@ export function useSavedSessions({
       setSessions((listed) => [saved, ...listed.filter((entry) => entry.id !== saved.id)])
       return saved
     },
-    [made],
+    [made, readCarried],
   )
 
   const signIn = useCallback(
@@ -371,6 +423,7 @@ export function useSavedSessions({
       if (!wanted) throw new Error('Give the session a name to save it under.')
       return asking('saving', async () => {
         await beforeSaveRef.current?.()
+        setNote(null)
         // Read together: edits made while the requests are out are not in it.
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
@@ -403,12 +456,41 @@ export function useSavedSessions({
         }
         // Its takes come first: the strokes that use them have something to play.
         const moved = await fetchTakes(target, takesRef.current, saved.takes, takesNamedBy(saved))
-        const score = unpackSession(saved, made, moved)
+        // The audio files it carries are kept here as takes, as those of a session file are. A sound
+        // of the library this page has is that sound already, and stays one.
+        const host = { ...browserSoundFiles, ...soundFilesRef.current }
+        const carried = saved.files.filter(
+          (entry) => isSavedSoundFile(entry) && !(entry.sampleId > 0 && host.listed(entry.sampleId)?.name === entry.name),
+        )
+        const soundFile = await fetchSoundFiles(target, carried)
+        const brought = await adoptSoundFiles(
+          { score: saved.score, made: saved.made, files: carried, soundFile },
+          takesRef.current,
+          host.decode,
+          moved,
+        )
+        const score = unpackSession({ ...saved, ...brought }, made, brought.moved)
         swapRef.current(score)
         setNewer(null)
+        const unread = unreadSoundsNote(brought.unread)
+        setNote(unread)
+        const silent = new Map(brought.unread.map(({ uid }) => [uid, soundFile(uid)]))
+        unreadRef.current =
+          silent.size === 0
+            ? null
+            : {
+                files: carried.filter((entry) => isSavedSoundFile(entry) && silent.has(entry.uid)),
+                soundFile: (uid) => silent.get(uid) ?? null,
+              }
         relink({ id: saved.id, file: null, name: saved.name, edited: false, revision: saved.revision, behind: false })
         markSaved(arrangement.editMark)
-        return { id: saved.id, name: saved.name, updatedAt: saved.updatedAt, revision: saved.revision }
+        return {
+          id: saved.id,
+          name: saved.name,
+          updatedAt: saved.updatedAt,
+          revision: saved.revision,
+          ...(unread ? { note: unread } : {}),
+        }
       })
     },
     [arrangement, asking, made, markSaved, relink, requireServer],
@@ -453,18 +535,41 @@ export function useSavedSessions({
 
   /** The bytes of a session file for what was read of the arrangement. */
   const fileBytes = useCallback(
-    async (serialized: string, name: string): Promise<Uint8Array> => {
+    async (serialized: string, name: string, carried: readonly CarriedSoundFile[]): Promise<Uint8Array> => {
       // The audio of its takes goes into the file with it.
       const bundle = takesForFile()
       const kept = await keepTakes(bundle.server, takesRef.current, takesIn(parseScore(serialized), made))
       // So do the audio files of its Local and Library sounds, as they are.
-      const carried = await readSoundFiles(soundFilesIn(parseScore(serialized), made), {
-        ...browserSoundFiles,
-        ...soundFilesRef.current,
-      })
       return packSessionFile({ name, ...packSession(serialized, made, kept), files: carried }, bundle.audio)
     },
     [made],
+  )
+
+  /**
+   * The audio files a save to a file carries. A sound that cannot be read now
+   * (one from a folder, after a restart, before the folder is opened again)
+   * keeps the audio the session's file at `path` has for it: saving over a
+   * file never takes out of it what only it still has. `sent` is what the
+   * account sent for such sounds, which comes before what the file had.
+   */
+  const carriedForFile = useCallback(
+    async (serialized: string, path: string | null, sent: EarlierCopy | null = null): Promise<Carried> => {
+      const carried = await readCarried(serialized)
+      const { sounds } = carried
+      let { read } = carried
+      if (sent) read = [...read, ...carriedBefore(soundsWithoutFile(sounds, read), sent)]
+      const missing = soundsWithoutFile(sounds, read)
+      if (missing.length === 0 || path === null || !files) return { sounds, read }
+      try {
+        const earlier = await files.open(path)
+        if (!earlier) return { sounds, read }
+        return { sounds, read: [...read, ...carriedBefore(missing, await readSessionFile(earlier.bytes))] }
+      } catch {
+        // No file there any more, or not one that can be read: those sounds go without.
+        return { sounds, read }
+      }
+    },
+    [files, readCarried],
   )
 
   /**
@@ -476,7 +581,7 @@ export function useSavedSessions({
     async (
       serialized: string,
       fileName: string,
-      { id, revision }: { id: number | null; revision: number | null },
+      { id, revision, carried }: { id: number | null; revision: number | null; carried?: Carried },
     ): Promise<Pick<SessionFile, 'account' | 'note'>> => {
       if (!server) return {}
       try {
@@ -492,13 +597,16 @@ export function useSavedSessions({
         }
         // The account keeps the name it has for it: two machines may call their files differently.
         const name = sessionsRef.current.find((entry) => entry.id === id)?.name ?? sessionName(fileName) ?? UNTITLED
-        const saved = await push(server, serialized, name, { id: id ?? undefined, revision })
+        const saved = await push(server, serialized, name, { id: id ?? undefined, revision, carried })
         const now = linkRef.current
         // Edits made while the request was out stay marked.
         if (now) relink({ ...now, id: saved.id, revision: saved.revision, behind: false })
         return { account: 'saved' }
       } catch (error) {
         if (error instanceof SessionConflict) return { account: 'newer' }
+        // The file has the save and the account does not, whether or not it had the session before.
+        const now = linkRef.current
+        if (now && !now.behind) relink({ ...now, behind: true })
         if (error instanceof ServerError && error.status === 401) {
           signedOut()
           return { account: 'behind', note: 'Saved to its file. Sign in again to save it to your account too.' }
@@ -520,7 +628,9 @@ export function useSavedSessions({
         const mark = arrangement.editMark
         const serialized = arrangement.serialize()
         const name = current?.name ?? UNTITLED
-        const bytes = await fileBytes(serialized, name)
+        setNote(null)
+        const carried = await carriedForFile(serialized, current?.file ?? null)
+        const bytes = await fileBytes(serialized, name, carried.read)
         const written = await target.save({ path: as ? null : (current?.file ?? null), name, bytes })
         if (!written) return null
         readRecent()
@@ -529,18 +639,21 @@ export function useSavedSessions({
         if (written.path === null) return file
         // The session is on this file from here on, under the file's name. Saved as another file, it
         // leaves the account's copy behind with the first one; a session that had no file keeps it.
-        const id = as && current?.file != null ? null : (current?.id ?? null)
+        const detached = as && current?.file != null
+        const id = detached ? null : (current?.id ?? null)
         const revision = id === null ? null : (current?.revision ?? null)
-        const goes = accountRef.current !== null && (id !== null || toAccount)
-        relink({ id, file: written.path, name: written.name, edited: false, revision, behind: id !== null })
+        // A save the account was meant to have and did not get is owed it still, and goes with this one.
+        const behind = id !== null || (!detached && current?.behind === true)
+        const goes = accountRef.current !== null && (behind || toAccount)
+        relink({ id, file: written.path, name: written.name, edited: false, revision, behind })
         markSaved(mark)
         // On another file now, and not in the account: what was asked of the first one is not asked of this.
         if (as && id === null) setNewer(null)
         if (!goes) return file
-        return { ...file, ...(await pushAfterFile(serialized, written.name, { id, revision })) }
+        return { ...file, ...(await pushAfterFile(serialized, written.name, { id, revision, carried })) }
       })
     },
-    [arrangement, asking, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles],
+    [arrangement, asking, carriedForFile, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles],
   )
 
   const openFile = useCallback(
@@ -569,7 +682,9 @@ export function useSavedSessions({
         )
         markSaved(arrangement.editMark)
         readRecent()
-        return { name: picked.name, path: picked.path, bytes: picked.bytes.length }
+        const unread = unreadSoundsNote(brought.unread)
+        setNote(unread)
+        return { name: picked.name, path: picked.path, bytes: picked.bytes.length, ...(unread ? { note: unread } : {}) }
       })
     },
     [arrangement, asking, made, markSaved, readRecent, relink, requireFiles],
@@ -579,6 +694,7 @@ export function useSavedSessions({
   const startNew = useCallback(() => {
     swapRef.current(null)
     setNewer(null)
+    setNote(null)
     relink(null)
     markSaved(arrangement.editMark)
   }, [arrangement, markSaved, relink])
@@ -602,14 +718,17 @@ export function useSavedSessions({
       const serialized = arrangement.serialize()
       const mark = arrangement.editMark
       await asking('saving', async () => {
-        const written = await files.save({ path: file, name: kept.name, bytes: await fileBytes(serialized, kept.name) })
+        // A sound whose file could not be read here (the others became takes) goes into the file
+        // as the account sent it, else as the file had it.
+        const { read } = await carriedForFile(serialized, file, unreadRef.current)
+        const written = await files.save({ path: file, name: kept.name, bytes: await fileBytes(serialized, kept.name, read) })
         if (!written || written.path === null) return
         relink({ id, file: written.path, name: written.name, edited: false, revision: opened.revision, behind: false })
         markSaved(mark)
         readRecent()
       })
     },
-    [arrangement, asking, fileBytes, files, markSaved, open, readRecent, relink],
+    [arrangement, asking, carriedForFile, fileBytes, files, markSaved, open, readRecent, relink],
   )
 
   const sync = useCallback(
@@ -697,7 +816,9 @@ export function useSavedSessions({
   syncRef.current = sync
   useEffect(() => {
     if (!server || email === null) {
+      // Signed out, here or by a token the shell found dead: the list goes, and so does any question about the account's copy.
       setSessions([])
+      setNewer(null)
       return
     }
     void syncRef.current({ pull: true })
@@ -719,6 +840,7 @@ export function useSavedSessions({
     sync,
     settle,
     open,
+    note,
     remove,
     saveFile,
     openFile,

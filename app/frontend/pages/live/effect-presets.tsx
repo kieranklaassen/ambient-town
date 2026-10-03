@@ -6,7 +6,7 @@ import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 import { describeFactoryDevice, type ChainPatch } from '@/audio/factory'
 import { LOADED_ROW, PlayCell } from './browser-list'
 import { keysLine } from './info-keys'
-import { atDefaults, currentPreset, presetSlug, stepPreset } from './instrument-presets'
+import { atDefaults, currentPreset, presetSlug, retiredPresets, stepPreset } from './instrument-presets'
 import { RECENT_LIMIT, presetKey } from './pick-prefs'
 import { matchRanges, searchScore } from './pick-search'
 import {
@@ -138,7 +138,10 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
     [open, device.id, names, query, filter, starred, recent],
   )
 
-  const on = currentPreset(d.presets, d.values, device.params, last)
+  // A piece saved on a preset that was since retuned opens on the settings it had: the cell names it, the list does not.
+  const retired = useMemo(() => retiredPresets(d.descriptor), [d.descriptor])
+  const on =
+    currentPreset(d.presets, d.values, device.params, last) ?? currentPreset(retired, d.values, device.params, last)
   const onAt = on ? names.indexOf(on.name) : -1
   const label = on?.name ?? (atDefaults(d.values, device.params) ? 'Default' : 'No preset')
   const position = `${onAt >= 0 ? onAt + 1 : '–'} of ${names.length}`
