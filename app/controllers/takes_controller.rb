@@ -12,7 +12,7 @@ class TakesController < ApplicationController
 
   def show
     take = Current.user.takes.find_by!(uid: params[:uid])
-    send_data take.audio.download, type: "audio/wav", disposition: "attachment", filename: "#{take.uid}.wav"
+    send_audio take.audio, type: "audio/wav", filename: "#{take.uid}.wav"
   end
 
   # Uploading a take the account already has changes nothing: a take never

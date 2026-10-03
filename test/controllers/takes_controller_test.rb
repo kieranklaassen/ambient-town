@@ -74,6 +74,7 @@ class TakesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "audio/wav", response.media_type
     assert_equal file_fixture("tone.wav").binread, response.body
+    assert_equal ActiveStorage::Blob.service.path_for(@user.takes.find_by!(uid: UID).audio.key), controller.response.stream.to_path
   end
 
   test "show cannot reach another account's take, or one that is not there" do

@@ -75,6 +75,14 @@ class SoundFilesControllerTest < ActionDispatch::IntegrationTest
     assert_equal file_fixture("not_audio.txt").binread, response.body
   end
 
+  test "show hands the file over from the disk, never read whole into memory" do
+    sign_in_as(@user)
+    post sound_files_path, params: { uid: UID, audio: fixture_file_upload("not_audio.txt", "text/html") }
+
+    get sound_file_path(UID)
+    assert_equal ActiveStorage::Blob.service.path_for(@user.sound_files.find_by!(uid: UID).audio.key), controller.response.stream.to_path
+  end
+
   test "show cannot reach another account's file, or one that is not there" do
     sign_in_as(users(:other))
     post sound_files_path, params: { uid: UID, audio: audio }

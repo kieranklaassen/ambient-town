@@ -18,4 +18,12 @@ module AccountEndpoint
     def render_error(message, status)
       render json: { error: message }, status: status
     end
+
+    # A kept audio file, as bytes to save. It is handed over as the file it is
+    # on disk, so the web server in front sends it or Rack reads it a piece at a
+    # time: read whole first, a long recording would be held in memory once for
+    # every fetch of it. The storage is the disk of config/storage.yml.
+    def send_audio(audio, **options)
+      send_file audio.service.path_for(audio.key), disposition: "attachment", **options
+    end
 end
