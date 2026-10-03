@@ -14,7 +14,7 @@ class SoundFilesController < ApplicationController
   # what kind of file it is, is the page's to know, from the session.
   def show
     file = Current.user.sound_files.find_by!(uid: params[:uid])
-    send_data file.audio.download, type: "application/octet-stream", disposition: "attachment", filename: file.uid
+    send_audio file.audio, type: "application/octet-stream", filename: file.uid
   end
 
   # Uploading a file the account already has changes nothing: the uid is a
