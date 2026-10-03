@@ -3,9 +3,13 @@
 // why. `coverage.test.ts` holds this to the tools: a tool no row names, or a
 // row naming a tool that is gone, fails the build, and so does a matrix in
 // docs/agent-native.md that no longer matches. Adding a control to the app
-// means adding its row here, and the tool with it.
+// means adding its row here, and the tool with it. The rows are also how an
+// agent finds a tool it was not handed: `find_tools` searches them, so a row
+// says what the person does in the words the person would use.
+//
+// Nothing is imported here: the tools read this file, not the other way round.
 
-import { AGENT_TOOLS, TOOL_AREAS } from './tools'
+import type { AgentTool, ToolArea } from './tool'
 
 export interface CoverageRow {
   /** What the person does, in the app's words. */
@@ -41,7 +45,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Resize the browser, the bottom bar and the docked agent pane', where: 'Pane dividers', tools: ['set_layout'] },
       { action: 'Switch the bottom bar between the chain and the mix', where: 'Bottom bar, Chain and Mix; paint toolbar, Mix; Mod+Alt+M', tools: ['set_layout'] },
       { action: 'Dock the agent at the right of the field, or float it as a window', where: 'Agent pane, Float and Dock', tools: ['set_layout'], note: 'Where the floating window sits is the person\'s to drag.' },
-      { action: 'Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does', where: 'Header, Info; ? key; the box\'s own close cell', tools: ['set_layout'], note: 'What a control does is the agent\'s through get_guide and each tool\'s own description.' },
+      { action: 'Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does', where: 'Header, Info; ? key; the box\'s own close cell', tools: ['set_layout', 'find_tools'], note: 'What a control does is the agent\'s through find_tools, which finds the tool for a thing by the words for it and says what it takes, and through get_guide.' },
       { action: 'Show the browser and put it away; on a narrow screen it is a drawer over the field', where: 'Top bar, Browser; Mod+Alt+B', tools: ['set_layout'] },
       { action: 'Fold the bottom bar down to one row, and open it again', where: 'Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot', tools: ['set_layout'] },
       { action: 'Draw the whole page larger on a touch screen, for a finger', where: 'Settings menu, Size (on a touch screen)', tools: ['set_layout'] },
@@ -293,9 +297,12 @@ export function coverageMarkdown(): string {
 }
 
 /** Every tool with what it does, by area: the reference half of the document. */
-export function toolsMarkdown(): string {
-  return TOOL_AREAS.map(({ id, label }) => {
-    const rows = AGENT_TOOLS.filter((tool) => tool.area === id).map((tool) => {
+export function toolsMarkdown(
+  tools: readonly AgentTool[],
+  areas: readonly { id: ToolArea; label: string }[],
+): string {
+  return areas.map(({ id, label }) => {
+    const rows = tools.filter((tool) => tool.area === id).map((tool) => {
       const marks = [
         tool.readOnly ? 'reads only' : '',
         tool.needsAudio ? 'needs audio' : '',
@@ -307,8 +314,8 @@ export function toolsMarkdown(): string {
   }).join('\n\n')
 }
 
-export function coverageCounts(): { actions: number; byAgent: number; personOnly: number; tools: number } {
+export function coverageCounts(): { actions: number; byAgent: number; personOnly: number } {
   const rows = COVERAGE.flatMap((group) => group.rows)
   const byAgent = rows.filter((row) => row.tools.length > 0).length
-  return { actions: rows.length, byAgent, personOnly: rows.length - byAgent, tools: AGENT_TOOLS.length }
+  return { actions: rows.length, byAgent, personOnly: rows.length - byAgent }
 }

@@ -11,6 +11,7 @@ import {
   DEFAULT_MODEL,
   MAX_MESSAGES,
   MAX_OUTPUT_TOKENS,
+  MAX_TOOLS,
   PREAMBLE,
   TurnFailed,
   answerTurn,
@@ -74,6 +75,22 @@ describe('the preamble', () => {
     // The squiggly heredoc takes the four spaces of indentation off each line.
     const fromRuby = `${heredoc[1].replace(/^ {4}/gm, '')}\n`
     assert.equal(PREAMBLE, fromRuby)
+  })
+})
+
+// The page sends either of them the same request. A limit raised in one and not the other is
+// how the desktop app once refused every message: its page had one tool more than it would carry.
+describe('the limits', () => {
+  it('are the ones the Rails app has, number for number', () => {
+    const ruby = readFileSync(new URL('../../app/models/agent/turn.rb', import.meta.url), 'utf8')
+    const inRuby = (name) => {
+      const found = new RegExp(`^ {2}${name} = ([\\d_]+)$`, 'm').exec(ruby)
+      assert.ok(found, `Agent::Turn::${name} was not found`)
+      return Number(found[1].replaceAll('_', ''))
+    }
+    assert.equal(MAX_TOOLS, inRuby('MAX_TOOLS'))
+    assert.equal(MAX_MESSAGES, inRuby('MAX_MESSAGES'))
+    assert.equal(MAX_OUTPUT_TOKENS, inRuby('MAX_OUTPUT_TOKENS'))
   })
 })
 
@@ -282,6 +299,9 @@ describe('what the page may not send', () => {
       faultIn({ messages: Array.from({ length: MAX_MESSAGES + 1 }, () => user) }),
       `Messages can be at most ${MAX_MESSAGES}`,
     )
+    const tools = (count) => Array.from({ length: count }, (_, index) => ({ name: `tool_${index}` }))
+    assert.equal(faultIn({ tools: tools(MAX_TOOLS), messages: [user] }), null)
+    assert.equal(faultIn({ tools: tools(MAX_TOOLS + 1), messages: [user] }), `Tools can be at most ${MAX_TOOLS}`)
   })
 
   it('asks nobody when the request is malformed, or there is no key', async () => {

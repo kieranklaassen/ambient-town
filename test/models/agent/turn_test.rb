@@ -28,14 +28,28 @@ class Agent::TurnTest < ActiveSupport::TestCase
     end
   end
 
-  test "lets the provider cache the preamble and the tools, which no turn changes" do
+  test "lets the provider cache the tools, the preamble and the guide, which no turn changes" do
     with_fake_anthropic do |fake|
-      fake.reply_with FakeAnthropic.text("Hello.")
+      fake.reply_with FakeAnthropic.text("Hello."), FakeAnthropic.text("Hello.")
       turn(context: "The guide.", messages: [ { role: "user", content: "hi" } ]).reply
 
       preamble, context = fake.requests.last["system"]
-      assert_equal({ "type" => "ephemeral" }, preamble["cache_control"])
-      assert_equal({ "type" => "text", "text" => "The guide." }, context)
+      assert_equal({ "type" => "text", "text" => Agent::Turn::PREAMBLE }, preamble)
+      assert_equal({ "type" => "text", "text" => "The guide.", "cache_control" => { "type" => "ephemeral" } }, context)
+
+      # With no guide, up to the preamble's end.
+      turn(context: nil, messages: [ { role: "user", content: "hi" } ]).reply
+      assert_equal [ { "type" => "text", "text" => Agent::Turn::PREAMBLE, "cache_control" => { "type" => "ephemeral" } } ],
+        fake.requests.last["system"]
+    end
+  end
+
+  test "lets the provider cache the conversation so far, which each step only adds to" do
+    with_fake_anthropic do |fake|
+      fake.reply_with FakeAnthropic.text("Hello.")
+      turn(messages: [ { role: "user", content: "hi" } ]).reply
+
+      assert_equal({ "type" => "ephemeral" }, fake.requests.last["cache_control"])
     end
   end
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { agentContext, agentGuide, briefly } from './guide'
+import { GUIDE_PROSE, agentContext, agentGuide, briefly } from './guide'
 import { runTool } from './run'
 import { createTestHost } from './testing'
 import { AGENT_TOOLS, TOOL_AREAS } from './tools'
@@ -59,9 +59,22 @@ describe('agentGuide', () => {
     }
   })
 
-  it('is under 21,000 characters', () => {
-    expect(guide.length).toBeGreaterThan(0)
-    expect(guide.length).toBeLessThan(21_000)
+  // The guide goes out with every message. What is written by hand has a length to keep to; the
+  // lists do not, so that a new tool or device costs its own line and nobody else's words.
+  it('keeps what is written by hand under 10,000 characters', () => {
+    const prose = GUIDE_PROSE.join('\n\n')
+    expect(prose.length).toBeGreaterThan(0)
+    expect(prose.length).toBeLessThan(10_000)
+    for (const part of GUIDE_PROSE) expect(guide).toContain(part)
+  })
+
+  it('gives each tool a few words, no more', () => {
+    const long = AGENT_TOOLS.filter((tool) => tool.title.length > 50).map((tool) => tool.title)
+    expect(long).toEqual([])
+  })
+
+  it('says how a tool the model was not handed is found and run', () => {
+    expect(guide).toMatch(/read its arguments with find_tools, then run it with use_tool/)
   })
 
   it('is the same text every time', () => {

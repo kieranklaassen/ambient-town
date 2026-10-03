@@ -38,12 +38,14 @@ describe('runTool', () => {
     }
   })
 
-  it('refuses a tool that does not exist and lists the ones that do', async () => {
+  it('refuses a tool that does not exist, and says which are close and how to find one', async () => {
     const outcome = await runTool(createTestHost(), 'paint_everything', {}, 'script')
     expect(outcome.ok).toBe(false)
     if (outcome.ok) return
     expect(outcome.error).toContain('There is no tool "paint_everything"')
-    for (const entry of AGENT_TOOLS) expect(outcome.error).toContain(entry.name)
+    expect(outcome.error).toContain('Close to that: ')
+    expect(outcome.error).toContain('add_strokes')
+    expect(outcome.error).toContain('find_tools finds one by what it does')
   })
 
   it('says the app is still opening while there is no host', async () => {

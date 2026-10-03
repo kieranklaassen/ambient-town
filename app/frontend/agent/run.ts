@@ -11,6 +11,7 @@ import { loadPacks } from '@/audio/factory-packs'
 import type { AgentHost } from './host'
 import { ToolError, type AgentTool, type ToolCaller, type ToolContext, type ToolOutcome } from './tool'
 import { AGENT_TOOLS, agentTool } from './tools'
+import { searchTools } from './tools/finding'
 import { AUDIO_OFF } from './tools/shared'
 
 export type { ToolCaller } from './tool'
@@ -57,6 +58,14 @@ function plain(value: unknown): unknown {
   )
 }
 
+/** A name that is no tool's, answered with the tools it may have meant and how to find one. */
+function noSuchTool(name: string): string {
+  const near = searchTools(name.replace(/[_.-]+/g, ' '), AGENT_TOOLS)
+    .slice(0, 5)
+    .map((tool) => tool.name)
+  return `There is no tool "${name}".${near.length > 0 ? ` Close to that: ${near.join(', ')}.` : ''} find_tools finds one by what it does, and with no arguments lists them all.`
+}
+
 async function attempt(
   host: AgentHost | null,
   tool: AgentTool | undefined,
@@ -64,9 +73,7 @@ async function attempt(
   args: unknown,
   context: ToolContext,
 ): Promise<ToolOutcome> {
-  if (!tool) {
-    return { ok: false, error: `There is no tool "${name}". The tools are: ${AGENT_TOOLS.map((entry) => entry.name).join(', ')}.` }
-  }
+  if (!tool) return { ok: false, error: noSuchTool(name) }
   if (!host) return { ok: false, error: 'Ambient Town is still opening. Try again in a moment.' }
   const input = args ?? {}
   const issues = validateSchema(tool.input, input)

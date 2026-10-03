@@ -8,18 +8,22 @@ import type { JsonSchema } from '@kieranklaassen/live-mix'
 
 import type { AgentHost } from './host'
 
+/** The parts of the app, in the order a person would learn it; `TOOL_AREAS` has the label of each. */
+export const TOOL_AREA_IDS = [
+  'session',
+  'transport',
+  'sounds',
+  'making',
+  'patches',
+  'strokes',
+  'mix',
+  'devices',
+  'playing',
+  'input',
+] as const
+
 /** The part of the app a tool works on; the coverage matrix groups by it. */
-export type ToolArea =
-  | 'session'
-  | 'transport'
-  | 'sounds'
-  | 'making'
-  | 'patches'
-  | 'strokes'
-  | 'mix'
-  | 'devices'
-  | 'playing'
-  | 'input'
+export type ToolArea = (typeof TOOL_AREA_IDS)[number]
 
 export interface AgentTool {
   /** snake_case, unique: what the model and WebMCP call. */

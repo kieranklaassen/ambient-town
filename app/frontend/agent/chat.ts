@@ -7,15 +7,20 @@
 // answers in words alone. The server keeps nothing, so the conversation is
 // held here and sent whole each time.
 //
+// The model is not sent every tool the app has: it is handed a fixed few and
+// finds and runs the rest through two of them (`window-tools.ts`).
+//
 // The system prompt is the guide, which does not change while the page is
-// open, so the provider can cache it with the tools. What does change, the
+// open, and neither do the tools, so the provider can cache both. What does change, the
 // session, rides on each of the person's messages as it stood when they sent
 // it; the tools report every change after that.
 
 import { agentGuide } from './guide'
 import type { AgentHost } from './host'
-import { runTool, toolDefinitions, type ToolDefinition } from './run'
+import type { ToolDefinition } from './run'
+import type { ToolOutcome } from './tool'
 import { describeState } from './tools/session'
+import { runWindowCall, toolOf, windowTools } from './window-tools'
 
 /** A tool call as the model made it; whatever else the provider put on it is sent back untouched. */
 export interface WireToolCall {
@@ -133,7 +138,7 @@ export interface AgentChatOptions {
   maxSteps?: number
 }
 
-function resultText(outcome: Awaited<ReturnType<typeof runTool>>): string {
+function resultText(outcome: ToolOutcome): string {
   const text = JSON.stringify(outcome.ok ? (outcome.result ?? null) : { error: outcome.error })
   if (text.length <= MAX_RESULT_CHARS) return text
   return `${text.slice(0, MAX_RESULT_CHARS)}\n[The result was cut here: it was ${text.length} characters. Ask for less at a time: filter, or name what you need.]`
@@ -202,7 +207,7 @@ export class AgentChat {
 
   private async run(signal: AbortSignal, onEvent: (event: ChatEvent) => void): Promise<AskOutcome> {
     const context = agentGuide()
-    const tools = toolDefinitions()
+    const tools = windowTools()
     const conversation = this.conversation
     const stopped = () => signal.aborted || conversation !== this.conversation
     for (let step = 0; step < this.maxSteps; step += 1) {
@@ -224,12 +229,13 @@ export class AgentChat {
       if (text) onEvent({ type: 'text', text })
       const calls = reply.message.tool_calls ?? []
       if (calls.length === 0) return reply.finish_reason === 'max_tokens' ? 'cut-short' : 'answered'
-      onEvent({ type: 'calls', calls })
+      // The window shows the tool that runs: for use_tool, the one it names.
+      onEvent({ type: 'calls', calls: calls.map((call) => ({ ...call, ...toolOf(call) })) })
       // Every call gets a result, or the next request is one the provider refuses.
       for (const call of calls) {
         const content = signal.aborted
           ? JSON.stringify({ error: 'Not run: the person pressed Stop.' })
-          : resultText(await runTool(this.host(), call.name, call.arguments, 'window'))
+          : resultText(await runWindowCall(this.host(), call))
         if (conversation !== this.conversation) return 'stopped'
         this.history.push({ role: 'tool', tool_call_id: call.id, content })
       }

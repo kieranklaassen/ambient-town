@@ -20,6 +20,7 @@ import { agentGuide } from './guide'
 import { onToolActivity, toolDefinitions, type ToolActivity } from './run'
 import { createTestHost } from './testing'
 import { describeState } from './tools/session'
+import { USE_TOOL, windowTools } from './window-tools'
 
 type Reply = TurnReply | ((request: TurnRequest, signal: AbortSignal) => TurnReply | Promise<TurnReply>)
 
@@ -78,7 +79,7 @@ afterEach(() => {
 })
 
 describe('AgentChat', () => {
-  it('sends what the person said with the guide and every tool, and keeps the answer', async () => {
+  it('sends what the person said with the guide and the tools the model is handed, and keeps the answer', async () => {
     const { send, requests } = fakeSend(says('A slow pad would suit it.'))
     const chat = new AgentChat({ host: () => null, send })
     expect(chat.messages).toEqual([])
@@ -87,7 +88,9 @@ describe('AgentChat', () => {
     await expect(chat.ask('What should I add?', never(), noEvents)).resolves.toBe('answered')
     expect(send).toHaveBeenCalledTimes(1)
     expect(requests[0].context).toBe(agentGuide())
-    expect(requests[0].tools).toEqual(toolDefinitions())
+    // Not every tool: the few the model is handed, and the two that reach the rest.
+    expect(requests[0].tools).toEqual(windowTools())
+    expect(requests[0].tools.length).toBeLessThan(toolDefinitions().length / 2)
     expect(requests[0].messages).toEqual([{ role: 'user', content: 'What should I add?' }])
     expect(chat.messages).toEqual([
       { role: 'user', content: 'What should I add?' },
@@ -234,6 +237,38 @@ describe('AgentChat', () => {
     expect(chat.messages[1]).toBe(message)
     expect(message).toEqual(expected)
     expect(requests[1].messages[1]).toEqual(expected)
+  })
+
+  it('finds a tool the model was not handed and runs it through use_tool, as that tool', async () => {
+    const host = createTestHost()
+    const made = toolCalls()
+    const events: ChatEvent[] = []
+    const { send, requests } = fakeSend(
+      asks(call('call_1', 'find_tools', { query: 'colour scheme' })),
+      asks(call('call_2', USE_TOOL, { name: 'set_theme', arguments: { theme: 'paper' } })),
+      says('The page is paper now.'),
+    )
+    const chat = new AgentChat({ host: () => host, send })
+    await expect(chat.ask('Make it paper', never(), (event) => events.push(event))).resolves.toBe('answered')
+
+    // What it was sent has no set_theme in it; what find_tools answered has all of it.
+    expect(requests[0].tools.some((tool) => tool.name === 'set_theme')).toBe(false)
+    const [found] = toolResults(requests[1].messages)
+    expect(JSON.parse(found.content).tools[0]).toMatchObject({ name: 'set_theme', arguments: { type: 'object' } })
+
+    expect(toolResults(requests[2].messages)[1]).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_2',
+      content: '{"theme":"paper"}',
+    })
+    expect(host.page.scheme).toBe('paper')
+    // The model's own message goes back as it made it; the window is told the tool that ran.
+    expect(requests[2].messages[3]).toMatchObject({ tool_calls: [{ id: 'call_2', name: USE_TOOL }] })
+    expect(made.map((activity) => activity.tool)).toEqual(['find_tools', 'set_theme'])
+    expect(events.filter((event) => event.type === 'calls').map((event) => event.calls)).toEqual([
+      [{ id: 'call_1', name: 'find_tools', arguments: { query: 'colour scheme' } }],
+      [{ id: 'call_2', name: 'set_theme', arguments: { theme: 'paper' } }],
+    ])
   })
 
   it('tells the model when a tool fails and goes on', async () => {

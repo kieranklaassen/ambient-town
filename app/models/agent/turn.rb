@@ -5,9 +5,11 @@ class Agent::Turn
   include ActiveModel::Model
 
   MAX_MESSAGES = 200
-  # The page sends every tool it has, one for each thing a person can do in the app, and the
-  # list grows with the app. This is a ceiling for a request that is not the page's: a test of
-  # the page's (app/frontend/agent/coverage.test.ts) fails before its list outgrows it.
+  # The page sends a fixed few of its tools, the ones most work takes and two that find and run
+  # the rest (app/frontend/agent/window-tools.ts), so what a turn carries does not grow with the
+  # app. This is a ceiling for a request that is not the page's, far above what the page sends;
+  # the desktop app's shell holds the same number (desktop/agent-turn.mjs), and a test of the
+  # page's (app/frontend/agent/window-tools.test.ts) holds the page under both.
   MAX_TOOLS = 256
   MAX_OUTPUT_TOKENS = 16_000
 
@@ -40,9 +42,12 @@ class Agent::Turn
   private
     def chat
       Agent.chat.tap do |chat|
-        # The preamble and the tools are the same on every turn, so the provider may cache up to here.
-        chat.with_instructions PREAMBLE, cache_until_here: true
-        chat.with_instructions context, append: true if context.present?
+        # The tools, the preamble and the guide are the same on every turn, so the provider may cache
+        # up to the guide's end; and the conversation grows by a few messages a step, so what was
+        # sent before is read from the cache too.
+        chat.with_instructions PREAMBLE, cache_until_here: context.blank?
+        chat.with_instructions context, append: true, cache_until_here: true if context.present?
+        chat.with_caching
         chat.with_tools(*client_tools)
         chat.with_max_output_tokens [ chat.model.max_output_tokens, MAX_OUTPUT_TOKENS ].compact.min
 

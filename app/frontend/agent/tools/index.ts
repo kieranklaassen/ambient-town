@@ -1,8 +1,12 @@
 // Every tool the app gives an agent, in the order a person would learn the
 // app: look around, make sounds, paint, mix, shape, play, record.
+//
+// A model is not handed all of them: the agent window's gets the few most
+// work takes and finds the rest with `find_tools` (`../window-tools.ts`).
 
 import type { AgentTool, ToolArea } from '../tool'
 import { deviceTools } from './devices'
+import { findingTools } from './finding'
 import { generatingTools } from './generating'
 import { ioTools } from './io'
 import { makingTools } from './making'
@@ -21,6 +25,7 @@ import { transportTools } from './transport'
 
 export const AGENT_TOOLS: readonly AgentTool[] = [
   ...sessionTools,
+  ...findingTools(() => ({ tools: AGENT_TOOLS, areas: TOOL_AREAS })),
   ...transportTools,
   ...markerTools,
   ...soundTools,
