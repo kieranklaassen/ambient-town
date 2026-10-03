@@ -39,6 +39,9 @@ export interface FullScreen {
 
 const EVENTS = ['fullscreenchange', 'webkitfullscreenchange'] as const
 
+/** How long the browser is given to arrive at the screen it was asked for before the ask is taken as refused. */
+const SETTLE_MS = 2000
+
 export function browserFullScreen(
   doc: FullScreenDocument | null = typeof document === 'undefined' ? null : (document as unknown as FullScreenDocument),
   win: FullScreenWindow | null = typeof window === 'undefined' ? null : window,
@@ -50,6 +53,23 @@ export function browserFullScreen(
     if (!root.requestFullscreen && !root.webkitRequestFullscreen) return false
     return (doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled) === true
   }
+  // Safari's ask answers before the screen has changed, so wait for the browser to say it has: whoever
+  // asked next must not be let in while the screen it is to undo is still on its way.
+  const arrived = (target: FullScreenDocument, on: boolean) =>
+    new Promise<boolean>((answer) => {
+      const there = () => (element() !== null) === on
+      if (there()) return answer(true)
+      const done = (settled: boolean) => {
+        clearTimeout(timer)
+        for (const event of EVENTS) target.removeEventListener(event, changed)
+        answer(settled)
+      }
+      const changed = () => {
+        if (there()) done(true)
+      }
+      const timer = setTimeout(() => done(there()), SETTLE_MS)
+      for (const event of EVENTS) target.addEventListener(event, changed)
+    })
   return {
     supported,
     on() {
@@ -69,12 +89,12 @@ export function browserFullScreen(
           if (!supported()) return false
           const root = doc.documentElement
           await (root.requestFullscreen ?? root.webkitRequestFullscreen)?.call(root)
-          return true
+          return await arrived(doc, true)
         }
         // A window made full screen some other way is not the page's to give back.
         if (element() === null) return false
         await (doc.exitFullscreen ?? doc.webkitExitFullscreen)?.call(doc)
-        return true
+        return await arrived(doc, false)
       } catch {
         // Refused: no press of the person's behind the ask, or the frame withholds it.
         return false

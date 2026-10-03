@@ -105,7 +105,9 @@ export function useFocusMode(storage: StorageLike | null, screen?: FullScreen): 
     (next: boolean) => {
       if (onRef.current === next) return
       keep(next)
-      if (!next) keysRef.current?.leave()
+      // A press still waiting out its second would otherwise switch the screen after the mode was switched this way.
+      if (next) keysRef.current?.cancel()
+      else keysRef.current?.leave()
     },
     [keep],
   )
