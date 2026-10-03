@@ -24,6 +24,7 @@ import { createTestHost, type TestHost } from '@/agent/testing'
 import type { PaintTool } from '@/pages/live/paint-tools'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import { NO_MODEL_LINE } from '@/pages/live/sketch-stroke'
+import { MAX_SKETCHES } from '@/pages/live/sketches'
 import Timeline, { fieldInfo, strokeInfo } from '@/pages/live/timeline'
 import { ROW_PX, SNAP_SEC, createSampleRegion } from '@/pages/live/timeline-model'
 import { useAgent, type AgentServer } from '@/pages/live/use-agent'
@@ -117,11 +118,20 @@ function Field({ page, server, send, tool, brush, onSeek, onAgent }: FieldProps)
   const agent = useAgent({ server, storage: null, send })
   agent.pageRef.current = page
   onAgent(agent.window.send)
-  const fill = useSketchFill({ sketches: page.sketches, agent: agent.window, host: agent.host })
   const { arrangement } = page
   const [regions, setRegions] = useState(arrangement.strokes)
+  // As the page does: it is drawn again when the piece changes its length.
+  const [bars, setBars] = useState(arrangement.bars)
+  const fill = useSketchFill({ sketches: page.sketches, agent: agent.window, host: agent.host, loopSec: bars * 2 })
   const [playhead] = useState(() => createPlayheadStore(0))
-  useEffect(() => arrangement.onChange(() => setRegions(arrangement.strokes)), [arrangement])
+  useEffect(
+    () =>
+      arrangement.onChange(() => {
+        setRegions(arrangement.strokes)
+        setBars(arrangement.bars)
+      }),
+    [arrangement],
+  )
   return (
     <Timeline
       regions={regions}
@@ -331,6 +341,54 @@ describe('Sketch: drawing one', () => {
       [790, 110],
     ])
     expect(question().style.left).toBe('480px')
+  })
+
+  it('takes every sketch the person draws, past what an agent may put there', () => {
+    const view = field()
+    act(() => {
+      for (let index = 0; index < MAX_SKETCHES; index += 1) {
+        view.page.sketches.add({ startSec: index, durationSec: 1, row: 20, rows: 2, levels: [] }, 'Claude Code')
+      }
+    })
+    expect(view.page.sketches.room).toBe(0)
+    drag(SWELL)
+    // It stays where it was drawn, asking: nothing the person draws goes without a word.
+    expect(sketches(view.page)).toHaveLength(MAX_SKETCHES + 1)
+    expect(sketches(view.page)[MAX_SKETCHES]).toMatchObject({ startSec: 4, durationSec: 4, by: 'You', state: 'asking' })
+    expect(boxes()).toHaveLength(MAX_SKETCHES + 1)
+  })
+
+  it('cuts a sketch at the end of a shorter piece, and has one past it again when the piece is long again', async () => {
+    const view = field({ server: null })
+    drag(SWELL)
+    // A click at 20 s: one bar, past where the piece is about to end.
+    drag([[500, 300]])
+    const [across, past] = sketches(view.page)
+    expect(boxes().map((box) => box.dataset.sketch)).toEqual([across.id, past.id])
+    // Three bars at 120 bpm: 6 s. The swell runs from 4 s to 8 s.
+    act(() => void view.page.arrangement.setBars(3))
+    expect(boxes().map((box) => box.dataset.sketch)).toEqual([across.id])
+    expect(questions().map((row) => row.dataset.sketch)).toEqual([across.id])
+    expect(screen.getByTestId('sketch-drawn').textContent).toBe('1 bar')
+    // Nothing of either is lost.
+    expect(sketches(view.page)).toEqual([across, past])
+
+    write('a pad')
+    enter()
+    await eventually(() => expect(view.page.arrangement.snapshot.strokes).toHaveLength(1))
+    // The stroke ends where the piece does, with the line as far as it was drawn up to there.
+    expect(view.page.arrangement.snapshot.strokes[0]).toMatchObject({
+      id: across.id,
+      startSec: 4,
+      durationSec: 2,
+      automation: [
+        [0, 0.2],
+        [1, 0.6],
+      ],
+    })
+
+    act(() => void view.page.arrangement.setBars(16))
+    expect(boxes().map((box) => box.dataset.sketch)).toEqual([past.id])
   })
 
   it('takes back a sketch whose pointer the system took', () => {

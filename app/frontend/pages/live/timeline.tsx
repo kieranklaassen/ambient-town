@@ -70,6 +70,7 @@ import {
   SKETCH_CLICK_BEATS,
   createSketchTrace,
   drawnSketch,
+  sketchOnField,
   traceSketch,
   type DrawnSketch,
   type Sketch,
@@ -1074,6 +1075,13 @@ export default function Timeline({
   lengthDraggingRef.current = lengthView !== null
   // How wide the loop is drawn: what the pane measured, or while the end is dragged, its bars at the scale the drag began at.
   const loopPx = lengthView ? fieldBeats * lengthView.pxPerBeat : size.width
+  // A piece made shorter cuts a sketch at its end, and one that starts past it is not on the field, as with a
+  // stroke; nothing of either is lost, and a longer piece has them again.
+  const loopSec = LOOP_LENGTH_SEC
+  const sketchesOnField = useMemo(
+    () => sketches.flatMap((sketch) => sketchOnField(sketch, loopSec) ?? []),
+    [sketches, loopSec],
+  )
   loopPxRef.current = loopPx
   const [hover, setHover] = useState<Hover | null>(null)
   const hoverRef = useRef<Hover | null>(null)
@@ -2146,7 +2154,7 @@ export default function Timeline({
                   {regions.length === 0 &&
                     recording.length === 0 &&
                     proposals.length === 0 &&
-                    sketches.length === 0 &&
+                    sketchesOnField.length === 0 &&
                     !carried.place && (
                     <EmptyFieldHint
                       scroll={scroll}
@@ -2281,7 +2289,7 @@ export default function Timeline({
                       />
                     ))}
                   {pxPerSec > 0 &&
-                    sketches.map((sketch) => (
+                    sketchesOnField.map((sketch) => (
                       <SketchStroke
                         key={sketch.id}
                         id={sketch.id}
@@ -2294,7 +2302,7 @@ export default function Timeline({
                     ))}
                   {pxPerSec > 0 && <DrawingSketch drawing={drawing} pxPerSec={pxPerSec} rowPx={rowPx} />}
                   {pxPerSec > 0 &&
-                    sketches.map((sketch) => (
+                    sketchesOnField.map((sketch) => (
                       <SketchQuestion
                         key={sketch.id}
                         sketch={sketch}

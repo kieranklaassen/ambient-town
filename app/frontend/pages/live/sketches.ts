@@ -35,7 +35,7 @@ export const SKETCH_MIN_ROWS = 2
 export const SKETCH_FLAT_PX = 6
 /** How many level points a sketch keeps at most. */
 export const SKETCH_LEVEL_POINTS = 16
-/** How many sketches the field holds at once. */
+/** How many sketches an agent can have the field hold at once. What the person draws is never turned away. */
 export const MAX_SKETCHES = 16
 /** What a sketch may be told in words, in characters. */
 export const SKETCH_WORDS_MAX = 200
@@ -96,18 +96,22 @@ export class Sketches {
     }
   }
 
-  /** How many more sketches the field takes. */
+  /** How many more sketches the field takes from an agent. */
   get room(): number {
-    return MAX_SKETCHES - this.current.open.length
+    return Math.max(0, MAX_SKETCHES - this.current.open.length)
   }
 
   find(id: string): Sketch | null {
     return this.current.open.find((sketch) => sketch.id === id) ?? null
   }
 
-  /** Puts a sketch on the field with its question open; null when the field holds as many as it takes. */
+  /**
+   * Puts a sketch on the field with its question open; null when the field
+   * holds as many as it takes from an agent. The person's own is always taken:
+   * a drawing that vanished on letting go would say nothing of why.
+   */
   add(drawn: DrawnSketch, by: string = SKETCH_BY_PERSON, words = ''): Sketch | null {
-    if (this.room <= 0) return null
+    if (by !== SKETCH_BY_PERSON && this.room <= 0) return null
     const sketch: Sketch = {
       ...drawn,
       id: createRegionId(),
@@ -276,6 +280,20 @@ export function levelsCut(levels: readonly AutomationPoint[], share: number): Au
   if (share <= 0) return []
   const kept = levels.filter(([t]) => t < share).map(([t, value]): AutomationPoint => [Math.round((t / share) * 1000) / 1000, value])
   return [...kept, [1, Math.round(levelAt(levels, share) * 100) / 100]]
+}
+
+/**
+ * A sketch as it stands on the field while the piece is `loopSec` long: cut
+ * at the end of the piece, with the part of its line that was drawn before
+ * it, or null when it starts at the end or past it. As with a stroke, a
+ * shorter piece loses nothing of it: made longer again, the piece has the
+ * sketch as it was drawn.
+ */
+export function sketchOnField<T extends DrawnSketch>(sketch: T, loopSec: number): T | null {
+  const room = loopSec - sketch.startSec
+  if (room <= 1e-6) return null
+  if (sketch.durationSec <= room + 1e-6) return sketch
+  return { ...sketch, durationSec: room, levels: levelsCut(sketch.levels, room / sketch.durationSec) }
 }
 
 /** How far a level has to move for a line to be said to move: a quarter of the way. */

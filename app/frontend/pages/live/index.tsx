@@ -482,7 +482,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // Sketches: sounds drawn on the field before they exist. Held beside the
   // arrangement as the proposals are, until a sound fills one and it is a stroke.
   const [sketches] = useState(() => new Sketches())
-  const sketchFill = useSketchFill({ sketches, agent: agent.window, host: agent.host })
+  const sketchFill = useSketchFill({ sketches, agent: agent.window, host: agent.host, loopSec: LOOP_LENGTH_SEC })
   // New sounds from the browser's Generate row, and the key of the piece as
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.

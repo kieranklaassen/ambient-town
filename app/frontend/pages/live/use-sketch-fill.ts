@@ -14,10 +14,18 @@ import { onToolActivity } from '@/agent/run'
 import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
 import { chordKeyName } from '@/audio/chords'
-import { TEMPO_BPM, bpmLabel } from '@/audio/tempo'
+import { LOOP_LENGTH_SEC, TEMPO_BPM, bpmLabel } from '@/audio/tempo'
 
 import { ROOM_ROWS } from './timeline-model'
-import { sketchKind, sketchLength, sketchPlace, sketchShape, type Sketch, type Sketches } from './sketches'
+import {
+  sketchKind,
+  sketchLength,
+  sketchOnField,
+  sketchPlace,
+  sketchShape,
+  type Sketch,
+  type Sketches,
+} from './sketches'
 import type { AgentWindowModel, SendResult } from './use-agent'
 import { madeBy, makeUnavailable, nothingMade, stepWords } from './use-make'
 
@@ -81,9 +89,11 @@ interface UseSketchFillOptions {
   agent: AgentWindowModel
   /** The page as the agent's tools reach it, as it is at that moment. */
   host: () => AgentHost | null
+  /** How long the piece is, in seconds: a sketch a shorter piece left past its end waits until the piece has it again. */
+  loopSec?: number
 }
 
-export function useSketchFill({ sketches, agent, host }: UseSketchFillOptions): SketchFill {
+export function useSketchFill({ sketches, agent, host, loopSec = LOOP_LENGTH_SEC }: UseSketchFillOptions): SketchFill {
   const open = useSyncExternalStore(
     useCallback((listener: () => void) => sketches.onChange(listener), [sketches]),
     () => sketches.snapshot,
@@ -104,7 +114,9 @@ export function useSketchFill({ sketches, agent, host }: UseSketchFillOptions): 
     [],
   )
 
-  const withModel = useEffectEvent(async (sketch: Sketch) => {
+  const withModel = useEffectEvent(async (drawn: Sketch) => {
+    // As it stands on the field: a piece made shorter since it was drawn cuts it at its end.
+    const sketch = sketchOnField(drawn, LOOP_LENGTH_SEC) ?? drawn
     const run: Run = { id: sketch.id, model: true, made: [], stopped: false }
     running.current = run
     sketches.making(sketch.id, 'Thinking')
@@ -140,7 +152,8 @@ export function useSketchFill({ sketches, agent, host }: UseSketchFillOptions): 
     pump()
   })
 
-  const withGenerator = useEffectEvent(async (sketch: Sketch) => {
+  const withGenerator = useEffectEvent(async (drawn: Sketch) => {
+    const sketch = sketchOnField(drawn, LOOP_LENGTH_SEC) ?? drawn
     running.current = { id: sketch.id, model: false, made: [], stopped: false }
     sketches.making(sketch.id, 'Generating')
     try {
@@ -163,17 +176,20 @@ export function useSketchFill({ sketches, agent, host }: UseSketchFillOptions): 
   /** The next sketch in line gets its sound, when nothing is in the way. */
   const pump = useEffectEvent(() => {
     if (running.current) return
-    const next = sketches.snapshot.open.find((sketch) => sketch.state === 'waiting')
+    // One the piece no longer reaches is not on the field: it keeps its place in line until it is.
+    const next = sketches.snapshot.open.find(
+      (sketch) => sketch.state === 'waiting' && sketchOnField(sketch, LOOP_LENGTH_SEC) !== null,
+    )
     if (!next) return
     if (held !== null) void withGenerator(next)
     // The agent is at work on something that is not a sketch's: the sketch waits its turn.
     else if (!agent.busy) void withModel(next)
   })
 
-  // A sketch got its words, or the agent came to rest: see whether one can be made.
+  // A sketch got its words, the agent came to rest, or the piece changed its length: see whether one can be made.
   useEffect(() => {
     pump()
-  }, [open, agent.busy, held])
+  }, [open, agent.busy, held, loopSec])
 
   // How far the agent is with the sketch it is making, as its question says it.
   const step = running.current?.model && agent.busy ? stepWords(agent) : null

@@ -11,6 +11,7 @@ import {
   levelsCut,
   sketchKind,
   sketchLength,
+  sketchOnField,
   sketchPlace,
   sketchShape,
   sketchStroke,
@@ -92,12 +93,16 @@ describe('Sketches', () => {
     expect(sketches.snapshot).toBe(after)
   })
 
-  it('holds only so many at once', () => {
+  it('holds only so many from an agent at once, and never turns the person\'s own away', () => {
     const sketches = new Sketches()
-    for (let index = 0; index < MAX_SKETCHES; index += 1) expect(sketches.add(FLAT)).not.toBeNull()
+    for (let index = 0; index < MAX_SKETCHES; index += 1) expect(sketches.add(FLAT, 'Claude Code')).not.toBeNull()
     expect(sketches.room).toBe(0)
-    expect(sketches.add(FLAT)).toBeNull()
+    expect(sketches.add(FLAT, 'Claude Code')).toBeNull()
     expect(sketches.snapshot.open).toHaveLength(MAX_SKETCHES)
+    // What the person draws stays where they drew it: it would vanish with no word of why.
+    expect(sketches.add(FLAT)).toMatchObject({ by: 'You', state: 'asking' })
+    expect(sketches.snapshot.open).toHaveLength(MAX_SKETCHES + 1)
+    expect(sketches.room).toBe(0)
   })
 
   it('keeps a sketch on its beats when the tempo changes', () => {
@@ -227,6 +232,31 @@ describe('reading a level line', () => {
     expect(sketchShape(swell)).toBe('swells and fades')
     expect(sketchShape([[0, 1], [0.5, 0.2], [1, 0.9]])).toBe('dips')
     expect(sketchShape([[0, 0.2], [0.25, 1], [0.5, 0.2], [0.75, 1], [1, 0.2]])).toBe('wavers')
+  })
+})
+
+describe('sketchOnField', () => {
+  const drawn: DrawnSketch = { startSec: 4, durationSec: 8, row: 2, rows: 3, levels: [[0, 0], [1, 1]] }
+
+  it('is the sketch itself while the piece reaches its end', () => {
+    expect(sketchOnField(drawn, 32)).toBe(drawn)
+    expect(sketchOnField(drawn, 12)).toBe(drawn)
+  })
+
+  it('cuts it at the end of a shorter piece, with the line drawn up to there', () => {
+    expect(sketchOnField(drawn, 8)).toEqual({ ...drawn, durationSec: 4, levels: [[0, 0], [1, 0.5]] })
+    // One with no line is cut all the same.
+    expect(sketchOnField(FLAT, 6)).toEqual({ ...FLAT, durationSec: 2 })
+  })
+
+  it('is not on the field when it starts at the end or past it', () => {
+    expect(sketchOnField(drawn, 4)).toBeNull()
+    expect(sketchOnField(drawn, 2)).toBeNull()
+  })
+
+  it('loses nothing: the sketch is as it was drawn for a piece that is long again', () => {
+    sketchOnField(drawn, 8)
+    expect(drawn).toEqual({ startSec: 4, durationSec: 8, row: 2, rows: 3, levels: [[0, 0], [1, 1]] })
   })
 })
 

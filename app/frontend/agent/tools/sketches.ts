@@ -11,6 +11,7 @@ import {
   SKETCH_MIN_ROWS,
   SKETCH_WORDS_MAX,
   sketchLength,
+  sketchOnField,
   sketchPlace,
   sketchShape,
   sketchStroke,
@@ -42,22 +43,33 @@ const LEVELS = list(
 /** A sketch as the tools hand it over: where it is, in seconds and in bars, what was drawn and what was said. */
 export function describeSketch(host: AgentHost) {
   const bpm = host.arrangement.bpm
-  return (sketch: Sketch) => ({
-    sketchId: sketch.id,
-    startSec: round(sketch.startSec),
-    durationSec: round(sketch.durationSec),
-    endSec: round(sketch.startSec + sketch.durationSec),
-    at: sketchPlace(sketch.startSec, bpm),
-    length: sketchLength(sketch.durationSec, bpm),
-    row: sketch.row,
-    rows: sketch.rows,
-    shape: sketchShape(sketch.levels),
-    levels: sketch.levels.map(([t, value]) => [round(t), round(value, 2)]),
-    words: sketch.words,
-    state: sketch.state,
-    ...(sketch.note ? { note: sketch.note } : {}),
-    drawnBy: sketch.by,
-  })
+  return (drawn: Sketch) => {
+    // As it stands on the field: a piece made shorter since cuts it at its end.
+    const onField = sketchOnField(drawn, LOOP_LENGTH_SEC)
+    const sketch = onField ?? drawn
+    return {
+      sketchId: sketch.id,
+      startSec: round(sketch.startSec),
+      durationSec: round(sketch.durationSec),
+      endSec: round(sketch.startSec + sketch.durationSec),
+      at: sketchPlace(sketch.startSec, bpm),
+      length: sketchLength(sketch.durationSec, bpm),
+      row: sketch.row,
+      rows: sketch.rows,
+      shape: sketchShape(sketch.levels),
+      levels: sketch.levels.map(([t, value]) => [round(t), round(value, 2)]),
+      words: sketch.words,
+      state: sketch.state,
+      ...(sketch.note ? { note: sketch.note } : {}),
+      drawnBy: sketch.by,
+      ...(onField
+        ? {}
+        : {
+            pastEnd:
+              'It starts past the end of the piece as long as it is now, so it is not on the field and cannot be filled. A longer piece (set_length) has it again; drop_sketches lets it go.',
+          }),
+    }
+  }
 }
 
 function findSketch(host: AgentHost, id: string): Sketch {
@@ -72,15 +84,22 @@ function findSketch(host: AgentHost, id: string): Sketch {
  * stands where it was drawn, with the drawn line as its level. One undo step.
  */
 export async function fillSketchWith(host: AgentHost, sketchId: string, soundId: number) {
-  const sketch = findSketch(host, sketchId)
+  findSketch(host, sketchId)
   const sound = findSound(host, soundId)
   const durationSec = await sourceDuration(host, sound)
   // A made sound says whether it comes round; of the others, a single hit ends.
   const made = host.made.sound(sound.id)
   const kind = host.state().sampleInfo.get(sound.id)?.analysis?.kind ?? sound.kind
   const ends = made ? made.loopCrossfadeSec === 0 : kind === 'oneshot'
-  // The sketch may have been let go while the sound was measured.
-  if (!host.sketches.find(sketchId)) fail(`Sketch "${sketchId}" was let go meanwhile: nothing was put on the field.`)
+  // The sketch may have been let go while the sound was measured, or the tempo or the length of the piece
+  // changed: it is read again, as it stands now.
+  const drawn =
+    host.sketches.find(sketchId) ?? fail(`Sketch "${sketchId}" was let go meanwhile: nothing was put on the field.`)
+  const sketch =
+    sketchOnField(drawn, LOOP_LENGTH_SEC) ??
+    fail(
+      `Sketch "${sketchId}" starts at ${round(drawn.startSec, 2)} s, past the end of the piece, which is ${round(LOOP_LENGTH_SEC, 2)} s long now: nothing was put on the field. Make the piece longer (set_length) and fill it again, or let it go (drop_sketches).`,
+    )
   const stroke = sketchStroke(sketch, { id: sound.id, name: sound.name, url: sound.url, durationSec, ends })
   host.fillSketch(sketch.id, stroke)
   await host.settle()
@@ -212,7 +231,7 @@ export const sketchTools: AgentTool[] = [
       'Takes sketches off the field, as the close cell of a sketch\'s question or Esc in it does. Nothing was laid down, so there is nothing to undo. Name the sketches, or leave sketchIds out for every one. A sketch is the person\'s own drawing: let theirs go only when they have said so, and yours whenever it is out of date.',
     area: 'strokes',
     input: object({
-      sketchIds: list('Only these sketches; left out, every one on the field.', SKETCH_ID, { minItems: 1, maxItems: MAX_SKETCHES }),
+      sketchIds: list('Only these sketches; left out, every one on the field.', SKETCH_ID, { minItems: 1, maxItems: 64 }),
     }),
     run: async (args: { sketchIds?: string[] }, host) => {
       const open = host.sketches.snapshot.open

@@ -7,6 +7,7 @@ import { MAX_SKETCHES } from '@/pages/live/sketches'
 
 import { runTool, type ToolCaller } from '../run'
 import { createTestHost, type TestHost } from '../testing'
+import { fillSketchWith } from './sketches'
 
 // A tool's result is plain JSON; a test reads into it where it asserts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -142,6 +143,48 @@ describe('fill_sketch', () => {
     expect(host.arrangement.snapshot.strokes).toEqual([])
     expect(host.arrangement.snapshot.canUndo).toBe(false)
     expect(openIds(host)).toEqual([])
+  })
+
+  it('fills what a shorter piece has left of the sketch, and nothing of one past its end', async () => {
+    const host = createTestHost()
+    const across = await call(host, 'sketch_sound', { startSec: 4, durationSec: 8, levels: [[0, 0], [1, 1]] })
+    const past = await call(host, 'sketch_sound', { startSec: 20, durationSec: 4 })
+    const sound = await call(host, 'generate_sound', { kind: 'pad', seed: 5, chord: 1 })
+    // Four bars at 120 bpm: 8 s. The first sketch runs over the new end, the second starts past it.
+    host.arrangement.setBars(4)
+    const { sketches } = await call(host, 'list_sketches')
+    expect(sketches).toMatchObject([
+      { sketchId: across.sketched.sketchId, startSec: 4, durationSec: 4, endSec: 8, levels: [[0, 0], [1, 0.5]] },
+      { sketchId: past.sketched.sketchId, startSec: 20, pastEnd: expect.stringMatching(/not on the field.*set_length/) },
+    ])
+    expect(sketches[0].pastEnd).toBeUndefined()
+
+    expect(await refusal(host, 'fill_sketch', { sketchId: past.sketched.sketchId, soundId: sound.soundId })).toMatch(
+      /past the end of the piece, which is 8 s long now: nothing was put on the field.*set_length.*drop_sketches/,
+    )
+    expect(openIds(host)).toContain(past.sketched.sketchId)
+
+    const { filled } = await call(host, 'fill_sketch', { sketchId: across.sketched.sketchId, soundId: sound.soundId })
+    expect(filled).toMatchObject({ startSec: 4, durationSec: 4 })
+    const [stroke] = host.arrangement.snapshot.strokes
+    // No stroke past the end of the piece, and the line as far as it was drawn up to there.
+    expect(stroke).toMatchObject({ startSec: 4, durationSec: 4, automation: [[0, 0], [1, 0.5]] })
+
+    // Long again, the piece has the other sketch as it was drawn.
+    host.arrangement.setBars(16)
+    const again = await call(host, 'fill_sketch', { sketchId: past.sketched.sketchId, soundId: sound.soundId })
+    expect(again.filled).toMatchObject({ startSec: 20, durationSec: 4 })
+  })
+
+  it('fills the sketch as it stands once the sound is measured, not as it was when asked', async () => {
+    const host = createTestHost()
+    const { sketched } = await call(host, 'sketch_sound', { startSec: 4, durationSec: 4, levels: SWELL })
+    const sound = await call(host, 'generate_sound', { kind: 'pad', seed: 5, chord: 1 })
+    const filling = fillSketchWith(host, sketched.sketchId, sound.soundId)
+    // While the sound is measured the sketch is retimed: eight beats in, eight long, at half the tempo.
+    host.sketches.tempoChanged(120, 60)
+    await filling
+    expect(host.arrangement.snapshot.strokes).toMatchObject([{ id: sketched.sketchId, startSec: 8, durationSec: 8 }])
   })
 
   it('ends the stroke with a sound that ends before the sketch does, and says so', async () => {

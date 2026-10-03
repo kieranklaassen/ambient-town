@@ -64,14 +64,18 @@ row says why. A sketch that has its words and waits its turn shows them on
 itself.
 
 Several sketches can be drawn and described one after another; they are made
-in the order they were drawn, up to 16 on the field at once.
+in the order they were drawn. An agent can have up to 16 on the field at
+once; what you draw yourself is never turned away.
 
 ## What a sketch is, and is not
 
 A sketch is held beside the arrangement, as a proposed stroke is
 (`Sketches` in `pages/live/sketches.ts`). It does not sound, it is not saved
 with the session, and drawing or dropping one is no undo step. A sketch
-keeps its beats when the tempo changes. Opening another session lets the
+keeps its beats when the tempo changes. A piece made shorter cuts a sketch at
+its end, and one that starts past the end is off the field until the piece is
+long again, as a stroke is (`sketchOnField`): nothing of it is lost, and no
+sketch is filled past the end of the piece. Opening another session lets the
 sketches go.
 
 Filled, it is a stroke like any other under the id the sketch had, and that

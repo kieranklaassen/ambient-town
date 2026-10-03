@@ -208,6 +208,8 @@ export function proposalHint(proposal: Proposal, tool: 'select' | 'paint' | 'era
         ? 'Click or drag over it to drop it.'
         : tool === 'select'
           ? 'Click to hear its sound. Paint over it to keep it, erase it to drop it.'
-          : 'Paint over it to keep it, erase it to drop it.'
+          : tool === 'sketch'
+            ? 'A drag here draws a sketch. Paint over it to keep it, erase it to drop it.'
+            : 'Paint over it to keep it, erase it to drop it.'
   return `${said}. ${act}`
 }
