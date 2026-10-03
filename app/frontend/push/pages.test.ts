@@ -932,15 +932,15 @@ describe('the browser', () => {
     // The ids are the audio library's own and stay; the name is the registry's, where the plate takes it,
     // in the list and over the display once the effect is in a chain.
     for (const [id, name] of [
-      ['dattorro', 'Plate Reverb'],
-      ['zita-rev1', 'Hall Reverb'],
-      ['limiter-1176', 'FET Limiter'],
+      ['plate-reverb', 'Plate Reverb'],
+      ['hall-reverb', 'Hall Reverb'],
+      ['fet-limiter', 'FET Limiter'],
     ]) {
       expect(effects.find((effect) => effect.id === id)?.name).toBe(name)
       expect(live.engine.devices.get(id)?.name).toBe(name)
       expect(deviceTitle(live, id)).toBe(name)
     }
-    const plate = effects.findIndex((effect) => effect.id === 'dattorro')
+    const plate = effects.findIndex((effect) => effect.id === 'plate-reverb')
     push.tap('add')
     push.turn('track1', plate * PUSH_STEPS_PER_ROW)
     expect(script.render()?.title).toBe(`Effects for Keys · ${plate + 1}/${effects.length}`)

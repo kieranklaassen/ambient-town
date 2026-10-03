@@ -13,7 +13,7 @@ enum class Param : int {
 // The instrument: a sine voice pool, one sample voice, and a stereo input
 // bus, summed dry. It is hosted as a live-mix WasmDevice on an
 // InstrumentTrack; the plate reverb that used to live here is now the
-// library's Dattorro device on the master bus, and master level is the
+// library's plate reverb device on the master bus, and master level is the
 // library's master fader. Statically allocated; process() is allocation-free.
 class Engine {
  public:

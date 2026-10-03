@@ -11,6 +11,7 @@ import {
   FACTORY_PRESET_CATEGORIES,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { withCurrentPatchIds } from '@/audio/device-ids'
 import { PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById } from '@/audio/factory-packs'
 import { checkPatch, playsSample } from '@/audio/made-render'
@@ -79,12 +80,13 @@ function describePatch(entry: PatchEntry) {
   }
 }
 
+/** The patch, checked, with a device named by an id it had before it was renamed under the id of today. */
 function checkedPatch<T extends Patch>(host: AgentHost, patch: T): T {
   const problems = checkPatch(patch, describeDevice(host))
   if (problems.length > 0) {
     fail(`The patch will not load: ${problems.map((problem) => `${problem.path} ${problem.message}`).join('; ')}. See get_device for a device's parameters and presets.`)
   }
-  return patch
+  return withCurrentPatchIds(patch)
 }
 
 /** The id a save writes to: a made patch being replaced, or a new one from the name. */

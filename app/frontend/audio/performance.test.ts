@@ -63,7 +63,7 @@ const MEASURED: Partial<EngineStatsSnapshot> = {
   supported: true,
   loadSource: 'devices',
   devices: [
-    { label: 'zita-rev1', count: 2, load: 0.06, memoryBytes: 32 * MB },
+    { label: 'hall-reverb', count: 2, load: 0.06, memoryBytes: 32 * MB },
     { label: 'shimmer', count: 1, load: 0.02, memoryBytes: 16 * MB },
   ],
 }
@@ -124,8 +124,8 @@ describe('PerformanceMonitor', () => {
     expect(monitor.snapshot.audio.load).toBeNull()
     expect(monitor.snapshot.audio.source).toBe('devices')
 
-    const second = (zita: number, shimmer: number) => [
-      { label: 'zita-rev1', count: 2, load: zita, memoryBytes: 32 * MB },
+    const second = (hall: number, shimmer: number) => [
+      { label: 'hall-reverb', count: 2, load: hall, memoryBytes: 32 * MB },
       { label: 'shimmer', count: 1, load: shimmer, memoryBytes: 16 * MB },
     ]
     report({ averageLoad: 0.1, peakLoad: 0.1, devices: second(0.5, 0.5) })
@@ -138,7 +138,7 @@ describe('PerformanceMonitor', () => {
     expect(now.audio.load).toBeCloseTo((0.2 + 0.6 + 0.1) / 3)
     expect(now.audio.peak).toBe(0.6)
     // Each kind of device is evened out over the same seconds, and listed costliest first.
-    expect(now.audio.devices.map((device) => device.label)).toEqual(['shimmer', 'zita-rev1'])
+    expect(now.audio.devices.map((device) => device.label)).toEqual(['shimmer', 'hall-reverb'])
     expect(now.audio.devices[0].load).toBeCloseTo(0.05)
     expect(now.audio.devices[1].load).toBeCloseTo(0.04)
     expect(now.audio.sampleRate).toBe(48_000)

@@ -110,7 +110,7 @@ describe('list_devices', () => {
     expect(reverbs.total).toBe(reverbs.devices.length)
     expect(reverbs.total).toBeGreaterThan(3)
     expect(reverbs.devices.every((device: Result) => device.category === 'reverb')).toBe(true)
-    expect(reverbs.devices.map((device: Result) => device.deviceId)).toContain('dattorro')
+    expect(reverbs.devices.map((device: Result) => device.deviceId)).toContain('plate-reverb')
 
     const instruments = await ok(host, 'list_devices', { category: 'instrument' })
     expect(instruments.devices.map((device: Result) => device.deviceId)).toEqual(
@@ -169,7 +169,7 @@ describe('list_devices', () => {
       plugin: true,
     })
     // The app's own devices are still the app's own.
-    for (const deviceId of ['sine', 'tape-echo', 'string-machine', 'dattorro']) {
+    for (const deviceId of ['sine', 'tape-echo', 'string-machine', 'plate-reverb']) {
       const device = devices.find((entry: Result) => entry.deviceId === deviceId)
       expect(device, deviceId).toBeDefined()
       expect(device.plugin, deviceId).toBeUndefined()
@@ -745,7 +745,7 @@ describe('update_sound', () => {
       instrument: { deviceId: 'sine', params: { gain: 0.2 } },
       effects: [
         { deviceId: 'chorus', preset: 'Subtle widener' },
-        { deviceId: 'zita-rev1', preset: 'Hall', params: { mix: 0.4 } },
+        { deviceId: 'hall-reverb', preset: 'Hall', params: { mix: 0.4 } },
       ],
     })
     await ok(host, 'update_sound', {
@@ -755,7 +755,7 @@ describe('update_sound', () => {
     })
     expect((await patch()).effects.map((effect: Result) => effect.deviceId)).toEqual([
       'tape-echo',
-      'dattorro',
+      'plate-reverb',
       'stereo-widener',
     ])
     // No effects at all is a change too.

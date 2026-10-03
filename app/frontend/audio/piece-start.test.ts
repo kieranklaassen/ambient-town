@@ -105,7 +105,7 @@ describe('the spaces', () => {
   it('names a device the app has, with every setting inside that device’s own range at any size', () => {
     const devices = registry()
     for (const space of START_SPACES) {
-      const descriptor = devices.describe(space.deviceId ?? 'dattorro')
+      const descriptor = devices.describe(space.deviceId ?? 'plate-reverb')
       expect(Object.keys(space.large).sort(), space.id).toEqual(Object.keys(space.small).sort())
       for (const size of [0, 0.25, 0.5, 0.75, 1]) {
         for (const [name, value] of Object.entries(spaceParams(space, size))) {
@@ -214,7 +214,7 @@ describe('drawStart', () => {
 describe('a piece on a start', () => {
   it('has the reverb in front of the EQ, the compressor and the limiter, and the plate turned down', () => {
     const score = startedScore(start({ space: 'hall', size: 1 }))
-    expect(chainOf(score)).toEqual(['zita-rev1', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(chainOf(score)).toEqual(['hall-reverb', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
     expect(score.master.inserts[0].params).toEqual(startSpace('hall')!.large)
     expect(reverbOf(score).mix).toBe(0)
     expect(score.master.inserts.every((device) => !device.bypass)).toBe(true)
@@ -222,7 +222,7 @@ describe('a piece on a start', () => {
     expect(score.meta?.[KEY_META]).toEqual({ root: 4, scale: 'minor' })
     expect(seedOf(score)).toBe(4821)
     expect(startOf(score)).toEqual(start({ space: 'hall', size: 1 }))
-    expect(startDeviceOf(score)?.deviceId).toBe('zita-rev1')
+    expect(startDeviceOf(score)?.deviceId).toBe('hall-reverb')
     expect(validateScore(score, { devices: registry() })).toEqual([])
   })
 
@@ -342,17 +342,17 @@ describe('another start', () => {
   it('does not take off a reverb of the same kind that somebody added themselves', () => {
     let score = startedScore(start({ space: 'hall' }))
     score = apply(score, [
-      { type: 'device.add', owner: MASTER_OWNER, device: { id: 'zita-rev1-9', deviceId: 'zita-rev1', params: {}, bypass: false }, index: 0 },
+      { type: 'device.add', owner: MASTER_OWNER, device: { id: 'hall-reverb-9', deviceId: 'hall-reverb', params: {}, bypass: false }, index: 0 },
     ])
     const next = apply(score, startOps(score, start({ space: 'hall', size: 1 })))
     expect(next.master.inserts.map((device) => device.id)).toEqual([
-      'zita-rev1-9',
-      'zita-rev1-2',
+      'hall-reverb-9',
+      'hall-reverb-2',
       'ambient-eq-1',
       'ambient-comp-1',
       'ambient-limiter-1',
     ])
-    expect(startDeviceOf(next)?.id).toBe('zita-rev1-2')
+    expect(startDeviceOf(next)?.id).toBe('hall-reverb-2')
   })
 
   it('changes only the space when asked to, and says the key and seed the piece has', () => {
@@ -487,7 +487,7 @@ describe('what a start does to the sound', () => {
     category: 'start',
     description: 'A plain start.',
     effects: [
-      { deviceId: 'dattorro', params: {} },
+      { deviceId: 'plate-reverb', params: {} },
       { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS } },
     ],
   }

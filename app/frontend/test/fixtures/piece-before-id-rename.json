@@ -1,0 +1,418 @@
+{
+  "about": "What the build before the three effects were renamed keeps: a saved piece with the sounds made for it (the body a save sends, and what an .ambient file holds), the made library and the stars as they are in the browser, and the sha256 of the made sound rendered at 48 kHz.",
+  "savedBy": "ambient-live 021fea7, live-mix 952746d",
+  "session": {
+    "score": {
+      "format": 3,
+      "id": "ambient-live",
+      "name": "Ambient Town",
+      "transport": {
+        "loop": {
+          "enabled": true,
+          "lengthSec": 32
+        },
+        "quantize": "bar",
+        "seed": 7242
+      },
+      "tempo": [
+        {
+          "atSec": 0,
+          "bpm": 120
+        }
+      ],
+      "master": {
+        "level": 0.8,
+        "inserts": [
+          {
+            "id": "zita-rev1-1",
+            "deviceId": "zita-rev1",
+            "params": {
+              "damping": 4623,
+              "lowDecay": 2.105,
+              "midDecay": 1.71,
+              "mix": 0.2874,
+              "preDelay": 41
+            },
+            "bypass": false
+          },
+          {
+            "id": "ambient-eq-1",
+            "deviceId": "ambient-eq",
+            "params": {
+              "air": 0,
+              "body": 0,
+              "clear": 0.3,
+              "clearTime": 3,
+              "highCut": 20000,
+              "low": 0,
+              "lowCut": 25,
+              "presence": 0
+            },
+            "bypass": false
+          },
+          {
+            "id": "ambient-comp-1",
+            "deviceId": "ambient-comp",
+            "params": {
+              "attack": 600,
+              "knee": 18,
+              "makeup": 0,
+              "mix": 1,
+              "ratio": 1.5,
+              "release": 4,
+              "scLowCut": 90,
+              "tails": 0,
+              "threshold": -18
+            },
+            "bypass": false
+          },
+          {
+            "id": "dattorro-1",
+            "deviceId": "dattorro",
+            "params": {
+              "mix": 0.3
+            },
+            "bypass": false,
+            "preset": "Small plate"
+          },
+          {
+            "id": "ambient-limiter-1",
+            "deviceId": "ambient-limiter",
+            "params": {
+              "ceiling": -1,
+              "gain": 0,
+              "release": 1.5,
+              "ride": 1
+            },
+            "bypass": false
+          }
+        ]
+      },
+      "sources": [
+        {
+          "id": "7",
+          "url": "/rain.wav",
+          "meta": {
+            "colour": 1,
+            "name": "Rain"
+          }
+        },
+        {
+          "id": "2000000000",
+          "url": "made:2000000000",
+          "durationSec": 2,
+          "meta": {
+            "colour": 1,
+            "name": "Old bell"
+          }
+        }
+      ],
+      "tracks": [
+        {
+          "kind": "instrument",
+          "id": "synth",
+          "name": "Instrument",
+          "destination": {
+            "kind": "master"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [
+              {
+                "id": "limiter-1176-1",
+                "deviceId": "limiter-1176",
+                "params": {},
+                "bypass": false,
+                "preset": "Light touch"
+              },
+              {
+                "id": "zita-rev1-2",
+                "deviceId": "zita-rev1",
+                "params": {
+                  "mix": 0.21
+                },
+                "bypass": true,
+                "preset": "Hall"
+              }
+            ],
+            "sends": []
+          },
+          "device": {
+            "id": "sine-1",
+            "deviceId": "sine",
+            "params": {},
+            "bypass": false
+          }
+        },
+        {
+          "kind": "live",
+          "id": "input",
+          "name": "Live input",
+          "destination": {
+            "kind": "master"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [],
+            "sends": []
+          }
+        },
+        {
+          "kind": "audio",
+          "id": "brush-7",
+          "name": "Rain",
+          "destination": {
+            "kind": "group",
+            "id": "clips"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [
+              {
+                "id": "brush-7-trim",
+                "deviceId": "utility",
+                "params": {},
+                "bypass": false
+              },
+              {
+                "id": "dattorro-2",
+                "deviceId": "dattorro",
+                "params": {
+                  "decay": 0.62
+                },
+                "bypass": false
+              }
+            ],
+            "sends": []
+          },
+          "clips": [
+            {
+              "id": "region-79e25b77-992f-4b7c-856f-6ff0fb089023",
+              "sourceId": "7",
+              "startSec": 0,
+              "offsetSec": 0,
+              "durationSec": 4,
+              "fadeInSec": 0,
+              "fadeOutSec": 0,
+              "fadeCurve": "linear",
+              "gainDb": 0,
+              "pan": 0,
+              "meta": {
+                "paint": {
+                  "fixed": true,
+                  "pending": true,
+                  "row": 0,
+                  "rows": 2,
+                  "z": 1
+                }
+              }
+            }
+          ],
+          "lookaheadSec": 0.2
+        },
+        {
+          "kind": "audio",
+          "id": "brush-2000000000",
+          "name": "Old bell",
+          "destination": {
+            "kind": "group",
+            "id": "clips"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [
+              {
+                "id": "brush-2000000000-trim",
+                "deviceId": "utility",
+                "params": {},
+                "bypass": false
+              }
+            ],
+            "sends": []
+          },
+          "clips": [
+            {
+              "id": "region-dd6a356e-0ff0-48e0-92a2-ca07246ec524",
+              "sourceId": "2000000000",
+              "startSec": 4,
+              "offsetSec": 0,
+              "durationSec": 2,
+              "fadeInSec": 0,
+              "fadeOutSec": 0,
+              "fadeCurve": "linear",
+              "gainDb": 0,
+              "pan": 0,
+              "meta": {
+                "paint": {
+                  "fixed": true,
+                  "row": 0,
+                  "rows": 2,
+                  "z": 2
+                }
+              }
+            }
+          ],
+          "lookaheadSec": 0.2
+        }
+      ],
+      "elementTracks": [],
+      "groups": [
+        {
+          "id": "clips",
+          "name": "Clips",
+          "destination": {
+            "kind": "master"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [],
+            "sends": []
+          }
+        }
+      ],
+      "returns": [],
+      "lanes": [
+        {
+          "id": "brush-7-level",
+          "target": {
+            "kind": "device",
+            "device": "brush-7-trim",
+            "param": "gainDb"
+          },
+          "breakpoints": [],
+          "defaultValue": 0
+        },
+        {
+          "id": "brush-2000000000-level",
+          "target": {
+            "kind": "device",
+            "device": "brush-2000000000-trim",
+            "param": "gainDb"
+          },
+          "breakpoints": [],
+          "defaultValue": 0
+        }
+      ],
+      "modulators": [],
+      "routes": [],
+      "scenes": [],
+      "slots": [],
+      "meta": {
+        "beats": {
+          "region-79e25b77-992f-4b7c-856f-6ff0fb089023": 0,
+          "region-dd6a356e-0ff0-48e0-92a2-ca07246ec524": 8
+        },
+        "key": {
+          "root": 7,
+          "scale": "major"
+        },
+        "masterLimiter": {
+          "given": true
+        },
+        "mix": {
+          "held": true
+        },
+        "reverb": {
+          "damping": 0.3,
+          "decay": 0.7,
+          "mix": 0,
+          "predelayMs": 20
+        },
+        "start": {
+          "device": "zita-rev1-1",
+          "key": {
+            "root": 7,
+            "scale": "major"
+          },
+          "seed": 7242,
+          "size": 0.22,
+          "space": "hall"
+        }
+      }
+    },
+    "made": [
+      {
+        "sampleId": 2000000000,
+        "name": "Old bell",
+        "kind": "oneshot",
+        "description": "",
+        "patch": {
+          "id": "sound",
+          "name": "Old bell",
+          "category": "made",
+          "description": "",
+          "instrument": {
+            "deviceId": "sine"
+          },
+          "effects": [
+            {
+              "deviceId": "zita-rev1",
+              "preset": "Hall",
+              "params": {
+                "mix": 0.4
+              }
+            },
+            {
+              "deviceId": "dattorro",
+              "preset": "Small plate"
+            },
+            {
+              "deviceId": "limiter-1176",
+              "preset": "Light touch"
+            }
+          ]
+        },
+        "notes": [
+          {
+            "note": 60,
+            "atSec": 0,
+            "durSec": 0.5
+          },
+          {
+            "note": 67,
+            "atSec": 0.4,
+            "durSec": 0.6
+          }
+        ],
+        "source": null,
+        "durationSec": 2,
+        "skipSec": 0,
+        "loopCrossfadeSec": 0,
+        "fadeOutSec": 0.05,
+        "peakDb": -6
+      }
+    ],
+    "takes": []
+  },
+  "storage": {
+    "ambient-live.made": "{\"version\":1,\"nextSampleId\":2000000001,\"sounds\":[{\"sampleId\":2000000000,\"name\":\"Old bell\",\"kind\":\"oneshot\",\"description\":\"\",\"patch\":{\"id\":\"sound\",\"name\":\"Old bell\",\"category\":\"made\",\"description\":\"\",\"instrument\":{\"deviceId\":\"sine\"},\"effects\":[{\"deviceId\":\"zita-rev1\",\"preset\":\"Hall\",\"params\":{\"mix\":0.4}},{\"deviceId\":\"dattorro\",\"preset\":\"Small plate\"},{\"deviceId\":\"limiter-1176\",\"preset\":\"Light touch\"}]},\"notes\":[{\"note\":60,\"atSec\":0,\"durSec\":0.5},{\"note\":67,\"atSec\":0.4,\"durSec\":0.6}],\"source\":null,\"durationSec\":2,\"skipSec\":0,\"loopCrossfadeSec\":0,\"fadeOutSec\":0.05,\"peakDb\":-6}],\"presets\":[{\"id\":\"made-sine-in-old-rooms\",\"name\":\"Sine in old rooms\",\"category\":\"pad\",\"description\":\"\",\"instrument\":{\"deviceId\":\"sine\"},\"effects\":[{\"deviceId\":\"zita-rev1\",\"preset\":\"Hall\"},{\"deviceId\":\"limiter-1176\"}]}],\"chains\":[{\"id\":\"made-old-rooms\",\"name\":\"Old rooms\",\"category\":\"space\",\"description\":\"\",\"effects\":[{\"deviceId\":\"tape-echo\",\"preset\":\"Three heads\"},{\"deviceId\":\"zita-rev1\",\"preset\":\"Hall\",\"params\":{\"mix\":0.4}},{\"deviceId\":\"dattorro\",\"params\":{\"mix\":0.25}},{\"deviceId\":\"limiter-1176\",\"preset\":\"Squash\"}]}]}",
+    "ambient-live.starred": "[\"device:dattorro\",\"preset:zita-rev1:Hall\",\"device:tape-echo\",\"preset:limiter-1176:Squash\"]",
+    "ambient-live.recent": "[\"preset:dattorro:Small plate\",\"device:zita-rev1\"]"
+  },
+  "madeSoundSha256": "7f7da0ceb2efa420f88e8b3cbff2d0c82a6a05130756fda635f45d7cecf08780"
+}

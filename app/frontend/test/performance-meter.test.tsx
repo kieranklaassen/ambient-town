@@ -62,7 +62,7 @@ const MEASURED: PerformanceReading = {
     dropouts: 0,
     dropoutSec: 0,
     devices: [
-      { label: 'zita-rev1', count: 2, load: 0.062, memoryBytes: 32 * MB },
+      { label: 'hall-reverb', count: 2, load: 0.062, memoryBytes: 32 * MB },
       { label: 'shimmer', count: 1, load: 0.02, memoryBytes: 16 * MB },
     ],
     sampleRate: 48_000,
@@ -186,7 +186,7 @@ describe('PerformanceMeter', () => {
     expect(rowText('performance-dropouts')).toBe('Dropouts0')
     const devices = within(panel).getAllByTestId('performance-device')
     expect(devices.map((row) => row.textContent)).toEqual([
-      'zita-rev1 × 26.2 %32 MB',
+      'hall-reverb × 26.2 %32 MB',
       'shimmer2.0 %16 MB',
     ])
     expect(rowText('performance-sounds')).toBe('Sounds (3)40 MB')
@@ -213,7 +213,7 @@ describe('PerformanceMeter', () => {
     expect(rowText('performance-pressure')).toBe('Computerlow1 of 4')
     show({ ...UNMEASURED, pressure: 'fair' })
     // The devices are still listed with what they hold, without a load.
-    expect(screen.getAllByTestId('performance-device')[0].textContent).toBe('zita-rev1 × 232 MB')
+    expect(screen.getAllByTestId('performance-device')[0].textContent).toBe('hall-reverb × 232 MB')
     expect(screen.getByTestId('performance-panel').textContent).toMatch(
       /This page cannot time its audio/,
     )

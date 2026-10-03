@@ -1,7 +1,7 @@
 // Native proof for the instrument core (plan U3). Compiled with the system
 // C++ compiler by script/test-engine; no WASM or browser involved. The plate
 // reverb and its tail/decay/stability/denormal tests moved to the live-mix
-// library (cpp/devices/dattorro, cpp/test/dattorro_test.cpp).
+// library (cpp/devices/plate-reverb, cpp/test/plate_reverb_test.cpp).
 
 #include <algorithm>
 #include <cmath>

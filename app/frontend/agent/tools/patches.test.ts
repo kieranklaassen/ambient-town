@@ -54,7 +54,7 @@ const DUB_WASH = {
   description: 'Dark repeats into a plate.',
   effects: [
     { deviceId: 'tape-echo', preset: 'Dub wash' },
-    { deviceId: 'dattorro', params: { mix: 0.3 }, bypass: true },
+    { deviceId: 'plate-reverb', params: { mix: 0.3 }, bypass: true },
   ],
 }
 
@@ -159,7 +159,7 @@ describe('list_patches', () => {
       category: 'keys',
       description: 'Plain sine tones, widened a little and set in a concert hall.',
       instrument: 'sine',
-      effects: ['chorus', 'zita-rev1'],
+      effects: ['chorus', 'hall-reverb'],
     })
 
     const everything = await everyPatch(host)
@@ -187,7 +187,7 @@ describe('list_patches', () => {
       name: 'Long plate',
       category: 'space',
       description: 'A bright steel plate with a long even tail, the plain reverb for anything.',
-      effects: ['dattorro'],
+      effects: ['plate-reverb'],
     })
     expect(chains.patches.every((patch: Result) => patch.type === 'chain' && !('instrument' in patch))).toBe(true)
 
@@ -257,7 +257,7 @@ describe('list_patches', () => {
         name: 'Dub Wash!',
         category: 'space',
         description: 'Dark repeats into a plate.',
-        effects: ['tape-echo', 'dattorro'],
+        effects: ['tape-echo', 'plate-reverb'],
         made: true,
       },
     ])
@@ -449,14 +449,14 @@ describe('save_preset', () => {
       name: 'Warmer sine',
       description: 'Now with a hall.',
       instrument: { deviceId: 'sine', params: { gain: 0.4 } },
-      effects: [{ deviceId: 'zita-rev1', preset: 'Hall' }],
+      effects: [{ deviceId: 'hall-reverb', preset: 'Hall' }],
     })
     expect(replaced).toMatchObject({
       patchId: 'made-warm-sine',
       name: 'Warmer sine',
       category: 'drone',
       description: 'Now with a hall.',
-      effects: ['zita-rev1'],
+      effects: ['hall-reverb'],
     })
     expect(ids(await ok(host, 'list_patches', { made: true }))).toEqual(['made-warm-sine'])
     expect((await ok(host, 'get_patch', { patchId: 'made-warm-sine' })).instrument).toEqual({
@@ -534,7 +534,7 @@ describe('save_chain', () => {
       name: 'Dub Wash!',
       category: 'echo',
       description: 'Dark repeats into a plate.',
-      effects: ['tape-echo', 'dattorro'],
+      effects: ['tape-echo', 'plate-reverb'],
       made: true,
       where: 'Browser, Chains, Made',
       // Its repeats are still going where the trial ends, six seconds after the piano stopped.
@@ -565,9 +565,9 @@ describe('save_chain', () => {
     const replaced = await ok(host, 'save_chain', {
       id: 'made-dub-wash-2',
       name: 'Plate only',
-      effects: [{ deviceId: 'dattorro', preset: 'Long plate' }],
+      effects: [{ deviceId: 'plate-reverb', preset: 'Long plate' }],
     })
-    expect(replaced).toMatchObject({ patchId: 'made-dub-wash-2', name: 'Plate only', category: 'tape', effects: ['dattorro'] })
+    expect(replaced).toMatchObject({ patchId: 'made-dub-wash-2', name: 'Plate only', category: 'tape', effects: ['plate-reverb'] })
     expect(replaced.description).toBe(DUB_WASH.description)
     expect(ids(await ok(host, 'list_patches', { made: true }))).toEqual(['made-dub-wash', 'made-dub-wash-2'])
     expect(await refused(host, 'save_chain', { ...DUB_WASH, category: 'pad' })).toBe(
@@ -677,15 +677,15 @@ describe('loading and previewing before audio has started', () => {
 
 describe('load_chain', () => {
   it('puts a chain on the master in place of the effects there, each load one undo step', async () => {
-    const { host } = await audioHost('dattorro', 'tape-echo', 'fdn-reverb')
+    const { host } = await audioHost('plate-reverb', 'tape-echo', 'fdn-reverb')
     expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })).toEqual({
       loaded: 'Long plate',
       channel: 'master',
-      effects: ['dattorro'],
+      effects: ['plate-reverb'],
     })
-    const plate = (await ok(host, 'get_device', { deviceId: 'dattorro' })).presets['Long plate']
+    const plate = (await ok(host, 'get_device', { deviceId: 'plate-reverb' })).presets['Long plate']
     expect((await ok(host, 'get_channel', { channel: 'master' })).effects).toMatchObject([
-      { index: 0, deviceId: 'dattorro', bypass: false, params: plate },
+      { index: 0, deviceId: 'plate-reverb', bypass: false, params: plate },
     ])
 
     expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'master' })).toEqual({
@@ -698,20 +698,20 @@ describe('load_chain', () => {
     expect(wash.effects[1].params.mix).toBe(0.3)
 
     expect(await ok(host, 'undo')).toMatchObject({ undone: 1, canUndo: true, canRedo: true })
-    expect(await effectIds(host, 'master')).toEqual(['dattorro'])
+    expect(await effectIds(host, 'master')).toEqual(['plate-reverb'])
     expect(await ok(host, 'undo')).toMatchObject({ undone: 1, canUndo: false })
     expect(await effectIds(host, 'master')).toEqual([])
     await ok(host, 'redo')
-    expect(await effectIds(host, 'master')).toEqual(['dattorro'])
+    expect(await effectIds(host, 'master')).toEqual(['plate-reverb'])
   })
 
   it('leaves the limiter a piece starts with last on the master, after the chain, load after load', async () => {
-    const { host } = await limitedHost('dattorro', 'tape-echo', 'fdn-reverb')
+    const { host } = await limitedHost('plate-reverb', 'tape-echo', 'fdn-reverb')
     expect(await effectIds(host, 'master')).toEqual(['ambient-limiter'])
     expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })).toEqual({
       loaded: 'Long plate',
       channel: 'master',
-      effects: ['dattorro', 'ambient-limiter'],
+      effects: ['plate-reverb', 'ambient-limiter'],
     })
     await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'master' })
     expect(await effectIds(host, 'master')).toEqual(['tape-echo', 'fdn-reverb', 'ambient-limiter'])
@@ -719,7 +719,7 @@ describe('load_chain', () => {
     await ok(host, 'set_strip_tools', { channel: 'master', limit: false })
     await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })
     expect((await ok(host, 'get_channel', { channel: 'master' })).effects).toMatchObject([
-      { deviceId: 'dattorro', bypass: false },
+      { deviceId: 'plate-reverb', bypass: false },
       { deviceId: 'ambient-limiter', bypass: true },
     ])
     // Each load is still one undo step.
@@ -728,7 +728,7 @@ describe('load_chain', () => {
   })
 
   it('puts a chain on every stroke of a sound, giving the sound a track if it had none', async () => {
-    const { host } = await audioHost('dattorro', 'tape-echo', 'fdn-reverb')
+    const { host } = await audioHost('plate-reverb', 'tape-echo', 'fdn-reverb')
     expect(host.arrangement.snapshot.sounds).toEqual([])
     expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'sound', soundId: RAIN.id })).toEqual({
       loaded: 'Tape echo wash',
@@ -741,24 +741,24 @@ describe('load_chain', () => {
     expect(await effectIds(host, 'master')).toEqual([])
 
     await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'sound', soundId: RAIN.id })
-    expect(await effectIds(host, 'sound', RAIN.id)).toEqual(['dattorro'])
+    expect(await effectIds(host, 'sound', RAIN.id)).toEqual(['plate-reverb'])
     await ok(host, 'undo')
     expect(await effectIds(host, 'sound', RAIN.id)).toEqual(['tape-echo', 'fdn-reverb'])
   })
 
   it('puts a chain on the instrument, each load one undo step', async () => {
-    const { host, engine } = await audioHost('dattorro', 'tape-echo', 'fdn-reverb')
+    const { host, engine } = await audioHost('plate-reverb', 'tape-echo', 'fdn-reverb')
     expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'instrument' })).toEqual({
       loaded: 'Tape echo wash',
       channel: 'instrument',
       effects: ['tape-echo', 'fdn-reverb'],
     })
     expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'instrument' })).toMatchObject({
-      effects: ['dattorro'],
+      effects: ['plate-reverb'],
     })
     // Saved with the arrangement, beside the instrument it is on.
     const track = engine.document.score.tracks.find((entry) => entry.id === 'synth')!
-    expect(track.strip.inserts.map((device) => device.deviceId)).toEqual(['dattorro'])
+    expect(track.strip.inserts.map((device) => device.deviceId)).toEqual(['plate-reverb'])
     // The agent loaded it, so its next edit of the chain is not held up.
     await ok(host, 'update_effect', { channel: 'instrument', index: 0, params: { mix: 0.2 } })
     await ok(host, 'undo')
@@ -771,16 +771,16 @@ describe('load_chain', () => {
   })
 
   it('puts a chain on the live input, each load one undo step', async () => {
-    const { host } = await audioHost('dattorro', 'tape-echo', 'fdn-reverb')
+    const { host } = await audioHost('plate-reverb', 'tape-echo', 'fdn-reverb')
     expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'input' })).toEqual({
       loaded: 'Tape echo wash',
       channel: 'input',
       effects: ['tape-echo', 'fdn-reverb'],
     })
     expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'input' })).toMatchObject({
-      effects: ['dattorro'],
+      effects: ['plate-reverb'],
     })
-    expect(await effectIds(host, 'input')).toEqual(['dattorro'])
+    expect(await effectIds(host, 'input')).toEqual(['plate-reverb'])
     await ok(host, 'undo')
     expect(await effectIds(host, 'input')).toEqual(['tape-echo', 'fdn-reverb'])
     await ok(host, 'undo')
@@ -789,21 +789,21 @@ describe('load_chain', () => {
   })
 
   it('loads a made chain as it was saved, bypassed effects and all', async () => {
-    const { host } = await audioHost('dattorro', 'tape-echo')
+    const { host } = await audioHost('plate-reverb', 'tape-echo')
     await ok(host, 'save_chain', DUB_WASH)
     await ok(host, 'load_chain', { patchId: 'made-dub-wash', channel: 'master' })
     const dubWash = (await ok(host, 'get_device', { deviceId: 'tape-echo' })).presets['Dub wash']
     expect((await ok(host, 'get_channel', { channel: 'master' })).effects).toMatchObject([
       { deviceId: 'tape-echo', bypass: false, params: dubWash },
-      { deviceId: 'dattorro', bypass: true, params: { mix: 0.3 } },
+      { deviceId: 'plate-reverb', bypass: true, params: { mix: 0.3 } },
     ])
     // Deleting the patch leaves what it was loaded onto.
     await ok(host, 'delete_patch', { patchId: 'made-dub-wash' })
-    expect(await effectIds(host, 'master')).toEqual(['tape-echo', 'dattorro'])
+    expect(await effectIds(host, 'master')).toEqual(['tape-echo', 'plate-reverb'])
   })
 
   it('refuses a preset, a patch there is not, and a sound channel with no sound', async () => {
-    const { host } = await audioHost('dattorro')
+    const { host } = await audioHost('plate-reverb')
     expect(await refused(host, 'load_chain', { patchId: 'sine-halo', channel: 'master' })).toBe(
       '"sine-halo" is an instrument preset: load it with load_preset.',
     )
@@ -1065,7 +1065,7 @@ describe('measure_patch', () => {
     expect(loud.measured.problems).toHaveLength(1)
     expect(loud.measured.problems[0]).toMatch(/^Too loud: /)
 
-    const idle = await ok(host, 'measure_patch', { effects: [{ deviceId: 'dattorro', bypass: true }] })
+    const idle = await ok(host, 'measure_patch', { effects: [{ deviceId: 'plate-reverb', bypass: true }] })
     expect(idle.type).toBe('chain')
     expect(idle.measured.problems).toEqual([
       'It changes nothing that can be heard: what comes out is what went in. Raise a mix, or check that its effects are not bypassed.',

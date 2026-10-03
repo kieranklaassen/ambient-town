@@ -238,7 +238,7 @@ describe('renderTrial', () => {
     const release = trialReleaseSec(bare)
     const dry = readTrial(await renderTrial(bare, context), release)
     const wet = readTrial(
-      await renderTrial(preset({ deviceId: BUILT_IN_INSTRUMENT }, [{ deviceId: 'dattorro', params: { mix: 0.5 } }]), context),
+      await renderTrial(preset({ deviceId: BUILT_IN_INSTRUMENT }, [{ deviceId: 'plate-reverb', params: { mix: 0.5 } }]), context),
       release,
     )
     expect(dry.widthDb).toBeNull()
@@ -255,7 +255,7 @@ describe('renderTrial', () => {
   })
 
   it('feeds a chain the dry piano and reads what it did to it', async () => {
-    const patch = factoryChain('dattorro')
+    const patch = factoryChain('plate-reverb')
     const [wet, dry] = await Promise.all([renderTrial(patch, context), renderTrial(DRY_CHAIN, context)])
     expect(wet.channels[0].length).toBe(TRIAL_SECONDS * dry.sampleRate)
     const release = trialReleaseSec(patch)
@@ -269,7 +269,7 @@ describe('renderTrial', () => {
   })
 
   it('finds a chain of bypassed effects to change nothing', async () => {
-    const idle = chain({ deviceId: 'dattorro', bypass: true })
+    const idle = chain({ deviceId: 'plate-reverb', bypass: true })
     const [wet, dry] = await Promise.all([renderTrial(idle, context), renderTrial(DRY_CHAIN, context)])
     const release = trialReleaseSec(idle)
     const wetRead = readTrial(wet, release)
