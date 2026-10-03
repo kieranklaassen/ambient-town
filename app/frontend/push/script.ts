@@ -540,10 +540,8 @@ export class PushScript {
       }
       // A press picks the stroke that fills most of the pad; another goes on to the next one under it.
       const at = under.findIndex((stroke) => stroke.id === state.selectedId)
-      const picked = under[(at + 1) % under.length]
-      page.select(picked.id)
       // Several strokes can lie under one pad: the display names the one the press picked.
-      this.say(`${picked.name} · ${placeText(picked.startSec)} to ${placeText(clipEndSec(picked))}`)
+      this.pick(page, under[(at + 1) % under.length])
       return
     }
     if (this.using('delete') || this.using('duplicate')) return
@@ -657,6 +655,12 @@ export class PushScript {
   private toggle(to: PushPage): void {
     if (this.settingsValue.page === to) this.set({ page: this.pageBefore === to ? 'device' : this.pageBefore })
     else this.set({ page: to })
+  }
+
+  /** Selects a stroke and names it on the display: from the device, the name is how one knows which it is. */
+  private pick(page: AgentHost, stroke: SampleRegion): void {
+    page.select(stroke.id)
+    this.say(`${stroke.name} · ${placeText(stroke.startSec)} to ${placeText(clipEndSec(stroke))}`)
   }
 
   private movePlayhead(page: AgentHost, bySec: number): void {
@@ -1144,7 +1148,7 @@ export class PushScript {
           return
         }
         const next = strokeStep(arrangement.strokes, state.selectedId, 1, state.playheadSec)
-        if (next && next.id !== state.selectedId) page.select(next.id)
+        if (next && next.id !== state.selectedId) this.pick(page, next)
         else this.say(next ? `${next.name} is the only stroke` : 'Nothing is painted yet')
       },
     })
@@ -1271,7 +1275,7 @@ export class PushScript {
             led: arrangement.strokes.length > 0 ? 'ready' : 0,
             press: () => {
               const next = strokeStep(arrangement.strokes, state.selectedId, by, state.playheadSec)
-              if (next) page.select(next.id)
+              if (next) this.pick(page, next)
               else this.say('Nothing is painted yet')
             },
           }
@@ -1293,7 +1297,7 @@ export class PushScript {
           return
         }
         const under = underPlayhead()
-        if (under.length > 0) page.select(under[0].id)
+        if (under.length > 0) this.pick(page, under[0])
         else this.say('No stroke under the playhead')
       },
     })
@@ -1314,7 +1318,7 @@ export class PushScript {
         const at = under.findIndex((stroke) => stroke.id === state.selectedId)
         const next = under[(at + 1) % under.length]
         if (next.id === state.selectedId) this.say(`${next.name} is the only stroke under the playhead`)
-        else page.select(next.id)
+        else this.pick(page, next)
       },
     })
     jobs.set('jogPress', {

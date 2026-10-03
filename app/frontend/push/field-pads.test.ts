@@ -111,12 +111,20 @@ describe('the field on the pads', () => {
 
   it('names the stroke a press picked, since one pad can have several under it', async () => {
     const made = await rig()
-    const { push } = made
+    const { push, host } = made
     paint(made, stroke(RAIN, 0, 8), stroke(SEA, 1, 2, 1))
     push.tapPad(7, 0)
     expect(said(made)).toBe('Rain · 1.1 to 5.1')
     push.tapPad(7, 0)
     expect(said(made)).toBe('Sea · 1.3 to 2.3')
+    // The arrows and Select name what they come to as well.
+    push.tap('up')
+    expect(said(made)).toBe('Rain · 1.1 to 5.1')
+    push.tap('down')
+    expect(said(made)).toBe('Sea · 1.3 to 2.3')
+    host.seek(0.1)
+    push.tap('select')
+    expect(said(made)).toBe('Rain · 1.1 to 5.1')
   })
 
   it('sends the playhead to a pad with Shift', async () => {
