@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { PUSH_LED_COLORS } from './colors'
+import { PUSH_TAP_MS } from './script'
 import { createPushRig, type PushRig } from './testing'
 
 const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
@@ -147,6 +148,22 @@ describe('the field on the pads', () => {
     expect(host.arrangement.strokes).toEqual([])
     push.tap('delete')
     expect(said(made)).toBe('Nothing is selected to delete')
+  })
+
+  it('deletes nothing when Delete was held a while and let go without a pad: the hand changed its mind', async () => {
+    const made = await rig()
+    const { push, host, clock } = made
+    const keep = stroke(RAIN, 0, 8)
+    paint(made, keep)
+    host.select(keep.id)
+    push.press('delete')
+    clock.ms += PUSH_TAP_MS
+    push.release('delete')
+    expect(host.arrangement.strokes.map((entry) => entry.id)).toEqual([keep.id])
+    push.press('duplicate')
+    clock.ms += PUSH_TAP_MS
+    push.release('duplicate')
+    expect(host.arrangement.strokes).toHaveLength(1)
   })
 
   it('duplicates the stroke under a pad while Duplicate is held', async () => {

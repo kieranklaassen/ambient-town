@@ -124,6 +124,12 @@ export const PUSH_STEPS_PER_ROW = 4
 export const PUSH_MESSAGE_MS = 2600
 /** How long a press that asks to be pressed twice waits for the second. */
 export const PUSH_CONFIRM_MS = 4000
+/**
+ * How long a button that can be held may stay down and still be a tap. Held
+ * longer and let go without having been used, it does nothing: a hand that
+ * rested on Delete, or looked at the lengths under Fixed Length, changed its mind.
+ */
+export const PUSH_TAP_MS = 600
 /** Taps further apart than this start counting again. */
 export const PUSH_TAP_GAP_MS = 2000
 /** How far a click of the tape encoder pushes or pulls the tape. */
@@ -259,6 +265,8 @@ export class PushScript {
   private shift = false
   /** The buttons that are down and may be used with a pad or another button, and whether each has been. */
   private readonly held = new Map<PushButton, boolean>()
+  /** When each held button went down. */
+  private readonly heldSince = new Map<PushButton, number>()
   /** Pad (row × 8 + column) to the note its press started, so its release ends that note. */
   private readonly heldPads = new Map<number, number>()
   private readonly touched = new Map<number, PushParam | null>()
@@ -610,8 +618,10 @@ export class PushScript {
     if (!down) {
       const used = this.held.get(button)
       if (used === undefined) return
+      const tapped = this.now() - (this.heldSince.get(button) ?? 0) < PUSH_TAP_MS
       this.held.delete(button)
-      if (!used) this.jobs(page, this.view(page)).get(button)?.press()
+      this.heldSince.delete(button)
+      if (!used && tapped) this.jobs(page, this.view(page)).get(button)?.press()
       return
     }
     const job = this.jobs(page, this.view(page)).get(button)
@@ -623,6 +633,7 @@ export class PushScript {
     }
     if (job.hold) {
       this.held.set(button, false)
+      this.heldSince.set(button, this.now())
       return
     }
     // A length picked while Fixed Length is held is what the hold was for.

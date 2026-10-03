@@ -13,7 +13,7 @@ import { createSampleRegion } from '@/pages/live/timeline-model'
 import { PUSH_LED_COLORS } from './colors'
 import { channelDevices, effectChoices } from './devices'
 import { lengthText, placeText, tempoText } from './pages'
-import { PUSH_STEPS_PER_CHOICE, PUSH_STEPS_PER_ROW } from './script'
+import { PUSH_STEPS_PER_CHOICE, PUSH_STEPS_PER_ROW, PUSH_TAP_MS } from './script'
 import { createPushRig, type PushRig } from './testing'
 
 const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
@@ -353,6 +353,22 @@ describe('the length of the piece', () => {
     expect(host.arrangement.snapshot.loopEnabled).toBe(true)
     // Let go, the upper buttons are the page's again.
     expect(script.render()?.top[0]?.label).toBe('Sine')
+  })
+
+  it('leaves the loop as it was when Fixed Length was held for a look at the lengths and let go', async () => {
+    const made = await rig()
+    const { push, host, script, clock } = made
+    push.press('fixedLength')
+    expect(script.render()?.title).toBe('Length · 16 bars')
+    clock.ms += PUSH_TAP_MS
+    push.release('fixedLength')
+    expect(host.arrangement.snapshot.loopEnabled).toBe(true)
+    expect(said(made)).toBeUndefined()
+    // A tap is still a tap.
+    push.press('fixedLength')
+    clock.ms += PUSH_TAP_MS - 1
+    push.release('fixedLength')
+    expect(host.arrangement.snapshot.loopEnabled).toBe(false)
   })
 
   it('doubles the piece with Double Loop, until it is as long as it can be', async () => {
