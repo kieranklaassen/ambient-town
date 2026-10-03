@@ -151,6 +151,30 @@ class DesktopBuildTest < ActiveSupport::TestCase
     assert_not File.exist?(stale.path)
   end
 
+  test "an announcement with something wrong in it leaves the build that was arriving alone" do
+    arriving = announce_build(OTHER_IMAGE)
+    arriving.receive(StringIO.new(OTHER_IMAGE[0, 10_000]), offset: 0, length: 10_000)
+
+    assert_not DesktopBuild.announce(announcement(arch: "ppc")).persisted?
+
+    assert_equal [ arriving ], DesktopBuild.all.to_a
+    assert_equal 10_000, arriving.reload.bytes_received
+    assert File.exist?(arriving.path)
+  end
+
+  test "room is counted once the build that was arriving is out of the way" do
+    arriving = announce_build(OTHER_IMAGE)
+    held = DesktopBuild.headroom
+    DesktopBuild.headroom = 1.exabyte
+
+    build = DesktopBuild.announce(announcement)
+
+    assert_equal [ DesktopBuild::NO_ROOM ], build.errors[:base]
+    assert_not DesktopBuild.exists?(arriving.id)
+  ensure
+    DesktopBuild.headroom = held
+  end
+
   test "a build the disk has no room for is refused before a byte is sent" do
     held = DesktopBuild.headroom
     DesktopBuild.headroom = 1.exabyte

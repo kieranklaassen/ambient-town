@@ -15,7 +15,10 @@ class DesktopBuildsController < ApplicationController
   rate_limit to: 30, within: 1.minute, only: :create, with: -> { render_error "Too many builds. Wait a moment and try again.", :too_many_requests }
 
   # The file. A link to a build that has since been replaced leads to the page that offers
-  # the one there is now.
+  # the one there is now. The path that is sent is the server's own, the builds' folder and
+  # the row's number (DesktopBuild#path): nothing a visitor or the publishing machine wrote
+  # is in it. The name they gave is only what the browser saves the file as, and a build is
+  # not kept unless that is a plain .dmg name. config/brakeman.ignore says the same to the scan.
   def show
     build = DesktopBuild.published.find_by(id: params[:id])
     return redirect_to download_path unless build

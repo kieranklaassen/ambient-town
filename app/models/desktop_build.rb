@@ -50,11 +50,13 @@ class DesktopBuild < ApplicationRecord
     # The build these attributes announce. A file is known by its SHA-256, so one announced
     # before is the same build: a run that was cut off carries on from the bytes the server
     # holds, and one that got through has nothing left to send. A new one takes the place of
-    # any that is still arriving, once it is known to be a build the server will take: an
+    # any that is still arriving, once it is known to be a build the server could take: an
     # announcement with something wrong in it is not saved and leaves the bytes it holds alone.
+    # Whether the disk has room is asked last, when what was arriving is out of the way: a
+    # build that was given up half sent must not be what keeps the next one out.
     def announce(attributes)
       find_by(sha256: attributes[:sha256].to_s)&.settled || new(attributes).tap do |build|
-        next unless build.valid?
+        next unless build.valid?(:announcement)
 
         receiving.destroy_all
         build.save
