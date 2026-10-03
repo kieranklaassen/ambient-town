@@ -948,18 +948,20 @@ export default function SessionControls({
   /** The session's name, or how it is kept: in the File cell's row, it is as wide as the state it took the place of. */
   // A session of the account that is on no file has a name to change; one on a file is saved as another.
   const renames = signedIn && current !== null && current.id !== null && !onFile
+  // Where Save is a line under File and no cell of its own, the name is the cell to save with while there is something to save.
+  const saves = compact && current !== null && current.edited
   const nameCell = named ? (
     <button
       type="button"
       onClick={() => {
         // Changed since it was saved: the press saves it where it is.
-        if (current.edited) onSave()
+        if (saves) onSave()
         else if (renames) onPanelChange(panel === 'save' ? null : 'save')
         else onSaveFile()
       }}
       className={`al-cell gap-1 px-1.5 text-[10px] ${compact ? 'w-[60px]' : 'max-w-[140px] min-w-[60px]'}`}
       title={
-        current.edited
+        saves
           ? `${current.name}. ${stateTitle} Click to save.`
           : renames
             ? `${compact ? `${current.name}. ` : ''}${stateTitle}. Click to rename it or save a copy.`
@@ -972,7 +974,7 @@ export default function SessionControls({
       data-session-file={current.file ?? undefined}
       {...infoProps(
         failed ? 'Not saved' : 'Session',
-        current.edited
+        saves
           ? infoText(stateInfo, `A press saves it to ${place}.`, keyLine('session.save'))
           : renames
           ? infoText(stateInfo, 'A press opens its name, to rename it or to save a copy.')
