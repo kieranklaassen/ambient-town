@@ -7,6 +7,10 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1334,6 +1338,25 @@ describe('PresetBrowser and ChainBrowser', () => {
     fireEvent.click(within(screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === one.id)!).getByTestId('chain-pick'))
     expect(screen.getByTestId('chain-footer').textContent).toContain('1 effect')
     expect(screen.getByTestId('chain-footer').textContent).not.toContain('1 effects')
+  })
+
+  it('lets a long chain run on to another line, on the row and in the footer, so no effect is cut short', () => {
+    chains(null)
+    const long = CHAINS.find((chain) => chain.effects.length > 3)!
+    const row = screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === long.id)!
+    // The line of effects wraps, and the row is as tall as its lines: a least height, never a fixed one.
+    expect(within(row).getByTestId('chain-row-steps').classList.contains('al-steps')).toBe(true)
+    expect(row.classList.contains('al-row--tall')).toBe(true)
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
+    expect(css).toMatch(/\.al-steps \{[^}]*flex-wrap: wrap;/)
+    expect(css).toMatch(/\.al-row--tall \{\s*min-block-size: 40px;/)
+    expect(css).not.toMatch(/\.al-row--tall \{\s*block-size:/)
+
+    fireEvent.click(within(row).getByTestId('chain-pick'))
+    const foot = screen.getByTestId('chain-steps')
+    expect(foot.children).toHaveLength(long.effects.length)
+    expect(foot.classList.contains('flex-wrap')).toBe(true)
+    expect(foot.classList.contains('h-5')).toBe(false)
   })
 
   const chainHeadings = () => screen.getAllByRole('heading').map((heading) => heading.textContent)
