@@ -4064,6 +4064,21 @@
   what room there is; the hand's sounds as cues, the dials, Reset and Leave
   follow. Its rows, grounds and gaps are the hand's.
 */
+/*
+  One row from 1000 px up, whatever the sounds are called: each half asks for
+  a width of its own, not for what its words would like. (Left to its words,
+  the second half tipped onto a row of its own with five long names at 1180.)
+*/
+@container hand (width >= 1000px) {
+  .al-stage > .al-hand__sounds {
+    flex: 1 1 380px;
+  }
+
+  .al-stage > .al-hand__acts {
+    flex: 1.5 1 600px;
+  }
+}
+
 .al-stage__scenes {
   overflow-x: auto;
   scrollbar-width: none;
