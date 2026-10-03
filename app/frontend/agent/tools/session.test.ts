@@ -881,7 +881,7 @@ describe('get_performance', () => {
           source: 'devices',
           dropouts: 2,
           dropoutSec: 0.0312,
-          devices: [{ label: 'zita-rev1', count: 2, load: 0.062, memoryBytes: 32 * MB }],
+          devices: [{ label: 'hall-reverb', count: 2, load: 0.062, memoryBytes: 32 * MB }],
           sampleRate: 48_000,
           outputLatencySec: 0.0123,
         },
@@ -913,7 +913,7 @@ describe('get_performance', () => {
     })
     expect(result.computerPressure).toBe('fair')
     expect(result.devices).toEqual([
-      { device: 'zita-rev1', count: 2, loadPercent: 6.2, memoryMb: 32 },
+      { device: 'hall-reverb', count: 2, loadPercent: 6.2, memoryMb: 32 },
     ])
     expect(result.memory).toEqual({
       shownMb: 720,

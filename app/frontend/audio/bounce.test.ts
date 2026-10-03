@@ -124,14 +124,14 @@ const mockNodeFactory: WorkletNodeFactory = (context, name, options) => {
 
 beforeAll(async () => {
   const engineModule = await WebAssembly.compile(await readFile(join(here, 'engine.wasm')))
-  const dattorroModule = await WebAssembly.compile(
+  const plateModule = await WebAssembly.compile(
     await readFile(
-      join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm/dattorro.wasm'),
+      join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm/plate-reverb.wasm'),
     ),
   )
   devices = {
     instrument: { wasm: engineModule, createNode: mockNodeFactory },
-    plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+    plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
   }
 })
 
@@ -285,7 +285,7 @@ describe('captureMix', () => {
     const mix = captureMix(live)
     expect(mix.sampleRate).toBe(SAMPLE_RATE)
     expect(mix.masterLevel).toBe(0.5)
-    expect(mix.plate.id).toBe('dattorro')
+    expect(mix.plate.id).toBe('plate-reverb')
     expect(mix.plate.params.decay).toBe(0.9)
     expect(mix.plateBypass).toBe(false)
     expect(mix.clips.strip.level).toBe(0.7)

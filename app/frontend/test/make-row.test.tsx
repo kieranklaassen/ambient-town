@@ -88,7 +88,7 @@ const FOG_ECHO = {
   name: 'Fog echo',
   description: 'Dark repeats into a plate.',
   category: 'echo',
-  effects: [{ deviceId: 'tape-echo', preset: 'Dub wash' }, { deviceId: 'dattorro', params: { mix: 0.3 } }],
+  effects: [{ deviceId: 'tape-echo', preset: 'Dub wash' }, { deviceId: 'plate-reverb', params: { mix: 0.3 } }],
 }
 
 interface HarnessProps {

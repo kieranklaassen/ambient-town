@@ -35,7 +35,7 @@ import {
   type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
-import { DATTORRO_PARAMS, type DattorroParamName } from '@kieranklaassen/live-mix/dsp'
+import { PLATE_REVERB_PARAMS, type PlateReverbParamName } from '@kieranklaassen/live-mix/dsp'
 
 import { DEFAULT_MASTER_GAIN, REVERB_META } from './arrangement-score'
 import type { LiveEngine } from './live-engine'
@@ -92,16 +92,16 @@ export function placedDeviceId(strip: string, index: number): string {
   return `@${strip}#${index}`
 }
 
-/** Dattorro decay and damping stop short of 1 (an endless tail); the plate's own spec allows it. */
+/** Decay and damping stop short of 1 (an endless tail); the plate's own spec allows it. */
 const PLATE_FEEDBACK_MAX = 0.99
 
 const plate = (
   id: LiveControlId,
   label: string,
-  param: DattorroParamName,
+  param: PlateReverbParamName,
   max?: number,
 ): LiveControlSpec => {
-  const spec = DATTORRO_PARAMS[param]
+  const spec = PLATE_REVERB_PARAMS[param]
   return {
     id,
     label,

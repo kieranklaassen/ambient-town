@@ -52,7 +52,7 @@ await window.ambientLive.call('create_sound', {
   name: 'Glass pad',
   instrument: { deviceId: 'sine' },
   notes: [{ note: 57, atSec: 0, durSec: 6 }, { note: 64, atSec: 0, durSec: 6 }],
-  effects: [{ deviceId: 'zita-reverb' }],
+  effects: [{ deviceId: 'hall-reverb' }],
   durationSec: 8,
   loop: true,
 })                                            // { ok: true, result: { soundId, kind, level, … } }

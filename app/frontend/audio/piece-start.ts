@@ -41,7 +41,7 @@ import {
   type Score,
   type ScoreDevice,
 } from '@kieranklaassen/live-mix'
-import { DATTORRO_PARAMS, STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
+import { PLATE_REVERB_PARAMS, STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 
 import {
@@ -100,7 +100,7 @@ export const START_SPACES: readonly StartSpace[] = [
   {
     id: 'hall',
     name: 'Hall',
-    deviceId: 'zita-rev1',
+    deviceId: 'hall-reverb',
     weight: 3,
     small: { preDelay: 30, lowDecay: 1.5, midDecay: 1.2, damping: 5000, mix: 0.25 },
     large: { preDelay: 80, lowDecay: 7, midDecay: 6, damping: 3500, mix: 0.42 },
@@ -362,7 +362,7 @@ function reverbEntry(score: Score, change: Params): JsonObject {
 }
 
 const PLATE_DEFAULTS: Params = Object.fromEntries(
-  Object.entries(DATTORRO_PARAMS).map(([name, spec]) => [name, spec.default]),
+  Object.entries(PLATE_REVERB_PARAMS).map(([name, spec]) => [name, spec.default]),
 )
 
 /** Whether every knob of the plate stands where a piece without a start has it: one the document does not name does. */
@@ -624,7 +624,7 @@ export function startChain(space: StartSpace, size: number): Patch {
     category: 'start',
     description: 'What a new piece has on its master.',
     effects: [
-      { deviceId: space.deviceId ?? 'dattorro', params },
+      { deviceId: space.deviceId ?? 'plate-reverb', params },
       ...START_TOOLS.map((tool) => ({ deviceId: tool.deviceId, params: startToolParams(tool.deviceId, tool.preset) })),
       { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS } },
     ],

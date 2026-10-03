@@ -38,7 +38,7 @@ import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sound
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeUrl } from '@/audio/takes'
 
-import { isMadeSound, type MadeLibrary } from './made-library'
+import { currentMadeSound, isMadeSound, type MadeLibrary } from './made-library'
 import type { SavedSoundFile } from './session-audio-files'
 
 /** Who is signed in, as the page shows it. */
@@ -460,7 +460,8 @@ export function adoptMadeSounds(
     if (!isMadeSound(recipe) || ids.has(recipe.sampleId)) continue
     // What it is made from may itself have moved: sources come first in the list.
     const source = recipe.source === null ? null : (ids.get(recipe.source) ?? recipe.source)
-    const wanted: MadeSound = { ...recipe, source }
+    // A recipe saved while a device went by another id is the one this browser keeps under the id of today.
+    const wanted: MadeSound = { ...currentMadeSound(recipe), source }
     // Ids taken earlier in this opening are not in the library until the end.
     const here = made.sound(recipe.sampleId) ?? adopted.find((entry) => entry.sampleId === recipe.sampleId)
     // Under its own id, or under the one an earlier opening gave it; the very recipe before a

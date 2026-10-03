@@ -1,5 +1,5 @@
 // An audio engine for the tools' tests: the real LiveEngine on the library's
-// stand-in audio context, with the committed engine.wasm and dattorro.wasm,
+// stand-in audio context, with the committed engine.wasm and plate-reverb.wasm,
 // following the test host's arrangement as the page's engine follows the
 // page's. Node cannot load a device module into a worklet, so the devices a
 // test puts on a channel are swapped for stand-ins first: the same entry in
@@ -45,7 +45,7 @@ let modules: Promise<[WebAssembly.Module, WebAssembly.Module]> | null = null
 /** The sine core and the plate, compiled once for every engine a test file makes. */
 function compiled(): Promise<[WebAssembly.Module, WebAssembly.Module]> {
   modules ??= Promise.all(
-    [join(here, '../audio/engine.wasm'), join(libraryWasm, 'dattorro.wasm')].map(async (path) =>
+    [join(here, '../audio/engine.wasm'), join(libraryWasm, 'plate-reverb.wasm')].map(async (path) =>
       WebAssembly.compile(await readFile(path)),
     ),
   ) as Promise<[WebAssembly.Module, WebAssembly.Module]>

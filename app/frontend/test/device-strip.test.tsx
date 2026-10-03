@@ -4,7 +4,7 @@
 // sound, the live input, the master), drawn left to right as a signal chain
 // from its source to where it goes, with a connector between every two
 // blocks. Runs on the library's recording mocks with the real committed
-// engine.wasm and dattorro.wasm, like the engine's own tests.
+// engine.wasm and plate-reverb.wasm, like the engine's own tests.
 
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -72,7 +72,7 @@ afterEach(() => {
 
 const here = dirname(fileURLToPath(import.meta.url))
 let engineModule: WebAssembly.Module
-let dattorroModule: WebAssembly.Module
+let plateModule: WebAssembly.Module
 
 const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
   (context as unknown as MockAudioContext).createWorkletNode(
@@ -82,9 +82,9 @@ const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
 
 beforeAll(async () => {
   engineModule = await WebAssembly.compile(await readFile(join(here, '../audio/engine.wasm')))
-  dattorroModule = await WebAssembly.compile(
+  plateModule = await WebAssembly.compile(
     await readFile(
-      join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm/dattorro.wasm'),
+      join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm/plate-reverb.wasm'),
     ),
   )
 })
@@ -94,7 +94,7 @@ async function buildEngine() {
   const ctx = createMockContext({ sampleRate: 48000 })
   const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, {
     instrument: { wasm: engineModule, createNode: mockNodeFactory },
-    plate: { wasm: dattorroModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+    plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
     // Every arrangement has the master's limiter, and node cannot load its module.
     register: (devices) => standInFor(devices, MASTER_LIMITER),
   })
