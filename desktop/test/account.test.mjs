@@ -316,6 +316,15 @@ describe('signed in', () => {
     assert.equal(account.status().account, null)
   })
 
+  it('is signed out here when it is a save the server refuses for the token', async () => {
+    rails.state.tokens.clear()
+    const answer = await account.request({ method: 'POST', path: '/arrangements', json: { name: 'Dusk' } })
+    assert.equal(answer.status, 401)
+    assert.match(Buffer.from(answer.body).toString(), /Sign in/)
+    assert.equal(account.status().account, null)
+    assert.equal(readFileSync(join(dir, ACCOUNT_FILE), 'utf8').includes('made-up-token'), false)
+  })
+
   it('signs out here and on the server', async () => {
     assert.deepEqual(await account.signOut(), { server: new URL(url).host, available: true, account: null })
     assert.equal(rails.state.tokens.size, 0)
